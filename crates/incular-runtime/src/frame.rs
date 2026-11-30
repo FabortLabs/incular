@@ -1182,6 +1182,7 @@ impl Runtime {
     /// applies them to the system undo state, or drops them when the system
     /// has none.
     pub fn take_undo_manager_commands(&mut self) -> Vec<UndoManagerCommand> {
+        self.sync_undo_manager_state();
         self.undo_manager_commands.drain(..).collect()
     }
 
@@ -5565,13 +5566,36 @@ impl Runtime {
             };
             return result == KeyEventResult::Handled;
         }
+        let intent =
+            crate::text_shortcuts::resolve(self.text_shortcut_platform, event.code, lock_modes);
+        if !browser_owns_editing_chord
+            && let Some(focused) = self.focused.filter(|id| !self.tree.is_text_field(*id))
+            && let Some(undo @ (TextIntent::Undo | TextIntent::Redo)) = intent
+            && self.tree.value_undo_status_at(focused).is_some()
+        {
+            match self.override_default_text_action(focused, undo) {
+                KeyEventResult::Handled => {
+                    self.frame_requested = true;
+                    return true;
+                }
+                KeyEventResult::SkipRemainingHandlers => return false,
+                KeyEventResult::Ignored => {}
+            }
+            let direction = if matches!(undo, TextIntent::Undo) {
+                UndoDirection::Undo
+            } else {
+                UndoDirection::Redo
+            };
+            if let Some(changed) = self.tree.dispatch_value_undo_at(focused, direction) {
+                self.frame_requested |= changed;
+                return true;
+            }
+        }
         if let Some(label) = self.focused.filter(|id| self.tree.is_selectable_text(*id)) {
             let handled = self.run_selectable_text_key(label, &event, lock_modes);
             self.frame_requested |= handled;
             return handled;
         }
-        let intent =
-            crate::text_shortcuts::resolve(self.text_shortcut_platform, event.code, lock_modes);
         // Resolve an application action from the actual focused context,
         // not from a nearby editable. With no matching action, normal
         // focus navigation and editor fallback keep their existing order.
@@ -5649,19 +5673,33 @@ impl Runtime {
         self.frame_requested = true;
         true
     }
-    /// Flutter's `UndoHistoryState.handlePlatformUndo`: a system undo or redo
-    /// command acts on the history of the focused text field, the
-    /// `UndoManager.client`, exactly like the undo and redo shortcuts.
-    /// Returns whether the history moved; without a focused text field
-    /// nothing happens.
+    /// Currently mounted undo client in this window, if its node has focus.
+    /// Editors own their own history; otherwise the nearest value history
+    /// bound to the focused subtree is the client.
+    #[must_use]
+    pub fn platform_undo_client(&self) -> Option<ElementId> {
+        let focused = self.focused?;
+        if self.tree.is_text_field(focused) {
+            Some(focused)
+        } else {
+            self.tree.value_undo_status_at(focused).map(|(owner, _)| owner)
+        }
+    }
+
+    /// A system undo or redo acts on this window's focused history client.
+    /// Returns whether it restored a value. Pending programmatic focus is
+    /// resolved before dispatch, even when no frame has been drawn.
     pub fn handle_platform_undo(&mut self, direction: UndoDirection) -> bool {
-        // Like keyboard dispatch, resolve pending programmatic focus before
-        // choosing the recipient. Native events need not wait for a frame.
         self.adopt_external_focus_change();
         self.advance_text_history_clock(self.input_now());
-        let Some(field) = self.focused.filter(|id| self.tree.is_text_field(*id)) else {
+        let Some(field) = self.focused else {
             return false;
         };
+        if !self.tree.is_text_field(field) {
+            let changed = self.tree.dispatch_value_undo_at(field, direction).unwrap_or(false);
+            self.frame_requested |= changed;
+            return changed;
+        }
         let Some(controller) = self.tree.text_controller(field) else {
             return false;
         };
@@ -5726,24 +5764,25 @@ impl Runtime {
         handled
     }
 
-    /// Flutter's `UndoHistoryState._updateState` for the platform: on iOS,
-    /// the focused text field (`UndoManager.client`) reports its undo and
-    /// redo availability when it gains focus and whenever it changes.
-    /// Other target platforms report nothing, as in Flutter.
+    /// The active history reports availability on the iOS undo channel.
+    /// Other target platforms do not send a status message.
     fn sync_undo_manager_state(&mut self) {
-        let client = self
-            .focused
-            .filter(|id| self.tree.is_text_field(*id))
-            .filter(|_| self.text_shortcut_platform == TextShortcutPlatform::Ios);
-        let Some(field) = client else {
+        let Some(focused) = self.focused.filter(|_| self.text_shortcut_platform == TextShortcutPlatform::Ios) else {
             self.reported_undo_state = None;
             return;
         };
-        let Some(history) = self.ensure_text_history(field) else {
+        let (field, state) = if self.tree.is_text_field(focused) {
+            let Some(history) = self.ensure_text_history(focused) else {
+                self.reported_undo_state = None;
+                return;
+            };
+            (focused, history.status())
+        } else if let Some((owner, value)) = self.tree.value_undo_status_at(focused) {
+            (owner, UndoHistoryState { can_undo: value.can_undo, can_redo: value.can_redo })
+        } else {
             self.reported_undo_state = None;
             return;
         };
-        let state = history.status();
         if self.reported_undo_state == Some((field, state)) {
             return;
         }

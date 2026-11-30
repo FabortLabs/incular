@@ -1,15 +1,16 @@
 //! Mount-owned undo/redo history for a typed, observable value.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::VecDeque,
     fmt,
-    rc::Rc,
+    rc::{Rc, Weak},
     time::Duration,
 };
 
 use incular_animation::scheduler::{
-    FrameDeadlineHandle, current_frame_time, current_system_frame_time, schedule_frame_deadline,
+    FrameDeadlineHandle, current_frame_time, current_system_frame_time, schedule_frame,
+    schedule_frame_deadline,
 };
 use incular_core::{
     ChangeNotifierSubscription, ValueNotifier, reactivity::Subscription, time::Instant,
@@ -190,7 +191,11 @@ impl<T: Clone + PartialEq + 'static> From<UndoHistory<T>> for Widget {
             |_| MountedHistory::<T>::new(),
             move |state, _| {
                 state.configure(&tracked, widget.max_entries);
-                widget.child.clone()
+                let scope = state.undo_scope.get_or_init(|| {
+                    let client: Rc<dyn ValueUndoClient> = state.clone();
+                    Rc::new(ValueUndoScope(Rc::downgrade(&client)))
+                });
+                Widget::shared_environment_scope(scope.clone(), widget.child.clone())
             },
         )
     }
@@ -229,6 +234,7 @@ struct MountedHistory<T> {
     history: RefCell<History<T>>,
     capacity: Cell<Option<usize>>,
     internal_controller: UndoHistoryController,
+    undo_scope: OnceCell<Rc<ValueUndoScope>>,
     value_subscription: RefCell<Option<Subscription>>,
     focus_subscription: RefCell<Option<FocusNodeSubscription>>,
     command_subscriptions:
@@ -262,6 +268,7 @@ impl<T: Clone + PartialEq + 'static> MountedHistory<T> {
             }),
             capacity: Cell::new(None),
             internal_controller: UndoHistoryController::default(),
+            undo_scope: OnceCell::new(),
             value_subscription: RefCell::new(None),
             focus_subscription: RefCell::new(None),
             command_subscriptions: RefCell::new(None),
@@ -336,7 +343,9 @@ impl<T: Clone + PartialEq + 'static> MountedHistory<T> {
 
     fn publish(&self, config: &Tracked<T>) {
         let status = self.history.borrow().availability();
-        self.controller(config).set_value(status);
+        if self.controller(config).set_value(status) && config.focus.has_focus() {
+            schedule_frame();
+        }
     }
 
     fn record(self: &Rc<Self>) {
@@ -396,14 +405,14 @@ impl<T: Clone + PartialEq + 'static> MountedHistory<T> {
         self.publish(&config);
     }
 
-    fn apply(&self, direction: UndoDirection) {
+    fn apply(&self, direction: UndoDirection) -> bool {
         let Some(config) = self.config.borrow().clone() else {
-            return;
+            return false;
         };
         let next = {
             let mut history = self.history.borrow_mut();
             if history.entries.is_empty() {
-                return;
+                return false;
             }
             match direction {
                 UndoDirection::Undo => {
@@ -421,6 +430,7 @@ impl<T: Clone + PartialEq + 'static> MountedHistory<T> {
                 Some(next)
             }
         };
+        let changed = next.is_some();
         if let Some(next) = next {
             struct Trigger<'a>(&'a Cell<bool>, bool);
             impl Drop for Trigger<'_> {
@@ -436,5 +446,31 @@ impl<T: Clone + PartialEq + 'static> MountedHistory<T> {
             );
         }
         self.publish(&config);
+        changed
+    }
+}
+
+pub(crate) trait ValueUndoClient {
+    fn has_focus(&self) -> bool;
+    fn availability(&self) -> UndoHistoryValue;
+    fn handle(&self, direction: UndoDirection) -> bool;
+}
+
+pub(crate) struct ValueUndoScope(pub(crate) Weak<dyn ValueUndoClient>);
+
+impl<T: Clone + PartialEq + 'static> ValueUndoClient for MountedHistory<T> {
+    fn has_focus(&self) -> bool {
+        self.config
+            .borrow()
+            .as_ref()
+            .is_some_and(|config| config.focus.has_focus())
+    }
+
+    fn availability(&self) -> UndoHistoryValue {
+        self.history.borrow().availability()
+    }
+
+    fn handle(&self, direction: UndoDirection) -> bool {
+        self.apply(direction)
     }
 }

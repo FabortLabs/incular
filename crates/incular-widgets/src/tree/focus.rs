@@ -259,6 +259,43 @@ impl WidgetTree {
                     .is_none())
     }
 
+    fn value_undo_client_at(
+        &self,
+        mut id: ElementId,
+    ) -> Option<(ElementId, Rc<dyn crate::undo_history::ValueUndoClient>)> {
+        loop {
+            let entry = self.elements.get(id.0)?;
+            if let Some(scope) = entry.widget.environment_value::<crate::undo_history::ValueUndoScope>()
+                && let Some(client) = scope.0.upgrade()
+                && client.has_focus()
+            {
+                // This inherited marker is the child emitted by the
+                // mounted UndoHistory builder; expose the builder identity.
+                return Some((entry.parent?, client));
+            }
+            id = entry.parent?;
+        }
+    }
+
+    /// Status of the focus-containing, mounted value history in this tree.
+    #[doc(hidden)]
+    pub fn value_undo_status_at(&self, id: ElementId) -> Option<(ElementId, crate::UndoHistoryValue)> {
+        let (owner, client) = self.value_undo_client_at(id)?;
+        Some((owner, client.availability()))
+    }
+
+    /// Returns None without a mounted client; Some indicates whether the
+    /// selected client restored a different value.
+    #[doc(hidden)]
+    pub fn dispatch_value_undo_at(
+        &self,
+        id: ElementId,
+        direction: incular_platform::UndoDirection,
+    ) -> Option<bool> {
+        let (_, client) = self.value_undo_client_at(id)?;
+        Some(client.handle(direction))
+    }
+
     /// Returns the node installed by a mounted focus or editing widget.
     #[must_use]
     pub fn focus_node_at(&self, id: ElementId) -> Option<incular_gestures::FocusNode> {

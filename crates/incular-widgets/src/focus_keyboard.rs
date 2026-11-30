@@ -1075,6 +1075,36 @@ impl ExtendSelectionToLineBreakIntent {
     }
 }
 
+/// Framework default request to move back through the focused history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct UndoTextIntent {
+    pub cause: incular_text::SelectionChangedCause,
+}
+
+impl UndoTextIntent {
+    pub const KEYBOARD: Self = Self::new(incular_text::SelectionChangedCause::Keyboard);
+
+    #[must_use]
+    pub const fn new(cause: incular_text::SelectionChangedCause) -> Self {
+        Self { cause }
+    }
+}
+
+/// Framework default request to move forward through the focused history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RedoTextIntent {
+    pub cause: incular_text::SelectionChangedCause,
+}
+
+impl RedoTextIntent {
+    pub const KEYBOARD: Self = Self::new(incular_text::SelectionChangedCause::Keyboard);
+
+    #[must_use]
+    pub const fn new(cause: incular_text::SelectionChangedCause) -> Self {
+        Self { cause }
+    }
+}
+
 /// Requests copying the current selection, or cutting it after the
 /// clipboard write succeeds.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

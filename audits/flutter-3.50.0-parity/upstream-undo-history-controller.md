@@ -19,13 +19,11 @@ redo status pairs, and sends real platform undo to the retained
 editor. Blur and disposal both make an incoming request a no-op;
 the stale held focus handle cannot restore the disposed client.
 
-The first five originals remain partial. Flutter mounts an
-`UndoHistory<int>` and exposes a global client reference, while
-the Incular host chooses the current editor per window. The
-typed command outcomes and lifetime checks match for editors.
-The value-backed history's programmatic path is paired below;
-its global client and transport paths are separate comparisons.
-The shipping UIKit shell is not tested.
+The first transport checks used an editable text control.
+The integer state, mounted client identity and native command
+outputs are now compared separately below. Incular deliberately
+keeps the active client window-local; this does not claim a
+process-global API or proof of the shipping UIKit shell.
 
 ## Attaching the widget controller to an editor
 
@@ -67,5 +65,38 @@ baseline as it had not allowed the two groups to commit. The updated
 fixture pumps each 500 ms boundary and explicitly verifies that the
 one-entry limit prevents a second undo. Three typed checks, the
 editor controller and capacity checks, and the no-default-feature
-façade check passed. Keyboard and iOS client routing for ordinary
-values are not claimed in this batch.
+façade check passed. The focused keyboard and iOS boundary are
+verified separately below.
+
+
+## Keyboard and focused platform undo
+
+The unchanged :236, :333 and :386 originals each passed all six
+platform variants. The retained native fixture drives the same
+integers using the actual Control/Command-Z and Shift redo chords.
+Duplicate values do not add a step or arm a new timer. The
+onTriggered write does not record; an incorrect restored value
+is rejected by the debug assertion, including the nontext host
+path. An application action at the focused context still overrides
+the default using the typed undo intent with Keyboard cause.
+
+The unchanged :31, :66, :103, :437 and :531 originals passed.
+The native host selects the exact keyed mounted history when its
+node takes focus and loses the client on blur or disposal.
+iOS reports both availability flags, including immediately after a
+synchronous controller operation, and typed inbound undo/redo goes
+to the active history. Equal status does not repeat at the native
+boundary. Other target policies do not emit iOS commands.
+
+The authored pinned/natively mounted two-history probe follows the
+client from one keyed history to the other and verifies every
+integer after native undo. Removing the second history revokes its
+client. Refocusing the first resumes its own redo without affecting
+the removed history. Incular uses the owning window's focus and
+retained identity rather than an application-wide global object.
+
+Ten focused native typed cases, the existing editable controller and
+five native editor platform checks passed, as did the no-default
+façade check. The iOS tests compare the framework's typed transport
+boundary, not a physical UIKit device. The authored transfer fixture
+adds no original count.

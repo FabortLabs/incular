@@ -544,7 +544,7 @@ impl Runtime {
             ExtendSelectionToDocumentBoundaryIntent, ExtendSelectionToLineBreakIntent,
             ExtendSelectionToNextParagraphBoundaryIntent, ExtendSelectionToNextWordBoundaryIntent,
             ExtendSelectionVerticallyToAdjacentLineIntent, ExtendSelectionVerticallyToAdjacentPageIntent,
-            KeyEventResult, PasteTextIntent,
+            KeyEventResult, PasteTextIntent, RedoTextIntent, UndoTextIntent,
         };
         match intent {
             TextIntent::ExtendByCharacter { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
@@ -596,6 +596,8 @@ impl Runtime {
                 focused,
                 PasteTextIntent::new(SelectionChangedCause::Keyboard),
             ),
+            TextIntent::Undo => self.tree.dispatch_default_keyboard_intent(focused, UndoTextIntent::KEYBOARD),
+            TextIntent::Redo => self.tree.dispatch_default_keyboard_intent(focused, RedoTextIntent::KEYBOARD),
             _ => KeyEventResult::Ignored,
         }
     }
