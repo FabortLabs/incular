@@ -7390,3 +7390,8 @@ packages/flutter/test/widgets/list_view_test.dart	158	ListView itemExtent contro
 packages/flutter/test/widgets/list_view_test.dart	202	ListView large scroll jump	paired-mismatch	upstream-list-view-cache-lifecycle.md
 packages/flutter/test/widgets/list_view_test.dart	283	ListView can build out of underflow	paired-match	upstream-list-view-cache-lifecycle.md
 packages/flutter/test/widgets/list_view_test.dart	334	ListView can build out of overflow padding	paired-match	upstream-list-view-cache-lifecycle.md
+packages/flutter/test/widgets/list_view_test.dart	520	ListView clips if overflow is smaller than cacheExtent	paired-match	upstream-list-view-cache-lifecycle.md#clip-requests-and-changing-axis
+packages/flutter/test/widgets/list_view_test.dart	763	ListView does not clips if no overflow	paired-match	upstream-list-view-cache-lifecycle.md#clip-requests-and-changing-axis
+packages/flutter/test/widgets/list_view_test.dart	779	ListView (fixed extent) clips if overflow is smaller than cacheExtent	paired-match	upstream-list-view-cache-lifecycle.md#clip-requests-and-changing-axis
+packages/flutter/test/widgets/list_view_test.dart	807	ListView (fixed extent) does not clips if no overflow	paired-match	upstream-list-view-cache-lifecycle.md#clip-requests-and-changing-axis
+packages/flutter/test/widgets/list_view_test.dart	855	Updates viewport dimensions when scroll direction changes	paired-match	upstream-list-view-cache-lifecycle.md#clip-requests-and-changing-axis

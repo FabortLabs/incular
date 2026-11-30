@@ -17,3 +17,19 @@ pinned Flutter 3.50; all five mounted Incular tests also ran in
   the same 600 px constraints, with no stray visible children.
 - :334: a centered zero-size list still materializes its offstage
   padded row in the cache. Native geometry puts it at (408, 308).
+
+## Clip requests and changing axis
+
+Five further pinned originals passed. The native check captures real
+paint commands for all four cache/overflow combinations. A 500 px
+cache materializes every child in a 200 px viewport, but that alone
+neither causes nor suppresses clipping.
+
+- :520 and :779: the natural and fixed overflowing lists each emit a
+  single hard-edge rectangular clip, precisely the centered 800 × 200
+  viewport at (0, 200).
+- :763 and :807: on the same constraints the natural and fixed lists
+  with one 100 px row emit no clip.
+- :855: rebuilding the same controller's viewport from horizontal to
+  vertical and back publishes main-axis dimensions 100 → 200 → 100
+  and the correct axis in each frame.

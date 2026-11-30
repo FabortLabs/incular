@@ -186,3 +186,87 @@ fn the_cache_materializes_padded_content_even_at_zero_viewport_extent() {
     let bounds = tree.element_bounds(padded).unwrap();
     assert_eq!(bounds.origin, Offset::new(408., 308.));
 }
+
+#[test]
+fn cache_size_does_not_force_or_suppress_a_viewport_paint_clip() {
+    use incular_core::Rect;
+    use incular_rendering::PaintCommand;
+
+    for fixed in [false, true] {
+        for overflow in [false, true] {
+            let heights: &[f32] = match (fixed, overflow) {
+                (_, false) => &[100.],
+                (false, true) => &[90., 110., 80.],
+                (true, true) => &[100., 100., 100.],
+            };
+            let list = ListView::new(heights.iter().enumerate().map(|(index, height)| {
+                Widget::from(
+                    SizedBox::new()
+                        .height(*height)
+                        .child(Widget::box_(Size::new(10., 10.), Color::WHITE)),
+                )
+                .with_key(row_key(index))
+            }))
+            .cache_extent(500.);
+            let list = if fixed { list.item_extent(100.) } else { list };
+
+            let mut tree = WidgetTree::new();
+            tree.mount(direction(Center::new(
+                SizedBox::new().height(200.).child(list),
+            )))
+            .unwrap();
+            frame(&mut tree, Instant::now());
+            let last = tree.element_with_key(&row_key(heights.len() - 1));
+            assert!(last.is_some(), "all children are cached");
+            let clips = tree
+                .paint()
+                .commands()
+                .iter()
+                .filter_map(|command| match command {
+                    PaintCommand::PushClip { rect } => Some(*rect),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let expected = Rect::from_origin_size(Offset::new(0., 200.), Size::new(800., 200.));
+            if overflow {
+                assert_eq!(clips, [expected], "fixed={fixed}");
+            } else {
+                assert!(clips.is_empty(), "fixed={fixed}: {clips:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn retained_list_position_publishes_the_new_dimension_for_each_axis() {
+    use incular_config::Axis;
+
+    let controller = ScrollController::new();
+    let scene = |axis| {
+        let content = ListView::new([SizedBox::square(50.)])
+            .controller(controller.clone())
+            .item_extent(50.)
+            .scroll_direction(axis);
+        direction(Center::new(
+            SizedBox::new().width(100.).height(200.).child(content),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(Axis::Horizontal)).unwrap();
+    let at = Instant::now();
+    for (step, (axis, extent)) in [
+        (Axis::Horizontal, 100.),
+        (Axis::Vertical, 200.),
+        (Axis::Horizontal, 100.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if step > 0 {
+            tree.update(root, scene(axis)).unwrap();
+        }
+        frame(&mut tree, at + Duration::from_millis(step as u64 * 16));
+        assert_eq!(controller.metrics().viewport_dimension, extent);
+        assert_eq!(controller.metrics().axis, axis);
+    }
+}
