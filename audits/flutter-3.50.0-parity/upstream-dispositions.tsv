@@ -7152,3 +7152,5 @@ packages/flutter/test/widgets/dismissible_test.dart	698	Horizontal fling less th
 packages/flutter/test/widgets/dismissible_test.dart	711	Vertical fling less than threshold	paired-match	upstream-dismissible-list-axis.md#confirmation-update-callbacks-and-short-gestures
 packages/flutter/test/widgets/dismissible_test.dart	724	confirmDismiss returns values: true, false, null	paired-match	upstream-dismissible-list-axis.md#confirmation-update-callbacks-and-short-gestures
 packages/flutter/test/widgets/dismissible_test.dart	1073	onUpdate	paired-match	upstream-dismissible-list-axis.md#confirmation-update-callbacks-and-short-gestures
+packages/flutter/test/widgets/dismissible_test.dart	611	dismissing bottom then top (smoketest)	paired-match	upstream-dismissible-collapse.md#consecutive-dismissals-and-retained-row-diagnostic
+packages/flutter/test/widgets/dismissible_test.dart	921	setState that does not remove the Dismissible from tree should throw Error	paired-match	upstream-dismissible-collapse.md#consecutive-dismissals-and-retained-row-diagnostic

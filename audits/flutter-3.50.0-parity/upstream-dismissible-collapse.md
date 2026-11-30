@@ -16,3 +16,21 @@ background stays at 100 by 100, the other background is unmounted,
 and only the collapse axis becomes smaller.
 
 All 16 focused Dismissible tests passed after the fix.
+
+## Consecutive dismissals and retained-row diagnostic
+
+The exact pinned column smoke case (line 611) removes the lower
+foreground first and then the upper foreground without an intervening
+owner rebuild. The native counterpart runs both timed gestures in
+one mounted column. The remaining upper foreground stays mounted
+until its own slide, then both are absent.
+
+The exact Flutter contract test (line 921) passed. The native
+regression initially failed because the owner could rebuild and
+keep the already dismissed row with the same key, restoring the
+foreground with no diagnostic. Debug builds now detect a finished
+resize when a new description still targets that same retained
+row. The assertion includes the removal instructions. Correct
+removal and the release build path do not add this check. All 27
+focused widget tests passed, including the existing gesture and
+collapse tests and the new diagnostic.

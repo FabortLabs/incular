@@ -661,10 +661,19 @@ struct MountedDismissible {
 impl MountedDismissible {
     fn view(&self, config: &Rc<Dismissible>) -> Widget {
         let mut current = self.view.borrow_mut();
-        if let Some((previous, _, view)) = current.as_ref()
-            && Rc::ptr_eq(previous, config)
-        {
-            return view.clone();
+        if let Some((previous, state, view)) = current.as_ref() {
+            if Rc::ptr_eq(previous, config) {
+                return view.clone();
+            }
+            // A completed collapse is valid until the owner rebuilds.
+            // At that point this keyed slot must be removed rather than
+            // receiving a replacement description for the same row.
+            debug_assert!(
+                !(state.resizing.get() && state.dismissed.get()),
+                "A dismissed Dismissible widget is still part of the tree.\n\
+                 Make sure to implement the onDismissed handler and to immediately remove the \
+                 Dismissible widget from the application once that handler has fired."
+            );
         }
         if let Some((_, old, _)) = current.take() {
             old.deactivate();
@@ -707,7 +716,10 @@ impl DismissState {
 
 impl From<Dismissible> for Widget {
     fn from(value: Dismissible) -> Self {
-        if matches!(value.confirm_dismiss, Some(ConfirmDismiss::Async(_))) {
+        // Debug builds keep the row's dismissal state across descriptions
+        // long enough to diagnose a retained, completed collapse.
+        if cfg!(debug_assertions) || matches!(value.confirm_dismiss, Some(ConfirmDismiss::Async(_)))
+        {
             let config = Rc::new(value);
             Widget::mount_scoped_builder(
                 |_| MountedDismissible::default(),
