@@ -138,7 +138,7 @@ impl LazyBoxBuilder {
     }
 }
 
-fn recover_child<T>(
+pub(super) fn recover_child<T>(
     slot: usize,
     separated: bool,
     build: impl FnOnce() -> T,
@@ -167,7 +167,7 @@ fn recover_child<T>(
                     "while building {builder} at index {index}"
                 )));
             FlutterError::report_error(&details);
-            failed(crate::ErrorWidget::with_message(message).into())
+            failed(crate::ErrorWidget::from_build_error(&details, message))
         }
     }
 }

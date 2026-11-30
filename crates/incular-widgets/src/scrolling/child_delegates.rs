@@ -166,7 +166,8 @@ impl SliverChildDelegate for SliverChildBuilderDelegate {
         if self.child_count.is_some_and(|count| index >= count) {
             return None;
         }
-        (self.builder)(index).map(|child| self.wrapping.wrap(child, index))
+        super::lazy_builders::recover_child(index, false, || (self.builder)(index), Some)
+            .map(|child| self.wrapping.wrap(child, index))
     }
 
     fn estimated_child_count(&self) -> usize {

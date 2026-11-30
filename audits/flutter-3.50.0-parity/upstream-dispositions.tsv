@@ -7459,3 +7459,8 @@ packages/flutter/test/widgets/slivers_test.dart	902	ignores pointer events	paire
 packages/flutter/test/widgets/slivers_test.dart	929	ignoring only block semantics actions	paired-match	upstream-sliver-visibility-policy.md
 packages/flutter/test/widgets/slivers_test.dart	948	ignores nothing	paired-match	upstream-sliver-visibility-policy.md
 packages/flutter/test/widgets/slivers_test.dart	978	ensure semantics	paired-match	upstream-sliver-visibility-policy.md
+packages/flutter/test/widgets/slivers_test.dart	629	Can override ErrorWidget.build	paired-match	upstream-sliver-child-builders.md
+packages/flutter/test/widgets/slivers_test.dart	1013	SliverList handles 0 scrollOffsetCorrection	paired-match	upstream-sliver-child-builders.md
+packages/flutter/test/widgets/slivers_test.dart	1128	SliverList.builder can build children	paired-match	upstream-sliver-child-builders.md
+packages/flutter/test/widgets/slivers_test.dart	1163	SliverList.builder can build children	paired-match	upstream-sliver-child-builders.md
+packages/flutter/test/widgets/slivers_test.dart	1198	SliverList.separated can build children	paired-match	upstream-sliver-child-builders.md

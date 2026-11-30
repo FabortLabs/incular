@@ -5,9 +5,9 @@ use incular_animation::Curve;
 use incular_config::{Alignment, Clip, EdgeInsets};
 use incular_config::{MainAxisSize, TextDirection};
 use incular_core::finite_non_negative;
-use incular_core::{Color, Offset, Rect, Size};
+use incular_core::{Color, FlutterErrorDetails, Offset, Rect, Size};
 use incular_text::{FontWeight, TextStyle};
-use std::f32::consts::FRAC_PI_4;
+use std::{cell::RefCell, f32::consts::FRAC_PI_4, rc::Rc};
 use std::time::Duration;
 use typed_builder::TypedBuilder;
 
@@ -81,6 +81,22 @@ impl From<Expansible> for Widget {
     }
 }
 
+type ErrorWidgetFactory = Rc<dyn Fn(&FlutterErrorDetails) -> Widget>;
+
+thread_local! {
+    static ERROR_WIDGET_FACTORY: RefCell<Option<ErrorWidgetFactory>> = const { RefCell::new(None) };
+}
+
+struct RestoreErrorWidgetFactory(Option<ErrorWidgetFactory>);
+
+impl Drop for RestoreErrorWidgetFactory {
+    fn drop(&mut self) {
+        ERROR_WIDGET_FACTORY.with(|factory| {
+            let _ = factory.replace(self.0.take());
+        });
+    }
+}
+
 /// Displays framework build or layout runtime errors cleanly on screen.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct ErrorWidget {
@@ -112,6 +128,23 @@ impl ErrorWidget {
             message: message.into(),
             ..Self::default()
         }
+    }
+
+    /// Overrides the error fallback for an operation on this UI thread.
+    /// Nesting and unwinding restore the previous factory automatically;
+    /// framework error reporting is independent of the chosen widget.
+    pub fn with_builder<T>(
+        builder: impl Fn(&FlutterErrorDetails) -> Widget + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        let previous = ERROR_WIDGET_FACTORY.with(|factory| factory.replace(Some(Rc::new(builder))));
+        let _restore = RestoreErrorWidgetFactory(previous);
+        operation()
+    }
+
+    pub(crate) fn from_build_error(details: &FlutterErrorDetails, message: &str) -> Widget {
+        let builder = ERROR_WIDGET_FACTORY.with(|factory| factory.borrow().clone());
+        builder.map_or_else(|| Self::with_message(message).into(), |builder| builder(details))
     }
 
     /// Overrides the minimum text width required to use horizontal padding.
