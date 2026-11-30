@@ -117,6 +117,20 @@ struct NavigatorObserverEntry {
     callback: Box<dyn Fn(NavigationEvent)>,
 }
 
+/// Snapshot of one committed active adjacency, independent of reentrant
+/// callbacks between the legacy individual observer events.
+#[derive(Clone, Copy)]
+pub(crate) enum RoutePairChange {
+    Pushed,
+    Popped,
+}
+
+type RoutePairCallback = dyn Fn(RoutePairChange, &Route, &Route);
+
+pub(crate) struct RoutePairObserver {
+    _callback: Rc<RoutePairCallback>,
+}
+
 /// Effects owned by one committed stack mutation.
 ///
 /// Collected while the state borrow is held, dispatched after it ends:
@@ -540,6 +554,7 @@ struct NavigatorState {
     clip_behavior: Option<Clip>,
     route_directional_traversal_edge_behavior: Option<TraversalEdgeBehavior>,
     observers: Vec<std::rc::Weak<NavigatorObserverEntry>>,
+    route_pair_observers: Vec<std::rc::Weak<RoutePairCallback>>,
     on_did_remove_page: Option<PageRemovalCallback>,
     /// Flutter `Navigator.transitionDelegate`; `None` uses
     /// [`crate::DefaultTransitionDelegate`].
@@ -565,6 +580,10 @@ pub(crate) struct WeakNavigator(std::rc::Weak<RefCell<NavigatorState>>);
 impl WeakNavigator {
     pub(crate) fn upgrade(&self) -> Option<Navigator> {
         self.0.upgrade().map(|state| Navigator { state })
+    }
+
+    pub(crate) fn points_to(&self, navigator: &Navigator) -> bool {
+        self.0.as_ptr() == Rc::as_ptr(&navigator.state)
     }
 }
 
@@ -685,6 +704,45 @@ impl Navigator {
             .observers
             .push(Rc::downgrade(&entry));
         NavigatorObserver { entry }
+    }
+
+    pub(crate) fn observe_route_pairs(
+        &self,
+        callback: impl Fn(RoutePairChange, &Route, &Route) + 'static,
+    ) -> RoutePairObserver {
+        let callback: Rc<RoutePairCallback> = Rc::new(callback);
+        self.state.borrow_mut().route_pair_observers.push(Rc::downgrade(&callback));
+        RoutePairObserver { _callback: callback }
+    }
+
+    fn notify_route_pair(
+        &self,
+        events: &[NavigationEvent],
+        pending: &mut Option<Box<dyn Any + Send>>,
+    ) {
+        let observers = {
+            let mut state = self.state.borrow_mut();
+            if state.route_pair_observers.is_empty() {
+                return;
+            }
+            state.route_pair_observers.retain(|entry| entry.strong_count() != 0);
+            state.route_pair_observers.iter().filter_map(std::rc::Weak::upgrade).collect::<Vec<_>>()
+        };
+        for (index, event) in events.iter().enumerate() {
+            let NavigationEvent::ActiveRouteChanged {
+                previous: Some(previous), current: Some(current),
+            } = event else { continue };
+            let change = events[..index].iter().rev().find_map(|event| match event {
+                NavigationEvent::Pushed { route } if route.id == current.id => Some(RoutePairChange::Pushed),
+                NavigationEvent::Popped { route } if route.id == previous.id => Some(RoutePairChange::Popped),
+                _ => None,
+            });
+            if let Some(change) = change {
+                for observer in &observers {
+                    deliver_isolated(pending, || observer(change, previous, current));
+                }
+            }
+        }
     }
 
     /// Notifies observers of one committed event. Each observer runs
@@ -817,6 +875,7 @@ impl Navigator {
             deliver_isolated(&mut pending, move || callback(page));
         }
         announcements.dispatch_popped_next(&mut pending);
+        self.notify_route_pair(&effects.events, &mut pending);
         for event in effects.events {
             self.notify(event, &mut pending);
         }

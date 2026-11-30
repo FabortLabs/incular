@@ -1,0 +1,145 @@
+use std::{cell::RefCell, rc::Rc};
+
+use incular_navigation::{Navigator, Route, RouteAware, RouteAwareCallbacks, RouteObserver};
+use incular_widgets::SizedBox;
+
+type Log = Rc<RefCell<Vec<(&'static str, &'static str)>>>;
+
+fn page(name: &'static str) -> Route {
+    Route::new(name, SizedBox::shrink())
+}
+
+fn listener(name: &'static str, log: &Log) -> Rc<dyn RouteAware> {
+    let hook = |event| {
+        let log = log.clone();
+        move || log.borrow_mut().push((name, event))
+    };
+    Rc::new(
+        RouteAwareCallbacks::new()
+            .on_push(hook("push"))
+            .on_push_next(hook("push next"))
+            .on_pop(hook("pop"))
+            .on_pop_next(hook("pop next")),
+    )
+}
+
+fn mounted_observer() -> (Navigator, RouteObserver, Log) {
+    let navigator = Navigator::new();
+    let observer = RouteObserver::for_pages();
+    observer.attach(&navigator);
+    (navigator, observer, Log::default())
+}
+
+/// routes_test.dart:427
+#[test]
+fn page_observer_notifies_the_correct_listeners_in_flutter_order() {
+    let (navigator, observer, log) = mounted_observer();
+    let one = listener("one", &log);
+    let two = listener("two", &log);
+    let first = navigator.push(page("one"));
+    observer.subscribe(&one, first);
+    let second = navigator.push(page("two"));
+    observer.subscribe(&two, second);
+    navigator.pop().unwrap();
+    assert_eq!(
+        *log.borrow(),
+        [
+            ("one", "push"),
+            ("one", "push next"),
+            ("two", "push"),
+            ("one", "pop next"),
+            ("two", "pop"),
+        ]
+    );
+}
+
+/// routes_test.dart:447
+#[test]
+fn a_nonpage_route_neither_covers_nor_uncovers_a_page_for_the_page_observer() {
+    let (navigator, observer, log) = mounted_observer();
+    let one = listener("one", &log);
+    observer.subscribe(&one, navigator.push(page("one")));
+    let popup = navigator.push(page("popup").popup(None));
+    assert_eq!(navigator.current().unwrap().id, popup);
+    navigator.pop().unwrap();
+    assert_eq!(*log.borrow(), [("one", "push")]);
+}
+
+/// routes_test.dart:462
+#[test]
+fn duplicate_subscription_is_idempotent() {
+    let (navigator, observer, log) = mounted_observer();
+    let one = listener("one", &log);
+    let page = navigator.push(page("one"));
+    observer.subscribe(&one, page);
+    observer.subscribe(&one, page);
+    assert_eq!(*log.borrow(), [("one", "push")]);
+}
+
+/// routes_test.dart:471
+#[test]
+fn unsubscribing_removes_a_listener_from_every_watched_page() {
+    let (navigator, observer, log) = mounted_observer();
+    let one = listener("one", &log);
+    let first = navigator.push(page("one"));
+    let second = navigator.push(page("two"));
+    observer.subscribe(&one, first);
+    observer.subscribe(&one, second);
+    observer.unsubscribe(&one);
+    navigator.pop().unwrap();
+    navigator.push(page("new top"));
+    assert_eq!(*log.borrow(), [("one", "push"), ("one", "push")]);
+}
+
+/// routes_test.dart:489
+#[test]
+fn route_observation_ends_only_when_its_last_listener_unsubscribes() {
+    let (navigator, observer, log) = mounted_observer();
+    let one = listener("one", &log);
+    let two = listener("two", &log);
+    let pages = [navigator.push(page("one")), navigator.push(page("two"))];
+    for id in pages {
+        observer.subscribe(&one, id);
+        observer.subscribe(&two, id);
+        assert!(observer.is_observing(id));
+    }
+    observer.unsubscribe(&one);
+    assert!(pages.into_iter().all(|id| observer.is_observing(id)));
+    observer.unsubscribe(&two);
+    assert!(pages.into_iter().all(|id| !observer.is_observing(id)));
+    assert_eq!(
+        *log.borrow(),
+        [
+            ("one", "push"),
+            ("two", "push"),
+            ("one", "push"),
+            ("two", "push"),
+        ]
+    );
+}
+
+#[test]
+fn a_page_observer_does_not_confuse_identical_route_ids_from_different_navigators() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let (navigator, observer, log) = mounted_observer();
+    observer.attach(&navigator); // Reattaching the same instance is idempotent.
+    let one = listener("original", &log);
+    let first = navigator.push(page("original"));
+    observer.subscribe(&one, first);
+    let replacement = Navigator::new();
+    assert!(catch_unwind(AssertUnwindSafe(|| observer.attach(&replacement))).is_err());
+    let same_id = replacement.push(page("same id"));
+    assert_eq!(first, same_id);
+    navigator.push(page("second"));
+    assert_eq!(
+        *log.borrow(),
+        [("original", "push"), ("original", "push next")]
+    );
+
+    drop(navigator);
+    observer.attach(&replacement);
+    assert!(!observer.is_observing(same_id));
+    replacement.push(page("next"));
+    assert_eq!(log.borrow().len(), 2);
+}

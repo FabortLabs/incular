@@ -12,7 +12,8 @@ use std::{
 use incular_core::reactivity::DependencySource;
 use incular_widgets::BuildContext;
 
-use super::{NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, RouteSettings};
+use super::{NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, RoutePresentation, RouteSettings};
+use crate::navigator::{RoutePairChange, RoutePairObserver, WeakNavigator};
 
 /// The result of asking a modal route whether a Back request should pop it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -417,6 +418,8 @@ impl RouteAware for RouteAwareCallbacks {
 struct ObserverInner {
     subscribers: RefCell<HashMap<RouteId, Vec<Weak<dyn RouteAware>>>>,
     navigators: RefCell<Vec<NavigatorObserver>>,
+    page_navigator: RefCell<Option<(WeakNavigator, RoutePairObserver)>>,
+    page_routes_only: bool,
 }
 
 impl ObserverInner {
@@ -472,10 +475,65 @@ impl RouteObserver {
         Self::default()
     }
 
+    /// Observes only transitions between page routes, like Flutter's
+    /// `RouteObserver<PageRoute>`. A popup or dialog covering a page does
+    /// not trigger its page-aware callbacks. Like Flutter's observer, a
+    /// page observer attaches to one live navigator at a time.
+    #[must_use]
+    pub fn for_pages() -> Self {
+        Self {
+            inner: Rc::new(ObserverInner {
+                page_routes_only: true,
+                ..ObserverInner::default()
+            }),
+        }
+    }
+
     /// Observes `navigator` (Flutter's `Navigator.observers`) for as long as
     /// this observer lives.
     pub fn attach(&self, navigator: &Navigator) {
         let inner = Rc::downgrade(&self.inner);
+        if self.inner.page_routes_only {
+            let mut attachment = self.inner.page_navigator.borrow_mut();
+            if let Some((owner, _)) = &*attachment {
+                if owner.points_to(navigator) {
+                    return;
+                }
+                // The route keys are local to one navigator's session.
+                // Accept reattachment after that owner is gone, but never
+                // make two unrelated routes with the same ID share listeners.
+                assert!(
+                    owner.upgrade().is_none(),
+                    "a page route observer cannot attach to two live navigators"
+                );
+                self.inner.subscribers.borrow_mut().clear();
+            }
+            let token = navigator.observe_route_pairs(move |change, previous, current| {
+                let Some(inner) = inner.upgrade() else { return };
+                if !matches!(previous.presentation, RoutePresentation::Page { .. })
+                    || !matches!(current.presentation, RoutePresentation::Page { .. })
+                {
+                    return;
+                }
+                match change {
+                    RoutePairChange::Pushed => {
+                        for aware in inner.subscribers_of(previous.id) {
+                            aware.did_push_next();
+                        }
+                    }
+                    RoutePairChange::Popped => {
+                        for aware in inner.subscribers_of(current.id) {
+                            aware.did_pop_next();
+                        }
+                        for aware in inner.subscribers_of(previous.id) {
+                            aware.did_pop();
+                        }
+                    }
+                }
+            });
+            *attachment = Some((navigator.downgrade(), token));
+            return;
+        }
         let pending = Cell::new(None::<PendingTransition>);
         let token = navigator.observe(move |event| {
             let Some(inner) = inner.upgrade() else {

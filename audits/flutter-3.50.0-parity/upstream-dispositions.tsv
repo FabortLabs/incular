@@ -6208,3 +6208,8 @@ packages/flutter/test/widgets/routes_test.dart	710	secondary animation is kDismi
 packages/flutter/test/widgets/routes_test.dart	934	secondary animation is triggered when pop initial route	paired-match	upstream-route-transition-endpoints.md#secondary-animation-before-and-after-removal
 packages/flutter/test/widgets/routes_test.dart	799	secondary animation is kDismissed after train hopping finishes and pop	paired-match	upstream-route-transition-endpoints.md#mid-flight-replacement-and-secondary-handoff
 packages/flutter/test/widgets/routes_test.dart	868	secondary animation is kDismissed when train hopping is interrupted	paired-match	upstream-route-transition-endpoints.md#mid-flight-replacement-and-secondary-handoff
+packages/flutter/test/widgets/routes_test.dart	427	calls correct listeners	paired-match	upstream-page-route-observers.md
+packages/flutter/test/widgets/routes_test.dart	447	does not call listeners for non-PageRoute	paired-match	upstream-page-route-observers.md
+packages/flutter/test/widgets/routes_test.dart	462	does not call listeners when already subscribed	paired-match	upstream-page-route-observers.md
+packages/flutter/test/widgets/routes_test.dart	471	does not call listeners when unsubscribed	paired-match	upstream-page-route-observers.md
+packages/flutter/test/widgets/routes_test.dart	489	releases reference to route when unsubscribed	paired-match	upstream-page-route-observers.md
