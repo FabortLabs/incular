@@ -53,3 +53,14 @@ once and reads `can_pop == false` in its own route context. Exact 150 ms
 and 200 ms checkpoints and an additional animation-completion control
 preserve that count and element identity. Thirty-four nearby navigation,
 paint, pointer, accessibility-focus and tap-region tests passed.
+
+## A stateful page during push and pop
+
+Unchanged Flutter :148 passed. The mounted native case uses real tap
+targets and a page route with the same ease-out slide and first-frame
+offstage gate. It confirms that Y is retained but hidden at the zero
+sample, X and Y are visible at 10, 20 and 30 ms, and settling the push
+only hides X. Tapping Y then shows both pages while the pop animates;
+the settled pop removes Y and reveals the original X element. The
+mounted builders actually run once each, with no reconstruction of
+the retained page. No production change was needed for this match.

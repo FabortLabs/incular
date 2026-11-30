@@ -6156,3 +6156,4 @@ packages/flutter/test/widgets/navigator_test.dart	3079	Can provide custom onGene
 packages/flutter/test/widgets/navigator_test.dart	2394	Routes don't rebuild just because their animations ended	paired-match	upstream-navigator-named-retention.md#replacing-a-route-during-its-animation
 packages/flutter/test/widgets/navigator_test.dart	2795	Popping immediately after pushing doesn't crash	paired-match	upstream-navigator-push-input.md#immediate-push-and-pop
 packages/flutter/test/widgets/navigator_test.dart	3290	Wrapping TickerMode can turn off ticking in routes	paired-match	upstream-navigator-ticker-mode.md
+packages/flutter/test/widgets/navigator_test.dart	148	Can navigator navigate to and from a stateful widget	paired-match	upstream-navigator-named-retention.md#a-stateful-page-during-push-and-pop
