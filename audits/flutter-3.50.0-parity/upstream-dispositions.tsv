@@ -6549,3 +6549,4 @@ packages/flutter/test/widgets/navigator_test.dart	2905	OverlayEntry of topmost i
 packages/flutter/test/widgets/navigator_test.dart	2931	OverlayEntry of topmost route is set to opaque after Push	paired-match	upstream-navigator-initial-routes.md#route-entry-opacity
 packages/flutter/test/widgets/navigator_test.dart	2960	OverlayEntry of topmost route is set to opaque after Replace	paired-match	upstream-navigator-initial-routes.md#route-entry-opacity
 packages/flutter/test/widgets/navigator_test.dart	4880	pages remove and add trigger observer in the right order	paired-match	upstream-navigator-declarative-observers.md
+packages/flutter/test/widgets/navigator_test.dart	4975	Can reuse NavigatorObserver in rebuilt tree	paired-match	upstream-navigator-declarative-observers.md#mounted-observer-ownership

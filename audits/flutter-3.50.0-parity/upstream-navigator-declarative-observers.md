@@ -20,3 +20,16 @@ The public push and pop events now carry the captured predecessor.
 The mounted Navigator, dialog, bulk replacement, and accessibility
 regression fixtures passed, as did the focused navigation, route-result,
 and imperative observer suites.
+
+## Mounted observer ownership
+
+The unchanged Flutter :4975 passed. The native fixture puts a single
+reusable observer on real outlets in a retained widget tree, rebuilds
+without a key under a new parent, clears the tree while keeping the
+old Navigator handles alive, then reinserts the keyed outlet under a
+new parent. It checks the actual owner and keyed element identity.
+Only the currently mounted navigator delivers new notifications;
+merely composing an unused outlet or mutating a detached old stack
+does not notify. A second fixture verifies late disposal cannot
+detach another navigator's newer lease. Both passed together with
+35 neighboring Navigator regressions.

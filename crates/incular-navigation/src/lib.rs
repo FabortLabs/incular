@@ -26,6 +26,8 @@ pub use navigator::{
     Navigator, NavigatorObserver, PendingRoute, PopDecision, PopResult, RouteAnnouncement, RouteLifetime,
     RouteLifetimeSubscription, UserGestureEvent, UserGestureObserver,
 };
+#[doc(hidden)]
+pub use navigator::NavigatorObserverMount;
 pub use presentation::{
     BottomSheet, BottomSheetBuilder, DelegatedTransition, Dialog, DialogBuilder, ModalBarrier,
     ModalBarrierBuilder,

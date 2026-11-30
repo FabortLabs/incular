@@ -118,6 +118,13 @@ pub enum PopResult {
 
 struct NavigatorObserverEntry {
     callback: Box<dyn Fn(NavigationEvent)>,
+    attachment: RefCell<Option<ObserverAttachment>>,
+    generation: std::cell::Cell<u64>,
+}
+
+struct ObserverAttachment {
+    owner: WeakNavigator,
+    generation: u64,
 }
 
 /// Snapshot of one committed active adjacency, independent of reentrant
@@ -448,14 +455,93 @@ impl fmt::Debug for RouteLifetimeSubscription {
 /// automatically unregisters its callback without exposing implementation
 /// identities in the public API.
 #[must_use]
+#[derive(Clone)]
 pub struct NavigatorObserver {
     entry: Rc<NavigatorObserverEntry>,
 }
+
 impl NavigatorObserver {
-    /// Returns whether this retained subscription is still alive.
+    /// Creates an observer that can be reused across mounted navigators.
+    #[must_use]
+    pub fn new(callback: impl Fn(NavigationEvent) + 'static) -> Self {
+        Self {
+            entry: Rc::new(NavigatorObserverEntry {
+                callback: Box::new(callback),
+                attachment: RefCell::new(None),
+                generation: std::cell::Cell::new(0),
+            }),
+        }
+    }
+
+    /// The navigator currently delivering this observer's events.
+    #[must_use]
+    pub fn navigator(&self) -> Option<Navigator> {
+        self.entry.attachment.borrow().as_ref()?.owner.upgrade()
+    }
+
+    /// Whether the observer is currently attached to a live navigator.
     #[must_use]
     pub fn is_active(&self) -> bool {
-        Rc::strong_count(&self.entry) != 0
+        self.navigator().is_some()
+    }
+
+    /// Installs this observer for one mounted presenter. A remount takes
+    /// ownership even if the old mount's disposal is delivered later in
+    /// the same tree update; its stale lease cannot detach the new owner.
+    #[doc(hidden)]
+    pub fn bind_mounted(&self, navigator: &Navigator) -> NavigatorObserverMount {
+        NavigatorObserverMount {
+            observer: self.clone(),
+            generation: self.attach(navigator),
+        }
+    }
+
+    fn attach(&self, navigator: &Navigator) -> u64 {
+        let generation = self.entry.generation.get().checked_add(1).expect("observer generation exhausted");
+        self.entry.generation.set(generation);
+        let previous = self.entry.attachment.replace(Some(ObserverAttachment {
+            owner: navigator.downgrade(),
+            generation,
+        }));
+        let weak = Rc::downgrade(&self.entry);
+        if let Some(previous) = previous {
+            if previous.owner.points_to(navigator) {
+                // The registration stays in place so attaching the same
+                // handle on reinsertion neither duplicates nor reorders it.
+                return generation;
+            }
+            if let Some(previous) = previous.owner.upgrade() {
+                previous.state.borrow_mut().observers.retain(|entry| !entry.ptr_eq(&weak));
+            }
+        }
+        navigator.state.borrow_mut().observers.push(weak);
+        generation
+    }
+
+    fn detach(&self, generation: u64) {
+        let mut attachment = self.entry.attachment.borrow_mut();
+        if attachment.as_ref().is_none_or(|current| current.generation != generation) {
+            return;
+        }
+        let owner = attachment.take().and_then(|current| current.owner.upgrade());
+        drop(attachment);
+        if let Some(owner) = owner {
+            let weak = Rc::downgrade(&self.entry);
+            owner.state.borrow_mut().observers.retain(|entry| !entry.ptr_eq(&weak));
+        }
+    }
+}
+
+/// Mount ownership of a reusable [NavigatorObserver].
+#[doc(hidden)]
+pub struct NavigatorObserverMount {
+    observer: NavigatorObserver,
+    generation: u64,
+}
+
+impl Drop for NavigatorObserverMount {
+    fn drop(&mut self) {
+        self.observer.detach(self.generation);
     }
 }
 impl fmt::Debug for NavigatorObserver {
@@ -744,14 +830,9 @@ impl Navigator {
     /// registered callbacks and allows a child navigator to disappear without
     /// explicit observer bookkeeping.
     pub fn observe(&self, callback: impl Fn(NavigationEvent) + 'static) -> NavigatorObserver {
-        let entry = Rc::new(NavigatorObserverEntry {
-            callback: Box::new(callback),
-        });
-        self.state
-            .borrow_mut()
-            .observers
-            .push(Rc::downgrade(&entry));
-        NavigatorObserver { entry }
+        let observer = NavigatorObserver::new(callback);
+        observer.attach(self);
+        observer
     }
 
     pub(crate) fn observe_route_pairs(
@@ -807,8 +888,17 @@ impl Navigator {
                 .collect::<Vec<_>>()
         };
         for observer in observers {
-            let event = event.clone();
-            deliver_isolated(pending, move || (observer.callback)(event));
+            // Another observer may have reattached this handle during
+            // delivery. Only its current owner can still notify it.
+            let attached_here = observer
+                .attachment
+                .borrow()
+                .as_ref()
+                .is_some_and(|attachment| attachment.owner.points_to(self));
+            if attached_here {
+                let event = event.clone();
+                deliver_isolated(pending, move || (observer.callback)(event));
+            }
         }
     }
 

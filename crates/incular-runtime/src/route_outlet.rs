@@ -51,7 +51,8 @@ use incular_animation::{AnimationController, Tween};
 use incular_config::Constraints;
 use incular_core::IdGenerator;
 use incular_navigation::{
-    ModalBarrier, ModalRoute, Navigator, PageEntering, PopResult, Route, RouteId, RoutePresentation,
+    ModalBarrier, ModalRoute, Navigator, NavigatorObserver, PageEntering, PopResult, Route, RouteId,
+    RoutePresentation,
     RouteBarrierBuilder, RouteBarrierDetails, RouteTransition,
 };
 use incular_rendering::DisplayList;
@@ -372,6 +373,7 @@ struct NotifiedNavigator {
 pub struct RouteOutlet {
     navigator: Navigator,
     navigator_context: Rc<Navigator>,
+    mounted_observers: Rc<[NavigatorObserver]>,
     barrier_dismiss_scope: Rc<ModalBarrierDismissScope>,
     focus: RouteFocusState,
     accessibility: Option<RouteAccessibility>,
@@ -517,6 +519,7 @@ impl RouteOutlet {
         Self {
             navigator: navigator.clone(),
             navigator_context: Rc::new(navigator.clone()),
+            mounted_observers: Rc::from([]),
             barrier_dismiss_scope: ModalBarrierDismissScope::new({
                 let navigator = navigator.clone();
                 move || {
@@ -843,6 +846,15 @@ impl RouteOutlet {
         self.host_overlay_routes
     }
 
+    /// Configures reusable observers for this outlet's mounted lifetime.
+    /// Merely composing or retaining an unmounted outlet does not attach
+    /// them. Existing history is not replayed.
+    #[must_use]
+    pub fn with_observers(mut self, observers: impl IntoIterator<Item = NavigatorObserver>) -> Self {
+        self.mounted_observers = observers.into_iter().collect();
+        self
+    }
+
     #[must_use]
     pub fn navigator(&self) -> &Navigator {
         &self.navigator
@@ -1164,6 +1176,21 @@ impl RouteOutlet {
             self.navigator_context.clone(),
             root,
         );
+        let root = if self.mounted_observers.is_empty() {
+            root
+        } else {
+            let navigator = self.navigator.clone();
+            let observers = self.mounted_observers.clone();
+            let leases = RefCell::new(Vec::new());
+            root.observe_retained_mount(move |mounted| {
+                if mounted {
+                    *leases.borrow_mut() =
+                        observers.iter().map(|observer| observer.bind_mounted(&navigator)).collect();
+                } else {
+                    leases.borrow_mut().clear();
+                }
+            })
+        };
         (root.with_key(self.root_key.clone()), attempt)
     }
 
