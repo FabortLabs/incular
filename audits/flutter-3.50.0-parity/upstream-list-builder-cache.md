@@ -109,3 +109,21 @@ the preceding verified commit and with this change (0px rather than a
 100px immediate reveal). This is not a builder regression. It is
 tracked for repair independently. These registrations do not address
 unbounded builders.
+
+
+## Child builder error recovery
+
+The two pinned originals passed: a failing item builder or separator
+builder reports the exception and returns a single ErrorWidget in its
+own physical slot. Native tests originally unwound from each callback,
+losing the frame. The list now contains application callback unwinds,
+reports them through the scoped framework error handler, and paints the
+existing ErrorWidget without dropping unaffected rows or confusing an
+error with a nullable end. The mounted tests see zero errors before
+failure, one report and one accessible error label after, and no repeat
+from the retained cache. Core coverage checks nested recovery scopes
+restore their predecessor on unwind.
+
+All 25 narrow tests passed, and the broader list suite retained the
+same 31 older failures. The boundary does not catch layout or
+reconciliation invariants, and applies when Rust is built to unwind.

@@ -999,10 +999,12 @@ fn list_view_widget(value: ListView) -> Widget {
         ListViewStrategy::Builder {
             item_count,
             builder,
-            ..
+            separated,
         } => build_list_render_sliver(
             item_count,
-            builder.with_automatic_keep_alive(automatic),
+            builder
+                .recover_child_errors(separated)
+                .with_automatic_keep_alive(automatic),
             item_extent,
             item_extent_builder,
             prototype_item,

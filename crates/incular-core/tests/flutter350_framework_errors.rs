@@ -263,3 +263,45 @@ fn string_reports_and_a_real_typed_input_error_produce_one_structured_summary() 
         assert_eq!(details.summary().as_str(), expected);
     }
 }
+
+#[test]
+fn nested_reporting_scopes_restore_the_handler_even_after_unwind() {
+    use std::{
+        cell::RefCell,
+        panic::{AssertUnwindSafe, catch_unwind},
+    };
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let outer = seen.clone();
+    let inner = seen.clone();
+    let report = |message| FlutterError::report_error(&FlutterErrorDetails::new(message));
+    FlutterError::with_error_handler(
+        move |details| {
+            outer
+                .borrow_mut()
+                .push(format!("outer {}", details.summary().as_str()))
+        },
+        || {
+            report("before");
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| FlutterError::with_error_handler(
+                    move |details| {
+                        inner
+                            .borrow_mut()
+                            .push(format!("inner {}", details.summary().as_str()));
+                    },
+                    || {
+                        report("nested");
+                        panic!("leave the nested scope");
+                    },
+                )))
+                .is_err()
+            );
+            report("after");
+        },
+    );
+    assert_eq!(
+        *seen.borrow(),
+        ["outer before", "inner nested", "outer after"]
+    );
+}

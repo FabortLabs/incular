@@ -6415,3 +6415,5 @@ packages/flutter/test/widgets/scroll_view_test.dart	125	GridView.builder support
 packages/flutter/test/widgets/scroll_view_test.dart	147	ListView.builder supports null items	paired-match	upstream-list-builder-cache.md#nullable-finite-builders
 packages/flutter/test/widgets/scroll_view_test.dart	168	PageView supports null items in itemBuilder	paired-match	upstream-list-builder-cache.md#nullable-finite-builders
 packages/flutter/test/widgets/scroll_view_test.dart	193	ListView.separated supports null items in itemBuilder	paired-match	upstream-list-builder-cache.md#nullable-finite-builders
+packages/flutter/test/widgets/scroll_view_test.dart	1471	when itemBuilder throws, creates Error Widget	paired-match	upstream-list-builder-cache.md#child-builder-error-recovery
+packages/flutter/test/widgets/scroll_view_test.dart	1500	when separatorBuilder throws, creates ErrorWidget	paired-match	upstream-list-builder-cache.md#child-builder-error-recovery

@@ -88,6 +88,19 @@ impl LazyBoxBuilder {
         }
     }
 
+    /// Contain the application's builder, not the layout or reconciliation
+    /// around it. A panic occupies the original slot instead of ending it.
+    pub(super) fn recover_child_errors(self, separated: bool) -> Self {
+        match self {
+            Self::Required(build) => Self::Required(Rc::new(move |index| {
+                recover_child(index, separated, || build(index), |widget| widget)
+            })),
+            Self::Nullable(build) => Self::Nullable(Rc::new(move |index| {
+                recover_child(index, separated, || build(index), Some)
+            })),
+        }
+    }
+
     pub(super) fn build(&self, index: usize) -> Option<Widget> {
         match self {
             Self::Required(build) => Some(build(index)),
@@ -122,5 +135,39 @@ impl LazyBoxBuilder {
             }
         }
         None
+    }
+}
+
+fn recover_child<T>(
+    slot: usize,
+    separated: bool,
+    build: impl FnOnce() -> T,
+    failed: impl FnOnce(Widget) -> T,
+) -> T {
+    use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    match catch_unwind(AssertUnwindSafe(build)) {
+        Ok(result) => result,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("scroll child builder failed");
+            let builder = if separated && !slot.is_multiple_of(2) {
+                "separatorBuilder"
+            } else {
+                "itemBuilder"
+            };
+            let index = if separated { slot / 2 } else { slot };
+            let details = FlutterErrorDetails::new(message)
+                .library("widgets library")
+                .context(ErrorDescription::new(format!(
+                    "while building {builder} at index {index}"
+                )));
+            FlutterError::report_error(&details);
+            failed(crate::ErrorWidget::with_message(message).into())
+        }
     }
 }

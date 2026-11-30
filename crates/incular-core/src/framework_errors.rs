@@ -1,11 +1,33 @@
 //! Structured framework reports built on the shared diagnostics renderer.
 
-use std::{fmt, rc::Rc};
+use std::{cell::RefCell, fmt, rc::Rc};
 
 use crate::{
     DiagnosticLevel, DiagnosticStack, DiagnosticsNode, DiagnosticsProperty, DiagnosticsTreeStyle,
     StackFrame,
 };
+
+type FrameworkErrorHandler = Rc<dyn Fn(&FlutterErrorDetails)>;
+
+thread_local! {
+    static FRAMEWORK_ERROR_HANDLER: RefCell<Option<FrameworkErrorHandler>> = const {
+        RefCell::new(None)
+    };
+    static FRAMEWORK_ERROR_CONSOLE: RefCell<FlutterErrorConsole> = const {
+        RefCell::new(FlutterErrorConsole::new())
+    };
+}
+
+struct RestoreFrameworkErrorHandler(Option<FrameworkErrorHandler>);
+
+impl Drop for RestoreFrameworkErrorHandler {
+    fn drop(&mut self) {
+        FRAMEWORK_ERROR_HANDLER.with(|active| {
+            let replaced = active.replace(self.0.take());
+            drop(replaced);
+        });
+    }
+}
 
 /// One levelled line or paragraph in a framework error report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +109,31 @@ pub struct FlutterError {
 }
 
 impl FlutterError {
+    /// Dispatches a recoverable framework error on the current UI thread.
+    /// Without a scoped handler, the default console reports it.
+    pub fn report_error(details: &FlutterErrorDetails) {
+        let handler = FRAMEWORK_ERROR_HANDLER.with(|active| active.borrow().clone());
+        if let Some(handler) = handler {
+            handler(details);
+        } else {
+            FRAMEWORK_ERROR_CONSOLE.with(|console| {
+                console.borrow_mut().dump_error(details, false, |line| eprintln!("{line}"));
+            });
+        }
+    }
+
+    /// Installs a handler during `operation`, restoring its predecessor even
+    /// if the operation panics. Nested hosts can collect or forward reports
+    /// without changing another UI thread's handler.
+    pub fn with_error_handler<R>(
+        handler: impl Fn(&FlutterErrorDetails) + 'static,
+        operation: impl FnOnce() -> R,
+    ) -> R {
+        let previous = FRAMEWORK_ERROR_HANDLER.with(|active| active.replace(Some(Rc::new(handler))));
+        let _restore = RestoreFrameworkErrorHandler(previous);
+        operation()
+    }
+
     #[must_use]
     pub fn new(message: impl AsRef<str>) -> Self {
         let diagnostics = message
