@@ -6694,3 +6694,5 @@ packages/flutter/test/widgets/shortcuts_test.dart	2038	Updating shortcuts trigge
 packages/flutter/test/widgets/shortcuts_test.dart	2109	using a disposed token asserts	paired-match	upstream-shortcut-registry-groups.md
 packages/flutter/test/widgets/shortcuts_test.dart	2121	setting duplicate bindings asserts	paired-match	upstream-shortcut-registry-groups.md
 packages/flutter/test/widgets/shortcuts_test.dart	1223	Shortcuts support multiple intents	paired-match	upstream-shortcuts-prioritized.md
+packages/flutter/test/widgets/shortcuts_test.dart	858	'$ShortcutManager dispatches object creation in constructor'	paired-match	upstream-shortcut-lifetimes.md
+packages/flutter/test/widgets/shortcuts_test.dart	2136	dispatches object creation in constructor	paired-match	upstream-shortcut-lifetimes.md

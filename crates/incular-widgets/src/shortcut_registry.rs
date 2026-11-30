@@ -90,6 +90,8 @@ pub enum ShortcutRegistryError {
     DuplicateBinding(RegistryActivator),
     #[error("Cannot use a disposed ShortcutRegistryEntry.")]
     DisposedEntry,
+    #[error("Cannot register shortcuts on a disposed ShortcutRegistry.")]
+    DisposedRegistry,
     #[error("A modifier listener token does not own shortcut bindings.")]
     NotBindingEntry,
 }
@@ -105,6 +107,9 @@ struct RegistryInner {
     modifiers: Cell<Modifiers>,
     changes: DependencySource,
     notification_scheduled: Cell<bool>,
+    disposed: Cell<bool>,
+    #[cfg(debug_assertions)]
+    allocation: RefCell<Option<incular_core::memory::allocations::ObjectLifetime>>,
 }
 
 impl RegistryInner {
@@ -126,7 +131,9 @@ impl RegistryInner {
         incular_animation::scheduler::add_post_frame_callback(move |_| {
             if let Some(registry) = registry.upgrade() {
                 registry.notification_scheduled.set(false);
-                registry.changes.notify();
+                if !registry.disposed.get() {
+                    registry.changes.notify();
+                }
             }
         });
         incular_animation::scheduler::schedule_frame();
@@ -159,9 +166,24 @@ impl RegistryInner {
 /// The registry also tracks the modifier keys the last key event reported,
 /// Incular's counterpart of reading `HardwareKeyboard.logicalKeysPressed`
 /// for menu accelerators.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ShortcutRegistry {
     inner: Rc<RegistryInner>,
+}
+
+impl Default for ShortcutRegistry {
+    fn default() -> Self {
+        let inner = Rc::new(RegistryInner::default());
+        #[cfg(debug_assertions)]
+        {
+            *inner.allocation.borrow_mut() =
+                Some(incular_core::memory::allocations::ObjectLifetime::new(
+                    "widgets",
+                    "ShortcutRegistry",
+                ));
+        }
+        Self { inner }
+    }
 }
 
 impl fmt::Debug for ShortcutRegistry {
@@ -184,6 +206,24 @@ impl ShortcutRegistry {
         Self::default()
     }
 
+    /// Disables all registered callbacks and ends this registry's lifetime.
+    /// Clones and old tokens do not reactivate a disposed registry.
+    pub fn dispose(&self) -> bool {
+        if self.inner.disposed.replace(true) {
+            return false;
+        }
+        let old_entries = self.inner.entries.take();
+        let old_listeners = self.inner.listeners.take();
+        drop(old_entries);
+        drop(old_listeners);
+        #[cfg(debug_assertions)]
+        {
+            let allocation = self.inner.allocation.borrow_mut().take();
+            drop(allocation);
+        }
+        true
+    }
+
     /// The registry of the nearest [`ShortcutRegistrar`].
     #[must_use]
     pub fn maybe_of(context: &BuildContext<'_>) -> Option<Self> {
@@ -196,6 +236,10 @@ impl ShortcutRegistry {
         activator: impl Into<RegistryActivator>,
         callback: impl Fn() + 'static,
     ) -> ShortcutRegistryEntry {
+        assert!(
+            !self.inner.disposed.get(),
+            "Cannot register shortcuts on a disposed ShortcutRegistry."
+        );
         let id = self.inner.next();
         self.inner
             .entries
@@ -211,7 +255,13 @@ impl ShortcutRegistry {
         &self,
         bindings: impl IntoIterator<Item = ShortcutBinding>,
     ) -> Result<ShortcutRegistryEntry, ShortcutRegistryError> {
+        if self.inner.disposed.get() {
+            return Err(ShortcutRegistryError::DisposedRegistry);
+        }
         let bindings: Vec<_> = bindings.into_iter().collect();
+        if self.inner.disposed.get() {
+            return Err(ShortcutRegistryError::DisposedRegistry);
+        }
         if bindings.is_empty() {
             return Err(ShortcutRegistryError::EmptyBindings);
         }
@@ -266,6 +316,10 @@ impl ShortcutRegistry {
         &self,
         listener: impl Fn(Modifiers) + 'static,
     ) -> ShortcutRegistryEntry {
+        assert!(
+            !self.inner.disposed.get(),
+            "Cannot add a modifier listener to a disposed ShortcutRegistry."
+        );
         let id = self.inner.next();
         self.inner
             .listeners
@@ -288,6 +342,9 @@ impl ShortcutRegistry {
         lock_modes: Modifiers,
         keyboard: Option<&HardwareKeyboardState>,
     ) -> bool {
+        if self.inner.disposed.get() {
+            return false;
+        }
         let mut modifiers = event.modifiers;
         let alt_key = matches!(event.key, KeyboardKey::Named(incular_core::NamedKey::Alt));
         if alt_key {
@@ -373,10 +430,19 @@ impl ShortcutRegistryEntry {
             .upgrade()
             .filter(|_| !self.disposed.get())
             .ok_or(ShortcutRegistryError::DisposedEntry)?;
+        if registry.disposed.get() {
+            return Err(ShortcutRegistryError::DisposedRegistry);
+        }
         if !self.binding {
             return Err(ShortcutRegistryError::NotBindingEntry);
         }
         let bindings: Vec<_> = bindings.into_iter().collect();
+        if self.disposed.get() {
+            return Err(ShortcutRegistryError::DisposedEntry);
+        }
+        if registry.disposed.get() {
+            return Err(ShortcutRegistryError::DisposedRegistry);
+        }
         let retired = {
             let mut entries = registry.entries.borrow_mut();
             RegistryInner::validate(&entries, Some(self.id), &bindings)?;
