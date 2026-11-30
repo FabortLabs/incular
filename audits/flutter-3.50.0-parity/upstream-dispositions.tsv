@@ -6513,3 +6513,8 @@ packages/flutter/test/widgets/draggable_test.dart	2708	Draggable disposes recogn
 packages/flutter/test/widgets/draggable_test.dart	3840	Drag and drop - unmounting overlay ends drag gracefully	paired-match	upstream-draggable-target-path.md#source-and-overlay-lifetime
 packages/flutter/test/widgets/draggable_test.dart	3266	Drag feedback is put on root overlay with [rootOverlay] flag	paired-match	upstream-draggable-target-path.md#source-and-overlay-lifetime
 packages/flutter/test/widgets/draggable_test.dart	3331	Drag feedback is put on root overlay with [rootOverlay] flag	paired-match	upstream-draggable-target-path.md#source-and-overlay-lifetime
+packages/flutter/test/widgets/navigator_test.dart	320	Can remove page before they are added	paired-match	upstream-navigator-interrupted-pages.md
+packages/flutter/test/widgets/navigator_test.dart	357	Can remove page before they are added - case 2	paired-match	upstream-navigator-interrupted-pages.md
+packages/flutter/test/widgets/navigator_test.dart	432	Can push, pop, and replace in sequence	paired-match	upstream-navigator-interrupted-pages.md
+packages/flutter/test/widgets/navigator_test.dart	4760	can repush a page that was previously popped before it has finished popping	paired-match	upstream-navigator-interrupted-pages.md
+packages/flutter/test/widgets/navigator_test.dart	4800	can update pages before a route has finished popping	paired-match	upstream-navigator-interrupted-pages.md

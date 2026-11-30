@@ -1,0 +1,199 @@
+//! Flutter 3.50.0 declarative page reconciliation during active transitions.
+
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use incular_config::{Constraints, TextDirection};
+use incular_core::{Size, time::Instant};
+use incular_navigation::{Navigator, Page, PageKey, PageRouteBuilder, RouteId};
+use incular_runtime::{RouteOutlet, Runtime};
+use incular_widgets::{Directionality, Stack, Text, Widget, internal::Key};
+
+const VIEW: Size = Size {
+    width: 800.,
+    height: 600.,
+};
+
+fn page(name: &'static str) -> Page {
+    let child = Widget::from(Text::new(name)).with_key(name);
+    let transition = PageRouteBuilder::new(name, child.clone())
+        .transitions_builder(|_, _, child| child)
+        .build()
+        .transition;
+    Page::new(name, child)
+        .key(PageKey::new(name).unwrap())
+        .transition(transition)
+}
+
+struct Host {
+    nav: Navigator,
+    runtime: Runtime,
+    outlet: Rc<RefCell<RouteOutlet>>,
+    clock: Instant,
+}
+
+impl Host {
+    fn mount(pages: impl IntoIterator<Item = Page>) -> Self {
+        let nav = Navigator::new();
+        nav.set_pages(pages).unwrap();
+        let mut runtime = Runtime::new(
+            Directionality::new(TextDirection::Ltr, Stack::new(Vec::<Widget>::new())).into(),
+        )
+        .unwrap();
+        let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+            &nav,
+            &runtime.spawner().scope(),
+        )));
+        runtime
+            .register_builder(runtime.tree().root().unwrap(), {
+                let outlet = outlet.clone();
+                move || Directionality::new(TextDirection::Ltr, outlet.borrow().widget()).into()
+            })
+            .unwrap();
+        let clock = Instant::now();
+        runtime
+            .run_frame_at(Constraints::tight(VIEW), clock)
+            .unwrap();
+        RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+        let mut host = Self {
+            nav,
+            runtime,
+            outlet,
+            clock,
+        };
+        host.draw(0);
+        host
+    }
+
+    fn set(&mut self, pages: impl IntoIterator<Item = Page>, micros: u64) {
+        self.nav.set_pages(pages).unwrap();
+        self.draw(micros);
+    }
+
+    fn draw(&mut self, micros: u64) {
+        RouteOutlet::present_frame_at(
+            &self.outlet,
+            &mut self.runtime,
+            Constraints::tight(VIEW),
+            self.clock + Duration::from_micros(micros),
+        )
+        .unwrap();
+        self.runtime.tree().verify_invariants().unwrap();
+    }
+
+    fn settle(&mut self, after: u64) {
+        self.draw(after);
+        self.draw(after + 1_000_000);
+        self.draw(after + 1_016_000);
+    }
+
+    fn id(&self) -> RouteId {
+        self.nav.current().unwrap().id
+    }
+
+    fn visible(&self, page: &str) -> usize {
+        self.runtime
+            .tree()
+            .semantics()
+            .iter()
+            .filter(|(_, node)| node.label.as_deref() == Some(page))
+            .count()
+    }
+
+    fn mounted(&self, page: &str) -> bool {
+        self.runtime
+            .tree()
+            .element_with_key(&Key::from(page))
+            .is_some()
+    }
+}
+
+fn change_pending_pages(replace: bool) {
+    let first = page("page");
+    let mut host = Host::mount([first.clone()]);
+    assert_eq!(host.visible("page"), 1);
+    let root = host.id();
+    host.set(
+        [first.clone(), page("page1"), page("page2"), page("page3")],
+        1,
+    );
+    host.draw(151);
+    let route = host.nav.current().unwrap();
+    let progress = route.transition.animation().unwrap().value();
+    assert!(progress < 1., "the first top transition is still pending");
+    let replacement = if replace {
+        vec![first, page("page4"), page("page5"), page("page6")]
+    } else {
+        vec![first]
+    };
+    host.set(replacement, 151);
+    host.settle(152);
+    let top = if replace { "page6" } else { "page" };
+    assert_eq!(host.nav.current().unwrap().name, top);
+    assert_eq!(host.visible(top), 1);
+    assert_eq!(host.nav.routes()[0].id, root);
+    for name in ["page1", "page2", "page3"] {
+        assert!(!host.mounted(name), "{name} was retired");
+    }
+}
+
+#[test]
+fn queued_intermediate_pages_can_be_replaced_during_the_first_transition() {
+    change_pending_pages(true);
+}
+
+#[test]
+fn queued_intermediate_pages_can_be_removed_back_to_the_root() {
+    change_pending_pages(false);
+}
+
+#[test]
+fn an_in_flight_push_can_be_popped_and_the_entire_stack_replaced() {
+    let first = page("initial");
+    let mut host = Host::mount([first.clone()]);
+    assert_eq!(host.visible("initial"), 1);
+    host.set([first, page("push")], 1);
+    host.draw(100_001);
+    let pushed = host.nav.current().unwrap();
+    assert_eq!(host.visible("push"), 1);
+    assert!(pushed.transition.animation().unwrap().value() < 1.);
+    assert_eq!(host.nav.pop().unwrap().id, pushed.id);
+    host.set([page("replace")], 100_002);
+    host.settle(100_003);
+    assert_eq!(host.visible("replace"), 1);
+    assert!(!host.mounted("initial") && !host.mounted("push"));
+    assert_eq!(host.nav.routes().len(), 1);
+}
+
+#[test]
+fn the_same_page_key_can_reenter_before_its_old_pop_finishes() {
+    let first = page("initial");
+    let second = page("second");
+    let mut host = Host::mount([first.clone(), second.clone()]);
+    host.settle(1);
+    assert_eq!(host.visible("second"), 1);
+    let retired = host.id();
+    host.set([first.clone()], 1_020_000);
+    host.set([first, second], 1_020_001);
+    let replacement = host.id();
+    assert_ne!(replacement, retired);
+    host.settle(1_020_002);
+    assert_eq!(host.id(), replacement);
+    assert_eq!(host.visible("second"), 1);
+    assert_eq!(host.nav.routes().len(), 2);
+}
+
+#[test]
+fn reapplying_pages_before_the_exit_finishes_keeps_the_root_live() {
+    let first = page("initial");
+    let mut host = Host::mount([first.clone(), page("second")]);
+    host.settle(1);
+    assert_eq!(host.visible("second"), 1);
+    let root = host.nav.routes()[0].id;
+    host.set([first.clone()], 1_020_000);
+    host.set([first], 1_020_001);
+    host.settle(1_020_002);
+    assert_eq!(host.id(), root);
+    assert_eq!(host.visible("initial"), 1);
+    assert!(!host.mounted("second"));
+    assert_eq!(host.nav.routes().len(), 1);
+}
