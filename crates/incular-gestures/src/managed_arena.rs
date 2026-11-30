@@ -8,7 +8,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use crate::{GestureArenaKey, GestureDisposition};
+use crate::{GestureArenaKey, GestureDisposition, TapCallbackKind};
 
 /// The operation that determined the winner of an explicitly managed arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +98,34 @@ impl GestureArenaRegistration {
         })
     }
 
+    pub(crate) fn trace_tap_callback(
+        &self,
+        kind: TapCallbackKind,
+        description: impl FnOnce() -> String,
+    ) {
+        let Some(inner) = self.manager.upgrade() else {
+            return;
+        };
+        let (handler, arena_is_printing) = {
+            let state = inner.borrow();
+            (state.recognizer_console.clone(), state.console.is_some())
+        };
+        if let Some(handler) = handler {
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                let indent = if arena_is_printing {
+                    "                   ❙ "
+                } else {
+                    ""
+                };
+                let recognizer = identify(Some(&description()), self.member);
+                handler(&format!(
+                    "{indent}{recognizer} calling {} callback.",
+                    kind.name()
+                ));
+            }));
+        }
+    }
+
     /// Resolves this contender. Only Accepted and Rejected are decisions.
     pub fn resolve(&self, disposition: GestureDisposition) {
         let Some(inner) = self.manager.upgrade() else {
@@ -148,6 +176,7 @@ struct State {
     defaults: VecDeque<(GestureArenaKey, u64)>,
     trace: Option<GestureArenaTraceHandler>,
     console: Option<GestureArenaConsoleHandler>,
+    recognizer_console: Option<GestureArenaConsoleHandler>,
 }
 
 /// Flutter-style ordered arena lifecycle: collect, close, resolve or sweep.
@@ -180,6 +209,16 @@ impl GestureArenaManager {
         handler: Option<GestureArenaConsoleHandler>,
     ) -> Option<GestureArenaConsoleHandler> {
         std::mem::replace(&mut self.inner.borrow_mut().console, handler)
+    }
+
+    /// Enables the recognizer callback console. It can be used without
+    /// enabling the arena console. When both are enabled, callback lines
+    /// align with arena transitions.
+    pub fn set_recognizer_console_handler(
+        &self,
+        handler: Option<GestureArenaConsoleHandler>,
+    ) -> Option<GestureArenaConsoleHandler> {
+        std::mem::replace(&mut self.inner.borrow_mut().recognizer_console, handler)
     }
 
     fn trace(&self, key: GestureArenaKey, phase: GestureArenaTracePhase) {

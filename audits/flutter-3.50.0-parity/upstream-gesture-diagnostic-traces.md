@@ -77,3 +77,18 @@ The `describe_for_trace` hook allows the contestant to format its own live
 state; it is not called on the ordinary input path with the console off.
 Twelve focused native tests passed. The two callback-console originals
 remain separate from this result.
+
+## Callback console runs at invocation, independently of arena output
+
+The unchanged pinned callback-only and combined registrations :68 and
+:127 passed. Native `dispatch_in_arena` reports the same three lines using
+the winning registration and the real pending button/position data.
+The trace reaches the observer before each actual callback; TapDown
+has the pre-win snapshot, then TapUp and Tap record the won arena and
+completed down check. The combined output places the sweep and winner
+first and indents the three callbacks by the reference amount. The
+callback-only version prints no arena lines and has no indentation.
+Neither variant emits on routing the pending event, deferred drain, or
+disposal. Checked exact content at every stage, with a native token in
+the original's ignored object-hash field. The five focused targets
+passed all 60 native tests, including forced and ordinary cancellation.

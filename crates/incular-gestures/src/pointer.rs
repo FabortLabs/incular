@@ -113,12 +113,22 @@ pub struct PendingTapRelease {
 impl PendingTapRelease {
     /// Reports the remaining detail callbacks in Flutter's order.
     pub fn dispatch(self, callbacks: &GestureCallbacks) {
+        self.dispatch_traced(callbacks, |_| {});
+    }
+
+    fn dispatch_traced(
+        self,
+        callbacks: &GestureCallbacks,
+        mut trace: impl FnMut(TapCallbackKind),
+    ) {
         if let Some(details) = self.down
             && let Some(callback) = &callbacks.on_tap_down
         {
+            trace(TapCallbackKind::Down);
             invoke_tap_callback(TapCallbackKind::Down, || callback(details));
         }
         if let Some(callback) = &callbacks.on_tap_up {
+            trace(TapCallbackKind::Up);
             invoke_tap_callback(TapCallbackKind::Up, || callback(self.up));
         }
     }
@@ -1566,17 +1576,49 @@ impl PointerGestureRecognizer {
         }
     }
 
+    /// Dispatches an accepted action from an explicitly managed arena.
+    /// For a completed tap, this enables the arena's optional callback
+    /// console with the same registration identity as its winner line.
+    pub fn dispatch_in_arena(
+        &self,
+        action: GestureAction,
+        registration: &crate::GestureArenaRegistration,
+    ) {
+        if matches!(action, GestureAction::Tap) {
+            self.dispatch_tap(Some(registration));
+        } else {
+            self.dispatch(action);
+        }
+    }
+
+    fn dispatch_tap(&self, registration: Option<&crate::GestureArenaRegistration>) -> Option<()> {
+        let state = registration.map(|_| self.tap_diagnostics());
+        let release = self.take_pending_tap_release();
+        let trace = |kind| {
+            if let Some((registration, mut snapshot)) = registration.zip(state) {
+                // The winning callback checks and sends TapDown first.
+                // Subsequent Up/Tap observe that down check as complete.
+                if kind != TapCallbackKind::Down {
+                    snapshot.won_arena = true;
+                    snapshot.tap_down_sent |= release.is_some();
+                }
+                registration.trace_tap_callback(kind, || snapshot.to_string());
+            }
+        };
+        if let Some(release) = release {
+            release.dispatch_traced(&self.callbacks, trace);
+        }
+        self.callbacks.on_tap.as_ref().map(|callback| {
+            trace(TapCallbackKind::Tap);
+            invoke_tap_callback(TapCallbackKind::Tap, || callback());
+        })
+    }
+
     /// Invokes a callback selected by [`Self::observe`] after the caller has
     /// accepted this recognizer.
     pub fn dispatch(&self, action: GestureAction) {
         match action {
-            GestureAction::Tap => {
-                self.dispatch_pending_tap_details();
-                self.callbacks
-                    .on_tap
-                    .as_ref()
-                    .map(|callback| invoke_tap_callback(TapCallbackKind::Tap, || callback()))
-            }
+            GestureAction::Tap => self.dispatch_tap(None),
             GestureAction::DoubleTap => {
                 self.double_tap_second.set(false);
                 self.callbacks.on_double_tap.as_ref().map(|callback| callback())

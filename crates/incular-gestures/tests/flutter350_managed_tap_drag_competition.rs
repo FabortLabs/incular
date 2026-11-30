@@ -36,6 +36,7 @@ struct SimpleTap {
     tracked: Cell<Option<u64>>,
     winner: Cell<bool>,
     registering: Cell<Option<RawPointerEvent>>,
+    trace_registration: RefCell<Option<GestureArenaRegistration>>,
 }
 
 impl SimpleTap {
@@ -46,6 +47,7 @@ impl SimpleTap {
             tracked: Cell::new(None),
             winner: Cell::new(false),
             registering: Cell::new(None),
+            trace_registration: RefCell::new(None),
         }
     }
 
@@ -60,7 +62,18 @@ impl SimpleTap {
         self.registering.set(Some(down));
         let result = arena.add(key, self.clone());
         self.registering.set(None);
+        self.trace_registration.replace(Some(result.clone()));
         result
+    }
+
+    fn dispatch_accepted(&self, action: GestureAction) {
+        let recognizer = self.recognizer.borrow();
+        let registration = self.trace_registration.borrow().clone();
+        if let Some(registration) = registration {
+            recognizer.dispatch_in_arena(action, &registration);
+        } else {
+            recognizer.dispatch(action);
+        }
     }
 
     fn route(&self, entry: &GestureArenaRegistration, event: RawPointerEvent) {
@@ -71,9 +84,7 @@ impl SimpleTap {
         }
         let decision = self.recognizer.borrow_mut().observe_raw(event);
         match decision {
-            GestureDecision::Accept(action) if self.winner.get() => {
-                GestureRecognizer::dispatch(&mut *self.recognizer.borrow_mut(), action);
-            }
+            GestureDecision::Accept(action) if self.winner.get() => self.dispatch_accepted(action),
             GestureDecision::Accept(action) => self.release.set(Some(action)),
             GestureDecision::Reject | GestureDecision::Cancelled => {
                 entry.resolve(GestureDisposition::Rejected);
@@ -97,11 +108,12 @@ impl GestureArenaClient for SimpleTap {
             return;
         }
         self.winner.set(true);
-        let mut tap = self.recognizer.borrow_mut();
         if let Some(action) = self.release.take() {
-            GestureRecognizer::dispatch(&mut *tap, action);
+            self.dispatch_accepted(action);
         } else {
-            tap.accept_tap_on_arena_close(key.pointer_id().unwrap());
+            self.recognizer
+                .borrow_mut()
+                .accept_tap_on_arena_close(key.pointer_id().unwrap());
         }
     }
 
@@ -607,4 +619,123 @@ fn arena_console_reports_the_live_tap_description_in_the_original_trace() {
     arena.flush_deferred_resolutions();
     drop(tap);
     assert!(lines.borrow().is_empty());
+}
+
+#[test]
+fn recognizer_console_logs_actual_callback_stages_with_or_without_the_arena_console() {
+    use incular_gestures::GestureArenaConsoleHandler;
+
+    for with_arena_console in [false, true] {
+        let arena = GestureArenaManager::new();
+        let key = GestureArenaKey::pointer(0, 1);
+        let lines = Rc::new(RefCell::new(Vec::<String>::new()));
+        let handler: GestureArenaConsoleHandler = Rc::new({
+            let lines = lines.clone();
+            move |line| lines.borrow_mut().push(line.to_owned())
+        });
+        arena.set_recognizer_console_handler(Some(handler.clone()));
+        if with_arena_console {
+            arena.set_console_handler(Some(handler));
+        }
+        let invoked = Rc::new(RefCell::new(Vec::new()));
+        let recorder = |label| {
+            let invoked = invoked.clone();
+            let lines = lines.clone();
+            move || {
+                invoked
+                    .borrow_mut()
+                    .push((label, lines.borrow().last().cloned()))
+            }
+        };
+        let down_callback = recorder("down");
+        let up_callback = recorder("up");
+        let tap = Rc::new(SimpleTap::new(GestureCallbacks {
+            on_tap_down: Some(Rc::new(move |_| down_callback())),
+            on_tap_up: Some(Rc::new(move |_| up_callback())),
+            on_tap: Some(Rc::new(recorder("tap"))),
+            on_tap_cancel: Some(Rc::new(recorder("cancel"))),
+            ..GestureCallbacks::default()
+        }));
+        assert!(lines.borrow().is_empty());
+        let now = Instant::now();
+        let down = RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Touch,
+            1,
+            Offset::new(10., 10.),
+            PointerPhase::Down,
+            now,
+        );
+        let entry = tap.register(&arena, key, down);
+        let expected_opened: &[&str] = if with_arena_console {
+            &[
+                "Gesture arena 1    ❙ ★ Opening new gesture arena.",
+                "Gesture arena 1    ❙ Adding: TapGestureRecognizer#00001(state: ready, button: 1)",
+            ]
+        } else {
+            &[]
+        };
+        assert_eq!(lines.take(), expected_opened);
+        arena.close(key);
+        let expected_closed: &[&str] = if with_arena_console {
+            &["Gesture arena 1    ❙ Closing with 1 member."]
+        } else {
+            &[]
+        };
+        assert_eq!(lines.take(), expected_closed);
+        tap.route(&entry, down);
+        assert!(lines.borrow().is_empty());
+        tap.route(
+            &entry,
+            RawPointerEvent::new(
+                1,
+                0,
+                PointerDeviceKind::Touch,
+                0,
+                Offset::new(12., 8.),
+                PointerPhase::Up,
+                now + Duration::from_millis(10),
+            ),
+        );
+        assert!(lines.borrow().is_empty());
+        assert!(invoked.borrow().is_empty());
+
+        arena.sweep(key);
+        let mut expected = Vec::new();
+        if with_arena_console {
+            expected.extend([
+                "Gesture arena 1    ❙ Sweeping with 1 member.".to_owned(),
+                "Gesture arena 1    ❙ Winner: TapGestureRecognizer#00001(state: ready, finalPosition: Offset(12.0, 8.0), button: 1)".to_owned(),
+            ]);
+        }
+        let indent = if with_arena_console {
+            "                   ❙ "
+        } else {
+            ""
+        };
+        let callback_lines = [
+            format!(
+                "{indent}TapGestureRecognizer#00001(state: ready, finalPosition: Offset(12.0, 8.0), button: 1) calling onTapDown callback."
+            ),
+            format!(
+                "{indent}TapGestureRecognizer#00001(state: ready, won arena, finalPosition: Offset(12.0, 8.0), button: 1, sent tap down) calling onTapUp callback."
+            ),
+            format!(
+                "{indent}TapGestureRecognizer#00001(state: ready, won arena, finalPosition: Offset(12.0, 8.0), button: 1, sent tap down) calling onTap callback."
+            ),
+        ];
+        expected.extend(callback_lines.iter().cloned());
+        assert_eq!(lines.take(), expected);
+        assert_eq!(
+            invoked.take(),
+            ["down", "up", "tap"]
+                .into_iter()
+                .zip(callback_lines.map(Some))
+                .collect::<Vec<_>>()
+        );
+        arena.flush_deferred_resolutions();
+        drop(tap);
+        assert!(lines.borrow().is_empty());
+    }
 }
