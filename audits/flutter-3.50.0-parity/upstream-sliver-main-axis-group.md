@@ -182,3 +182,26 @@ headers outside the nested-scroll path.
 
 The three original Flutter registrations and all 61 focused native
 tests passed, including the snap, cross-axis, and sliver-fix controls.
+
+## Retaining position when list rows fill in
+
+The final original group scenario starts with 30 rows alternating
+between 96px and zero. At offset 750, replacing all empty rows with
+96px rows retains the anchor and shows rows 12–19. Two reverse
+drags show rows 10–16 at offset 500 and rows 7–13 at offset 346.
+Returning to the beginning shows only rows 0–6 at offset zero,
+with a 2,280px maximum.
+
+Before the fix the first reverse drag already showed rows 7–13
+instead of 10–16. The grouped list now retains the first cached
+row's origin across a compatible rebuild. When an earlier measured
+row would prepend before logical zero, its correction moves both
+the content origin and the viewport by the same amount. A nonzero
+origin bias temporarily requires scroll layout even if everything
+visible is still in the cache; otherwise rows before the stale
+origin could remain unreachable.
+
+All 33 original SliverMainAxisGroup registrations now have paired
+native evidence. The 28 native group tests passed. The other three
+focused targets reproduced the same 46 pre-existing failures and
+no new ones.

@@ -1343,3 +1343,112 @@ fn grouped_snap_paints_only_the_remaining_group_after_touch_release() {
         assert_eq!(after.intersection(viewport).unwrap().size.height, 10.);
     }
 }
+
+#[test]
+fn grouped_sliver_list_recovers_when_zero_height_rows_gain_content() {
+    use incular_core::{PointerDeviceKind, PointerPhase};
+    use incular_gestures::PointerEvent;
+    use incular_widgets::SizedBox;
+
+    let scroll = ScrollController::new();
+    let size = Size::new(800., 600.);
+    let view = Rect::from_origin_size(Offset::ZERO, size);
+    let color = |i: usize| Color::rgba(i as u8 + 1, 70, 125, 255);
+    let build = |skip: bool| {
+        let list = SliverList::builder(30, move |index| {
+            if skip && index % 2 == 1 {
+                return Widget::from(SizedBox::shrink());
+            }
+            // Flutter's test font is Ahem (80px); the two nested paddings
+            // contribute 4px at each vertical edge each, giving a 96px row.
+            Widget::box_(Size::new(800., 96.), color(index))
+        });
+        let group = SliverMainAxisGroup::new([Box::new(list) as Box<dyn Sliver>]);
+        CustomScrollView::new([Box::new(group) as Box<dyn Sliver>])
+            .controller(scroll.clone())
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(build(true)).unwrap();
+    let now = incular_core::time::Instant::now();
+    let visible = |display: &DisplayList| {
+        (0..30)
+            .filter(|&i| {
+                painted_bounds(display, color(i))
+                    .and_then(|r| r.intersection(view))
+                    .is_some()
+            })
+            .collect::<Vec<_>>()
+    };
+    let send = |tree: &mut WidgetTree, phase, y, ms| {
+        tree.dispatch_pointer_gesture_in_window(
+            0,
+            1,
+            PointerDeviceKind::Touch,
+            PointerEvent {
+                pointer: 1,
+                position: Offset::new(400., y),
+                phase,
+                time: now + std::time::Duration::from_millis(ms),
+            },
+        );
+    };
+    let drag = |tree: &mut WidgetTree, dy: f32, ms| {
+        send(tree, PointerPhase::Down, 300., ms);
+        send(tree, PointerPhase::Move, 300. + dy, ms + 16);
+        let _ = advance_frame(tree, size, now, ms + 16);
+        send(tree, PointerPhase::Up, 300. + dy, ms + 128);
+        advance_frame(tree, size, now, ms + 144)
+    };
+    let initial = advance_frame(&mut tree, size, now, 0);
+    assert_eq!(visible(&initial), (0..=12).step_by(2).collect::<Vec<_>>());
+    let moved = drag(&mut tree, -750., 20);
+    assert_eq!(scroll.offset(), 750.);
+    assert_eq!(scroll.max_offset(), 840.);
+    let items = visible(&moved);
+    assert!(
+        items.contains(&16) && items.contains(&28) && !items.contains(&15),
+        "offset={}, rows={items:?}",
+        scroll.offset()
+    );
+    tree.update(root, build(false)).unwrap();
+    let rebuilt = advance_frame(&mut tree, size, now, 180);
+    assert_eq!(scroll.offset(), 750.);
+    assert_eq!(scroll.max_offset(), 1800.);
+    assert_eq!(
+        visible(&rebuilt),
+        (12..=19).collect::<Vec<_>>(),
+        "offset={}",
+        scroll.offset()
+    );
+    let moved = drag(&mut tree, 250., 200);
+    assert_eq!(scroll.offset(), 500.);
+    assert_eq!(scroll.max_offset(), 1800.);
+    assert_eq!(
+        visible(&moved),
+        (10..=16).collect::<Vec<_>>(),
+        "offset={}",
+        scroll.offset()
+    );
+    let moved = drag(&mut tree, 250., 360);
+    assert_eq!(scroll.offset(), 346.);
+    assert_eq!(scroll.max_offset(), 1896.);
+    assert_eq!(
+        visible(&moved),
+        (7..=13).collect::<Vec<_>>(),
+        "offset={}",
+        scroll.offset()
+    );
+    for ms in [520, 680, 840] {
+        let _ = drag(&mut tree, 250., ms);
+    }
+    let settled = advance_frame(&mut tree, size, now, 1_000);
+    assert_eq!(scroll.offset(), 0.);
+    assert_eq!(scroll.max_offset(), 2280.);
+    assert_eq!(
+        visible(&settled),
+        (0..=6).collect::<Vec<_>>(),
+        "offset={}",
+        scroll.offset()
+    );
+}
