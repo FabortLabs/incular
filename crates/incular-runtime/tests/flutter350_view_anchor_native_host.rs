@@ -264,3 +264,99 @@ fn closing_the_owner_retires_its_children_but_leaves_unrelated_windows_alive() {
     assert!(!app.should_exit());
     assert!(!anchor.borrow().as_ref().unwrap().data().attached);
 }
+
+#[test]
+fn default_desktop_host_updates_the_same_window_across_declarative_rebuilds() {
+    use incular_rendering::PaintCommand;
+
+    let color = Signal::new(Color::WHITE);
+    let visible = Signal::new(true);
+    let view = ViewController::new(
+        ViewId::new(55),
+        ViewMetrics::new(60, 40, 1.),
+        RuntimeEnvironment::default(),
+    );
+    let mut app = Application::new({
+        let color = color.clone();
+        let visible = visible.clone();
+        move |_| {
+            let main = Widget::box_(Size::new(8., 8.), Color::BLACK);
+            let content = if visible.get() {
+                ViewAnchor::with_view(
+                    View::with_controller(
+                        view.clone(),
+                        Widget::box_(Size::new(60., 40.), color.get()),
+                    ),
+                    main,
+                )
+                .into()
+            } else {
+                main
+            };
+            Column::new([content]).into()
+        }
+    })
+    .unwrap();
+    let parent = app.primary_window();
+    frame(&mut app, parent, Size::new(250., 150.));
+    let child = app.auxiliary_window_ids(parent)[0];
+    assert_eq!(app.active_window_ids(), [parent, child]);
+    let _ = app.take_native_window_commands();
+
+    let revised = Color::rgba(29, 183, 91, 255);
+    assert!(color.set(revised));
+    frame(&mut app, parent, Size::new(250., 150.));
+    assert_eq!(app.auxiliary_window_ids(parent), [child]);
+    assert!(
+        !app.take_native_window_commands()
+            .iter()
+            .any(|command| matches!(command, NativeWindowCommand::Create { .. }))
+    );
+    let (display, _) = app
+        .run_window_frame_at(
+            child,
+            Constraints::tight(Size::new(60., 40.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(
+        display.commands().iter().any(
+            |command| matches!(command, PaintCommand::Rect { color, .. } if *color == revised)
+        ),
+        "side recorded commands: {:?}",
+        display.commands(),
+    );
+
+    visible.set(false);
+    frame(&mut app, parent, Size::new(250., 150.));
+    let _ = app.take_native_window_commands();
+    assert!(app.auxiliary_window_ids(parent).is_empty());
+}
+
+#[test]
+fn a_detached_anchor_can_acquire_the_default_host_when_its_root_is_adopted() {
+    use incular_runtime::Runtime;
+
+    let descriptor = ViewAnchor::with_view(
+        View::new(
+            ViewId::new(78),
+            Widget::box_(Size::new(1., 1.), Color::BLACK),
+        ),
+        Widget::box_(Size::new(1., 1.), Color::WHITE),
+    );
+    let controller = descriptor.controller();
+    let mut detached = Runtime::new(descriptor.into()).unwrap();
+    detached
+        .run_frame(Constraints::tight(Size::new(120., 80.)))
+        .unwrap();
+    assert!(controller.active_handle().is_none());
+    assert!(controller.data().last_error.is_some());
+
+    let mut app = Application::from_runtime(detached, |_| {});
+    let parent = app.primary_window();
+    frame(&mut app, parent, Size::new(120., 80.));
+    assert_eq!(app.auxiliary_window_ids(parent).len(), 1);
+    assert!(controller.data().attached);
+    assert!(controller.data().last_error.is_none());
+}

@@ -13,8 +13,8 @@ The native test also verifies creation options, scaled metrics without
 echoing a resize, and teardown through the same window registry and
 command queue when the anchor disappears. All 14 focused native tests
 passed. The test uses the application backend boundary, not a live
-desktop window manager. Native hosts are supplied to ViewAnchor
-explicitly; OS anchoring and parent return focus are separate.
+desktop window manager. OS-level placement of the auxiliary window
+is a separate capability.
 
 ## Returning from the auxiliary window
 
@@ -41,3 +41,18 @@ controller survives, and leaves an unrelated visible window alone.
 Incular tracks this relationship in its window registry rather than
 with Dart PipelineOwner objects. All 17 focused native controls
 passed, including separate view painting/input and stale IDs.
+
+## Default desktop host and retained child updates
+
+A desktop Application now supplies ViewAnchor a native host by
+default. A standalone tree still remains detached and can acquire the
+host later when adopted without remounting. An explicitly supplied
+host still takes precedence.
+
+An authored native case declaratively changes the side content from
+white to green and checks the actual recorded commands in the same
+side window. It does not create another window on rebuild and closes
+when its anchor is removed. The first attempt found that creation used
+the inherited host but updates still called the unsupported fallback;
+the regression now exercises both paths. All 61 focused native
+runtime, widget shell, lookup, and teardown tests passed.

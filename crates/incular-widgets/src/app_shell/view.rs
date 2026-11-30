@@ -673,6 +673,19 @@ pub trait AuxiliaryViewHost: 'static {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct HostAuxiliaryViews(pub Option<Rc<dyn AuxiliaryViewHost>>);
+
+impl PartialEq for HostAuxiliaryViews {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.0.as_ref(), other.0.as_ref()) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
 /// Deterministic no-op host used when the platform has no auxiliary-view
 /// capability.  It never allocates a fake handle or claims success.
 #[derive(Clone, Copy, Debug, Default)]
@@ -718,13 +731,20 @@ pub struct ViewAnchorData {
 
 struct ViewAnchorInner {
     host: Rc<dyn AuxiliaryViewHost>,
+    inherited_host: RefCell<HostAuxiliaryViews>,
     state: RefCell<ViewAnchorState>,
 }
 
 impl Drop for ViewAnchorInner {
     fn drop(&mut self) {
         if let Some(handle) = self.state.get_mut().active.take() {
-            self.host.dispose(handle);
+            let host = self
+                .inherited_host
+                .get_mut()
+                .0
+                .as_ref()
+                .unwrap_or(&self.host);
+            host.dispose(handle);
         }
     }
 }
@@ -758,6 +778,7 @@ impl ViewAnchorController {
         Self {
             inner: Rc::new(ViewAnchorInner {
                 host,
+                inherited_host: RefCell::new(HostAuxiliaryViews::default()),
                 state: RefCell::new(ViewAnchorState {
                     data: ViewAnchorData::default(),
                     active: None,
@@ -833,14 +854,11 @@ impl ViewAnchorController {
             self.detach();
             existing = None;
         }
+        let host = self.host();
         let outcome = if let Some(handle) = existing {
             let result = match controller {
-                Some(controller) => {
-                    self.inner
-                        .host
-                        .update_attached(handle, request.clone(), controller)
-                }
-                None => self.inner.host.update(handle, request.clone()),
+                Some(controller) => host.update_attached(handle, request.clone(), controller),
+                None => host.update(handle, request.clone()),
             };
             match result {
                 Ok(()) => AuxiliaryViewOutcome::Updated(handle),
@@ -848,8 +866,8 @@ impl ViewAnchorController {
             }
         } else {
             let result = match controller {
-                Some(controller) => self.inner.host.create_attached(request.clone(), controller),
-                None => self.inner.host.create(request.clone()),
+                Some(controller) => host.create_attached(request.clone(), controller),
+                None => host.create(request.clone()),
             };
             match result {
                 Ok(handle) => AuxiliaryViewOutcome::Created(handle),
@@ -919,10 +937,28 @@ impl ViewAnchorController {
             handle
         };
         if let Some(handle) = handle {
-            self.inner.host.dispose(handle);
+            self.host().dispose(handle);
         }
         self.notify();
         true
+    }
+
+    fn host(&self) -> Rc<dyn AuxiliaryViewHost> {
+        self.inner
+            .inherited_host
+            .borrow()
+            .0
+            .as_ref()
+            .unwrap_or(&self.inner.host)
+            .clone()
+    }
+
+    fn set_inherited_host(&self, host: HostAuxiliaryViews) {
+        let unchanged = *self.inner.inherited_host.borrow() == host;
+        if !unchanged {
+            self.detach();
+            self.inner.inherited_host.replace(host);
+        }
     }
 
     fn claim_mount(&self, owner: &Rc<()>) -> bool {
@@ -1029,6 +1065,7 @@ pub struct ViewAnchor {
     view: Option<View>,
     child: Widget,
     controller: ViewAnchorController,
+    use_inherited_host: bool,
     anchor: Rect,
     title: Option<String>,
 }
@@ -1054,6 +1091,7 @@ impl ViewAnchor {
             view: None,
             child: child.into(),
             controller: ViewAnchorController::default(),
+            use_inherited_host: true,
             anchor: Rect::default(),
             title: None,
         }
@@ -1066,6 +1104,7 @@ impl ViewAnchor {
             view: Some(view),
             child: child.into(),
             controller: ViewAnchorController::default(),
+            use_inherited_host: true,
             anchor: Rect::default(),
             title: None,
         }
@@ -1075,6 +1114,7 @@ impl ViewAnchor {
     #[must_use]
     pub fn with_controller(mut self, controller: ViewAnchorController) -> Self {
         self.controller = controller;
+        self.use_inherited_host = false;
         self
     }
 
@@ -1115,10 +1155,23 @@ impl ViewAnchor {
         let view = self.view;
         let child = self.child;
         let controller = self.controller;
+        let use_inherited_host = self.use_inherited_host;
         let anchor = self.anchor;
         let title = self.title;
-        Widget::mount_scoped_builder(ViewAnchorMount::new, move |mounted, _| {
-            if !mounted.bind(&controller, view.as_ref()) {
+        Widget::mount_scoped_builder(ViewAnchorMount::new, move |mounted, context| {
+            let retained_controller;
+            let controller = if use_inherited_host {
+                retained_controller = mounted.default_controller(&controller);
+                retained_controller.set_inherited_host(
+                    context
+                        .depend_on::<HostAuxiliaryViews>()
+                        .unwrap_or_default(),
+                );
+                &retained_controller
+            } else {
+                &controller
+            };
+            if !mounted.bind(controller, view.as_ref(), use_inherited_host) {
                 // A controller can own at most one side view. A second
                 // mount must neither mutate nor release the first one.
                 return Widget::environment_scope(
@@ -1162,7 +1215,7 @@ impl ViewAnchor {
 struct ViewAnchorMount {
     owner: Rc<()>,
     revision: Rc<RefCell<Rc<Cell<u64>>>>,
-    anchor: RefCell<Option<(ViewAnchorController, ViewAnchorSubscription)>>,
+    anchor: RefCell<Option<(ViewAnchorController, ViewAnchorSubscription, bool)>>,
     view: RefCell<Option<(ViewController, ViewSubscription)>>,
 }
 
@@ -1181,12 +1234,22 @@ impl ViewAnchorMount {
         revision.set(revision.get().checked_add(1).expect("revision exhausted"));
     }
 
-    fn bind(&self, controller: &ViewAnchorController, view: Option<&View>) -> bool {
-        let same_controller = self
-            .anchor
+    fn default_controller(&self, initial: &ViewAnchorController) -> ViewAnchorController {
+        self.anchor
             .borrow()
             .as_ref()
-            .is_some_and(|(current, _)| Rc::ptr_eq(&current.inner, &controller.inner));
+            .filter(|(_, _, default)| *default)
+            .map_or_else(|| initial.clone(), |(controller, _, _)| controller.clone())
+    }
+
+    fn bind(&self, controller: &ViewAnchorController, view: Option<&View>, default: bool) -> bool {
+        let same_controller =
+            self.anchor
+                .borrow()
+                .as_ref()
+                .is_some_and(|(current, _, current_default)| {
+                    *current_default == default && Rc::ptr_eq(&current.inner, &controller.inner)
+                });
         if !same_controller {
             self.release_anchor();
             if !controller.claim_mount(&self.owner) {
@@ -1195,7 +1258,7 @@ impl ViewAnchorMount {
             let revision = self.revision.clone();
             let subscription = controller.subscribe(move |_| Self::invalidate(&revision));
             self.anchor
-                .replace(Some((controller.clone(), subscription)));
+                .replace(Some((controller.clone(), subscription, default)));
         }
 
         let same_view = match (&*self.view.borrow(), view) {
@@ -1226,7 +1289,7 @@ impl ViewAnchorMount {
 
     fn release_anchor(&self) {
         let current = self.anchor.borrow_mut().take();
-        if let Some((controller, subscription)) = current {
+        if let Some((controller, subscription, _)) = current {
             drop(subscription);
             controller.release_mount(&self.owner);
         }

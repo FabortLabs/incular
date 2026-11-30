@@ -192,6 +192,15 @@ impl WidgetTree {
         self.dependency_root.set(crate::app_shell::HostViewScope(view))
     }
 
+    /// Installs the auxiliary window host available to ViewAnchor.
+    #[doc(hidden)]
+    pub fn install_auxiliary_view_host(
+        &self,
+        host: Option<Rc<dyn crate::AuxiliaryViewHost>>,
+    ) -> bool {
+        self.dependency_root.set(crate::app_shell::HostAuxiliaryViews(host))
+    }
+
     /// Installs a window's platform sound service before mounting widgets.
     #[doc(hidden)]
     pub fn install_system_sound(&mut self, system_sound: incular_platform::SystemSound) {

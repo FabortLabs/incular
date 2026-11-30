@@ -668,6 +668,10 @@ impl Runtime {
         tree.install_host_view(window_id.map(|window| {
             (host_view_id(window), incular_widgets::ViewLifecycle::Creating)
         }));
+        tree.install_auxiliary_view_host(crate::auxiliary_view_host::default_auxiliary_view_host(
+            window_manager.as_ref(),
+            window_id,
+        ));
         tree.install_visual_update_notifier(scheduler.borrow().visual_update_notifier());
         let system_sound = incular_platform::SystemSound::default();
         tree.install_system_sound(system_sound.clone());
@@ -861,6 +865,13 @@ impl Runtime {
         }
         Ok(runtime)
     }
+    pub(crate) fn refresh_default_auxiliary_view_host(&mut self) {
+        self.tree.install_auxiliary_view_host(crate::auxiliary_view_host::default_auxiliary_view_host(
+            self.window_manager.as_ref(),
+            self.window_id,
+        ));
+    }
+
     pub(crate) fn bind_auxiliary_view(&mut self, controller: incular_widgets::ViewController) {
         self.auxiliary_view = Some(controller);
         self.publish_auxiliary_environment(&self.environment());

@@ -515,6 +515,7 @@ impl WindowManager {
         let id = registry.borrow_mut().reserve();
         runtime.window_id = Some(id);
         runtime.window_manager = Some(self.clone());
+        runtime.refresh_default_auxiliary_view_host();
         runtime.window_scope.bind_window(id);
         for scope in runtime.owner_scopes.values() {
             scope.bind_window(id);

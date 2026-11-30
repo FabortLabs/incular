@@ -15,6 +15,28 @@ use incular_widgets::{
 
 use crate::{WindowHandle, window_state::WindowManager};
 
+pub(crate) fn default_auxiliary_view_host(
+    manager: Option<&WindowManager>,
+    owner: Option<WindowId>,
+) -> Option<Rc<dyn AuxiliaryViewHost>> {
+    if !cfg!(all(
+        not(target_arch = "wasm32"),
+        any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos"
+        ),
+    )) {
+        return None;
+    }
+    let (manager, owner) = manager.zip(owner)?;
+    Some(Rc::new(ApplicationAuxiliaryViewHost::new(
+        manager.clone(),
+        owner,
+        WindowOptions::default(),
+    )))
+}
+
 pub(crate) struct ApplicationAuxiliaryViewHost {
     manager: WindowManager,
     parent: WindowId,
