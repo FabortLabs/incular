@@ -6622,3 +6622,5 @@ packages/flutter/test/widgets/heroes_test.dart	2791	Heroes fly on pushReplacemen
 packages/flutter/test/widgets/heroes_test.dart	2873	Can add two page with heroes simultaneously using page API.	paired-match	upstream-hero-layout-lifetime.md#initial-navigation-replacements-and-global-keys
 packages/flutter/test/widgets/heroes_test.dart	2975	Can still trigger hero even if page underneath changes	paired-match	upstream-hero-layout-lifetime.md#initial-navigation-replacements-and-global-keys
 packages/flutter/test/widgets/heroes_test.dart	3142	From hero's state should be preserved, heroes work well with child widgets that has global keys	paired-match	upstream-hero-layout-lifetime.md#initial-navigation-replacements-and-global-keys
+packages/flutter/test/widgets/heroes_test.dart	1759	Hero createRectTween	paired-match	frame-hero-return-flight.md#custom-rectangle-tween-and-non-fullscreen-navigator
+packages/flutter/test/widgets/heroes_test.dart	1881	Hero createRectTween for Navigator that is not full screen	paired-match	frame-hero-return-flight.md#custom-rectangle-tween-and-non-fullscreen-navigator

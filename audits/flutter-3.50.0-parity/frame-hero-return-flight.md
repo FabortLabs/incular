@@ -102,3 +102,25 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_hero_regression --test flutter350_navigator_hero_scope \
   -- --test-threads=1
 ```
+
+## Custom rectangle tween and non-fullscreen Navigator
+
+Pinned :1759 and :1881 passed. A neutral authored Flutter probe and
+the mounted native checks sample all four rectangle components
+within 0.001 at the launch and at 25%, 50%, and 75% in both
+directions. The custom case uses an explicit nonlinear two-axis
+path in place of the original Material arc; it verifies the Hero
+callback rather than implementing the design system's tween. The
+other case uses an ordinary linear tween under a Navigator mounted
+with a ten-pixel left inset. The rect is transformed back into
+view coordinates exactly once, and the shuttle is removed at the
+end of each flight.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/heroes_test.dart 'Hero createRectTween' \
+  'Hero createRectTween for Navigator that is not full screen'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe hero_rect_tween_coordinates_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_rect_tween_coords -- --test-threads=1
+```
