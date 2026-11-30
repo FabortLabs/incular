@@ -13,8 +13,8 @@ mod window_chrome;
 pub(crate) mod window_scope;
 
 pub use app::{
-    ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec, WidgetsApp,
-    WidgetsAppController, WidgetsAppData,
+    ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec,
+    InitialRouteWarning, WidgetsApp, WidgetsAppController, WidgetsAppData,
 };
 pub use router::{
     BackButtonDispatcher, BackCallbackSubscription, BasicRouterDelegate, ChildBackButtonDispatcher,

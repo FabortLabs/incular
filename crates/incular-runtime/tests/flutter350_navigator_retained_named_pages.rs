@@ -1,7 +1,10 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use incular_config::Constraints;
-use incular_core::Size;
+use incular_core::{DiagnosticLevel, FlutterError, Size};
 use incular_runtime::Runtime;
 use incular_widgets::{Text, Widget, WidgetsApp};
 
@@ -185,7 +188,6 @@ fn startup_keeps_known_prefixes_when_an_intermediate_named_route_is_missing() {
 #[test]
 fn a_custom_initial_generator_receives_the_verbatim_path_and_owns_the_startup_stack() {
     use incular_widgets::RouteInformation;
-    use std::cell::RefCell;
 
     let paths = Rc::new(RefCell::new(Vec::new()));
     let app = WidgetsApp::empty()
@@ -211,7 +213,7 @@ fn a_custom_initial_generator_receives_the_verbatim_path_and_owns_the_startup_st
     assert!(visible(&runtime, "Hello") && !visible(&runtime, "World"));
 }
 
-/// navigator_test.dart:2765, mounted fallback only (not Flutter's debug diagnostic).
+/// navigator_test.dart:2765
 #[test]
 fn a_missing_startup_leaf_discards_the_partial_stack_and_shows_only_root() {
     let app = WidgetsApp::new(Widget::from(Text::new("Root")).with_key("Root"))
@@ -219,7 +221,43 @@ fn a_missing_startup_leaf_discards_the_partial_stack_and_shows_only_root() {
         .route_widget("/A", Widget::from(Text::new("A")).with_key("A"))
         .route_widget("/A/B", Widget::from(Text::new("AB")).with_key("AB"));
     let controller = app.controller();
-    let mut runtime = Runtime::new(app.into()).unwrap();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut runtime = FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            let controller = controller.clone();
+            move |details| {
+                // The report is post-admission: a handler can inspect the
+                // settled root without recursively starting the app.
+                assert_eq!(controller.current_route().location(), "/");
+                reports.borrow_mut().push((
+                    details.summary().as_str().to_owned(),
+                    details
+                        .to_diagnostics_node()
+                        .to_string_deep(DiagnosticLevel::Info),
+                ));
+            }
+        },
+        || {
+            let mut runtime = Runtime::new(app.into()).unwrap();
+            draw(&mut runtime);
+            draw(&mut runtime);
+            runtime
+        },
+    );
+    if cfg!(debug_assertions) {
+        let reports = reports.borrow();
+        assert_eq!(reports.len(), 1);
+        let (summary, full) = &reports[0];
+        assert_eq!(summary, "Could not navigate to initial route.");
+        assert!(full.contains("The requested route name was: \"/A/B/C\""));
+        let normalized = full.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(normalized.contains(
+            "the initial route specified will be ignored and \"/\" will be used instead."
+        ));
+    } else {
+        assert!(reports.borrow().is_empty());
+    }
     draw(&mut runtime);
 
     assert_eq!(controller.current_route().location(), "/");
@@ -230,4 +268,23 @@ fn a_missing_startup_leaf_discards_the_partial_stack_and_shows_only_root() {
         assert!(runtime.tree().element_with_key(&key.into()).is_none());
     }
     assert!(!controller.dispatch_back());
+}
+
+#[test]
+fn relative_startup_names_fall_back_without_an_absolute_deep_link_report() {
+    let app = WidgetsApp::new(Text::new("Root")).initial_route("Unregistered route");
+    let reports = Rc::new(Cell::new(0));
+    let runtime = FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |_| reports.set(reports.get() + 1)
+        },
+        || {
+            let mut runtime = Runtime::new(app.into()).unwrap();
+            draw(&mut runtime);
+            runtime
+        },
+    );
+    assert!(visible(&runtime, "Root"));
+    assert_eq!(reports.get(), 0);
 }

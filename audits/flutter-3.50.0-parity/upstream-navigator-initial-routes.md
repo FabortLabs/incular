@@ -12,8 +12,9 @@ and their native fixture in
 - :2765 requests the same destination with only root, A and AB
   registered. It reports Flutter's debug warning through the shared
   framework handler, discards every provisional page, and rebuilds
-  and commits only the visible root. This registry fixture matches;
-  the older named WidgetsApp startup path still needs that report.
+  and commits only the visible root. The named WidgetsApp path and its
+  [mounted report fixture](upstream-navigator-named-retention.md#initial-generation)
+  now match too.
 - :2851 and :2877 distinguish a null route generator with no fallback
   from a fallback that also returns null. The native error has the
   same ordered summary, description, and typed NavigatorState

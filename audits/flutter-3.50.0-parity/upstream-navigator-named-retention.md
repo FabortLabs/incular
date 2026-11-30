@@ -35,10 +35,14 @@ the literal app-configured `Hello World` rather than the normalized
 reveals its first; ordinary named paths and platform launch priority
 are unchanged.
 
-For :2765 Incular also discards the unfinished prefix stack if its
-leaf is unknown, and mounts only the root. It does not emit Flutter's
-debug-only error report, so the original remains a partial match.
-Fourteen focused native startup, retention and fallback cases passed.
+For :2765 Incular discards the unfinished prefix stack if its leaf is
+unknown and mounts only the root. Both Navigator and WidgetsApp now emit
+Flutter's debug report through the framework handler. The mounted
+WidgetsApp test captures the report once across two frames, checks the
+full warning's requested path and root fallback, and verifies that
+neither discarded page mounts. The handler can also read the admitted
+root. Relative startup names fall back without this warning. Seven
+WidgetsApp fixtures and eight Navigator settings/startup fixtures passed.
 
 ## Replacing a route during its animation
 

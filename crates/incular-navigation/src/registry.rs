@@ -3,8 +3,9 @@ use std::{collections::hash_map::Entry, fmt};
 
 use incular_core::{
     DiagnosticLevel, DiagnosticValue, DiagnosticsNode, DiagnosticsProperty, DiagnosticsTreeStyle,
-    ErrorDiagnostic, FlutterError, FlutterErrorDetails,
+    ErrorDiagnostic,
 };
+use incular_widgets::InitialRouteWarning;
 use serde_json::{Value, json};
 
 use super::route_data::normalize_location;
@@ -44,16 +45,6 @@ struct RestorableRouteDefinition {
 pub struct InitialRouteReport {
     pub routes: Vec<RouteId>,
     pub warning: Option<InitialRouteWarning>,
-}
-
-/// The destination of an absolute startup path was not generated. The
-/// root is used instead of any successfully generated partial paths.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "Could not navigate to initial route.\nThe requested route name was: \"{requested}\"\nThere was no corresponding route in the app, and therefore the initial route specified will be ignored and \"/\" will be used instead."
-)]
-pub struct InitialRouteWarning {
-    pub requested: String,
 }
 
 /// A startup stack could not be installed. Existing history is untouched.
@@ -306,11 +297,7 @@ impl RouteRegistry {
                         let missing = InitialRouteWarning {
                             requested: initial_route.to_owned(),
                         };
-                        if cfg!(debug_assertions) {
-                            FlutterError::report_error(&FlutterErrorDetails::new(
-                                missing.to_string(),
-                            ));
-                        }
+                        missing.report_if_debug();
                         prepared.clear();
                         warning = Some(missing);
                     }

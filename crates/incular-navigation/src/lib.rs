@@ -34,9 +34,8 @@ pub use presentation::{
     PageRouteDescriptorBuilder, PageTransitionBuilder, Route, RouteAnimation, RouteBuilder,
     RoutePresentation, RouteTransition,
 };
-pub use registry::{
-    InitialRouteError, InitialRouteErrorKind, InitialRouteReport, InitialRouteWarning, RouteRegistry,
-};
+pub use incular_widgets::InitialRouteWarning;
+pub use registry::{InitialRouteError, InitialRouteErrorKind, InitialRouteReport, RouteRegistry};
 pub use route_data::{
     NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationRestoreReport, NavigatorSnapshot, PageKey,
     PageKeyError, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,

@@ -19,7 +19,8 @@ use incular_config::{
     StackFit, TransparencyMode, WindowSizePolicy,
 };
 use incular_core::{
-    Color, KeyboardKey, Modifiers, NamedKey, RestorationKey, RestorationScope, Size, UniqueKey,
+    Color, FlutterError, FlutterErrorDetails, KeyboardKey, Modifiers, NamedKey, RestorationKey,
+    RestorationScope, Size, UniqueKey,
 };
 use incular_scroll::ScrollController;
 use std::{
@@ -35,6 +36,27 @@ type GenerateRoute = Rc<dyn Fn(&RouteInformation) -> Option<Widget>>;
 type GenerateInitialRoutes = Rc<dyn Fn(&str) -> Vec<AppRouteEntry>>;
 type UnknownRoute = Rc<dyn Fn(&RouteInformation) -> Widget>;
 type GeneratedTitle = Rc<dyn Fn(&Locale) -> String>;
+
+/// The destination of an absolute startup path was not generated. The
+/// root is used instead of any successfully generated partial paths.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "Could not navigate to initial route.\nThe requested route name was: \"{requested}\"\nThere was no corresponding route in the app, and therefore the initial route specified will be ignored and \"/\" will be used instead."
+)]
+pub struct InitialRouteWarning {
+    pub requested: String,
+}
+
+impl InitialRouteWarning {
+    /// Delivers the recoverable startup warning through the framework
+    /// handler in debug builds, just as Flutter's assertion does.
+    #[doc(hidden)]
+    pub fn report_if_debug(&self) {
+        if cfg!(debug_assertions) {
+            FlutterError::report_error(&FlutterErrorDetails::new(self.to_string()));
+        }
+    }
+}
 
 /// Portable window options used by application bootstrap adapters.
 #[derive(Clone, Debug, PartialEq)]
@@ -547,6 +569,7 @@ impl WidgetsAppController {
         } else {
             platform_initial.location()
         };
+        let requested_initial = custom_name.to_owned();
         let custom = generate_initial_routes.map_or_else(Vec::new, |generate| generate(custom_name));
         let target = if platform_initial.location() == "/" {
             initial_route.map_or(platform_initial, RouteInformation::new)
@@ -587,10 +610,10 @@ impl WidgetsAppController {
                 return;
             }
         }
-        let stack = if custom.is_empty() {
-            Self::initial_stack(inner, target)
+        let (stack, warning) = if custom.is_empty() {
+            Self::initial_stack(inner, target, Some(&requested_initial))
         } else {
-            custom
+            (custom, None)
         };
         {
             let mut state = inner.borrow_mut();
@@ -599,16 +622,23 @@ impl WidgetsAppController {
             state.bump_revision();
         }
         Self::persist(inner);
+        if let Some(warning) = warning {
+            warning.report_if_debug();
+        }
     }
 
     fn initial_stack(
         inner: &Rc<RefCell<WidgetsAppState>>,
         target: RouteInformation,
-    ) -> Vec<AppRouteEntry> {
+        startup_request: Option<&str>,
+    ) -> (Vec<AppRouteEntry>, Option<InitialRouteWarning>) {
         let path = route_path(target.location());
         if path == "/" {
-            return vec![Self::resolve_entry(inner, target.clone(), true)
-                .unwrap_or_else(|| AppRouteEntry::named(target))];
+            return (
+                vec![Self::resolve_entry(inner, target.clone(), true)
+                    .unwrap_or_else(|| AppRouteEntry::named(target))],
+                None,
+            );
         }
         let root = RouteInformation::new("/");
         let prefixes = route_prefixes(&path);
@@ -623,16 +653,20 @@ impl WidgetsAppController {
                 stack.push(entry);
             }
         }
-        if let Some(entry) = Self::resolve_entry(inner, target, false) {
+        let warning = if let Some(entry) = Self::resolve_entry(inner, target, false) {
             stack.push(entry);
+            None
         } else {
             // Do not publish any partial stack. As in Flutter, fallback
             // asks for a fresh root after discarding the partial pages.
             stack.clear();
             stack.push(Self::resolve_entry(inner, root.clone(), true)
                 .unwrap_or_else(|| AppRouteEntry::named(root)));
-        }
-        stack
+            startup_request
+                .filter(|name| name.starts_with('/') && name.len() > 1)
+                .map(|name| InitialRouteWarning { requested: name.to_owned() })
+        };
+        (stack, warning)
     }
 
     fn receive_platform_route(inner: &Rc<RefCell<WidgetsAppState>>, information: RouteInformation) {
@@ -713,7 +747,7 @@ impl WidgetsAppController {
         information: RouteInformation,
         platform: bool,
     ) -> Result<(), RouterError> {
-        let stack = Self::initial_stack(inner, information.clone());
+        let (stack, _) = Self::initial_stack(inner, information.clone(), None);
         {
             let mut state = inner.borrow_mut();
             state.stack = stack;
