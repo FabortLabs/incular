@@ -555,8 +555,8 @@ packages/flutter/test/widgets/list_body_test.dart	31	ListBody down	paired-match	
 packages/flutter/test/widgets/list_body_test.dart	47	ListBody up	paired-match	upstream-list-body.md#current-retained-implementation
 packages/flutter/test/widgets/list_body_test.dart	63	ListBody right	paired-match	upstream-list-body.md#current-retained-implementation
 packages/flutter/test/widgets/list_body_test.dart	85	ListBody left	paired-match	upstream-list-body.md#current-retained-implementation
-packages/flutter/test/widgets/list_body_test.dart	107	Limited space along main axis error	partial-match	upstream-list-body.md#current-retained-implementation
-packages/flutter/test/widgets/list_body_test.dart	139	Nested ListBody unbounded cross axis error	partial-match	upstream-list-body.md#current-retained-implementation
+packages/flutter/test/widgets/list_body_test.dart	107	Limited space along main axis error	paired-match	upstream-list-body.md#exact-layout-diagnostics
+packages/flutter/test/widgets/list_body_test.dart	139	Nested ListBody unbounded cross axis error	paired-match	upstream-list-body.md#exact-layout-diagnostics
 packages/flutter/test/widgets/indexed_stack_test.dart	12	Can construct an empty IndexedStack	paired-match	upstream-indexed-stack.md
 packages/flutter/test/widgets/indexed_stack_test.dart	18	Can construct an empty Centered IndexedStack	paired-match	upstream-indexed-stack.md
 packages/flutter/test/widgets/indexed_stack_test.dart	27	Can construct an IndexedStack	partial-match	upstream-indexed-stack.md#current-focus-positioning-and-selection-validation

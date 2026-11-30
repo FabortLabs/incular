@@ -331,6 +331,9 @@ pub enum TreeError {
     #[doc(hidden)]
     #[error("{0}")]
     PreviewLayoutCallback(String),
+    /// A structured render layout diagnostic with summary, description, and hints.
+    #[error(transparent)]
+    LayoutDiagnostics(incular_core::FlutterError),
     #[error("invalid {widget} configuration: {reason}")]
     InvalidWidgetConfiguration {
         widget: &'static str,

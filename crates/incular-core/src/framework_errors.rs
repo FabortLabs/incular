@@ -103,7 +103,7 @@ impl From<ErrorDescription> for ErrorDiagnostic {
 }
 
 /// A human-facing framework failure, with one summary followed by details.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlutterError {
     diagnostics: Vec<ErrorDiagnostic>,
 }

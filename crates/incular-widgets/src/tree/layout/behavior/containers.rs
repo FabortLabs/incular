@@ -2,6 +2,46 @@ use super::super::*;
 use crate::custom_layout::CustomLayoutDelegate;
 use std::collections::HashMap;
 
+/// ListBody uses the shared diagnostic formatter rather than flattening
+/// the error to a string. The paragraph wording follows Flutter 3.50.
+enum ListBodyConstraint {
+    BoundedMainAxis,
+    UnboundedCrossAxis,
+}
+
+impl ListBodyConstraint {
+    fn diagnostic(self) -> TreeError {
+        use incular_core::{DiagnosticLevel, ErrorDiagnostic, FlutterError};
+
+        let (summary, description, hint) = match self {
+            Self::BoundedMainAxis => (
+                "RenderListBody must have unlimited space along its main axis.",
+                "RenderListBody does not clip or resize its children, so it must be placed \
+                 in a parent that does not constrain the main axis.",
+                "You probably want to put the RenderListBody inside a RenderViewport with \
+                 a matching main axis.",
+            ),
+            Self::UnboundedCrossAxis => (
+                "RenderListBody must have a bounded constraint for its cross axis.",
+                "RenderListBody forces its children to expand to fit the RenderListBody's \
+                 container, so it must be placed in a parent that constrains the cross axis \
+                 to a finite dimension.",
+                "If you are attempting to nest a RenderListBody with one direction inside one of \
+                 another direction, you will want to wrap the inner one inside a box that fixes \
+                 the dimension in that direction, for example, a RenderIntrinsicWidth or \
+                 RenderIntrinsicHeight object. This is relatively expensive, however.",
+            ),
+        };
+        let error = FlutterError::try_from_parts([
+            ErrorDiagnostic::new(summary, DiagnosticLevel::Summary),
+            ErrorDiagnostic::new(description, DiagnosticLevel::Info),
+            ErrorDiagnostic::new(hint, DiagnosticLevel::Hint),
+        ])
+        .expect("ListBody diagnostics have exactly one leading summary");
+        TreeError::LayoutDiagnostics(error)
+    }
+}
+
 impl WidgetTree {
     pub(super) fn layout_container_kind(
         &mut self,
@@ -129,21 +169,10 @@ impl WidgetTree {
                     Axis::Vertical => (constraints.max_height(), constraints.max_width()),
                 };
                 if main_max.is_finite() {
-                    return Err(TreeError::InvalidWidgetConfiguration {
-                        widget: "ListBody",
-                        reason: "RenderListBody must have unlimited space along its main axis. \
-                                 Place it in a viewport with the same scrolling axis."
-                            .into(),
-                    });
+                    return Err(ListBodyConstraint::BoundedMainAxis.diagnostic());
                 }
                 if !cross.is_finite() {
-                    return Err(TreeError::InvalidWidgetConfiguration {
-                        widget: "ListBody",
-                        reason:
-                            "RenderListBody must have a bounded constraint for its cross axis. \
-                                 Give it a finite extent perpendicular to its main axis."
-                                .into(),
-                    });
+                    return Err(ListBodyConstraint::UnboundedCrossAxis.diagnostic());
                 }
                 let child_constraints = match axis {
                     Axis::Horizontal => Constraints::new(0., f32::INFINITY, cross, cross),
