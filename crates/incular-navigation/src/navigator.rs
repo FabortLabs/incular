@@ -1887,12 +1887,8 @@ impl Navigator {
     ) -> usize {
         let (previous, current, retired, restored) = {
             let mut state = self.state.borrow_mut();
-            let existing_pages = state.routes.iter().filter(|entry| entry.page_based);
-            let any = !leading.is_empty() || existing_pages
-                .filter_map(|entry| entry.route.page_restoration_key.as_ref())
-                .any(|key| groups.get(key).is_some_and(|recipes| !recipes.is_empty()));
-            if !any { return 0; }
-
+            // The caller has a real checkpoint. Its attached-route list is
+            // authoritative even when each listed page has zero attachments.
             let previous = state.routes.last().map(|entry| entry.route.clone());
             let before = std::mem::take(&mut state.routes);
             let mut next = Vec::with_capacity(before.len() + leading.len());

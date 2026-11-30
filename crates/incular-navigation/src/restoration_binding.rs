@@ -7,8 +7,8 @@ use std::{
 use incular_core::{FlutterError, FlutterErrorDetails, RestorationKey, RestorationScope};
 
 use crate::{
-    InitialRouteError, InitialRouteErrorKind, NavigationRestoreReport, Navigator,
-    NavigatorSnapshot, Route, RouteRegistry,
+    InitialRouteError, InitialRouteErrorKind, NAVIGATOR_SNAPSHOT_FORMAT_VERSION,
+    NavigationRestoreReport, Navigator, NavigatorSnapshot, Route, RouteRegistry,
     navigator::{RestorationListener, WeakNavigator},
     route_data::PageRestorationGroup,
 };
@@ -52,12 +52,12 @@ impl NavigatorRestoration {
         };
 
         let pages_key = RestorationKey::new("page-routes").expect("valid page storage key");
-        let (saved_pages, malformed_pages) = match scope.get_json(&pages_key) {
+        let (saved_pages, page_checkpoint, malformed_pages) = match scope.get_json(&pages_key) {
             Some(value) => match serde_json::from_value::<Vec<PageRestorationGroup>>(value) {
-                Ok(groups) => (groups, false),
-                Err(_) => (Vec::new(), true),
+                Ok(groups) => (groups, true, false),
+                Err(_) => (Vec::new(), false, true),
             },
-            None => (Vec::new(), false),
+            None => (Vec::new(), false, false),
         };
         let counter_key =
             RestorationKey::new("next-route-id").expect("valid navigator storage key");
@@ -154,7 +154,24 @@ impl NavigatorRestoration {
 
         navigator.set_restoration_listener(&listener, scope.clone());
         let report = if navigator.has_declarative_pages() {
-            registry.restore_attached_page_routes(navigator, saved.as_ref(), &saved_pages)
+            let history_checkpoint = saved.as_ref().is_some_and(|snapshot| {
+                snapshot.format_version == NAVIGATOR_SNAPSHOT_FORMAT_VERSION
+                    && snapshot
+                        .active_route
+                        .is_none_or(|index| index < snapshot.routes.len())
+            });
+            if page_checkpoint || history_checkpoint {
+                registry.restore_attached_page_routes(navigator, saved.as_ref(), &saved_pages)
+            } else if let Some(snapshot) = &saved {
+                NavigationRestoreReport {
+                    invalid_routes: snapshot.routes.len(),
+                    unsupported_format: snapshot.format_version
+                        != NAVIGATOR_SNAPSHOT_FORMAT_VERSION,
+                    ..Default::default()
+                }
+            } else {
+                NavigationRestoreReport::default()
+            }
         } else {
             saved
                 .as_ref()

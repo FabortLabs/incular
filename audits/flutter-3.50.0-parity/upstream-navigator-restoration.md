@@ -148,3 +148,18 @@ registered factory reconstructs it on relaunch without rerunning the
 initial generator. With this entry recorded, 29 of this file's 30 cases are
 paired and the one Dart-specific argument/closure assertion is explicitly
 partial.
+
+### Authored regression: reopening an empty page checkpoint
+
+An initialized checkpoint containing a declarative Home page and no pageless
+routes must retire a Foo attached afterwards. A previously unused scope, in
+contrast, must take the live stack as its initial state without remounting Foo.
+The native control verifies both on a live outlet, transfers an earlier actual
+application checkpoint, and reopens it a second time to rule out accidentally
+writing the discarded route back. The native test failed on the prior code
+because a group with zero reconstructible routes was treated as uninitialized.
+It passes after distinguishing checkpoint presence from route count.
+
+- Native: `an_initialized_empty_page_checkpoint_removes_live_attachments_but_an_unused_scope_does_not` (35 tests passed in the focused Navigator restoration target).
+- Reference: `run-reference-linux.sh probe navigator_empty_page_checkpoint_test.dart` (passed).
+- An authored regression does not add an upstream registration.

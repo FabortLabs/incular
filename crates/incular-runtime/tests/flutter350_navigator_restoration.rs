@@ -1542,3 +1542,56 @@ fn a_registered_generated_root_reopens_without_replaying_the_initial_generator()
     assert_eq!(report.restored_routes, 1);
     expect_startup_label(&restarted, "Rebuilt registered route");
 }
+
+#[test]
+fn an_initialized_empty_page_checkpoint_removes_live_attachments_but_an_unused_scope_does_not() {
+    let earlier_store = Arc::new(InMemoryRestorationStore::new());
+    let earlier = App::start_paged(earlier_store.clone());
+    earlier.expect_counter("home", None, 0);
+    earlier.save();
+
+    let mut live = App::start_paged(Arc::new(InMemoryRestorationStore::new()));
+    live.push_page_attachment("Foo");
+    live.expect_counter("Foo", None, 0);
+    let original_foo = live.rt.tree().element_with_key(&Key::from("Foo")).unwrap();
+    let (new_binding, report) = NavigatorRestoration::bind(
+        &live.nav,
+        &live.registry,
+        live.scope.child(key("never-used")),
+    );
+    assert_eq!(report.restored_routes, 0);
+    live.binding = Some(new_binding);
+    live.frame();
+    live.expect_counter("Foo", None, 0);
+    assert_eq!(
+        live.rt.tree().element_with_key(&Key::from("Foo")),
+        Some(original_foo)
+    );
+
+    let old_checkpoint = App::start_with_options(earlier_store.clone(), false, false, true, true);
+    let (restored, report) = NavigatorRestoration::bind(
+        &live.nav,
+        &live.registry,
+        old_checkpoint.scope.child(key("navigator")),
+    );
+    assert_eq!(
+        report.restored_routes, 0,
+        "the checkpoint intentionally has no attachments"
+    );
+    live.binding = Some(restored);
+    live.frame();
+    live.frame();
+    assert!(
+        !live.mounted("Foo"),
+        "a valid empty checkpoint must retire newer routes"
+    );
+    live.expect_counter("home", None, 0);
+    old_checkpoint.save();
+
+    let reopened = App::start_paged(earlier_store);
+    assert!(
+        !reopened.mounted("Foo"),
+        "the live route must not be written back"
+    );
+    reopened.expect_counter("home", None, 0);
+}
