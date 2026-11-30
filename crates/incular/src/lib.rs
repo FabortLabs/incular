@@ -161,7 +161,8 @@ pub mod prelude {
     pub use incular_navigation::{
         BackDispatchReport, BackDispatcher, BottomSheet, DelegatedTransition, Dialog, GeneralDialog,
         GeneralDialogError,
-        HeroController, LocalHistoryEntry,
+        HeroController, InitialRouteError, InitialRouteErrorKind, InitialRouteReport,
+        InitialRouteWarning, LocalHistoryEntry,
         ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport,
         Navigator, NavigatorObserver, NavigatorSnapshot, Overlay, OverlayEntry,
         OverlayEntryLifecycleError, OverlayInsertError, OverlayInsertPosition, Page,

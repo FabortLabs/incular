@@ -1,8 +1,11 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use incular_config::{Constraints, TextDirection};
-use incular_core::{Size, time::Instant};
-use incular_navigation::{ModalRoute, Navigator, PageRouteBuilder, RouteRegistry, RouteSettings};
+use incular_core::{FlutterError, Size, time::Instant};
+use incular_navigation::{
+    InitialRouteError, InitialRouteErrorKind, ModalRoute, NavigationEvent, Navigator, Page,
+    PageRouteBuilder, RouteRegistry, RouteSettings,
+};
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{Directionality, SizedBox, Text, Widget, internal::Key};
 use serde_json::{Value, json};
@@ -62,7 +65,7 @@ impl Host {
 
     fn visible(&self, expected: &str) {
         let tree = self.runtime.tree();
-        for name in ["/", "/A", "/B", "/C", "/D"] {
+        for name in ["/", "/A", "/B", "/C", "/D", "/A/B/C"] {
             let count = tree
                 .semantics()
                 .iter()
@@ -223,4 +226,257 @@ fn named_route_generation_preserves_opaque_arguments_and_leaves_unresolved_histo
     );
     assert!(!a.is_complete());
     assert_eq!(navigator.current().unwrap().id, a.id());
+}
+
+fn startup_page(name: &'static str) -> Page {
+    Page::new(name, Widget::from(Text::new(name)).with_key(name))
+}
+
+fn mounted(host: &Host, name: &str) -> bool {
+    host.runtime
+        .tree()
+        .element_with_key(&Key::from(name))
+        .is_some()
+}
+
+/// navigator_test.dart:2734
+#[test]
+fn initial_absolute_route_skips_unregistered_prefixes_and_preserves_the_back_stack() {
+    let nav = Navigator::new();
+    let registry = RouteRegistry::new();
+    for name in ["/", "/A", "/A/B/C"] {
+        registry.register(name, move || startup_page(name));
+    }
+    registry.set_on_unknown_route(|_| panic!("startup gaps must not use the fallback"));
+    let missing = Rc::new(RefCell::new(Vec::new()));
+    registry.set_on_generate_route({
+        let missing = missing.clone();
+        move |settings| {
+            assert!(settings.raw_arguments().is_null());
+            missing.borrow_mut().push(settings.name().to_owned());
+            None
+        }
+    });
+    let pushed = Rc::new(RefCell::new(Vec::new()));
+    let _observer = nav.observe({
+        let nav = nav.clone();
+        let pushed = pushed.clone();
+        move |event| {
+            if let NavigationEvent::Pushed { route } = event {
+                assert_eq!(
+                    nav.routes().len(),
+                    3,
+                    "startup commits the entire history first"
+                );
+                pushed.borrow_mut().push(route.name);
+            }
+        }
+    });
+    let report = registry.initialize_named_routes(&nav, "/A/B/C").unwrap();
+    assert_eq!(*missing.borrow(), ["/A/B"]);
+    assert_eq!(*pushed.borrow(), ["/", "/A", "/A/B/C"]);
+    assert_eq!(report.warning, None);
+    assert_eq!(
+        report.routes,
+        nav.routes()
+            .iter()
+            .map(|route| route.id)
+            .collect::<Vec<_>>()
+    );
+
+    let mut host = Host::mount(&nav);
+    assert!(
+        ["/", "/A", "/A/B/C"]
+            .into_iter()
+            .all(|name| mounted(&host, name))
+    );
+    host.visible("/A/B/C");
+    host.in_page("/A/B/C", |ctx| {
+        assert!(ModalRoute::is_current_of(ctx).unwrap());
+        assert!(Navigator::of(ctx).pop().is_some());
+    });
+    host.settle(550);
+    host.visible("/A");
+    assert!(mounted(&host, "/"));
+    assert!(!mounted(&host, "/A/B/C"));
+}
+
+/// navigator_test.dart:2765
+#[test]
+fn a_missing_full_initial_route_discards_prefixes_and_reports_root_fallback() {
+    let nav = Navigator::new();
+    let registry = RouteRegistry::new();
+    let built = Rc::new(RefCell::new(Vec::new()));
+    for name in ["/", "/A", "/A/B"] {
+        let built = built.clone();
+        registry.register(name, move || {
+            built.borrow_mut().push(name);
+            startup_page(name)
+        });
+    }
+    registry.set_on_unknown_route(|_| panic!("no unknown-route lookup for the link probe"));
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let warned = FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || registry.initialize_named_routes(&nav, "/A/B/C").unwrap(),
+    );
+    assert_eq!(*reports.borrow(), ["Could not navigate to initial route."]);
+    assert_eq!(*built.borrow(), ["/", "/A", "/A/B", "/"]);
+    let warning = warned.warning.unwrap();
+    assert_eq!(warning.requested, "/A/B/C");
+    assert_eq!(
+        warning.to_string(),
+        "Could not navigate to initial route.\nThe requested route name was: \"/A/B/C\"\nThere was no corresponding route in the app, and therefore the initial route specified will be ignored and \"/\" will be used instead."
+    );
+    assert_eq!(warned.routes, [nav.current().unwrap().id]);
+    let host = Host::mount(&nav);
+    host.visible("/");
+    assert!(!mounted(&host, "/A"));
+    assert!(!mounted(&host, "/A/B"));
+}
+
+fn assert_required_root_error(error: &InitialRouteError, summary: &str, description: &str) {
+    let node = error.to_diagnostics_node();
+    let parts = node.properties();
+    assert_eq!(
+        parts
+            .iter()
+            .map(|node| node.node_type())
+            .collect::<Vec<_>>(),
+        [
+            "ErrorSummary",
+            "ErrorDescription",
+            "DiagnosticsProperty<NavigatorState>"
+        ]
+    );
+    let printed = error.to_string();
+    let (_, token_path) = printed.split_once("NavigatorState#").unwrap();
+    let (token, state) = token_path.split_at(5);
+    assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(state.trim(), "(lifecycle state: initialized)");
+    let normalized = printed.replacen(
+        &format!("NavigatorState#{token}"),
+        "NavigatorState#00000",
+        1,
+    );
+    assert_eq!(
+        normalized,
+        format!(
+            "FlutterError\n   {summary}\n   {description}\n   The Navigator was:\n     NavigatorState#00000(lifecycle state: initialized)\n"
+        )
+    );
+}
+
+/// navigator_test.dart:2851
+#[test]
+fn a_required_initial_route_rejects_a_null_generator_without_a_fallback() {
+    let nav = Navigator::new();
+    let registry = RouteRegistry::new();
+    registry.set_on_generate_route(|settings| {
+        assert_eq!(settings, &RouteSettings::new("/"));
+        None
+    });
+    let error = registry.initialize_named_routes(&nav, "/").unwrap_err();
+    assert_eq!(error.kind(), InitialRouteErrorKind::GeneratorReturnedNone);
+    assert_required_root_error(
+        &error,
+        "Navigator.onGenerateRoute returned null when requested to build\n   route \"/\".",
+        "The onGenerateRoute callback must never return null, unless an\n   onUnknownRoute callback is provided as well.",
+    );
+    assert!(nav.routes().is_empty());
+    assert_eq!(nav.revision(), 0);
+}
+
+/// navigator_test.dart:2877
+#[test]
+fn a_required_initial_route_rejects_a_null_unknown_route_fallback() {
+    let nav = Navigator::new();
+    let registry = RouteRegistry::new();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    registry.set_on_generate_route({
+        let calls = calls.clone();
+        move |settings| {
+            assert_eq!(settings, &RouteSettings::new("/"));
+            calls.borrow_mut().push("generate");
+            None
+        }
+    });
+    registry.set_on_unknown_route({
+        let calls = calls.clone();
+        move |settings| {
+            assert_eq!(settings, &RouteSettings::new("/"));
+            calls.borrow_mut().push("unknown");
+            None
+        }
+    });
+    let error = registry.initialize_named_routes(&nav, "/").unwrap_err();
+    assert_eq!(*calls.borrow(), ["generate", "unknown"]);
+    assert_eq!(
+        error.kind(),
+        InitialRouteErrorKind::UnknownRouteReturnedNone
+    );
+    assert_required_root_error(
+        &error,
+        "Navigator.onUnknownRoute returned null when requested to build\n   route \"/\".",
+        "The onUnknownRoute callback must never return null.",
+    );
+    assert!(nav.routes().is_empty());
+    assert_eq!(nav.revision(), 0);
+}
+
+#[test]
+fn a_successful_unknown_route_supplies_only_the_required_startup_root() {
+    let nav = Navigator::new();
+    let registry = RouteRegistry::new();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    registry.set_on_generate_route({
+        let calls = calls.clone();
+        move |settings| {
+            calls
+                .borrow_mut()
+                .push(format!("generate {}", settings.name()));
+            None
+        }
+    });
+    registry.set_on_unknown_route({
+        let calls = calls.clone();
+        move |settings| {
+            calls
+                .borrow_mut()
+                .push(format!("unknown {}", settings.name()));
+            Some(startup_page("/").into())
+        }
+    });
+    let initial = registry
+        .initialize_named_routes(&nav, "/missing/child")
+        .unwrap();
+    assert!(initial.warning.is_some());
+    assert_eq!(
+        *calls.borrow(),
+        [
+            "generate /",
+            "generate /missing",
+            "generate /missing/child",
+            "generate /",
+            "unknown /"
+        ]
+    );
+    let host = Host::mount(&nav);
+    host.visible("/");
+    assert_eq!(
+        registry
+            .initialize_named_routes(&nav, "/")
+            .unwrap_err()
+            .kind(),
+        InitialRouteErrorKind::AlreadyInitialized
+    );
+    assert_eq!(calls.borrow().len(), 5);
+    assert_eq!(nav.routes()[0].id, initial.routes[0]);
 }

@@ -3,6 +3,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     fmt,
+    hash::{DefaultHasher, Hash, Hasher},
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::Rc,
 };
@@ -712,6 +713,12 @@ impl Navigator {
     pub fn new() -> Self {
         Self::default()
     }
+    pub(crate) fn diagnostic_short_id(&self) -> u32 {
+        let mut hash = DefaultHasher::new();
+        Rc::as_ptr(&self.state).hash(&mut hash);
+        (hash.finish() & 0x000f_ffff) as u32
+    }
+
     /// Sets the callback for a declarative page popped or replaced through
     /// the imperative navigator API. It receives the last configuration of
     /// the retired page, before the exit animation finishes. Updating the
@@ -1091,6 +1098,41 @@ impl Navigator {
     #[doc(hidden)]
     pub fn take_bulk_visual_retirements(&self) -> HashMap<RouteId, RouteId> {
         std::mem::take(&mut self.state.borrow_mut().bulk_visual_retirements)
+    }
+
+    pub(crate) fn install_initial_routes(
+        &self,
+        routes: impl IntoIterator<Item = (Route, Option<PageKey>)>,
+    ) -> Option<Vec<RouteId>> {
+        let mut effects = CommitEffects::default();
+        let mut ids = Vec::new();
+        {
+            let mut state = self.state.borrow_mut();
+            if !state.routes.is_empty() {
+                return None;
+            }
+            for (mut route, key) in routes {
+                route.assign_identity(next_route_id(&mut state));
+                ids.push(route.id);
+                effects.events.push(NavigationEvent::Pushed {
+                    route: route.clone(),
+                });
+                state.routes.push(RouteEntry {
+                    route,
+                    restorable: None,
+                    key,
+                    page_based: false,
+                    lifetime: RouteLifetime::new(),
+                });
+            }
+            effects.events.extend(Self::active_transition(
+                None,
+                state.routes.last().map(|entry| entry.route.clone()),
+            ));
+            state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        }
+        self.dispatch_effects(effects);
+        Some(ids)
     }
 
     pub fn push(&self, route: Route) -> RouteId {

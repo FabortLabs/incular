@@ -1,7 +1,11 @@
-use std::collections::hash_map::Entry;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{collections::hash_map::Entry, fmt};
 
-use serde_json::Value;
+use incular_core::{
+    DiagnosticLevel, DiagnosticValue, DiagnosticsNode, DiagnosticsProperty, DiagnosticsTreeStyle,
+    ErrorDiagnostic, FlutterError, FlutterErrorDetails,
+};
+use serde_json::{Value, json};
 
 use super::route_data::normalize_location;
 use super::{
@@ -14,7 +18,7 @@ use super::{
 /// navigation to URL, file-association, or platform APIs.
 type PageBuilder = Rc<dyn Fn() -> Page>;
 type RouteBuilders = Rc<RefCell<HashMap<String, PageBuilder>>>;
-type NamedRouteGenerator = Rc<dyn Fn(&RouteSettings) -> Option<Route>>;
+type RouteGenerator = Rc<dyn Fn(&RouteSettings) -> Option<Route>>;
 
 struct NamedPresentation {
     route: Route,
@@ -35,10 +39,147 @@ struct RestorableRouteDefinition {
     clear_scope_on_pop: bool,
 }
 
+/// The routes installed at startup, plus a recoverable deep-link warning.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InitialRouteReport {
+    pub routes: Vec<RouteId>,
+    pub warning: Option<InitialRouteWarning>,
+}
+
+/// The destination of an absolute startup path was not generated. The
+/// root is used instead of any successfully generated partial paths.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "Could not navigate to initial route.\nThe requested route name was: \"{requested}\"\nThere was no corresponding route in the app, and therefore the initial route specified will be ignored and \"/\" will be used instead."
+)]
+pub struct InitialRouteWarning {
+    pub requested: String,
+}
+
+/// A startup stack could not be installed. Existing history is untouched.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InitialRouteError {
+    kind: InitialRouteErrorKind,
+    navigator: InitializedNavigatorState,
+}
+
+/// Reasons why named-route startup cannot proceed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitialRouteErrorKind {
+    AlreadyInitialized,
+    NoGenerator,
+    GeneratorReturnedNone,
+    UnknownRouteReturnedNone,
+}
+
+/// A snapshot of the failing navigator's identity, without keeping it alive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InitializedNavigatorState(u32);
+
+impl DiagnosticValue for InitializedNavigatorState {
+    const TYPE_NAME: &'static str = "NavigatorState";
+
+    fn to_diagnostic_json(&self) -> Value {
+        json!(self.diagnostic_text())
+    }
+
+    fn diagnostic_text(&self) -> String {
+        format!(
+            "NavigatorState#{:05x}(lifecycle state: initialized)",
+            self.0
+        )
+    }
+}
+
+impl InitialRouteError {
+    fn new(navigator: &Navigator, kind: InitialRouteErrorKind) -> Self {
+        Self {
+            kind,
+            navigator: InitializedNavigatorState(navigator.diagnostic_short_id()),
+        }
+    }
+
+    #[must_use]
+    pub fn kind(&self) -> InitialRouteErrorKind {
+        self.kind
+    }
+
+    fn diagnostic_sections(&self) -> (&'static str, Option<&'static str>) {
+        use InitialRouteErrorKind as Kind;
+        match self.kind {
+            Kind::AlreadyInitialized => (
+                "Cannot install initial routes into a nonempty navigator.",
+                None,
+            ),
+            Kind::NoGenerator => (
+                "Navigator.onGenerateRoute was null, but the route named \"/\" was referenced.",
+                Some(
+                    "To use the Navigator API with named routes (pushNamed, pushReplacementNamed, or pushNamedAndRemoveUntil), the Navigator must be provided with an onGenerateRoute handler.",
+                ),
+            ),
+            Kind::GeneratorReturnedNone => (
+                "Navigator.onGenerateRoute returned null when requested to build route \"/\".",
+                Some(
+                    "The onGenerateRoute callback must never return null, unless an onUnknownRoute callback is provided as well.",
+                ),
+            ),
+            Kind::UnknownRouteReturnedNone => (
+                "Navigator.onUnknownRoute returned null when requested to build route \"/\".",
+                Some("The onUnknownRoute callback must never return null."),
+            ),
+        }
+    }
+
+    /// The Flutter-style ordered summary, description and typed state
+    /// property attached to a required-root generation failure.
+    #[must_use]
+    pub fn to_diagnostics_node(&self) -> DiagnosticsNode {
+        let (summary, description) = self.diagnostic_sections();
+        let mut parts =
+            vec![ErrorDiagnostic::new(summary, DiagnosticLevel::Summary).to_diagnostics_node()];
+        if let Some(description) = description {
+            parts.push(
+                ErrorDiagnostic::new(description, DiagnosticLevel::Info).to_diagnostics_node(),
+            );
+            parts.push(DiagnosticsNode::property(
+                &DiagnosticsProperty::new("The Navigator was", Some(self.navigator.clone()))
+                    .style(DiagnosticsTreeStyle::ErrorProperty),
+            ));
+        }
+        DiagnosticsNode::new("FlutterError", "FlutterError").with_properties(parts)
+    }
+}
+
+impl fmt::Display for InitialRouteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if cfg!(debug_assertions) {
+            f.write_str(
+                &self
+                    .to_diagnostics_node()
+                    .to_string_deep(DiagnosticLevel::Info),
+            )
+        } else {
+            let (summary, description) = self.diagnostic_sections();
+            f.write_str(summary)?;
+            if let Some(description) = description {
+                write!(
+                    f,
+                    "\n{description}\nThe Navigator was:\n  {}",
+                    self.navigator.diagnostic_text()
+                )?;
+            }
+            Ok(())
+        }
+    }
+}
+
+impl std::error::Error for InitialRouteError {}
+
 #[derive(Clone, Default)]
 pub struct RouteRegistry {
     builders: RouteBuilders,
-    named_route_generator: Rc<RefCell<Option<NamedRouteGenerator>>>,
+    named_route_generator: Rc<RefCell<Option<RouteGenerator>>>,
+    unknown_route_generator: Rc<RefCell<Option<RouteGenerator>>>,
     restorable_builders: RestorableRouteBuilders,
 }
 impl RouteRegistry {
@@ -76,7 +217,120 @@ impl RouteRegistry {
         }));
     }
 
+    /// Sets the factory used only after a required named route was not
+    /// generated. Speculative startup prefixes never use this fallback.
+    pub fn set_on_unknown_route(
+        &self,
+        generator: impl Fn(&RouteSettings) -> Option<Route> + 'static,
+    ) {
+        *self.unknown_route_generator.borrow_mut() = Some(Rc::new(move |settings| {
+            incular_core::hot_reload::call_with(&mut &generator, settings)
+        }));
+    }
+
+    fn has_generator(&self) -> bool {
+        self.named_route_generator.borrow().is_some() || !self.builders.borrow().is_empty()
+    }
+
     fn resolve_navigation(
+        &self,
+        requested: &RouteSettings,
+        explicit_settings: bool,
+    ) -> Option<NamedPresentation> {
+        requested.name_option()?;
+        self.resolve_generated(requested, explicit_settings)
+            .or_else(|| {
+                if self.has_generator() {
+                    self.resolve_unknown(requested)
+                } else {
+                    None
+                }
+            })
+    }
+
+    fn resolve_unknown(&self, requested: &RouteSettings) -> Option<NamedPresentation> {
+        let generator = self.unknown_route_generator.borrow().clone()?;
+        generator(requested).map(|route| NamedPresentation { route, key: None })
+    }
+
+    fn resolve_initial_root(
+        &self,
+        navigator: &Navigator,
+    ) -> Result<NamedPresentation, InitialRouteError> {
+        use InitialRouteErrorKind as Kind;
+        let error = |kind| InitialRouteError::new(navigator, kind);
+        let root = RouteSettings::new("/");
+        if let Some(presentation) = self.resolve_generated(&root, true) {
+            return Ok(presentation);
+        }
+        if !self.has_generator() {
+            return Err(error(Kind::NoGenerator));
+        }
+        if self.unknown_route_generator.borrow().is_none() {
+            return Err(error(Kind::GeneratorReturnedNone));
+        }
+        self.resolve_unknown(&root)
+            .ok_or_else(|| error(Kind::UnknownRouteReturnedNone))
+    }
+
+    /// Installs the Flutter-style initial history for an empty navigator.
+    /// Absolute paths request root and every slash-separated prefix. Missing
+    /// intermediate routes are ignored; a missing destination discards all
+    /// speculative prefixes and restarts from root.
+    pub fn initialize_named_routes(
+        &self,
+        navigator: &Navigator,
+        initial_route: &str,
+    ) -> Result<InitialRouteReport, InitialRouteError> {
+        let already_initialized =
+            || InitialRouteError::new(navigator, InitialRouteErrorKind::AlreadyInitialized);
+        if navigator.current().is_some() {
+            return Err(already_initialized());
+        }
+
+        let mut prepared = Vec::new();
+        let mut warning = None;
+        if let Some(path) = initial_route
+            .strip_prefix('/')
+            .filter(|path| !path.is_empty())
+        {
+            prepared.extend(self.resolve_generated(&RouteSettings::new("/"), true));
+            let mut prefix = String::new();
+            let mut parts = path.split('/').peekable();
+            while let Some(part) = parts.next() {
+                prefix.push('/');
+                prefix.push_str(part);
+                match self.resolve_generated(&RouteSettings::new(&prefix), true) {
+                    Some(route) => prepared.push(route),
+                    None if parts.peek().is_none() => {
+                        let missing = InitialRouteWarning {
+                            requested: initial_route.to_owned(),
+                        };
+                        if cfg!(debug_assertions) {
+                            FlutterError::report_error(&FlutterErrorDetails::new(
+                                missing.to_string(),
+                            ));
+                        }
+                        prepared.clear();
+                        warning = Some(missing);
+                    }
+                    None => {}
+                }
+            }
+        } else if initial_route != "/" {
+            prepared.extend(self.resolve_generated(&RouteSettings::new(initial_route), true));
+        }
+        if prepared.is_empty() {
+            prepared.push(self.resolve_initial_root(navigator)?);
+        }
+
+        let routes = navigator
+            .install_initial_routes(prepared.into_iter().map(|p| (p.route, p.key)))
+            .ok_or_else(already_initialized)?;
+        Ok(InitialRouteReport { routes, warning })
+    }
+
+    fn resolve_generated(
         &self,
         requested: &RouteSettings,
         explicit_settings: bool,
