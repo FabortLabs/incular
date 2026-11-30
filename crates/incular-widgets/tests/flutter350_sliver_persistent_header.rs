@@ -300,3 +300,273 @@ fn real_wheel_signal_reveals_exactly_fifty_pixels_of_the_floating_header() {
         assert!(visible_height(&tree, Key::Value(ITEM_KEY + 5)) > 0.);
     }
 }
+
+// Records the real sliver's layout; the wrapper does not choose geometry.
+// The native adapter origin can be recovered from its mounted box and this
+// local child coordinate, even when it differs from the box paint origin.
+#[derive(Clone, Copy, Debug)]
+struct SliverSample {
+    local_scroll: f32,
+    local_child: f32,
+    placement: incular_widgets::internal::SliverChildPlacement,
+    geometry: incular_scroll::SliverGeometry,
+}
+
+type SliverObservation = std::rc::Rc<std::cell::Cell<Option<SliverSample>>>;
+
+struct ObservedSliver {
+    child: Box<dyn Sliver>,
+    observation: SliverObservation,
+}
+
+impl Sliver for ObservedSliver {
+    fn build(&self, controller: &ScrollController) -> Widget {
+        self.child.build(controller)
+    }
+
+    fn create_render_sliver(
+        &self,
+        controller: &ScrollController,
+        axis: incular_config::Axis,
+        reverse: bool,
+    ) -> Box<dyn incular_widgets::internal::RenderSliver> {
+        Box::new(ObservedRenderSliver {
+            child: self.child.create_render_sliver(controller, axis, reverse),
+            observation: self.observation.clone(),
+        })
+    }
+}
+
+struct ObservedRenderSliver {
+    child: Box<dyn incular_widgets::internal::RenderSliver>,
+    observation: SliverObservation,
+}
+
+impl incular_widgets::internal::RenderSliver for ObservedRenderSliver {
+    fn perform_layout(
+        &mut self,
+        constraints: incular_scroll::SliverConstraints,
+    ) -> incular_widgets::internal::SliverLayout {
+        let layout = self.child.perform_layout(constraints);
+        self.observation
+            .set(layout.children.first().map(|first| SliverSample {
+                local_scroll: constraints.scroll_offset,
+                local_child: first.offset,
+                placement: first.placement,
+                geometry: layout.geometry,
+            }));
+        layout
+    }
+
+    fn scroll_layout_dependency(&self) -> incular_widgets::internal::SliverScrollDependency {
+        incular_widgets::internal::SliverScrollDependency::ScrollOffset
+    }
+
+    fn set_child_extent(
+        &mut self,
+        id: incular_widgets::internal::SliverChildId,
+        extent: f32,
+    ) -> bool {
+        self.child.set_child_extent(id, extent)
+    }
+}
+
+fn observed(child: impl Sliver + 'static) -> (Box<dyn Sliver>, SliverObservation) {
+    let observation = SliverObservation::default();
+    (
+        Box::new(ObservedSliver {
+            child: Box::new(child),
+            observation: observation.clone(),
+        }),
+        observation,
+    )
+}
+
+fn observed_paint_origin(
+    tree: &WidgetTree,
+    key: &Key,
+    observation: &SliverObservation,
+) -> (f32, bool) {
+    let sample = observation.get().unwrap();
+    let local_scroll =
+        if sample.placement == incular_widgets::internal::SliverChildPlacement::Pinned {
+            0.
+        } else {
+            sample.local_scroll
+        };
+    (
+        bounds(tree, key).origin.y - sample.local_child + local_scroll,
+        sample.geometry.visible,
+    )
+}
+
+const LEADING: Key = Key::Value(383_102);
+const TRAILING: Key = Key::Value(383_103);
+
+struct FloatingFixture {
+    position: ScrollController,
+    tree: WidgetTree,
+    at: Instant,
+    slivers: [SliverObservation; 3],
+}
+
+impl FloatingFixture {
+    fn new(min: f32) -> Self {
+        let keyed_block = |key| {
+            SliverToBoxAdapter::new(
+                Widget::box_(Size::new(800., 1000.), Color::WHITE).with_key(key),
+            )
+        };
+        let (leading, first) = observed(keyed_block(LEADING));
+        let header = SliverPersistentHeader::with_delegate(min, 200., |_, _| {
+            Widget::from(Text::new(HEADER_LABEL)).with_key(HEADER_KEY)
+        })
+        .scroll_behavior(SliverHeaderScrollBehavior::Floating);
+        let (header, middle) = observed(header);
+        let (body, last) = observed(keyed_block(TRAILING));
+        let position = ScrollController::new();
+        let mut tree = mount(
+            vec![leading, header, body],
+            &position,
+            ScrollPhysics::CLAMPING,
+        );
+        let at = Instant::now();
+        frame(&mut tree, at);
+        Self {
+            position,
+            tree,
+            at,
+            slivers: [first, middle, last],
+        }
+    }
+
+    fn paint_origins(&self) -> [(f32, bool); 3] {
+        std::array::from_fn(|i| {
+            observed_paint_origin(
+                &self.tree,
+                &[LEADING, HEADER_KEY, TRAILING][i],
+                &self.slivers[i],
+            )
+        })
+    }
+
+    fn drive(&mut self, start: u64, target: f32) {
+        drive(
+            &mut self.tree,
+            &self.position,
+            self.at + Duration::from_secs(start),
+            target,
+        );
+    }
+}
+
+#[test]
+fn reversing_a_driven_animation_does_not_reveal_a_floating_header() {
+    let mut fixture = FloatingFixture::new(200.);
+    assert_eq!(
+        fixture.paint_origins(),
+        [(0., true), (1000., false), (1200., false)]
+    );
+    for (start, target) in [(1, 1400.), (62, 1380.)] {
+        fixture.drive(start, target);
+        assert_eq!(
+            fixture.paint_origins(),
+            [(0., false), (0., false), (0., true)]
+        );
+    }
+}
+
+#[test]
+fn floating_header_contracts_and_scrolls_away_through_all_reference_offsets() {
+    let mut fixture = FloatingFixture::new(100.);
+    assert_eq!(
+        fixture.paint_origins(),
+        [(0., true), (1000., false), (1200., false)]
+    );
+    for (step, (pixels, paints, header)) in [
+        (
+            600.,
+            [(0., true), (400., true), (600., false)],
+            Some((400., 200.)),
+        ),
+        (
+            800.,
+            [(0., true), (200., true), (400., true)],
+            Some((200., 200.)),
+        ),
+        (
+            1000.,
+            [(0., false), (0., true), (200., true)],
+            Some((0., 200.)),
+        ),
+        (
+            1020.,
+            [(0., false), (0., true), (180., true)],
+            Some((0., 180.)),
+        ),
+        (
+            1100.,
+            [(0., false), (0., true), (100., true)],
+            Some((0., 100.)),
+        ),
+        (
+            1180.,
+            [(0., false), (0., true), (20., true)],
+            Some((-80., 100.)),
+        ),
+        (1400., [(0., false), (0., false), (0., true)], None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fixture.drive(1 + 61 * step as u64, pixels);
+        assert_eq!(fixture.paint_origins(), paints, "pixels={pixels}");
+        if let Some((top, height)) = header {
+            assert_eq!(
+                bounds(&fixture.tree, &HEADER_KEY),
+                Rect::from_origin_size(Offset::new(0., top), Size::new(800., height))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_backwards_touch_drag_reveals_twenty_pixels_from_the_same_hidden_header() {
+    use incular_core::{PointerDeviceKind, PointerPhase};
+    use incular_gestures::PointerEvent;
+    let mut fixture = FloatingFixture::new(100.);
+    fixture.drive(1, 1400.);
+    assert_eq!(
+        fixture.paint_origins(),
+        [(0., false), (0., false), (0., true)]
+    );
+    let now = fixture.at + Duration::from_secs(62);
+    for (phase, dy) in [
+        (PointerPhase::Down, 0.),
+        (PointerPhase::Move, 19.),
+        (PointerPhase::Move, 20.),
+    ] {
+        fixture.tree.dispatch_pointer_gesture_in_window(
+            0,
+            1,
+            PointerDeviceKind::Touch,
+            PointerEvent {
+                pointer: 1,
+                phase,
+                position: Offset::new(400., 300. + dy),
+                time: now,
+            },
+        );
+    }
+    frame(&mut fixture.tree, now + Duration::from_millis(16));
+    assert_eq!(fixture.position.offset(), 1380.);
+    assert_eq!(
+        fixture.paint_origins(),
+        [(0., false), (0., true), (0., true)]
+    );
+    assert_eq!(fixture.slivers[1].get().unwrap().geometry.paint_extent, 20.);
+    assert_eq!(
+        bounds(&fixture.tree, &HEADER_KEY),
+        Rect::from_origin_size(Offset::new(0., -80.), Size::new(800., 100.))
+    );
+}

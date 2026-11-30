@@ -38,3 +38,20 @@ the header fully hidden. The controller now retains the direction only
 for the revision committed by the wheel sample. The persistent header
 uses that direction during layout; activity state and scroll
 notifications retain their existing behavior.
+
+## Floating header placement through driven and touch reversal
+
+- :173: compares all seven driven offsets from 600 through 1,400 px,
+  recording paint origins and visibility for the leading adapter, header,
+  and trailing adapter. Independently verifies the mounted header's
+  rectangle, including a 100 px box at y=-80 with only 20 px visible.
+- :301: a drive back from 1,400 to 1,380 px leaves the header hidden,
+  with the trailing adapter still visible at paint origin zero.
+- :346: the same 20 px reversal with an active touch drag reveals 20 px,
+  projecting the 800 × 100 px header box to (0, -80). Flutter's original
+  injects the user direction on a driven reversal; the mounted native test
+  supplies that direction using routed pointer down and move events.
+
+The paint-origin observer forwards the production sliver layout. It checks
+the viewport placement using the mounted box and the box's actual local
+layout offset, separately from the sliver's reported visibility.
