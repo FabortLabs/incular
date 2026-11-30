@@ -184,3 +184,16 @@ selectionClick argument through the existing platform codec.
 All 12 focused runtime and platform cases passed. This exercises
 the host request boundary, not a physical actuator; hosts without a
 registered handler remain silent without retaining pending requests.
+
+## Taps and ordinary drag arbitration
+
+Pinned originals :581, :670, and :781 passed. The mounted native ports
+use real touch contacts and compare callback order, not just whether a
+drop happened. A translucent target above a button accepts the drag
+without stealing taps under its ignored child, even from other fingers
+during the drag. A button inside the drag source taps once on release,
+or drops after movement without tapping. Despite the title, :781 uses
+a regular Draggable; after a 20-second stationary hold it still drops,
+and a stationary tap alone does not invoke either drop callback. Nine
+focused native checks passed across these cases and adjacent multi-touch
+and hit-policy targets.
