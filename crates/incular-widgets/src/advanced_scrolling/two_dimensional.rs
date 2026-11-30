@@ -1327,6 +1327,26 @@ impl<T> TwoDimensionalViewport<T> {
     }
 }
 
+impl<T> TwoDimensionalViewportConfig<T> {
+    /// Inner horizontal position first, then its outer vertical position.
+    pub(crate) fn scroll_interactions(&self) -> [(&ScrollController, Axis, bool, ScrollPhysics); 2] {
+        [
+            (
+                &self.horizontal_controller,
+                Axis::Horizontal,
+                self.horizontal_axis_direction.is_reversed(),
+                self.horizontal_physics,
+            ),
+            (
+                &self.vertical_controller,
+                Axis::Vertical,
+                self.vertical_axis_direction.is_reversed(),
+                self.vertical_physics,
+            ),
+        ]
+    }
+}
+
 impl<T: Clone> TwoDimensionalViewportConfig<T> {
     pub(crate) fn instantiate(&self) -> TwoDimensionalViewport<T> {
         TwoDimensionalViewport {

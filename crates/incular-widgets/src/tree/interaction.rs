@@ -477,7 +477,15 @@ impl WidgetTree {
 
     pub(super) fn scrollable_viewport_chain(
         &self,
+        element: ElementId,
+    ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
+        self.scrollable_viewport_chain_with_signals(element, false)
+    }
+
+    fn scrollable_viewport_chain_with_signals(
+        &self,
         mut element: ElementId,
+        include_two_dimensional: bool,
     ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
         let mut chain = Vec::new();
         // Flutter reads the tolerance's device pixel ratio from the metrics.
@@ -524,6 +532,19 @@ impl WidgetTree {
                             false,
                             physics.with_device_pixel_ratio(device_pixel_ratio),
                         ));
+                    }
+                }
+                RenderKind::TwoDimensionalScrollView { config } if include_two_dimensional => {
+                    for (controller, axis, reverse, physics) in config.scroll_interactions() {
+                        if self.viewport_lease_live(element, controller) {
+                            chain.push((
+                                element,
+                                controller.clone(),
+                                axis,
+                                reverse,
+                                physics.with_device_pixel_ratio(device_pixel_ratio),
+                            ));
+                        }
                     }
                 }
                 _ => {}
@@ -5242,10 +5263,15 @@ impl WidgetTree {
         axes: WheelAxes<'_>,
     ) -> Option<(ElementId, ScrollController, ScrollPhysics, f32, Option<Vec<ScrollController>>)> {
         let element = self.hit_test(event.position).and_then(|render| self.element_for_render(render))?;
-        let chain = self.scrollable_viewport_chain(element);
-        let nested_path = chain.iter().skip(1).any(|(_, controller, ..)| {
-            controller.nested_outer_coordinator().is_some()
-        }).then(|| chain.iter().map(|(_, controller, ..)| controller.clone()).collect());
+        let chain = self.scrollable_viewport_chain_with_signals(element, true);
+        let nested_path = chain
+            .iter()
+            .any(|(_, controller, ..)| controller.nested_outer_coordinator().is_some())
+            .then(|| self.scrollable_viewport_chain(element))
+            .filter(|single_axis| single_axis.iter().skip(1).any(|(_, controller, ..)| {
+                controller.nested_outer_coordinator().is_some()
+            }))
+            .map(|single_axis| single_axis.into_iter().map(|(_, controller, ..)| controller).collect());
         let candidate = chain.into_iter().find_map(|(element, controller, axis, reverse, physics)| {
                 let flip = event.kind == crate::raw_input::PointerDeviceKind::Mouse
                     && match axes {
@@ -5272,6 +5298,7 @@ impl WidgetTree {
                     && physics.should_accept_user_offset(offset, min, max))
                     .then_some((element, controller, physics, logical))
             })?;
+        let nested_path = nested_path.filter(|path: &Vec<ScrollController>| path.contains(&candidate.1));
         Some((candidate.0, candidate.1, candidate.2, candidate.3, nested_path))
     }
 
@@ -5328,6 +5355,19 @@ impl WidgetTree {
                     config.reverse,
                     config.physics,
                 )),
+                RenderKind::TwoDimensionalScrollView { config } => config
+                    .scroll_interactions()
+                    .into_iter()
+                    .find(|(controller, axis, reverse, physics)| {
+                        let physical = scroll_delta_for_axis(*axis, delta);
+                        let logical = if *reverse { -physical } else { physical };
+                        let offset = controller.offset();
+                        self.viewport_lease_live(element, controller)
+                            && physics.should_accept_user_offset(offset, controller.min_offset(), controller.max_offset())
+                            && ((logical > 0. && offset < controller.max_offset())
+                                || (logical < 0. && offset > controller.min_offset()))
+                    })
+                    .map(|(controller, axis, reverse, physics)| (controller.clone(), axis, reverse, physics)),
                 _ => None,
             };
             if let Some((controller, axis, reverse, physics)) = viewport {
@@ -5377,6 +5417,11 @@ impl WidgetTree {
                     config.reverse,
                     config.physics,
                 )),
+                RenderKind::TwoDimensionalScrollView { config } => {
+                    viewports.extend(config.scroll_interactions().into_iter()
+                        .filter(|(controller, ..)| self.viewport_lease_live(element, controller))
+                        .map(|(controller, axis, reverse, physics)| (controller.clone(), axis, reverse, physics)));
+                }
                 _ => {}
             }
             let Some(parent) = self.parent(element) else {

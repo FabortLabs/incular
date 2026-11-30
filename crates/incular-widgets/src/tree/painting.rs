@@ -276,6 +276,7 @@ fn claims_own_bounds(kind: Option<&WidgetKind>) -> bool {
                 | WidgetKind::Scroll { .. }
                 | WidgetKind::SliverViewport { .. }
                 | WidgetKind::ListWheelScrollView { .. }
+                | WidgetKind::TwoDimensionalScrollView { .. }
         )
     )
 }
@@ -285,6 +286,7 @@ fn scroll_view_hit_policy(kind: Option<&WidgetKind>) -> Option<crate::HitTestBeh
         WidgetKind::Scroll { hit_test_behavior, .. } => Some(*hit_test_behavior),
         WidgetKind::SliverViewport { config } => Some(config.hit_test_behavior),
         WidgetKind::ListWheelScrollView { config } => Some(config.hit_test_behavior()),
+        WidgetKind::TwoDimensionalScrollView { .. } => Some(crate::HitTestBehavior::Opaque),
         _ => None,
     }
 }
