@@ -322,3 +322,27 @@ first fading sliver advance while the others were still opaque. All
 siblings now receive each tick, and cross-axis lanes preserve compatible
 animation state when rebuilt. Authored comparisons do not change the
 upstream registration count.
+
+### Actual Flutter and wgpu pixels across the clip edge
+
+A separate pinned probe uses solid 14-pixel tiles in the same constrained
+and unbounded shrink-wrapping layouts, with translucent siblings above and
+below. The mounted Incular fixture is captured through its retained
+repaint boundary and wgpu, not through the display-list inspector. All
+2,880,000 pixels across six 800×600 frames matched byte-for-byte: before
+drag, held at −100, and settled at zero, for both layouts. At the clip
+edge the next row is the composited sibling (RGBA 0, 88, 128, 255), not
+an underlying partially alpha-blended tile. The first settled raster is
+also identical to its own initial frame.
+
+This is stronger clipping and compositing evidence, but substitutes
+color-coded tiles for the original fixture's glyphs. It does not itself
+pair those original text-containing golden registrations (:2423 and :2452).
+
+```bash
+mkdir -p .tmp/viewport-shrink-raster
+export INCULAR_VIEWPORT_CAPTURE_DIR="$(pwd)/.tmp/viewport-shrink-raster"
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe shrinkwrap_viewport_clip_pixels_test.dart
+INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular-desktop \
+  --test flutter350_shrinkwrap_clip_pixels -- --test-threads=1
+```
