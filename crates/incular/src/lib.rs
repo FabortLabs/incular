@@ -435,7 +435,7 @@ pub mod prelude {
         SliverCrossAxisExpanded, SliverCrossAxisGroup, SliverEnsureSemantics, SliverFadeTransition,
         SliverFillRemaining, SliverFillViewport, SliverFixedExtentList, SliverFloatingHeader,
         SliverGrowthDirection,
-        SliverGrid, SliverGridDelegate, SliverGridGeometry, SliverGridRegularTileLayout,
+        SliverGrid, SliverGridDelegate, SliverGridGeometry, SliverGridLayout, SliverGridRegularTileLayout,
         SliverLayout, SliverLayoutBuilder, SliverList,
         SliverMainAxisGroup, SliverOffstage, SliverOpacity, SliverOverlapAbsorber,
         SliverOverlapHandle, SliverOverlapInjector, SliverPadding, SliverPersistentHeader,

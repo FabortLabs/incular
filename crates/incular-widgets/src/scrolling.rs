@@ -36,6 +36,8 @@ enum ListItemExtentBuilder {
     WithDimensions(ExtentForLayout),
 }
 
+type SliverGridLayoutFactory = Rc<dyn Fn(SliverConstraints) -> Box<dyn SliverGridLayout>>;
+
 type SliverLayoutBuilderFn = Rc<dyn Fn(SliverConstraints) -> Widget>;
 type NestedSliverLayoutBuilderFn = Rc<dyn Fn(SliverConstraints) -> Box<dyn Sliver>>;
 
@@ -135,7 +137,7 @@ mod sliver_semantics;
 
 #[doc(hidden)]
 pub use geometry::SliverKeepAliveSource;
-pub use grid_geometry::{SliverGridGeometry, SliverGridRegularTileLayout};
+pub use grid_geometry::{SliverGridGeometry, SliverGridLayout, SliverGridRegularTileLayout};
 pub use geometry::{
     RenderSliver, ScrollCacheExtent, SliverChildId, SliverChildLayout, SliverChildPlacement,
     SliverMultiBoxAdaptorParentData,

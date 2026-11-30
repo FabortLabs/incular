@@ -22,6 +22,34 @@ impl SliverGridGeometry {
     }
 }
 
+/// A resolved grid layout. Indices refer to the same child delegate that
+/// builds the tiles. The offset queries bound the inclusive candidates in
+/// a cache interval, and each candidate supplies its own exact geometry.
+pub trait SliverGridLayout {
+    fn min_child_index_for_scroll_offset(&self, offset: f32) -> usize;
+    fn max_child_index_for_scroll_offset(&self, offset: f32) -> usize;
+    fn geometry_for_child_index(&self, index: usize) -> SliverGridGeometry;
+    fn compute_max_scroll_offset(&self, child_count: usize) -> f32;
+}
+
+impl SliverGridLayout for SliverGridRegularTileLayout {
+    fn min_child_index_for_scroll_offset(&self, offset: f32) -> usize {
+        (*self).min_child_index_for_scroll_offset(offset)
+    }
+
+    fn max_child_index_for_scroll_offset(&self, offset: f32) -> usize {
+        (*self).max_child_index_for_scroll_offset(offset)
+    }
+
+    fn geometry_for_child_index(&self, index: usize) -> SliverGridGeometry {
+        (*self).geometry_for_child_index(index)
+    }
+
+    fn compute_max_scroll_offset(&self, child_count: usize) -> f32 {
+        (*self).compute_max_scroll_offset(child_count)
+    }
+}
+
 /// Equally sized and spaced sliver tiles (Flutter's
 /// `SliverGridRegularTileLayout`). Scroll offsets are logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -264,8 +264,15 @@ impl Sliver for SliverList {
 #[derive(Clone)]
 pub struct SliverGrid {
     item_count: usize,
-    delegate: SliverGridDelegate,
+    layout: GridLayoutPolicy,
     builder: LazyBoxBuilder,
+    find_child_index: Option<FindChildIndex>,
+}
+
+#[derive(Clone)]
+enum GridLayoutPolicy {
+    Regular(SliverGridDelegate),
+    Custom(SliverGridLayoutFactory),
 }
 
 impl SliverGrid {
@@ -280,13 +287,43 @@ impl SliverGrid {
     {
         Self {
             item_count,
-            delegate,
+            layout: GridLayoutPolicy::Regular(delegate),
             builder: LazyBoxBuilder::from_items(builder),
+            find_child_index: None,
         }
     }
 }
 
 impl SliverGrid {
+    /// Resolves arbitrary tile geometry from the live sliver constraints.
+    /// The child delegate supplies the count and child-building policy;
+    /// only the layout's cache candidates are materialized.
+    #[must_use]
+    pub fn custom_layout<L: SliverGridLayout + 'static>(
+        children: impl SliverChildDelegate + 'static,
+        layout: impl Fn(SliverConstraints) -> L + 'static,
+    ) -> Self {
+        let (item_count, builder) = delegate_builder(Rc::new(children));
+        Self {
+            item_count,
+            layout: GridLayoutPolicy::Custom(Rc::new(move |constraints| {
+                Box::new(layout(constraints))
+            })),
+            builder: LazyBoxBuilder::Required(Rc::new(builder)),
+            find_child_index: None,
+        }
+    }
+
+    /// Resolves the current slot of an existing keyed child on rebuild.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
+    ) -> Self {
+        self.find_child_index = Some(Rc::new(callback));
+        self
+    }
+
     /// Flutter's `SliverGrid.list`: tiles supplied through the static delegate.
     #[must_use]
     pub fn list(
@@ -329,12 +366,29 @@ impl Sliver for SliverGrid {
         axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        Box::new(GridRenderSliver::from_builder(
-            self.item_count,
-            self.delegate.clone(),
-            self.builder.clone(),
-            axis,
-        ))
+        let find_child_index = self.find_child_index.clone().map(|index| ListIndexLookup {
+            index,
+            include_active: true,
+        });
+        match &self.layout {
+            GridLayoutPolicy::Regular(delegate) => {
+                let mut grid = GridRenderSliver::from_builder(
+                    self.item_count,
+                    delegate.clone(),
+                    self.builder.clone(),
+                    axis,
+                );
+                grid.find_child_index = find_child_index;
+                Box::new(grid)
+            }
+            GridLayoutPolicy::Custom(layout) => Box::new(super::layout::CustomGridRenderSliver {
+                item_count: self.item_count,
+                layout: layout.clone(),
+                builder: self.builder.clone(),
+                widgets: HashMap::new(),
+                find_child_index,
+            }),
+        }
     }
 }
 

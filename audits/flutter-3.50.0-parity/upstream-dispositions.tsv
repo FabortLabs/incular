@@ -7444,3 +7444,6 @@ packages/flutter/test/widgets/slivers_test.dart	464	SliverGrid negative usableCr
 packages/flutter/test/widgets/slivers_test.dart	1088	SliverFixedExtentList.builder should respect semanticIndexOffset	paired-mismatch	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
 packages/flutter/test/widgets/slivers_test.dart	1461	SliverGrid.builder respects semanticIndexOffset	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
 packages/flutter/test/widgets/slivers_test.dart	1554	RenderSliverFixedExtentBoxAdaptor.layoutDimensions reflects the current constraints	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
+packages/flutter/test/widgets/slivers_test.dart	277	Sliver grid can replace intermediate items	paired-match	upstream-slivers-custom-grid.md
+packages/flutter/test/widgets/slivers_test.dart	1034	SliverGrid children can be arbitrarily placed	paired-match	upstream-slivers-custom-grid.md
+packages/flutter/test/widgets/slivers_test.dart	1402	SliverGrid.list can display children	paired-match	upstream-slivers-custom-grid.md

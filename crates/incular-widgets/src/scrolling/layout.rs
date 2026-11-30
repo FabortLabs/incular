@@ -668,6 +668,7 @@ pub(super) struct GridRenderSliver {
     pub(super) builder: LazyBoxBuilder,
     pub(super) axis: Axis,
     pub(super) widgets: HashMap<usize, Widget>,
+    pub(super) find_child_index: Option<ListIndexLookup>,
 }
 
 impl GridRenderSliver {
@@ -692,6 +693,7 @@ impl GridRenderSliver {
             builder,
             axis,
             widgets: HashMap::new(),
+            find_child_index: None,
         }
     }
 
@@ -822,6 +824,81 @@ impl RenderSliver for GridRenderSliver {
         }
     }
 }
+
+/// Arbitrary layouts keep independent tile positions; the regular-grid fast
+/// path still packs equal tiles into rows and pays no per-tile dispatch.
+pub(super) struct CustomGridRenderSliver {
+    pub(super) item_count: usize,
+    pub(super) layout: SliverGridLayoutFactory,
+    pub(super) builder: LazyBoxBuilder,
+    pub(super) widgets: HashMap<usize, Widget>,
+    pub(super) find_child_index: Option<ListIndexLookup>,
+}
+
+impl RenderSliver for CustomGridRenderSliver {
+    fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+        let layout = (self.layout)(constraints);
+        let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+        let cache_end = cache_start + constraints.remaining_cache_extent.max(0.);
+        let active = loop {
+            let first = layout.min_child_index_for_scroll_offset(cache_start).min(self.item_count);
+            let last = layout.max_child_index_for_scroll_offset(cache_end)
+                .saturating_add(1).min(self.item_count).max(first);
+            let range = first..last;
+            if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+                self.item_count = end;
+            } else {
+                break range;
+            }
+        };
+        let parked = retain_fixed_cache(&mut self.widgets, &active, self.item_count);
+        let children = fixed_cache_slots(active, &parked)
+            .map(|(index, placement)| {
+                let tile = layout.geometry_for_child_index(index);
+                let widget = self.widgets.entry(index)
+                    .or_insert_with(|| self.builder.required(index)).clone();
+                let extent = finite_non_negative(tile.main_axis_extent);
+                let cross = finite_non_negative(tile.cross_axis_extent);
+                SliverChildLayout {
+                    id: SliverChildId::list_item(index),
+                    semantic_index: widget.semantic_index().or(Some(index)),
+                    widget,
+                    offset: if tile.scroll_offset.is_finite() { tile.scroll_offset } else { 0. },
+                    cross_offset: if tile.cross_axis_offset.is_finite() { tile.cross_axis_offset } else { 0. },
+                    constraints: Constraints::tight(constraints.axis.size(extent, cross)),
+                    extent,
+                    placement,
+                }
+            }).collect();
+        let total = finite_non_negative(layout.compute_max_scroll_offset(self.item_count));
+        SliverLayout {
+            geometry: SliverGeometry::from_scroll_extent(constraints, total),
+            children,
+            absorbed_overlap: 0.,
+        }
+    }
+
+    fn update_child_retention(
+        &mut self,
+        child: SliverChildId,
+        _grid_tile: Option<usize>,
+        source: super::SliverKeepAliveSource,
+        keep_alive: bool,
+    ) -> bool {
+        child.item_index().is_some_and(|index| {
+            set_cached_keep_alive(&mut self.widgets, index, source, keep_alive)
+        })
+    }
+
+    fn child_count(&self) -> Option<usize> {
+        Some(self.item_count)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
+        Some(self)
+    }
+}
+
 
 pub(super) struct VariableExtentRenderSliver {
     pub(super) index: MeasuredExtentIndex,
@@ -4610,7 +4687,21 @@ fn adopt_indexed_keep_alives(
             &mut fresh.widgets,
             fresh.item_count,
             |index| fresh.builder.build(index),
-            None,
+            fresh.find_child_index.as_ref(),
+            probes,
+        );
+        return true;
+    }
+    if let (Some(fresh), Some(retained)) = (
+        fresh.as_any_mut().and_then(|any| any.downcast_mut::<CustomGridRenderSliver>()),
+        retained.as_any_mut().and_then(|any| any.downcast_mut::<CustomGridRenderSliver>()),
+    ) {
+        transfer_keep_alives(
+            &retained.widgets,
+            &mut fresh.widgets,
+            fresh.item_count,
+            |index| fresh.builder.build(index),
+            fresh.find_child_index.as_ref(),
             probes,
         );
         return true;
