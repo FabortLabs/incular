@@ -192,6 +192,8 @@ pub struct PointerGestureRecognizer {
     start_update: Option<GestureAction>,
     /// Pans accept like Flutter's `ImmediateMultiDragGestureRecognizer`.
     immediate_drag: bool,
+    /// Multi-drag measures world-position moves, without monodrag fling limits.
+    multidrag_velocity: bool,
     /// Flutter `DelayedMultiDragGestureRecognizer.delay`: the drag starts once
     /// the press has lasted this long, provided it stayed within slop.
     delayed_drag: Option<Duration>,
@@ -326,6 +328,7 @@ impl PointerGestureRecognizer {
             fling: FlingLimits::default(),
             start_update: None,
             immediate_drag: false,
+            multidrag_velocity: false,
             delayed_drag: None,
             drag_rejected: false,
             drag_cancel_pending: false,
@@ -556,6 +559,13 @@ impl PointerGestureRecognizer {
     /// the path length exceeds the pan slop.
     pub fn set_immediate_drag(&mut self, immediate: bool) {
         self.immediate_drag = immediate;
+    }
+    /// Uses Flutter's per-pointer multi-drag velocity for a retained draggable:
+    /// sample only non-synthetic moves in window coordinates and return the
+    /// estimate without monodrag's fling thresholds or axis projection.
+    #[doc(hidden)]
+    pub fn set_multidrag_velocity(&mut self, enabled: bool) {
+        self.multidrag_velocity = enabled;
     }
     /// Chooses the velocity tracker for drag releases (Flutter
     /// `velocityTrackerBuilder`); a `Scrollable` takes it from its scroll
@@ -1017,30 +1027,28 @@ impl PointerGestureRecognizer {
     fn drag_end(&mut self, time: Instant) -> Option<GestureAction> {
         let action = self.pan_action.take()?;
         self.pan_started = false;
-        let (velocity, primary_velocity) =
-            self.consider_fling(action, self.velocity.estimate_at(time));
+        let estimate = self.velocity.estimate_at(time);
+        let (velocity, primary_velocity) = if self.multidrag_velocity {
+            (Velocity::new(estimate.pixels_per_second), None)
+        } else {
+            self.consider_fling(action, estimate)
+        };
         let details = DragEndDetails {
             velocity,
             primary_velocity,
             global_position: self.drag.last_position,
             local_position: self.local(self.drag.last_position),
         };
+        // A retained draggable consumes the action itself. It doesn't
+        // need an artificial end callback just to receive the estimate.
+        let emits = |has_callback| self.multidrag_velocity || has_callback;
         match action {
-            PanAction::Pan => self
-                .callbacks
-                .on_pan_end
-                .as_ref()
-                .map(|_| GestureAction::PanEnd(details)),
-            PanAction::Horizontal => self
-                .callbacks
-                .on_horizontal_drag_end
-                .as_ref()
-                .map(|_| GestureAction::HorizontalDragEnd(details)),
-            PanAction::Vertical => self
-                .callbacks
-                .on_vertical_drag_end
-                .as_ref()
-                .map(|_| GestureAction::VerticalDragEnd(details)),
+            PanAction::Pan => emits(self.callbacks.on_pan_end.is_some())
+                .then_some(GestureAction::PanEnd(details)),
+            PanAction::Horizontal => emits(self.callbacks.on_horizontal_drag_end.is_some())
+                .then_some(GestureAction::HorizontalDragEnd(details)),
+            PanAction::Vertical => emits(self.callbacks.on_vertical_drag_end.is_some())
+                .then_some(GestureAction::VerticalDragEnd(details)),
         }
     }
     /// Observes an event without invoking user callbacks. This lets a
@@ -1100,7 +1108,7 @@ impl PointerGestureRecognizer {
                     // gives up the pointer before considering slop or updating
                     // the drag position. The common Cancel path terminates a
                     // started drag, cancels a pending one and clears the press.
-                    if !synthesized {
+                    if !synthesized && !self.multidrag_velocity {
                         self.velocity
                             .add_position(event.time, self.local(event.position));
                     }
@@ -1190,7 +1198,7 @@ impl PointerGestureRecognizer {
                 self.down = Some(event);
                 self.drag_cancel_pending = true;
                 self.velocity.clear();
-                if !synthesized {
+                if !synthesized && !self.multidrag_velocity {
                     self.velocity
                         .add_position(event.time, self.local(event.position));
                 }
@@ -1261,8 +1269,12 @@ impl PointerGestureRecognizer {
                 };
                 let delta = event.position - down.position;
                 if !synthesized {
-                    self.velocity
-                        .add_position(event.time, self.local(event.position));
+                    let sample = if self.multidrag_velocity {
+                        event.position
+                    } else {
+                        self.local(event.position)
+                    };
+                    self.velocity.add_position(event.time, sample);
                 }
                 let distance = delta.x.hypot(delta.y);
                 if !self.long_press_started

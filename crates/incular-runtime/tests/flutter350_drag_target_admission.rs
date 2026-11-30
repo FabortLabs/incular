@@ -198,3 +198,152 @@ fn both_admission_predicates_cannot_be_used_in_either_order() {
         );
     }
 }
+
+type RejectedDrops = Rc<RefCell<Vec<(Offset, Offset)>>>;
+
+struct RejectionHost {
+    runtime: Runtime,
+    context: DragDropContext<i32>,
+    declines: RejectedDrops,
+    clock: Instant,
+}
+
+impl RejectionHost {
+    const SOURCE: Offset = Offset::new(358., 0.);
+    const TARGET: Offset = Offset::new(400., 64.);
+
+    fn mount() -> Self {
+        let context = DragDropContext::new();
+        let declines = RejectedDrops::default();
+        let shape = |key, height| Widget::box_(Size::new(84., height), Color::BLACK).with_key(key);
+        let source = Draggable::new(context.clone(), 1, shape("source", 14.))
+            .feedback_widget(shape("feedback", 14.))
+            .on_draggable_canceled({
+                let declines = declines.clone();
+                move |velocity, offset| {
+                    declines
+                        .borrow_mut()
+                        .push((velocity.pixels_per_second, offset))
+                }
+            });
+        let target = DragTarget::builder(context.clone(), move |candidates, rejected| {
+            assert!(candidates.is_empty());
+            assert!(rejected.is_empty() || rejected == [1]);
+            shape(
+                if rejected.is_empty() {
+                    "target"
+                } else {
+                    "rejected"
+                },
+                100.,
+            )
+        })
+        .on_will_accept(|_| false)
+        .on_drop(|_| panic!("rejected data was dropped"))
+        .on_accept_with_details(|_, _| panic!("rejected data was dropped with details"));
+        let root = Column::new([Widget::from(source), Widget::from(target)])
+            .text_direction(TextDirection::Ltr);
+        let mut host = Self {
+            runtime: Runtime::new(root.into()).unwrap(),
+            context,
+            declines,
+            clock: Instant::now(),
+        };
+        host.frame(0);
+        host
+    }
+
+    fn send(&mut self, millis: u64, phase: PointerPhase, position: Offset) {
+        let _ = self.runtime.handle_input_at(
+            InputEvent::Pointer { phase, position },
+            self.clock + Duration::from_millis(millis),
+        );
+    }
+
+    fn frame(&mut self, millis: u64) {
+        self.runtime
+            .run_frame_at(
+                Constraints::tight(Size::new(800., 600.)),
+                self.clock + Duration::from_millis(millis),
+            )
+            .unwrap();
+    }
+
+    fn step(&mut self, millis: u64, phase: PointerPhase, position: Offset) {
+        self.send(millis, phase, position);
+        self.frame(millis);
+    }
+
+    fn check_visibility(&self, feedback: bool, rejected: bool) {
+        let has = |key| {
+            self.runtime
+                .tree()
+                .element_with_key(&Key::from(key))
+                .is_some()
+        };
+        assert!(has("source"));
+        assert_eq!(has("feedback"), feedback);
+        assert_eq!(has("rejected"), rejected);
+        assert_eq!(has("target"), !rejected);
+        assert_eq!(self.context.is_dragging(), feedback);
+    }
+}
+
+#[test]
+fn leaving_a_rejecting_target_rebuilds_the_live_target_without_the_rejected_payload() {
+    let mut host = RejectionHost::mount();
+    host.check_visibility(false, false);
+    host.step(16, PointerPhase::Down, RejectionHost::SOURCE);
+    host.check_visibility(true, false);
+    host.step(32, PointerPhase::Move, RejectionHost::TARGET);
+    host.check_visibility(true, true);
+    host.step(48, PointerPhase::Move, RejectionHost::SOURCE);
+    host.check_visibility(true, false);
+    host.step(64, PointerPhase::Up, RejectionHost::SOURCE);
+    host.check_visibility(false, false);
+}
+
+#[test]
+fn two_rejected_drops_each_clear_feedback_and_the_target_for_the_next_gesture() {
+    let mut host = RejectionHost::mount();
+    host.check_visibility(false, false);
+    for (index, base) in [0, 64].into_iter().enumerate() {
+        host.step(base + 16, PointerPhase::Down, RejectionHost::SOURCE);
+        host.check_visibility(true, false);
+        host.step(base + 32, PointerPhase::Move, RejectionHost::TARGET);
+        host.check_visibility(true, true);
+        assert_eq!(host.declines.borrow().len(), index);
+        host.step(base + 48, PointerPhase::Up, RejectionHost::TARGET);
+        host.check_visibility(false, false);
+        assert_eq!(host.declines.borrow().len(), index + 1);
+    }
+}
+
+#[test]
+fn a_rejected_fling_reports_the_measured_velocity_and_last_feedback_origin() {
+    let mut host = RejectionHost::mount();
+    host.check_visibility(false, false);
+    let start = RejectionHost::SOURCE;
+    host.send(0, PointerPhase::Down, start);
+    // Flutter WidgetTester::flingFrom schedules 51 moves from i=0 to 50,
+    // every 2 ms at 1,000 px/s, with the up event 2 ms after the last move.
+    for i in 0..=50 {
+        host.send(
+            2 * i,
+            PointerPhase::Move,
+            start + Offset::new(0., 2. * i as f32),
+        );
+        if i % 9 == 8 {
+            host.frame(2 * (i + 1));
+        }
+    }
+    let end = start + Offset::new(0., 100.);
+    host.step(102, PointerPhase::Up, end);
+    host.check_visibility(false, false);
+    let declines = host.declines.borrow();
+    assert_eq!(declines.len(), 1);
+    let (velocity, last_offset) = declines[0];
+    assert!((velocity.x).abs() < 0.0000001, "{velocity:?}");
+    assert!((velocity.y - 1000.).abs() < 0.0000001, "{velocity:?}");
+    assert_eq!(last_offset, end);
+}

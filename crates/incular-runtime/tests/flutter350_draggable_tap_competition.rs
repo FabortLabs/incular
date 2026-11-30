@@ -9,6 +9,7 @@ use std::{
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, InputEvent, Offset, PointerDeviceKind, PointerPhase, Size};
 use incular_runtime::Runtime;
+use incular_widgets::{Center, LongPressDraggable};
 use incular_widgets::{
     Column, DragDropContext, DragTarget, Draggable, GestureDetector, HitTestBehavior,
     IgnorePointer, Stack, Widget, internal::Key,
@@ -276,4 +277,57 @@ fn a_drag_without_data_can_enter_and_drop_without_emitting_typed_target_callback
         assert!(host.point("feedback").is_none());
         assert!(!context.is_dragging());
     }
+}
+
+#[test]
+fn a_parent_tap_recognizer_does_not_disrupt_another_contacts_active_drag() {
+    use incular_widgets::SizedBox;
+
+    let events = Events::default();
+    let context = DragDropContext::<i32>::new();
+    let source = Draggable::without_data(
+        context.clone(),
+        SizedBox::expand().child(Widget::box_(Size::new(800., 600.), Color::WHITE)),
+    )
+    .feedback_widget(Widget::box_(Size::new(100., 100.), Color::BLACK).with_key("feedback"));
+    let root = GestureDetector::new(source).on_tap({
+        let events = events.clone();
+        move || events.borrow_mut().push("tap")
+    });
+    let mut host = Host::from_root(root.into(), events);
+    let first = Offset::new(10., 10.);
+    let second = Offset::new(10., 20.);
+    host.pointer(1, PointerPhase::Down, first);
+    host.pointer(2, PointerPhase::Down, second);
+    host.pointer(1, PointerPhase::Move, first + Offset::new(100., 0.));
+    assert!(context.is_dragging());
+    assert!(host.point("feedback").is_some());
+    host.pointer(2, PointerPhase::Up, second);
+    assert!(context.is_dragging());
+    host.pointer(1, PointerPhase::Up, first + Offset::new(100., 0.));
+    assert!(!context.is_dragging());
+    assert!(host.point("feedback").is_none());
+    host.runtime.tree().verify_invariants().unwrap();
+}
+
+#[test]
+fn a_parent_tap_still_runs_above_a_long_press_draggable_that_carries_no_data() {
+    let events = Events::default();
+    let context = DragDropContext::<i32>::new();
+    let source = LongPressDraggable::without_data(
+        context.clone(),
+        Widget::box_(Size::new(14., 14.), Color::WHITE).with_key("source"),
+    )
+    .feedback_widget(Widget::box_(Size::new(80., 14.), Color::BLACK).with_key("feedback"));
+    let root = Center::new(GestureDetector::new(source).on_tap({
+        let events = events.clone();
+        move || events.borrow_mut().push("tap")
+    }));
+    let mut host = Host::from_root(root.into(), events);
+    let source = host.point("source").unwrap();
+    assert!(host.take().is_empty());
+    host.tap(1, source);
+    assert_eq!(host.take(), ["tap"]);
+    assert!(!context.is_dragging());
+    assert!(host.point("feedback").is_none());
 }

@@ -235,3 +235,21 @@ after release, while the source and target remain mounted.
 A separate accepting-details control places the first offer and
 drop at the actual centered feedback origin, distinct from the
 pointer. Fourteen focused native checks passed.
+
+## Fling velocity, rejected feedback, and parent taps
+
+Pinned :1589, :1812, :1866, :2752, and :2929 passed. The mounted
+rejection fixture checks the actual target replacement when a drag
+enters, leaves, and drops, including two successive drops with one
+cancellation each and no stale feedback or rejected data. Parent taps
+remain available above long-press draggables and do not disrupt another
+contact's established drag.
+
+The original 1,000 px/s fling (51 moves at 2 ms) previously sent zero
+velocity to the retained source. It now emits the drag-end action even
+without an installed gesture callback, deriving velocity from actual
+world-position moves as MultiDrag does. It does not use monodrag's
+fling filters or count synthetic moves as samples; the draggable's own
+axis constraint still applies. The rejected fling reports exactly
+(0,1000) and the last feedback origin. Adjacent drag, long-press, and
+monodrag velocity targets passed.
