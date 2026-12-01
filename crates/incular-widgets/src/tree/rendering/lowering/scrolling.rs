@@ -76,8 +76,17 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 text_direction,
             }
         }
-        WidgetKind::ListWheelScrollView { config } => RenderKind::ListWheelScrollView {
-            config: config.clone(),
+        WidgetKind::ListWheelScrollView { config } => {
+            let config = if let Some(id) = &config.restoration_id
+                && let Some(scope) = crate::navigation::render_restoration_scope(context)
+            {
+                let mut resolved = config.as_ref().clone();
+                resolved.restoration_bucket = Some(scope.child(id.clone()));
+                Rc::new(resolved)
+            } else {
+                config.clone()
+            };
+            RenderKind::ListWheelScrollView { config }
         },
         WidgetKind::ListWheelViewport { config } => RenderKind::ListWheelViewport {
             config: config.clone(),

@@ -467,3 +467,83 @@ fn distant_uncounted_page_seek_discovers_the_exact_end_without_a_prefix_walk() {
         calls.get() - before
     );
 }
+
+#[test]
+fn wheel_forms_restore_intermediate_pixels_without_snapping_to_an_item() {
+    use incular_widgets::{ListWheelScrollView, WheelChildDelegate};
+    for direct in [false, true] {
+        let make = |controller: &ScrollController| -> Widget {
+            let wheel = if direct {
+                ListWheelScrollView::use_delegate(
+                    controller.clone(),
+                    50.,
+                    WheelChildDelegate::children((0..50).map(tile).collect()),
+                )
+            } else {
+                ListWheelScrollView::from_children(
+                    controller.clone(),
+                    50.,
+                    (0..50).map(|index| {
+                        Widget::from(Text::new(format!("Tile {index}")))
+                            .with_key(Key::Value(FIRST_TILE + index))
+                    }),
+                )
+            };
+            wheel.restoration_id("wheel").into()
+        };
+        let check = |tree: &WidgetTree, controller: &ScrollController, pixels| {
+            assert_eq!(controller.offset(), pixels);
+            let ids = if pixels == 0. {
+                [0, 1].as_slice()
+            } else {
+                [10, 11, 12].as_slice()
+            };
+            let not = if pixels != 0. {
+                [0, 1].as_slice()
+            } else {
+                [10, 11, 12].as_slice()
+            };
+            for &index in ids {
+                assert!(
+                    tree.element_with_key(&Key::Value(FIRST_TILE + index))
+                        .is_some(),
+                    "missing tile {index}, pixels {pixels}, explicit delegate {direct}"
+                );
+            }
+            for &index in not {
+                assert!(
+                    tree.element_with_key(&Key::Value(FIRST_TILE + index))
+                        .is_none(),
+                    "unexpected tile {index}, pixels {pixels}"
+                );
+            }
+        };
+        let store = Rc::new(Store::default());
+        let position = ScrollController::new();
+        let widget = make(&position);
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene(store.clone(), widget.clone())).unwrap();
+        frame(&mut tree);
+        check(&tree, &position, 0.);
+        assert!(position.jump_to(542.));
+        frame(&mut tree);
+        check(&tree, &position, 542.);
+        assert_eq!(store.offset("wheel"), Some(542.));
+        let saved = store.checkpoint();
+        {
+            let reopened = ScrollController::new();
+            let mut restarted = WidgetTree::new();
+            restarted
+                .mount(scene(saved.clone(), make(&reopened)))
+                .unwrap();
+            frame(&mut restarted);
+            check(&restarted, &reopened, 542.);
+        }
+        assert!(position.jump_to(0.));
+        frame(&mut tree);
+        check(&tree, &position, 0.);
+        tree.update(root, scene(saved, widget)).unwrap();
+        frame(&mut tree);
+        check(&tree, &position, 542.);
+    }
+}

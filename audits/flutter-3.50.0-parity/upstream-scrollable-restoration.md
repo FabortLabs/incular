@@ -100,3 +100,13 @@ builder case discovered page 49 as its true end after a 100-million
 pixel jump, using fewer than 40 builder calls. The native provisional
 range is fenced by retained IDs rather than infinite, like the grid;
 the restoration assertions do not depend on its exact value.
+
+## ListWheelScrollView keeps intermediate pixels
+
+Pinned :278 and :292 passed. The mounted native standard-child and
+explicit-delegate wheels measure 50 px per item and restore 542 px
+without snapping it to the nearest item. At zero, tiles 0 and 1
+exist and tiles 10–12 do not; at 542 px those memberships reverse.
+Both a fresh tree and a live reset/restore replay the same pixels
+and membership. Raw render wheels keep their old behavior.
+The 33 focused ordinary, signed, and restoration tests passed.

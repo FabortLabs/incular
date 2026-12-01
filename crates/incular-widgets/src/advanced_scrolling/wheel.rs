@@ -764,6 +764,8 @@ pub struct ListWheelViewport<T> {
 #[derive(Clone)]
 pub struct WheelViewportConfig<T> {
     controller: ScrollController,
+    pub(crate) restoration_id: Option<incular_core::RestorationKey>,
+    pub(crate) restoration_bucket: Option<incular_core::RestorationScope>,
     physics: ScrollPhysics,
     item_extent: f32,
     projection: WheelProjection,
@@ -803,6 +805,8 @@ impl<T: std::fmt::Debug> std::fmt::Debug for WheelViewportConfig<T> {
 impl<T: PartialEq> PartialEq for WheelViewportConfig<T> {
     fn eq(&self, other: &Self) -> bool {
         self.controller == other.controller
+            && self.restoration_id == other.restoration_id
+            && self.restoration_bucket == other.restoration_bucket
             && self.physics == other.physics
             && self.item_extent == other.item_extent
             && self.projection == other.projection
@@ -934,6 +938,8 @@ impl<T> ListWheelViewport<T> {
     pub(crate) fn into_retained_config(self) -> WheelViewportConfig<T> {
         WheelViewportConfig {
             controller: self.controller,
+            restoration_id: None,
+            restoration_bucket: None,
             physics: self.physics,
             item_extent: self.item_extent,
             projection: self.projection,
@@ -1448,6 +1454,7 @@ impl<T: Clone> WheelViewportConfig<T> {
 pub struct ListWheelScrollView<T> {
     viewport: ListWheelViewport<T>,
     hit_test_behavior: crate::HitTestBehavior,
+    restoration_id: Option<incular_core::RestorationKey>,
 }
 
 impl<T> ListWheelScrollView<T> {
@@ -1471,7 +1478,35 @@ impl<T> ListWheelScrollView<T> {
         Self {
             viewport,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
+            restoration_id: None,
         }
+    }
+
+    /// Creates the ordinary wheel from a concrete list of children.
+    #[must_use]
+    pub fn from_children(
+        controller: ScrollController,
+        item_extent: f32,
+        children: impl IntoIterator<Item = T>,
+    ) -> Self {
+        Self::new(controller, item_extent, WheelChildDelegate::children(children.into_iter().collect()))
+    }
+
+    /// Creates the wheel with an explicit child delegate.
+    #[must_use]
+    pub fn use_delegate(
+        controller: ScrollController,
+        item_extent: f32,
+        delegate: WheelChildDelegate<T>,
+    ) -> Self {
+        Self::new(controller, item_extent, delegate)
+    }
+
+    /// Saves the wheel's pixel offset in the nearest restoration scope.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = incular_core::RestorationKey::new(id).ok();
+        self
     }
 
     pub(super) fn from_signed_parts(
@@ -1513,6 +1548,7 @@ impl<T> ListWheelScrollView<T> {
     pub(crate) fn into_retained_config(self) -> WheelViewportConfig<T> {
         let mut config = self.viewport.into_retained_config();
         config.hit_test_behavior = self.hit_test_behavior;
+        config.restoration_id = self.restoration_id;
         config
     }
 

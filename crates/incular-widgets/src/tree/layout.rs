@@ -961,7 +961,7 @@ impl WidgetTree {
             self.render_live(id, "wheel must remain live").object.kind(),
             RenderKind::ListWheelScrollView { .. }
         );
-        let handoff = is_scroll_view
+        let mut handoff = is_scroll_view
             .then(|| {
                 self.scroll_attachments
                     .get(&element_id)?
@@ -971,6 +971,11 @@ impl WidgetTree {
             })
             .flatten();
         self.claim_scroll_viewport(element_id, &controller, None)?;
+        let bucket = self.wheel_restoration_bucket(id);
+        self.sync_viewport_restoration(element_id, &controller, bucket.as_ref(), None);
+        if bucket.is_some() && controller.has_pending_restored_offset() {
+            handoff = None;
+        }
         self.publish_scroll_extents(
             Some(element_id),
             &controller,
@@ -1066,6 +1071,11 @@ impl WidgetTree {
             .filter(|lease| lease.controller() != &controller)
             .map(|lease| incular_scroll::ViewportPositionHandoff::Pixels(lease.controller().offset()));
         self.claim_scroll_viewport(element_id, &controller, None)?;
+        let bucket = self.wheel_restoration_bucket(id);
+        self.sync_viewport_restoration(element_id, &controller, bucket.as_ref(), None);
+        if bucket.is_some() && controller.has_pending_restored_offset() {
+            handoff = None;
+        }
         {
             let state = self.wheel_state_live_mut(id);
             if let Some(viewport) = &state.viewport {
@@ -1106,6 +1116,13 @@ impl WidgetTree {
             element.scrolling_state_mut().wheel_scroll_revision = consumed;
         }
         Ok(())
+    }
+
+    fn wheel_restoration_bucket(&self, id: RenderObjectId) -> Option<incular_core::RestorationScope> {
+        match self.render_live(id, "retained wheel").object.kind() {
+            RenderKind::ListWheelScrollView { config } => config.restoration_bucket.clone(),
+            _ => None,
+        }
     }
 
     fn sync_projected_wheel_rows(
