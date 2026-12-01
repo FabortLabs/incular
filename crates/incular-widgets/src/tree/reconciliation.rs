@@ -772,6 +772,10 @@ impl WidgetTree {
                 }
             }
             if reactivated {
+                if !self.snapshot_boundaries.is_empty() && self.snapshot_boundaries.contains(&render) {
+                    self.forget_frozen_snapshot(render);
+                    self.mark_render_dirty(render, DirtyFlags::PAINT, false);
+                }
                 self.note_reactivated_autofocus(id, &widget);
             }
             self.refresh_reparented_scroll_storage(id, render);
@@ -1670,6 +1674,14 @@ impl WidgetTree {
         if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(&new_kind) {
             // The child or clip mode can change without a normal picture repaint.
             self.invalidate_debug_clip_shape(render);
+        }
+        let old_snapshot = super::painting::snapshot::configuration(old.kind());
+        let new_snapshot = super::painting::snapshot::configuration(widget.kind());
+        if old_snapshot != new_snapshot {
+            if new_snapshot.is_none() {
+                self.forget_frozen_snapshot(render);
+            }
+            self.mark_render_dirty(render, DirtyFlags::PAINT, false);
         }
         self.sync_custom_painter_repaint(render);
         // Semantic configuration lives on the widget and is inherited by
@@ -3987,6 +3999,10 @@ impl WidgetTree {
                         self.autofill_context_completions.push(action);
                     }
                     self.detach_custom_painter_repaint(render_id);
+                    if !self.snapshot_boundaries.is_empty() {
+                        self.snapshot_boundaries.remove(&render_id);
+                    }
+                    self.forget_frozen_snapshot(render_id);
                     #[cfg(debug_assertions)]
                     self.forget_flex_overflow(render_id);
                     self.forget_explicit_scrollbar(render_id);
@@ -4440,8 +4456,12 @@ impl WidgetTree {
             _ => {}
         }
         if !measuring_sliver || !scoped {
-            let overlay = editable_overlay_child_layer(&self.renders, node);
-            object.layers.set_render_children(&mut self.compositor, object.kind(), child_layers, overlay);
+            if let Some(snapshot) = self.frozen_snapshots.get(&render) {
+                self.compositor.set_children(object.layers.root, vec![snapshot.picture]);
+            } else {
+                let overlay = editable_overlay_child_layer(&self.renders, node);
+                object.layers.set_render_children(&mut self.compositor, object.kind(), child_layers, overlay);
+            }
         }
         // Do not move pictures out of retained clip/opacity scopes for
         // intermediate measurements. The final layout assigns their layers;

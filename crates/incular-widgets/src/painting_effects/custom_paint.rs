@@ -198,6 +198,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
             | PaintCommand::Image { .. }
+            | PaintCommand::LayerImage { .. }
             | PaintCommand::GlyphRun { .. }
             | PaintCommand::ClearGlyphRun { .. } => continue,
         };

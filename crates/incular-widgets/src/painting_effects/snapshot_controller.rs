@@ -7,6 +7,7 @@ use incular_core::{ChangeNotifier, ChangeNotifierSubscription};
 #[derive(Default)]
 struct SnapshotControl {
     allow: Cell<bool>,
+    revision: Cell<u64>,
     notifier: ChangeNotifier,
 }
 
@@ -26,6 +27,7 @@ impl SnapshotController {
     pub fn with_allow_snapshotting(allow: bool) -> Self {
         Self(Rc::new(SnapshotControl {
             allow: Cell::new(allow),
+            revision: Cell::new(0),
             notifier: ChangeNotifier::new(),
         }))
     }
@@ -38,14 +40,30 @@ impl SnapshotController {
     /// Updates the policy and notifies only when the value changes.
     pub fn set_allow_snapshotting(&self, allow: bool) {
         if self.0.allow.replace(allow) != allow {
-            self.0.notifier.notify_listeners();
+            self.changed();
         }
     }
 
     /// Requests a fresh snapshot on the next paint. Listeners are notified
     /// even while disabled; while disabled there is no raster to regenerate.
     pub fn clear(&self) {
+        self.changed();
+    }
+
+    fn changed(&self) {
+        let revision = &self.0.revision;
+        revision.set(
+            revision
+                .get()
+                .checked_add(1)
+                .expect("snapshot revision exhausted"),
+        );
         self.0.notifier.notify_listeners();
+    }
+
+    pub(crate) fn track_revision(&self) -> u64 {
+        self.0.notifier.track();
+        self.0.revision.get()
     }
 
     #[must_use]

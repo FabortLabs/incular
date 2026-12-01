@@ -1,17 +1,18 @@
 # Snapshot controller and rasterization audit
 
 Pinned Flutter 3.50.0 passed these originals in
-`packages/flutter/test/widgets/snapshot_widget_test.dart`:
+`packages/flutter/test/widgets/snapshot_widget_test.dart`. The right column
+records the starting point; the mounted-widget section below has current status.
 
 | Ref | Observed requirement | Incular status |
 | --- | --- | --- |
 | :25 | Capture the yellow child, keep it after a red update, then recapture red after clear. | Open: the current widget is a repaint boundary, not a frozen image. |
 | :64 | A DPR change does not repaint the disabled snapshot painter. | Open: the snapshot painter path is not implemented. |
 | :103 | With a cached image, a DPR change replaces it at the new physical size and disposes the previous image. | Open. |
-| :144 | Paint the snapshot as one picture-layer image, even with a repaint boundary inside the child. | Open. |
+| :144 | Paint the widget as one picture layer while both enabled and disabled. | Open. |
 | :200 | A zero-size child does not error or attempt to allocate a raster. | Open for the enabled snapshot path. |
 
-No case above is counted as paired. A separate Flutter probe verified
+None of these cases were paired at this point. A separate Flutter probe verified
 the controller behavior now implemented natively: default disabled,
 explicit initial enablement, no notification for an equal assignment,
 one notification after a policy change, and notification from clear
@@ -59,3 +60,43 @@ Flutter's painter replacement, normal/forced/permissive platform view
 behavior, and painter allocation event originals (:173, :217, :244,
 :265, :334) also passed on the pinned Linux target. Their Incular
 comparisons are still open.
+
+### Mounted SnapshotWidget
+
+The attached controller now drives the mounted widget's immutable WGPU
+image. Live child updates can lay out and reconcile, but do not repaint
+the frozen picture or invoke its descendant painters. Clear replaces
+the current image; disabling removes it and resumes live painting.
+A retained widget moved through a global key releases the image, as
+the Flutter render object does on detach.
+
+The five mounted checks use the original colors and cases, not a
+mock texture. The 100×100 yellow child's pixels stay yellow through
+a red update and turn red on clear; disabling shows the next live
+blue child. The scoped device-pixel ratio changes the image size
+from 100×100 to 200×200 independently of the target's device scale.
+An empty initial size and a later empty transition both produce no
+raster or paint. With autoresize disabled, the old pixels stretch
+to the new bounds; enabling it captures the changed size and color.
+
+The fractional reference (:288) passed on pinned Flutter. Incular
+compares every byte of the corresponding 10×10 WGPU pixel readback.
+With 0.6 px outside the snapshot and 0.4 px inside the child, enabling
+snapshotting produces exactly the disabled image, including the black
+right and bottom edges. The physical 10×10 source allocation retains
+an unrounded 9.4×9.4 logical source rectangle.
+
+The non-rasterizable native surface comparisons use a mounted
+PlatformViewSurface. Normal mode reports the checked paint error.
+Permissive mode paints live and does not retry until a controller
+change. Forced mode captures framework content and hides the separate
+host surface while retaining the native view's measured layout.
+
+The image path emits one composite picture; the exact Flutter layer
+tree count (:144) remains partial. DPR recapture is verified, but
+SnapshotPainter's image handle callback and its disposal hook (:103)
+remain partial. Painter invocation, replacement, and memory events
+(:64, :173, :334) remain open.
+
+All five mounted snapshot checks and four neighboring WGPU text-contrast
+checks passed on the finalized code.

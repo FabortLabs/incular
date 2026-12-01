@@ -40,7 +40,10 @@ pub use geometry::{
 };
 pub(crate) use images::RasterPaintSources;
 pub use images::{ImageFiltered, ImageIcon, RawImage};
-pub use layers::{ClipRSuperellipse, GridPaper, PhysicalModel, PhysicalShape, SnapshotWidget};
+pub(crate) use layers::SnapshotConfig;
+pub use layers::{
+    ClipRSuperellipse, GridPaper, PhysicalModel, PhysicalShape, SnapshotMode, SnapshotWidget,
+};
 pub use snapshot_controller::SnapshotController;
 pub use shape_borders::{
     BeveledRectangleBorder, BorderComposition, CircleBorder, CompoundBorder,

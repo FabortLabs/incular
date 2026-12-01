@@ -16,12 +16,40 @@ use crate::{
     Stack, StackFit, Widget,
 };
 
-/// Isolates the child's painting. The current implementation provides a
-/// repaint boundary; it does not yet freeze the child into a raster.
+/// Controls capture when an embedded platform surface cannot be rasterized.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SnapshotMode {
+    /// Keep painting live if a platform view is encountered.
+    Permissive,
+    /// Report an error if a platform view is encountered.
+    #[default]
+    Normal,
+    /// Capture the framework painters, omitting embedded platform surfaces.
+    Forced,
+}
+
+/// A repaint boundary that can present an immutable raster of its child.
+/// Snapshotting is disabled until enabled by an attached controller.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct SnapshotWidget {
     #[builder(setter(into))]
     child: Widget,
+    #[builder(default, setter(strip_option))]
+    controller: Option<super::SnapshotController>,
+    #[builder(default = false)]
+    autoresize: bool,
+    #[builder(default)]
+    mode: SnapshotMode,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SnapshotConfig {
+    pub(crate) controller: super::SnapshotController,
+    pub(crate) revision: u64,
+    pub(crate) allow: bool,
+    pub(crate) pixel_ratio: f64,
+    pub(crate) autoresize: bool,
+    pub(crate) mode: SnapshotMode,
 }
 
 impl SnapshotWidget {
@@ -29,13 +57,68 @@ impl SnapshotWidget {
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
+            controller: None,
+            autoresize: false,
+            mode: SnapshotMode::Normal,
         }
+    }
+
+    #[must_use]
+    pub fn with_controller(
+        controller: super::SnapshotController,
+        child: impl Into<Widget>,
+    ) -> Self {
+        Self::new(child).controller(controller)
+    }
+
+    #[must_use]
+    pub fn controller(mut self, controller: super::SnapshotController) -> Self {
+        self.controller = Some(controller);
+        self
+    }
+
+    /// Recapture on child layout size changes while snapshotting is enabled.
+    /// The default reuses the image and stretches it to the new size.
+    #[must_use]
+    pub fn autoresize(mut self, autoresize: bool) -> Self {
+        self.autoresize = autoresize;
+        self
+    }
+
+    #[must_use]
+    pub fn mode(mut self, mode: SnapshotMode) -> Self {
+        self.mode = mode;
+        self
     }
 }
 
 impl From<SnapshotWidget> for Widget {
     fn from(value: SnapshotWidget) -> Self {
-        crate::layout::RepaintBoundary::new(value.child).into()
+        let Some(controller) = value.controller else {
+            return crate::layout::RepaintBoundary::new(value.child).into();
+        };
+        crate::Builder::new(move |context| {
+            let revision = controller.track_revision();
+            let allow = controller.allow_snapshotting();
+            let pixel_ratio = if allow {
+                crate::MediaQuery::device_pixel_ratio_of(context)
+            } else {
+                1.
+            };
+            Widget::repaint_boundary_with(
+                value.child.clone(),
+                None,
+                Some(SnapshotConfig {
+                    controller: controller.clone(),
+                    revision,
+                    allow,
+                    pixel_ratio,
+                    autoresize: value.autoresize,
+                    mode: value.mode,
+                }),
+            )
+        })
+        .into()
     }
 }
 

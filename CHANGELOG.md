@@ -711,6 +711,10 @@ a version and date when publishing.
   dependent is evaluated with its complete aspect set, and an unconditional
   read stays unconditional until the dependent leaves the scope.
 
+- SnapshotWidget can freeze child paint into one retained WGPU image.
+  SnapshotController controls live painting and recapture; the widget
+  respects device-pixel ratio, autoresize, and platform-view policies.
+
 - A retained widget now runs its pending dependency callback after a
   move even when its build itself has no inherited dependency.
 

@@ -4,6 +4,7 @@ use incular_semantics::SemanticAction;
 use super::*;
 
 mod behavior;
+pub(super) mod snapshot;
 
 #[cfg(all(test, debug_assertions))]
 mod paint_phase_tests {
@@ -495,6 +496,12 @@ impl WidgetTree {
     /// siblings still use the compositor's order-independent publication.
     pub fn try_paint(&mut self) -> Result<DisplayList, TreeError> {
         let list = self.paint();
+        if self.has_snapshot_platform_error() {
+            return Err(TreeError::InvalidWidgetConfiguration {
+                widget: "SnapshotWidget",
+                reason: "SnapshotWidget used with a child that contains a PlatformView.".into(),
+            });
+        }
         if self.compositor.has_enclosed_linked_leader() {
             return Err(TreeError::LeaderAfterFollower);
         }
@@ -1754,6 +1761,19 @@ impl WidgetTree {
             // Hidden or singular content keeps its pending paint until it is shown.
             return;
         }
+        let needs_snapshot = matches!(node.object.kind(), RenderKind::RepaintBoundary)
+            && ((!self.snapshot_boundaries.is_empty() && self.snapshot_boundaries.contains(&id))
+                || (!self.frozen_snapshots.is_empty() && self.frozen_snapshots.contains_key(&id)));
+        let capture = if needs_snapshot {
+            match self.begin_snapshot_paint(id) {
+                snapshot::SnapshotPaint::Retained => return,
+                snapshot::SnapshotPaint::Live => None,
+                snapshot::SnapshotPaint::Capture(config) => Some(config),
+            }
+        } else {
+            None
+        };
+        let node = self.render_live(id, "retained render must remain live");
         if node.dirty.contains(DirtyFlags::PAINT) {
             if node.flow_paint_order().is_some() {
                 self.paint_flow(id);
@@ -1792,6 +1812,9 @@ impl WidgetTree {
                 break;
             };
             self.paint_render(child);
+        }
+        if let Some(config) = capture {
+            self.finish_snapshot_paint(id, config);
         }
         // Read the children again rather than trusting their returns: paint
         // callbacks may request paint on a sibling that was already visited.

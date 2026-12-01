@@ -425,7 +425,8 @@ pub use painting_effects::{
     CustomPainterSemantics, DecoratedShapeBox, DecorationImage, DecorationImageErrorHandler, DecorationImageSource, DecorationPosition, GridPaper,
     EllipticalRoundedRect, ImageFiltered, ImageIcon, LinearBorder, LinearBorderEdge, NotchedShape, OvalBorder,
     PhysicalModel, PhysicalShape, Radius, RawImage, RoundedCircleOutline, RoundedRectangleBorder, RoundedSuperellipseBorder,
-    SemanticsBuilder, ShapeBorder, ShapeBorderClipper, ShapeDecoration, SnapshotController, SnapshotWidget,
+    SemanticsBuilder, ShapeBorder, ShapeBorderClipper, ShapeDecoration, SnapshotController,
+    SnapshotMode, SnapshotWidget,
     StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate, TableBorder, TileMode,
     lerp_shape_border,
 };

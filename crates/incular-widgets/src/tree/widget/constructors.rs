@@ -1114,12 +1114,17 @@ impl Widget {
     /// repainting this boundary's otherwise empty retained picture.
     #[must_use]
     pub(crate) fn repaint_boundary(child: Self) -> Self {
+        Self::repaint_boundary_with(child, None, None)
+    }
+
+    pub(crate) fn repaint_boundary_with(
+        child: Self,
+        enabled: Option<bool>,
+        snapshot: Option<crate::painting_effects::SnapshotConfig>,
+    ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
-            kind: WidgetKind::RepaintBoundary {
-                child,
-                enabled: None,
-            },
+            kind: WidgetKind::RepaintBoundary { child, enabled, snapshot },
             semantics: None,
         })
     }

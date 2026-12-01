@@ -2013,6 +2013,10 @@ pub struct WidgetTree {
     departures: departing::Departures,
     /// Running `view_transition`s, painted above the scene.
     view_transitions: Vec<crate::dx::view_transition::Active>,
+    snapshot_boundaries: FastHashSet<RenderObjectId>,
+    frozen_snapshots: FastHashMap<RenderObjectId, painting::snapshot::FrozenSnapshot>,
+    snapshot_platform_errors: FastHashSet<RenderObjectId>,
+    snapshot_live_fallbacks: FastHashMap<RenderObjectId, crate::painting_effects::SnapshotConfig>,
     text_engine: RefCell<TextEngine>,
     editable_target_platform: incular_config::TargetPlatform,
     text_keyboard_platform: incular_platform::autofill::AutofillKeyboardPlatform,
@@ -2173,6 +2177,11 @@ impl WidgetTree {
         if let Some(element) = self.elements.get(id.0)
             && let Some(render) = self.renders.get(element.render.0)
         {
+            if painting::snapshot::configuration(element.widget.kind()).is_some() {
+                self.snapshot_boundaries.insert(element.render);
+            } else if !self.snapshot_boundaries.is_empty() {
+                self.snapshot_boundaries.remove(&element.render);
+            }
             let tracked = self.tracked.track(id, element, render.object.kind());
             if tracked != element.tracked
                 && let Some(element) = self.elements.get_mut(id.0)

@@ -92,7 +92,11 @@ impl RepaintBoundary {
     }
 }
 
-widget_from_kind!(RepaintBoundary => RepaintBoundary { child, enabled });
+impl From<RepaintBoundary> for Widget {
+    fn from(value: RepaintBoundary) -> Self {
+        Widget::repaint_boundary_with(value.child, value.enabled, None)
+    }
+}
 
 /// Paints a custom painter or an explicit [`DisplayList`].
 ///

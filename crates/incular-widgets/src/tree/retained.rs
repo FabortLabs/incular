@@ -96,6 +96,10 @@ impl WidgetTree {
             global_keys: super::global_keys::GlobalKeyRegistry::default(),
             departures: super::departing::Departures::default(),
             view_transitions: Vec::new(),
+            snapshot_boundaries: FastHashSet::default(),
+            frozen_snapshots: FastHashMap::default(),
+            snapshot_platform_errors: FastHashSet::default(),
+            snapshot_live_fallbacks: FastHashMap::default(),
             default_spell_check_provider: None,
             text_engine: RefCell::new(text_engine),
             editable_target_platform: incular_config::TargetPlatform::current(),
@@ -2498,6 +2502,12 @@ impl WidgetTree {
             let mut visible = laid_out.then_some(bounds);
             let mut ancestor = element.parent;
             while let (Some(parent), Some(rect)) = (ancestor, visible) {
+                if !self.frozen_snapshots.is_empty()
+                    && self.render_id(parent).is_some_and(|render| self.frozen_snapshots.contains_key(&render))
+                {
+                    visible = None;
+                    break;
+                }
                 if let Some(parent_bounds) = self.element_bounds(parent) {
                     visible = rect.intersection(parent_bounds);
                 }

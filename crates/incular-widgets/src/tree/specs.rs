@@ -972,6 +972,7 @@ pub(crate) enum WidgetKind {
     RepaintBoundary {
         child: Widget,
         enabled: Option<bool>,
+        snapshot: Option<crate::painting_effects::SnapshotConfig>,
     },
     AnimationTicker {
         controller: AnimationController,
