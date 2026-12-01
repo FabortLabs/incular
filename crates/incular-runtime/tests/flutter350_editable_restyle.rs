@@ -81,14 +81,18 @@ fn rebuilding_active_style_sends_one_update_to_the_same_client() {
     assert!(host.take_platform_calls().is_empty());
 }
 
-#[test]
-fn replacing_the_inactive_editors_controller_and_style_relayouts_without_stealing_focus() {
+fn restyle_after_focusing_both_fields(shared_focus: bool) {
     let Some(font) = font_fixture() else {
         return;
     };
     const FONT: &str = "Pinned FlutterTest for dormant editor";
     incular_text::register_application_font_as(FONT, font);
-    let [first, second] = [FocusNode::new(), FocusNode::new()];
+    let first = FocusNode::new();
+    let second = if shared_focus {
+        first.clone()
+    } else {
+        FocusNode::new()
+    };
     let controllers = std::array::from_fn::<_, 4, _>(|_| TextEditingController::new());
     let field = |key, index: usize, node: &FocusNode, size| {
         Widget::from(
@@ -140,12 +144,17 @@ fn replacing_the_inactive_editors_controller_and_style_relayouts_without_stealin
     };
     tap(&mut runtime, 4., 10);
     assert!(first.has_primary_focus());
+    assert_eq!(runtime.focused_element(), Some(old));
     controllers[0].set_text("test");
     runtime
         .run_frame_at(viewport, base + Duration::from_millis(20))
         .unwrap();
     tap(&mut runtime, 13., 30);
-    assert!(!first.has_focus() && second.has_primary_focus());
+    assert!(second.has_primary_focus());
+    assert_eq!(runtime.focused_element(), Some(current));
+    if !shared_focus {
+        assert!(!first.has_focus());
+    }
 
     let root = runtime.tree().root().unwrap();
     runtime.schedule_update(root, build(true)).unwrap();
@@ -154,7 +163,21 @@ fn replacing_the_inactive_editors_controller_and_style_relayouts_without_stealin
         .unwrap();
     assert_eq!(lookup(&runtime, "old editor"), old);
     assert_eq!(lookup(&runtime, "current editor"), current);
-    assert!(second.has_primary_focus() && !first.has_focus());
+    assert!(second.has_primary_focus());
+    assert_eq!(runtime.focused_element(), Some(current));
+    if !shared_focus {
+        assert!(!first.has_focus());
+    }
     assert_eq!(height(&runtime, old), 20.);
     assert_eq!(height(&runtime, current), 9.);
+}
+
+#[test]
+fn replacing_the_inactive_editors_controller_and_style_relayouts_without_stealing_focus() {
+    restyle_after_focusing_both_fields(false);
+}
+
+#[test]
+fn previously_activated_editor_restyles_even_with_the_original_shared_focus_node() {
+    restyle_after_focusing_both_fields(true);
 }

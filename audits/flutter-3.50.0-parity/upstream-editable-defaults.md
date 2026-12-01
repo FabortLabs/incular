@@ -225,13 +225,13 @@ the wire style from RobotoMono to Raleway, weight 600 to 700,
 letter spacing 1 and word spacing 2. The same client receives one
 style update, and a repeated identical frame emits nothing.
 
-An authored pinned reference and the mounted native fixture also
-show the earlier field relayout from 9 to 20 px after its controller
-and style are replaced, while the current field stays 9 px and
-retains focus. Native uses separate focus nodes, as does the authored
-reference, so :1772 is partial rather than claiming equivalent
-behavior for the original's shared FocusNode attachment. The eight
-focused native tests used the matching embedded FlutterTest font.
+The original :1772 and the mounted native fixture use the same
+focus node for both editors. After routing real taps to each editor,
+the earlier field relayouts from 9 to 20 px when its controller
+and style change. The later field stays 9 px and remains the actual
+focused element, and neither element is replaced. A native control
+also checks separate focus nodes. All three tests reran with the
+matching embedded FlutterTest font; the original is paired.
 
 ### Paste replaces the selection and lands after the inserted text
 
