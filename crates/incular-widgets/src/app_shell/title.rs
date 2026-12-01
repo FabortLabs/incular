@@ -1,7 +1,9 @@
 //! Retained application title and window-switcher metadata.
 
 use super::Widget;
-use incular_core::Color;
+use crate::tree::RetainedState;
+use incular_core::{Color, reactivity::DependencySource};
+use incular_platform::ApplicationSwitcherDescription;
 use std::{
     cell::{Cell, RefCell},
     fmt,
@@ -13,6 +15,22 @@ use std::{
 pub struct TitleData {
     pub title: String,
     pub color: Color,
+}
+
+impl TitleData {
+    /// The Flutter platform-channel representation never sends a null label.
+    #[must_use]
+    pub fn application_switcher_description(&self) -> ApplicationSwitcherDescription {
+        ApplicationSwitcherDescription {
+            label: Some(self.title.clone()),
+            primary_color: Some(u32::from_be_bytes([
+                self.color.alpha,
+                self.color.red,
+                self.color.green,
+                self.color.blue,
+            ])),
+        }
+    }
 }
 
 /// Error returned when Flutter-compatible opaque title color is violated.
@@ -33,6 +51,22 @@ pub trait WindowChromeSink: 'static {
     fn set_application_color(&self, _color: Color) -> bool {
         false
     }
+
+    /// Publishes one mounted title change. Hosts with a combined switcher
+    /// operation can override this to transmit both fields in one message.
+    /// The desktop fallback only changes the fields that differ.
+    fn set_application_switcher_description(
+        &self,
+        current: &TitleData,
+        previous: Option<&TitleData>,
+    ) {
+        if previous.is_none_or(|last| last.title != current.title) {
+            self.set_title(&current.title);
+        }
+        if previous.is_none_or(|last| last.color != current.color) {
+            self.set_application_color(current.color);
+        }
+    }
 }
 
 /// Explicit no-op chrome sink for headless or unsupported platforms.
@@ -50,7 +84,15 @@ struct TitleState {
     sink: Option<Rc<dyn WindowChromeSink>>,
     last_sent_title: Option<String>,
     last_sent_color: Option<Color>,
-    revision: Rc<Cell<u64>>,
+    revision: u64,
+    changes: DependencySource,
+}
+
+impl TitleState {
+    fn revise(&mut self) -> DependencySource {
+        self.revision = self.revision.checked_add(1).expect("revision exhausted");
+        self.changes.clone()
+    }
 }
 
 /// Retained title owner shared by `Title` rebuilds and a native window bridge.
@@ -84,7 +126,8 @@ impl TitleController {
                 sink: None,
                 last_sent_title: None,
                 last_sent_color: None,
-                revision: Rc::new(Cell::new(0)),
+                revision: 0,
+                changes: DependencySource::default(),
             })),
         })
     }
@@ -98,7 +141,9 @@ impl TitleController {
 
     #[must_use]
     pub fn data(&self) -> TitleData {
-        self.state.borrow().data.clone()
+        let state = self.state.borrow();
+        state.changes.track();
+        state.data.clone()
     }
 
     #[must_use]
@@ -113,16 +158,22 @@ impl TitleController {
 
     #[must_use]
     pub fn revision(&self) -> u64 {
-        self.state.borrow().revision.get()
+        self.state.borrow().revision
     }
 
     /// Binds/rebinds a platform sink and immediately applies retained values.
     pub fn bind_sink(&self, sink: Rc<dyn WindowChromeSink>) {
         {
             let mut state = self.state.borrow_mut();
-            state.sink = Some(sink);
-            state.last_sent_title = None;
-            state.last_sent_color = None;
+            if state
+                .sink
+                .as_ref()
+                .is_none_or(|old| !Rc::ptr_eq(old, &sink))
+            {
+                state.sink = Some(sink);
+                state.last_sent_title = None;
+                state.last_sent_color = None;
+            }
         }
         self.synchronize();
     }
@@ -138,22 +189,17 @@ impl TitleController {
     /// Retains a new title and applies it once to the bound sink.
     pub fn set_title(&self, title: impl Into<String>) -> bool {
         let title = title.into();
-        {
+        let changes = {
             let mut state = self.state.borrow_mut();
             if state.data.title == title {
                 return false;
             }
             state.data.title = title;
             state.last_sent_title = None;
-            state.revision.set(
-                state
-                    .revision
-                    .get()
-                    .checked_add(1)
-                    .expect("revision exhausted"),
-            );
-        }
+            state.revise()
+        };
         self.synchronize();
+        changes.notify();
         true
     }
 
@@ -162,22 +208,17 @@ impl TitleController {
         if color.alpha != u8::MAX {
             return Err(TitleError::TransparentColor);
         }
-        {
+        let changes = {
             let mut state = self.state.borrow_mut();
             if state.data.color == color {
                 return Ok(false);
             }
             state.data.color = color;
             state.last_sent_color = None;
-            state.revision.set(
-                state
-                    .revision
-                    .get()
-                    .checked_add(1)
-                    .expect("revision exhausted"),
-            );
-        }
+            state.revise()
+        };
         self.synchronize();
+        changes.notify();
         Ok(true)
     }
 
@@ -187,27 +228,23 @@ impl TitleController {
             return Err(TitleError::TransparentColor);
         }
         let title = title.into();
-        let changed = {
+        let changes = {
             let mut state = self.state.borrow_mut();
-            let changed = state.data.title != title || state.data.color != color;
-            if changed {
-                state.data = TitleData { title, color };
-                state.last_sent_title = None;
-                state.last_sent_color = None;
-                state.revision.set(
-                    state
-                        .revision
-                        .get()
-                        .checked_add(1)
-                        .expect("revision exhausted"),
-                );
+            if state.data.title == title && state.data.color == color {
+                return Ok(false);
             }
-            changed
+            if state.data.title != title {
+                state.last_sent_title = None;
+            }
+            if state.data.color != color {
+                state.last_sent_color = None;
+            }
+            state.data = TitleData { title, color };
+            state.revise()
         };
-        if changed {
-            self.synchronize();
-        }
-        Ok(changed)
+        self.synchronize();
+        changes.notify();
+        Ok(true)
     }
 
     /// Applies only retained values not already accepted by the current sink.
@@ -227,12 +264,43 @@ impl TitleController {
         let title_applied = !title_needed || sink.set_title(&data.title);
         let color_applied = !color_needed || sink.set_application_color(data.color);
         let mut state = self.state.borrow_mut();
-        if title_needed && title_applied {
-            state.last_sent_title = Some(data.title);
+        if state
+            .sink
+            .as_ref()
+            .is_some_and(|current| Rc::ptr_eq(current, &sink))
+        {
+            if title_needed && title_applied && state.data.title == data.title {
+                state.last_sent_title = Some(data.title);
+            }
+            if color_needed && color_applied && state.data.color == data.color {
+                state.last_sent_color = Some(data.color);
+            }
         }
-        if color_needed && color_applied {
-            state.last_sent_color = Some(data.color);
-        }
+    }
+}
+
+#[derive(Default)]
+struct MountedTitle {
+    last: RefCell<Option<(Rc<dyn WindowChromeSink>, TitleData)>>,
+}
+
+impl RetainedState for MountedTitle {
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
+}
+
+impl MountedTitle {
+    fn publish(&self, sink: &Rc<dyn WindowChromeSink>, data: &TitleData) {
+        let previous = {
+            let mut last = self.last.borrow_mut();
+            let previous = last.as_ref().filter(|(bound, _)| Rc::ptr_eq(bound, sink));
+            if previous.is_some_and(|(_, sent)| sent == data) {
+                return;
+            }
+            let previous = previous.map(|(_, sent)| sent.clone());
+            *last = Some((sink.clone(), data.clone()));
+            previous
+        };
+        sink.set_application_switcher_description(data, previous.as_ref());
     }
 }
 
@@ -266,6 +334,12 @@ impl Title {
         }
     }
 
+    /// Creates a title wrapper with Flutter's default empty label.
+    #[must_use]
+    pub fn untitled(color: Color, child: impl Into<Widget>) -> Self {
+        Self::new("", color, child)
+    }
+
     /// Creates a title wrapper using the conventional opaque black metadata.
     #[must_use]
     pub fn simple(title: impl Into<String>, child: impl Into<Widget>) -> Self {
@@ -292,7 +366,7 @@ impl Title {
         self
     }
 
-    /// Binds a native chrome sink for the retained title.
+    /// Selects a native chrome sink that is first updated when mounted.
     #[must_use]
     pub fn with_sink(mut self, sink: Rc<dyn WindowChromeSink>) -> Self {
         self.sink = Some(sink);
@@ -312,19 +386,24 @@ impl Title {
     /// Builds a transparent retained scope while keeping native updates live.
     #[must_use]
     pub fn into_widget(self) -> Widget {
-        let controller = self.controller;
-        if let Some(sink) = self.sink {
-            controller.bind_sink(sink);
-        } else {
-            controller.synchronize();
-        }
-        let child = self.child;
-        let revision = controller.state.borrow().revision.clone();
-        let retained_controller = controller.clone();
-        Widget::stateful_builder(revision, move |_| {
-            retained_controller.synchronize();
-            Widget::environment_scope(retained_controller.data(), child.clone())
-        })
+        let Self {
+            controller,
+            child,
+            sink,
+        } = self;
+        Widget::mount_scoped_builder(
+            |_| MountedTitle::default(),
+            move |state, _| {
+                let data = controller.data();
+                if let Some(sink) = &sink {
+                    state.publish(sink, &data);
+                } else {
+                    state.last.take();
+                    controller.synchronize();
+                }
+                Widget::environment_scope(data, child.clone())
+            },
+        )
     }
 
     /// Alias for [`Self::into_widget`].

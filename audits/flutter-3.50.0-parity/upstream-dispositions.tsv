@@ -7980,3 +7980,10 @@ packages/flutter/test/widgets/restorable_property_test.dart	525	RestorableEnum a
 packages/flutter/test/widgets/restorable_property_test.dart	544	RestorableEnum and RestorableEnumN assert if unknown values are set	paired-match	upstream-restorable-properties.md
 packages/flutter/test/widgets/restorable_property_test.dart	561	RestorableEnum and RestorableEnumN assert if unknown values are restored	paired-match	upstream-restorable-properties.md
 packages/flutter/test/widgets/restorable_property_test.dart	578	RestorableN types are properly defined	paired-match	upstream-restorable-properties.md
+packages/flutter/test/widgets/title_test.dart	10	toString control test	paired-match	upstream-mounted-title.md
+packages/flutter/test/widgets/title_test.dart	19	should handle having no title	paired-match	upstream-mounted-title.md
+packages/flutter/test/widgets/title_test.dart	26	should not allow non-opaque color	paired-match	upstream-mounted-title.md
+packages/flutter/test/widgets/title_test.dart	30	should not pass "null" to setApplicationSwitcherDescription	paired-match	upstream-mounted-title.md
+packages/flutter/test/widgets/title_test.dart	61	should call setApplicationSwitcherDescription once when widget is rebuilt with same values	paired-match	upstream-mounted-title.md
+packages/flutter/test/widgets/title_test.dart	97	should call setApplicationSwitcherDescription again only when title or color changes	paired-match	upstream-mounted-title.md
+packages/flutter/test/widgets/title_test.dart	142	Title does not crash at zero area	paired-match	upstream-mounted-title.md

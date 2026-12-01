@@ -1179,10 +1179,6 @@ impl WidgetsApp {
         let _ = self
             .title_controller
             .set(&title, opaque_title_color(self.color));
-        if let Some(sink) = self.title_sink.clone() {
-            self.title_controller.bind_sink(sink);
-        }
-
         let routing = self
             .router_root
             .clone()
@@ -1228,9 +1224,13 @@ impl WidgetsApp {
         } else {
             MediaQuery::new(environment, child).into()
         };
-        child = Title::simple(title, child)
-            .with_controller(self.title_controller.clone())
-            .into_widget();
+        let title = Title::simple(title, child).with_controller(self.title_controller.clone());
+        child = if let Some(sink) = self.title_sink.clone() {
+            title.with_sink(sink)
+        } else {
+            title
+        }
+        .into_widget();
         if self.show_checked_mode_banner {
             child = CheckedModeBanner::new(child).into();
         }

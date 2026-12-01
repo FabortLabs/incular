@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Title supports an empty-label constructor and publishes one combined
+  switcher description per changed mounted title or color.
+
 - Restorable dates preserve microseconds while live and save signed whole
   milliseconds, including dates before 1970 and explicit null values.
 
