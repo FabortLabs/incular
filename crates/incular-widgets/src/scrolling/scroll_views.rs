@@ -1136,18 +1136,24 @@ fn list_view_widget(value: ListView) -> Widget {
             }
         }
         ListViewStrategy::Custom(delegate) => {
-            // Delegate callbacks are not touched by constructor validation.
-            let (item_count, builder) = delegate_builder(delegate);
+            // A count hint can be absent, and an actual missing child can
+            // end the list before an app-supplied count. Neither requires
+            // invoking the delegate before the viewport lays out.
+            let find_child_index: Option<FindChildIndex> = value.find_child_index.or_else(|| {
+                delegate.can_find_index_by_key().then(|| {
+                    let delegate = delegate.clone();
+                    Rc::new(move |key: &WidgetKey| delegate.find_index_by_key(key)) as FindChildIndex
+                })
+            });
+            let (item_count, builder) = lazy_delegate_builder(delegate);
             build_list_render_sliver(
-                Some(item_count),
-                LazyBoxBuilder::Required(Rc::new(builder))
-                    .recover_child_errors(false)
-                    .with_automatic_keep_alive(automatic),
+                item_count,
+                builder.with_automatic_keep_alive(automatic),
                 item_extent,
                 item_extent_builder,
                 prototype_item,
                 false,
-                value.find_child_index.map(|index| ListIndexLookup {
+                find_child_index.map(|index| ListIndexLookup {
                     index,
                     include_active: true,
                 }),

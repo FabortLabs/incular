@@ -605,6 +605,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- `ListView::custom` defers child-delegate calls until layout, accepts
+  an early missing child, and uses the delegate's keyed lookup on rebuild.
+
 - An uncounted `SliverList` child delegate no longer exhausts its
   source during construction. Returning no child ends the list
   even if the delegate declared a larger count.

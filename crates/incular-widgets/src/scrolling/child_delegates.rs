@@ -261,6 +261,16 @@ impl SliverChildDelegate for SliverChildListDelegate {
     }
 }
 
+/// Keeps an unknown count or missing child visible to the render sliver.
+pub(super) fn lazy_delegate_builder(
+    delegate: Rc<dyn SliverChildDelegate>,
+) -> (Option<usize>, super::LazyBoxBuilder) {
+    let count = delegate.estimated_child_count_hint();
+    let builder = super::LazyBoxBuilder::Nullable(Rc::new(move |index| delegate.build(index)))
+        .recover_child_errors(false);
+    (count, builder)
+}
+
 /// A delegate as the count and index builder the lazy slivers take.
 pub(super) fn delegate_builder(
     delegate: Rc<dyn SliverChildDelegate>,

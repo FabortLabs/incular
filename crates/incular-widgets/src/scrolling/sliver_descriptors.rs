@@ -250,9 +250,7 @@ impl SliverList {
             let delegate = delegate.clone();
             Rc::new(move |key: &WidgetKey| delegate.find_index_by_key(key)) as FindChildIndex
         });
-        let count = delegate.estimated_child_count_hint();
-        let builder = LazyBoxBuilder::Nullable(Rc::new(move |index| delegate.build(index)))
-            .recover_child_errors(false);
+        let (count, builder) = lazy_delegate_builder(delegate);
         Self {
             explicit_children,
             find_child_index,

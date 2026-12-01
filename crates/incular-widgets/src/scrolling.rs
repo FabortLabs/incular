@@ -166,7 +166,7 @@ use layout::{
 };
 pub(crate) use layout::{adopt_reconciled_measurement, invalidate_transferred_measurement, sliver_anchors_its_own_measurements};
 
-use child_delegates::delegate_builder;
+use child_delegates::{delegate_builder, lazy_delegate_builder};
 pub use child_delegates::{
     SemanticIndexCallback, SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate,
 };
