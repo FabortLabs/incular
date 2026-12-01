@@ -47,6 +47,13 @@ impl TextStyle {
         self.get_scaled_text_style(TextScaler::no_scaling())
     }
 
+    /// Resolves Flutter's legacy linear size override without changing the
+    /// source style or the other painted run properties.
+    #[must_use]
+    pub fn get_text_style_with_scale_factor(&self, factor: f32) -> TextRunStyle<'_> {
+        self.get_scaled_text_style(TextScaler::linear(factor))
+    }
+
     /// Projects to the same run-level inputs with the requested text scaler.
     /// A scaler is applied to an explicit font size only; other metrics do
     /// not change. Use `get_paragraph_style` for paragraph defaults.

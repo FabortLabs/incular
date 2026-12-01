@@ -7821,3 +7821,10 @@ packages/flutter/test/widgets/scroll_activity_test.dart	314	DrivenScrollActivity
 packages/flutter/test/widgets/scroll_activity_test.dart	74	DrivenScrollActivity allows overriding applyMoveTo	paired-match	upstream-scroll-activity-driven-simulation.md#overriding-the-proposed-move
 packages/flutter/test/widgets/scroll_activity_test.dart	341	'$ScrollActivity dispatches memory events'	paired-match	upstream-scroll-activity-allocations.md
 packages/flutter/test/widgets/scroll_activity_test.dart	351	'$ScrollDragController dispatches memory events'	paired-match	upstream-scroll-activity-allocations.md
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	13	getTextStyle is backward compatible	paired-match	upstream-legacy-text-scaling.md
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	21	textScaleFactor translates to textScaler	paired-match	upstream-legacy-text-scaling.md
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	67	MediaQuery.textScaleFactorOf overriding compatibility	paired-match	upstream-legacy-text-scaling.md
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	106	textScaleFactor overriding backward compatibility	paired-match	upstream-legacy-text-scaling.md
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	180	RichText	paired-match	upstream-legacy-text-scaling.md
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	192	Text	paired-match	upstream-legacy-text-scaling.md
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	203	EditableText	paired-match	upstream-legacy-text-scaling.md

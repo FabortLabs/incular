@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Legacy linear text scaling is available on TextPainter, RichText,
+  and EditableText; MediaQuery can explicitly install a scoped scaler.
+
 - Debug allocation observers report separate widget scroll activity and
   drag-contact lifetimes, including disposal on interruption or teardown.
 

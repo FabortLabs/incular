@@ -864,6 +864,12 @@ impl RichText {
         self
     }
 
+    /// Sets Flutter's legacy linear text scaling factor.
+    #[must_use]
+    pub fn text_scale_factor(self, factor: f32) -> Self {
+        self.text_scaler(TextScaler::linear(factor))
+    }
+
     #[must_use]
     pub fn max_lines(mut self, max_lines: Option<usize>) -> Self {
         self.max_lines = max_lines;

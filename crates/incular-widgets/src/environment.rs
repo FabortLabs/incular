@@ -172,15 +172,18 @@ impl MediaQuery {
         .into()
     }
 
-    pub(crate) fn with_text_scaler(
+    /// Installs an explicit text scaling policy without changing the other
+    /// inherited media settings. Legacy readers see its compatibility factor.
+    #[must_use]
+    pub fn with_text_scaler(
         mut data: MediaQueryData,
         scaler: TextScaler,
-        child: Widget,
+        child: impl Into<Widget>,
     ) -> Widget {
         data.text_scale = scaler.factor();
         Self::new(
             data,
-            Widget::environment_scope(crate::tree::MediaQueryTextScale(scaler), child),
+            Widget::environment_scope(crate::tree::MediaQueryTextScale(scaler), child.into()),
         )
         .into()
     }

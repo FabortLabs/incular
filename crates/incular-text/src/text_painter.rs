@@ -888,6 +888,30 @@ impl TextPainter {
         }
     }
 
+    /// The effective text scaling policy for this paragraph.
+    #[must_use]
+    pub const fn text_scaler(&self) -> TextScaler {
+        self.scaler
+    }
+
+    /// The compatibility linear factor represented by this policy.
+    #[must_use]
+    pub const fn text_scale_factor(&self) -> f32 {
+        self.scaler.factor()
+    }
+
+    /// Changes text scaling through Flutter's legacy linear factor.
+    pub fn set_text_scale_factor(&mut self, factor: f32) {
+        self.set_text_scaler(TextScaler::linear(factor));
+    }
+
+    /// Sets a compatibility linear factor while constructing this painter.
+    #[must_use]
+    pub fn with_text_scale_factor(mut self, factor: f32) -> Self {
+        self.set_text_scale_factor(factor);
+        self
+    }
+
     /// Changes font scaling without changing the source span's logical sizes.
     pub fn set_text_scaler(&mut self, scaler: TextScaler) {
         if self.scaler != scaler {

@@ -2043,6 +2043,12 @@ impl EditableText {
         self
     }
 
+    /// Sets a legacy linear factor instead of inheriting the ambient scaler.
+    #[must_use]
+    pub fn text_scale_factor(self, factor: f32) -> Self {
+        self.text_scaler(TextScaler::linear(factor))
+    }
+
     /// Configures the editor's minimum or forced line metrics.
     #[must_use]
     pub fn strut_style(mut self, strut: StrutStyle) -> Self {
