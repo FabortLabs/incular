@@ -100,34 +100,21 @@ fn physical_shape_elevation_casts_a_shadow() {
 #[test]
 fn physical_model_circle_shape_and_clip_follow_the_shape() {
     let child = SizedBox::new().width(60.).height(60.);
-    let mut rectangle =
-        laid_out(PhysicalModel::new(Color::rgba(0, 0, 255, 255), child.clone()).into());
-    let circle = laid_out(
-        PhysicalModel::new(Color::rgba(0, 0, 255, 255), child)
+    let blue = Color::rgba(0, 0, 255, 255);
+    let mut rectangle = laid_out(PhysicalModel::new(blue, child.clone()).into());
+    let mut circle = laid_out(
+        PhysicalModel::new(blue, child)
             .shape(BoxShape::Circle)
             .into(),
     );
-    assert!(
-        circle.compositor_debug_tree() != rectangle.compositor_debug_tree(),
-        "a circle is a different surface from a rectangle"
-    );
-    // The surface is a 120 x 120 blue circle: a rounded rectangle of radius
-    // half the side (a `DecoratedBox` with a circle decoration).
-    let mut circle_surface = laid_out(
-        PhysicalModel::new(
-            Color::rgba(0, 0, 255, 255),
-            SizedBox::new().width(120.).height(120.),
-        )
-        .shape(BoxShape::Circle)
-        .into(),
-    );
-    assert!(
-        has_command(&mut circle_surface, |command| matches!(
-            command,
-            PaintCommand::RRect { .. } | PaintCommand::FillPath { .. }
-        )),
-        "the circle surface paints"
-    );
+    assert!(has_command(&mut rectangle, |command| matches!(
+        command, PaintCommand::RRect { brush: Brush::Solid(color), .. } if *color == blue
+    )));
+    assert!(has_command(&mut circle, |command| matches!(
+        command, PaintCommand::FillPath { path, brush: Brush::Solid(color), fill_rule }
+            if *color == blue && path.contains(Offset::new(30., 30.), *fill_rule)
+                && !path.contains(Offset::new(1., 1.), *fill_rule)
+    )));
     assert!(
         !has_command(&mut rectangle, |command| matches!(
             command,

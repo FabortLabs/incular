@@ -5,8 +5,9 @@ use incular_core::{Color, Offset, Rect, Size, time::Instant};
 use incular_rendering::CornerRadii;
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    BeveledRectangleBorder, BorderRadius, BorderSide, Center, ColoredBox, Padding, PhysicalModel,
-    PhysicalShape, RepaintBoundary, ShapeBorder, SizedBox, Transform, Widget, internal::WidgetTree,
+    BeveledRectangleBorder, BorderRadius, BorderSide, BoxShape, Center, ColoredBox, Padding,
+    PhysicalModel, PhysicalShape, RepaintBoundary, ShapeBorder, SizedBox, Transform, Widget,
+    internal::WidgetTree,
 };
 
 const RED: Color = Color::rgba(255, 0, 0, 255);
@@ -105,7 +106,7 @@ fn physical_clip_modes_have_the_pinned_corner_and_center_pixels() {
 }
 
 #[test]
-fn elevated_physical_shape_masks_the_surface_once_and_still_casts_a_real_shadow() {
+fn elevated_physical_surfaces_mask_the_backing_once_and_still_cast_a_real_shadow() {
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -122,59 +123,85 @@ fn elevated_physical_shape_masks_the_surface_once_and_still_casts_a_real_shadow(
     let surface = Size::new(40., 40.);
     let outline = BeveledRectangleBorder::new(BorderSide::NONE, BorderRadius::circular(11.5))
         .outer_path(Rect::from_origin_size(Offset::ZERO, surface));
-    let scene = |clip, shadow| {
+    #[derive(Clone, Copy, Debug)]
+    enum Surface {
+        Path,
+        Oval,
+        Rounded,
+    }
+
+    let scene = |surface, clip, shadow| {
+        let child = ColoredBox::empty(Color::WHITE);
+        let body: Widget = match surface {
+            Surface::Path => PhysicalShape::new(outline.clone(), RED, child)
+                .shadow_color(shadow)
+                .elevation(8.)
+                .clip_behavior(clip)
+                .into(),
+            Surface::Oval | Surface::Rounded => PhysicalModel::new(RED, child)
+                .shape(if matches!(surface, Surface::Oval) {
+                    BoxShape::Circle
+                } else {
+                    BoxShape::Rectangle
+                })
+                .border_radius(CornerRadii::uniform(11.5))
+                .shadow_color(shadow)
+                .elevation(8.)
+                .clip_behavior(clip)
+                .into(),
+        };
         RepaintBoundary::new(ColoredBox::new(
             Color::WHITE,
-            Center::new(
-                SizedBox::square(40.).child(
-                    PhysicalShape::new(outline.clone(), RED, ColoredBox::empty(Color::WHITE))
-                        .shadow_color(shadow)
-                        .elevation(8.)
-                        .clip_behavior(clip),
-                ),
-            ),
+            Center::new(SizedBox::square(40.).child(body)),
         ))
         .into()
     };
-    let mut tree = WidgetTree::new();
-    let boundary = tree.mount(scene(Clip::AntiAlias, Color::BLACK)).unwrap();
     let bounds = Constraints::tight(view);
-    let capture = |tree: &mut WidgetTree, renderer: &mut WgpuRenderer| {
-        tree.layout(bounds).unwrap();
-        tree.update_compositor(Instant::now()).unwrap();
-        let _ = tree.paint();
-        renderer
-            .capture_layer_image(
-                &tree
-                    .record_repaint_boundary_for_image(boundary, 1.)
-                    .unwrap(),
-            )
-            .unwrap()
-            .rgba8
-    };
-    let aa = capture(&mut tree, &mut renderer);
     let contains_red = |pixels: &[u8]| pixels.chunks_exact(4).any(|p| p[0] > p[1]);
-    assert!(
-        contains_red(&aa),
-        "non-isolated edge should show the red backing"
-    );
-
-    for shadow in [Color::BLACK, Color::TRANSPARENT] {
-        tree.update(boundary, scene(Clip::AntiAliasWithSaveLayer, shadow))
+    for kind in [Surface::Path, Surface::Oval, Surface::Rounded] {
+        let mut tree = WidgetTree::new();
+        let boundary = tree
+            .mount(scene(kind, Clip::AntiAlias, Color::BLACK))
             .unwrap();
-        let rgba = capture(&mut tree, &mut renderer);
+        let capture = |tree: &mut WidgetTree, renderer: &mut WgpuRenderer| {
+            tree.layout(bounds).unwrap();
+            tree.update_compositor(Instant::now()).unwrap();
+            let _ = tree.paint();
+            renderer
+                .capture_layer_image(
+                    &tree
+                        .record_repaint_boundary_for_image(boundary, 1.)
+                        .unwrap(),
+                )
+                .unwrap()
+                .rgba8
+        };
+        let aa = capture(&mut tree, &mut renderer);
         assert!(
-            !contains_red(&rgba),
-            "the backing leaked past the isolated edge"
+            contains_red(&aa),
+            "{kind:?}: non-isolated edge should show the red backing"
         );
-        let pixel = |x: usize, y: usize| &rgba[4 * (y * 100 + x)..4 * (y * 100 + x) + 4];
-        assert_eq!(pixel(50, 50), [255; 4]);
-        assert_eq!(pixel(10, 10), [255; 4]);
-        if shadow == Color::BLACK {
-            let dark = pixel(50, 73);
-            assert!(dark[0] < 255 && dark[0] == dark[1] && dark[0] == dark[2]);
-        } else {
-            assert_eq!(pixel(50, 73), [255; 4]);
+
+        for shadow in [Color::BLACK, Color::TRANSPARENT] {
+            tree.update(boundary, scene(kind, Clip::AntiAliasWithSaveLayer, shadow))
+                .unwrap();
+            let rgba = capture(&mut tree, &mut renderer);
+            assert!(
+                !contains_red(&rgba),
+                "{kind:?}: backing leaked outside the isolated edge"
+            );
+            let pixel = |x: usize, y: usize| &rgba[4 * (y * 100 + x)..4 * (y * 100 + x) + 4];
+            assert_eq!(pixel(50, 50), [255; 4], "{kind:?}");
+            assert_eq!(pixel(10, 10), [255; 4], "{kind:?}");
+            if shadow == Color::BLACK {
+                let dark = pixel(50, 73);
+                assert!(
+                    dark[0] < 255 && dark[0] == dark[1] && dark[0] == dark[2],
+                    "{kind:?}"
+                );
+            } else {
+                assert_eq!(pixel(50, 73), [255; 4], "{kind:?}");
+            }
         }
     }
 }

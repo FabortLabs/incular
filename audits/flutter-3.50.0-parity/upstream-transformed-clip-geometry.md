@@ -138,3 +138,23 @@ pixel tolerance. A conservative fully covered interior skips per-edge
 work; complex geometry retains the stencil path. Positive elevation
 still uses the existing approximation to Flutter's ambient/spot shadow
 and is not certified by these zero-elevation pixel fixtures.
+
+### Positive elevation and retained editor focus
+
+The authored pinned Flutter probe
+`reference-probes/test/physical_shape_elevated_isolation_test.dart` and WGPU
+Vulkan readback also cover elevated beveled paths, ovals, and rounded
+rectangles. At elevation 8 with a red backing beneath a white child,
+ordinary anti-aliasing shows red along fractional edges. An isolated clip
+shows no red, leaves the center and distant background white, and still
+renders a neutral shadow below the silhouette. A transparent shadow color
+leaves that outside region white.
+
+The physical model now casts from its shape, not an intermediate texture
+containing its child. The backing of an isolated clip is painted inside
+the clip in both physical widget types. A mounted text input keeps the
+same focused element through clip and elevation changes, accepts real
+text input at each step, and needs no focus request to recover. Verified
+with the pinned probe, 13 focused native widget/runtime checks, and two
+Vulkan readback tests. The blur kernel remains a WGPU approximation and
+the original skipped golden comparisons remain partial.

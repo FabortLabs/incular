@@ -4,7 +4,7 @@ use std::{rc::Rc, sync::Arc};
 
 use incular_config::Clip;
 use incular_core::{Color, Offset, Rect, Size};
-use incular_rendering::{Canvas, CornerRadii, DisplayList, FillRule, PaintCommand, Path, Stroke};
+use incular_rendering::{Canvas, CornerRadii, DisplayList, FillRule, PaintCommand, Path, RRect, Stroke};
 use typed_builder::TypedBuilder;
 
 use super::{
@@ -12,7 +12,7 @@ use super::{
     decoration::{BorderSide, BoxShape},
 };
 use crate::{
-    ClipOval, ClipPath, ClipRRect, CustomPaint, CustomPainter, DecoratedBox, DropShadow, Positioned,
+    ClipOval, ClipPath, ClipRRect, CustomPaint, CustomPainter, DropShadow, Positioned,
     Stack, StackFit, Widget,
 };
 
@@ -168,15 +168,12 @@ impl PhysicalModel {
 
 impl From<PhysicalModel> for Widget {
     fn from(value: PhysicalModel) -> Self {
-        // Keep the wrapper mounted even at Clip.none: toggling physical
-        // paint clipping must not rebuild the child's focus or local state.
-        // A zero-elevation save layer paints its surface inside the clip.
-        // Drawing the silhouette outside and then painting a clipped child
-        // would blend the edge twice, leaving the backing color visible.
-        let inside = value.clip_behavior == Clip::AntiAliasWithSaveLayer && value.elevation == 0.;
-        let fill_inside = if inside { value.color } else { Color::TRANSPARENT };
-        let fill_outside = if inside { Color::TRANSPARENT } else { value.color };
+        let isolated = value.clip_behavior == Clip::AntiAliasWithSaveLayer;
+        let fill_inside = if isolated { value.color } else { Color::TRANSPARENT };
         let child = physical_fill_in_clip(fill_inside, None, value.child);
+        // The default physical outline clips paint but does not restrict
+        // hit testing. Neither changing the clip mode nor adding a shadow
+        // changes which subtree owns the child.
         let child: Widget = match value.shape {
             BoxShape::Circle => ClipOval::new(child)
                 .retain_rectangular_hit_test()
@@ -186,34 +183,57 @@ impl From<PhysicalModel> for Widget {
                 .clip_behavior(value.clip_behavior)
                 .into(),
         };
-        let surface: Widget = match value.shape {
-            BoxShape::Circle => CustomPaint::from_painter(Size::ZERO, PhysicalOval(fill_outside))
-                .child(child)
-                .into(),
-            BoxShape::Rectangle => DecoratedBox::new(child)
-                .background(fill_outside)
-                .corner_radii(value.border_radius)
-                .into(),
+        let surface = |color| {
+            CustomPaint::from_painter(
+                Size::ZERO,
+                PhysicalModelSurface { shape: value.shape, corners: value.border_radius, color },
+            )
+            .into()
         };
-        // Keep the same retained proxy when elevation turns on or off.
-        elevation_shadow(value.elevation, value.shadow_color, surface)
+        let fill = (!isolated).then_some(value.color).unwrap_or(Color::TRANSPARENT);
+        let background = if value.elevation > 0. && value.shadow_color.alpha != 0 {
+            // Only the surface outline casts this shadow: content can be
+            // translucent or overflow the box and must not alter the mask.
+            let mask = physical_outline_shadow(value.elevation, value.shadow_color, surface(Color::WHITE));
+            if fill.alpha == 0 {
+                mask
+            } else {
+                Stack::new([mask, surface(fill)]).fit(StackFit::Passthrough)
+                    .clip_behavior(Clip::None).into()
+            }
+        } else {
+            surface(fill)
+        };
+        Stack::new([Positioned::fill(background).into(), child])
+            .fit(StackFit::Passthrough)
+            .clip_behavior(Clip::None)
+            .into()
     }
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct PhysicalOval(Color);
+struct PhysicalModelSurface {
+    shape: BoxShape,
+    corners: CornerRadii,
+    color: Color,
+}
 
-impl CustomPainter for PhysicalOval {
+impl CustomPainter for PhysicalModelSurface {
     fn paint(&self, size: Size) -> DisplayList {
-        if self.0.alpha == 0 || size.width <= 0. || size.height <= 0. {
+        if self.color.alpha == 0 || size.width <= 0. || size.height <= 0. {
             return DisplayList::default();
         }
-        // Unlike BoxDecoration's circle, RenderPhysicalModel's circle
-        // uses half the width AND half the height as its ellipse radii.
         let rect = Rect::from_origin_size(Offset::ZERO, size);
-        let path = OvalBorder::new(BorderSide::NONE).outer_path(rect);
         let mut canvas = Canvas::default();
-        canvas.fill_path(Arc::new(path), self.0, FillRule::NonZero);
+        match self.shape {
+            // Unlike BoxDecoration, the model uses the full width and height
+            // for the ellipse, even on non-square boxes.
+            BoxShape::Circle => {
+                let path = OvalBorder::new(BorderSide::NONE).outer_path(rect);
+                canvas.fill_path(Arc::new(path), self.color, FillRule::NonZero);
+            }
+            BoxShape::Rectangle => canvas.rrect(RRect::new(rect, self.corners), self.color),
+        }
         canvas.finish()
     }
 
@@ -222,10 +242,20 @@ impl CustomPainter for PhysicalOval {
     }
 
     fn hit_test(&self, _: Offset) -> Option<bool> {
-        // A physical model paints a backing for its child; the paint is
-        // not a hit target in its own right.
         Some(false)
     }
+}
+
+fn physical_outline_shadow(elevation: f32, color: Color, mask: Widget) -> Widget {
+    // Flutter has an ambient and spot shadow. The WGPU path currently
+    // approximates them with one offset and a Gaussian blur.
+    Widget::drop_shadow_with_mode(
+        Offset::new(0., elevation * 0.18),
+        (elevation * 0.55).max(1.),
+        color,
+        true,
+        mask,
+    )
 }
 
 /// The elevation shadow both physical widgets cast: an offset, blurred copy
@@ -342,13 +372,7 @@ impl From<PhysicalShape> for Widget {
         let fill = if shadow_mask_only {
             // The mask casts a shadow only. The real fill is inside the
             // isolated clip so the path edge is covered once, not twice.
-            Widget::drop_shadow_with_mode(
-                Offset::new(0., elevation * 0.18),
-                (elevation * 0.55).max(1.),
-                shadow_color,
-                true,
-                surface,
-            )
+            physical_outline_shadow(elevation, shadow_color, surface)
         } else if elevation > 0.0 {
             elevation_shadow(elevation, shadow_color, surface)
         } else {
