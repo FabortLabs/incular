@@ -1,4 +1,4 @@
-# ListView builder updates, padding, and short content
+# ListView builder updates, cold materialization, padding, and short content
 
 The pinned Flutter run passed the original fixtures, including both
 registrations named `ListView reinvoke builders`.
@@ -13,13 +13,28 @@ registrations named `ListView reinvoke builders`.
   zero. This is a partial match: the separate exact Flutter
   RenderSliverList debug-tree string was not reproduced by this test.
 
-The exact mount and callback-count cases at :16 and :197 are tracked
-separately. Their cold native baseline called 18 builders, compared to
-9 for the 100-pixel rows and 4 for the 220-pixel rows in Flutter.
+- At :16, a fresh mount and a remount each call exactly builders 0–8
+  for the 100-pixel rows. The detached frame calls none.
+- At :197, the new and replacement delegates each call exactly
+  builders 0–3 for the 220-pixel rows, and all four slots remain mounted.
+
+Both cases previously called 18 builders on cold mount because the
+viewport applied its 48-pixel guess to the whole cache before measuring
+any row. At logical zero, an open-ended variable list now measures the
+first extant row before placing the cache window. A shorter first row
+does not lower the estimate until another measured row agrees, guarding
+against unbounded speculative calls after a collapsed or very short
+first row. The authored pinned short-row probe and its native counterpart
+both fill the same 850-pixel cache with 85 ten-pixel rows. Nonzero starts
+and explicit fixed extent or separator strategies are separate cases.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/list_view_viewporting_test.dart \
   'ListView mount/dismount smoke test' 'ListView reinvoke builders' 'ListView reinvoke builders' \
   'ListView padding' 'ListView underflow extents'
 cargo test --locked --offline -j1 -p incular-runtime --test flutter350_list_viewport_lifecycle -- --test-threads=1
+```
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe list_view_cold_short_rows_test.dart
 ```

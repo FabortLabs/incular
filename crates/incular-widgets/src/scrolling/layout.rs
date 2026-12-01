@@ -1297,7 +1297,16 @@ impl RenderSliver for VariableExtentRenderSliver {
                 range = materialized_range(bias);
             }
         }
-        let leading_probe = self.group_placement_estimate
+        // An uncounted plain list at its start can measure one real row
+        // before the global fallback size materializes an entire cache.
+        // Keep the existing deep-seek estimate and separator handling.
+        let sample_open_leading = self.open_end_lower_bound.is_some()
+            && !self.separated
+            && !self.alternating_slots
+            && constraints.scroll_offset <= f32::EPSILON
+            && range.start == 0
+            && !range.is_empty();
+        let leading_probe = (self.group_placement_estimate || sample_open_leading)
             && self.sample_scroll_extent
             && !self.index.is_empty()
             && range.start == 0
@@ -1310,7 +1319,7 @@ impl RenderSliver for VariableExtentRenderSliver {
             // for an offscreen list, so later siblings see its real extent.
             range = 0..1;
         }
-        if self.seed_uniform_placement
+        if (self.seed_uniform_placement || sample_open_leading)
             && self.sample_scroll_extent
             && constraints.scroll_offset <= f32::EPSILON
             && self.known_static_bias.is_none()
@@ -1342,7 +1351,15 @@ impl RenderSliver for VariableExtentRenderSliver {
                         self.index.set_alternating_unmeasured_estimate(item, separator)
                     })
             } else {
-                agreed_extent(None).is_some_and(|extent| self.index.set_unmeasured_estimate(extent))
+                agreed_extent(None).is_some_and(|extent| {
+                    // A tiny first tile says nothing about subsequent rows.
+                    // Keep the fallback until a second real row agrees
+                    // before widening an uncounted list's cold window.
+                    let confirmed = !transferred.contains(&1)
+                        && self.index.measured_extent(1) == Some(extent);
+                    (!sample_open_leading || extent >= self.index.estimated_extent() || confirmed)
+                        && self.index.set_unmeasured_estimate(extent)
+                })
             };
             if learned {
                 range = materialized_range(bias);
