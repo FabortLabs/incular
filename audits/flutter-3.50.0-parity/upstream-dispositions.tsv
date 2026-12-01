@@ -7671,3 +7671,5 @@ packages/flutter/test/widgets/restoration_mixin_test.dart	231	move in and out of
 packages/flutter/test/widgets/restoration_mixin_test.dart	65	renames existing bucket when new ID is provided via widget	paired-match	upstream-restoration-mixin.md#renaming-and-moving-a-retained-scope
 packages/flutter/test/widgets/restoration_mixin_test.dart	107	renames existing bucket when didUpdateRestorationId is called	paired-match	upstream-restoration-mixin.md#renaming-and-moving-a-retained-scope
 packages/flutter/test/widgets/restoration_mixin_test.dart	292	moving scope moves its data	paired-match	upstream-restoration-mixin.md#renaming-and-moving-a-retained-scope
+packages/flutter/test/widgets/restoration_mixin_test.dart	471	cannot register same property twice	paired-match	upstream-restoration-mixin.md#duplicate-live-property-registration
+packages/flutter/test/widgets/restoration_mixin_test.dart	485	cannot register under ID that is already in use	paired-match	upstream-restoration-mixin.md#duplicate-live-property-registration

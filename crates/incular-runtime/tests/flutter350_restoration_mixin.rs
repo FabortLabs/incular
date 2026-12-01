@@ -856,3 +856,93 @@ fn a_claimed_relocation_rejects_the_wrong_owner_and_live_descendants_atomically(
     );
     assert_eq!(new.get_json(&key("count")), Some(json!(8)));
 }
+
+#[test]
+fn a_mounted_state_cannot_register_the_same_property_twice_under_any_id() {
+    use incular_runtime::{RestorationPropertyRegistry, RestorationRegistrationError as Error};
+
+    let backing = Rc::new(Bucket::default());
+    let scope = RestorationScope::root(backing.clone()).child(key("widget"));
+    let registry = RestorationPropertyRegistry::new(scope.clone());
+    let property = Restorable::detached(key("additional"), 11);
+    let mut runtime = Runtime::new(observing(
+        property.clone(),
+        Rc::new(RefCell::new(Vec::new())),
+    ))
+    .unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(11., 11.));
+    let retained = mounted_output(&runtime, "restored-output");
+    assert_eq!(registry.register(&property, key("additional"), 11), Ok(()));
+    let clone = property.clone();
+    assert!(clone.set(33));
+    assert_eq!(run_frame(&mut runtime), Size::new(33., 33.));
+    backing.calls.borrow_mut().clear();
+
+    assert_eq!(
+        registry.register(&clone, key("additional"), 44),
+        Err(Error::PropertyAlreadyRegistered)
+    );
+    assert_eq!(
+        registry.register(&clone, key("other"), 44),
+        Err(Error::PropertyAlreadyRegistered)
+    );
+    assert!(backing.calls.borrow().is_empty());
+    assert_eq!(scope.get_json(&key("other")), None);
+    assert_eq!(scope.get_json(&key("additional")), Some(json!(33)));
+    assert_eq!(run_frame(&mut runtime), Size::new(33., 33.));
+    assert_eq!(mounted_output(&runtime, "restored-output"), retained);
+
+    property.remove();
+    assert_eq!(scope.get_json(&key("additional")), None);
+    assert_eq!(clone.get(), 33); // The unregistered Rust value remains local.
+    assert_eq!(registry.register(&property, key("additional"), 11), Ok(()));
+    assert_eq!(run_frame(&mut runtime), Size::new(11., 11.));
+    assert_eq!(mounted_output(&runtime, "restored-output"), retained);
+    assert_eq!(scope.get_json(&key("additional")), Some(json!(11)));
+}
+
+#[test]
+fn a_second_property_cannot_take_a_live_id_or_change_its_value() {
+    use incular_runtime::{RestorationPropertyRegistry, RestorationRegistrationError as Error};
+
+    let backing = Rc::new(Bucket::default());
+    let scope = RestorationScope::root(backing.clone()).child(key("widget"));
+    let registry = RestorationPropertyRegistry::new(scope.clone());
+    let primary = Restorable::detached(key("foo"), 10);
+    let additional = Restorable::detached(key("foo"), 22_u32);
+    let mut runtime = Runtime::new(observing(
+        primary.clone(),
+        Rc::new(RefCell::new(Vec::new())),
+    ))
+    .unwrap();
+    assert_eq!(registry.register(&primary, key("foo"), 10), Ok(()));
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    let retained = mounted_output(&runtime, "restored-output");
+    backing.calls.borrow_mut().clear();
+
+    assert_eq!(
+        registry.register(&additional, key("foo"), 22),
+        Err(Error::IdAlreadyRegistered(key("foo")))
+    );
+    assert!(backing.calls.borrow().is_empty());
+    assert_eq!(additional.get(), 22);
+    assert_eq!(scope.get_json(&key("foo")), Some(json!(10)));
+    assert_eq!(mounted_output(&runtime, "restored-output"), retained);
+
+    primary.dispose().unwrap();
+    assert_eq!(
+        registry.register(&primary, key("foo"), 10),
+        Err(Error::Disposed)
+    );
+    assert_eq!(registry.register(&additional, key("foo"), 22), Ok(()));
+    assert_eq!(
+        additional.get(),
+        10,
+        "disposal preserved the persisted value"
+    );
+    assert!(primary.set(40));
+    assert_eq!(scope.get_json(&key("foo")), Some(json!(10)));
+    drop(registry);
+    assert!(additional.set(55));
+    assert_eq!(scope.get_json(&key("foo")), Some(json!(10)));
+}

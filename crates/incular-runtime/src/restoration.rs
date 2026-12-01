@@ -24,8 +24,10 @@ use incular_core::{RestorationBackend, RestorationKey, RestorationScope};
 use crate::{Signal, tasks};
 
 mod handoff;
+mod properties;
 mod relocation;
 pub use handoff::{PendingRestorationScope, RestorationHandoffError};
+pub use properties::{RestorationPropertyRegistry, RestorationRegistrationError};
 pub use relocation::RestorationRelocationError;
 
 /// The Incular-owned snapshot format. It is intentionally independent from
@@ -1268,10 +1270,29 @@ pub struct Restorable<T> {
     registration: Rc<RefCell<RestorableBinding>>,
 }
 
+impl<T> Drop for Restorable<T> {
+    fn drop(&mut self) {
+        if Rc::strong_count(&self.registration) == 1
+            && let Some(registration) = self.registration.borrow().active()
+        {
+            registration.release_registry(&self.registration);
+        }
+    }
+}
+
 struct RestorableRegistration {
     key: RestorationKey,
     scope: Option<RestorationScope>,
     enabled: bool,
+    registry: Option<Weak<properties::RegistryInner>>,
+}
+
+impl RestorableRegistration {
+    fn release_registry(&self, slot: &Rc<RefCell<RestorableBinding>>) {
+        if let Some(owner) = self.registry.as_ref().and_then(Weak::upgrade) {
+            owner.release(&self.key, slot);
+        }
+    }
 }
 
 enum RestorableBinding {
@@ -1328,7 +1349,7 @@ where
     pub fn detached(key: RestorationKey, default: T) -> Self {
         Self {
             signal: Signal::new(default),
-            registration: Rc::new(RefCell::new(RestorableBinding::Active(RestorableRegistration { key, scope: None, enabled: true }))),
+            registration: Rc::new(RefCell::new(RestorableBinding::Active(RestorableRegistration { key, scope: None, enabled: true, registry: None }))),
         }
     }
 
@@ -1340,7 +1361,7 @@ where
         let initial = Self::read(&scope, &key).unwrap_or(default);
         Self {
             signal: Signal::new(initial),
-            registration: Rc::new(RefCell::new(RestorableBinding::Active(RestorableRegistration { key, scope: Some(scope), enabled: true }))),
+            registration: Rc::new(RefCell::new(RestorableBinding::Active(RestorableRegistration { key, scope: Some(scope), enabled: true, registry: None }))),
         }
     }
 
@@ -1373,6 +1394,9 @@ where
         let (old, key, enabled) = {
             let mut registered = self.registration.borrow_mut();
             let Some(registration) = registered.active_mut() else { return false };
+            if registration.registry.is_some() {
+                return false;
+            }
             let same = match (&registration.scope, &next) {
                 (Some(current), Some(next)) => current.same_location(next),
                 (None, None) => true,
@@ -1500,10 +1524,11 @@ where
     /// entry once. Later edits still update the live signal locally.
     pub fn remove(&self) {
         let registration = self.registration.borrow_mut().unregister();
-        if let Some(registration) = registration
-            && let Some(scope) = registration.scope
-        {
-            scope.remove(&registration.key);
+        if let Some(registration) = registration {
+            registration.release_registry(&self.registration);
+            if let Some(scope) = registration.scope {
+                scope.remove(&registration.key);
+            }
         }
     }
 
@@ -1522,6 +1547,9 @@ where
             }
             std::mem::replace(&mut *binding, RestorableBinding::Disposed)
         };
+        if let RestorableBinding::Active(registration) = &released {
+            registration.release_registry(&self.registration);
+        }
         drop(released);
         Ok(())
     }

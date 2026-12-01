@@ -33,9 +33,9 @@ Both unmodified Flutter originals and seven focused native tests passed.
 - **:571**: Unregistering a mounted additional property removes its
   checkpoint, and stale edits cannot recreate it. Flutter rejects reading
   the property until it is registered again. Incular deliberately retains
-  the detached local signal and requires a new persistence wrapper to
-  register the key again. The new wrapper starts from 11 in the now-empty
-  bucket. The unregistered-access and re-registration differences remain.
+  the detached local signal. Its scoped registry now re-registers the
+  same unregistered property and starts it at 11 in the now-empty bucket.
+  The unregistered-access difference remains.
 - **:595**: Disposing the binding leaves 11 in the bucket, immediately
   stops persistence for old clones, and lets a fresh property with default
   22 read the saved 11 under the same key without rewriting it.
@@ -108,3 +108,18 @@ Flutter changes the address of its existing bucket object; Incular
 transfers the existing lease, and its immutable value bindings explicitly
 follow the new address without loading or rewriting state. The three
 unmodified Flutter cases and 29 focused native tests passed.
+
+## Duplicate live property registration
+
+- **:471**: A mounted control is registered under `additional` and moves
+  to 33. Retrying with the same property or a clone, under the same or a
+  different ID, raises the typed duplicate-property error and performs no
+  checkpoint I/O. Unregistering releases the ID; registering the same
+  property again seeds 11 without remounting the control.
+- **:485**: A different property of another type cannot take a live
+  `foo` ID or change its value. The typed occupied-ID error preserves
+  both values. Disposing the first property frees `foo` but keeps its
+  checkpoint, which the replacement loads. Dropping the registry
+  releases the replacement's persistence binding without erasing data.
+
+The two unmodified Flutter cases and 22 focused native tests passed.

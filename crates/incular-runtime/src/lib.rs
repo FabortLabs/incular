@@ -134,7 +134,8 @@ pub use restoration::{
     RestorableBool, RestorableBoolN, RestorableDouble, RestorableDoubleN, RestorableInt,
     RestorableIntN, RestorablePropertyDisposed, RestorableString, RestorableStringN,
     RestorationConfig, RestorationDiagnostics,
-    RestorationHandle, RestorationHandoffError, RestorationMigration, RestorationRelocationError,
+    RestorationHandle, RestorationHandoffError, RestorationMigration, RestorationPropertyRegistry, RestorationRegistrationError,
+    RestorationRelocationError,
     RestorationStore, RestorationStoreError,
 };
 pub use route_focus::{RouteFocusOwner, RouteFocusState};
