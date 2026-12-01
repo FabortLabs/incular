@@ -4054,11 +4054,11 @@ packages/flutter/test/rendering/proxy_box_test.dart	1060	RenderProxyBoxMixin.com
 packages/flutter/test/rendering/proxy_box_test.dart	1074	RenderProxyBoxMixin.computeDistanceToActualBaseline returns null when child is null or child has no baseline	paired-match	upstream-proxy-baselines-and-filters.md#actual-and-dry-baselines
 packages/flutter/test/rendering/proxy_box_test.dart	1087	RenderProxyBoxMixin.computeDryBaseline returns null when child is null	paired-match	upstream-proxy-baselines-and-filters.md#actual-and-dry-baselines
 packages/flutter/test/rendering/proxy_box_test.dart	1033	RenderBackdropFilter handles mix uses of .filter and .filterConfig	paired-match	upstream-proxy-baselines-and-filters.md#mixing-direct-and-layout-aware-backdrop-filters
-packages/flutter/test/widgets/clip_test.dart	376	ClipRect painting	partial-match	upstream-transformed-clip-geometry.md#rect-oval-and-beveled-path-geometry-under-rotation
-packages/flutter/test/widgets/clip_test.dart	409	ClipRect save, overlay, and antialiasing	partial-match	upstream-transformed-clip-geometry.md#rect-clip-does-not-leak-to-the-overlay
-packages/flutter/test/widgets/clip_test.dart	439	ClipRRect painting	partial-match	upstream-transformed-clip-geometry.md#rounded-corners-retain-independent-axes
-packages/flutter/test/widgets/clip_test.dart	478	ClipOval painting	partial-match	upstream-transformed-clip-geometry.md#affine-oval-antialiasing-on-wgpu
-packages/flutter/test/widgets/clip_test.dart	511	ClipPath painting	partial-match	upstream-transformed-clip-geometry.md#rect-oval-and-beveled-path-geometry-under-rotation
+packages/flutter/test/widgets/clip_test.dart	376	ClipRect painting	paired-mismatch	upstream-transformed-clip-geometry.md#complete-original-wgpu-captures
+packages/flutter/test/widgets/clip_test.dart	409	ClipRect save, overlay, and antialiasing	paired-mismatch	upstream-transformed-clip-geometry.md#complete-original-wgpu-captures
+packages/flutter/test/widgets/clip_test.dart	439	ClipRRect painting	paired-mismatch	upstream-transformed-clip-geometry.md#complete-original-wgpu-captures
+packages/flutter/test/widgets/clip_test.dart	478	ClipOval painting	paired-mismatch	upstream-transformed-clip-geometry.md#complete-original-wgpu-captures
+packages/flutter/test/widgets/clip_test.dart	511	ClipPath painting	paired-mismatch	upstream-transformed-clip-geometry.md#complete-original-wgpu-captures
 packages/flutter/test/semantics/semantics_test.dart	492	toStringDeep() does not throw with transform == null	paired-match	upstream-semantics-dump-properties.md#ownerless-trees-with-no-transform
 packages/flutter/test/semantics/semantics_test.dart	807	blocked actions debug properties	paired-match	upstream-semantics-dump-properties.md
 packages/flutter/test/semantics/semantics_test.dart	831	validation result debug properties	paired-match	upstream-semantics-dump-properties.md

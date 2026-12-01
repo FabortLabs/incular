@@ -179,3 +179,34 @@ oval or rounded-rectangle contours rather than clipping their bounds.
 The pinned authored probe, both focused editor scenarios, the adjacent
 physical and clip tests, and actual Vulkan-backed pixel checks passed.
 This extra authored regression does not add an upstream registration.
+
+## Complete original wgpu captures
+
+The exact five original Flutter fixtures were copied unchanged to an
+isolated package and rendered locally. Their mounted Incular twins
+were captured offscreen with the production wgpu GL renderer. Both
+copies preserve the original repaint boundaries, backdrop colors,
+transforms, padding, corner radii, paint order, and viewport sizes.
+The overlay stays blue at (50,50), red at (100,100) and (102,100),
+and transparent far away. The four standalone scenes place opaque
+black at the center and opaque white in the far corner.
+
+| Fixture | Identical RGBA pixels | Visible errors over one byte | Max alpha difference |
+| --- | ---: | ---: | ---: |
+| ClipRectOverlay | 479,514 / 480,000 | 455 | 35 |
+| ClipRect | 89,723 / 90,000 | 230 | 0 |
+| ClipRRect | 89,552 / 90,000 | 415 | 0 |
+| ClipOval | 89,641 / 90,000 | 320 | 0 |
+| ClipPath | 89,617 / 90,000 | 288 | 0 |
+
+All five are now fully compared **mismatches**, not matches. Overlay
+differences are confined to the rotated rectangle and not the
+100-pixel blue clip boundary elsewhere. The other captures also
+retain edge differences, rather than a whole lost draw. The comparison
+uses premultiplied channel differences as a second metric so that
+transparent RGB does not count as a visible border. No downloaded
+Skia Gold screenshots were used.
+
+`replay-original-clip-goldens-linux.sh` regenerates both captures,
+and `compare-original-clip-pixels.py` can require any selected scene
+to match every RGBA byte when the remaining edge work is complete.
