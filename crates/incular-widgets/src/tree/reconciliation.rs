@@ -2691,6 +2691,7 @@ impl WidgetTree {
             revision_value,
             previous_revision,
             previous_child_count,
+            flush_dependencies,
             failure,
         ) = {
             let element = self.element_live(element_id, "layout-builder element must remain live");
@@ -2698,6 +2699,7 @@ impl WidgetTree {
                 builder,
                 revision,
                 constraint_dependent,
+                retained,
                 ..
             } = element.widget.kind()
             else {
@@ -2728,6 +2730,9 @@ impl WidgetTree {
                 revision_value,
                 previous_revision,
                 element.children.len(),
+                retained
+                    .as_ref()
+                    .is_some_and(|slot| slot.flush_dependencies_after_build()),
                 element
                     .auxiliary_state
                     .as_ref()
@@ -2759,6 +2764,9 @@ impl WidgetTree {
             });
         }
         self.replace_layout_builder_child(element_id, child, previous_child_count)?;
+        if flush_dependencies {
+            self.apply_inherited_invalidations();
+        }
         if before_layout && self.render_needs_layout(id) == Some(true) {
             self.invalidate_enclosing_sliver_measurement(element_id);
         }

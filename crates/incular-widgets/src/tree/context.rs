@@ -658,6 +658,13 @@ impl<'a> BuildContext<'a> {
         hidden
     }
 
+    pub(crate) fn visit_inherited_scopes<T: Any>(
+        &self,
+        visit: impl FnMut(&T, &dyn Fn()) -> bool,
+    ) {
+        self.inner.visit_inherited::<T>(visit);
+    }
+
     pub(crate) fn consumer_id(&self) -> incular_core::ConsumerId {
         self.inner.consumer_id()
     }

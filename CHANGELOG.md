@@ -706,6 +706,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- InheritedModel looks through nested providers for the requested aspect
+  and updates retained dependents when a nearer provider gains support.
+
 - Restore the DevTools build for the interactive SemanticsDebugger.
 
 - A text paragraph uses 1× when neither MediaQuery nor a visible View

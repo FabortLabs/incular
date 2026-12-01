@@ -170,7 +170,14 @@ impl From<SharedAppData> for Widget {
 pub trait InheritedModelData: 'static {
     type Aspect: Hash + Eq + Clone + 'static;
 
-    /// Whether any dependent might need to rebuild.
+    /// Whether this provider supplies an aspect. Unsupported aspects
+    /// continue looking at outer model scopes.
+    fn is_supported_aspect(&self, _aspect: &Self::Aspect) -> bool {
+        true
+    }
+
+    /// Whether any dependent might need to rebuild. Include changes to
+    /// the set of supported aspects when implementing this method.
     fn update_should_notify(&self, old: &Self) -> bool;
 
     /// Whether a dependent on `aspects` rebuilds. Each aspect a dependent
@@ -209,13 +216,17 @@ impl<M: InheritedModelData> ModelCell<M> {
     }
 }
 
-/// The scope an [`InheritedModel`] installs; a new one each rebuild, so its
-/// notifications reach dependents in the same layout.
-struct ModelScope<M: InheritedModelData>(Rc<ModelCell<M>>);
+/// Stable provider identity separates topology changes from value changes.
+/// One mounted model updates its cell without replacing the inherited scope.
+struct ModelScope<M: InheritedModelData> {
+    cell: ModelCell<M>,
+}
 
-struct ModelState<M: InheritedModelData>(Rc<ModelCell<M>>);
+struct ModelState<M: InheritedModelData>(Rc<ModelScope<M>>);
 
 impl<M: InheritedModelData> RetainedState for ModelState<M> {
+    const FLUSH_DEPENDENCIES_AFTER_BUILD: bool = true;
+
     fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
 }
 
@@ -235,42 +246,55 @@ impl<M: InheritedModelData> InheritedModel<M> {
         }
     }
 
-    /// `InheritedModel.inheritFrom`: the nearest model, rebuilding this
-    /// build when `aspect` changes, or on any notifying change without one.
+    /// Looks up the nearest model for an unconditional read. For an aspect
+    /// read, visits scopes until one supports it and observes those searched
+    /// on the way. If none supports it, returns the last available model.
     #[must_use]
     pub fn inherit_from(context: &BuildContext<'_>, aspect: Option<M::Aspect>) -> Option<Rc<M>> {
-        let scope = context.find_shared::<ModelScope<M>>()?;
-        let cell = &scope.0;
-        match aspect {
-            Some(aspect) => {
-                cell.aspects.borrow_mut().entry(aspect).or_default().track();
-            }
-            None => {
+        let mut selected = None;
+        context.visit_inherited_scopes::<ModelScope<M>>(|scope, track| {
+            let cell = &scope.cell;
+            let Some(model) = cell.model.borrow().clone() else {
+                return true;
+            };
+            track();
+            let supported = if let Some(aspect) = aspect.as_ref() {
+                cell.aspects
+                    .borrow_mut()
+                    .entry(aspect.clone())
+                    .or_default()
+                    .track();
+                model.is_supported_aspect(aspect)
+            } else {
                 cell.all.track();
-            }
+                true
+            };
+            selected = Some(model);
+            !supported
+        });
+        if selected.is_none() {
+            let _ = context.depend_on_shared::<ModelScope<M>>();
         }
-        cell.model.borrow().clone()
+        selected
     }
 }
 
 impl<M: InheritedModelData> From<InheritedModel<M>> for Widget {
     fn from(value: InheritedModel<M>) -> Self {
-        Widget::retained_builder(
+        Widget::mount_scoped_builder(
             |_| {
-                ModelState::<M>(Rc::new(ModelCell {
-                    model: RefCell::new(None),
-                    all: DependencySource::default(),
-                    aspects: RefCell::new(HashMap::new()),
+                ModelState::<M>(Rc::new(ModelScope {
+                    cell: ModelCell {
+                        model: RefCell::new(None),
+                        all: DependencySource::default(),
+                        aspects: RefCell::new(HashMap::new()),
+                    },
                 }))
             },
-            move |state, _, _| {
-                state.0.update(value.model.clone());
-                Widget::shared_environment_scope(
-                    Rc::new(ModelScope(state.0.clone())),
-                    value.child.clone(),
-                )
+            move |state, _| {
+                state.0.cell.update(value.model.clone());
+                Widget::shared_environment_scope(state.0.clone(), value.child.clone())
             },
-            false,
         )
     }
 }
@@ -351,10 +375,16 @@ impl<N: Clone + 'static> From<InheritedNotifier<N>> for Widget {
             // Keep the earlier direct typed environment lookup available.
             Widget::environment_scope(notifier, value.child)
         } else {
-            Widget::environment_scope(AbsentRawNotifier::<N>(std::marker::PhantomData), value.child)
+            Widget::environment_scope(
+                AbsentRawNotifier::<N>(std::marker::PhantomData),
+                value.child,
+            )
         };
         Widget::environment_scope(
-            InheritedNotifierScope { notifier: value.notifier, track: value.track },
+            InheritedNotifierScope {
+                notifier: value.notifier,
+                track: value.track,
+            },
             child,
         )
     }
