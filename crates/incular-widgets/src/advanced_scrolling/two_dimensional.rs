@@ -1569,7 +1569,26 @@ impl<T> TwoDimensionalScrollView<T> {
         row_estimate: f32,
         column_estimate: f32,
     ) -> Self {
-        let scrollable = TwoDimensionalScrollable::with_new_controllers();
+        Self::with_controllers(
+            delegate,
+            ScrollController::new(),
+            ScrollController::new(),
+            row_estimate,
+            column_estimate,
+        )
+    }
+
+    /// Creates a scroll view with caller-supplied controllers, one per axis.
+    /// Their initial positions are applied when the view first lays out.
+    #[must_use]
+    pub fn with_controllers(
+        delegate: TwoDimensionalChildDelegate<T>,
+        horizontal: ScrollController,
+        vertical: ScrollController,
+        row_estimate: f32,
+        column_estimate: f32,
+    ) -> Self {
+        let scrollable = TwoDimensionalScrollable::new(horizontal, vertical);
         let viewport = TwoDimensionalViewport::new(
             delegate,
             scrollable.horizontal_controller(),

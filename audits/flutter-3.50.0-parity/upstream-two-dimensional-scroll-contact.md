@@ -25,3 +25,17 @@ axis leases and leaves the scroll recognizer in the path. Holding without
 motion and activities that intentionally allow child input retain the
 existing shared policy. The focused hit-policy, cancellation and adjacent
 trackpad checks passed (9 native tests).
+
+## Supplied controllers and independent positions
+
+The pinned :81 case passed in all six variants. Incular now accepts the
+app's two controller objects in the scroll view constructor. A real
+descendant resolves the same horizontal and vertical controllers through
+the mounted scrollable scope.
+
+In all six native policy configurations the first frame publishes
+horizontal 50 and vertical 100. Both positions reach their independent
+ends at 19,200 and 19,400. A simultaneous jump another 100 px on both
+axes publishes those requested pixels and then settles each position at
+its own end. The test uses a mounted 100×100 lazy grid of 200-pixel
+cells in the same 800×600 viewport.
