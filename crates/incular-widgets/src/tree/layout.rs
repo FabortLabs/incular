@@ -1283,12 +1283,15 @@ impl WidgetTree {
         let horizontal = viewport.horizontal_controller();
         let vertical = viewport.vertical_controller();
         self.claim_2d_viewport(element_id, &horizontal, &vertical)?;
-        let (restoration_bucket, provide_scope) = match self.render_live(id, "mounted grid").object.kind() {
-            RenderKind::TwoDimensionalScrollView { config } => (config.restoration_bucket.clone(), true),
-            _ => (None, false),
-        };
+        let (restoration_bucket, scroll_options) =
+            match self.render_live(id, "mounted grid").object.kind() {
+                RenderKind::TwoDimensionalScrollView { config } => {
+                    (config.restoration_bucket.clone(), Some(config.scrollable_options()))
+                }
+                _ => (None, None),
+            };
         self.two_dimensional_state_live_mut(id)
-            .sync_scrollable_scope(restoration_bucket, &horizontal, &vertical, provide_scope);
+            .sync_scrollable_scope(restoration_bucket, &horizontal, &vertical, scroll_options);
         // Lend the stored pair in place: disjoint field borrows keep the
         // leases in the map for the whole model call, so a panic unwinds
         // with the attachment pair preserved — no guard, no reinsert, no

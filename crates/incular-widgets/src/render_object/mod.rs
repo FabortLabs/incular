@@ -403,12 +403,14 @@ impl RenderTwoDimensionalState {
         bucket: Option<incular_core::RestorationScope>,
         horizontal: &incular_scroll::ScrollController,
         vertical: &incular_scroll::ScrollController,
-        provide_scope: bool,
+        options: Option<crate::advanced_scrolling::two_dimensional::TwoDimensionalScrollOptions>,
     ) {
-        if provide_scope {
+        if let Some(options) = options {
             self.scrollable_scope
-                .get_or_insert_with(|| Rc::new(crate::TwoDimensionalScrollableState::new(horizontal, vertical)))
-                .sync(horizontal, vertical);
+                .get_or_insert_with(|| {
+                    Rc::new(crate::TwoDimensionalScrollableState::new(horizontal, vertical, options))
+                })
+                .sync(horizontal, vertical, options);
             self.descendant_restoration
                 .get_or_insert_with(|| Rc::new(crate::navigation::RestorationEnvironment::tracked()))
                 .update(bucket.clone());

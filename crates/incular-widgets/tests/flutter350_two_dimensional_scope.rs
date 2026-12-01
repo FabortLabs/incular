@@ -128,3 +128,114 @@ fn neither_invalid_axis_changes_the_existing_scrollable_directions() {
         assert_eq!(scrollable.axis_directions(), (Right, Down));
     }
 }
+
+#[test]
+fn invalid_scroll_view_axes_never_change_its_existing_directions() {
+    use AxisDirection::{Down, Left, Right, Up};
+
+    let delegate = TwoDimensionalChildDelegate::new(6, 6, |_| Some(child()));
+    let mut view = TwoDimensionalScrollView::new(delegate, 200., 200.);
+    view.try_set_axis_directions(Left, Up).unwrap();
+    for (directions, error) in [
+        (
+            (Right, Left),
+            TwoDimensionalConfigError::VerticalNotVertical,
+        ),
+        (
+            (Down, Down),
+            TwoDimensionalConfigError::HorizontalNotHorizontal,
+        ),
+        (
+            (Up, Left),
+            TwoDimensionalConfigError::HorizontalNotHorizontal,
+        ),
+    ] {
+        assert_eq!(
+            view.try_set_axis_directions(directions.0, directions.1),
+            Err(error)
+        );
+        assert_eq!(view.scrollable().axis_directions(), (Left, Up));
+        assert_eq!(view.viewport().axis_directions(), (Left, Up));
+    }
+}
+
+#[test]
+fn the_same_mounted_scope_receives_direction_and_drag_option_changes() {
+    use incular_config::TargetPlatform;
+    use incular_core::DragStartBehavior;
+    use incular_widgets::DiagonalDragBehavior;
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let delegate = TwoDimensionalChildDelegate::new(6, 6, {
+            let trace = trace.clone();
+            move |cell| {
+                Some(if cell == ChildVicinity::new(0, 0) {
+                    let trace = trace.clone();
+                    LayoutBuilder::new(move |context, _| {
+                        let mounted = TwoDimensionalScrollable::of(context);
+                        trace.borrow_mut().push((
+                            mounted.axis_directions(),
+                            mounted.diagonal_drag_behavior(),
+                            mounted.drag_start_behavior(),
+                            mounted,
+                        ));
+                        child()
+                    })
+                    .into()
+                } else {
+                    child()
+                })
+            }
+        });
+        let h = ScrollController::new();
+        let v = ScrollController::new();
+        let scene = |changed| {
+            let mut grid = TwoDimensionalScrollView::with_controllers(
+                delegate.clone(),
+                h.clone(),
+                v.clone(),
+                200.,
+                200.,
+            );
+            if changed {
+                grid.try_set_axis_directions(AxisDirection::Left, AxisDirection::Up)
+                    .unwrap();
+                grid.scrollable_mut()
+                    .set_diagonal_drag_behavior(DiagonalDragBehavior::WeightedContinuous);
+                grid = grid.drag_start_behavior(DragStartBehavior::Down);
+            }
+            Widget::environment_scope(platform, grid.into())
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene(false)).unwrap();
+        frame(&mut tree);
+        let initial_scope = {
+            let events = trace.borrow();
+            let initial = events.last().expect("first cell built with a real scope");
+            assert_eq!(initial.0, (AxisDirection::Right, AxisDirection::Down));
+            assert_eq!(initial.1, DiagonalDragBehavior::None);
+            assert_eq!(initial.2, DragStartBehavior::Start);
+            initial.3.clone()
+        };
+
+        tree.update(root, scene(true)).unwrap();
+        frame(&mut tree);
+        frame(&mut tree);
+        let events = trace.borrow();
+        let updated = events.last().expect("cell rebuilt with updated settings");
+        assert!(Rc::ptr_eq(&initial_scope, &updated.3));
+        assert_eq!(updated.0, (AxisDirection::Left, AxisDirection::Up));
+        assert_eq!(updated.1, DiagonalDragBehavior::WeightedContinuous);
+        assert_eq!(updated.2, DragStartBehavior::Down);
+        assert_eq!(h.metrics().axis_direction, AxisDirection::Left);
+        assert_eq!(v.metrics().axis_direction, AxisDirection::Up);
+    }
+}

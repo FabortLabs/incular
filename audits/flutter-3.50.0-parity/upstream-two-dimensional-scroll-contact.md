@@ -39,3 +39,23 @@ ends at 19,200 and 19,400. A simultaneous jump another 100 px on both
 axes publishes those requested pixels and then settles each position at
 its own end. The test uses a mounted 100×100 lazy grid of 200-pixel
 cells in the same 800×600 viewport.
+
+## Mounted direction and drag configuration
+
+Pinned :26 and :325 both passed under all six target policies. A
+descendant now reads the actual mounted scope: right/down with no
+diagonal mode and a recognition-point drag by default, then left/up,
+weighted continuous and down-point drag after a retained update.
+The same scope and controllers survive that update, and both
+controllers publish their newly configured physical directions.
+
+The runtime also dispatches real touch input on both axes. A 60-pixel
+first movement contributes zero immediately in Start mode and all
+60 pixels in Down mode, while the other axis stays stationary. This
+proves the setting reaches the recognizer rather than only the scope.
+
+The checked Rust view setter rejects incompatible axes without
+mutating either controller model. :26 remains a partial comparison:
+Flutter reports its assertion and message when building an invalid
+declaration; Incular rejects it earlier with a typed error. Across the
+scope, validation and actual contact targets, 10 native tests passed.

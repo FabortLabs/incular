@@ -167,3 +167,49 @@ fn check_fling_cancellation(platform: TargetPlatform, horizontal: bool) {
     assert_eq!((moved.offset(), moved.activity_velocity()), (stopped, 0.));
     assert_eq!((other.offset(), other.activity_velocity()), (0., 0.));
 }
+
+#[test]
+fn configured_down_includes_the_first_physical_drag_delta_on_each_axis() {
+    use incular_core::DragStartBehavior;
+
+    for horizontal in [false, true] {
+        for (behavior, expected) in [
+            (DragStartBehavior::Start, 0.),
+            (DragStartBehavior::Down, 60.),
+        ] {
+            let delegate = TwoDimensionalChildDelegate::new(30, 30, |_| {
+                Some(SizedBox::new().width(CELL).height(CELL).into())
+            });
+            let view =
+                TwoDimensionalScrollView::new(delegate, CELL, CELL).drag_start_behavior(behavior);
+            let x = view.scrollable().horizontal_controller();
+            let y = view.scrollable().vertical_controller();
+            let (moved, other) = if horizontal { (&x, &y) } else { (&y, &x) };
+            let runtime =
+                Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+            let mut contact = Contact {
+                runtime,
+                start: Instant::now(),
+                last_time: 0,
+                pointer: 1,
+            };
+            contact.frame(0);
+            let first = Offset::new(400., 300.);
+            let next = first
+                - if horizontal {
+                    Offset::new(60., 0.)
+                } else {
+                    Offset::new(0., 60.)
+                };
+            contact.touch(PointerPhase::Down, first, 1);
+            contact.touch(PointerPhase::Move, next, 20);
+            assert_eq!(
+                moved.offset(),
+                expected,
+                "{behavior:?}, horizontal={horizontal}"
+            );
+            assert_eq!(other.offset(), 0.);
+            contact.touch(PointerPhase::Cancel, next, 1);
+        }
+    }
+}

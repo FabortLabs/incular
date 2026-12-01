@@ -727,6 +727,7 @@ impl WidgetTree {
                         ..
                     } => *drag_start_behavior,
                     RenderKind::SliverViewport { config } => config.drag_start_behavior,
+                    RenderKind::TwoDimensionalScrollView { config } => config.drag_start_behavior,
                     _ => DragStartBehavior::Start,
                 }
             })

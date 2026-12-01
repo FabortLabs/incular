@@ -14,7 +14,7 @@ use std::{
 };
 
 use incular_config::{Axis, AxisDirection, Clip, Constraints};
-use incular_core::{Offset, Rect, RestorationKey, RestorationScope, Size};
+use incular_core::{DragStartBehavior, Offset, Rect, RestorationKey, RestorationScope, Size};
 use incular_scroll::{
     MeasuredExtentIndex, MetricAttachment, MetricWriteError, ScrollController, ScrollDelta,
     ScrollPhysics, SliverConstraints, ViewportMetricsUpdate,
@@ -329,34 +329,78 @@ pub struct TwoDimensionalScrollable {
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
     diagonal_drag_behavior: DiagonalDragBehavior,
+    drag_start_behavior: DragStartBehavior,
     hit_test_behavior: crate::HitTestBehavior,
     main_axis: Axis,
     drag_lock: std::cell::Cell<DragLock>,
 }
 
-/// The two live scroll positions published by a mounted grid ancestor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TwoDimensionalScrollOptions {
+    directions: (AxisDirection, AxisDirection),
+    diagonal: DiagonalDragBehavior,
+    drag_start: DragStartBehavior,
+}
+
+/// The live scroll positions and gesture settings of a mounted grid.
 pub struct TwoDimensionalScrollableState {
     controllers: std::cell::RefCell<[ScrollController; 2]>,
+    options: std::cell::Cell<TwoDimensionalScrollOptions>,
     changed: incular_core::reactivity::DependencySource,
 }
 
 impl TwoDimensionalScrollableState {
-    pub(crate) fn new(horizontal: &ScrollController, vertical: &ScrollController) -> Self {
+    pub(crate) fn new(
+        horizontal: &ScrollController,
+        vertical: &ScrollController,
+        options: TwoDimensionalScrollOptions,
+    ) -> Self {
         Self {
             controllers: std::cell::RefCell::new([horizontal.clone(), vertical.clone()]),
+            options: std::cell::Cell::new(options),
             changed: Default::default(),
         }
     }
 
-    pub(crate) fn sync(&self, horizontal: &ScrollController, vertical: &ScrollController) {
-        {
+    pub(crate) fn sync(
+        &self,
+        horizontal: &ScrollController,
+        vertical: &ScrollController,
+        options: TwoDimensionalScrollOptions,
+    ) {
+        let controllers_changed = {
             let mut controllers = self.controllers.borrow_mut();
-            if &controllers[0] == horizontal && &controllers[1] == vertical {
-                return;
+            let changed = &controllers[0] != horizontal || &controllers[1] != vertical;
+            if changed {
+                *controllers = [horizontal.clone(), vertical.clone()];
             }
-            *controllers = [horizontal.clone(), vertical.clone()];
+            changed
+        };
+        let options_changed = self.options.replace(options) != options;
+        if controllers_changed || options_changed {
+            self.changed.notify();
         }
-        self.changed.notify();
+    }
+
+    /// Physical directions used by the horizontal and vertical positions.
+    #[must_use]
+    pub fn axis_directions(&self) -> (AxisDirection, AxisDirection) {
+        self.changed.track();
+        self.options.get().directions
+    }
+
+    /// How the mounted view distributes diagonal gesture deltas.
+    #[must_use]
+    pub fn diagonal_drag_behavior(&self) -> DiagonalDragBehavior {
+        self.changed.track();
+        self.options.get().diagonal
+    }
+
+    /// Whether the first drag starts at the down or recognition point.
+    #[must_use]
+    pub fn drag_start_behavior(&self) -> DragStartBehavior {
+        self.changed.track();
+        self.options.get().drag_start
     }
 
     /// The currently attached position on the requested axis.
@@ -415,6 +459,7 @@ impl TwoDimensionalScrollable {
             horizontal_axis_direction: AxisDirection::Right,
             vertical_axis_direction: AxisDirection::Down,
             diagonal_drag_behavior: DiagonalDragBehavior::None,
+            drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
             main_axis: Axis::Vertical,
             drag_lock: std::cell::Cell::new(DragLock::default()),
@@ -822,6 +867,7 @@ pub struct TwoDimensionalViewportConfig<T> {
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
     pub(crate) diagonal_drag_behavior: DiagonalDragBehavior,
+    pub(crate) drag_start_behavior: DragStartBehavior,
     pub(crate) hit_test_behavior: crate::HitTestBehavior,
     pub(crate) restoration_id: Option<RestorationKey>,
     pub(crate) restoration_bucket: Option<RestorationScope>,
@@ -846,6 +892,7 @@ impl<T> std::fmt::Debug for TwoDimensionalViewportConfig<T> {
             .field("vertical_axis_direction", &self.vertical_axis_direction)
             .field("main_axis", &self.main_axis)
             .field("diagonal_drag_behavior", &self.diagonal_drag_behavior)
+            .field("drag_start_behavior", &self.drag_start_behavior)
             .field("hit_test_behavior", &self.hit_test_behavior)
             .field("restoration_id", &self.restoration_id)
             .field("cache_extent", &self.cache_extent)
@@ -872,6 +919,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.vertical_axis_direction == other.vertical_axis_direction
             && self.main_axis == other.main_axis
             && self.diagonal_drag_behavior == other.diagonal_drag_behavior
+            && self.drag_start_behavior == other.drag_start_behavior
             && self.hit_test_behavior == other.hit_test_behavior
             && self.restoration_id == other.restoration_id
             && match (&self.restoration_bucket, &other.restoration_bucket) {
@@ -975,6 +1023,7 @@ impl<T> TwoDimensionalViewport<T> {
             horizontal_axis_direction: self.horizontal_axis_direction,
             vertical_axis_direction: self.vertical_axis_direction,
             diagonal_drag_behavior: DiagonalDragBehavior::None,
+            drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
             restoration_id: None,
             restoration_bucket: None,
@@ -991,6 +1040,12 @@ impl<T> TwoDimensionalViewport<T> {
     pub fn set_physics(&mut self, horizontal: ScrollPhysics, vertical: ScrollPhysics) {
         self.horizontal_physics = horizontal;
         self.vertical_physics = vertical;
+    }
+
+    /// The viewport's configured horizontal and vertical directions.
+    #[must_use]
+    pub const fn axis_directions(&self) -> (AxisDirection, AxisDirection) {
+        (self.horizontal_axis_direction, self.vertical_axis_direction)
     }
 
     /// Configures physical directions as local configuration, published
@@ -1459,6 +1514,14 @@ impl<T> TwoDimensionalViewportConfig<T> {
         (self.horizontal_axis_direction, self.vertical_axis_direction)
     }
 
+    pub(crate) fn scrollable_options(&self) -> TwoDimensionalScrollOptions {
+        TwoDimensionalScrollOptions {
+            directions: self.axis_directions(),
+            diagonal: self.diagonal_drag_behavior,
+            drag_start: self.drag_start_behavior,
+        }
+    }
+
     /// The caller's cache extent, before converting viewport-relative units.
     #[must_use]
     pub fn cache_extent(&self) -> f32 {
@@ -1603,6 +1666,27 @@ impl<T> TwoDimensionalScrollView<T> {
         }
     }
 
+    /// Changes the physical directions of the view and its two positions.
+    ///
+    /// # Errors
+    ///
+    /// A direction on the wrong axis is rejected without changing either.
+    pub fn try_set_axis_directions(
+        &mut self,
+        horizontal: AxisDirection,
+        vertical: AxisDirection,
+    ) -> Result<(), TwoDimensionalConfigError> {
+        self.scrollable.try_set_axis_directions(horizontal, vertical)?;
+        self.viewport.try_set_axis_directions(horizontal, vertical)
+    }
+
+    /// Sets which point supplies the first delta after drag recognition.
+    #[must_use]
+    pub fn drag_start_behavior(mut self, behavior: DragStartBehavior) -> Self {
+        self.scrollable.drag_start_behavior = behavior;
+        self
+    }
+
     /// Configures hit testing on the mounted scroll surface. Defaults to
     /// opaque; translucent allows hits not claimed by a child through.
     #[must_use]
@@ -1657,6 +1741,7 @@ impl<T> TwoDimensionalScrollView<T> {
     pub(crate) fn into_retained_config(self) -> TwoDimensionalViewportConfig<T> {
         let mut config = self.viewport.into_retained_config();
         config.diagonal_drag_behavior = self.scrollable.diagonal_drag_behavior;
+        config.drag_start_behavior = self.scrollable.drag_start_behavior;
         config.hit_test_behavior = self.scrollable.hit_test_behavior;
         config.restoration_id = self.restoration_id;
         config
