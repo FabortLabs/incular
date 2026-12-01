@@ -1834,13 +1834,15 @@ impl PartialEq for WidgetKind {
                     filter: a,
                     controller: b,
                     child: c,
+                    source_bounded: bounded_a,
                 },
                 Self::ColorFiltered {
                     filter: d,
                     controller: e,
                     child: f,
+                    source_bounded: bounded_b,
                 },
-            ) => a == d && b == e && c == f,
+            ) => a == d && b == e && c == f && bounded_a == bounded_b,
             (Self::Blend { mode: a, child: b }, Self::Blend { mode: c, child: d }) => {
                 a == c && b == d
             }

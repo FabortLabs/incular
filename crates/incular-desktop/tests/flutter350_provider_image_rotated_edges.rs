@@ -278,3 +278,144 @@ fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
     assert_eq!(alpha(&grouped, 390, 300), 128);
     assert_eq!(alpha(&per_tile, 390, 300), 128);
 }
+
+#[test]
+fn nine_slice_decoration_combines_filter_inversion_opacity_and_hard_patch_edges() {
+    use incular_config::Alignment;
+    use incular_core::{Color, Offset, Rect};
+    use incular_image::MemoryImage;
+    use incular_rendering::{BlendMode, ColorFilter, FilterQuality};
+    use incular_widgets::{
+        BoxDecoration, BoxFit, Center, DecoratedBox, DecorationImage, ImageRepeat, SizedBox,
+    };
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let mut image = DecorationImage::from_provider(MemoryImage::new(BLUE_PNG));
+    image.color_filter = Some(ColorFilter::blend(
+        Color::rgba(0, 255, 0, 255),
+        BlendMode::Src,
+    ));
+    image.fit = Some(BoxFit::Contain);
+    image.alignment = Alignment::BOTTOM_LEFT;
+    image.center_slice = Some(Rect::from_origin_size(
+        Offset::new(10., 20.),
+        Size::new(30., 40.),
+    ));
+    image.repeat = ImageRepeat::RepeatY;
+    image.opacity = 0.5;
+    image.filter_quality = FilterQuality::High;
+    image.invert_colors = true;
+    let scene = |image: DecorationImage| {
+        RepaintBoundary::new(Center::new(
+            DecoratedBox::new(SizedBox::square(100.)).decoration(BoxDecoration::new().image(image)),
+        ))
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(scene(image.clone())).unwrap();
+    let off = capture(&mut renderer, &mut tree, boundary);
+    tree.update(boundary, scene(image.clone().is_anti_alias(true)))
+        .unwrap();
+    let on = capture(&mut renderer, &mut tree, boundary);
+    assert_eq!(on, off);
+    for y in 0..600 {
+        for x in 0..800 {
+            let expected = if (350..450).contains(&x) && (250..350).contains(&y) {
+                [255, 0, 255, 255]
+            } else {
+                [0; 4]
+            };
+            assert_eq!(&on[(800 * y + x) * 4..][..4], &expected, "pixel ({x},{y})");
+        }
+    }
+
+    for nine in [false, true] {
+        for (mode, opacity, color, invert, expected) in [
+            (None, 0.5, Color::TRANSPARENT, false, [0, 0, 255, 128]),
+            (
+                Some(BlendMode::Src),
+                0.5,
+                Color::rgba(0, 255, 0, 255),
+                true,
+                [255, 0, 255, 255],
+            ),
+            (
+                Some(BlendMode::Src),
+                0.5,
+                Color::rgba(0, 255, 0, 128),
+                true,
+                [128, 0, 128, 255],
+            ),
+            (
+                Some(BlendMode::SrcIn),
+                0.5,
+                Color::rgba(0, 255, 0, 128),
+                true,
+                [64, 0, 64, 255],
+            ),
+            (
+                Some(BlendMode::Src),
+                0.,
+                Color::rgba(0, 255, 0, 255),
+                true,
+                [255, 0, 255, 255],
+            ),
+        ] {
+            let mut variant = image.clone().is_anti_alias(true);
+            if !nine {
+                variant.center_slice = None;
+            }
+            variant.color_filter = mode.map(|mode| ColorFilter::blend(color, mode));
+            variant.opacity = opacity;
+            variant.invert_colors = invert;
+            tree.update(boundary, scene(variant)).unwrap();
+            let rgba = capture(&mut renderer, &mut tree, boundary);
+            assert_eq!(
+                &rgba[(300 * 800 + 400) * 4..][..4],
+                &expected,
+                "nine={nine}, mode={mode:?}, opacity={opacity}, color={color:?}",
+            );
+        }
+    }
+}
+
+#[test]
+fn a_source_filter_cannot_paint_a_halo_around_a_rotated_fitted_image() {
+    use incular_core::Color;
+    use incular_image::MemoryImage;
+    use incular_rendering::{BlendMode, ColorFilter};
+    use incular_widgets::{BoxDecoration, BoxFit, Center, DecoratedBox, DecorationImage, SizedBox};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let mut image = DecorationImage::from_provider(MemoryImage::new(BLUE_PNG));
+    image.fit = Some(BoxFit::None);
+    image.scale = 5.;
+    let box_with = |image: DecorationImage| {
+        Center::new(
+            DecoratedBox::new(SizedBox::square(100.)).decoration(BoxDecoration::new().image(image)),
+        )
+    };
+    let ordinary = rotated(&mut renderer, box_with(image.clone()));
+    image.opacity = 0.;
+    image.color_filter = Some(ColorFilter::blend(
+        Color::rgba(0, 255, 0, 255),
+        BlendMode::Src,
+    ));
+    let filtered = rotated(&mut renderer, box_with(image));
+    for (index, (plain, colored)) in ordinary
+        .chunks_exact(4)
+        .zip(filtered.chunks_exact(4))
+        .enumerate()
+    {
+        let expected = match plain[3] {
+            0 => [0; 4],
+            255 => [0, 255, 0, 255],
+            alpha => panic!("hard-edged control pixel {index} had alpha {alpha}"),
+        };
+        assert_eq!(colored, expected, "pixel {index}");
+    }
+}

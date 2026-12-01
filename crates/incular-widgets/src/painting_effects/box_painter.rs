@@ -20,7 +20,7 @@ use super::decoration::{
 use super::geometry::{BorderRadius, Radius};
 use crate::{
     ClipPath, ClipShape, CustomClipper, CustomPaint, IgnorePointer, Image,
-    LayoutBuilder, Opacity, Positioned, Stack, StackFit, Widget,
+    LayoutBuilder, Positioned, Stack, StackFit, Widget,
 };
 
 /// Flutter `DecorationPosition`: whether a decoration paints behind or in
@@ -661,22 +661,28 @@ fn paint_decoration_bitmap(
         alignment.resolve(direction.unwrap_or(TextDirection::Ltr))
     });
     let flip = image.match_text_direction && direction == Some(TextDirection::Rtl);
+    // Paint.invertColors subtracts straight RGB from alpha, and puts
+    // alpha + RGB into the output alpha. This is not an ordinary RGB invert.
     let filter = if image.invert_colors {
         Some(
             image.color_filter
                 .unwrap_or_else(incular_rendering::ColorFilter::identity)
-                .then(incular_rendering::ColorFilter::invert(1.0)),
+                .then(incular_rendering::ColorFilter::matrix([
+                    -1., 0., 0., 1., 0.,
+                    0., -1., 0., 1., 0.,
+                    0., 0., -1., 1., 0.,
+                    1., 1., 1., 1., 0.,
+                ])),
         )
     } else {
         image.color_filter
     }
     .filter(|filter| !filter.is_identity());
-    // Filtering currently owns an isolated source; preserve its opacity
-    // ordering. Otherwise Flutter applies opacity to each draw, which
-    // matters where antialiased repeat tiles share a physical pixel.
+    // Flutter's image-paint opacity modulates the source before filtering.
+    // A source-replacing filter can replace even a zero incoming alpha.
+    // Do not put an opacity layer around the filtered result.
     let opacity = if image.opacity.is_nan() { 1. } else { image.opacity.clamp(0., 1.) };
-    let paint_opacity = if filter.is_none() { opacity } else { 1. };
-    let mut painted: Widget = if image.center_slice.is_some() || flip {
+    let painted: Widget = if image.center_slice.is_some() || flip {
         painted_image(
             ImagePaint {
                 image: bitmap,
@@ -688,7 +694,7 @@ fn paint_decoration_bitmap(
                 flip_horizontally: flip,
                 sampling: image.filter_quality.sampling(),
                 is_anti_alias: image.is_anti_alias,
-                opacity: paint_opacity,
+                opacity,
             },
         )
     } else {
@@ -699,16 +705,14 @@ fn paint_decoration_bitmap(
             .scale(scale)
             .filter_quality(image.filter_quality)
             .is_anti_alias(image.is_anti_alias)
-            .paint_opacity(paint_opacity)
+            .paint_opacity(opacity)
             .into()
     };
     if let Some(filter) = filter {
-        painted = crate::ColorFiltered::new(filter, painted).into();
-        if opacity < 1.0 {
-            painted = Opacity::new(opacity, painted).into();
-        }
+        Widget::source_color_filter(filter, painted)
+    } else {
+        painted
     }
-    painted
 }
 
 #[derive(Default)]
@@ -1561,11 +1565,9 @@ pub(crate) fn paint_image(paint: &ImagePaint, rect: Rect) -> DisplayList {
 fn painted_image(paint: ImagePaint) -> Widget {
     LayoutBuilder::new(move |_, constraints| {
         let size = constraints.biggest();
-        CustomPaint::new(
-            size,
-            paint_image(&paint, Rect::from_origin_size(Offset::ZERO, size)),
-        )
-        .into()
+        let list = paint_image(&paint, Rect::from_origin_size(Offset::ZERO, size));
+        let bounds = crate::tree::image_picture_bounds(list.commands());
+        Widget::tight_picture(size, list, bounds)
     })
     .into()
 }

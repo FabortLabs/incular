@@ -150,6 +150,7 @@ pub(crate) mod password_echo;
 mod invariants;
 mod layout;
 mod painting;
+pub(crate) use painting::image_picture_bounds;
 mod raw_input;
 mod reconciliation;
 mod custom_painter_repaints;
@@ -1207,6 +1208,7 @@ pub enum RenderKind {
     },
     ColorFiltered {
         filter: Box<ColorFilter>,
+        source_bounded: bool,
         controller: Option<ColorFilterController>,
     },
     Blend {

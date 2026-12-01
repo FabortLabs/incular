@@ -776,8 +776,8 @@ impl RenderLayers {
                     inline: None,
                 }
             }
-            WidgetKind::ColorFiltered { filter, .. } => {
-                let layer = compositor.create_color_filter(**filter);
+            WidgetKind::ColorFiltered { filter, source_bounded, .. } => {
+                let layer = compositor.create_color_filter_with_bounds(**filter, *source_bounded);
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::ColorFilter { layer }
             }
@@ -1455,8 +1455,9 @@ impl RenderLayers {
                 let geometry = crate::utilities::banner_geometry(size, *location, *layout_direction);
                 layers.update(compositor, geometry, *shadow);
             }
-            (LayerAttachment::ColorFilter { layer }, RenderKind::ColorFiltered { filter, .. }) => {
+            (LayerAttachment::ColorFilter { layer }, RenderKind::ColorFiltered { filter, source_bounded, .. }) => {
                 compositor.update_color_filter(*layer, **filter);
+                compositor.set_color_filter_source_bounded(*layer, *source_bounded);
             }
             (LayerAttachment::Blend { layer }, RenderKind::Blend { mode }) => {
                 compositor.update_blend(*layer, *mode);

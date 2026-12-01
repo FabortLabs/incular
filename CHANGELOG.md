@@ -758,6 +758,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Decoration images apply opacity before color filtering and paint
+  inversion, without coloring pixels outside the drawn image.
+
 - Opt-in debug padding draws the physical padding of reversed slivers
   without adding a border to normal painting.
 

@@ -602,6 +602,8 @@ struct Layer {
     /// requested behavior only; resolved state lives here so removal
     /// releases it and geometry updates invalidate it in one place.
     clip_cache: Option<Box<ResolvedClipPath>>,
+    /// Color filters used by image paints cannot extend past their source.
+    color_filter_source_bounded: bool,
     /// The container listing this layer, so a change can reset the cull
     /// bounds of every layer above it.
     parent: Option<LayerId>,
@@ -1332,9 +1334,20 @@ impl LayerTree {
     /// Creates an isolated color-matrix stage. Matrix changes are compositor
     /// updates and deliberately do not change the source generation.
     pub fn create_color_filter(&mut self, filter: ColorFilter) -> LayerId {
-        self.insert(LayerKind::ColorFilter {
-            filter: Box::new(filter),
-        })
+        self.insert(LayerKind::ColorFilter { filter: Box::new(filter) })
+    }
+    /// When source-bounded, a filter can recolor transparent pixels inside
+    /// the source geometry but must not paint beyond its edges.
+    pub fn create_color_filter_with_bounds(
+        &mut self,
+        filter: ColorFilter,
+        source_bounded: bool,
+    ) -> LayerId {
+        let layer = self.create_color_filter(filter);
+        if source_bounded {
+            self.set_color_filter_source_bounded(layer, true);
+        }
+        layer
     }
     /// Creates a retained blend group whose source remains cached when only
     /// the discrete blend mode changes.
@@ -1532,6 +1545,7 @@ impl LayerTree {
             surface_partition: None,
             generation,
             clip_cache: None,
+            color_filter_source_bounded: false,
             parent: None,
             cull: CullBounds::Unknown,
             #[cfg(debug_assertions)]
@@ -2205,6 +2219,20 @@ impl LayerTree {
             return false;
         }
         **current = filter;
+        self.scene_dirty = true;
+        true
+    }
+    /// Changes clipping policy without touching the filter or its cached
+    /// source pixels. Returns whether the retained scene needs rebuilding.
+    pub fn set_color_filter_source_bounded(&mut self, id: LayerId, bounded: bool) -> bool {
+        let Some(layer) = self.layers.get_mut(id.0) else {
+            return false;
+        };
+        if !matches!(layer.kind, LayerKind::ColorFilter { .. })
+            || std::mem::replace(&mut layer.color_filter_source_bounded, bounded) == bounded
+        {
+            return false;
+        }
         self.scene_dirty = true;
         true
     }
@@ -3460,6 +3488,36 @@ impl LayerTree {
                 }
             }
             LayerKind::ColorFilter { filter } => {
+                let bounded = layer.color_filter_source_bounded && filter.apply([0.; 4])[3] > 0.;
+                let clip = if bounded {
+                    let Some(local) = self.effect_source_bounds(id, Transform::IDENTITY) else {
+                        return;
+                    };
+                    let Some(shape) = world_transform.try_transform_rect_bbox(local) else {
+                        return;
+                    };
+                    let visible = match clip {
+                        Some(active) => active.intersection(shape),
+                        None => Some(shape),
+                    };
+                    if visible.is_none() {
+                        return;
+                    }
+                    // Source bounds may change when a child changes its fit,
+                    // so do not reuse the stable-geometry clip-path memo.
+                    out.push(match clip_space(world_transform) {
+                        ClipSpace::General => PaintCommand::PushClipPath {
+                            path: Arc::new(rect_as_path(local).transformed(world_transform)),
+                            fill_rule: FillRule::NonZero,
+                            coverage: ClipCoverage::HardEdge,
+                            isolation: None,
+                        },
+                        _ => PaintCommand::PushClip { rect: shape },
+                    });
+                    visible
+                } else {
+                    clip
+                };
                 let bounds = self
                     .effect_source_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
@@ -3473,6 +3531,9 @@ impl LayerTree {
                     tree.flatten_layer(child, world_transform, clip, out)
                 });
                 out.push(PaintCommand::PopEffect);
+                if bounded {
+                    out.push(PaintCommand::PopClip);
+                }
             }
             LayerKind::Blend { mode } => {
                 let bounds = self
@@ -3987,6 +4048,7 @@ impl LayerTree {
                             ^ (u64::from(shadow.shadow_only) << 40);
                     }
                     LayerKind::ColorFilter { filter } => {
+                        value ^= u64::from(child_layer.color_filter_source_bounded) << 32;
                         for (index, bits) in filter.to_matrix().map(f32::to_bits).iter().enumerate()
                         {
                             value ^= u64::from(*bits).rotate_left((index as u32 % 31) + 1);

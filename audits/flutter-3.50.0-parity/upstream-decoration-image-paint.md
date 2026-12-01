@@ -97,31 +97,42 @@ geometry, not a framebuffer golden or exact backend command types.
 
 ## Decoration image color effects
 
-Four authored Flutter pixel controls passed. The retained native paint
-commands now apply the image's color filter before inversion and
-multiply the resulting alpha by its opacity once. Neither effect
-changes the box background. A source-color filter capable of painting
-transparent input is bounded to the actual image draw, not the
-allocated box. The same path handles fallback images and nine-slices.
-All 19 focused native tests passed. The native comparison evaluates
-the emitted effects and bounds without claiming a wgpu pixel readback.
+Four authored Flutter pixel controls initially passed for filter order
+and box background isolation. That retained-command check did not
+capture Flutter's opacity ordering for `Paint.invertColors`.
+The WGPU pixel check below now covers that case.
 
 ## Image options and diagnostics
 
-The original DecorationImage description now pairs: provider and
-alignment, one-decimal scale and opacity, and default medium quality
-appear in the expected order. An explicit null-fit equivalent is
-omitted; non-default fits and optional settings stay visible.
+The original DecorationImage description pairs: provider and alignment,
+one-decimal scale and opacity, and default medium quality appear in the
+expected order. An explicit null-fit equivalent is omitted; non-default
+fits and optional settings stay visible.
 
-Two originals remain partial. The native nine-slice fixture keeps
-the source center and full destination, the color filter followed by
-inversion, and the outer opacity. Flutter's nine-slice path reduces
-high quality to linear filtering. That now clamps to each separate
-slice; the anti-alias paint flag itself has not been matched. Without a
-direction the native fixture reports a typed image-direction error
-before painting, but does not reproduce Flutter's four diagnostic
-nodes. These probes passed on pinned Flutter, and all 21 focused
-Rust tests passed.
+The original `painting/decoration_test.dart:306` passed on pinned
+Flutter. It records one `drawImageNine` with a green source-replacement
+filter, inversion, half opacity, bottom-left alignment, contain fit,
+vertical repetition, high filter quality and antialiasing. The authored
+pinned raster and required WGPU/GL readback both produce opaque magenta
+for every pixel of the centered 100×100 draw inside the 800×600 frame
+and transparent black everywhere else. Toggling the antialias flag
+does not change nine-slice coverage; high sampling remains linear
+and clamps at each patch. Incular emits bounded patches instead of
+one engine draw.
+
+Before the fix, the image was half-transparent magenta. Flutter
+applies image opacity before its color filter and uses a paint
+inversion matrix whose alpha output is input alpha plus RGB, not
+ordinary color inversion. Controls also compare unfiltered half
+opacity, half-alpha source and source-in replacement, and opaque
+source replacement at zero opacity for both ordinary and nine-slice
+draws. A real rotated fitted-image readback checks that a filter
+capable of replacing transparent input cannot paint beyond the
+ordinary image footprint or into the rest of its allocated box.
+
+The directionality error at `:357` is still partial: Incular reports
+a typed image-direction error before painting, but does not reproduce
+Flutter's four ordered diagnostic nodes.
 
 ## Paint equality and pending error handlers
 

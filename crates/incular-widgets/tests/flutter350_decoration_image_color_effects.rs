@@ -87,7 +87,7 @@ fn decoration_image_inversion_applies_after_its_color_filter() {
 }
 
 #[test]
-fn decoration_opacity_multiplies_the_filtered_alpha_once() {
+fn decoration_opacity_modulates_source_in_alpha_once() {
     let mut filtered = red().color_filter(ColorFilter::blend(
         Color::rgba(0, 255, 0, 128),
         BlendMode::SrcIn,
@@ -175,7 +175,7 @@ fn retained_nine_slice_keeps_geometry_filter_and_opacity_together() {
     );
     assert_eq!(tiles[0].1.origin, Offset::ZERO);
     assert_eq!(tiles[8].1, tuple(40., 60., 60., 40.));
-    assert_eq!(sample_center(&commands), [128, 0, 255, 255]);
+    assert_eq!(sample_center(&commands), [255, 0, 255, 255]);
 }
 
 #[test]

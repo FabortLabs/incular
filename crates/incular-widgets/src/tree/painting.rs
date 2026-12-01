@@ -3293,7 +3293,7 @@ fn flow_child_hidden(kind: &RenderKind) -> bool {
 
 /// Destination blending can replace the destination even for transparent
 /// source pixels, but never in the space around a fitted image or tile.
-fn image_picture_bounds(commands: &[PaintCommand]) -> Rect {
+pub(crate) fn image_picture_bounds(commands: &[PaintCommand]) -> Rect {
     let zero = Rect::from_origin_size(Offset::ZERO, Size::ZERO);
     let (images, clip) = match commands {
         [PaintCommand::PushClip { rect }, images @ .., PaintCommand::PopClip] => (images, Some(*rect)),

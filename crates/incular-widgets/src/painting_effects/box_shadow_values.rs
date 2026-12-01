@@ -144,7 +144,7 @@ pub(super) fn styled_shadow(
         _ => BlurProfile::Gaussian,
     };
     let source = |picture| match rectangle_bounds {
-        Some(bounds) => Widget::tight_shadow_mask(size, picture, bounds),
+        Some(bounds) => Widget::tight_picture(size, picture, bounds),
         _ => CustomPaint::new(size, picture).into(),
     };
     if shadow.blur_style == BlurStyle::Normal {

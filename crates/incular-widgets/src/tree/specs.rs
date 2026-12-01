@@ -1327,6 +1327,7 @@ pub(crate) enum WidgetKind {
     },
     ColorFiltered {
         filter: Box<ColorFilter>,
+        source_bounded: bool,
         controller: Option<ColorFilterController>,
         child: Option<Widget>,
     },

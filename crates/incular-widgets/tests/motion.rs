@@ -328,8 +328,8 @@ fn filter_poses_reach_compositor_layers() {
     assert!(
         kinds
             .iter()
-            .any(|k| matches!(k, LayerKind::Opacity { alpha } if (*alpha - 0.5).abs() < 1e-3)),
-        "opacity layer at 0.5"
+            .any(|k| matches!(k, LayerKind::Opacity { alpha } if *alpha == 128. / 255.)),
+        "opacity layer at 128/255 after quantizing 0.5"
     );
     assert!(
         kinds

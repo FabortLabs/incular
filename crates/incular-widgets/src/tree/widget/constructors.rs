@@ -2209,7 +2209,7 @@ impl Widget {
         )
     }
 
-    pub(crate) fn tight_shadow_mask(size: Size, display_list: DisplayList, bounds: Rect) -> Self {
+    pub(crate) fn tight_picture(size: Size, display_list: DisplayList, bounds: Rect) -> Self {
         Self::from_kind(WidgetKind::CustomPaint {
             size: Some(size),
             display_list,
@@ -2326,10 +2326,22 @@ impl Widget {
         controller: Option<ColorFilterController>,
         child: Option<Self>,
     ) -> Self {
+        Self::configured_color_filter(filter, controller, child, false)
+    }
+    pub(crate) fn source_color_filter(filter: ColorFilter, child: Self) -> Self {
+        Self::configured_color_filter(filter, None, Some(child), true)
+    }
+    fn configured_color_filter(
+        filter: ColorFilter,
+        controller: Option<ColorFilterController>,
+        child: Option<Self>,
+        source_bounded: bool,
+    ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::ColorFiltered {
                 filter: Box::new(filter),
+                source_bounded,
                 controller,
                 child,
             },

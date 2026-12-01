@@ -5318,6 +5318,7 @@ impl WidgetTree {
                 RenderKind::ColorFiltered {
                     ref filter,
                     ref controller,
+                    ..
                 } => {
                     let mut filter = **filter;
                     if let Some(controller) = controller {

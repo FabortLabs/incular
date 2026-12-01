@@ -122,9 +122,10 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             controller: controller.clone(),
         },
         WidgetKind::ColorFiltered {
-            filter, controller, ..
+            filter, controller, source_bounded, ..
         } => RenderKind::ColorFiltered {
             filter: filter.clone(),
+            source_bounded: *source_bounded,
             controller: controller.clone(),
         },
         WidgetKind::Blend { mode, .. } => RenderKind::Blend { mode: *mode },
