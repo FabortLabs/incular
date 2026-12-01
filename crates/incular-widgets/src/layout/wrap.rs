@@ -175,6 +175,27 @@ impl Wrap {
     /// mounting the widget or inspecting its children.
     #[must_use]
     pub fn to_diagnostics(&self) -> DiagnosticsNode {
+        DiagnosticsNode::new("Wrap", "DiagnosticableTreeNode")
+            .with_properties(self.diagnostic_properties())
+    }
+
+    pub(crate) fn render_diagnostic_properties(wrap: &incular_layout::Wrap) -> Vec<DiagnosticsNode> {
+        Self {
+            children: Vec::new(),
+            direction: wrap.direction,
+            alignment: wrap.alignment,
+            spacing: wrap.spacing,
+            run_alignment: wrap.run_alignment,
+            run_spacing: wrap.run_spacing,
+            cross_axis_alignment: wrap.cross_axis_alignment,
+            text_direction: Some(wrap.text_direction),
+            vertical_direction: wrap.vertical_direction,
+            clip_behavior: Clip::None,
+        }
+        .diagnostic_properties()
+    }
+
+    fn diagnostic_properties(&self) -> Vec<DiagnosticsNode> {
         fn enumeration<T: DiagnosticEnum>(name: &str, value: T) -> DiagnosticsNode {
             DiagnosticsNode::property(&DiagnosticsProperty::enumeration(name, Some(value)))
         }
@@ -191,7 +212,7 @@ impl Wrap {
             Some(DiagnosticVerticalDirection(self.vertical_direction)),
         )
         .default_value(Some(DiagnosticVerticalDirection(VerticalDirection::Down)));
-        DiagnosticsNode::new("Wrap", "DiagnosticableTreeNode").with_properties(vec![
+        vec![
             enumeration("direction", DiagnosticAxis(self.direction)),
             enumeration("alignment", DiagnosticWrapAlignment(self.alignment)),
             spacing("spacing", self.spacing),
@@ -203,7 +224,7 @@ impl Wrap {
             ),
             DiagnosticsNode::property(&text_direction),
             DiagnosticsNode::property(&vertical_direction),
-        ])
+        ]
     }
 }
 

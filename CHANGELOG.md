@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Mounted Wrap render objects expose a one-line diagnostic with their
+  measured geometry and actual layout policy.
+
 - RawMenuAnchor and RawMenuAnchorGroup expose typed diagnostics for
   their focus, overlay and controller choices. MenuController delegates
   can wrap or replace programmatic open and close on the same handle.

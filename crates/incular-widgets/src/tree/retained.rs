@@ -2083,6 +2083,35 @@ impl WidgetTree {
         None
     }
 
+    /// Captures the mounted Wrap render object's actual layout policy.
+    /// Other render kinds and stale IDs do not produce Wrap diagnostics.
+    #[must_use]
+    pub fn render_wrap_diagnostics(
+        &self,
+        id: RenderObjectId,
+    ) -> Option<incular_core::DiagnosticsNode> {
+        use incular_core::{DiagnosticsNode, DiagnosticsProperty};
+
+        let node = self.renders.get(id.0)?;
+        let RenderKind::Wrap { wrap, .. } = node.object.kind() else {
+            return None;
+        };
+        let short_id = (id.0.index() ^ id.0.generation().rotate_left(10)) & 0xfffff;
+        let mut properties = crate::Wrap::render_diagnostic_properties(wrap);
+        if let Some(constraints) = node.constraints {
+            properties.insert(0, DiagnosticsNode::property(
+                &DiagnosticsProperty::message_property("size", format!("{:?}", node.size)),
+            ));
+            properties.insert(0, DiagnosticsNode::property(
+                &DiagnosticsProperty::message_property("constraints", format!("{constraints:?}")),
+            ));
+        }
+        Some(
+            DiagnosticsNode::new(format!("RenderWrap#{short_id:05x}"), "RenderWrap")
+                .with_properties(properties),
+        )
+    }
+
     /// Distinguishes an anchor that can be transformed from one that is
     /// currently painted. An offscreen kept-alive editor still owns its
     /// focus and overlay controller and may return without being remounted.
