@@ -447,6 +447,25 @@ impl WidgetTree {
         self.mark_render_dirty(render, DirtyFlags::PAINT, false);
         Ok(())
     }
+    /// Whether this tree emits debug per-render-object layout spans.
+    #[must_use]
+    pub fn debug_profile_layouts_enabled(&self) -> bool {
+        #[cfg(debug_assertions)]
+        return self.debug_profile_layouts;
+        #[cfg(not(debug_assertions))]
+        false
+    }
+
+    /// Enables debug layout spans without invalidating layout.
+    pub fn set_debug_profile_layouts(&mut self, enabled: bool) {
+        #[cfg(debug_assertions)]
+        {
+            self.debug_profile_layouts = enabled;
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = enabled;
+    }
+
     pub fn layout(&mut self, constraints: Constraints) -> Result<(), TreeError> {
         let result = self.layout_transaction(constraints);
         // New providers resolve while builders materialize in layout.
@@ -2433,6 +2452,21 @@ impl WidgetTree {
                 .render_live(id, "retained render must remain live")
                 .constraints
                 != Some(constraints);
+        #[cfg(debug_assertions)]
+        let _profile = self.debug_profile_layouts.then(|| {
+            tracing::trace_span!(
+                "incular.render.layout",
+                tree = self.tree_id,
+                render = ?id,
+                widget = self
+                    .element_for_render(id)
+                    .and_then(|element| self.elements.get(element.0))
+                    .map_or("<unowned>", |element| element.widget.debug_type_name()),
+                cached = !needs,
+                constraints = ?constraints,
+            )
+            .entered()
+        });
         if !needs {
             self.diagnostics.layout_cache_hits += 1;
             return Ok(());

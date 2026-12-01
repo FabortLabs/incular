@@ -1178,6 +1178,19 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_disable_opacity_layers(disabled);
     }
 
+
+    /// Whether this runtime emits per-render-object layout spans in debug builds.
+    #[must_use]
+    pub fn debug_profile_layouts_enabled(&self) -> bool {
+        self.tree.debug_profile_layouts_enabled()
+    }
+
+    /// Enables TRACE spans named `incular.render.layout` for actual layout calls,
+    /// including calls that reuse a cached result. This does not request a frame.
+    pub fn set_debug_profile_layouts(&mut self, enabled: bool) {
+        self.tree.set_debug_profile_layouts(enabled);
+    }
+
     /// Highlights inefficiently decoded images on the next debug frame.
     pub fn set_debug_invert_oversized_images(
         &mut self,

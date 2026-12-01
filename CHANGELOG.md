@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Runtime debug checks catch rendering switches left on in a view.
+  Layout profiling can emit nested per-object traces, including cached calls.
+
 - Text fields can borrow a shared static input formatter without sharing
   their editing state.
 

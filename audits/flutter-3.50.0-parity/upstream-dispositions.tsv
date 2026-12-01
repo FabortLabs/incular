@@ -5950,10 +5950,10 @@ packages/flutter/test/foundation/service_extensions_test.dart	1214	Service exten
 packages/flutter/test/foundation/service_extensions_test.dart	1359	Service extensions - timeDilation	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
 packages/flutter/test/rendering/slivers_layout_test.dart	24	RenderViewport basic test - impact of layout	paired-match	upstream-viewport-relayout-boundary.md
 packages/flutter/test/rendering/debug_test.dart	203	debugDisableOpacity keeps things in the right spot	paired-match	upstream-render-debug-switches.md
-packages/flutter/test/rendering/debug_test.dart	224	debugAssertAllRenderVarsUnset warns when debugProfileLayoutsEnabled set	reference-ran-incular-open	upstream-render-debug-switches.md
-packages/flutter/test/rendering/debug_test.dart	230	debugAssertAllRenderVarsUnset warns when debugDisableClipLayers set	reference-ran-incular-open	upstream-render-debug-switches.md
-packages/flutter/test/rendering/debug_test.dart	236	debugAssertAllRenderVarsUnset warns when debugDisablePhysicalShapeLayers set	reference-ran-incular-open	upstream-render-debug-switches.md
-packages/flutter/test/rendering/debug_test.dart	242	debugAssertAllRenderVarsUnset warns when debugDisableOpacityLayers set	partial-match	upstream-render-debug-switches.md
+packages/flutter/test/rendering/debug_test.dart	224	debugAssertAllRenderVarsUnset warns when debugProfileLayoutsEnabled set	paired-match	upstream-render-debug-switches.md
+packages/flutter/test/rendering/debug_test.dart	230	debugAssertAllRenderVarsUnset warns when debugDisableClipLayers set	paired-match	upstream-render-debug-switches.md
+packages/flutter/test/rendering/debug_test.dart	236	debugAssertAllRenderVarsUnset warns when debugDisablePhysicalShapeLayers set	paired-match	upstream-render-debug-switches.md
+packages/flutter/test/rendering/debug_test.dart	242	debugAssertAllRenderVarsUnset warns when debugDisableOpacityLayers set	paired-match	upstream-render-debug-switches.md
 packages/flutter/test/rendering/debug_test.dart	56	debugPaintPadding	paired-match	upstream-render-debug-padding.md
 packages/flutter/test/rendering/debug_test.dart	85	debugPaintPadding from render objects	partial-match	upstream-render-debug-padding.md#mounted-boxes-and-slivers
 packages/flutter/test/rendering/debug_test.dart	123	debugPaintPadding from render objects	partial-match	upstream-render-debug-padding.md#mounted-boxes-and-slivers
