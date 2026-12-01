@@ -174,3 +174,89 @@ fn a_live_mounted_scope_can_be_claimed_and_checkpoints_the_seeded_property() {
         .join("/");
     assert_eq!(checkpoint["state"][complete_path], json!(10));
 }
+
+fn mount_counter(scope: RestorationScope) -> (Runtime, Restorable<i32>) {
+    let property = Restorable::detached(key("foo"), 10);
+    let child = observing(property.clone(), Rc::new(RefCell::new(Vec::new())));
+    let runtime = Runtime::new(
+        UnmanagedRestorationScope::with_scope(scope, property.bind_to_ambient_scope(child)).into(),
+    )
+    .unwrap();
+    (runtime, property)
+}
+
+#[test]
+fn disabled_property_still_updates_the_mounted_child_but_not_the_saved_bucket() {
+    let backing = Rc::new(Bucket::default());
+    let scope = RestorationScope::root(backing.clone()).child(key("widget"));
+    let path = vec![key("widget"), key("foo")];
+    let (mut runtime, property) = mount_counter(scope.clone());
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    let clone = property.clone();
+    assert!(property.set(30));
+    assert_eq!(run_frame(&mut runtime), Size::new(30., 30.));
+    assert_eq!(backing.values.borrow().get(&path), Some(&json!(30)));
+    backing.calls.borrow_mut().clear();
+
+    assert!(property.set_enabled(false));
+    assert!(!clone.is_enabled());
+    assert!(!clone.set_enabled(false));
+    assert_eq!(run_frame(&mut runtime), Size::new(30., 30.));
+    assert!(clone.set(40));
+    assert_eq!(run_frame(&mut runtime), Size::new(40., 40.));
+    assert!(!backing.values.borrow().contains_key(&path));
+    assert_eq!(*backing.calls.borrow(), [BucketCall::Remove(path.clone())]);
+
+    drop(runtime);
+    let (mut restarted, fresh) = mount_counter(scope);
+    assert_eq!(run_frame(&mut restarted), Size::new(10., 10.));
+    assert_eq!(fresh.get(), 10);
+    assert_eq!(backing.values.borrow().get(&path), Some(&json!(10)));
+}
+
+#[test]
+fn reenabling_a_live_property_checkpoints_the_new_value_for_remount() {
+    let backing = Rc::new(Bucket::default());
+    let scope = RestorationScope::root(backing.clone()).child(key("widget"));
+    let path = vec![key("widget"), key("foo")];
+    let (mut runtime, property) = mount_counter(scope.clone());
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+
+    assert!(property.set_enabled(false));
+    assert!(property.set(40));
+    assert_eq!(run_frame(&mut runtime), Size::new(40., 40.));
+    assert!(!backing.values.borrow().contains_key(&path));
+    backing.calls.borrow_mut().clear();
+
+    assert!(property.set_enabled(true));
+    assert!(property.is_enabled());
+    assert!(!property.set_enabled(true));
+    assert_eq!(run_frame(&mut runtime), Size::new(40., 40.));
+    assert_eq!(
+        *backing.calls.borrow(),
+        [BucketCall::Write(path.clone(), json!(40))]
+    );
+    assert_eq!(backing.values.borrow().get(&path), Some(&json!(40)));
+
+    drop(runtime);
+    let (mut restarted, fresh) = mount_counter(scope);
+    run_frame(&mut restarted);
+    assert_eq!(run_frame(&mut restarted), Size::new(40., 40.));
+    assert_eq!(fresh.get(), 40);
+}
+
+#[test]
+fn disabling_before_attachment_does_not_seed_an_empty_scope() {
+    let backing = Rc::new(Bucket::default());
+    let scope = RestorationScope::root(backing.clone()).child(key("new"));
+    let property = Restorable::detached(key("foo"), 10);
+    assert!(property.set_enabled(false));
+    assert!(property.rebind_scope(Some(scope)));
+    assert!(property.set(40));
+    assert!(backing.values.borrow().is_empty());
+    assert!(property.set_enabled(true));
+    assert_eq!(
+        backing.values.borrow().get(&vec![key("new"), key("foo")]),
+        Some(&json!(40))
+    );
+}

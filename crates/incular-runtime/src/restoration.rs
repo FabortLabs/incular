@@ -1271,6 +1271,7 @@ pub struct Restorable<T> {
 struct RestorableRegistration {
     key: RestorationKey,
     scope: Option<RestorationScope>,
+    enabled: bool,
 }
 
 impl<T> Restorable<T>
@@ -1283,7 +1284,7 @@ where
     pub fn detached(key: RestorationKey, default: T) -> Self {
         Self {
             signal: Signal::new(default),
-            registration: Rc::new(RefCell::new(Some(RestorableRegistration { key, scope: None }))),
+            registration: Rc::new(RefCell::new(Some(RestorableRegistration { key, scope: None, enabled: true }))),
         }
     }
 
@@ -1295,17 +1296,17 @@ where
         let initial = Self::read(&scope, &key).unwrap_or(default);
         Self {
             signal: Signal::new(initial),
-            registration: Rc::new(RefCell::new(Some(RestorableRegistration { key, scope: Some(scope) }))),
+            registration: Rc::new(RefCell::new(Some(RestorableRegistration { key, scope: Some(scope), enabled: true }))),
         }
     }
 
     /// Moves the live property to a new restoration scope. Saved data in
-    /// the new scope takes precedence. If it has no valid value, the current
-    /// live value is saved instead. Disabling persistence never resets the
-    /// property or erases the previous checkpoint. Call from a mount or
+    /// the new scope takes precedence. If it has no valid value, an enabled
+    /// property saves its current value instead. Passing None detaches the
+    /// scope without erasing its previous checkpoint. Call from a mount or
     /// dependency effect, not during a pure widget build.
     pub fn rebind_scope(&self, next: Option<RestorationScope>) -> bool {
-        let (old, key) = {
+        let (old, key, enabled) = {
             let mut registered = self.registration.borrow_mut();
             let Some(registration) = registered.as_mut() else { return false };
             let same = match (&registration.scope, &next) {
@@ -1315,13 +1316,13 @@ where
             };
             if same { return false; }
             let old = std::mem::replace(&mut registration.scope, next.clone());
-            (old, registration.key.clone())
+            (old, registration.key.clone(), registration.enabled)
         };
         drop(old);
         if let Some(scope) = next {
             if let Some(value) = Self::read(&scope, &key) {
                 self.signal.set(value);
-            } else if let Ok(value) = serde_json::to_value(self.get()) {
+            } else if enabled && let Ok(value) = serde_json::to_value(self.get()) {
                 scope.set_json(&key, value);
             }
         }
@@ -1375,6 +1376,9 @@ where
             return false;
         }
         let destination = self.registration.borrow().as_ref().and_then(|registration| {
+            if !registration.enabled {
+                return None;
+            }
             Some((registration.scope.clone()?, registration.key.clone()))
         });
         if let Some((scope, key)) = destination
@@ -1389,6 +1393,39 @@ where
         let mut value = self.signal.get();
         update(&mut value);
         let _ = self.set(value);
+    }
+
+    /// Whether the live property currently permits persistence. This
+    /// can be true while no restoration scope is attached.
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.registration.borrow().as_ref().is_some_and(|entry| entry.enabled)
+    }
+
+    /// Enables or disables persistence without changing the local value.
+    /// Disabling removes the stored entry; reenabling saves the current
+    /// value, including edits made while disabled. Returns false if the
+    /// setting did not change or the property was unregistered.
+    pub fn set_enabled(&self, enabled: bool) -> bool {
+        let destination = {
+            let mut current = self.registration.borrow_mut();
+            let Some(registration) = current.as_mut() else {
+                return false;
+            };
+            if registration.enabled == enabled {
+                return false;
+            }
+            registration.enabled = enabled;
+            registration.scope.clone().map(|scope| (scope, registration.key.clone()))
+        };
+        if let Some((scope, key)) = destination {
+            if !enabled {
+                scope.remove(&key);
+            } else if let Ok(value) = serde_json::to_value(self.get()) {
+                scope.set_json(&key, value);
+            }
+        }
+        true
     }
 
     /// Unregisters persistence for every clone and removes the stored

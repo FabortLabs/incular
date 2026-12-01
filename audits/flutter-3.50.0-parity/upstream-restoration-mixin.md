@@ -13,3 +13,17 @@ and mount-time binding, not a Dart `RestorationMixin` on `State`. The tests
 compare mounted and backing-store behavior, not Dart callback names or the
 byte format of the persisted Dart map. The two unmodified Flutter originals
 and three focused native tests passed.
+
+## Disabling and reenabling a mounted property
+
+- **:497**: After mounting and storing 30, disabling removes the checkpoint
+  but leaves the mounted value at 30. The control can advance to 40 without
+  any extra persistence calls. A new property mounted against the same
+  bucket starts from 10 and stores that default again.
+- **:535**: A value of 40 edited while disabled is written exactly once
+  when reenabled, immediately visible in the bucket, and subsequently
+  loaded by a new mount. Repeating the same enabled setting is a no-op.
+- A detached property disabled before attachment cannot seed an empty
+  scope. All clones share the same persistence flag.
+
+Both unmodified Flutter originals and seven focused native tests passed.
