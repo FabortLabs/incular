@@ -209,11 +209,17 @@ pub(crate) struct ScrollState {
     pub(crate) metric_attachment: Option<StoredAttachment>,
     /// An external host explicitly published geometry without a widget lease.
     pub(crate) externally_published_metrics: bool,
+    /// A later high-level scroll view creates a new position rather than
+    /// inheriting pixels from a released lease.
+    mounted_position_before: bool,
     pub(crate) restoration: Option<ScrollRestoration>,
     pub(crate) pending_restored_offset: Option<f32>,
     pub(crate) pending_jump_offset: Option<f32>,
     /// Starting position applied on the first viewport publication.
     pub(crate) pending_initial_offset: Option<InitialOffset>,
+    /// The controller's configured startup pixels, independent of a view's
+    /// restoration, a one-shot override, or pixels from a previous lease.
+    configured_initial_scroll_offset: Option<f32>,
     /// A mounted PageView preserves its logical page when no pixel mapping
     /// exists because the viewport extent is zero.
     pub(crate) cached_zero_page: Option<f32>,
@@ -390,7 +396,11 @@ impl ScrollController {
     /// takes precedence, as Flutter's `PageStorage` restoration does.
     #[must_use]
     pub fn with_initial_scroll_offset(self, offset: f32) -> Self {
-        self.configure_initial_scroll_offset(offset);
+        if offset.is_finite() {
+            let mut state = self.state.borrow_mut();
+            state.configured_initial_scroll_offset = Some(offset);
+            state.pending_initial_offset = Some(InitialOffset::Pixels(offset));
+        }
         self
     }
 
@@ -872,10 +882,43 @@ impl ScrollController {
         owner: MetricOwner,
         page_position: Option<bool>,
     ) -> Result<MetricAttachment, AttachmentConflict> {
+        self.try_claim_position(owner, page_position, false)
+    }
+
+    /// Claims a newly created scroll view position, reapplying the startup
+    /// offset instead of reusing the previous view's released pixels.
+    #[doc(hidden)]
+    pub fn try_attach_fresh_scroll_position(
+        &self,
+        owner: MetricOwner,
+    ) -> Result<MetricAttachment, AttachmentConflict> {
+        self.try_claim_position(owner, None, true)
+    }
+
+    fn try_claim_position(
+        &self,
+        owner: MetricOwner,
+        page_position: Option<bool>,
+        fresh_scroll_position: bool,
+    ) -> Result<MetricAttachment, AttachmentConflict> {
         let mut state = self.state.borrow_mut();
         if let Some(live) = state.metric_attachment {
             return Err(AttachmentConflict::for_owner(live));
         }
+        if fresh_scroll_position && state.mounted_position_before {
+            // Initial layout starts from the leading edge. Publication will
+            // apply the request, giving restoration and explicit overrides
+            // their usual precedence over the configured startup position.
+            if state.offset != 0. {
+                state.offset = 0.;
+                state.revision += 1;
+            }
+            if state.pending_initial_offset.is_none() {
+                state.pending_initial_offset =
+                    state.configured_initial_scroll_offset.map(InitialOffset::Pixels);
+            }
+        }
+        state.mounted_position_before = true;
         let stored = StoredAttachment::mint(owner.tree(), page_position);
         state.metric_attachment = Some(stored);
         state.externally_published_metrics = false;

@@ -158,3 +158,107 @@ fn checked_scroll_controller_writes_reject_before_attachment_and_after_detach() 
         Err(ScrollControllerError::NoAttachedPosition)
     );
 }
+
+#[test]
+fn list_controller_replacement_keeps_the_live_position_but_keyed_remount_resets_it() {
+    use incular_core::{Color, Offset};
+    use incular_scroll::{ScrollControllerError, ScrollPhysics};
+    use incular_widgets::{Widget, internal::Key};
+
+    let first = ScrollController::new();
+    let next = ScrollController::new();
+    let frame = Constraints::tight(Size::new(800., 600.));
+    let scene = |c: &ScrollController, generation: u64, physics: Option<ScrollPhysics>| {
+        let rows = (0..50).map(|i| {
+            Widget::box_(Size::new(800., 200.), Color::BLACK).with_key(Key::Value(100 + i))
+        });
+        let mut list = ListView::new(rows).controller(c.clone());
+        if let Some(physics) = physics {
+            list = list.physics(physics);
+        }
+        ConstrainedBox::new(frame, Widget::from(list).with_key(Key::Value(generation))).into()
+    };
+    let clock = Instant::now();
+    let mut runtime = Runtime::new(scene(&first, 1, None)).unwrap();
+    let assert_scroll = |runtime: &Runtime, c: &ScrollController, offset: f32, row: u64| {
+        assert_eq!(c.try_offset(), Ok(offset));
+        let tree = runtime.tree();
+        let tile = tree.element_with_key(&Key::Value(100 + row)).unwrap();
+        assert_eq!(
+            tree.element_bounds(tile).unwrap().origin,
+            Offset::new(0., 200. * row as f32 - offset)
+        );
+    };
+    runtime.run_frame_at(frame, clock).unwrap();
+    assert_scroll(&runtime, &first, 0., 0);
+    let original = first.attachment_id().unwrap();
+    assert_eq!(first.try_jump_to(653.), Ok(true));
+    assert_eq!(first.try_offset(), Ok(653.));
+    runtime.run_frame_at(frame, clock).unwrap();
+    assert_scroll(&runtime, &first, 653., 3);
+    let finished = first
+        .try_animate_to(326., Duration::from_millis(300), Curve::Ease)
+        .unwrap();
+    runtime.run_frame_at(frame, clock).unwrap();
+    let animate_end = clock + Duration::from_millis(300);
+    runtime.run_frame_at(frame, animate_end).unwrap();
+    assert!(finished.is_complete());
+    assert_scroll(&runtime, &first, 326., 3);
+
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, scene(&first, 2, None))
+        .unwrap();
+    runtime.run_frame_at(frame, animate_end).unwrap();
+    assert_ne!(first.attachment_id(), Some(original));
+    assert_scroll(&runtime, &first, 0., 0);
+    assert_eq!(first.try_jump_to(653.), Ok(true));
+    runtime
+        .schedule_update(root, scene(&next, 2, None))
+        .unwrap();
+    runtime.run_frame_at(frame, animate_end).unwrap();
+    assert_scroll(&runtime, &next, 653., 3);
+    assert_eq!(
+        first.try_offset(),
+        Err(ScrollControllerError::NoAttachedPosition)
+    );
+    assert_eq!(
+        first.try_jump_to(120.),
+        Err(ScrollControllerError::NoAttachedPosition)
+    );
+    assert!(matches!(
+        first.try_animate_to(132., Duration::from_millis(300), Curve::Ease),
+        Err(ScrollControllerError::NoAttachedPosition)
+    ));
+    let bounced = ScrollPhysics::BOUNCING;
+    runtime
+        .schedule_update(root, scene(&next, 2, Some(bounced)))
+        .unwrap();
+    runtime.run_frame_at(frame, animate_end).unwrap();
+    assert_scroll(&runtime, &next, 653., 3);
+    assert_eq!(next.try_jump_to(432.), Ok(true));
+    assert_eq!(next.try_offset(), Ok(432.));
+    runtime.run_frame_at(frame, animate_end).unwrap();
+    assert_scroll(&runtime, &next, 432., 3);
+}
+
+#[test]
+fn list_remount_reapplies_a_nonzero_configured_start_instead_of_the_retired_offset() {
+    use incular_widgets::{Widget, internal::Key};
+
+    let controller = ScrollController::new().with_initial_scroll_offset(91.);
+    let frame = Constraints::tight(Size::new(200., 200.));
+    let scene = |key| {
+        let list = ListView::new([SizedBox::new().height(2_000.)]).controller(controller.clone());
+        ConstrainedBox::new(frame, Widget::from(list).with_key(Key::Value(key))).into()
+    };
+    let mut runtime = Runtime::new(scene(1)).unwrap();
+    let now = Instant::now();
+    runtime.run_frame_at(frame, now).unwrap();
+    assert_eq!(controller.try_offset(), Ok(91.));
+    assert_eq!(controller.try_jump_to(420.), Ok(true));
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(2)).unwrap();
+    runtime.run_frame_at(frame, now).unwrap();
+    assert_eq!(controller.try_offset(), Ok(91.));
+}

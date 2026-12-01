@@ -749,6 +749,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- A newly mounted ListView starts at its configured initial offset instead
+  of keeping the previous view’s pixels. Changing controllers on a retained
+  ListView still preserves its live position.
+
 - Trackpad pan/zoom listeners retain the start hit transform even when
   a later packet moves outside a region painted in perspective.
 

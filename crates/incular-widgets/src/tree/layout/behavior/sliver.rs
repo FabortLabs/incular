@@ -339,10 +339,11 @@ impl WidgetTree {
                         .then(|| ViewportPositionHandoff::Pixels(old.offset()))
                 });
                 if let Some(viewport) = viewport_element {
-                    self.claim_scroll_viewport(
+                    self.claim_scroll_viewport_with_startup(
                         viewport,
                         &config.controller,
                         uses_page_geometry.then_some(handoff.is_none()),
+                        config.start_fresh_scroll_position,
                     )?;
                     self.sync_viewport_restoration(
                         viewport,

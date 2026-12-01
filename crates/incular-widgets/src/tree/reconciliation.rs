@@ -3273,6 +3273,16 @@ impl WidgetTree {
         controller: &ScrollController,
         page_position: Option<bool>,
     ) -> Result<(), TreeError> {
+        self.claim_scroll_viewport_with_startup(element, controller, page_position, false)
+    }
+
+    pub(super) fn claim_scroll_viewport_with_startup(
+        &mut self,
+        element: ElementId,
+        controller: &ScrollController,
+        page_position: Option<bool>,
+        start_fresh_scroll_position: bool,
+    ) -> Result<(), TreeError> {
         // Fast path: this element already drives this controller,
         // including same-controller reuse across updates. The stored
         // lease is the live attachment, so reuse claims nothing and
@@ -3286,17 +3296,24 @@ impl WidgetTree {
         }
         // Claim before replacing this element's previous lease. Failed
         // acquisition must not overwrite either viewport's geometry.
-        let attachment = match controller
-            .try_attach_position(MetricOwner::of_tree(self.tree_id), page_position)
-        {
+        let owner = MetricOwner::of_tree(self.tree_id);
+        let fresh = start_fresh_scroll_position
+            && page_position.is_none()
+            && !self.scroll_attachments.contains_key(&element);
+        let claim = || {
+            if fresh {
+                controller.try_attach_fresh_scroll_position(owner)
+            } else {
+                controller.try_attach_position(owner, page_position)
+            }
+        };
+        let attachment = match claim() {
             Ok(attachment) => attachment,
             Err(conflict) => {
                 if !self.yield_outgoing_primary(conflict, controller) {
                     return Err(self.attachment_conflict(conflict, element));
                 }
-                controller
-                    .try_attach_position(MetricOwner::of_tree(self.tree_id), page_position)
-                    .map_err(|conflict| self.attachment_conflict(conflict, element))?
+                claim().map_err(|conflict| self.attachment_conflict(conflict, element))?
             }
         };
         if self.scroll_attachments.contains_key(&element) {

@@ -630,6 +630,7 @@ pub struct SliverViewportConfig {
     /// The mounted scroll view owns its position (independent of the
     /// controller handle). A raw viewport may instead replace its offset.
     pub(crate) preserve_scroll_position_on_rebuild: bool,
+    pub(crate) start_fresh_scroll_position: bool,
     pub(crate) restoration_id: Option<incular_core::RestorationKey>,
     pub(crate) restoration_bucket: Option<incular_core::RestorationScope>,
     pub(crate) axis: Axis,
@@ -822,6 +823,7 @@ impl PartialEq for SliverViewportConfig {
             && self.primary_selection == other.primary_selection
             && self.uses_primary_scope == other.uses_primary_scope
             && self.preserve_scroll_position_on_rebuild == other.preserve_scroll_position_on_rebuild
+            && self.start_fresh_scroll_position == other.start_fresh_scroll_position
             && self.restoration_id == other.restoration_id
             && match (&self.restoration_bucket, &other.restoration_bucket) {
                 (Some(a), Some(b)) => a.same_location(b),

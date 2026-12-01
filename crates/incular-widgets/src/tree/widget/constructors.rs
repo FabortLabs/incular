@@ -1866,6 +1866,7 @@ impl Widget {
                     uses_primary_scope: false,
                     primary_delegate: None,
                     preserve_scroll_position_on_rebuild: false,
+                    start_fresh_scroll_position: false,
                     restoration_id: None,
                     restoration_bucket: None,
                     axis,

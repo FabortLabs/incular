@@ -34,9 +34,21 @@ in Flutter. The exact grid case at **132** is paired. Incular verifies
 the initial 209-pixel offset, jumps to 105, and changes the same mounted
 grid from four columns to two. The same viewport lease stays attached
 and actual cell positions show the 105-pixel translation before and
-after relayout. This is distinct from the list remount at **14**, which
-also asserts that calls to the obsolete controller fail. The pinned
-multi-position read case is still open on the native side.
+after relayout. The pinned multi-position read case is still open
+on the native side.
+
+## Keyed list remount versus controller replacement
+
+Both same-named pinned cases ran with exact duplicate-name selection.
+For :14, the old native code mounted a new ListView lease but retained
+326 px from the old lease. The native control now checks live controller
+pixels and the actual row positions at 0, 653, and 326 px; then it changes
+the list key and sees a new lease at 0. Replacing only the controller
+hands 653 px to the new handle and rejects reads and writes on the old
+one. Changing to bouncing physics keeps the live 653 px, and a final
+jump moves to 432 px. A separate nonzero-initial control resets from
+420 to its configured 91 px on remount. Page storage, retained initial
+window materialization, and tracking-controller controls still pass.
 
 ## Transient tick ordering does not depend on a layout builder
 

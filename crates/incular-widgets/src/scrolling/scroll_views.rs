@@ -1030,7 +1030,9 @@ impl From<ListView> for Widget {
             // A ListView keeps its mounted ScrollPosition when a new
             // controller is attached, unless an explicit storage key
             // requests a different saved position.
-            Rc::make_mut(config).preserve_scroll_position_on_rebuild = key.is_none();
+            let config = Rc::make_mut(config);
+            config.preserve_scroll_position_on_rebuild = key.is_none();
+            config.start_fresh_scroll_position = true;
         }
         keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
     }
