@@ -2,7 +2,7 @@ use std::{fmt, rc::Rc};
 
 use crate::{
     AttributedString, CheckedState, CustomSemanticsActionId, SemanticAction, SemanticActionKind,
-    SemanticAnnotationFlag, SemanticNode, SemanticState,
+    SemanticAnnotationFlag, SemanticNode, SemanticState, SemanticsTag,
 };
 
 use super::metadata::DraftMetadata;
@@ -25,6 +25,7 @@ struct Behavior {
     state: SemanticState,
     merge_descendants: bool,
     block_previously_painted: bool,
+    tags_for_children: Vec<SemanticsTag>,
     actions: Vec<(SemanticActionKind, SemanticsActionCallback)>,
     custom: Vec<(CustomSemanticsActionId, SemanticsActionCallback)>,
 }
@@ -123,6 +124,25 @@ impl SemanticsConfiguration {
 
     pub fn set_blocking_semantics_of_previously_painted_nodes(&mut self, value: bool) {
         self.behavior_mut().block_previously_painted = value;
+    }
+
+    /// Declares a framework-only tag to attach to child configurations.
+    /// Clones of the same tag compare by identity, not by their display names.
+    pub fn add_tag_for_children(&mut self, tag: SemanticsTag) {
+        let tags = &mut self.behavior_mut().tags_for_children;
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+
+    #[must_use]
+    pub fn tags_children_with(&self, tag: &SemanticsTag) -> bool {
+        self.tags_for_children().contains(tag)
+    }
+
+    #[must_use]
+    pub fn tags_for_children(&self) -> &[SemanticsTag] {
+        self.behavior.as_deref().map_or(&[], |behavior| &behavior.tags_for_children)
     }
 
     fn role_flag(&self, flag: SemanticAnnotationFlag) -> bool {

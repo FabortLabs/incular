@@ -14,6 +14,7 @@ use std::{
 };
 
 mod attributed_string;
+mod child_configurations;
 mod contrast;
 mod custom_action;
 mod detached;
@@ -24,6 +25,10 @@ mod sort_key;
 mod visibility;
 pub use attributed_string::{
     AttributedString, InvalidStringAttribute, SemanticTextAttributes, StringAttribute,
+};
+pub use child_configurations::{
+    ChildSemanticsConfigurationsResult, ChildSemanticsConfigurationsResultBuilder,
+    DuplicateChildSemanticsConfiguration,
 };
 pub use contrast::{
     ContrastImage, ContrastSample, ContrastViolation, InvalidContrastImage,
