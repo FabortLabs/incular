@@ -883,7 +883,7 @@ impl ScrollController {
             let in_range = (state.min_offset..=state.max_offset).contains(&value);
             (
                 value - previous,
-                in_range.then(|| state.restoration.clone()).flatten(),
+                in_range.then(|| state.restoration_for_motion()).flatten(),
             )
         };
         crate::restoration::persist_scroll_offset(persistence, value);

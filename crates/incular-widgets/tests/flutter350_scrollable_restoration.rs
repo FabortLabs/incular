@@ -335,3 +335,46 @@ fn a_single_child_restores_its_full_layout_and_negative_painted_origin() {
     frame(&mut tree);
     check(&tree, &controller, 525.);
 }
+
+#[test]
+fn an_active_drag_saves_no_snapshot_until_release_without_another_frame() {
+    use incular_core::{Offset, PointerDeviceKind, PointerPhase};
+    use incular_gestures::PointerEvent;
+    use incular_scroll::ScrollPhysics;
+    use incular_widgets::ListView;
+
+    let store = Rc::new(Store::default());
+    let position = ScrollController::new();
+    let widget = ListView::new((0..50).map(tile))
+        .controller(position.clone())
+        .physics(ScrollPhysics::CLAMPING)
+        .cache_extent(0.)
+        .restoration_id("list");
+    let mut tree = WidgetTree::new();
+    tree.mount(scene(store.clone(), widget.into())).unwrap();
+    frame(&mut tree);
+    check(&tree, &position, 0., &[0, 1]);
+    let before = store.checkpoint();
+    let at = Instant::now();
+    let event = |tree: &mut WidgetTree, phase, y, after| {
+        tree.dispatch_pointer_gesture_in_window(
+            0,
+            1,
+            PointerDeviceKind::Touch,
+            PointerEvent {
+                pointer: 1,
+                phase,
+                position: Offset::new(25., y),
+                time: at + std::time::Duration::from_millis(after),
+            },
+        );
+    };
+    event(&mut tree, PointerPhase::Down, 50., 0);
+    event(&mut tree, PointerPhase::Move, -475., 0);
+    frame(&mut tree);
+    check(&tree, &position, 525., &[10, 11, 12]);
+    assert_eq!(*store.0.borrow(), *before.0.borrow());
+    event(&mut tree, PointerPhase::Up, -475., 500);
+    // Do not pump another frame; the activity's End must save immediately.
+    assert_eq!(store.offset("list"), Some(525.));
+}

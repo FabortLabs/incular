@@ -279,6 +279,22 @@ pub(crate) struct ScrollState {
 }
 
 impl ScrollState {
+    /// A mounted Flutter-style viewport persists a drag or drive only at
+    /// its End edge. Ordinary explicit controller bindings still write
+    /// each in-range position, as before.
+    pub(crate) fn restoration_for_motion(&mut self) -> Option<ScrollRestoration> {
+        let restoration = self.restoration.as_mut()?;
+        if restoration.viewport && self.activity_active {
+            restoration.dirty = true;
+            None
+        } else {
+            Some(restoration.clone())
+        }
+    }
+}
+
+
+impl ScrollState {
     pub(crate) fn queue_idle_page_snap(&mut self, physics: ScrollPhysics) -> bool {
         if matches!(physics.snap, crate::physics::SnapPhysics::PageViewport)
             && self.metric_attachment.is_some()
@@ -485,10 +501,26 @@ impl ScrollController {
     /// written until a position actually changes, so defaults remain defaults
     /// when an application never scrolls the viewport.
     pub fn bind_restoration(&self, scope: RestorationScope, key: RestorationKey) {
+        self.bind_restoration_with_kind(scope, key, false);
+    }
+
+    /// View restoration saves user activity at scroll end, unlike the
+    /// lower-level controller binding used by Incular applications.
+    #[doc(hidden)]
+    pub fn bind_viewport_restoration(&self, scope: RestorationScope, key: RestorationKey) {
+        self.bind_restoration_with_kind(scope, key, true);
+    }
+
+    fn bind_restoration_with_kind(
+        &self,
+        scope: RestorationScope,
+        key: RestorationKey,
+        viewport: bool,
+    ) {
         let stored = scope.get_json(&key);
         let pending_restored_offset = match stored {
             None => None,
-            Some(value) => match restored_scroll_offset(value) {
+            Some(value) => match restored_scroll_offset(value, viewport) {
                 Some(offset) => Some(offset),
                 None => {
                     scope.note_restoration_outcome(0, 1);
@@ -497,7 +529,7 @@ impl ScrollController {
             },
         };
         let mut state = self.state.borrow_mut();
-        state.restoration = Some(ScrollRestoration { scope, key });
+        state.restoration = Some(ScrollRestoration { scope, key, viewport, dirty: false });
         state.pending_restored_offset = pending_restored_offset;
     }
     /// Whether the next viewport measurement needs to apply a saved offset.
@@ -883,7 +915,7 @@ impl ScrollController {
             }
             let in_range = (state.min_offset..=state.max_offset).contains(&state.offset);
             let persistence = (moved && in_range)
-                .then(|| state.restoration.clone())
+                .then(|| state.restoration_for_motion())
                 .flatten();
             let spring_back = attached && !in_range;
             state.pending_settle = spring_back;
@@ -997,7 +1029,7 @@ impl ScrollController {
                 state.springing_back = false;
                 state.revision += 1;
             }
-            let persistence = moved.then(|| state.restoration.clone()).flatten();
+            let persistence = moved.then(|| state.restoration_for_motion()).flatten();
             (moved, value - previous, persistence)
         };
         if moved {

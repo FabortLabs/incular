@@ -70,3 +70,16 @@ resetting the live viewport and restoring its saved snapshot.
 The mount uses the public single-child restoration ID without
 changing box layout or forcing sliver adapter behavior. The
 restoration and driven-scroll focused targets passed (10 tests).
+
+## Save restoration at the end of a scroll activity
+
+Pinned :387 passed. A real native touch drag moves the viewport
+from 0 to 525 px and shows tiles 10–12, but its saved data remains
+identical while the contact is active. Releasing the same gesture
+stores 525 px immediately, before a new layout or composition frame.
+
+The mounted viewport binding defers in-range movement to its End
+edge. Lower-level Incular controller bindings still store each
+committed movement as before. An interrupted stale activity
+cannot overwrite the new owning activity's snapshot. The activity,
+wheel, header, and restoration controls passed.

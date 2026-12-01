@@ -1188,8 +1188,10 @@ impl ScrollController {
             }
             state.pending_restored_offset = None;
             state.revision += 1;
-            matches!(physics.boundary, BoundaryPhysics::Clamping)
-                .then(|| (state.restoration.clone(), result.position))
+            let in_range = (state.min_offset..=state.max_offset).contains(&result.position);
+            (matches!(physics.boundary, BoundaryPhysics::Clamping)
+                || (in_range && state.restoration.as_ref().is_some_and(|binding| binding.viewport)))
+                .then(|| (state.restoration_for_motion(), result.position))
         };
         if let Some((restoration, offset)) = persistence {
             persist_scroll_offset(restoration, offset);
@@ -1520,7 +1522,7 @@ impl ScrollController {
                 // Bouncing offsets are transient presentation state.
                 (min..=max)
                     .contains(&next)
-                    .then(|| (state.restoration.clone(), next))
+                    .then(|| (state.restoration_for_motion(), next))
             } else {
                 None
             }

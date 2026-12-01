@@ -219,7 +219,7 @@ impl WidgetTree {
         drop(binding.take());
         *binding = bucket.map(|scope| {
             let key = incular_core::RestorationKey::new("offset").expect("fixed viewport offset key");
-            controller.bind_restoration(scope.clone(), key.clone());
+            controller.bind_viewport_restoration(scope.clone(), key.clone());
             Box::new(ViewportRestorationBinding {
                 scope: scope.clone(),
                 controller: controller.clone(),

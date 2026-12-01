@@ -357,7 +357,7 @@ impl ScrollController {
         generation: Option<u64>,
         details: Option<ScrollDragDetails>,
     ) -> bool {
-        let (closed, had_direction) = {
+        let (closed, had_direction, save) = {
             let mut state = self.state.borrow_mut();
             if !state.activity_active
                 || generation.is_some_and(|generation| state.activity_generation != generation)
@@ -366,9 +366,29 @@ impl ScrollController {
             }
             state.activity_active = false;
             let had_direction = std::mem::take(&mut state.activity_user_direction) != 0;
-            (state.activity_generation, had_direction)
+            let (pixels, revision) = (state.offset, state.revision);
+            let in_range = (state.min_offset..=state.max_offset).contains(&pixels);
+            let save = state.restoration.as_mut().and_then(|restoration| {
+                let dirty = std::mem::take(&mut restoration.dirty);
+                (restoration.viewport && dirty && in_range)
+                    .then(|| (restoration.clone(), pixels, revision))
+            });
+            (state.activity_generation, had_direction, save)
         };
         self.dispatch_with_drag_details(ScrollNotificationType::End, 0., 0., 0., details);
+        if let Some((restoration, pixels, revision)) = save {
+            let still_current = {
+                let state = self.state.borrow();
+                state.revision == revision && state.restoration.as_ref().is_some_and(|current| {
+                    current.viewport
+                        && current.key == restoration.key
+                        && current.scope.same_location(&restoration.scope)
+                })
+            };
+            if still_current {
+                persist_scroll_offset(Some(restoration), pixels);
+            }
+        }
         self.notify_scrolling_changed(false);
         if had_direction {
             // An End listener may open a replacement activity. Never inject
@@ -497,14 +517,14 @@ impl ScrollController {
             scrolling.finish();
             return superseded();
         }
-        let (persistence, committed) = {
+        let committed = {
             let mut state = self.state.borrow_mut();
             state.offset = result.position;
             state.pending_restored_offset = None;
             state.revision += 1;
             state.activity_user_direction = if delta > 0. { 1 } else { -1 };
             state.wheel_layout_direction = Some((state.revision, state.activity_user_direction));
-            (state.restoration.clone(), state.revision)
+            state.revision
         };
         self.notify_position_changed();
         {
@@ -519,7 +539,8 @@ impl ScrollController {
             }
         }
         let sample = self.start_owned_activity(ActivityOrigin::Wheel);
-        if self.revision() == committed {
+        if sample.is_current() && self.revision() == committed {
+            let persistence = self.state.borrow_mut().restoration_for_motion();
             persist_scroll_offset(persistence, result.position);
         }
         if sample.is_current() && self.revision() == committed {
@@ -707,7 +728,7 @@ impl OwnedActivity {
                     offset: value,
                     revision: state.revision,
                 },
-                state.restoration.clone(),
+                state.restoration_for_motion(),
                 value - previous,
                 target - value,
             )
@@ -763,7 +784,7 @@ impl OwnedActivity {
                     offset: value,
                     revision: state.revision,
                 },
-                (beyond == 0.).then(|| state.restoration.clone()),
+                (beyond == 0.).then(|| state.restoration_for_motion()),
                 value - previous,
                 overscroll,
             )
@@ -811,6 +832,9 @@ impl Drop for OwnedActivity {
         if state.activity_active && state.activity_generation == self.generation {
             state.activity_active = false;
             state.activity_user_direction = 0;
+            if let Some(restoration) = &mut state.restoration {
+                restoration.dirty = false;
+            }
         }
     }
 }
