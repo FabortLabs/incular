@@ -489,6 +489,7 @@ enum ListViewStrategy {
     Custom(Rc<dyn SliverChildDelegate>),
     Builder {
         item_count: usize,
+        unbounded: bool,
         builder: LazyBoxBuilder,
         separated: bool,
     },
@@ -645,6 +646,7 @@ impl ListView {
             children: Vec::new(),
             strategy: Some(ListViewStrategy::Builder {
                 item_count,
+                unbounded: false,
                 builder: LazyBoxBuilder::from_items(builder),
                 separated: false,
             }),
@@ -670,6 +672,21 @@ impl ListView {
             restoration_id: None,
             increment_calculator: None,
         }
+    }
+
+    /// Creates a lazy list without an app-supplied count. Return `None`
+    /// to end the contiguous sequence. Unmeasured slots take no space in
+    /// the extent index.
+    #[must_use]
+    pub fn builder_unbounded<W>(builder: impl Fn(usize) -> W + 'static) -> Self
+    where
+        W: ScrollItemBuilderResult + 'static,
+    {
+        let mut view = Self::builder(SliverChildId::MAX_LAZY_SLOTS, builder);
+        if let Some(ListViewStrategy::Builder { unbounded, .. }) = &mut view.strategy {
+            *unbounded = true;
+        }
+        view
     }
 
     /// Creates a ListView whose lazy children and wrapping policies are
@@ -700,6 +717,7 @@ impl ListView {
             children: Vec::new(),
             strategy: Some(ListViewStrategy::Builder {
                 item_count: total_count,
+                unbounded: false,
                 separated: true,
                 builder: LazyBoxBuilder::from_separated(item_builder, separator_builder),
             }),
@@ -921,9 +939,9 @@ impl ListView {
                 None => Some(self.children.len()),
                 Some(ListViewStrategy::Children(children)) => Some(children.len()),
                 Some(ListViewStrategy::Custom(_)) => None,
-                Some(ListViewStrategy::Builder { item_count, separated, .. }) => Some(
-                    if *separated { item_count.div_ceil(2) } else { *item_count },
-                ),
+                Some(ListViewStrategy::Builder { item_count, unbounded, separated, .. }) => {
+                    (!unbounded).then_some(if *separated { item_count.div_ceil(2) } else { *item_count })
+                }
             };
             debug_assert!(
                 bound.is_none_or(|bound| count <= bound),
@@ -1025,6 +1043,7 @@ fn list_view_widget(value: ListView) -> Widget {
         _ => None,
     };
     let separated = matches!(&strategy, ListViewStrategy::Builder { separated: true, .. });
+    let unbounded = matches!(&strategy, ListViewStrategy::Builder { unbounded: true, .. });
     let mut sliver: Box<dyn RenderSliver> = match strategy {
         ListViewStrategy::Children(children) => {
             // A plain static ListView remains a variable sliver even if
@@ -1100,7 +1119,7 @@ fn list_view_widget(value: ListView) -> Widget {
                 Box::new(sliver)
             } else {
                 build_list_render_sliver(
-                    item_count,
+                    Some(item_count),
                     LazyBoxBuilder::Required(builder),
                     item_extent,
                     item_extent_builder,
@@ -1114,7 +1133,7 @@ fn list_view_widget(value: ListView) -> Widget {
             // Delegate callbacks are not touched by constructor validation.
             let (item_count, builder) = delegate_builder(delegate);
             build_list_render_sliver(
-                item_count,
+                Some(item_count),
                 LazyBoxBuilder::Required(Rc::new(builder))
                     .recover_child_errors(false)
                     .with_automatic_keep_alive(automatic),
@@ -1130,10 +1149,11 @@ fn list_view_widget(value: ListView) -> Widget {
         }
         ListViewStrategy::Builder {
             item_count,
+            unbounded,
             builder,
             separated,
         } => build_list_render_sliver(
-            item_count,
+            (!unbounded).then_some(item_count),
             builder
                 .recover_child_errors(separated)
                 .with_automatic_keep_alive(automatic),
@@ -1161,9 +1181,13 @@ fn list_view_widget(value: ListView) -> Widget {
         resolved_main_axis: None,
     });
     let semantic_child_count = value.semantic_child_count.or_else(|| {
-        sliver.child_count().map(|slots| {
-            if separated { slots.div_ceil(2) } else { slots }
-        })
+        if unbounded {
+            None
+        } else {
+            sliver.child_count().map(|slots| {
+                if separated { slots.div_ceil(2) } else { slots }
+            })
+        }
     });
     single_sliver_viewport_with_options(
         SliverViewportOptions {
@@ -1219,7 +1243,7 @@ fn uniform_explicit_item_extent(children: &[Widget], axis: Axis) -> Option<f32> 
 }
 
 fn build_list_render_sliver(
-    item_count: usize,
+    count: Option<usize>,
     builder: LazyBoxBuilder,
     item_extent: Option<f32>,
     item_extent_builder: Option<ListItemExtentBuilder>,
@@ -1227,14 +1251,18 @@ fn build_list_render_sliver(
     alternating_slots: bool,
     find_child_index: Option<ListIndexLookup>,
 ) -> Box<dyn RenderSliver> {
+    let item_count = count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS);
+    let open_end = count.is_none().then_some(0);
     if let Some(extent) = item_extent {
         let mut sliver = FixedExtentRenderSliver::from_builder(item_count, extent, builder);
         sliver.find_child_index = find_child_index;
+        sliver.open_end_lower_bound = open_end;
         return Box::new(sliver);
     }
     if let Some(prototype) = prototype_item {
         let mut sliver = FixedExtentRenderSliver::from_prototype_builder(item_count, prototype, builder);
         sliver.find_child_index = find_child_index;
+        sliver.open_end_lower_bound = open_end;
         return Box::new(sliver);
     }
     let sample_scroll_extent = item_extent_builder.is_none();
@@ -1244,11 +1272,18 @@ fn build_list_render_sliver(
             sliver.find_child_index = find_child_index;
             return Box::new(sliver);
         }
+        Some(ListItemExtentBuilder::Indexed(extent_builder)) if count.is_none() => {
+            let extents = Rc::new(move |index, _| Some(extent_builder(index)));
+            let mut sliver = super::layout::LayoutExtentRenderSliver::from_builder(item_count, extents, builder);
+            sliver.find_child_index = find_child_index;
+            return Box::new(sliver);
+        }
         Some(ListItemExtentBuilder::Indexed(extent_builder)) => {
             MeasuredExtentIndex::with_estimates(item_count, DEFAULT_LAZY_ITEM_EXTENT, move |index| {
                 extent_builder(index)
             })
         }
+        None if count.is_none() => MeasuredExtentIndex::new_sparse(item_count, DEFAULT_LAZY_ITEM_EXTENT),
         None => MeasuredExtentIndex::new(item_count, DEFAULT_LAZY_ITEM_EXTENT),
     };
     let mut sliver = VariableExtentRenderSliver::from_builder(index, builder);
@@ -1257,7 +1292,9 @@ fn build_list_render_sliver(
     // range as its underlying Flutter SliverList, including for
     // accessibility. Keep explicit Incular extent indexes authoritative.
     sliver.sample_scroll_extent = sample_scroll_extent;
+    sliver.seed_uniform_placement = count.is_none();
     sliver.alternating_slots = alternating_slots;
+    sliver.open_end_lower_bound = open_end;
     Box::new(sliver)
 }
 

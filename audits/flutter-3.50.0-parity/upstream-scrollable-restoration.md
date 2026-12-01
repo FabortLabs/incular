@@ -21,11 +21,18 @@ tile 10 by 14 px even though the correct row was visible.
 ## Static and custom ListView constructors
 
 The pinned :31, :48, :63, and :80 originals passed. The mounted static
-and custom-delegate lists both preserve the exact offset, exact row
-coordinates, and visible set through restart and live snapshot restore.
-The builder-backed list also passes that sequence with a 50-row bound;
-the original uses a builder without a count, which is not exposed by this
-constructor yet, so :48 stays partial.
+and custom-delegate lists preserve the exact offset, row coordinates,
+and visible set through restart and live snapshot restore.
+
+The :48 native builder now omits the count, as Flutter's does.
+A sparse Fenwick index stores only measured rows and derives the
+unmeasured extent arithmetically. The native range has a retained-ID
+fence instead of Flutter's infinity, which does not affect the pinned
+restoration assertions. A nullable natural list finds the actual 50-row
+end after a 100-million-pixel jump in fewer than 40 calls. Controls
+compare sparse and dense offsets after structural edits and verify
+that a provisional four-billion-slot range enumerates only the one
+measured slot. All 57 focused native tests passed.
 
 ## Separated ListView restoration
 
@@ -121,3 +128,6 @@ tile 0 in view. A backwards drag expands the header and clears
 both positions to zero. Fresh and already-mounted snapshot restores
 recover the identical header height, body visibility and both
 offsets. Both focused native nested-routing controls also passed.
+
+All 18 registrations in the pinned scrollable restoration file now have
+paired behavioral witnesses.

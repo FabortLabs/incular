@@ -152,7 +152,7 @@ fn static_and_lazy_list_constructors_restore_the_same_natural_rows() {
         check_round_trip("list", |position| {
             let list = match strategy {
                 0 => ListView::new((0..50).map(tile)),
-                1 => ListView::builder(50, tile),
+                1 => ListView::builder_unbounded(tile),
                 2 => ListView::custom(SliverChildListDelegate::new((0..50).map(tile))),
                 _ => unreachable!(),
             };
@@ -663,4 +663,30 @@ fn nested_restoration_recovers_the_collapsed_header_and_body_together() {
     frame(&mut tree, at + Duration::from_millis(1090));
     check(&tree, true);
     assert_eq!((outer.offset(), inner.offset()), (94., 406.));
+}
+
+#[test]
+fn a_natural_uncounted_list_finds_its_end_without_materializing_the_prefix() {
+    use incular_widgets::ListView;
+    let reached = Rc::new(RefCell::new(Vec::new()));
+    let calls = reached.clone();
+    let controller = ScrollController::new();
+    let list = ListView::builder_unbounded(move |index| {
+        calls.borrow_mut().push(index);
+        (index < 50).then(|| tile(index))
+    })
+    .controller(controller.clone())
+    .cache_extent(0.);
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, list).into())
+        .unwrap();
+    frame(&mut tree);
+    check(&tree, &controller, 0., &[0, 1]);
+    assert!(controller.max_offset() > 100_000_000.);
+    reached.borrow_mut().clear();
+    assert!(controller.jump_to(100_000_000.));
+    frame(&mut tree);
+    assert_eq!(controller.max_offset(), 2400.);
+    check(&tree, &controller, 2400., &[48, 49]);
+    assert!(reached.borrow().len() < 40, "calls: {:?}", reached.borrow());
 }

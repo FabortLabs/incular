@@ -354,7 +354,7 @@ impl RenderSliver for FixedExtentRenderSliver {
     }
 
     fn child_count(&self) -> Option<usize> {
-        Some(self.item_count)
+        self.open_end_lower_bound.is_none().then_some(self.item_count)
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
@@ -916,6 +916,7 @@ impl RenderSliver for CustomGridRenderSliver {
 
 pub(super) struct VariableExtentRenderSliver {
     pub(super) index: MeasuredExtentIndex,
+    pub(super) open_end_lower_bound: Option<usize>,
     pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
@@ -988,6 +989,7 @@ impl VariableExtentRenderSliver {
     pub(super) fn from_builder(index: MeasuredExtentIndex, builder: LazyBoxBuilder) -> Self {
         Self {
             index,
+            open_end_lower_bound: None,
             builder,
             widgets: HashMap::new(),
             find_child_index: None,
@@ -1139,7 +1141,9 @@ impl RenderSliver for VariableExtentRenderSliver {
 
     fn child_count(&self) -> Option<usize> {
         let slots = self.index.len();
-        Some(if self.separated { slots.div_ceil(2) } else { slots })
+        self.open_end_lower_bound
+            .is_none()
+            .then_some(if self.separated { slots.div_ceil(2) } else { slots })
     }
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
@@ -1293,8 +1297,17 @@ impl RenderSliver for VariableExtentRenderSliver {
             }
         }
         while let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+            let end = match self.open_end_lower_bound.take() {
+                Some(known) if end == range.start => {
+                    self.builder.resolve_contiguous_end(known.min(end), end, &mut self.widgets)
+                }
+                _ => end,
+            };
             self.index.set_len(end);
             range = materialized_range(bias);
+        }
+        if let Some(known) = self.open_end_lower_bound.as_mut() && !range.is_empty() {
+            *known = (*known).max(range.end);
         }
         if self.known_static_bias.is_none()
             && self.rebuilt_prefix_anchor.is_none()

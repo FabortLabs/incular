@@ -1,3 +1,6 @@
+mod sparse;
+use sparse::SparseExtents;
+
 use std::{cell::RefCell, rc::Rc};
 
 /// A shared, chunked prefix index for lazily measured item extents.
@@ -131,6 +134,7 @@ struct AlternatingEstimate {
 struct MeasuredExtentState {
     estimate: f32,
     alternating_estimate: Option<AlternatingEstimate>,
+    sparse: Option<Box<SparseExtents>>,
     chunks: Vec<ExtentChunk>,
     measured_extent_tree: Fenwick,
     unmeasured_count_tree: Fenwick,
@@ -224,7 +228,16 @@ impl MeasuredExtentState {
     }
 
     fn len(&self) -> usize {
-        self.count_tree.prefix(self.chunks.len()) as usize
+        self.sparse.as_ref().map_or_else(
+            || self.count_tree.prefix(self.chunks.len()) as usize,
+            |sparse| sparse.len,
+        )
+    }
+
+    fn odd_estimate(&self) -> f32 {
+        self.alternating_estimate
+            .as_ref()
+            .map_or(self.estimate, |pattern| pattern.odd_extent)
     }
 
     fn extent_prefix(&self, end: usize) -> f64 {
@@ -288,6 +301,9 @@ impl MeasuredExtentState {
     }
 
     fn offset_for_index(&self, index: usize) -> f64 {
+        if let Some(sparse) = &self.sparse {
+            return sparse.offset(index, self.estimate, self.odd_estimate());
+        }
         if index >= self.len() {
             return self.extent_prefix(self.chunks.len());
         }
@@ -304,6 +320,22 @@ impl MeasuredExtentState {
     /// bit-identical to the lookup's.
     fn offsets_for_range(&self, range: std::ops::Range<usize>, out: &mut Vec<f64>) {
         let len = self.len();
+        if let Some(sparse) = &self.sparse {
+            let mut offset = self.offset_for_index(range.start);
+            for index in range.start..=range.end {
+                out.push(offset);
+                if index < len {
+                    offset += f64::from(
+                        sparse
+                            .measurements
+                            .get(&index)
+                            .copied()
+                            .unwrap_or_else(|| self.estimate_at(index)),
+                    );
+                }
+            }
+            return;
+        }
         // The chunk being walked: its index, the next slot to add, the
         // extent before the chunk and the extent of its slots so far.
         let mut cursor: Option<(usize, usize, f64, f64)> = None;
@@ -353,6 +385,7 @@ impl MeasuredExtentIndex {
         let mut state = MeasuredExtentState {
             estimate: estimated_extent,
             alternating_estimate: None,
+            sparse: None,
             chunks,
             measured_extent_tree: Fenwick::default(),
             unmeasured_count_tree: Fenwick::default(),
@@ -365,6 +398,16 @@ impl MeasuredExtentIndex {
             state: Rc::new(RefCell::new(state)),
             metrics,
         }
+    }
+
+    /// Creates a provisional range without allocating storage for
+    /// unmeasured slots. Suitable for lazy builders with no known count.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn new_sparse(item_count: usize, estimated_extent: f32) -> Self {
+        let index = Self::new(0, estimated_extent);
+        index.state.borrow_mut().sparse = Some(Box::new(SparseExtents::new(item_count)));
+        index
     }
 
     /// Creates an index with per-item initial estimates. Estimates are used
@@ -461,18 +504,15 @@ impl MeasuredExtentIndex {
     #[must_use]
     pub fn total_extent(&self) -> f32 {
         let state = self.state.borrow();
-        state
-            .extent_prefix(state.chunks.len())
-            .min(f64::from(f32::MAX)) as f32
+        state.offset_for_index(state.len()).min(f64::from(f32::MAX)) as f32
     }
     #[must_use]
     pub fn measured_count(&self) -> usize {
-        self.state
-            .borrow()
-            .chunks
-            .iter()
-            .map(|chunk| chunk.measured)
-            .sum()
+        let state = self.state.borrow();
+        if let Some(sparse) = &state.sparse {
+            return sparse.measurements.len();
+        }
+        state.chunks.iter().map(|chunk| chunk.measured).sum()
     }
     /// Indices holding recorded measurements, in order. Every chunk is
     /// visited, while slots are scanned only in chunks with measurements.
@@ -480,6 +520,12 @@ impl MeasuredExtentIndex {
     #[doc(hidden)]
     pub fn measured_indices(&self) -> Vec<usize> {
         let state = self.state.borrow();
+        if let Some(sparse) = &state.sparse {
+            self.metrics
+                .enumeration_slots
+                .set(self.metrics.enumeration_slots.get() + sparse.measurements.len() as u64);
+            return sparse.measurements.keys().copied().collect();
+        }
         let mut out = Vec::new();
         let mut base = 0;
         for chunk in &state.chunks {
@@ -557,6 +603,9 @@ impl MeasuredExtentIndex {
             return None;
         }
         let target = f64::from(offset.max(0.));
+        if let Some(sparse) = &state.sparse {
+            return Some(sparse.index_at_offset(target, state.estimate, state.odd_estimate()));
+        }
         let chunk = state.extent_upper_bound(target).min(state.chunks.len() - 1);
         let before_extent = state.extent_prefix(chunk);
         let before_count = state.count_tree.prefix(chunk) as usize;
@@ -644,6 +693,9 @@ impl MeasuredExtentIndex {
     #[doc(hidden)]
     pub fn measured_extent(&self, index: usize) -> Option<f32> {
         let state = self.state.borrow();
+        if let Some(sparse) = &state.sparse {
+            return sparse.measurements.get(&index).copied();
+        }
         let (chunk_index, local) = state.locate(index)?;
         state.chunks[chunk_index].values[local]
     }
@@ -654,6 +706,16 @@ impl MeasuredExtentIndex {
             return false;
         }
         let mut state = self.state.borrow_mut();
+        if let Some(sparse) = &mut state.sparse {
+            if !sparse.set(index, Some(extent)) {
+                return false;
+            }
+            state.revision += 1;
+            self.metrics
+                .extent_updates
+                .set(self.metrics.extent_updates.get() + 1);
+            return true;
+        }
         let Some((chunk_index, local)) = state.locate(index) else {
             return false;
         };
@@ -688,6 +750,13 @@ impl MeasuredExtentIndex {
     /// Makes one row use the current estimate again.
     pub fn invalidate_extent(&self, index: usize) -> bool {
         let mut state = self.state.borrow_mut();
+        if let Some(sparse) = &mut state.sparse {
+            if !sparse.set(index, None) {
+                return false;
+            }
+            state.revision += 1;
+            return true;
+        }
         let Some((chunk_index, local)) = state.locate(index) else {
             return false;
         };
@@ -731,6 +800,18 @@ impl MeasuredExtentIndex {
         }
         let mut state = self.state.borrow_mut();
         let index = index.min(state.len());
+        if let Some(sparse) = &mut state.sparse {
+            let len = sparse
+                .len
+                .checked_add(count)
+                .expect("sparse extent count overflow");
+            sparse.remap(len, |item| {
+                Some(if item >= index { item + count } else { item })
+            });
+            state.revision += 1;
+            state.structure_revision += 1;
+            return;
+        }
         let (chunk_index, local) = state.locate(index).unwrap_or((state.chunks.len(), 0));
         let mut remaining = count;
         if let Some(chunk) = state.chunks.get_mut(chunk_index) {
@@ -786,6 +867,21 @@ impl MeasuredExtentIndex {
         if start == end {
             return;
         }
+        if let Some(sparse) = &mut state.sparse {
+            let removed = end - start;
+            sparse.remap(sparse.len - removed, |item| {
+                if item < start {
+                    Some(item)
+                } else if item < end {
+                    None
+                } else {
+                    Some(item - removed)
+                }
+            });
+            state.revision += 1;
+            state.structure_revision += 1;
+            return;
+        }
         let mut flattened = state
             .chunks
             .iter()
@@ -816,6 +912,22 @@ impl MeasuredExtentIndex {
         let len = state.len();
         if from >= len || from == to || to >= len {
             return false;
+        }
+        if let Some(sparse) = &mut state.sparse {
+            sparse.remap(len, |item| {
+                Some(if item == from {
+                    to
+                } else if from < item && item <= to {
+                    item - 1
+                } else if to <= item && item < from {
+                    item + 1
+                } else {
+                    item
+                })
+            });
+            state.revision += 1;
+            state.structure_revision += 1;
+            return true;
         }
         let mut flattened = state
             .chunks

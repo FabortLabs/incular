@@ -110,3 +110,71 @@ fn distant_alternating_seek_never_records_unmeasured_rows() {
     assert_eq!(index.index_at_offset(2_300_013.), Some(92_000));
     assert_eq!(index.metrics().extent_updates, 0);
 }
+
+#[test]
+fn sparse_index_matches_dense_edits_and_zero_extent_boundaries() {
+    let dense = MeasuredExtentIndex::new(620, 48.);
+    let sparse = MeasuredExtentIndex::new_sparse(620, 48.);
+    let check = || {
+        assert_eq!(dense.len(), sparse.len());
+        assert_eq!(dense.total_extent(), sparse.total_extent());
+        assert_eq!(dense.measured_indices(), sparse.measured_indices());
+        let count = dense.len();
+        assert_eq!(
+            dense.offsets_for_range(0..count),
+            sparse.offsets_for_range(0..count)
+        );
+        for index in 0..count {
+            let pixels = dense.offset_for_index(index);
+            assert_eq!(
+                dense.index_at_offset(pixels),
+                sparse.index_at_offset(pixels)
+            );
+            assert_eq!(
+                dense.index_at_offset(pixels + 1.),
+                sparse.index_at_offset(pixels + 1.)
+            );
+        }
+    };
+    for index in [&dense, &sparse] {
+        index.set_alternating_unmeasured_estimate(50., 0.);
+        for (slot, extent) in [(0, 0.), (255, 14.), (256, 100.), (502, 32.)] {
+            assert!(index.set_measured_extent(slot, extent));
+        }
+    }
+    check();
+    for index in [&dense, &sparse] {
+        assert!(index.invalidate_extent(256));
+        index.insert(250, 7);
+        assert!(index.move_item(262, 517));
+        index.remove(8..43);
+        index.set_len(580);
+    }
+    check();
+    for index in [&dense, &sparse] {
+        assert!(index.set_unmeasured_estimate(27.));
+    }
+    check();
+}
+
+#[test]
+fn a_sparse_four_billion_slot_range_only_enumerates_real_measurements() {
+    let index = MeasuredExtentIndex::new_sparse(4_000_000_000, 50.);
+    assert_eq!(index.len(), 4_000_000_000);
+    assert!(index.total_extent() >= 199_999_900_000.);
+    assert_eq!(index.measured_count(), 0);
+    assert_eq!(index.index_at_offset(100_000_016.), Some(2_000_000));
+    assert!(index.set_measured_extent(2_000_000, 100.));
+    assert_eq!(index.index_at_offset(100_000_080.), Some(2_000_000));
+    assert_eq!(index.measured_indices(), [2_000_000]);
+    assert_eq!(
+        (
+            index.metrics().enumeration_chunks,
+            index.metrics().enumeration_slots
+        ),
+        (0, 1)
+    );
+    index.set_len(100);
+    assert_eq!(index.total_extent(), 5000.);
+    assert_eq!(index.measured_count(), 0);
+}
