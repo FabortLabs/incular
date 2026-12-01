@@ -6496,7 +6496,9 @@ fn apply_pinned_offsets(children: &mut [SliverChildLayout], scroll: f32, viewpor
         let extent = child.extent.max(0.).min(viewport);
         let current = normal - scroll;
         if current <= stack {
-            child.offset = normal + stack - current;
+            // This is scroll + stack: computing it through normal loses
+            // low bits when the estimated child origin is far away.
+            child.offset = scroll + stack;
             stack += extent;
         }
     }

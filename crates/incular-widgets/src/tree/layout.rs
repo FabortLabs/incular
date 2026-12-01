@@ -1623,6 +1623,25 @@ impl WidgetTree {
     pub(super) fn follower_content_visible(&self, id: RenderObjectId) -> bool {
         self.follower_resolved_transform(id).is_some()
     }
+    pub(super) fn precise_sliver_placement(
+        &self,
+        id: RenderObjectId,
+        node: &RenderNode,
+    ) -> Option<CoreTransform> {
+        if self.precise_sliver_placements.is_empty() {
+            return None;
+        }
+        self.precise_sliver_placements
+            .get(&id)
+            .filter(|(parent, _)| node.parent == Some(*parent))
+            .map(|(_, placement)| *placement)
+    }
+
+    pub(super) fn render_placement(&self, id: RenderObjectId, node: &RenderNode) -> CoreTransform {
+        self.precise_sliver_placement(id, node)
+            .unwrap_or_else(|| CoreTransform::translation(node.offset))
+    }
+
     pub(super) fn render_world_transform(&self, id: RenderObjectId) -> CoreTransform {
         let mut path = Vec::new();
         let mut cursor = Some(id);
@@ -1641,7 +1660,7 @@ impl WidgetTree {
             .map_or(CoreTransform::IDENTITY, |space| space.paint_to_view);
         for (index, current) in path.iter().enumerate() {
             let node = self.render_live(*current, "world-transform path render must remain live");
-            world = world.then(CoreTransform::translation(node.offset));
+            world = world.then(self.render_placement(*current, node));
             if index + 1 != path.len() {
                 world = world.then(self.child_content_transform(*current));
             }
@@ -1687,8 +1706,7 @@ impl WidgetTree {
         let mut current = id;
         loop {
             let node = self.render_live(current, "paint matrix ancestor must remain live");
-            matrix = Matrix4::translation(f64::from(node.offset.x), f64::from(node.offset.y), 0.)
-                .multiply(matrix);
+            matrix = Matrix4::from_affine(self.render_placement(current, node)).multiply(matrix);
             if self.view_space_overlay_roots.contains(&current) {
                 return self.rendered_overlay_spaces.get(&current).map_or(matrix, |space| {
                     Matrix4::from_affine(space.paint_to_view).multiply(matrix)
@@ -1721,7 +1739,7 @@ impl WidgetTree {
             if self.sliver_child_has_zero_paint_transform(node, parent) {
                 return Some(Matrix4::ZERO);
             }
-            let offset = Matrix4::translation(f64::from(node.offset.x), f64::from(node.offset.y), 0.);
+            let offset = Matrix4::from_affine(self.render_placement(id, node));
             matrix = self.child_content_paint_matrix(parent).multiply(offset).multiply(matrix);
             id = parent;
         }
@@ -1791,7 +1809,7 @@ impl WidgetTree {
             *matrix = incular_core::Matrix4::ZERO;
         } else {
             let placement = incular_core::Matrix4::from_affine(
-                CoreTransform::translation(child_node.offset),
+                self.render_placement(child, child_node),
             );
             *matrix = matrix.multiply(self.child_content_paint_matrix(parent).multiply(placement));
         }
@@ -1923,7 +1941,7 @@ impl WidgetTree {
             let node = self.render_live(child, "live render path");
             let parent = node.parent.ok_or(TreeError::UnrelatedRenderTrees)?;
             let transform = (!self.sliver_child_has_zero_paint_transform(node, parent)).then(|| {
-                self.child_content_transform(parent).then(CoreTransform::translation(node.offset))
+                self.child_content_transform(parent).then(self.render_placement(child, node))
             });
             Ok((parent, transform))
         };
@@ -2597,7 +2615,9 @@ impl WidgetTree {
                 child.offset = offset;
                 (child.object.layers.root, moved)
             };
-            if moved {
+            let cleared_precision = !self.precise_sliver_placements.is_empty()
+                && self.precise_sliver_placements.remove(&child).is_some();
+            if moved || cleared_precision {
                 // Every semantic bound below the child moved with it.
                 self.mark_render_semantics(child, SemanticsDirty::Bounds);
             }
@@ -2641,9 +2661,11 @@ impl WidgetTree {
                 indicator.set_viewport(size);
             }
         }
-        let paint_offset = self.retained_paint_offset(id, node_offset);
-        self.compositor
-            .update_transform(layer, CoreTransform::translation(paint_offset));
+        let placement = self.precise_sliver_placement(
+            id,
+            self.render_live(id, "retained render must remain live"),
+        ).unwrap_or_else(|| CoreTransform::translation(self.retained_paint_offset(id, node_offset)));
+        self.compositor.update_transform(layer, placement);
         // Static affine wrappers, clips, and geometry-sensitive effect layers
         // receive their initial retained geometry during layout. Later
         // controller changes are handled by `update_compositor`.

@@ -8250,7 +8250,7 @@ packages/flutter/test/widgets/image_package_asset_test.dart	9	AssetImage from pa
 packages/flutter/test/widgets/image_package_asset_test.dart	14	ExactAssetImage from package	paired-match	upstream-package-image-assets.md
 packages/flutter/test/widgets/image_package_asset_test.dart	19	Image.asset from package	paired-match	upstream-package-image-assets.md
 packages/flutter/test/widgets/image_package_asset_test.dart	26	Image.asset from package	paired-match	upstream-package-image-assets.md
-packages/flutter/test/widgets/pinned_header_sliver_test.dart	12	PinnedHeaderSliver basics	paired-mismatch	upstream-pinned-header-geometry.md
+packages/flutter/test/widgets/pinned_header_sliver_test.dart	12	PinnedHeaderSliver basics	paired-match	upstream-pinned-header-geometry.md
 packages/flutter/test/widgets/pinned_header_sliver_test.dart	147	PinnedHeaderSliver: multiple headers layout one after the other	paired-match	upstream-pinned-header-geometry.md
 packages/flutter/test/widgets/pinned_header_sliver_test.dart	179	PinnedHeaderSliver: headers that do not start at the top	paired-match	upstream-pinned-header-geometry.md
 packages/flutter/test/widgets/sliver_floating_header_test.dart	9	SliverFloatingHeader basics	paired-match	upstream-floating-header-gestures.md

@@ -2900,19 +2900,19 @@ impl WidgetTree {
     /// Position of `node` in its parent's hit-test space, including the
     /// translations that place translated and persistent-header content.
     fn hit_origin(&self, id: RenderObjectId, node: &RenderNode, origin: Offset) -> Offset {
+        let placed = self.precise_sliver_placement(id, node)
+            .map_or_else(|| origin + node.offset, |placement| placement.transform_point(origin));
         match node.object.kind() {
-            RenderKind::Translate { controller } => origin + node.offset + controller.offset(),
+            RenderKind::Translate { controller } => placed + controller.offset(),
             RenderKind::PersistentHeader {
                 controller,
                 axis,
                 reverse,
                 pinned,
             } => {
-                origin
-                    + node.offset
-                    + self.persistent_header_translation(id, controller, *axis, *reverse, *pinned)
+                placed + self.persistent_header_translation(id, controller, *axis, *reverse, *pinned)
             }
-            _ => origin + node.offset,
+            _ => placed,
         }
     }
 

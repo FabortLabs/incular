@@ -211,3 +211,77 @@ fn headers_with_intervening_rows_pin_only_after_reaching_the_prior_header() {
         assert_eq!(view.rect(&format!("PinnedHeaderSliver {index}")), expected);
     }
 }
+
+#[test]
+fn reversed_fractional_edge_agrees_for_geometry_pointer_and_semantic_actions() {
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    use incular_core::{PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, time::Instant};
+    use incular_semantics::SemanticAction;
+    use incular_widgets::{GestureDetector, HitTestBehavior, RawPointerEvent, Semantics, SizedBox};
+
+    let pointer_count = Rc::new(Cell::new(0));
+    let semantic_count = Rc::new(Cell::new(0));
+    let hit = GestureDetector::new(SizedBox::expand())
+        .behavior(HitTestBehavior::Opaque)
+        .exclude_from_semantics(true)
+        .on_tap({
+            let pointer_count = pointer_count.clone();
+            move || pointer_count.set(pointer_count.get() + 1)
+        });
+    let named = Semantics::new(hit)
+        .container(true)
+        .label("edge header")
+        .on_tap({
+            let semantic_count = semantic_count.clone();
+            move || semantic_count.set(semantic_count.get() + 1)
+        });
+    let header = PinnedHeaderSliver::new(
+        Widget::from(SizedBox::new().width(130.00401).child(named)).with_key("fractional"),
+    );
+    let mut view = View::new(
+        Axis::Horizontal,
+        true,
+        vec![Box::new(header), items("Item ", 100)],
+    );
+    for offset in [0., 150.25, 500.5] {
+        view.jump(offset);
+        assert_eq!(
+            view.corner("fractional", true, false),
+            Offset::new(800., 0.)
+        );
+        let inside = Offset::new(800.0_f32.next_down(), 12.);
+        let outside = Offset::new(800., 12.);
+        let semantic_before = semantic_count.get();
+        assert!(
+            view.runtime
+                .dispatch_semantic_action_at(inside, SemanticAction::Activate)
+        );
+        assert_eq!(semantic_count.get(), semantic_before + 1);
+        assert!(
+            !view
+                .runtime
+                .dispatch_semantic_action_at(outside, SemanticAction::Activate)
+        );
+
+        let pointer_before = pointer_count.get();
+        let now = Instant::now();
+        for (pointer, point) in [(1, inside), (2, outside)] {
+            for (phase, buttons, delay) in [
+                (PointerPhase::Down, PRIMARY_POINTER_BUTTON, 0),
+                (PointerPhase::Up, 0, 17),
+            ] {
+                let _ = view.runtime.handle_raw_pointer_event(RawPointerEvent::new(
+                    pointer,
+                    1,
+                    PointerDeviceKind::Touch,
+                    buttons,
+                    point,
+                    phase,
+                    now + Duration::from_millis(delay),
+                ));
+            }
+        }
+        assert_eq!(pointer_count.get(), pointer_before + 1);
+    }
+}

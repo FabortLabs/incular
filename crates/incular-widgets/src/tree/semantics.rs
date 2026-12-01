@@ -1368,7 +1368,7 @@ impl WidgetTree {
         } else {
             parent_world
         };
-        let world = parent_world.then(CoreTransform::translation(render.offset));
+        let world = parent_world.then(self.render_placement(render_id, render));
         if matches!(
             entry.widget.kind(),
             WidgetKind::CompositedTransformFollower { .. }
@@ -2627,7 +2627,7 @@ impl WidgetTree {
         } else {
             CoreTransform::IDENTITY
         };
-        let mut relative = CoreTransform::translation(node.offset).then(content);
+        let mut relative = self.render_placement(child, node).then(content);
         let mut cursor = node.parent;
         while let Some(ancestor) = cursor {
             let node = self.renders.get(ancestor.0)?;
@@ -2635,7 +2635,7 @@ impl WidgetTree {
             if ancestor == parent {
                 return Some(relative);
             }
-            relative = CoreTransform::translation(node.offset).then(relative);
+            relative = self.render_placement(ancestor, node).then(relative);
             cursor = node.parent;
         }
         // Traversal-grafted nodes, e.g. an overlay portal, may not descend

@@ -65,6 +65,7 @@ impl WidgetTree {
             tree_id: super::TREE_SEQUENCE.next(),
             elements: Arena::new(),
             renders: Arena::new(),
+            precise_sliver_placements: FastHashMap::default(),
             render_elements: FastHashMap::default(),
             root: None,
             diagnostics: Diagnostics::default(),
@@ -2680,7 +2681,7 @@ impl WidgetTree {
         let render = self.render_id(id)?;
         let node = self.renders.get(render.0)?;
         Some((
-            CoreTransform::translation(node.offset),
+            self.render_placement(render, node),
             self.render_world_transform(render),
             self.content_transform(render)
                 .unwrap_or(CoreTransform::IDENTITY),

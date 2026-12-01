@@ -219,18 +219,43 @@ impl WidgetTree {
                 position
             };
             let offset = config.axis.offset(main, layout.cross_offset);
+            let precise = if config.reverse
+                && layout.placement == crate::scrolling::SliverChildPlacement::Pinned
+            {
+                // Form the small viewport-space difference before adding
+                // the content transform back. Keep its fractional bits
+                // through the affine layer rather than rounding it to f32.
+                let controller = &config.controller;
+                let scroll = f64::from(controller.offset());
+                let actual = f64::from(controller.viewport_extent())
+                    - (f64::from(position) - scroll) - f64::from(measured);
+                let main = f64::from(physical_scroll_offset(controller, true)) + actual;
+                let cross = f64::from(layout.cross_offset);
+                let (x, y) = if config.axis.is_horizontal() { (main, cross) } else { (cross, main) };
+                Some(CoreTransform::from_coefficients([1., 0., 0., 1., x, y]))
+            } else {
+                None
+            };
+            let placement_changed = if let Some(precise) = precise {
+                self.precise_sliver_placements.insert(child, (id, precise)) != Some((id, precise))
+            } else {
+                !self.precise_sliver_placements.is_empty()
+                    && self.precise_sliver_placements.remove(&child).is_some()
+            };
             let (layer, moved) = {
                 let child = self.render_live_mut(child, "sliver child render must remain live");
                 let moved = child.offset != offset;
                 child.offset = offset;
                 (child.object.layers.root, moved)
             };
-            if moved {
+            if moved || placement_changed {
                 // Every semantic bound below the child moved with it.
                 self.mark_render_semantics(child, SemanticsDirty::Bounds);
             }
-            self.compositor
-                .update_transform(layer, CoreTransform::translation(offset));
+            self.compositor.update_transform(
+                layer,
+                precise.unwrap_or_else(|| CoreTransform::translation(offset)),
+            );
         }
         Ok((pass_changed, mapping_changed))
     }
