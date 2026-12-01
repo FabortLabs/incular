@@ -8031,3 +8031,4 @@ packages/flutter/test/widgets/framework_test.dart	149	GlobalKey correct case 3 -
 packages/flutter/test/widgets/framework_test.dart	224	GlobalKey correct case 4 - can deal with early rebuild in layoutbuilder - move forward	paired-match	upstream-global-key-layout-order.md
 packages/flutter/test/widgets/framework_test.dart	306	GlobalKey correct case 5 - can deal with early rebuild in layoutbuilder - only one global key	paired-match	upstream-global-key-layout-order.md
 packages/flutter/test/widgets/framework_test.dart	1149	GlobalKey - re-attach child to new parents, and the old parent is deactivated(unmounted)	paired-match	upstream-global-key-layout-order.md
+packages/flutter/test/widgets/framework_test.dart	34	ObjectKey control test	paired-match	upstream-object-identity-keys.md

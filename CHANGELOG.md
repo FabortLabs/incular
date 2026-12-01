@@ -7,6 +7,8 @@ a version and date when publishing.
 
 ### Added
 
+- ObjectKey matches shared objects by identity rather than equal values.
+
 - Accessibility tools can submit Flutter-shaped tap-target and text
   contrast evaluation requests against a mounted Incular view.
 

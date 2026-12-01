@@ -152,7 +152,7 @@ pub struct StackParentData {
     pub offset: incular_core::Offset,
 }
 
-/// A widget identity. Value, string and unique keys are local: they match
+/// A widget identity. Value, object, string and unique keys are local: they match
 /// only among the children of one parent. A `Global` key is unique in the whole
 /// tree, so its element (state, controllers and render object) moves with
 /// it to a new parent within one build (Flutter `GlobalKey`).
@@ -160,6 +160,7 @@ pub struct StackParentData {
 pub enum Key {
     Value(u64),
     Unique(incular_core::UniqueKey),
+    Object(incular_core::ObjectKey),
     #[doc(hidden)]
     GridCell(usize),
     #[doc(hidden)]
@@ -234,6 +235,10 @@ impl std::hash::Hash for Key {
                 state.write_u64(key.id());
                 state.write_u8(0x55);
             }
+            Key::Object(key) => {
+                state.write_u8(0x4f);
+                key.hash(state);
+            }
             Key::SwitcherEntry(index) => {
                 state.write_u64(*index);
                 state.write_u8(0x53);
@@ -283,6 +288,11 @@ impl From<crate::PageStorageKey> for Key {
 impl From<u64> for Key {
     fn from(value: u64) -> Self {
         Self::Value(value)
+    }
+}
+impl From<incular_core::ObjectKey> for Key {
+    fn from(key: incular_core::ObjectKey) -> Self {
+        Self::Object(key)
     }
 }
 impl From<incular_core::UniqueKey> for Key {

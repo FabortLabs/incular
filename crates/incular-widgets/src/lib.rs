@@ -330,7 +330,7 @@ pub use incular_config::{
     TransientPresentation, TransientRole, VerticalDirection, ViewConfiguration, ViewConfigurationError,
     WrapAlignment, WrapCrossAlignment,
 };
-pub use incular_core::{Color, Key, LocalKey, Offset, Rect, Size, UniqueKey, ValueKey};
+pub use incular_core::{Color, Key, LocalKey, ObjectKey, Offset, Rect, Size, UniqueKey, ValueKey};
 pub use incular_gestures::{FocusHighlightManager, FocusHighlightMode, FocusHighlightStrategy};
 pub use incular_image::{
     AnyImageProvider, AssetBundleImageKey, AssetImage, ExactAssetImage, FileImage, ImageAssetBundle,

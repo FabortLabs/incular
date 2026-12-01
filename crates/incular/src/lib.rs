@@ -160,7 +160,7 @@ pub mod prelude {
         RestorationScope,
         SECONDARY_POINTER_BUTTON, Size, StylusMetadata, StylusOrientation, TERTIARY_POINTER_BUTTON,
         TrackpadGesture, TrackpadGestureKind, TrackpadGesturePhase, Transform as AffineTransform,
-        UniqueKey, ValueKey, ValueNotifier, WindowResizeDirection, additional_pointer_button_mask,
+        ObjectKey, UniqueKey, ValueKey, ValueNotifier, WindowResizeDirection, additional_pointer_button_mask,
         debug_double_precision, debug_format_double, debug_print_synchronously, debug_word_wrap,
         describe_enum, describe_legacy_enum,
         set_debug_double_precision,

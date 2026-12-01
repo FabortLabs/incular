@@ -11,6 +11,7 @@ use std::{
     any::{Any, TypeId},
     fmt,
     hash::{Hash, Hasher},
+    rc::Rc,
 };
 
 static NEXT_UNIQUE_KEY: IdGenerator = IdGenerator::new();
@@ -113,6 +114,76 @@ impl Key for UniqueKey {
 
 impl LocalKey for UniqueKey {}
 
+/// A local key whose equality follows a shared allocation, not its payload.
+/// Holding the key keeps the object alive even if all other owners drop it.
+#[derive(Clone)]
+pub struct ObjectKey(Rc<dyn Any>);
+
+impl ObjectKey {
+    #[must_use]
+    pub fn new(value: Rc<dyn Any>) -> Self {
+        Self(value)
+    }
+
+    /// The shared object whose allocation supplies the identity.
+    #[must_use]
+    pub fn value(&self) -> &Rc<dyn Any> {
+        &self.0
+    }
+
+    fn address(&self) -> usize {
+        Rc::as_ptr(&self.0).cast::<()>() as usize
+    }
+}
+
+impl PartialEq for ObjectKey {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ObjectKey {}
+
+impl Hash for ObjectKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_usize(self.address());
+    }
+}
+
+impl fmt::Debug for ObjectKey {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        self.hash(&mut hash);
+        write!(out, "[ObjectKey#{:05x}]", hash.finish() & 0xfffff)
+    }
+}
+
+impl Key for ObjectKey {
+    fn key_id(&self) -> KeyId {
+        KeyId {
+            type_id: TypeId::of::<Self>(),
+            hash: self.address() as u64,
+        }
+    }
+
+    fn eq_key(&self, other: &dyn Key) -> bool {
+        other
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|other| self == other)
+    }
+
+    fn clone_box(&self) -> Box<dyn Key> {
+        Box::new(self.clone())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl LocalKey for ObjectKey {}
+
 /// A value-based local key. `ValueKey<T>` is the Rust equivalent of Flutter's
 /// `ValueKey<T>` while remaining useful for any `Eq + Hash` value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -164,7 +235,7 @@ impl<T> LocalKey for ValueKey<T> where T: Any + Clone + Eq + Hash + fmt::Debug {
 /// Convenient string key constructor.
 pub type StringKey = ValueKey<String>;
 
-/// Compatibility name for value/object keys.
+/// Legacy compatibility alias for value-based keys.
 pub type KeyObject<T> = ValueKey<T>;
 
 /// Cloneable type-erased key. This is the type to use in a heterogeneous key

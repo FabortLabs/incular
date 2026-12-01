@@ -962,6 +962,7 @@ fn key_display(key: &Key) -> String {
     match key {
         Key::Value(value) => format!("<{value}>"),
         Key::Unique(key) => format!("{key:?}"),
+        Key::Object(key) => format!("{key:?}"),
         Key::GridCell(index) => format!("<grid cell {index}>"),
         Key::TableDecoration(index) => format!("<table decoration {index}>"),
         Key::SwitcherEntry(index) => format!("<switcher entry {index}>"),
@@ -970,6 +971,7 @@ fn key_display(key: &Key) -> String {
         Key::String(text) => text.clone(),
         Key::PageStorage(key) => format!("{key:?}"),
         Key::Global(key) => format!("[GlobalKey#{}]", key.id()),
+        Key::SliverDelegateGlobal(key) => format!("[delegate GlobalKey#{}]", key.id()),
     }
 }
 

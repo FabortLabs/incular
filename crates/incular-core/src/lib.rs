@@ -98,7 +98,7 @@ pub use input::{
     StylusOrientation, TERTIARY_POINTER_BUTTON, TrackpadGesture, TrackpadGestureKind, TrackpadGesturePhase,
     WindowResizeDirection, additional_pointer_button_mask,
 };
-pub use key::{Key, KeyHandle, KeyId, KeyObject, LocalKey, StringKey, UniqueKey, ValueKey};
+pub use key::{Key, KeyHandle, KeyId, KeyObject, LocalKey, ObjectKey, StringKey, UniqueKey, ValueKey};
 pub use licenses::{LicenseEntry, LicenseParagraph, LicenseRegistry, LicenseStream};
 pub use math::{InvalidClampBounds, clamp_double, try_clamp_double};
 pub use merged_listenable::{MergedListenable, MergedSubscription};
