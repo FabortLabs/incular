@@ -5155,7 +5155,7 @@ packages/flutter/test/widgets/scrollable_semantics_test.dart	399	correct scrollP
 packages/flutter/test/widgets/scrollable_semantics_test.dart	450	correct scrollProgress for unbound	paired-match	upstream-scrollable-semantics-motion.md
 packages/flutter/test/widgets/scrollable_semantics_test.dart	511	Semantics tree is populated mid-scroll	paired-match	upstream-scrollable-semantics-motion.md
 packages/flutter/test/widgets/scrollable_semantics_test.dart	536	Can toggle semantics on, off, on without crash	paired-match	upstream-scrollable-semantics-motion.md
-packages/flutter/test/widgets/scrollable_semantics_test.dart	183	Scrollable exposes implicit scrolling before dimensions are available	reference-ran-incular-open	upstream-scrollable-semantics-motion.md
+packages/flutter/test/widgets/scrollable_semantics_test.dart	183	Scrollable exposes implicit scrolling before dimensions are available	paired-match	upstream-scrollable-semantics-motion.md#scrolling-before-dimensions-are-exposed
 packages/flutter/test/widgets/semantics_merge_test.dart	16	MergeSemantics	paired-match	upstream-merge-semantics.md
 packages/flutter/test/widgets/semantics_merge_test.dart	102	MergeSemantics works if other nodes are implicitly merged into its node	paired-match	upstream-merge-semantics.md
 packages/flutter/test/widgets/semantics_merge_test.dart	144	LinkUri from child is passed up to the parent when merging nodes	paired-match	upstream-merge-semantics.md

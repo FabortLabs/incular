@@ -37,12 +37,7 @@ retains the same node, and withdraws the forward action at that end.
 The exact Flutter test and 11 focused native scrolling and tooltip
 semantics checks passed.
 
-:183 also passed in Flutter and remains open. It substitutes a custom
-scroll position that hides its dimensions specifically during semantic
-collection, then asserts implicit scrolling is still flagged but no
-directional or absolute scrolling actions are supplied. Incular's
-retained controller does not expose this custom position hook. A
-normal zero-range viewport is not the same scenario.
+:183 now pairs; see Scrolling before dimensions are exposed below.
 
 The nine adjacent reveal tests and 14 focused list, cache and viewport
 tests passed. A separate legacy list integration target had exactly
@@ -69,3 +64,21 @@ debug-string expectation predated the structured scroll fields.
 The pinned probe and all 21 sliver semantics controls passed. The list
 target recovered this one control and retained its other 31 failures.
 This is an authored comparison, not an upstream registration.
+
+## Scrolling before dimensions are exposed
+
+The pinned :183 original and an authored transition probe both passed.
+The native mounted custom position has a real 1800 px range; it is not
+a zero-range placeholder. Its accessibility node keeps the implicit
+scrolling flag and up-swipe action while omitting the numeric metrics
+and absolute scroll-to-offset. The authored Flutter probe verifies the
+up-swipe independently because the upstream matcher tests the exact
+action combination. Revealing dimensions and jumping to 40 px fills
+in the metrics and absolute action on the same semantic ID. Native
+dispatch then moves to the requested 60 px, but rejects a stale
+absolute request when the position defers dimensions again, even
+before the semantic update is published.
+
+The 25 attachment and 15 focused Runtime checks passed. Attachment
+controls distinguish a genuine measured zero range from the geometry
+left by a detached controller and from provisional page dimensions.

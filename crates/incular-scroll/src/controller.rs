@@ -752,6 +752,25 @@ impl ScrollController {
         self.state.borrow().metric_attachment.is_some()
     }
 
+    /// Whether the current position exposes its measured content dimensions.
+    ///
+    /// A fresh attachment is not ready until it publishes geometry. A
+    /// measured zero scroll range is ready and differs from no dimensions.
+    #[must_use]
+    pub fn has_content_dimensions(&self) -> bool {
+        let state = self.state.borrow();
+        let measured = state.metric_attachment.map_or(
+            state.externally_published_metrics,
+            |live| live.viewport_published && !live.pending_page_dimensions,
+        );
+        if !measured {
+            return false;
+        }
+        let delegate = state.drive_delegate.clone();
+        drop(state);
+        delegate.is_none_or(|delegate| delegate.exposes_content_dimensions())
+    }
+
     /// Whether a scrollbar has a current position source. Unlike
     /// `has_clients`, this also accepts explicitly published host geometry.
     #[doc(hidden)]

@@ -730,6 +730,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Scroll accessibility preserves implicit scrolling but omits metrics
+  and absolute scroll actions before the position exposes dimensions.
+
 - Ticker takeover rejects an already active destination without
   stopping either run or stranding either original future.
 

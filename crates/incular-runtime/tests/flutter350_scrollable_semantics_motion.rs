@@ -1,11 +1,12 @@
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use incular_config::{Constraints, TargetPlatform, TextDirection};
 use incular_core::{
     Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Size, time::Instant,
 };
 use incular_runtime::Runtime;
-use incular_semantics::{SemanticActionKind, SemanticNode};
+use incular_scroll::{ScrollController, ScrollDelta, ScrollDriveDelegate, ScrollPhysics};
+use incular_semantics::{SemanticAction, SemanticActionKind, SemanticNode};
 use incular_text::{TextStyle, register_application_font_as};
 use incular_widgets::{
     Directionality, ListView, RawPointerEvent, ScrollBehavior, ScrollConfiguration, SizedBox, Text,
@@ -103,6 +104,98 @@ fn actions(runtime: &Runtime, up: bool, down: bool) {
     ] {
         assert!(!node.actions.contains(&action));
     }
+}
+
+struct DeferredDimensions {
+    exposed: Cell<bool>,
+}
+
+impl ScrollDriveDelegate for DeferredDimensions {
+    fn exposes_content_dimensions(&self) -> bool {
+        self.exposed.get()
+    }
+
+    fn apply_user_drag(
+        &self,
+        controller: &ScrollController,
+        physics: ScrollPhysics,
+        delta: f32,
+    ) -> ScrollDelta {
+        controller.apply_physics(physics, delta)
+    }
+}
+
+#[test]
+fn implicit_scroll_and_direction_survive_a_position_deferring_dimensions() {
+    let delegate = Rc::new(DeferredDimensions {
+        exposed: Cell::new(false),
+    });
+    let controller = ScrollController::new();
+    controller.set_drive_delegate(Some(delegate.clone()));
+    assert!(!controller.has_content_dimensions());
+    let mut runtime = scene(
+        ListView::new((0..60).map(|i| Text::new(i.to_string())))
+            .item_extent(40.)
+            .controller(controller.clone()),
+    );
+    let _semantics = runtime.ensure_semantics();
+    let time = Instant::now();
+    frame(&mut runtime, time);
+    assert!(controller.has_clients());
+    assert!(!controller.has_content_dimensions());
+    assert_eq!(controller.max_offset(), 1800.);
+    let mut implicit = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .map(|(_, node)| node)
+        .filter(|node| node.state.has_implicit_scrolling);
+    let before = implicit.next().expect("implicit scroll semantics retained");
+    assert!(implicit.next().is_none());
+    drop(implicit);
+    let id = before.id;
+    assert!(before.state.scroll_metrics.is_none());
+    assert!(before.actions.contains(&SemanticActionKind::ScrollUp));
+    assert!(!before.actions.contains(&SemanticActionKind::ScrollToOffset));
+    let request = SemanticAction::ScrollToOffset { x: 123., y: 60. };
+    assert!(!runtime.dispatch_semantic_action(id, request.clone()));
+    assert_eq!(controller.offset(), 0.);
+
+    delegate.exposed.set(true);
+    assert!(controller.has_content_dimensions());
+    controller.jump_to(40.);
+    frame(&mut runtime, time + Duration::from_millis(16));
+    let after = scroll_node(&runtime);
+    assert_eq!(after.id, id);
+    assert!(after.state.has_implicit_scrolling);
+    assert!(after.actions.contains(&SemanticActionKind::ScrollUp));
+    assert!(after.actions.contains(&SemanticActionKind::ScrollToOffset));
+    let metrics = after.state.scroll_metrics.unwrap();
+    assert_eq!(
+        (metrics.offset, metrics.minimum, metrics.maximum),
+        (40., 0., 1800.)
+    );
+    assert!(runtime.dispatch_semantic_action(id, request.clone()));
+    assert_eq!(controller.offset(), 60.);
+
+    // A stale action sent by the host must not change the position even
+    // before the retained node has had a chance to remove its old action.
+    delegate.exposed.set(false);
+    assert!(
+        !runtime.dispatch_semantic_action(id, SemanticAction::ScrollToOffset { x: 0., y: 80. })
+    );
+    assert_eq!(controller.offset(), 60.);
+    let scroll = runtime.tree().element_for_semantic_node(id).unwrap();
+    assert!(runtime.mark_needs_semantics_update(scroll));
+    frame(&mut runtime, time + Duration::from_millis(32));
+    let deferred = runtime.tree().semantics().node(id).unwrap();
+    assert!(deferred.state.has_implicit_scrolling);
+    assert!(deferred.state.scroll_metrics.is_none());
+    assert!(
+        !deferred
+            .actions
+            .contains(&SemanticActionKind::ScrollToOffset)
+    );
 }
 
 #[test]

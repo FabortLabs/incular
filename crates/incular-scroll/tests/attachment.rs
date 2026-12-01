@@ -68,6 +68,34 @@ fn free_controller_attaches_and_releases() {
 }
 
 #[test]
+fn dimension_readiness_distinguishes_zero_extent_from_unpublished_or_previous_geometry() {
+    let controller = ScrollController::new();
+    assert!(!controller.has_content_dimensions());
+    controller
+        .try_publish_viewport_metrics(extents(0., 0.))
+        .unwrap();
+    assert!(controller.has_content_dimensions());
+
+    let attachment = controller.try_attach(owner(1)).unwrap();
+    assert!(controller.has_clients());
+    assert!(!controller.has_content_dimensions());
+    attachment.update_extents(extents(200., 100.)).unwrap();
+    assert!(controller.has_content_dimensions());
+    assert!(attachment.release());
+    assert_eq!(controller.metrics().max_scroll_extent, 100.);
+    assert!(!controller.has_content_dimensions());
+
+    let page = controller
+        .try_attach_position(owner(2), Some(true))
+        .unwrap();
+    page.update_extents(extents(0., 0.)).unwrap();
+    assert!(!controller.has_content_dimensions());
+    page.finish_initial_page_layout();
+    assert!(controller.has_content_dimensions());
+    assert_eq!(controller.metrics().max_scroll_extent, 0.);
+}
+
+#[test]
 fn occupied_controller_rejects_a_different_owner() {
     let controller = ScrollController::new();
     let first = controller

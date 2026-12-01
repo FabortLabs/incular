@@ -5828,6 +5828,7 @@ impl WidgetTree {
             _ => return false,
         };
         if !self.viewport_lease_live(id, controller)
+            || !controller.has_content_dimensions()
             || !physics.allows_implicit_scrolling()
             || controller.max_offset() <= controller.min_offset()
         {

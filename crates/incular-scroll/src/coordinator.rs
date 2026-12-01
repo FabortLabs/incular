@@ -89,6 +89,16 @@ impl NestedScrollCoordinator {
 /// gesture calls [`ScrollController::apply_user_drag`] and
 /// [`ScrollController::delegated_ballistic`], which reach the delegate.
 pub trait ScrollDriveDelegate {
+    /// Whether the position exposes its published dimensions to consumers.
+    ///
+    /// A custom position can temporarily defer dimension-dependent behavior
+    /// while layout and drag handling continue using the measured geometry.
+    /// If this changes without scroll or layout activity, invalidate the
+    /// mounted viewport's semantics so the retained node is updated.
+    fn exposes_content_dimensions(&self) -> bool {
+        true
+    }
+
     /// Adds the position-specific physics defaults beneath the viewport's
     /// explicit policy. Ordinary and nested positions leave it unchanged.
     #[doc(hidden)]

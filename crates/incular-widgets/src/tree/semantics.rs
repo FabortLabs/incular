@@ -3988,9 +3988,10 @@ fn semantic_scroll_state_and_actions(
     // The layout driver keeps a finite operational bound for addressing
     // lazy slots. The public metrics preserve an unknown trailing extent.
     let metrics = controller.metrics();
+    let have_dimensions = controller.has_content_dimensions();
     let state = SemanticState {
         has_implicit_scrolling: physics.allows_implicit_scrolling(),
-        scroll_metrics: Some(SemanticScrollMetrics {
+        scroll_metrics: have_dimensions.then(|| SemanticScrollMetrics {
             axis: match axis {
                 Axis::Horizontal => SemanticScrollAxis::Horizontal,
                 Axis::Vertical => SemanticScrollAxis::Vertical,
@@ -4004,7 +4005,7 @@ fn semantic_scroll_state_and_actions(
         }),
         ..SemanticState::default()
     };
-    (state, scroll_edge_actions(metrics, axis, reverse, physics))
+    (state, scroll_edge_actions(metrics, axis, reverse, physics, have_dimensions))
 }
 
 /// Flutter names its semantics actions for the swipe direction. A normal
@@ -4027,11 +4028,12 @@ fn scroll_edge_actions(
     axis: Axis,
     reverse: bool,
     physics: ScrollPhysics,
+    have_dimensions: bool,
 ) -> Vec<SemanticActionKind> {
     let offset = metrics.pixels;
     let (min, max) = (metrics.min_scroll_extent, metrics.max_scroll_extent);
     let mut actions = Vec::with_capacity(5);
-    if physics.allows_implicit_scrolling() && max > min {
+    if have_dimensions && physics.allows_implicit_scrolling() && max > min {
         actions.push(SemanticActionKind::ScrollToOffset);
     }
     if physics.should_accept_user_offset(offset, min, max) {
