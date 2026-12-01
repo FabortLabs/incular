@@ -736,12 +736,14 @@ impl WidgetTree {
                 .object
                 .update_kind(new_kind);
             if let Some(element) = self.elements.get_mut(id.0) {
+                let mut dependency_effect_pending = false;
                 if let Some(effect) = element
                     .auxiliary_state
                     .as_mut()
                     .and_then(|auxiliary| auxiliary.dependency_effect.as_mut())
                 {
                     effect.pending |= effect.context.dependency_count() != 0;
+                    dependency_effect_pending = effect.pending;
                     effect.context.clear_dependencies();
                     effect.context =
                         build_context.for_related_consumer(effect.context.consumer_id());
@@ -761,10 +763,11 @@ impl WidgetTree {
                     aux.indexed_visibility = None;
                 }
                 // Reactivation replaces inherited contexts but does not
-                // rebuild a consumer that never depended on them. Keep
-                // its builder cache; changed constraints or a new widget
-                // descriptor still invalidate it independently.
-                if !reactivated || had_inherited_build_dependencies {
+                // rebuild a consumer that never depended on them. The
+                // dependency effect has its own consumer; a pending effect
+                // must bypass the layout builder cache even when build did
+                // not subscribe.
+                if !reactivated || had_inherited_build_dependencies || dependency_effect_pending {
                     element.reset_layout_builder_state();
                 }
             }

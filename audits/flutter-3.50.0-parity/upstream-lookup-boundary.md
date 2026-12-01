@@ -110,3 +110,16 @@ rebuilds do not clear those subscriptions or run the effect. A retained
 move rebinds its dependencies to the new ancestry, and unmount tears
 them down. All 30 focused native lookup, global-key and inherited-context
 checks passed.
+
+### Recheck: pending effect under a cached builder
+
+A later targeted run caught a retained move setting the effect pending but
+not invalidating the layout-builder cache. The builder had no inherited
+subscription of its own, so the cache returned before the separately
+subscribed effect could run. Reactivation now also checks the pending
+effect before keeping the cached build. Plain lookup still causes no
+callback on a move, and a value change above the boundary remains
+silent. All four original move registrations (:127, :197, :358, :420)
+passed again, with 32 native tests across lookup, inherited contexts,
+deferred key moves and explicit view identity. No new registration
+credit is taken for restoring the earlier comparison.

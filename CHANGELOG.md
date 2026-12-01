@@ -711,6 +711,9 @@ a version and date when publishing.
   dependent is evaluated with its complete aspect set, and an unconditional
   read stays unconditional until the dependent leaves the scope.
 
+- A retained widget now runs its pending dependency callback after a
+  move even when its build itself has no inherited dependency.
+
 - Explicit views reject simultaneous mounts of the same retained controller,
   even when the widgets have different outer keys.
 
