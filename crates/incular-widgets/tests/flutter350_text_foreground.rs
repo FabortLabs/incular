@@ -127,3 +127,45 @@ fn foreground_only_update_repaints_without_reshaping_or_replacing_text() {
         command, PaintCommand::GlyphRun { color, .. } if *color == BLUE
     )));
 }
+
+#[test]
+fn a_uniform_inline_span_foreground_overrides_the_inherited_widget_style() {
+    use incular_text::{TextForegroundBlend, TextSpan, WidgetSpan};
+    use incular_widgets::SizedBox;
+
+    let inherited = TextStyle::new().color(RED);
+    for blend in [TextForegroundBlend::SrcOver, TextForegroundBlend::Clear] {
+        let label = Text::rich(
+            TextSpan::new("Uniform ")
+                .style(TextStyle::new().foreground_with_blend(BLUE, blend))
+                .child(WidgetSpan::new(1))
+                .child(TextSpan::new("style")),
+        )
+        .inline_child(1, SizedBox::square(20.))
+        .text_direction(TextDirection::Ltr);
+        let mut tree = WidgetTree::new();
+        tree.mount(DefaultTextStyle::new(inherited.clone(), label).into())
+            .unwrap();
+        tree.layout(Constraints::loose(Size::new(600., 80.)))
+            .unwrap();
+        let display = tree.try_paint().unwrap();
+        let runs: Vec<_> = display
+            .commands()
+            .iter()
+            .filter_map(|cmd| match cmd {
+                PaintCommand::GlyphRun { color, .. } => {
+                    Some((Some(*color), TextForegroundBlend::SrcOver))
+                }
+                PaintCommand::ClearGlyphRun { .. } => Some((None, TextForegroundBlend::Clear)),
+                _ => None,
+            })
+            .collect();
+        assert!(!runs.is_empty());
+        assert!(
+            runs.iter().all(|&(color, mode)| {
+                mode == blend && color == (blend == TextForegroundBlend::SrcOver).then_some(BLUE)
+            }),
+            "{blend:?}: {runs:?}"
+        );
+    }
+}

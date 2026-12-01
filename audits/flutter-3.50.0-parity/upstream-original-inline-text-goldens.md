@@ -70,3 +70,12 @@ standing in for editors.
   child boxes match their reference bounds. The nested glyphs themselves
   erroneously inherit dark lettering: the original cyan/teal span ink is
   replaced by (0,34,0,255) at 2,002 pixels. This remains a paired mismatch.
+
+The nested foreground correction keeps the uniform span's color or clear
+paint instead of replacing it with the surrounding DefaultTextStyle.
+The optimized layout still omits the per-run color table when all spans
+paint alike. The original nested scene now matches 479,692/480,000 pixels;
+all 308 remaining differences are on glyph edges at y=41 and 55. Total
+error fell from 533,526 to 37,240 (93.0%). The original inline editor
+remains pixel-identical, and all nine foreground and decoration controls
+passed. The nested original is still a paired mismatch.

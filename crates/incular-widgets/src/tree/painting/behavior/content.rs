@@ -47,7 +47,7 @@ impl WidgetTree {
                         .shadow()
                         .is_some();
                     push_text_shadows(cache, &layout, &style.shadows, layered);
-                    push_styled_layout_runs(cache, &layout, &style);
+                    push_styled_layout_runs(cache, &layout, style, spans.as_deref());
                     let mut metrics = DecorationMetricsCache::default();
                     if let Some(spans) = spans {
                         if spans.iter().any(|span| has_text_decoration(&span.style)) {
@@ -700,12 +700,28 @@ fn push_text_shadows(
 
 /// Paints a paragraph whose spans may carry different foregrounds. A
 /// change of color or coverage mode is a paint-only split in a shaped run.
-fn push_styled_layout_runs(cache: &mut DisplayList, layout: &TextLayout, style: &TextStyle) {
-    let foreground = (style.effective_foreground_color(), style.effective_foreground_blend());
+fn push_styled_layout_runs(
+    cache: &mut DisplayList,
+    layout: &TextLayout,
+    style: &TextStyle,
+    spans: Option<&[incular_text::StyledTextRun]>,
+) {
     if layout.color_runs.is_empty() {
-        push_foreground_runs(cache, layout, foreground.0, foreground.1);
+        // Shaping omits the run table when every span uses the same
+        // foreground. That uniform foreground can still override the
+        // inherited Text widget style, including in nested WidgetSpans.
+        let uniform = spans
+            .and_then(|spans| spans.iter().find(|run| !run.range.is_empty()))
+            .map_or(style, |run| &run.style);
+        push_foreground_runs(
+            cache,
+            layout,
+            uniform.effective_foreground_color(),
+            uniform.effective_foreground_blend(),
+        );
         return;
     }
+    let foreground = (style.effective_foreground_color(), style.effective_foreground_blend());
     let paint_at = |byte: u32| {
         let byte = byte as usize;
         let index = layout
