@@ -7833,3 +7833,4 @@ packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	47	co
 packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	59	copyWith specifying both textScaler and textScalingFactor asserts	paired-mismatch	upstream-legacy-text-scaling.md#copies-precedence-and-live-relayout
 packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	141	RenderEditable	partial-match	upstream-legacy-text-scaling.md#copies-precedence-and-live-relayout
 packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	163	RenderParagraph	partial-match	upstream-legacy-text-scaling.md#copies-precedence-and-live-relayout
+packages/flutter/test/widgets/text_selection_test.dart	1624	can trigger selection handle onTap	paired-match	upstream-selection-overlay-handles.md

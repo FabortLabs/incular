@@ -1898,8 +1898,8 @@ impl EditableText {
         self
     }
 
-    /// Handles taps on the collapsed selection knob. The editor keeps
-    /// the callback current when the widget is rebuilt.
+    /// Handles taps on any visible selection knob, including range
+    /// endpoints. The editor keeps the callback current on rebuild.
     #[must_use]
     pub fn on_selection_handle_tapped(mut self, callback: impl Fn() + 'static) -> Self {
         self.on_selection_handle_tapped = Some(Rc::new(callback));

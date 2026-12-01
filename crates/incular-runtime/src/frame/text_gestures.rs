@@ -3410,9 +3410,9 @@ impl Runtime {
         }
     }
 
-    /// Ends a handle press. A tap on a collapsed handle toggles the touch
-    /// toolbar (`toggleToolbar`); a drag shows it again when the selection is
-    /// not collapsed (`_handleAnyDragEnd`).
+    /// Ends a handle press. A tap on any knob reaches the app callback.
+    /// Without one, a collapsed handle toggles the touch toolbar; a drag
+    /// shows it again when the selection is not collapsed.
     pub(super) fn text_handle_drag_end(&mut self, position: Offset) {
         let Some(drag) = self.text_handle_drag.take() else {
             return;
@@ -3421,15 +3421,14 @@ impl Runtime {
         self.frame_requested = true;
         if !drag.started {
             let delta = position - drag.down_position;
-            if drag.handle == TextSelectionHandleEndpoint::Collapsed
-                && drag.on_knob
+            if drag.on_knob
                 && delta.x.hypot(delta.y) <= TOUCH_SLOP
-            {
-                if !self.tree.dispatch_text_selection_handle_tap(drag.field, |error| {
+                && !self.tree.dispatch_text_selection_handle_tap(drag.field, |error| {
                     self.report_editing_callback_error(error);
-                }) {
-                    self.text_field_toggle_toolbar(drag.field, drag.down_position);
-                }
+                })
+                && drag.handle == TextSelectionHandleEndpoint::Collapsed
+            {
+                self.text_field_toggle_toolbar(drag.field, drag.down_position);
             }
             return;
         }

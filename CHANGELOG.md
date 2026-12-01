@@ -622,6 +622,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Tapping either end of a text selection invokes the editor's handle
+  callback without moving the selection or opening its toolbar.
+
 - A custom scroll animation that ends on an overscroll reports zero
   activity velocity on that final sample, without changing its trajectory
   or the velocity reported by an in-flight overscroll.

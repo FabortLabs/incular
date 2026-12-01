@@ -1135,3 +1135,85 @@ fn escape_and_toolbar_only_hide_keep_both_handles_until_explicit_full_hide() {
     assert_eq!(runtime.focused_element(), Some(field));
     assert_eq!(controller.selection(), selection);
 }
+
+#[test]
+fn tapping_either_range_handle_calls_the_explicit_callback_without_changing_selection() {
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+    use incular_widgets::SelectionHandleType;
+    use std::{cell::Cell, rc::Rc};
+
+    const LEFT: Color = Color::rgba(128, 19, 34, 255);
+    const RIGHT: Color = Color::rgba(56, 142, 42, 255);
+    let selection = TextSelection::new(8, 20);
+    let controller = TextEditingController::with_text("01234567abcdefghijklmno more text");
+    controller.set_selection(selection);
+    let taps = Rc::new(Cell::new(0));
+    let field = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .autofocus(true)
+        .select_all_on_focus(false)
+        .show_selection_handles(true)
+        .selection_handle_builder(|_, handle| {
+            Widget::box_(
+                Size::new(22., 22.),
+                match handle.handle_type {
+                    SelectionHandleType::Left => LEFT,
+                    SelectionHandleType::Right => RIGHT,
+                    _ => Color::BLACK,
+                },
+            )
+        })
+        .context_menu_builder(|_, _| Widget::from(SizedBox::square(5.)).with_key("handle-tap-menu"))
+        .on_selection_handle_tapped({
+            let taps = taps.clone();
+            move || taps.set(taps.get() + 1)
+        });
+    let mut runtime = Runtime::new(Widget::from(field)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    let now = Instant::now();
+    runtime.run_frame_at(bounds(), now).unwrap();
+    let (paint, _) = runtime
+        .run_frame_at(bounds(), now + Duration::from_millis(250))
+        .unwrap();
+    for marker in [LEFT, RIGHT] {
+        assert_eq!(
+            paint
+                .commands()
+                .iter()
+                .filter(|cmd| match cmd {
+                    PaintCommand::Rect { color, .. } => *color == marker,
+                    _ => false,
+                })
+                .count(),
+            1
+        );
+    }
+    let field = runtime.focused_element().unwrap();
+    let handles = shown_handles(&runtime).unwrap();
+    assert_eq!(handles.start.handle_type, SelectionHandleType::Left);
+    assert_eq!(handles.end.unwrap().handle_type, SelectionHandleType::Right);
+    assert_eq!(taps.get(), 0);
+
+    for (index, handle) in [handles.start, handles.end.unwrap()]
+        .into_iter()
+        .enumerate()
+    {
+        tap(
+            &mut runtime,
+            knob_centre(handle),
+            PointerDeviceKind::Touch,
+            now + Duration::from_millis(350 + index as u64 * 400),
+        );
+        assert_eq!(taps.get(), index + 1, "{:?}", handle.handle_type);
+        assert_eq!(runtime.focused_element(), Some(field));
+        assert_eq!(controller.selection(), selection);
+        assert_eq!(shown_handles(&runtime), Some(handles));
+        assert!(
+            runtime
+                .tree()
+                .element_with_key(&"handle-tap-menu".into())
+                .is_none()
+        );
+    }
+}
