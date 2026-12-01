@@ -285,6 +285,8 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
                 glyph = Some(run.origin + *transforms.last().unwrap());
             }
             PaintCommand::Image { .. }
+            | PaintCommand::LayerImage { .. }
+            | PaintCommand::ClearGlyphRun { .. }
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
             | PaintCommand::RRect { .. }
@@ -302,6 +304,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::PushMorphology { .. }
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
+            | PaintCommand::PushImageColorFilter { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
