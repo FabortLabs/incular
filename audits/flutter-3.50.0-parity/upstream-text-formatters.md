@@ -130,3 +130,17 @@ The pinned equal-length Unicode probe preserves its raw offsets and
 composing range, including an endpoint that lands inside a replacement
 surrogate pair. The byte-native counterpart still uses safe Rust scalar
 boundaries. All 33 targeted pattern, filtering-edge, and length tests passed.
+
+
+## Reusing a constant formatter in mounted editors
+
+The pinned :22 original confirms Dart's two const expressions are the
+same object. In Rust, two const references to a single static formatter
+keep that formatter's address, and the editor can now borrow it
+directly. The authored Flutter and native mounted controls use the
+same two-grapheme limit on separate input connections. They truncate
+a mixed emoji edit to a😀 and a CJK edit to 你好, keep the corresponding
+caret boundaries, and leave the other field untouched by a direct
+controller write. The pinned original, authored Flutter probe, and
+39 focused native tests passed. The row remains partial because
+Rust's explicit static storage is not automatic Dart const interning.

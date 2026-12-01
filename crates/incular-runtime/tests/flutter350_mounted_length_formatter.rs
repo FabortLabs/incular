@@ -25,12 +25,18 @@ struct Editor {
 
 impl Editor {
     fn mount(platform: TargetPlatform, enforcement: Mode) -> Self {
+        Self::mount_formatter(platform, Limit::with_enforcement(5, enforcement))
+    }
+    fn mount_formatter(
+        platform: TargetPlatform,
+        formatter: impl incular_widgets::TextInputFormatter + 'static,
+    ) -> Self {
         let controller = TextEditingController::new();
         let mut runtime = Runtime::new(
             EditableText::new(controller.clone())
                 .autofocus(true)
                 .text_direction(TextDirection::Ltr)
-                .input_formatter(Limit::with_enforcement(5, enforcement))
+                .input_formatter(formatter)
                 .into(),
         )
         .unwrap();
@@ -210,4 +216,25 @@ fn typing_in_the_middle_preserves_the_platform_specific_composition_and_suffix()
         e.update("abDEFc", Some((4, 5)));
         e.assert_value("abDEc", None);
     }
+}
+
+#[test]
+fn two_mounted_fields_reuse_one_constant_formatter_but_not_editing_state() {
+    static SHARED: Limit = Limit::with_enforcement(2, Mode::Enforced);
+    const FIRST: &Limit = &SHARED;
+    const SECOND: &Limit = &SHARED;
+    assert!(std::ptr::eq(FIRST, SECOND));
+
+    let mut left = Editor::mount_formatter(TargetPlatform::Android, FIRST);
+    let mut right = Editor::mount_formatter(TargetPlatform::Android, SECOND);
+    left.update("a😀b", None);
+    right.update("你好啊", None);
+    left.assert_value("a😀", None);
+    right.assert_value("你好", None);
+    assert_eq!(left.controller.value().selection.extent, "a😀".len());
+    assert_eq!(right.controller.value().selection.extent, "你好".len());
+
+    left.controller.set_text("not a user edit");
+    left.assert_value("not a user edit", None);
+    right.assert_value("你好", None);
 }

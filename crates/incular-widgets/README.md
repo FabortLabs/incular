@@ -564,3 +564,8 @@ Custom `ShapeBorder` implementations can override `lerp_from` and
 `lerp_to`. `lerp_shape_border` tries both forward hooks, then the reversed
 timeline. ShapeDecoration uses the resulting outline for both hit testing
 and paint.
+
+
+Text fields can accept a borrowed formatter through `input_formatter`.
+Use a `static` formatter when multiple editors should share immutable
+configuration but keep separate controllers and selections.

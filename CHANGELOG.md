@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Text fields can borrow a shared static input formatter without sharing
+  their editing state.
+
 - Flutter-compatible embedders can bind system messages after startup
   without losing a buffered memory warning.
 

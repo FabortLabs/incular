@@ -17,6 +17,16 @@ pub trait TextInputFormatter {
     ) -> TextEditingValue;
 }
 
+impl<T: TextInputFormatter + ?Sized> TextInputFormatter for &T {
+    fn format_edit_update(
+        &self,
+        old_value: &TextEditingValue,
+        new_value: &TextEditingValue,
+    ) -> TextEditingValue {
+        (**self).format_edit_update(old_value, new_value)
+    }
+}
+
 /// Formats user edits through a callback, receiving both unmodified values.
 pub struct CallbackTextInputFormatter<F>(F);
 
