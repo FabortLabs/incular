@@ -114,12 +114,12 @@ packages/flutter/test/widgets/view_test.dart	444	RenderView does not use size of
 packages/flutter/test/widgets/view_test.dart	462	RenderView sizes itself to child if constraints allow it (unconstrained)	paired-match	upstream-render-view-sizing.md
 packages/flutter/test/widgets/view_test.dart	479	RenderView sizes itself to child if constraints allow it (constrained)	paired-match	upstream-render-view-sizing.md
 packages/flutter/test/widgets/view_test.dart	500	RenderView respects constraints when child wants to be bigger than allowed	paired-match	upstream-render-view-sizing.md
-packages/flutter/test/widgets/windowing_test.dart	476	Can access WindowScope.of for regular windows	partial-match	upstream-native-window-scope.md
+packages/flutter/test/widgets/windowing_test.dart	476	Can access WindowScope.of for regular windows	paired-mismatch	upstream-native-window-scope.md#activation-needs-a-current-host-acknowledgment
 packages/flutter/test/widgets/windowing_test.dart	682	Can access WindowScope.contentSizeOf for regular windows	paired-match	upstream-native-window-scope.md
 packages/flutter/test/widgets/windowing_test.dart	792	Can access WindowScope.maybeContentSizeOf for regular windows	paired-match	upstream-native-window-scope.md
 packages/flutter/test/widgets/windowing_test.dart	902	Can access WindowScope.titleOf for regular windows	paired-match	upstream-native-window-scope.md
 packages/flutter/test/widgets/windowing_test.dart	1008	Can access WindowScope.maybeTitleOf for regular windows	paired-match	upstream-native-window-scope.md
-packages/flutter/test/widgets/windowing_test.dart	1118	Can access WindowScope.isActivatedOf for regular windows	partial-match	upstream-native-window-scope.md
+packages/flutter/test/widgets/windowing_test.dart	1118	Can access WindowScope.isActivatedOf for regular windows	paired-mismatch	upstream-native-window-scope.md#activation-needs-a-current-host-acknowledgment
 packages/flutter/test/widgets/windowing_test.dart	1338	Can access WindowScope.isMinimizedOf for regular windows	paired-match	upstream-native-window-scope.md
 packages/flutter/test/widgets/windowing_test.dart	1514	Can access WindowScope.isMaximizedOf for regular windows	paired-match	upstream-native-window-scope.md
 packages/flutter/test/widgets/windowing_test.dart	1734	Can access WindowScope.isFullscreenOf for regular windows	paired-match	upstream-native-window-scope.md
@@ -6971,7 +6971,7 @@ packages/flutter/test/widgets/windowing_test.dart	496	Can access WindowScope.of 
 packages/flutter/test/widgets/windowing_test.dart	516	Can access WindowScope.of for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/windowing_test.dart	536	Can access WindowScope.of for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/windowing_test.dart	556	Can access WindowScope.of for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	576	Can access WindowScope.maybeOf for regular windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	576	Can access WindowScope.maybeOf for regular windows	paired-mismatch	upstream-native-window-scope.md#activation-needs-a-current-host-acknowledgment
 packages/flutter/test/widgets/windowing_test.dart	598	Can access WindowScope.maybeOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/windowing_test.dart	618	Can access WindowScope.maybeOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/windowing_test.dart	640	Can access WindowScope.maybeOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state

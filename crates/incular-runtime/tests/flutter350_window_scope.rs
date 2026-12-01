@@ -335,3 +335,77 @@ fn native_close_rebuilds_the_destroyed_reader_once_and_late_focus_does_not_reviv
     assert!(app.close_window(window));
     assert!(!app.contains_window(window));
 }
+
+#[test]
+fn confirmed_hiding_and_minimizing_clear_activation_without_faking_focus_on_restore() {
+    let activation = Rc::new(RefCell::new(Vec::new()));
+    let mut app = Application::new({
+        let activation = activation.clone();
+        move |_| {
+            Builder::new({
+                let activation = activation.clone();
+                move |context| {
+                    let active = WindowScope::is_activated_of(context);
+                    assert_eq!(WindowScope::maybe_is_activated_of(context), Some(active));
+                    activation.borrow_mut().push(active);
+                    SizedBox::shrink().into()
+                }
+            })
+            .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let events = |app: &mut Application, event| {
+        app.handle_window_event(WindowEvent::lifecycle(window, event));
+        frame(app, window);
+    };
+    frame(&mut app, window);
+    assert_eq!(activation.take(), [false]);
+    events(&mut app, WindowLifecycle::Focused);
+    assert_eq!(activation.take(), [true]);
+    app.window_handle(window)
+        .unwrap()
+        .set_visible(false)
+        .unwrap();
+    let _ = app.take_native_window_commands();
+    frame(&mut app, window);
+    assert!(
+        activation.borrow().is_empty(),
+        "a request doesn't confirm hidden or unfocused"
+    );
+
+    events(&mut app, WindowLifecycle::Hidden);
+    assert_eq!(activation.take(), [false]);
+    assert!(!app.window_diagnostics(window).unwrap().native_focused);
+    events(&mut app, WindowLifecycle::Visible);
+    assert!(
+        activation.borrow().is_empty(),
+        "visibility doesn't confirm activation"
+    );
+    events(&mut app, WindowLifecycle::Focused);
+    assert_eq!(activation.take(), [true]);
+
+    app.handle_window_event(WindowEvent::state_changed(
+        window,
+        WindowObservedState {
+            minimized: Some(true),
+            ..WindowObservedState::default()
+        },
+    ));
+    frame(&mut app, window);
+    assert_eq!(activation.take(), [false]);
+    assert!(!app.window_diagnostics(window).unwrap().native_focused);
+
+    app.handle_window_event(WindowEvent::state_changed(
+        window,
+        WindowObservedState {
+            minimized: Some(false),
+            ..WindowObservedState::default()
+        },
+    ));
+    frame(&mut app, window);
+    assert!(activation.borrow().is_empty());
+    events(&mut app, WindowLifecycle::Focused);
+    assert_eq!(activation.take(), [true]);
+}

@@ -1463,17 +1463,8 @@ impl Application {
                 } else {
                     WindowLifecycle::Unfocused
                 };
-                record.native_focused = event.focused;
-                record.refresh_window_scope(event.window_id);
                 record.runtime.set_host_view_lifecycle(record.lifecycle);
-                if !event.focused {
-                    record.runtime.dismiss_transients(
-                        incular_widgets::TransientDismissReason::ParentDeactivated,
-                    );
-                }
-                let mut environment = record.runtime.environment();
-                environment.window_focused = event.focused;
-                record.runtime.set_environment(environment);
+                record.publish_native_activation(event.window_id, event.focused);
                 if apply_view_entry {
                     record.runtime.handle_view_focus_entry(event.focused, event.direction);
                 }
@@ -1647,9 +1638,11 @@ impl Application {
                             }
                             record.lifecycle = lifecycle;
                             record.runtime.set_host_view_lifecycle(lifecycle);
-                            if lifecycle == WindowLifecycle::Closed {
-                                record.native_focused = false;
-                                record.refresh_window_scope(window_id);
+                            // A confirmed hidden/destroyed surface cannot
+                            // still be the active window, even if the host
+                            // never sends a separate focus-loss event.
+                            if matches!(lifecycle, WindowLifecycle::Hidden | WindowLifecycle::Closed) {
+                                record.publish_native_activation(window_id, false);
                             }
                         });
                     }
@@ -1664,11 +1657,22 @@ impl Application {
             WindowEventKind::RedrawRequested => {}
             WindowEventKind::StateChanged(state) => {
                 let _ = self.with_window_mut(window_id, |record| {
+                    if record.lifecycle == WindowLifecycle::Closed {
+                        return;
+                    }
                     *record
                         .observed_state
                         .write()
                         .expect("window observed-state snapshot lock") = state;
-                    record.refresh_window_scope(window_id);
+                    if state.minimized == Some(true) {
+                        if record.lifecycle == WindowLifecycle::Focused {
+                            record.lifecycle = WindowLifecycle::Unfocused;
+                            record.runtime.set_host_view_lifecycle(record.lifecycle);
+                        }
+                        record.publish_native_activation(window_id, false);
+                    } else {
+                        record.refresh_window_scope(window_id);
+                    }
                 });
             }
         }

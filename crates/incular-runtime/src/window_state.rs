@@ -120,6 +120,19 @@ pub(crate) struct WindowRecord {
 }
 
 impl WindowRecord {
+    pub(crate) fn publish_native_activation(&mut self, id: WindowId, focused: bool) {
+        self.native_focused = focused;
+        self.refresh_window_scope(id);
+        if !focused {
+            self.runtime.dismiss_transients(
+                incular_widgets::TransientDismissReason::ParentDeactivated,
+            );
+        }
+        let mut environment = self.runtime.environment();
+        environment.window_focused = focused;
+        self.runtime.set_environment(environment);
+    }
+
     pub(crate) fn refresh_window_scope(&mut self, id: WindowId) {
         let observed = *self.observed_state.read().expect("window observed-state snapshot lock");
         self.runtime.publish_window_scope(incular_widgets::WindowScopeData {

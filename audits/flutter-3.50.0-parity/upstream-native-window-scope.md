@@ -16,10 +16,9 @@ operation rebuilds only the title reader. An unhosted widget's
 optional lookup returns no fake window. All 20 focused native tests
 passed.
 
-:476 and :1118 remain partial: Incular returns retained window data
-with a live identity, rather than Dart's controller type; the native
-view also starts unactivated until the host confirms it, unlike the
-reference stub's initial true.
+:476 and :1118 were rerun with required/optional scope and activation
+controls. The final [host acknowledgment comparison](#activation-needs-a-current-host-acknowledgment)
+records native typed identity and the different initial activation default.
 
 ## Optional window mode lookups
 
@@ -50,3 +49,39 @@ unhosted lookup, not the other Flutter controller subclasses.
 
 The focused native window-scope, implicit view, platform focus-binding,
 and window-control tests all passed.
+
+
+## Activation needs a current host acknowledgment
+
+The pinned regular-window cases :476, :576, :1118 and :1228 all passed
+unchanged. The six focused native targets passed 34 tests.
+
+Required and optional lookups in a genuine mounted native window
+return the same retained window identity and scope, rather than the
+Flutter test's controller instance. An unhosted optional lookup returns
+none. The native view starts unactivated until a host focus event;
+the Flutter stub reports true on the initial frame. The regular
+required and optional lookups and required activation case are paired
+mismatches. Optional activation :1228 was already recorded.
+
+The focused native regression found an activated window could remain
+active after a confirmed hidden event when no separate focus loss
+arrived. Confirmed hide, minimize and terminal close now revoke
+activation and synchronize the runtime's window-focus environment.
+A visibility request alone is not acknowledgment. Restore or show
+does not manufacture focus: the scope becomes active again only after
+a fresh focus event. These changes do not synthesize a structured
+view traversal request on hide or restore.
+
+```sh
+prefix='Windowing isWindowingEnabled is true'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/windowing_test.dart \
+  "$prefix Can access WindowScope.of for regular windows" \
+  "$prefix Can access WindowScope.maybeOf for regular windows" \
+  "$prefix Can access WindowScope.isActivatedOf for regular windows" \
+  "$prefix Can access WindowScope.maybeIsActivatedOf for regular windows"
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_window_scope --test flutter350_auxiliary_window_scope \
+  --test flutter350_multi_view_binding --test flutter350_view_focus_binding \
+  --test flutter350_view_focus_entry --test window_control -- --test-threads=1
+```
