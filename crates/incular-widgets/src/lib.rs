@@ -63,6 +63,7 @@ mod environment;
 mod glyph_icon;
 mod icon_theme;
 mod explicit_animations;
+mod expansible;
 pub mod extensions;
 mod stateful_builder;
 mod text_selection_gestures;
@@ -550,8 +551,9 @@ pub use tweens::{
     DecorationTween, EdgeInsetsDirectionalTween, EdgeInsetsTween, LerpTween,
     OptionalBorderRadiusTween, OptionalBorderTween, TextStyleTween,
 };
+pub use expansible::{Expansible, ExpansibleController};
 pub use utilities::{
-    Banner, BannerLocation, CheckedModeBanner, ErrorWidget, Expansible, PerformanceOverlay,
+    Banner, BannerLocation, CheckedModeBanner, ErrorWidget, PerformanceOverlay,
 };
 
 // Internal implementation aliases.  These names are deliberately

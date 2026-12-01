@@ -375,6 +375,7 @@ pub mod prelude {
         DraggableScrollableState, DraggableSheetDelta, DraggableSheetExtent,
         DraggableSizeAnimation, DraggableSnap, DraggableSnapTarget, DualTransitionBuilder,
         EditableText, ErrorWidget, ExcludeFocus, ExcludeFocusTraversal, Expanded, Expansible,
+        ExpansibleController,
         FadeInImage, FadeInImageTransition, FadeTransition, FittedBox, Flex, Flexible, Flow, FlowDelegate,
         FlowPaintingContext, FlutterLogo, FlutterLogoDecoration, FlutterLogoLayout, FlutterLogoStyle, Focus, FocusManager,
         FocusNode, FocusScope, FocusScopeNode, FocusTraversalCandidate, FocusTraversalGroup, FocusTraversalOrder,

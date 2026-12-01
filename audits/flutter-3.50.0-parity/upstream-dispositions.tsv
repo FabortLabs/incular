@@ -7557,3 +7557,16 @@ packages/flutter/test/widgets/scrollbar_test.dart	3032	Flinging a horizontal scr
 packages/flutter/test/widgets/scrollbar_test.dart	2035	Scrollbar will not flip axes based on notification is there is a scroll controller	paired-match	upstream-raw-scrollbar-notifications.md
 packages/flutter/test/widgets/scrollbar_test.dart	2098	notificationPredicate depth test.	paired-match	upstream-raw-scrollbar-notifications.md
 packages/flutter/test/widgets/scrollbar_test.dart	3561	Drag horizontal and vertical scrollbars	paired-match	upstream-raw-scrollbar-notifications.md
+packages/flutter/test/widgets/expansible_test.dart	9	Controller expands and collapses the widget	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	36	Can listen to the expansion state	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	77	Can set expansible to be initially expanded	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	111	Can compose header and body with expansibleBuilder	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	155	Respects maintainState	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	200	Respects animation duration and curves	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	251	ExpansionTile can accept a new controller	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	306	Expansible can accept a new controller with a different state	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	359	Respects animationStyle duration and curves	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	412	AnimationStyle takes precedence over deprecated properties	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	454	AnimationStyle.noAnimation disables animation	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	485	Expansible does not crash at zero area	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/expansible_test.dart	507	Controller can be toggled	paired-match	upstream-expansible.md
