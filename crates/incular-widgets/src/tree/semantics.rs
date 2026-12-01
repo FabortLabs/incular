@@ -681,6 +681,7 @@ impl WidgetTree {
             let can_own_sliver_labels = self.sliver_label_annotation_candidate(visit.element, entry);
             let can_own_validation = can_own_validation_labels(entry);
             let can_own_button_labels = can_own_button_labels(entry);
+            let owns_index = matches!(entry.widget.kind(), WidgetKind::IndexedSemantics { .. });
             let merges_child_fragments = merges_inline
                 || absorbs_descendant_semantics(entry)
                 || merges_nested_text
@@ -718,7 +719,8 @@ impl WidgetTree {
                         || can_own_sliver_labels
                         || can_own_controls
                         || can_own_validation
-                        || can_own_button_labels)
+                        || can_own_button_labels
+                        || owns_index)
                         && dirty.has_descendant_content(),
                 own_bounds: visit.force_bounds || dirty.own_bounds(),
                 bounds_below: visit.force_bounds || dirty.bounds_below(),
@@ -1236,6 +1238,41 @@ impl WidgetTree {
         }
     }
 
+    /// An index applies to one semantic item, not to each of its independent
+    /// child nodes. A single semantic boundary can carry the index itself;
+    /// several explicit boundaries need a common owner. Stop at each explicit
+    /// boundary, so its descendants do not count as additional sibling items.
+    fn indexed_item_has_independent_children(&self, element: ElementId, entry: &Element) -> bool {
+        fn visit(tree: &WidgetTree, element: ElementId, count: &mut u8) -> bool {
+            let Some(entry) = tree.elements.get(element.0) else {
+                return false;
+            };
+            if !tree.can_contribute_merged_semantics(entry) {
+                return false;
+            }
+            if entry
+                .widget
+                .semantic_properties()
+                .explicit
+                .as_ref()
+                .is_some_and(|node| node.state.container || node.state.explicit_child_nodes)
+            {
+                *count += 1;
+                return *count == 2;
+            }
+            tree.semantic_children(element, entry)
+                .iter()
+                .copied()
+                .any(|child| visit(tree, child, count))
+        }
+
+        let mut count = 0;
+        self.semantic_children(element, entry)
+            .iter()
+            .copied()
+            .any(|child| visit(self, child, &mut count))
+    }
+
     /// Collects `visit.element`'s semantic node, if any, and queues its
     /// semantic children in reverse so they pop in logical order.
     fn collect_semantics_inner(
@@ -1598,9 +1635,9 @@ impl WidgetTree {
             );
             return;
         }
-        // IndexedSemantics is a transparent render object. Its explicit index
-        // wins over an automatically supplied sliver index and is carried
-        // through transparent wrappers until the first semantic node emits.
+        // IndexedSemantics supplies one explicit index. It overrides automatic
+        // sliver indexing and travels through transparent wrappers unless
+        // this item needs its own node to hold separate child boundaries.
         let mut collection = collection;
         let explicit_index = match (entry.widget.kind(), entry.widget.key()) {
             (WidgetKind::IndexedSemantics { index, .. }, _) => Some(*index),
@@ -1821,6 +1858,13 @@ impl WidgetTree {
             WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. } => {
                 let (state, actions) = semantic_scroll_state_and_actions(render.object.kind());
                 (Some(SemanticRole::ScrollView), None, None, state, actions)
+            }
+            WidgetKind::IndexedSemantics { .. }
+                if scope.content
+                    && !outside_semantic_scope
+                    && self.indexed_item_has_independent_children(element, entry) =>
+            {
+                (Some(SemanticRole::GenericContainer), None, None, SemanticState::default(), vec![])
             }
             kind @ (WidgetKind::Gesture { .. } | WidgetKind::RawInput { .. }) => {
                 let policy = entry.widget.semantic_properties().callbacks.gesture_policy;

@@ -8132,3 +8132,9 @@ packages/flutter/test/widgets/app_test.dart	151	Title is not created if title is
 packages/flutter/test/widgets/app_test.dart	946	WidgetsApp calls setFrameworkHandlesBack only when app is ready	partial-match	upstream-navigator-android-back-ownership.md#activity-readiness-and-predictive-back-publication
 packages/flutter/test/widgets/widget_inspector_test.dart	286	WidgetInspector does not crash at zero area	paired-match	upstream-widget-inspector-geometry.md#collapsed-and-zero-area-inspector-targets
 packages/flutter/test/widgets/widget_inspector_test.dart	587	WidgetInspector non-invertible transform regression test	paired-match	upstream-widget-inspector-geometry.md#collapsed-and-zero-area-inspector-targets
+packages/flutter/test/widgets/scrollable_semantics_traversal_order_test.dart	12	Traversal Order of SliverList	paired-match	upstream-scrollable-semantics-traversal.md#exact-fixtures
+packages/flutter/test/widgets/scrollable_semantics_traversal_order_test.dart	162	Traversal Order of SliverFixedExtentList	paired-match	upstream-scrollable-semantics-traversal.md#exact-fixtures
+packages/flutter/test/widgets/scrollable_semantics_traversal_order_test.dart	283	Traversal Order of SliverGrid	paired-match	upstream-scrollable-semantics-traversal.md#exact-fixtures
+packages/flutter/test/widgets/scrollable_semantics_traversal_order_test.dart	395	Traversal Order of List of individual slivers	paired-match	upstream-scrollable-semantics-traversal.md#exact-fixtures
+packages/flutter/test/widgets/scrollable_semantics_traversal_order_test.dart	509	Traversal Order of in a SingleChildScrollView	paired-match	upstream-scrollable-semantics-traversal.md#exact-fixtures
+packages/flutter/test/widgets/scrollable_semantics_traversal_order_test.dart	592	Traversal Order with center child	paired-match	upstream-scrollable-semantics-traversal.md#exact-fixtures
