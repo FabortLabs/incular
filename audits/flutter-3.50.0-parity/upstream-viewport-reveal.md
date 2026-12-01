@@ -374,3 +374,42 @@ INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular-parity-h
   --test shrinkwrap_clip_pixels -- --test-threads=1 \
   --exact clipped_overscrolled_text_matches_the_pinned_flutter_frame
 ```
+
+## Reversed, shrink-wrapped and centered ensureVisible
+
+All nine remaining unchanged `widgets/ensure_visible_test.dart`
+registrations pass on pinned Flutter. Four reversed ListView cases
+cover both axes, with and without shrink wrapping, from the exact
+starting offsets. Matching native tests measure logical leading and
+trailing edges after jumps and one-second animations. Already-visible
+items stay still under the keep-visible policy; the first item outside
+the opposite viewport edge moves into view, then returning to item zero
+restores the initial geometry. The two forward shrink-wrap cases also
+match the original clamped ends and animation results.
+
+The transformed 100 × 100 descendant lands at the visible edges
+of the viewport within 0.1 logical pixel after a half-turn. A centered
+sliver viewport can reveal the full box inside an adapter using signed
+offsets, moving from −125 to −200 and −225 to −400. Another viewport
+tests all seven immediate alignments and the two timed reveals across
+both sides of its keyed center. Actual retained bounds are checked
+after scrolling; no case substitutes a calculated offset for the
+mounted result. The different scroll wrapper API does not change
+these geometry observations. Fourteen focused native cases passed.
+
+```sh
+r=audits/flutter-3.50.0-parity/run-reference-linux.sh
+bash "$r" upstream widgets/ensure_visible_test.dart \
+  'ListView ListView ensureVisible Axis.vertical reverse' \
+  'ListView ListView ensureVisible Axis.horizontal reverse' \
+  'ListView ListView ensureVisible negative child' \
+  'ListView ListView ensureVisible rotated child' \
+  'Scrollable with center ensureVisible'
+bash "$r" upstream widgets/ensure_visible_test.dart \
+  'ListView shrinkWrap ListView ensureVisible Axis.vertical' \
+  'ListView shrinkWrap ListView ensureVisible Axis.horizontal' \
+  'ListView shrinkWrap ListView ensureVisible Axis.vertical reverse' \
+  'ListView shrinkWrap ListView ensureVisible Axis.horizontal reverse'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_ensure_visible_upstream_parity -- --test-threads=1
+```

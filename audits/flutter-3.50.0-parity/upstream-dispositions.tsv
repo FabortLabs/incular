@@ -7712,3 +7712,12 @@ packages/flutter/test/widgets/constrained_box_test.dart	196	ConstrainedBox intri
 packages/flutter/test/widgets/constrained_box_test.dart	231	ConstrainedBox intrinsics - minWidth - with infinite height	paired-match	upstream-constrained-box-intrinsics.md#infinite-axes
 packages/flutter/test/widgets/constrained_box_test.dart	266	ConstrainedBox intrinsics - infinite	paired-match	upstream-constrained-box-intrinsics.md#infinite-axes
 packages/flutter/test/widgets/constrained_box_test.dart	299	ConstrainedBox does not crash at zero area	paired-match	upstream-constrained-box-intrinsics.md#finite-bounds-and-the-placeholder
+packages/flutter/test/widgets/ensure_visible_test.dart	466	ListView ensureVisible Axis.vertical reverse	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
+packages/flutter/test/widgets/ensure_visible_test.dart	542	ListView ensureVisible Axis.horizontal reverse	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
+packages/flutter/test/widgets/ensure_visible_test.dart	623	ListView ensureVisible negative child	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
+packages/flutter/test/widgets/ensure_visible_test.dart	681	ListView ensureVisible rotated child	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
+packages/flutter/test/widgets/ensure_visible_test.dart	736	ListView ensureVisible Axis.vertical	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
+packages/flutter/test/widgets/ensure_visible_test.dart	772	ListView ensureVisible Axis.horizontal	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
+packages/flutter/test/widgets/ensure_visible_test.dart	808	ListView ensureVisible Axis.vertical reverse	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
+packages/flutter/test/widgets/ensure_visible_test.dart	884	ListView ensureVisible Axis.horizontal reverse	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
+packages/flutter/test/widgets/ensure_visible_test.dart	967	ensureVisible	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
