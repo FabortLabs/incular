@@ -1393,7 +1393,7 @@ impl TextEngine {
         self.tick_pools();
         debug_assert!(self.placeholders.is_empty());
         self.placeholders.extend_from_slice(placeholders);
-        let layout = self.shape_and_wrap_with_ellipsis(text, base, options, runs, marker);
+        let layout = self.shape_and_wrap_with_ellipsis(text, base, options, runs, marker, true);
         self.placeholders.clear();
         Arc::new(layout)
     }
@@ -1542,6 +1542,23 @@ impl TextEngine {
             self.cache.put(key, layout.clone());
         }
         layout
+    }
+
+    /// Shapes short-lived display text without looking it up or retaining it
+    /// in the paragraph, document, unwrapped or shaped-layout pools. Use this
+    /// only for geometry that may contain an intentionally transient secret.
+    /// The caller still owns the resulting glyph geometry and its lifetime.
+    #[doc(hidden)]
+    pub fn layout_ephemeral(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        options: TextLayoutOptions,
+    ) -> Arc<TextLayout> {
+        self.diagnostics.layouts_requested += 1;
+        self.sync_application_fonts();
+        self.tick_pools();
+        Arc::new(self.shape_and_wrap_with_ellipsis(text, style, options, &[], "\u{2026}", false))
     }
 
     /// Shapes `text`, or returns a layout shaped for the same text at another
@@ -1884,7 +1901,7 @@ impl TextEngine {
         options: TextLayoutOptions,
         runs: &[StyledTextRun],
     ) -> TextLayout {
-        self.shape_and_wrap_with_ellipsis(text, style, options, runs, "\u{2026}")
+        self.shape_and_wrap_with_ellipsis(text, style, options, runs, "\u{2026}", true)
     }
 
     fn shape_and_wrap_with_ellipsis(
@@ -1894,6 +1911,7 @@ impl TextEngine {
         options: TextLayoutOptions,
         runs: &[StyledTextRun],
         marker: &str,
+        retain_shaping: bool,
     ) -> TextLayout {
         // Without an explicit cap Flutter's ellipsis does not introduce
         // soft breaks. Preserve hard lines up through the first line that
@@ -1918,6 +1936,7 @@ impl TextEngine {
             options.strut,
             runs,
             None,
+            retain_shaping,
         );
         let first_overwide = options.max_width.filter(|_| unlimited_ellipsis).and_then(|width| {
             layout.lines.iter().position(|line| line.width > width)
@@ -1943,7 +1962,7 @@ impl TextEngine {
             TextOverflow::Visible => layout,
             TextOverflow::Clip | TextOverflow::Fade => clipped_layout(layout, limit),
             TextOverflow::Ellipsis => {
-                self.ellipsized_layout(text, style, options, limit, runs, &layout, marker)
+                self.ellipsized_layout(text, style, options, limit, runs, &layout, marker, retain_shaping)
             }
         }
     }
@@ -1961,6 +1980,7 @@ impl TextEngine {
         runs: &[StyledTextRun],
         initial: &TextLayout,
         marker: &str,
+        retain_shaping: bool,
     ) -> TextLayout {
         if limit == 0 {
             return clipped_layout(
@@ -1975,6 +1995,7 @@ impl TextEngine {
                     options.strut,
                     &[],
                     None,
+                    retain_shaping,
                 ),
                 0,
             );
@@ -2018,6 +2039,7 @@ impl TextEngine {
                 options.strut,
                 &clipped_runs,
                 (end != 0).then_some(end),
+                retain_shaping,
             );
             let fits_width = options.max_width.is_none_or(|width| {
                 shaped
@@ -2051,6 +2073,7 @@ impl TextEngine {
                 options.strut,
                 &clipped_runs,
                 None,
+                retain_shaping,
             )
         }
     }
@@ -2161,35 +2184,35 @@ impl TextEngine {
         strut: Option<TextStrut>,
         runs: &[StyledTextRun],
         shaping_boundary: Option<usize>,
+        retain_shaping: bool,
     ) -> TextLayout {
         // Shaping does not depend on the wrap width; only line breaking and
         // alignment do. A wrapping paragraph keeps its shaped layout so a new
         // width re-breaks it instead of shaping it again.
-        let shaping_key = LayoutKey::new(
-            text,
-            style,
-            TextLayoutOptions {
-                max_width: max_width.map(|_| 1.),
-                align: TextAlign::Start,
-                text_direction,
-                soft_wrap: true,
-                max_lines: None,
-                overflow: TextOverflow::Visible,
-                height_behavior: TextHeightBehavior::default(),
-                strut: None,
-            },
-            self.generation,
-        );
-        // The shaped pool keys on one style and plain text, so styled
-        // paragraphs and inline boxes never share a pooled shaping.
-        // A paragraph with a synthetic shaping boundary is not equivalent
-        // to the same text typed as one ordinary shaping run.
-        let pooled = runs.is_empty() && self.placeholders.is_empty() && shaping_boundary.is_none();
-        let reused = if pooled {
-            self.shaped.take(&shaping_key)
-        } else {
-            None
-        };
+        // Do not even construct a key for transient or styled input.
+        // The key owns text and should never receive an ephemeral character.
+        let shaping_key = (retain_shaping
+            && runs.is_empty()
+            && self.placeholders.is_empty()
+            && shaping_boundary.is_none())
+        .then(|| {
+            LayoutKey::new(
+                text,
+                style,
+                TextLayoutOptions {
+                    max_width: max_width.map(|_| 1.),
+                    align: TextAlign::Start,
+                    text_direction,
+                    soft_wrap: true,
+                    max_lines: None,
+                    overflow: TextOverflow::Visible,
+                    height_behavior: TextHeightBehavior::default(),
+                    strut: None,
+                },
+                self.generation,
+            )
+        });
+        let reused = shaping_key.as_ref().and_then(|key| self.shaped.take(key));
         let mut layout = match reused {
             Some(layout) => {
                 self.diagnostics.shapes_reused += 1;
@@ -2224,7 +2247,7 @@ impl TextEngine {
         break_and_align(&mut layout);
         // A middle placeholder is centred on its font's metrics, which are
         // known only once the paragraph is shaped.
-        if !pooled && center_middle_boxes(&mut layout, &self.placeholders) {
+        if !self.placeholders.is_empty() && center_middle_boxes(&mut layout, &self.placeholders) {
             break_and_align(&mut layout);
         }
 
@@ -2282,8 +2305,10 @@ impl TextEngine {
             }
             translated.metrics.size.width = 0.0;
         }
-        if pooled && layout.len() > 1 {
-            self.shaped.put(shaping_key, layout);
+        if let Some(key) = shaping_key
+            && layout.len() > 1
+        {
+            self.shaped.put(key, layout);
         }
         translated
     }
