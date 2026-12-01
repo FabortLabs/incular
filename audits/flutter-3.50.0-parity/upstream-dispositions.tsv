@@ -8043,3 +8043,6 @@ packages/flutter/test/widgets/framework_test.dart	1203	Defunct setState throws e
 packages/flutter/test/widgets/framework_test.dart	1225	setState() after dispose() error explains asynchronous causes	paired-match	upstream-state-setter-disposal.md
 packages/flutter/test/widgets/framework_test.dart	1256	State toString	reference-ran-incular-open	upstream-state-setter-disposal.md
 packages/flutter/test/widgets/framework_test.dart	1261	debugPrintGlobalKeyedWidgetLifecycle control test	paired-match	upstream-global-key-lifecycle-trace.md
+packages/flutter/test/widgets/framework_test.dart	1508	StatelessWidget	paired-match	upstream-build-context-phase.md
+packages/flutter/test/widgets/framework_test.dart	1523	StatefulWidget	partial-match	upstream-build-context-phase.md
+packages/flutter/test/widgets/framework_test.dart	1592	RenderObjectWidget	reference-ran-incular-open	upstream-build-context-phase.md

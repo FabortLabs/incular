@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- BuildContext's debug build-phase flag distinguishes actual widget
+  builds from dependency effects and external inspection.
+
 - Opt-in global key tracing distinguishes deactivation, adoption, and
   final discard without retaining disposed widgets.
 

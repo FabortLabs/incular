@@ -360,6 +360,8 @@ pub(crate) struct LayoutConfigurationFailure {
 pub struct BuildContext<'a> {
     inner: &'a DependencyContext,
     location: Option<ContextLocation<'a>>,
+    #[cfg(debug_assertions)]
+    doing_build: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -376,6 +378,8 @@ impl<'a> BuildContext<'a> {
         Self {
             inner,
             location: None,
+            #[cfg(debug_assertions)]
+            doing_build: false,
         }
     }
 
@@ -391,6 +395,40 @@ impl<'a> BuildContext<'a> {
                 element,
                 in_layout_build: true,
             }),
+            #[cfg(debug_assertions)]
+            doing_build: true,
+        }
+    }
+
+    pub(super) fn for_dependency_effect(
+        inner: &'a DependencyContext,
+        tree: &'a WidgetTree,
+        element: ElementId,
+    ) -> Self {
+        Self {
+            inner,
+            location: Some(ContextLocation {
+                tree,
+                element,
+                in_layout_build: true,
+            }),
+            #[cfg(debug_assertions)]
+            doing_build: false,
+        }
+    }
+
+    /// Whether this context is currently executing its widget build callback.
+    /// Dependency effects and retained tree inspections report false.
+    /// Always false in release builds.
+    #[must_use]
+    pub fn debug_doing_build(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.doing_build
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
         }
     }
 
@@ -418,6 +456,8 @@ impl<'a> BuildContext<'a> {
                 element,
                 in_layout_build: false,
             }),
+            #[cfg(debug_assertions)]
+            doing_build: false,
         })
     }
 

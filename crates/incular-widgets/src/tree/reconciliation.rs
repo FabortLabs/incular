@@ -2809,7 +2809,7 @@ impl WidgetTree {
         }
         let context = state.context.clone();
         context.build(|inner| {
-            let context = BuildContext::for_layout_builder(inner, self, id);
+            let context = BuildContext::for_dependency_effect(inner, self, id);
             effect(&context);
         });
     }
