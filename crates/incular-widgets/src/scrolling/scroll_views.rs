@@ -2263,9 +2263,13 @@ impl PageView {
     #[must_use]
     pub fn custom(delegate: impl SliverChildDelegate + 'static) -> Self {
         let delegate: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
-        let (count, builder) = delegate_builder(delegate.clone());
-        Self::builder(count, builder)
-            .find_child_index_callback(move |key| delegate.find_index_by_key(key))
+        let (count, builder) = lazy_delegate_builder(delegate.clone());
+        let build = move |index| builder.build(index);
+        let view = match count {
+            Some(count) => Self::builder(count, build),
+            None => Self::builder_unbounded(build),
+        };
+        view.find_child_index_callback(move |key| delegate.find_index_by_key(key))
     }
 
     /// Resolves a previously materialized [`Widget::key`] after reordering

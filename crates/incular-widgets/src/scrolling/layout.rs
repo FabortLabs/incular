@@ -2832,6 +2832,10 @@ impl RenderSliver for ViewportExtentRenderSliver {
             })
     }
 
+    fn has_open_trailing_extent(&self) -> bool {
+        self.open_end_lower_bound.is_some()
+    }
+
     fn child_count(&self) -> Option<usize> {
         self.open_end_lower_bound.is_none().then_some(self.item_count)
     }

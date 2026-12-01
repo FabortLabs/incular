@@ -608,6 +608,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- `PageView::custom` discovers an uncounted delegate's end during
+  layout and can stop at a missing child before a declared count.
+
 - `GridView::custom` and regular `SliverGrid` child delegates stay
   lazy, honor an early missing tile, and retain keys across rows when
   the application provides an index lookup.
