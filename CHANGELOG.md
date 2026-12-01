@@ -709,7 +709,9 @@ a version and date when publishing.
 - Duplicate GlobalKeys report both known parents in declaration order.
   Use GlobalKey::with_debug_label for a diagnostic label, and add
   a parents binding or a '..' field pattern when matching
-  TreeError::DuplicateGlobalKey.
+  TreeError::DuplicateGlobalKey. Duplicate sibling keys also describe the
+  incoming parent and include Stack layout settings. Patterns on
+  TreeError::DuplicateKey can bind parent_description or use '..'.
 
 - InheritedModel looks through nested providers for the requested aspect
   and updates retained dependents when a nearer provider gains support. Each

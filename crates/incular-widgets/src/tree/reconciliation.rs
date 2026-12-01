@@ -2067,7 +2067,7 @@ impl WidgetTree {
         desired: &[&Widget],
         retain_departures: bool,
     ) -> Result<Vec<ElementId>, TreeError> {
-        self.check_keys_borrowed(Some(parent), desired.iter().copied())?;
+        self.check_keys_borrowed(Some(parent), None, desired.iter().copied())?;
         self.diagnostics.child_list_scans += 1;
         let mut start = 0;
         let mut old_end = previous.len();
@@ -2480,7 +2480,7 @@ impl WidgetTree {
         // Sibling widget keys share the static path's uniqueness
         // contract: duplicates fail here, before any mutation, rather
         // than aliasing one element twice or mounting silently.
-        self.check_keys_borrowed(Some(owner), desired.iter().map(|child| &child.widget))?;
+        self.check_keys_borrowed(Some(owner), None, desired.iter().map(|child| &child.widget))?;
         // Transaction-local keyed index over retained widget keys. Each
         // old element is filed once and keyed moves pop, so an old
         // element is handed out at most once without rescanning.
@@ -4084,19 +4084,20 @@ impl WidgetTree {
             // still go through the tree-wide validation and graft registry.
             let (decorations, cells) =
                 children.split_at(row_decoration_slots.as_ref().map_or(0, |slots| slots.len()));
-            self.check_keys_borrowed(parent, decorations.iter())?;
+            self.check_keys_borrowed(parent, Some(widget), decorations.iter())?;
             for row in cells.chunks((*columns).max(1)) {
-                self.check_keys_borrowed(parent, row.iter())?;
+                self.check_keys_borrowed(parent, Some(widget), row.iter())?;
             }
             Ok(())
         } else {
-            self.check_keys_borrowed(parent, widget.children_refs())
+            self.check_keys_borrowed(parent, Some(widget), widget.children_refs())
         }
     }
 
     pub(super) fn check_keys_borrowed<'a>(
         &self,
         parent: Option<ElementId>,
+        descriptor: Option<&Widget>,
         widgets: impl IntoIterator<Item = &'a Widget>,
     ) -> Result<(), TreeError> {
         // Small child lists compare keys pairwise from an inline buffer;
@@ -4105,6 +4106,9 @@ impl WidgetTree {
         let duplicate = |key: &Key| TreeError::DuplicateKey {
             key: key.clone(),
             parent,
+            parent_description: descriptor
+                .or_else(|| parent.and_then(|id| self.elements.get(id.0).map(|node| &node.widget)))
+                .map(super::global_keys::sibling_parent_description),
         };
         let mut inline: [Option<&Key>; INLINE] = [None; INLINE];
         let mut count = 0;

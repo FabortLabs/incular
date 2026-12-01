@@ -19,8 +19,14 @@ own the key when the update is rejected. The initial-mount version
 (:374) checks the same diagnostic and a reusable tree with no leaked
 claim.
 
-Same-parent sibling diagnostics (:454 and :488) are still partial:
-they preserve the offending key and typed conflict, but do not yet
-show Flutter's full Stack description. Claims across separately
-generated builder outputs may still fall back to a diagnostic without
-both parent descriptions.
+The same-parent sibling reports (:454 and :488) now also match
+the complete Flutter diagnostic. The incoming Stack prints default
+directional alignment, explicit text direction, and fit. The native
+test verifies changed alignment, direction, fit, and clip values as
+well, so the message does not use the old descriptor or fixed text.
+Both rejected updates retain the original element and render object.
+The four pinned diagnostics and 29 focused native reconciliation,
+validation, and error-policy checks passed.
+
+Cross-branch claims from separately generated builder outputs can
+still fall back to a diagnostic without both parent descriptions.

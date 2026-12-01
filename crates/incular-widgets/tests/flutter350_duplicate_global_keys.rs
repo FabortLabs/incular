@@ -192,3 +192,63 @@ fn duplicate_on_type_changing_update_names_both_parents_and_keeps_the_old_owner(
     check_old_tree(&mut tree, root, &key, owner, &children, count);
     assert_eq!(tree.render_id(owner), render);
 }
+
+#[test]
+fn duplicate_siblings_report_the_incoming_stack_and_preserve_the_existing_child() {
+    use ChildKind::*;
+    use incular_config::{Alignment, Clip, StackFit, TextDirection};
+
+    let global = GlobalKey::with_debug_label("problematic");
+    let key = Key::Global(global);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            Stack::new([child(Container, global)])
+                .text_direction(TextDirection::Ltr)
+                .into(),
+        )
+        .unwrap();
+    layout(&mut tree);
+    let owner = tree.element_with_key(&key).unwrap();
+    let render = tree.render_id(owner);
+    let children = tree.children(root).unwrap().to_vec();
+    let count = tree.element_count();
+    for kind in [Box, Container] {
+        let rejected = Stack::new([child(kind, global), child(Placeholder, global)])
+            .text_direction(TextDirection::Ltr);
+        let error = tree.update(root, rejected.into()).unwrap_err();
+        assert!(matches!(
+            &error,
+            TreeError::DuplicateKey { key: actual, parent_description: Some(owner), .. }
+                if *actual == key
+                    && owner.as_ref() == "Stack(alignment: AlignmentDirectional.topStart, textDirection: ltr, fit: loose)"
+        ));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                concat!(
+                    "Duplicate keys found.\n",
+                    "If multiple keyed widgets exist as children of another widget, they must have unique keys.\n",
+                    "Stack(alignment: AlignmentDirectional.topStart, textDirection: ltr, fit: loose) ",
+                    "has multiple children with key [GlobalKey#{:05x} problematic].",
+                ),
+                global.id() & 0xfffff
+            )
+        );
+        check_old_tree(&mut tree, root, &key, owner, &children, count);
+        assert_eq!(tree.render_id(owner), render);
+    }
+
+    let custom = Stack::new([child(Box, global), child(Placeholder, global)])
+        .alignment(Alignment::BOTTOM_RIGHT)
+        .text_direction(TextDirection::Rtl)
+        .fit(StackFit::Expand)
+        .clip_behavior(Clip::AntiAlias);
+    let error = tree.update(root, custom.into()).unwrap_err();
+    assert!(matches!(
+        error,
+        TreeError::DuplicateKey { parent_description: Some(owner), .. }
+            if owner.as_ref() == "Stack(alignment: Alignment.bottomRight, textDirection: rtl, fit: expand, clipBehavior: antiAlias)"
+    ));
+    check_old_tree(&mut tree, root, &key, owner, &children, count);
+}

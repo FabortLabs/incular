@@ -412,3 +412,57 @@ pub(super) fn format_duplicate_global_key(key: &Key, parents: Option<&[String; 2
         None => format!("duplicate global key {key} in one build"),
     }
 }
+
+pub(super) fn sibling_parent_description(parent: &Widget) -> Box<str> {
+    let mut description = parent_description(parent);
+    if let WidgetKind::Stack {
+        alignment,
+        text_direction,
+        fit,
+        clip_behavior,
+        ..
+    } = parent.kind()
+    {
+        use std::fmt::Write as _;
+        let alignment = alignment.unwrap_or(crate::AlignmentGeometry::TOP_START);
+        let _ = write!(description, "(alignment: {alignment}");
+        if let Some(direction) = text_direction {
+            description.push_str(match direction {
+                TextDirection::Ltr => ", textDirection: ltr",
+                TextDirection::Rtl => ", textDirection: rtl",
+            });
+        }
+        description.push_str(match fit {
+            StackFit::Loose => ", fit: loose",
+            StackFit::Expand => ", fit: expand",
+            StackFit::Passthrough => ", fit: passthrough",
+        });
+        description.push_str(match clip_behavior {
+            Clip::None => ", clipBehavior: none",
+            Clip::HardEdge => "",
+            Clip::AntiAlias => ", clipBehavior: antiAlias",
+            Clip::AntiAliasWithSaveLayer => ", clipBehavior: antiAliasWithSaveLayer",
+        });
+        description.push(')');
+    }
+    description.into_boxed_str()
+}
+
+pub(super) fn format_duplicate_sibling_key(
+    key: &Key,
+    parent: Option<ElementId>,
+    parent_description: Option<&str>,
+) -> String {
+    match parent_description {
+        Some(owner) => {
+            let key = key_description(key);
+            format!(
+                "Duplicate keys found.\nIf multiple keyed widgets exist as children of another widget, they must have unique keys.\n{owner} has multiple children with key {key}."
+            )
+        }
+        None => format!(
+            "duplicate sibling key {key:?}{}",
+            parent.map_or_else(String::new, |parent| format!(" under parent {parent:?}"))
+        ),
+    }
+}

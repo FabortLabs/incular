@@ -316,11 +316,13 @@ pub enum TreeError {
     InvalidSemanticTraversalParent { parent: ElementId, child: ElementId },
     #[error("the source and destination are not in the same render tree")]
     UnrelatedRenderTrees,
-    #[error(
-        "duplicate sibling key {key:?}{}",
-        .parent.map_or_else(String::new, |parent| format!(" under parent {parent:?}"))
-    )]
-    DuplicateKey { key: Key, parent: Option<ElementId> },
+    #[error("{}", global_keys::format_duplicate_sibling_key(.key, *.parent, .parent_description.as_deref()))]
+    DuplicateKey {
+        key: Key,
+        parent: Option<ElementId>,
+        /// Description of the incoming parent, even before it has an element.
+        parent_description: Option<Box<str>>,
+    },
     /// Two widgets carry the same [`GlobalKey`] in one build. Flutter
     /// reports the same as a duplicate `GlobalKey` in the widget tree.
     #[error("{}", global_keys::format_duplicate_global_key(.key, .parents.as_deref()))]
