@@ -147,3 +147,109 @@ fn relative_positioned_transition_propagates_all_four_insets_to_the_stack() {
         assert_eq!(tree.element_with_key(&LEAF), Some(retained));
     }
 }
+
+#[test]
+fn size_transition_clamps_negative_samples_without_scaling_the_cross_axis() {
+    use incular_animation::{DoubleAnimation, LinearTween};
+    use incular_config::Axis;
+    use incular_widgets::SizeTransition;
+    for (axis, cross) in [(Axis::Vertical, 2.), (Axis::Horizontal, 1.)] {
+        let drive = controller();
+        let motion = DoubleAnimation::from(drive.clone()).drive(LinearTween {
+            begin: -1.0_f32,
+            end: 1.,
+        });
+        let transition = SizeTransition::new(
+            motion,
+            Widget::box_(Size::new(100., 100.), Color::WHITE).with_key(LEAF),
+        )
+        .axis(axis)
+        .fixed_cross_axis_size_factor(cross);
+        let mut tree = mount(Widget::from(transition).with_key(TRANSITION));
+        for (sample, extent) in [(0., 0.), (0.5, 0.), (0.75, 50.), (1., 100.)] {
+            drive.set_value(sample);
+            frame(&mut tree, Constraints::loose(VIEW));
+            assert_eq!(
+                bounds(&tree, &TRANSITION).size,
+                axis.size(extent, 100. * cross)
+            );
+            assert_eq!(bounds(&tree, &LEAF).size, Size::new(100., 100.));
+        }
+    }
+}
+
+#[test]
+fn size_transition_keeps_the_cross_axis_size_on_expansion_and_collapse() {
+    use incular_config::Axis;
+    use incular_widgets::{SizeTransition, SizedBox};
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        let drive = controller();
+        let transition =
+            SizeTransition::new(drive.clone(), SizedBox::new().width(100.).height(100.))
+                .axis(axis)
+                .fixed_cross_axis_size_factor(1.);
+        let mut tree = mount(Center::new(
+            Widget::from(SizedBox::new().child(transition)).with_key(TRANSITION),
+        ));
+        for sample in [0., 0.5, 1., 0.5, 0.] {
+            drive.set_value(sample);
+            frame(&mut tree, Constraints::tight(VIEW));
+            assert_eq!(
+                bounds(&tree, &TRANSITION).size,
+                axis.size(100. * sample, 100.)
+            );
+        }
+    }
+}
+
+#[test]
+fn explicit_size_transition_alignment_is_physical_while_the_default_remains_directional() {
+    use incular_widgets::SizeTransition;
+    for explicit in [false, true] {
+        let drive = controller();
+        let mut transition = SizeTransition::new(
+            drive.clone(),
+            Widget::box_(Size::new(100., 100.), Color::WHITE).with_key(LEAF),
+        )
+        .fixed_cross_axis_size_factor(2.);
+        if explicit {
+            transition = transition.alignment(Alignment::TOP_LEFT);
+        }
+        let mut tree = mount(Directionality::new(
+            TextDirection::Rtl,
+            Widget::from(transition).with_key(TRANSITION),
+        ));
+        for sample in [0., 0.5, 1.] {
+            drive.set_value(sample);
+            frame(&mut tree, Constraints::loose(VIEW));
+            let (x, y) = if explicit {
+                (0., 0.)
+            } else {
+                (100., 50. * (sample - 1.))
+            };
+            assert_eq!(bounds(&tree, &LEAF), rect(x, y, 100., 100.));
+            assert_eq!(
+                bounds(&tree, &TRANSITION).size,
+                Size::new(200., 100. * sample)
+            );
+        }
+    }
+}
+
+#[test]
+fn an_explicitly_aligned_size_transition_paints_at_zero_area_without_panicking() {
+    use incular_animation::DoubleAnimation;
+    use incular_config::Axis;
+    use incular_widgets::SizeTransition;
+    let drive = controller();
+    drive.set_value(1.);
+    let transition = SizeTransition::new(
+        DoubleAnimation::from(drive).curved(Curve::FastOutSlowIn),
+        Widget::box_(Size::new(100., 100.), Color::WHITE),
+    )
+    .axis(Axis::Horizontal)
+    .alignment(Alignment::TOP_LEFT);
+    let mut tree = mount(Center::new(Widget::from(transition).with_key(TRANSITION)));
+    frame(&mut tree, Constraints::tight(Size::ZERO));
+    assert_eq!(bounds(&tree, &TRANSITION).size, Size::ZERO);
+}

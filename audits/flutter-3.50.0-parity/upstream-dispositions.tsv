@@ -7515,3 +7515,9 @@ packages/flutter/test/widgets/transitions_test.dart	162	animates	paired-match	up
 packages/flutter/test/widgets/transitions_test.dart	187	keeps width and height factors	paired-match	upstream-explicit-transition-geometry.md
 packages/flutter/test/widgets/transitions_test.dart	209	does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md
 packages/flutter/test/widgets/transitions_test.dart	238	RelativePositionedTransition animates	paired-match	upstream-explicit-transition-geometry.md
+packages/flutter/test/widgets/transitions_test.dart	286	clamps negative size factors - vertical axis	paired-match	upstream-explicit-transition-geometry.md#sizetransition-alignment-and-clipping
+packages/flutter/test/widgets/transitions_test.dart	322	clamps negative size factors - horizontal axis	paired-match	upstream-explicit-transition-geometry.md#sizetransition-alignment-and-clipping
+packages/flutter/test/widgets/transitions_test.dart	359	with fixedCrossAxisSizeFactor should size its cross axis from its children - vertical axis	paired-match	upstream-explicit-transition-geometry.md#sizetransition-alignment-and-clipping
+packages/flutter/test/widgets/transitions_test.dart	421	with fixedCrossAxisSizeFactor should size its cross axis from its children - horizontal axis	paired-match	upstream-explicit-transition-geometry.md#sizetransition-alignment-and-clipping
+packages/flutter/test/widgets/transitions_test.dart	484	maintains chosen alignment during animation	paired-match	upstream-explicit-transition-geometry.md#sizetransition-alignment-and-clipping
+packages/flutter/test/widgets/transitions_test.dart	512	does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md#sizetransition-alignment-and-clipping

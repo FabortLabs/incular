@@ -380,6 +380,39 @@ impl<T: 'static> DrivenAnimation<T> {
     }
 }
 
+// A typed tween yielding doubles can drive a widget just like its parent.
+impl AnimationSource for DrivenAnimation<f32> {
+    fn value(&self) -> f32 {
+        DrivenAnimation::value(self)
+    }
+
+    fn status(&self) -> AnimationStatus {
+        self.parent.status()
+    }
+
+    fn controllers(&self) -> Vec<AnimationController> {
+        self.parent.controllers()
+    }
+
+    fn changes(&self) -> DependencySource {
+        self.parent.changes()
+    }
+
+    fn value_observations(&self) -> DependencySource {
+        self.parent.value_observations()
+    }
+
+    fn status_observations(&self) -> DependencySource {
+        self.parent.status_observations()
+    }
+}
+
+impl From<DrivenAnimation<f32>> for DoubleAnimation {
+    fn from(animation: DrivenAnimation<f32>) -> Self {
+        Self::new(animation)
+    }
+}
+
 /// Flutter `CurvedAnimation`: `curve` applied to the parent's value, or
 /// `reverse_curve` while the parent runs in reverse.
 ///

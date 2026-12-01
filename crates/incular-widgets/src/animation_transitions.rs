@@ -10,7 +10,7 @@ use std::{
 use incular_animation::{
     AlwaysStoppedAnimation, AnimationController, AnimationStatus, Curve, DoubleAnimation,
 };
-use incular_config::{Alignment, AlignmentDirectional, Axis, TextDirection};
+use incular_config::{Alignment, AlignmentDirectional, AlignmentGeometry, Axis, TextDirection};
 use incular_core::{Lerp, Offset, Rect, Size, Transform as CoreTransform};
 use incular_text::TextStyle;
 
@@ -298,7 +298,8 @@ impl From<AlignTransition> for Widget {
 pub struct SizeTransition {
     axis: Axis,
     size_factor: DoubleAnimation,
-    axis_alignment: f32,
+    axis_alignment: Option<f32>,
+    alignment: Option<AlignmentGeometry>,
     fixed_cross_axis_size_factor: Option<f32>,
     child: Widget,
 }
@@ -310,7 +311,8 @@ impl SizeTransition {
         Self {
             axis: Axis::Vertical,
             size_factor: size_factor.into(),
-            axis_alignment: 0.0,
+            axis_alignment: None,
+            alignment: None,
             fixed_cross_axis_size_factor: None,
             child: child.into(),
         }
@@ -326,7 +328,17 @@ impl SizeTransition {
     /// Where the child sits along the axis while clipped. Defaults to 0.
     #[must_use]
     pub fn axis_alignment(mut self, alignment: f32) -> Self {
-        self.axis_alignment = alignment;
+        assert!(self.alignment.is_none(), "cannot set both axis alignment and alignment");
+        self.axis_alignment = Some(alignment);
+        self
+    }
+
+    /// Sets the full two-axis alignment, independently of which axis resizes.
+    /// Cannot be combined with the legacy single-axis alignment.
+    #[must_use]
+    pub fn alignment(mut self, alignment: impl Into<AlignmentGeometry>) -> Self {
+        assert!(self.axis_alignment.is_none(), "cannot set both axis alignment and alignment");
+        self.alignment = Some(alignment.into());
         self
     }
 
@@ -351,10 +363,14 @@ impl From<SizeTransition> for Widget {
         let parent = value.size_factor.clone();
         animated_widget_for(parent, move |context| {
             let factor = value.size_factor.value().max(0.0);
-            let alignment = match value.axis {
-                Axis::Horizontal => AlignmentDirectional::new(value.axis_alignment, -1.0),
-                Axis::Vertical => AlignmentDirectional::new(-1.0, value.axis_alignment),
-            }
+            let alignment = value.alignment.unwrap_or_else(|| {
+                let axis_alignment = value.axis_alignment.unwrap_or(0.);
+                match value.axis {
+                    Axis::Horizontal => AlignmentDirectional::new(axis_alignment, -1.0),
+                    Axis::Vertical => AlignmentDirectional::new(-1.0, axis_alignment),
+                }
+                .into()
+            })
             .resolve(context.text_direction().unwrap_or(TextDirection::Ltr));
             let mut align = Align::new(alignment, value.child.clone());
             let (width, height) = match value.axis {
