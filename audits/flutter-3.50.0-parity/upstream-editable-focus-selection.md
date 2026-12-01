@@ -81,11 +81,10 @@ The retained accessibility value is now masked too, including
 when toggling obscuring on an existing field. Native accessibility
 projections still suppress password values; the editor controller
 and input client keep their unchanged source value. Two pinned
-originals (:5423,:5482) ran, and the Rust checks match the obscured
-value and its retained toggle. Those originals remain partial:
-their whole semantic trees include input-type and cursor-movement
-actions not yet compared. The authored pinned probe adds password
-glyph and caret evidence without counting a new original.
+originals (:5423,:5482) ran; the exact neutral editor action
+inventory is compared below. The authored pinned mask-geometry
+probe adds password glyph and caret evidence without counting a
+new original.
 
 Forty focused Rust tests passed, including the retained toggle,
 platform text input, spell checking, and keyboard deletion.
@@ -114,15 +113,18 @@ the caller requests extension. The native probes dispatch the same
 action sequences at the same offsets without pretending to use an
 operating-system screen reader.
 
-Both password originals also ran. Native focused and unfocused
-leaves now agree on the masked value, caret, input kind and supported
-editing/movement operations; an unset selection remains absent.
-Password navigation uses the mask and does not inspect the secret's
-word boundaries. The original whole semantic trees remain partial:
-Incular keeps its own focus action, and the tests do not reproduce
-the design-system route wrappers. AccessKit does not expose the four
-portable cursor actions directly. Five native editor cases, 23
-semantics controls and six accessibility-projection cases passed.
+Both password originals also ran. The
+[neutral Flutter probe](reference-probes/test/neutral_password_semantic_actions_test.dart)
+asserts zero actions on the unfocused leaf (plain and obscured).
+After the retained focused toggle it asserts the exact mask:
+SetText, SetSelection, and backward cursor movement by character
+and word. The [native tests](../../crates/incular-runtime/tests/flutter350_password_editor_semantics.rs)
+assert those same actions and expose one deliberate difference:
+Incular also advertises the portable Focus action. The value is
+24 bullets, the caret lands at 24, and no retained semantic value
+or label contains the underlying password after the toggle.
+Password navigation uses the mask, not the secret's word boundaries.
+No OS screen-reader routing or design-system wrapping tree is claimed.
 
 ## First-frame editor focus
 

@@ -1274,8 +1274,8 @@ packages/flutter/test/widgets/keep_alive_test.dart	98	KeepAlive with ListView wi
 packages/flutter/test/widgets/keep_alive_test.dart	147	KeepAlive with GridView	paired-match	upstream-keep-alive-fixed.md#a-child-changes-its-request-without-rebuilding-its-viewport
 packages/flutter/test/widgets/editable_text_test.dart	17767	code points are treated as single characters in obscure mode	paired-match	upstream-editable-focus-selection.md#obscured-code-point-movement-and-deletion
 packages/flutter/test/widgets/editable_text_test.dart	17872	when manually placing the cursor in the middle of a code point	paired-match	upstream-editable-focus-selection.md#obscured-code-point-movement-and-deletion
-packages/flutter/test/widgets/editable_text_test.dart	5423	password fields have correct semantics	partial-match	upstream-editable-focus-selection.md#accessibility-cursor-movement-and-retained-editor-actions
-packages/flutter/test/widgets/editable_text_test.dart	5482	password fields become obscured with the right semantics when set	partial-match	upstream-editable-focus-selection.md#accessibility-cursor-movement-and-retained-editor-actions
+packages/flutter/test/widgets/editable_text_test.dart	5423	password fields have correct semantics	paired-mismatch	upstream-editable-focus-selection.md#accessibility-cursor-movement-and-retained-editor-actions
+packages/flutter/test/widgets/editable_text_test.dart	5482	password fields become obscured with the right semantics when set	paired-mismatch	upstream-editable-focus-selection.md#accessibility-cursor-movement-and-retained-editor-actions
 packages/flutter/test/widgets/editable_text_test.dart	5607	password fields can have their obscuring character customized	paired-match	upstream-editable-focus-selection.md#configurable-obscuring-character
 packages/flutter/test/widgets/app_test.dart	708	basicLocaleListResolution	paired-match	upstream-widget-previews-runtime.md#default-locale-selection
 packages/flutter/test/widgets/localizations_test.dart	82	Localizations.localeOf throws when no localizations exist	paired-match	upstream-localizations.md#ancestor-lookup-and-zero-size-layout
@@ -5451,8 +5451,8 @@ packages/flutter/test/services/restoration_bucket_test.dart	619	throws when used
 packages/flutter/test/services/restoration_test.dart	279	isReplacing	paired-match	upstream-restoration-frame-boundary.md
 packages/flutter/test/widgets/editable_text_test.dart	5968	can set text with a11y	paired-match	upstream-raw-editor-semantics.md#set-text-on-the-focused-empty-editor
 packages/flutter/test/widgets/editable_text_test.dart	5869	copying with a11y works even when toolbar is hidden	paired-match	upstream-raw-editor-semantics.md#semantic-copy-with-no-visible-toolbar
-packages/flutter/test/widgets/editable_text_test.dart	5697	are exposed	partial-match	upstream-raw-editor-semantics.md#semantic-paste-checks-availability-without-reading-before-the-action
-packages/flutter/test/widgets/editable_text_test.dart	5794	can copy/cut/paste with a11y	partial-match	upstream-raw-editor-semantics.md#semantic-paste-checks-availability-without-reading-before-the-action
+packages/flutter/test/widgets/editable_text_test.dart	5697	are exposed	paired-mismatch	upstream-raw-editor-semantics.md#semantic-paste-checks-availability-without-reading-before-the-action
+packages/flutter/test/widgets/editable_text_test.dart	5794	can copy/cut/paste with a11y	paired-mismatch	upstream-raw-editor-semantics.md#semantic-paste-checks-availability-without-reading-before-the-action
 packages/flutter/test/widgets/editable_text_test.dart	18110	web avoids the paste permissions prompt by not calling hasStrings	paired-match	upstream-raw-editor-semantics.md#browser-toolbar-does-not-preflight-clipboard-permission
 packages/flutter/test/painting/box_painter_test.dart	189	BoxShadow BoxStyle.solid	paired-match	upstream-box-shadow-edges.md#sharp-normal-and-solid-rectangles
 packages/flutter/test/painting/box_painter_test.dart	218	BoxShadow BoxStyle.outer	paired-match	upstream-box-shadow-edges.md#discrete-coverage-masks-for-small-inner-and-outer-shadows

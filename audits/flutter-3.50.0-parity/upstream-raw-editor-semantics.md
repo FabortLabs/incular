@@ -55,12 +55,19 @@ does not read or check text during semantics, even on activation, and
 that dispatch reads exactly once. All 13 focused native clipboard/menu
 tests passed.
 
-Pinned originals :5697 and :5794 ran, but they use a legacy subclass
-with arbitrary `canCopy`, `canCut`, `canPaste`, and `handle*` overrides,
-including callbacks when a selection is collapsed. The neutral Rust
-control matches the supported state-gated actions and clipboard transfer,
-not that subclass interface or its callback counters. These original
-cases remain partial.
+Pinned originals :5697 and :5794 passed. Their legacy selection
+controls override the three clipboard capabilities and handlers, including
+for a collapsed selection. The
+[native paired test](../../crates/incular-runtime/tests/flutter350_editor_clipboard_action_bindings.rs)
+uses public semantic callback bindings on a real raw editor to cover
+the same five inventories: none, Copy only, Paste only, Cut only,
+and all three. It retains focus, verifies the full action list each
+time, dispatches all three enabled handlers exactly once, and rejects
+the same requests when the bindings are removed. These overrides own
+the clipboard operations, so the editor text is unchanged. The one
+action-inventory difference is Incular's portable Focus action.
+This does not claim the Dart subclass API or OS screen-reader support;
+the separate cases above check actual clipboard transfers.
 
 ## Browser toolbar does not preflight clipboard permission
 
