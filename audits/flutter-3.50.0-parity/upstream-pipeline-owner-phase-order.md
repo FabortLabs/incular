@@ -5,8 +5,9 @@ native order test and three existing runtime pipeline checks passed.
 
 Flutter makes ordering guarantees across explicit parent/child pipeline
 owners. Incular isolates native window roots and orders retained render
-nodes *within* each root. The comparisons are partial, not claims that
-the public Flutter owner or its callback precedence exists verbatim.
+nodes *within* each root. The results for callback precedence and the semantics ordering in the
+table remain partial. The added comparison below records verified
+rendering and mutation differences rather than claiming a Flutter owner API.
 
 | Original line | Verified native behavior |
 | --- | --- |
@@ -28,4 +29,44 @@ cargo test --locked --offline -j1 -p incular-widgets \
   --test flutter350_render_pipeline_order -- --test-threads=1
 cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-reload \
   --test flutter350_rendering_pipeline -- --test-threads=1
+```
+
+
+## Verified work guard and owner model differences
+
+All five selected reference registrations passed unchanged in the pinned
+Flutter tester. Six native tests passed across the companion targets.
+
+- **:97 and :183:** Flutter deliberately throws when a child pipeline
+  marks the parent's render object dirty during layout or paint. Incular
+  exposes no mutable parent-owner capability there. A separate native
+  window's actual layout or paint callback can set ordinary application
+  state. The current paint completes with its original color, the primary
+  view does not synchronously build or paint, and only its next proper
+  frame paints the new color. A duplicate write neither requests another
+  frame nor rebuilds either window. These are measured interface differences,
+  not permission to re-enter another view's renderer.
+- **:67 and :146:** Native layout and paint call the parent before the
+  child in a single retained render tree, and the paint commands preserve
+  that order, as observed for Flutter's nested owners. Native top-level
+  window frames remain independently driven by the host; there is no
+  implicit traversal of separate window owners.
+- **:123:** A real mounted child's 128/255 opacity group already has its
+  child picture in the compositor before painting. Native ownership is
+  expressed by the retained layers instead of Flutter's separately dirty
+  and assertion-guarded `needsCompositing` property.
+
+```sh
+r=audits/flutter-3.50.0-parity/run-reference-linux.sh
+bash "$r" upstream rendering/pipeline_owner_tree_test.dart \
+  "child cannot dirty parent's render object during flushLayout" \
+  "child paint cannot dirty parent's render object" \
+  "parent's render objects are laid out before child's render objects" \
+  "parent's render objects are painted before child's render objects" \
+  "updates compositing bits on children"
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_pipeline_owner_phase_writes --test flutter350_rendering_pipeline \
+  -- --test-threads=1
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test flutter350_render_pipeline_order -- --test-threads=1
 ```
