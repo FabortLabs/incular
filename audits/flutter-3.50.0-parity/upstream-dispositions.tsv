@@ -7976,7 +7976,7 @@ packages/flutter/test/widgets/restorable_property_test.dart	134	restart and rest
 packages/flutter/test/widgets/restorable_property_test.dart	224	restore to older state	partial-match	upstream-restorable-properties.md
 packages/flutter/test/widgets/restorable_property_test.dart	321	call notifiers when value changes	partial-match	upstream-restorable-properties.md
 packages/flutter/test/widgets/restorable_property_test.dart	502	RestorableValue calls didUpdateValue	partial-match	upstream-restorable-properties.md
-packages/flutter/test/widgets/restorable_property_test.dart	525	RestorableEnum and RestorableEnumN assert if default value is not in enum	reference-ran-incular-open	upstream-restorable-properties.md
-packages/flutter/test/widgets/restorable_property_test.dart	544	RestorableEnum and RestorableEnumN assert if unknown values are set	reference-ran-incular-open	upstream-restorable-properties.md
-packages/flutter/test/widgets/restorable_property_test.dart	561	RestorableEnum and RestorableEnumN assert if unknown values are restored	reference-ran-incular-open	upstream-restorable-properties.md
+packages/flutter/test/widgets/restorable_property_test.dart	525	RestorableEnum and RestorableEnumN assert if default value is not in enum	paired-match	upstream-restorable-properties.md
+packages/flutter/test/widgets/restorable_property_test.dart	544	RestorableEnum and RestorableEnumN assert if unknown values are set	paired-match	upstream-restorable-properties.md
+packages/flutter/test/widgets/restorable_property_test.dart	561	RestorableEnum and RestorableEnumN assert if unknown values are restored	paired-match	upstream-restorable-properties.md
 packages/flutter/test/widgets/restorable_property_test.dart	578	RestorableN types are properly defined	paired-match	upstream-restorable-properties.md

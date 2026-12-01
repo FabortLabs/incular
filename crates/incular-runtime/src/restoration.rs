@@ -23,10 +23,12 @@ use incular_core::{RestorationBackend, RestorationKey, RestorationScope};
 
 use crate::{Signal, tasks};
 
+mod enumeration;
 mod handoff;
 mod properties;
 mod relocation;
 mod text;
+pub use enumeration::{RestorableEnum, RestorableEnumError, RestorableEnumN};
 pub use handoff::{PendingRestorationScope, RestorationHandoffError};
 pub use properties::{RestorationPropertyRegistry, RestorationRegistrationError};
 pub use relocation::RestorationRelocationError;

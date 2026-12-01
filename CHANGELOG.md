@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- RestorableEnum and RestorableEnumN store stable variant names and reject
+  unsupported defaults, assignments, and saved names without changing data.
+
 - RestorableTextEditingController restores committed text without carrying
   over a selection or composing range. The existing native editor binding
   still supports saving selection explicitly.

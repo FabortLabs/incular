@@ -16,9 +16,15 @@ reporter title was `RestorableProperty<dynamic> dispatches creation in construct
   the text changes and native value signals suppress equal updates. This
   does not implement every Flutter property subclass or hook for its prior
   value.
-- :61 and :525/:544/:561 ran upstream. Incular does not yet provide the
-  nullable date property lifetime or optional allowlisted enum wrappers
-  that these cases exercise.
+- :61 ran upstream. The nullable date property lifetime is still open.
+- :525, :544 and :561 now have native comparisons. Both ordinary and
+  nullable enum properties reject a default, assignment or saved string
+  outside the allowed set. They store only the stable names, preserve
+  explicit null for the nullable form, and never overwrite a rejected
+  checkpoint. Flutter asserts in the pinned debug tests; Rust reports
+  typed errors. In a Flutter release build an unknown saved name instead
+  decodes to the default. Incular reports the error in any build rather
+  than silently using the fallback.
 - :578 matches: a native test passes the values to functions requiring
   `Option<i64>` and `Option<f64>`, exercises 24 and 1.5, checks their
   exact persistent representations, and verifies explicit null.
@@ -37,3 +43,6 @@ composition edits, stops the previous controller from writing after
 restoration and stops persistence across clones when disposed.
 Thirty-six focused native tests passed across the new editor-property
 fixture, bucket parity and restoration mixin.
+
+The enum targets passed thirty focused native checks with the text and
+restoration-mixin regressions. The no-default-features facade check passed.

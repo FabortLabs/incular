@@ -284,7 +284,8 @@ pub mod prelude {
         GlobalShortcutUnregistrationRequest, NotificationHandle, TrayItemHandle,
     };
     pub use incular_runtime::{
-        RestorableBool, RestorableBoolN, RestorableDouble, RestorableDoubleN, RestorableInt,
+        RestorableBool, RestorableBoolN, RestorableDouble, RestorableDoubleN, RestorableEnum,
+        RestorableEnumError, RestorableEnumN, RestorableInt,
         RestorableIntN, RestorablePropertyDisposed, RestorableString, RestorableStringN,
         RestorableTextEditingController,
         RestorationPropertyRegistry, RestorationRegistrationError,
