@@ -59,15 +59,21 @@ fn affine_solid_rectangles_integrate_the_complete_device_pixel() {
     let bounds = Rect::from_origin_size(Offset::new(0.25, 0.5), Size::new(20.25, 13.75));
     let rotation = Transform::translation(Offset::new(25.25, 8.5)).then(Transform::rotation(0.73));
 
-    let capture = |renderer: &mut WgpuRenderer, transform, rect| {
+    let capture = |renderer: &mut WgpuRenderer, transform, rect, hard_clip| {
         let mut tree = LayerTree::new();
         let root = tree.create_transform(Transform::IDENTITY);
         let mut list = DisplayList::new();
         list.push(PaintCommand::PushTransform { transform });
+        if let Some(rect) = hard_clip {
+            list.push(PaintCommand::PushClip { rect });
+        }
         list.push(PaintCommand::Rect {
             rect,
             color: Color::rgba(255, 0, 0, 255),
         });
+        if hard_clip.is_some() {
+            list.push(PaintCommand::PopClip);
+        }
         list.push(PaintCommand::PopTransform);
         let picture = tree.create_picture(list, frame);
         tree.set_children(root, vec![picture]);
@@ -91,7 +97,7 @@ fn affine_solid_rectangles_integrate_the_complete_device_pixel() {
         let [a, b, c, d, e, f] = transform.coefficients();
         let polygon = points.map(|(x, y)| [a * x + c * y + e, b * x + d * y + f]);
 
-        let readback = capture(&mut renderer, transform, bounds);
+        let readback = capture(&mut renderer, transform, bounds, None);
         let mut partial_pixels = 0;
         for y in 0..56 {
             for x in 0..56 {
@@ -110,9 +116,46 @@ fn affine_solid_rectangles_integrate_the_complete_device_pixel() {
             "proof must include the edge, not only solid pixels"
         );
     }
+    // A hard affine clip admits or rejects the pixel center, but the
+    // surviving fill still covers exactly its fraction of that pixel.
+    let clip = Rect::from_origin_size(Offset::new(4.125, 2.25), Size::new(17.5, 8.5));
+    let masked = capture(&mut renderer, rotation, bounds, Some(clip));
+    let [a, b, c, d, e, f] = rotation.coefficients();
+    let determinant = a * d - b * c;
+    let polygon = [(0.25, 0.5), (20.5, 0.5), (20.5, 14.25), (0.25, 14.25)]
+        .map(|(x, y)| [a * x + c * y + e, b * x + d * y + f]);
+    let mut admitted_edge = 0;
+    let mut rejected_nonzero = 0;
+    for y in 0..56 {
+        for x in 0..56 {
+            let px = f64::from(x) + 0.5 - e;
+            let py = f64::from(y) + 0.5 - f;
+            let local_x = (d * px - c * py) / determinant;
+            let local_y = (a * py - b * px) / determinant;
+            let admitted = (4.125..21.625).contains(&local_x) && (2.25..10.75).contains(&local_y);
+            let coverage = (255. * intersection(polygon.to_vec(), x, y)).round() as u8;
+            let expected = if admitted { coverage } else { 0 };
+            admitted_edge += usize::from(admitted && (1..255).contains(&coverage));
+            rejected_nonzero += usize::from(!admitted && coverage != 0);
+            let alpha = masked.rgba8[(4 * (y * 56 + x) + 3) as usize];
+            assert!(
+                alpha.abs_diff(expected) <= 1,
+                "affine stencil at ({x}, {y}): got {alpha}, expected {expected}"
+            );
+        }
+    }
+    assert!(
+        admitted_edge >= 5,
+        "the clip must admit fractional fill edges"
+    );
+    assert!(
+        rejected_nonzero >= 60,
+        "the clip must still reject outside pixels"
+    );
+
     for size in [Size::new(0., 20.), Size::new(20., 0.)] {
         let empty = Rect::from_origin_size(bounds.origin, size);
-        let readback = capture(&mut renderer, rotation, empty);
+        let readback = capture(&mut renderer, rotation, empty, None);
         assert!(readback.rgba8.iter().all(|value| *value == 0));
     }
 }

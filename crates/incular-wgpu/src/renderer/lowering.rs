@@ -313,17 +313,14 @@ impl WgpuRenderer {
                                 color: *color,
                             },
                         );
-                    } else if stencil_depth(clip) == 0
-                        && rect.size.width > 0.
+                    } else if rect.size.width > 0.
                         && rect.size.height > 0.
                         && affine_rect_has_finite_inverse(transform)
                     {
-                        // The analytic rectangle path integrates the device
-                        // pixel through the full affine, including skew and
-                        // reflected axes. It needs neither a cached path
-                        // mesh nor a separate fringe draw. Stencil masks
-                        // retain the legacy fill until their combined
-                        // edge coverage is represented analytically.
+                        // Integrate the fill through the full affine without
+                        // a path mesh or separate fringe. A hard stencil
+                        // still accepts or rejects the pixel independently;
+                        // it must not change the fill coverage of survivors.
                         let mut instance = rrect_instance(
                             RRect {
                                 rect: *rect,

@@ -274,3 +274,25 @@ difference from 64 to 29, and pixels differing by more than one
 visible byte from 415 to 333. 89,557 of 90,000 pixels now match
 exactly. The other four originals are byte-for-byte unchanged from
 the previous Incular capture. All five remain compared mismatches.
+
+### A hard affine stencil does not change surviving fill coverage
+
+A rotated solid rectangle previously fell back to a path fringe whenever
+a stencil was live. Even pixels admitted by the hard clip could lose the
+rectangle's analytic fractional coverage. The solid fill now integrates
+the inverse device pixel the same way under a hard stencil as outside
+one. Stencil containment itself stays binary.
+
+A production GL readback first reproduced the old error, including a
+stencil-admitted pixel drawn at alpha 255 when the CPU polygon integral
+was 253. The updated test checks the complete 56×56 readback against an
+independent polygon-area integral and hard-clip pixel-center decision
+within one alpha byte. It includes admitted fractional edges and
+nonempty fill pixels rejected by the clip. Eight focused affine,
+convex, elliptical and hard-clip controls passed.
+
+In the original `ClipRect painting` capture, visible error fell from
+1,762 to 1,514 byte levels (14%), while pixels over one visible byte
+fell from 230 to 210. Exact pixels went from 89,723 to 89,718 out of
+90,000. The other four full captures are byte-for-byte unchanged on
+the Incular side. All five upstream goldens remain compared mismatches.
