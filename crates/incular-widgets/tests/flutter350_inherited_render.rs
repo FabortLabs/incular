@@ -141,6 +141,34 @@ fn inherited_theme_changes_reach_the_same_physical_surface_and_its_display_list(
         if theme == Theme::Elevated {
             assert_eq!(shadows.len(), 1);
             assert_eq!(shadows[0].color, BLUE);
+            assert!(shadows[0].shadow_only);
+            let commands = display.commands();
+            let mask = commands
+                .iter()
+                .position(|op| matches!(op, PaintCommand::FillPath { .. }))
+                .unwrap();
+            let clip = commands
+                .iter()
+                .position(|op| matches!(op, PaintCommand::PushClipPath { .. }))
+                .unwrap();
+            let shadow_group = commands
+                .iter()
+                .position(|op| matches!(op, PaintCommand::PushDropShadow { .. }))
+                .unwrap();
+            let end_shadow_group = commands
+                .iter()
+                .position(|op| matches!(op, PaintCommand::PopEffect))
+                .unwrap();
+            assert!(shadow_group < mask && mask < end_shadow_group && end_shadow_group < clip);
+            let backing = commands
+                .iter()
+                .position(|op| matches!(op, PaintCommand::HardEdgeRect { color, .. } if *color == Color::WHITE))
+                .unwrap();
+            let pop = commands
+                .iter()
+                .position(|op| matches!(op, PaintCommand::PopClip))
+                .unwrap();
+            assert!(clip < backing && backing < pop);
             assert_eq!(shadows[0].offset, Offset::new(0., 5. * 0.18));
             assert_eq!((shadows[0].sigma_x, shadows[0].sigma_y), (2.75, 2.75));
         } else {

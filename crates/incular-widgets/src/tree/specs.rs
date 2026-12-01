@@ -1313,6 +1313,7 @@ pub(crate) enum WidgetKind {
         sigma_x: f32,
         sigma_y: f32,
         color: Color,
+        shadow_only: bool,
         controller: Option<DropShadowController>,
         child: Widget,
     },

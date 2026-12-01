@@ -103,3 +103,78 @@ fn physical_clip_modes_have_the_pinned_corner_and_center_pixels() {
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+#[test]
+fn elevated_physical_shape_masks_the_surface_once_and_still_casts_a_real_shadow() {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for physical shadow readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+
+    let view = Size::new(100., 100.);
+    let surface = Size::new(40., 40.);
+    let outline = BeveledRectangleBorder::new(BorderSide::NONE, BorderRadius::circular(11.5))
+        .outer_path(Rect::from_origin_size(Offset::ZERO, surface));
+    let scene = |clip, shadow| {
+        RepaintBoundary::new(ColoredBox::new(
+            Color::WHITE,
+            Center::new(
+                SizedBox::square(40.).child(
+                    PhysicalShape::new(outline.clone(), RED, ColoredBox::empty(Color::WHITE))
+                        .shadow_color(shadow)
+                        .elevation(8.)
+                        .clip_behavior(clip),
+                ),
+            ),
+        ))
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(scene(Clip::AntiAlias, Color::BLACK)).unwrap();
+    let bounds = Constraints::tight(view);
+    let capture = |tree: &mut WidgetTree, renderer: &mut WgpuRenderer| {
+        tree.layout(bounds).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        renderer
+            .capture_layer_image(
+                &tree
+                    .record_repaint_boundary_for_image(boundary, 1.)
+                    .unwrap(),
+            )
+            .unwrap()
+            .rgba8
+    };
+    let aa = capture(&mut tree, &mut renderer);
+    let contains_red = |pixels: &[u8]| pixels.chunks_exact(4).any(|p| p[0] > p[1]);
+    assert!(
+        contains_red(&aa),
+        "non-isolated edge should show the red backing"
+    );
+
+    for shadow in [Color::BLACK, Color::TRANSPARENT] {
+        tree.update(boundary, scene(Clip::AntiAliasWithSaveLayer, shadow))
+            .unwrap();
+        let rgba = capture(&mut tree, &mut renderer);
+        assert!(
+            !contains_red(&rgba),
+            "the backing leaked past the isolated edge"
+        );
+        let pixel = |x: usize, y: usize| &rgba[4 * (y * 100 + x)..4 * (y * 100 + x) + 4];
+        assert_eq!(pixel(50, 50), [255; 4]);
+        assert_eq!(pixel(10, 10), [255; 4]);
+        if shadow == Color::BLACK {
+            let dark = pixel(50, 73);
+            assert!(dark[0] < 255 && dark[0] == dark[1] && dark[0] == dark[2]);
+        } else {
+            assert_eq!(pixel(50, 73), [255; 4]);
+        }
+    }
+}

@@ -5149,9 +5149,11 @@ impl WidgetTree {
                     sigma_x,
                     sigma_y,
                     color,
+                    shadow_only,
                     ref controller,
                 } => {
-                    let mut shadow = DropShadowEffect::asymmetric(offset, sigma_x, sigma_y, color);
+                    let mut shadow = DropShadowEffect::asymmetric(offset, sigma_x, sigma_y, color)
+                        .shadow_only(shadow_only);
                     if let Some(controller) = controller {
                         if controller.is_active() && ticking!() && controller.tick(now) {
                             self.diagnostics.animation_ticks += 1;

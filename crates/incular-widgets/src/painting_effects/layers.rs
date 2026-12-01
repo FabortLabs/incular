@@ -319,9 +319,16 @@ impl From<PhysicalShape> for Widget {
         // The custom outline always restricts hit testing, even when it
         // does not clip painted descendants. Keep the same mounted child
         // when only the paint mode changes.
-        let inside = clip_behavior == Clip::AntiAliasWithSaveLayer && elevation == 0.;
+        let inside = clip_behavior == Clip::AntiAliasWithSaveLayer;
         let fill_inside = if inside { color } else { Color::TRANSPARENT };
-        let fill_outside = if inside { Color::TRANSPARENT } else { color };
+        let shadow_mask_only = inside && elevation > 0. && shadow_color.alpha != 0;
+        let fill_outside = if shadow_mask_only {
+            Color::WHITE
+        } else if inside {
+            Color::TRANSPARENT
+        } else {
+            color
+        };
         let child = physical_fill_in_clip(fill_inside, clipper.tight_bounds(), child);
         let child: Widget = ClipPath::new(clipper.clone(), child)
             .clip_behavior(clip_behavior)
@@ -332,7 +339,17 @@ impl From<PhysicalShape> for Widget {
             Size::ZERO,
             PhysicalPathSurface { path: clipper, color: fill_outside },
         ).into();
-        let fill = if elevation > 0.0 {
+        let fill = if shadow_mask_only {
+            // The mask casts a shadow only. The real fill is inside the
+            // isolated clip so the path edge is covered once, not twice.
+            Widget::drop_shadow_with_mode(
+                Offset::new(0., elevation * 0.18),
+                (elevation * 0.55).max(1.),
+                shadow_color,
+                true,
+                surface,
+            )
+        } else if elevation > 0.0 {
             elevation_shadow(elevation, shadow_color, surface)
         } else {
             surface

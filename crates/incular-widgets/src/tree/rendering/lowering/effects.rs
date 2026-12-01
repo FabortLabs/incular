@@ -108,6 +108,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             sigma_x,
             sigma_y,
             color,
+            shadow_only,
             controller,
             ..
         } => RenderKind::DropShadow {
@@ -115,6 +116,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             sigma_x: *sigma_x,
             sigma_y: *sigma_y,
             color: *color,
+            shadow_only: *shadow_only,
             controller: controller.clone(),
         },
         WidgetKind::ColorFiltered {

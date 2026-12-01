@@ -488,7 +488,7 @@ impl WgpuRenderer {
             group
         };
         let Some(source) = self.lower_source_group(shadow_group)? else {
-            if shadow.glyph_clear_mask {
+            if shadow.glyph_clear_mask && !shadow.shadow_only {
                 let mut batches = Vec::new();
                 self.lower_commands_into(
                     group.commands,
@@ -547,6 +547,9 @@ impl WgpuRenderer {
             }
         };
         let mut batches = vec![shadow_batch];
+        if shadow.shadow_only {
+            return Ok(batches);
+        }
         if shadow.glyph_clear_mask {
             self.lower_commands_into(group.commands, scale, transform, parent_clip, &mut batches)?;
         } else {

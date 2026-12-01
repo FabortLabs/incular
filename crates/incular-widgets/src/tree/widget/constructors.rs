@@ -2256,6 +2256,11 @@ impl Widget {
     }
     #[must_use]
     pub(crate) fn drop_shadow(offset: Offset, sigma: f32, color: Color, child: Self) -> Self {
+        Self::drop_shadow_with_mode(offset, sigma, color, false, child)
+    }
+    pub(crate) fn drop_shadow_with_mode(
+        offset: Offset, sigma: f32, color: Color, shadow_only: bool, child: Self,
+    ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::DropShadow {
@@ -2263,6 +2268,7 @@ impl Widget {
                 sigma_x: normalize_sigma(sigma),
                 sigma_y: normalize_sigma(sigma),
                 color,
+                shadow_only,
                 controller: None,
                 child,
             },
@@ -2278,6 +2284,7 @@ impl Widget {
                 sigma_x: controller.sigma(),
                 sigma_y: controller.sigma(),
                 color: controller.color(),
+                shadow_only: false,
                 controller: Some(controller),
                 child,
             },

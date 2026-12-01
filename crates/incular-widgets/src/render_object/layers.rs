@@ -726,11 +726,13 @@ impl RenderLayers {
                 sigma_x,
                 sigma_y,
                 color,
+                shadow_only,
                 ..
             } => {
-                let layer = compositor.create_drop_shadow(DropShadowEffect::asymmetric(
-                    *offset, *sigma_x, *sigma_y, *color,
-                ));
+                let layer = compositor.create_drop_shadow(
+                    DropShadowEffect::asymmetric(*offset, *sigma_x, *sigma_y, *color)
+                        .shadow_only(*shadow_only),
+                );
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::DropShadow { layer }
             }
@@ -1405,12 +1407,14 @@ impl RenderLayers {
                     sigma_x,
                     sigma_y,
                     color,
+                    shadow_only,
                     ..
                 },
             ) => {
                 compositor.update_drop_shadow(
                     *layer,
-                    DropShadowEffect::asymmetric(*offset, *sigma_x, *sigma_y, *color),
+                    DropShadowEffect::asymmetric(*offset, *sigma_x, *sigma_y, *color)
+                        .shadow_only(*shadow_only),
                 );
             }
             (

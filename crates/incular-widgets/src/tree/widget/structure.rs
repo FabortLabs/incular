@@ -685,6 +685,7 @@ impl std::fmt::Debug for WidgetKind {
                 sigma_x,
                 sigma_y,
                 color,
+                shadow_only,
                 controller,
                 ..
             } => f
@@ -693,6 +694,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("sigma_x", sigma_x)
                 .field("sigma_y", sigma_y)
                 .field("color", color)
+                .field("shadow_only", shadow_only)
                 .field("controller", controller)
                 .finish(),
             Self::ColorFiltered {
@@ -1800,6 +1802,7 @@ impl PartialEq for WidgetKind {
                     color: d,
                     controller: e,
                     child: f,
+                    shadow_only: a_only,
                 },
                 Self::DropShadow {
                     offset: g,
@@ -1808,8 +1811,9 @@ impl PartialEq for WidgetKind {
                     color: j,
                     controller: k,
                     child: l,
+                    shadow_only: b_only,
                 },
-            ) => a == g && b == h && c == i && d == j && e == k && f == l,
+            ) => a == g && b == h && c == i && d == j && e == k && f == l && a_only == b_only,
             (
                 Self::ColorFiltered {
                     filter: a,

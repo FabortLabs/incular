@@ -1265,7 +1265,7 @@ impl LayerTree {
                 shadow.sigma_x,
                 shadow.sigma_y,
                 shadow.color,
-            ).glyph_clear_mask(shadow.glyph_clear_mask),
+            ).glyph_clear_mask(shadow.glyph_clear_mask).shadow_only(shadow.shadow_only),
         })
     }
     /// Creates an isolated color-matrix stage. Matrix changes are compositor
@@ -2113,7 +2113,7 @@ impl LayerTree {
             shadow.sigma_x,
             shadow.sigma_y,
             shadow.color,
-        ).glyph_clear_mask(shadow.glyph_clear_mask);
+        ).glyph_clear_mask(shadow.glyph_clear_mask).shadow_only(shadow.shadow_only);
         if *current == shadow {
             return false;
         }
@@ -3371,9 +3371,11 @@ impl LayerTree {
                         bounds,
                     });
                 }
-                self.visit_children(id, false, |tree, child| {
-                    tree.flatten_layer(child, world_transform, clip, out)
-                });
+                if bounds.is_some() || !shadow.shadow_only {
+                    self.visit_children(id, false, |tree, child| {
+                        tree.flatten_layer(child, world_transform, clip, out)
+                    });
+                }
                 if bounds.is_some() {
                     out.push(PaintCommand::PopEffect);
                 }
@@ -3902,7 +3904,8 @@ impl LayerTree {
                             ^ (u64::from(shadow.color.green) << 8)
                             ^ (u64::from(shadow.color.blue) << 16)
                             ^ (u64::from(shadow.color.alpha) << 24)
-                            ^ (u64::from(shadow.glyph_clear_mask) << 39);
+                            ^ (u64::from(shadow.glyph_clear_mask) << 39)
+                            ^ (u64::from(shadow.shadow_only) << 40);
                     }
                     LayerKind::ColorFilter { filter } => {
                         for (index, bits) in filter.to_matrix().map(f32::to_bits).iter().enumerate()
@@ -4097,6 +4100,7 @@ impl LayerTree {
                 .map(|bounds| blur_bounds(bounds, blur.sigma_x, blur.sigma_y)),
             LayerKind::Morphology { filter } => child_bounds(self, world_transform)
                 .map(|bounds| filter.visual_bounds(bounds, world_transform)),
+            LayerKind::DropShadow { shadow } if shadow.shadow_only && shadow.color.alpha == 0 => None,
             LayerKind::DropShadow { shadow } => child_bounds(self, world_transform).map(|bounds| {
                 // A zero-area source cannot cast a shadow. Do not turn an
                 // empty rectangle into positive GPU bounds by inflating it.

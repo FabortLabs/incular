@@ -624,7 +624,7 @@ impl WgpuRenderer {
                         shadow.sigma_x,
                         shadow.sigma_y,
                         shadow.color,
-                    ).glyph_clear_mask(shadow.glyph_clear_mask);
+                    ).glyph_clear_mask(shadow.glyph_clear_mask).shadow_only(shadow.shadow_only);
                     let child = self.lower_drop_shadow_group(
                         LayerGroup {
                             commands: &commands[start..end],
