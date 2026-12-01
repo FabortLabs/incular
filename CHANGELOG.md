@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Flutter-compatible embedders can bind system messages after startup
+  without losing a buffered memory warning.
+
 - IndexedStack accepts a checked signed index without treating a negative
   value as either a valid child or an intentional empty selection.
 

@@ -293,3 +293,70 @@ fn evicting_a_root_asset_clears_live_and_retained_images_without_dropping_consum
     assert_eq!(source.reads(), 3);
     cache.clear();
 }
+
+#[test]
+fn an_early_platform_warning_drains_after_the_application_and_image_cache_are_ready() {
+    use incular_assets::MemoryAssetBundle;
+    use incular_image::{ExactAssetImage, ImageProvider, shared_bundle_image_cache};
+    use incular_platform::{
+        FlutterChannelMicrotask, FlutterInboundMessenger, message_codecs::JsonMessageCodec,
+    };
+    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+
+    const PNG: &[u8] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/decode_cache_8x8.png"
+    );
+    let tasks = Rc::new(RefCell::new(VecDeque::<FlutterChannelMicrotask>::new()));
+    let inbound = FlutterInboundMessenger::new({
+        let tasks = tasks.clone();
+        move |task| tasks.borrow_mut().push_back(task)
+    });
+    let packet =
+        JsonMessageCodec::encode_message(&serde_json::json!({"type":"memoryPressure"})).unwrap();
+    let replies = Rc::new(RefCell::new(Vec::new()));
+    let push_warning = || {
+        let replies = replies.clone();
+        inbound.push("flutter/system", packet.clone(), move |reply| {
+            replies.borrow_mut().push(reply);
+        });
+    };
+    push_warning();
+    assert!(tasks.borrow().is_empty() && replies.borrow().is_empty());
+
+    let app = Rc::new(RefCell::new(Application::new(|_| leaf()).unwrap()));
+    let cache = shared_bundle_image_cache();
+    assert_eq!(cache.retained(), (0, 0));
+    let observed_cache = Rc::new(RefCell::new(Vec::new()));
+    let _observer = app.borrow().observe_memory_pressure({
+        let observed_cache = observed_cache.clone();
+        let cache = cache.clone();
+        move || observed_cache.borrow_mut().push(cache.retained())
+    });
+    Application::bind_flutter_system_channel(&app, &inbound);
+    assert!(observed_cache.borrow().is_empty() && replies.borrow().is_empty());
+    assert_eq!(tasks.borrow().len(), 1);
+    let assets = Arc::new(MemoryAssetBundle::new().with("startup-icon.png", PNG));
+    let image = ExactAssetImage::new("startup-icon.png").bundle(assets);
+    let live = image.load().unwrap();
+    assert_eq!(cache.retained(), (1, 256));
+
+    let task = tasks.borrow_mut().pop_front().unwrap();
+    task();
+    assert_eq!(*observed_cache.borrow(), [(0, 0)]);
+    assert_eq!(*replies.borrow(), [None]);
+    assert_eq!(live.decoded().pixels()[..4], [28, 94, 193, 255]);
+    loop {
+        let task = tasks.borrow_mut().pop_front();
+        let Some(task) = task else { break };
+        task();
+    }
+
+    drop(app);
+    let replacement = image.load().unwrap();
+    assert_ne!(live.id(), replacement.id());
+    push_warning();
+    assert_eq!(*replies.borrow(), [None, None]);
+    assert_eq!(cache.retained(), (1, 256));
+    assert_eq!(*observed_cache.borrow(), [(0, 0)]);
+    cache.clear();
+}

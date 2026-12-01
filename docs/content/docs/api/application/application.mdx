@@ -228,3 +228,12 @@ let card = preview.build().wrap(Text::new("A preview"));
 
 This API composes a supplied widget. It does not discover source annotations
 or start a preview server.
+
+
+## Flutter-compatible embedders
+
+`Application::bind_flutter_system_channel(&application, &inbound)` registers the
+optional `flutter/system` handler. Pass the same inbound messenger that received
+any early platform packets. Buffered packets run on the host's microtask queue
+after setup; a memory warning evicts cached images before notifying observers.
+Native hosts do not need this binding.

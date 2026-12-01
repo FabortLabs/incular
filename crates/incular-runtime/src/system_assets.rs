@@ -13,6 +13,13 @@ use incular_image::{
     clear_shared_memory_image_cache,
 };
 
+use incular_platform::{
+    FlutterBasicMessageChannel, FlutterInboundMessenger, message_codecs::JsonMessageCodec,
+};
+
+const FLUTTER_SYSTEM_CHANNEL: FlutterBasicMessageChannel<JsonMessageCodec> =
+    FlutterBasicMessageChannel::new("flutter/system");
+
 #[derive(serde::Deserialize)]
 struct SystemNotice {
     #[serde(rename = "type")]
@@ -101,17 +108,43 @@ impl Application {
         clear_shared_bundle_live_images();
     }
 
+    /// Installs the optional Flutter system channel on an existing local
+    /// messenger. Earlier packets drain on the messenger's microtask queue,
+    /// after the application and its observers have been initialized.
+    ///
+    /// The messenger does not own the application. Deliver packets outside
+    /// a mutable application borrow, as with the Flutter text-input adapter.
+    pub fn bind_flutter_system_channel(
+        application: &Rc<RefCell<Self>>,
+        inbound: &FlutterInboundMessenger,
+    ) {
+        let application = Rc::downgrade(application);
+        FLUTTER_SYSTEM_CHANNEL.set_message_handler(inbound, move |message, reply| {
+            if let Some(kind) = message.get("type").and_then(serde_json::Value::as_str)
+                && let Some(application) = application.upgrade()
+                && let Ok(application) = application.try_borrow()
+            {
+                application.handle_system_notice(kind);
+            }
+            let _ = reply(serde_json::Value::Null);
+        });
+    }
+
     /// Handles the Flutter-compatible JSON system notifications for memory
     /// pressure and platform font changes. Unknown channels, kinds and
     /// malformed data can be handled by the caller.
     pub fn handle_system_message(&self, channel: &str, payload: &[u8]) -> bool {
-        if channel != "flutter/system" {
+        if channel != FLUTTER_SYSTEM_CHANNEL.name() {
             return false;
         }
         let Ok(notice) = serde_json::from_slice::<SystemNotice>(payload) else {
             return false;
         };
-        match notice.kind.as_str() {
+        self.handle_system_notice(&notice.kind)
+    }
+
+    fn handle_system_notice(&self, kind: &str) -> bool {
+        match kind {
             "memoryPressure" => self.handle_memory_pressure(),
             "fontsChange" => {
                 incular_text::TextEngine::notify_system_fonts_changed();
