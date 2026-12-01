@@ -209,9 +209,12 @@ fn with_ios_capability(child: impl Into<incular_widgets::Widget>) -> incular_wid
 }
 
 fn focus_by_press(runtime: &mut Runtime) {
+    focus_by_press_at(runtime, incular_core::Offset::new(10., 10.));
+}
+
+fn focus_by_press_at(runtime: &mut Runtime, position: incular_core::Offset) {
     use incular_core::{
-        InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
-        PointerSampleMetadata,
+        InputEvent, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
     };
     for (phase, buttons) in [
         (PointerPhase::Down, PRIMARY_POINTER_BUTTON),
@@ -225,7 +228,7 @@ fn focus_by_press(runtime: &mut Runtime) {
             button: Some(PRIMARY_POINTER_BUTTON),
             sample: PointerSampleMetadata::default(),
             phase,
-            position: Offset::new(10., 10.),
+            position,
         });
     }
     frame(runtime);
@@ -307,16 +310,18 @@ fn selected_ios_text_offers_localized_lookup_search_and_share_in_order() {
 
 #[test]
 fn native_menu_capability_requires_a_writable_ios_editor_and_effective_media_query() {
+    use incular_config::TargetPlatform;
     use incular_core::Offset;
     for (platform, supported, read_only, obscured, expected) in [
-        (TextShortcutPlatform::Ios, true, false, false, true),
-        (TextShortcutPlatform::Ios, true, true, false, false),
-        (TextShortcutPlatform::Ios, false, false, false, false),
-        (TextShortcutPlatform::Ios, true, false, true, true),
-        (TextShortcutPlatform::Android, true, false, false, false),
-        (TextShortcutPlatform::MacOs, true, false, false, false),
-        (TextShortcutPlatform::Linux, true, false, false, false),
-        (TextShortcutPlatform::Windows, true, false, false, false),
+        (TargetPlatform::Ios, true, false, false, true),
+        (TargetPlatform::Ios, true, true, false, false),
+        (TargetPlatform::Ios, false, false, false, false),
+        (TargetPlatform::Ios, true, false, true, true),
+        (TargetPlatform::Android, true, false, false, false),
+        (TargetPlatform::Fuchsia, true, false, false, false),
+        (TargetPlatform::MacOs, true, false, false, false),
+        (TargetPlatform::Linux, true, false, false, false),
+        (TargetPlatform::Windows, true, false, false, false),
     ] {
         let value = TextEditingController::with_text("one two three");
         let editor = Align::new(Alignment::TOP_LEFT, ios_editor(&value, read_only, obscured));
@@ -326,7 +331,7 @@ fn native_menu_capability_requires_a_writable_ios_editor_and_effective_media_que
             editor.into()
         };
         let mut runtime = Runtime::new(widget).unwrap();
-        runtime.set_text_shortcut_platform(platform);
+        runtime.set_text_target_platform(platform);
         frame(&mut runtime);
         let field = runtime.tree().text_field_at(Offset::new(10., 10.)).unwrap();
         assert_eq!(
@@ -484,4 +489,204 @@ fn native_menu_shows_the_camera_item_only_for_an_eligible_insert_point() {
             .iter()
             .all(|item| item["type"] != "captureTextFromCamera")
     );
+}
+
+#[test]
+fn caller_items_replace_defaults_and_keep_the_focused_editor_anchor() {
+    use incular_platform::SystemContextMenuItem as Item;
+
+    let value = TextEditingController::with_text("one two three");
+    let scene = || {
+        with_ios_capability(Align::new(
+            Alignment::TOP_LEFT,
+            ios_editor(&value, false, false),
+        ))
+        .into()
+    };
+    let mut runtime = Runtime::new(scene()).unwrap();
+    runtime.set_text_target_platform(incular_config::TargetPlatform::Ios);
+    frame(&mut runtime);
+    let mut menus = SystemContextMenus::default();
+    let owner = SystemContextMenuController::new();
+    let mut wire = Wire::default();
+    assert!(
+        runtime
+            .show_focused_system_context_menu_with_items(&mut menus, &owner, Vec::new())
+            .unwrap()
+            .is_none()
+    );
+    assert!(matches!(
+        runtime.show_focused_system_context_menu_with_items(&mut menus, &owner, vec![Item::Copy]),
+        Err(SystemContextMenuError::NoTextInput)
+    ));
+    focus_by_press(&mut runtime);
+    let focused = runtime.focused_element();
+    let selection = TextSelection::collapsed(3);
+    value.set_selection(selection);
+    frame(&mut runtime);
+    assert!(
+        runtime
+            .show_focused_system_context_menu_with_items(&mut menus, &owner, Vec::new())
+            .unwrap()
+            .is_none()
+    );
+    assert!(!menus.is_visible(&owner));
+    assert!(wire.0.is_empty());
+
+    let requested = vec![
+        Item::Copy,
+        Item::Share("My Share Title".into()),
+        Item::LiveText,
+    ];
+    let show = |runtime: &Runtime, menus: &mut SystemContextMenus| {
+        runtime
+            .show_focused_system_context_menu_with_items(menus, &owner, requested.clone())
+            .unwrap()
+    };
+    wire.send(show(&runtime, &mut menus).unwrap());
+    let message = wire.0.pop().unwrap();
+    assert_eq!(message.method, "ContextMenu.showSystemContextMenu");
+    assert_eq!(
+        message.arguments["items"],
+        serde_json::json!([
+            {"type": "copy", "callbackId": 0},
+            {"type": "share", "callbackId": 0, "title": "My Share Title"},
+            {"type": "captureTextFromCamera", "callbackId": 0},
+        ])
+    );
+    assert!(menus.is_visible(&owner));
+    assert_eq!(runtime.focused_element(), focused);
+    assert_eq!(value.selection(), selection);
+    assert!(
+        show(&runtime, &mut menus).is_none(),
+        "no duplicate platform show"
+    );
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene()).unwrap();
+    frame(&mut runtime);
+    assert_eq!(runtime.focused_element(), focused);
+    assert!(menus.is_visible(&owner));
+    assert!(
+        show(&runtime, &mut menus).is_none(),
+        "an idle rebuild must not re-show"
+    );
+
+    value.set_selection(TextSelection::new(4, 7));
+    frame(&mut runtime);
+    wire.send(show(&runtime, &mut menus).unwrap());
+    let changed = wire.0.pop().unwrap();
+    assert_eq!(changed.arguments["items"], message.arguments["items"]);
+    assert_ne!(
+        changed.arguments["targetRect"]["x"],
+        message.arguments["targetRect"]["x"]
+    );
+    assert_eq!(
+        changed.arguments["targetRect"]["y"],
+        message.arguments["targetRect"]["y"]
+    );
+    assert_eq!(message.arguments["targetRect"]["width"], 0.);
+    assert!(changed.arguments["targetRect"]["width"].as_f64().unwrap() > 0.);
+    wire.send(menus.hide(&owner).unwrap());
+    assert_eq!(
+        wire.0.pop().unwrap().method,
+        "ContextMenu.hideSystemContextMenu"
+    );
+    assert!(!menus.is_visible(&owner));
+}
+
+#[test]
+fn focused_editors_route_independent_custom_menu_callbacks_and_dismissals() {
+    use incular_core::Offset;
+    use incular_platform::SystemContextMenuItem as Item;
+    use incular_widgets::Column;
+    use std::{cell::Cell, rc::Rc};
+
+    let first = TextEditingController::with_text("Field 1 text");
+    let second = TextEditingController::with_text("Field 2 text");
+    let root = with_ios_capability(Align::new(
+        Alignment::TOP_LEFT,
+        Column::new([
+            ios_editor(&first, false, false),
+            ios_editor(&second, false, false),
+        ]),
+    ));
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    runtime.set_text_target_platform(incular_config::TargetPlatform::Ios);
+    frame(&mut runtime);
+    let hits = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+    let dismissals = Rc::new(Cell::new(0));
+    let mut menus = SystemContextMenus::default();
+    let mut last_action = None;
+    let mut last_y = None;
+    let invoke = |menus: &mut SystemContextMenus, id: &str| {
+        menus.handle_platform_message(
+            &serde_json::to_vec(&serde_json::json!({
+                "method": "ContextMenu.onPerformCustomAction",
+                "args": [0, id],
+            }))
+            .unwrap(),
+        )
+    };
+
+    for (index, edit) in [&first, &second].into_iter().enumerate() {
+        focus_by_press_at(&mut runtime, Offset::new(10., 10. + index as f32 * 28.));
+        let focused = runtime.focused_element().unwrap();
+        edit.set_selection(TextSelection::new(0, 5));
+        frame(&mut runtime);
+        let owner = SystemContextMenuController::with_system_hide_handler({
+            let dismissals = dismissals.clone();
+            move || dismissals.set(dismissals.get() + 1)
+        });
+        let title = format!("Field {} Action", index + 1);
+        let item = Item::Custom {
+            title: title.clone(),
+            on_pressed: Rc::new({
+                let count = hits[index].clone();
+                move || count.set(count.get() + 1)
+            }),
+        };
+        let mut wire = Wire::default();
+        wire.send(
+            runtime
+                .show_focused_system_context_menu_with_items(&mut menus, &owner, vec![item])
+                .unwrap()
+                .unwrap(),
+        );
+        let show = wire.0.pop().unwrap();
+        let y = show.arguments["targetRect"]["y"].as_f64().unwrap();
+        if let Some(previous_y) = last_y {
+            assert!(y > previous_y);
+        }
+        last_y = Some(y);
+        let [item] = show.arguments["items"].as_array().unwrap().as_slice() else {
+            panic!("the menu should contain just its supplied custom item");
+        };
+        assert_eq!(item["title"], title);
+        let id = item["id"].as_str().unwrap();
+        if let Some(previous) = last_action.as_deref() {
+            assert!(matches!(
+                invoke(&mut menus, previous),
+                Err(SystemContextMenuError::UnknownAction(_))
+            ));
+        }
+        assert!(invoke(&mut menus, id).unwrap());
+        assert_eq!(hits[index].get(), 1);
+        assert_eq!(hits[1 - index].get(), index);
+        assert_eq!(runtime.focused_element(), Some(focused));
+        assert_eq!(edit.selection(), TextSelection::new(0, 5));
+        assert!(menus.is_visible(&owner), "iOS sends dismissal separately");
+        assert!(
+            menus
+                .handle_platform_message(br#"{"method":"ContextMenu.onDismissSystemContextMenu"}"#)
+                .unwrap()
+        );
+        assert!(!menus.is_visible(&owner));
+        assert_eq!(dismissals.get(), index + 1);
+        assert!(matches!(
+            invoke(&mut menus, id),
+            Err(SystemContextMenuError::NoVisibleMenu)
+        ));
+        last_action = Some(id.to_owned());
+    }
 }

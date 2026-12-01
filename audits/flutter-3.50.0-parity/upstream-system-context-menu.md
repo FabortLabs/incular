@@ -109,11 +109,11 @@ matching Flutter's test-only reader. The three diagnostic checks read
 the title only; neither showing a menu nor invoking an action is
 required to read its diagnostics.
 
-The iOS variants at :667 and :695 also passed. On a writable mounted
-editor, the native query reports false by default and true only when
-the iOS target and inherited media capability are both present. That
-query and the iOS-platform replay do not require focus or claim to
-show UIKit on Linux.
+The iOS :667 original and all six :695 variants also passed.
+On a writable mounted editor, the native query reports false by
+default and true only when the iOS target and inherited media
+capability are both present. That query and the platform replays
+do not require focus or claim to show UIKit on Linux.
 
 ## Eligible Live Text in a focused system menu
 
@@ -133,3 +133,41 @@ and unchanged editor focus and selection. Showing the menu does not
 invoke the editor's camera callback. This is an authored behavioral
 comparison, not an additional counted Flutter registration or a claim
 that UIKit or the camera was exercised on the Linux host.
+
+## Explicit items and menu lifecycle
+
+The remaining native-Linux compatible originals passed, including the
+unsupported-device variants and all six positive-capability platform
+variants. The web-only :65 original was selected but skipped by the
+reference runner because the Linux host is not a browser.
+
+- **:148:** The runtime now accepts the supplied list for a real focused
+  editor. Copy, titled Share, and Live Text go out in exactly that order
+  even when the automatic defaults would differ. Empty lists send
+  nothing, and a nonempty request without a text input client errors.
+- **:439:** An unrelated rebuild of the mounted focused editor retains
+  its selection and controller. Requesting the unchanged menu does
+  not issue a duplicate show.
+- **:780/:979:** Copy and two custom items keep their display order and
+  distinct opaque IDs. Inbound platform method bytes invoke the
+  nominated action only.
+- **:907/:1054:** Two mounted editors publish separate selection
+  rectangles and custom actions. The platform's separate dismiss
+  message clears the active owner and invalidates its callbacks;
+  IDs from the first field cannot dispatch into the second.
+- **:113/:227/:375/:478** remain partial because the Flutter widget
+  inserts or removes its own toolbar and automatically republishes
+  changed selection geometry. Incular verifies explicit show/hide,
+  an empty request leaving no visible native menu, a zero-width
+  caret changing to a nonempty anchored rectangle, and transfer of
+  menu ownership after dismissal, not an automatic menu widget.
+- **:295** is partial: default editor items use localized titles and
+  explicit lists preserve supplied titles, but a specifically selected
+  item in an explicit list still requires its title from the caller.
+- **:35/:750** are partial differences. The native capability query
+  rejects unsupported media/platform combinations. The wire facility
+  still relies on its caller checking that capability instead of
+  asserting on Widget construction like Flutter.
+
+The protocols were replayed on Linux; these are not actual UIKit
+rendering or gesture tests.

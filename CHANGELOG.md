@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- The focused-editor system menu can use caller-supplied items and
+  callbacks while anchoring to the editor's current selection.
+
 - Standalone selection overlays can present custom handles and a toolbar
   over a retained child without requiring an editable text widget,
   with separate drag events for the logical start and end handles.

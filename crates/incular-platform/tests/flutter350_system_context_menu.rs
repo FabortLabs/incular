@@ -596,3 +596,36 @@ fn platform_reader_roundtrips_the_live_text_menu_item_without_a_title() {
         NativeSelection::LiveText
     );
 }
+
+#[test]
+fn standard_copy_and_two_custom_items_keep_their_order_and_action_ids() {
+    let (first, first_hits) = custom("Custom Action 1");
+    let (second, second_hits) = custom("Custom Action 2");
+    let mut menus = Menus::default();
+    let mut wire = Wire::default();
+    let controller = Controller::new();
+    wire.send(
+        menus
+            .show_with_items(
+                &controller,
+                CLIENT,
+                rect(0., 20.),
+                vec![Item::Copy, first, second],
+            )
+            .unwrap(),
+    );
+    let args = wire.0.pop().unwrap().arguments;
+    let [copy, first, second] = args["items"].as_array().unwrap().as_slice() else {
+        panic!("expected a built-in and two custom items")
+    };
+    assert_eq!(copy, &item("copy"));
+    assert_eq!(first["title"], "Custom Action 1");
+    assert_eq!(second["title"], "Custom Action 2");
+    let first_id = first["id"].as_str().unwrap();
+    let second_id = second["id"].as_str().unwrap();
+    assert_ne!(first_id, second_id);
+    assert!(click(&mut menus, first_id).unwrap());
+    assert_eq!((first_hits.get(), second_hits.get()), (1, 0));
+    assert!(click(&mut menus, second_id).unwrap());
+    assert_eq!((first_hits.get(), second_hits.get()), (1, 1));
+}

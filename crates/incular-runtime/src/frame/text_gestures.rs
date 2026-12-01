@@ -756,16 +756,8 @@ impl Runtime {
         controller: &incular_platform::SystemContextMenuController,
     ) -> Result<Option<incular_platform::SystemContextMenuCommand>, incular_platform::SystemContextMenuError>
     {
-        use incular_platform::{SystemContextMenuError, SystemContextMenuItem};
-        let connection = self
-            .text_input_client
-            .filter(|connection| Some(connection.target) == self.focused)
-            .ok_or(SystemContextMenuError::NoTextInput)?;
-        let rect = self
-            .tree
-            .editable_selection_menu_rect(connection.target)
-            .ok_or(SystemContextMenuError::InvalidTarget)?;
-        let field = connection.target;
+        use incular_platform::SystemContextMenuItem;
+        let (field, client, rect) = self.focused_system_context_menu_target()?;
         let kinds = self.text_field_context_menu_button_types(field, None);
         let label = |kind| self.adaptive_text_menu_label(field, kind);
         let items = kinds
@@ -784,7 +776,44 @@ impl Runtime {
                 })
             })
             .collect();
-        menus.show_with_items(controller, Some(connection.client), rect, items)
+        menus.show_with_items(controller, Some(client), rect, items)
+    }
+
+    /// Builds a system menu anchored to the focused field's live selection,
+    /// using exactly the supplied items instead of the editor defaults.
+    ///
+    /// An empty list emits no command. Widget integrations should first
+    /// check [Self::supports_system_context_menu_for_field].
+    pub fn show_focused_system_context_menu_with_items(
+        &self,
+        menus: &mut incular_platform::SystemContextMenus,
+        controller: &incular_platform::SystemContextMenuController,
+        items: Vec<incular_platform::SystemContextMenuItem>,
+    ) -> Result<Option<incular_platform::SystemContextMenuCommand>, incular_platform::SystemContextMenuError>
+    {
+        if items.is_empty() {
+            return Ok(None);
+        }
+        let (_, client, rect) = self.focused_system_context_menu_target()?;
+        menus.show_with_items(controller, Some(client), rect, items)
+    }
+
+    fn focused_system_context_menu_target(
+        &self,
+    ) -> Result<
+        (ElementId, incular_platform::TextInputClientId, incular_core::Rect),
+        incular_platform::SystemContextMenuError,
+    > {
+        use incular_platform::SystemContextMenuError;
+        let connection = self
+            .text_input_client
+            .filter(|connection| Some(connection.target) == self.focused)
+            .ok_or(SystemContextMenuError::NoTextInput)?;
+        let rect = self
+            .tree
+            .editable_selection_menu_rect(connection.target)
+            .ok_or(SystemContextMenuError::InvalidTarget)?;
+        Ok((connection.target, connection.client, rect))
     }
 
     /// Runs a context menu button's intent on its field, which may have
