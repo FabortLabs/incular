@@ -155,3 +155,38 @@ fn a_blank_translucent_surface_can_drag_but_does_not_receive_wheel_signals() {
     }
     assert!(!tapped.get());
 }
+
+#[test]
+fn a_translucent_two_dimensional_scroll_surface_does_not_block_a_tap_behind_it() {
+    use incular_config::TargetPlatform;
+    use incular_widgets::{TwoDimensionalChildDelegate, TwoDimensionalScrollView};
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        for policy in [HitTestBehavior::Translucent, HitTestBehavior::Opaque] {
+            let delegate = TwoDimensionalChildDelegate::new(6, 6, |_| {
+                Some(Widget::from(
+                    SizedBox::new()
+                        .width(200.)
+                        .height(200.)
+                        .child(SizedBox::new().width(50.).height(50.)),
+                ))
+            });
+            let top = TwoDimensionalScrollView::new(delegate, 200., 200.).hit_test_behavior(policy);
+            let (mut runtime, tapped) =
+                mount_layered(Widget::environment_scope(platform, top.into()));
+            tap(&mut runtime, Offset::new(400., 300.));
+            assert_eq!(
+                tapped.get(),
+                policy == HitTestBehavior::Translucent,
+                "{platform:?}, {policy:?}"
+            );
+        }
+    }
+}

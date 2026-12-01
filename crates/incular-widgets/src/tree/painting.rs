@@ -288,7 +288,7 @@ fn scroll_view_hit_policy(kind: Option<&WidgetKind>) -> Option<crate::HitTestBeh
         WidgetKind::Scroll { hit_test_behavior, .. } => Some(*hit_test_behavior),
         WidgetKind::SliverViewport { config } => Some(config.hit_test_behavior),
         WidgetKind::ListWheelScrollView { config } => Some(config.hit_test_behavior()),
-        WidgetKind::TwoDimensionalScrollView { .. } => Some(crate::HitTestBehavior::Opaque),
+        WidgetKind::TwoDimensionalScrollView { config } => Some(config.hit_test_behavior),
         _ => None,
     }
 }
@@ -2945,8 +2945,21 @@ impl WidgetTree {
             RenderKind::Scroll { controller, .. } => controller,
             RenderKind::SliverViewport { config } => &config.controller,
             RenderKind::ListWheelScrollView { config } => config.scroll_interaction().0,
+            RenderKind::TwoDimensionalScrollView { config } => {
+                return config.scroll_interactions().iter().any(|(controller, _, _, _)| {
+                    self.scroll_position_ignores_child_pointers(id, controller)
+                });
+            }
             _ => return false,
         };
+        self.scroll_position_ignores_child_pointers(id, controller)
+    }
+
+    fn scroll_position_ignores_child_pointers(
+        &self,
+        id: RenderObjectId,
+        controller: &ScrollController,
+    ) -> bool {
         (controller.has_announced_pending_drive()
             || (!self.input.scroll_brackets.is_empty() && controller.drag_suppresses_child_hits())
             || self.input.scroll_flings.iter().any(|driver| {

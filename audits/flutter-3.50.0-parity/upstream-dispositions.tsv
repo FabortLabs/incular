@@ -8154,3 +8154,5 @@ packages/flutter/test/widgets/clamp_overscrolls_test.dart	35	ClampingScrollPhysi
 packages/flutter/test/widgets/clamp_overscrolls_test.dart	60	ClampingScrollPhysics affects ScrollPosition	paired-match	upstream-clamp-overscrolls.md
 packages/flutter/test/widgets/clamp_overscrolls_test.dart	91	ClampingScrollPhysics handles out of bounds ScrollPosition - initialScrollOffset	paired-match	upstream-clamp-overscrolls.md
 packages/flutter/test/widgets/clamp_overscrolls_test.dart	112	ClampingScrollPhysics handles out of bounds ScrollPosition - jumpTo	paired-match	upstream-clamp-overscrolls.md
+packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	375	TwoDimensionalScrollable with hitTestBehavior.translucent lets widgets underneath catch the hit	paired-match	upstream-two-dimensional-scroll-contact.md
+packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	412	Interrupt fling with tap stops scrolling	paired-match	upstream-two-dimensional-scroll-contact.md

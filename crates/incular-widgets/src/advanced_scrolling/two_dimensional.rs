@@ -329,6 +329,7 @@ pub struct TwoDimensionalScrollable {
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
     diagonal_drag_behavior: DiagonalDragBehavior,
+    hit_test_behavior: crate::HitTestBehavior,
     main_axis: Axis,
     drag_lock: std::cell::Cell<DragLock>,
 }
@@ -414,6 +415,7 @@ impl TwoDimensionalScrollable {
             horizontal_axis_direction: AxisDirection::Right,
             vertical_axis_direction: AxisDirection::Down,
             diagonal_drag_behavior: DiagonalDragBehavior::None,
+            hit_test_behavior: crate::HitTestBehavior::Opaque,
             main_axis: Axis::Vertical,
             drag_lock: std::cell::Cell::new(DragLock::default()),
         }
@@ -484,6 +486,11 @@ impl TwoDimensionalScrollable {
     /// Sets diagonal gesture distribution.
     pub fn set_diagonal_drag_behavior(&mut self, behavior: DiagonalDragBehavior) {
         self.diagonal_drag_behavior = behavior;
+    }
+
+    /// Sets which hits this scroll surface passes to siblings behind it.
+    pub fn set_hit_test_behavior(&mut self, behavior: crate::HitTestBehavior) {
+        self.hit_test_behavior = behavior;
     }
 
     /// Returns the physical directions used by the two positions.
@@ -815,6 +822,7 @@ pub struct TwoDimensionalViewportConfig<T> {
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
     pub(crate) diagonal_drag_behavior: DiagonalDragBehavior,
+    pub(crate) hit_test_behavior: crate::HitTestBehavior,
     pub(crate) restoration_id: Option<RestorationKey>,
     pub(crate) restoration_bucket: Option<RestorationScope>,
     main_axis: Axis,
@@ -838,6 +846,7 @@ impl<T> std::fmt::Debug for TwoDimensionalViewportConfig<T> {
             .field("vertical_axis_direction", &self.vertical_axis_direction)
             .field("main_axis", &self.main_axis)
             .field("diagonal_drag_behavior", &self.diagonal_drag_behavior)
+            .field("hit_test_behavior", &self.hit_test_behavior)
             .field("restoration_id", &self.restoration_id)
             .field("cache_extent", &self.cache_extent)
             .field("cache_extent_style", &self.cache_extent_style)
@@ -863,6 +872,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.vertical_axis_direction == other.vertical_axis_direction
             && self.main_axis == other.main_axis
             && self.diagonal_drag_behavior == other.diagonal_drag_behavior
+            && self.hit_test_behavior == other.hit_test_behavior
             && self.restoration_id == other.restoration_id
             && match (&self.restoration_bucket, &other.restoration_bucket) {
                 (Some(left), Some(right)) => left.same_location(right),
@@ -965,6 +975,7 @@ impl<T> TwoDimensionalViewport<T> {
             horizontal_axis_direction: self.horizontal_axis_direction,
             vertical_axis_direction: self.vertical_axis_direction,
             diagonal_drag_behavior: DiagonalDragBehavior::None,
+            hit_test_behavior: crate::HitTestBehavior::Opaque,
             restoration_id: None,
             restoration_bucket: None,
             main_axis: self.main_axis,
@@ -1573,6 +1584,14 @@ impl<T> TwoDimensionalScrollView<T> {
         }
     }
 
+    /// Configures hit testing on the mounted scroll surface. Defaults to
+    /// opaque; translucent allows hits not claimed by a child through.
+    #[must_use]
+    pub fn hit_test_behavior(mut self, behavior: crate::HitTestBehavior) -> Self {
+        self.scrollable.set_hit_test_behavior(behavior);
+        self
+    }
+
     /// Gives this scroll view a stable scope for its two persisted offsets.
     /// Without a valid identifier and an enclosing restoration scope,
     /// the scroll view does not bind its controllers to persistence.
@@ -1619,6 +1638,7 @@ impl<T> TwoDimensionalScrollView<T> {
     pub(crate) fn into_retained_config(self) -> TwoDimensionalViewportConfig<T> {
         let mut config = self.viewport.into_retained_config();
         config.diagonal_drag_behavior = self.scrollable.diagonal_drag_behavior;
+        config.hit_test_behavior = self.scrollable.hit_test_behavior;
         config.restoration_id = self.restoration_id;
         config
     }
