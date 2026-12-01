@@ -692,6 +692,8 @@ a version and date when publishing.
 
 ### Fixed
 
+- Restore the DevTools build for the interactive SemanticsDebugger.
+
 - A text paragraph uses 1× when neither MediaQuery nor a visible View
   supplies a device pixel ratio. A LookupBoundary hides the View but
   does not discard inherited MediaQuery data. Use `View::without_media_query`

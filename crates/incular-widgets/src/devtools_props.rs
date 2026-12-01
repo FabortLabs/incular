@@ -165,6 +165,7 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             label_style,
             max_nodes,
             child,
+            ..
         } => {
             out.push(prop("maxNodes", DebugValue::Uint(*max_nodes as u64)));
             out.push(prop(
