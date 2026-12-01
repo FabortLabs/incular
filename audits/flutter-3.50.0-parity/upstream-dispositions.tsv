@@ -7943,3 +7943,4 @@ packages/flutter/test/widgets/semantics_tester_test.dart	154	Semantics tester co
 packages/flutter/test/widgets/semantics_tester_test.dart	175	Semantics tester compares attributed string locales	paired-match	upstream-semantic-tree-inspection.md
 packages/flutter/test/widgets/semantics_tester_test.dart	230	includesNodeWith accepts minValue and maxValue	paired-match	upstream-semantic-tree-inspection.md
 packages/flutter/test/widgets/semantics_tester_test.dart	249	includesNodeWith accepts attributed fields and hint alone	paired-match	upstream-semantic-tree-inspection.md
+packages/flutter/test/widgets/container_test.dart	635	getClipPath() works for lots of kinds of decorations	partial-match	upstream-container-decoration-clips.md

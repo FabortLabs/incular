@@ -19,6 +19,7 @@ use incular_config::{
 use incular_core::{Color, Lerp, Offset, Rect, Size, Transform as CoreTransform};
 use incular_text::{TextAlign, TextHeightBehavior, TextOverflow, TextStyle};
 
+use crate::Decoration;
 use crate::dx::motion::config::{MotionConfig, reduce};
 use crate::environment::DefaultTextParagraph;
 use crate::painting_effects::{BoxShape, PhysicalModel};
@@ -390,15 +391,15 @@ fn implicitly_animated_with_direction_requirement<W: ImplicitlyAnimated>(
 
 /// Flutter's `AnimatedContainer`: a [`Container`] whose alignment, padding,
 /// decoration, foreground decoration, constraints, margin and transform
-/// animate. Decorations interpolate with Flutter's `BoxDecoration.lerp`.
+/// animate. Decorations interpolate with Flutter's neutral decoration values.
 #[derive(Clone)]
 pub struct AnimatedContainer {
     child: Option<Widget>,
     alignment: Option<AlignmentGeometry>,
     padding: Option<EdgeInsetsGeometry>,
     color: Option<Color>,
-    decoration: Option<BoxDecoration>,
-    foreground_decoration: Option<BoxDecoration>,
+    decoration: Option<Decoration>,
+    foreground_decoration: Option<Decoration>,
     width: Option<f32>,
     height: Option<f32>,
     constraints: Option<Constraints>,
@@ -460,15 +461,15 @@ impl AnimatedContainer {
     }
 
     #[must_use]
-    pub fn decoration(mut self, decoration: BoxDecoration) -> Self {
-        self.decoration = Some(decoration);
+    pub fn decoration(mut self, decoration: impl Into<Decoration>) -> Self {
+        self.decoration = Some(decoration.into());
         self
     }
 
     /// Flutter `foregroundDecoration`: painted in front of the child.
     #[must_use]
-    pub fn foreground_decoration(mut self, decoration: BoxDecoration) -> Self {
-        self.foreground_decoration = Some(decoration);
+    pub fn foreground_decoration(mut self, decoration: impl Into<Decoration>) -> Self {
+        self.foreground_decoration = Some(decoration.into());
         self
     }
 
@@ -520,10 +521,10 @@ impl AnimatedContainer {
     implicit_timing_options!();
 
     /// The constructor's `decoration ?? BoxDecoration(color: color)`.
-    fn effective_decoration(&self) -> Option<Cow<'_, BoxDecoration>> {
+    fn effective_decoration(&self) -> Option<Cow<'_, Decoration>> {
         match (&self.decoration, self.color) {
             (Some(decoration), _) => Some(Cow::Borrowed(decoration)),
-            (None, Some(color)) => Some(Cow::Owned(BoxDecoration::new().color(color))),
+            (None, Some(color)) => Some(Cow::Owned(BoxDecoration::new().color(color).into())),
             (None, None) => None,
         }
     }
@@ -563,8 +564,8 @@ impl fmt::Debug for AnimatedContainer {
 pub(crate) struct ContainerTweens {
     alignment: Option<PropertyTween<AlignmentGeometry>>,
     padding: Option<PropertyTween<EdgeInsetsGeometry>>,
-    decoration: Option<PropertyTween<BoxDecoration>>,
-    foreground_decoration: Option<PropertyTween<BoxDecoration>>,
+    decoration: Option<PropertyTween<Decoration>>,
+    foreground_decoration: Option<PropertyTween<Decoration>>,
     constraints: Option<PropertyTween<Constraints>>,
     margin: Option<PropertyTween<EdgeInsetsGeometry>>,
     transform: Option<PropertyTween<CoreTransform>>,
@@ -1788,7 +1789,7 @@ impl crate::dx::transition::Transitionable for Container {
             || self.border.is_some()
             || !self.radius.is_zero();
         let decoration = match self.decoration {
-            Some(mut decoration) => {
+            Some(Decoration::Box(mut decoration)) => {
                 if let Some(color) = self.color {
                     decoration.color = Some(color);
                 }
@@ -1798,8 +1799,9 @@ impl crate::dx::transition::Transitionable for Container {
                 if decoration.border_radius.is_none() && !self.radius.is_zero() {
                     decoration.border_radius = Some(border_radius(self.radius));
                 }
-                Some(decoration)
+                Some(Decoration::Box(decoration))
             }
+            Some(other) => Some(other),
             None if has_paint => {
                 let mut decoration = BoxDecoration::new();
                 decoration.color = self.color;
@@ -1810,7 +1812,7 @@ impl crate::dx::transition::Transitionable for Container {
                 if !self.radius.is_zero() {
                     decoration.border_radius = Some(border_radius(self.radius));
                 }
-                Some(decoration)
+                Some(Decoration::Box(decoration))
             }
             None => None,
         };

@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- Container and AnimatedContainer can paint and clip a child with shape
+  and logo decorations as well as box decorations. Foreground decorations
+  accept those types too.
+
 - RichParagraph accepts a shaping locale and text-height behavior, and
   exposes its typed layout properties to diagnostics.
 
@@ -111,6 +115,11 @@ a version and date when publishing.
   `ErrorWithStackTrace` in addition to ordinary `Error`.
 
 ### Changed
+
+- **Breaking (`incular-widgets`):** Container struct literals that set a
+  decoration directly must convert it to `Decoration`, for example
+  `decoration: Some(my_box_decoration.into())`. Fluent and generated
+  builders still accept `BoxDecoration` directly.
 
 - **Breaking (`incular-widgets`):** Use `overlay_child_layout_builder`
   instead of `overlay_child_paint_transform_builder` and read

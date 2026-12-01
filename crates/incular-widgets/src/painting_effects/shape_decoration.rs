@@ -103,6 +103,18 @@ pub struct ShapeDecoration {
     pub shape: Rc<dyn ShapeBorder>,
 }
 
+impl std::fmt::Debug for ShapeDecoration {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("ShapeDecoration")
+            .field("color", &self.color)
+            .field("gradient", &self.gradient)
+            .field("aligned_gradient", &self.aligned_gradient)
+            .field("shadows", &self.shadows)
+            .field("image", &self.image)
+            .finish_non_exhaustive()
+    }
+}
+
 impl PartialEq for ShapeDecoration {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::eq(self, other)

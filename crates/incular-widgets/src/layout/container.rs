@@ -13,10 +13,13 @@ use incular_rendering::{Border, Brush, CornerRadii};
 use smart_default::SmartDefault;
 use typed_builder::TypedBuilder;
 
+use crate::layout::ClipDelegate;
 use crate::layout::basic::{
-    Align, ClipRRect, ClipRect, ConstrainedBox, FractionallySizedBox, Padding, SizedBox,
+    Align, ClipPath, ClipRRect, ClipRect, ConstrainedBox, FractionallySizedBox, Padding, SizedBox,
 };
-use crate::{AlignmentGeometry, Transform, Widget};
+use crate::{
+    AlignmentGeometry, Decoration, DecorationPosition, ShapeBorderClipper, Transform, Widget,
+};
 
 /// A convenience composition widget combining sizing, constraints, margin,
 /// padding, background color/decoration, alignment, transforms, and clipping.
@@ -57,12 +60,12 @@ pub struct Container {
     pub transform_alignment: Option<AlignmentGeometry>,
     /// Background decoration, resolved identically for the builder, fluent
     /// API, and struct literals.
-    #[builder(default, setter(strip_option))]
-    pub decoration: Option<crate::BoxDecoration>,
+    #[builder(default, setter(strip_option, into))]
+    pub decoration: Option<Decoration>,
     /// Flutter `Container.foregroundDecoration`: painted in front of the
     /// child.
-    #[builder(default, setter(strip_option))]
-    pub foreground_decoration: Option<crate::BoxDecoration>,
+    #[builder(default, setter(strip_option, into))]
+    pub foreground_decoration: Option<Decoration>,
     #[default(Clip::None)]
     #[builder(default = Clip::None)]
     pub clip_behavior: Clip,
@@ -139,18 +142,18 @@ impl Container {
         self
     }
 
-    /// Sets container visual decoration (color, border, radius).
+    /// Sets the box, shape, or logo decoration behind the content.
     #[must_use]
-    pub fn decoration(mut self, decoration: crate::BoxDecoration) -> Self {
-        self.decoration = Some(decoration);
+    pub fn decoration(mut self, decoration: impl Into<Decoration>) -> Self {
+        self.decoration = Some(decoration.into());
         self
     }
 
     /// Flutter `Container.foregroundDecoration`: a decoration painted in
     /// front of the child.
     #[must_use]
-    pub fn foreground_decoration(mut self, decoration: crate::BoxDecoration) -> Self {
-        self.foreground_decoration = Some(decoration);
+    pub fn foreground_decoration(mut self, decoration: impl Into<Decoration>) -> Self {
+        self.foreground_decoration = Some(decoration.into());
         self
     }
 
@@ -209,7 +212,10 @@ impl From<Container> for Widget {
         if let Some(requirement) = value
             .decoration
             .as_ref()
-            .and_then(|decoration| decoration.direction_requirement(true))
+            .and_then(|decoration| match decoration {
+                Decoration::Box(box_) => box_.direction_requirement(true),
+                Decoration::Shape(_) | Decoration::Logo(_) => None,
+            })
         {
             return crate::Builder::new(move |context| {
                 let direction = context
@@ -229,11 +235,12 @@ impl Container {
         let original_child = value.child.clone();
         // Layout and child clipping need physical radii, but a full painter
         // keeps the original logical decoration as its cache identity.
-        let logical_paint = if let Some(direction) = direction {
-            let source = value.decoration.take().expect("directional decoration");
-            value.decoration = Some(source.clone().resolved_for_direction(direction));
-            (source.has_aligned_gradient() || source.directional_border.is_some())
-                .then_some(source)
+        let logical_paint = if let (Some(direction), Some(Decoration::Box(box_))) =
+            (direction, value.decoration.as_mut())
+        {
+            let source = box_.clone();
+            *box_ = source.clone().resolved_for_direction(direction);
+            (source.has_aligned_gradient() || source.directional_border.is_some()).then_some(source)
         } else {
             None
         };
@@ -268,14 +275,18 @@ impl Container {
         };
 
         let decoration = value.decoration.as_ref();
+        let box_decoration = decoration.and_then(|decoration| match decoration {
+            Decoration::Box(box_) => Some(box_),
+            Decoration::Shape(_) | Decoration::Logo(_) => None,
+        });
         let border = value.border.or_else(|| {
-            decoration
+            box_decoration
                 .and_then(|decoration| decoration.border)
                 .filter(|border| border.top.style != crate::BorderStyle::None)
                 .map(Into::into)
         });
         let radius = if value.radius.is_zero() {
-            decoration
+            box_decoration
                 .and_then(|decoration| decoration.border_radius)
                 .map_or(value.radius, Into::into)
         } else {
@@ -284,77 +295,112 @@ impl Container {
 
         // Padding is independent of painting. A decoration border can have
         // an inset even when its style is invisible.
-        let border_padding = if let Some(decoration) = decoration {
-            decoration.padding().map_or(EdgeInsets::ZERO, |geometry| {
-                geometry.resolve(direction.unwrap_or(TextDirection::Ltr))
+        // A ShapeDecoration can provide directional insets and a
+        // direction-sensitive clip path. Resolve both from the same scope.
+        if let Some(Decoration::Shape(shape)) = decoration {
+            let shape = shape.shape.clone();
+            let padding = value.padding.unwrap_or(EdgeInsets::ZERO);
+            let clip = value.clip_behavior;
+            current = crate::Builder::new(move |context| {
+                let direction = context.text_direction();
+                let inset = padding
+                    + shape
+                        .dimensions_geometry()
+                        .resolve(direction.unwrap_or(TextDirection::Ltr));
+                let child = if inset.is_zero() {
+                    current.clone()
+                } else {
+                    Padding::new(inset, current.clone()).into()
+                };
+                if clip == Clip::None {
+                    child
+                } else {
+                    ClipPath::builder()
+                        .child(child)
+                        .clip_behavior(clip)
+                        .clipper(ClipDelegate::new(ShapeBorderClipper::new(
+                            shape.clone(),
+                            direction,
+                        )))
+                        .build()
+                        .into()
+                }
             })
+            .into();
         } else {
-            value
-                .border
-                .map_or(EdgeInsets::ZERO, |border| EdgeInsets::all(border.width))
-        };
-        let effective_padding = value.padding.unwrap_or(EdgeInsets::ZERO) + border_padding;
-        if !effective_padding.is_zero() {
-            current = Padding::new(effective_padding, current).into();
-        }
-
-        // Clip inside the decoration and outside the inner padding. A
-        // shadow or outside stroke must not be cropped by a child clip.
-        if value.clip_behavior != Clip::None
-            && let Some(decoration) = decoration
-        {
-            current = decoration.clip_child(value.clip_behavior, current);
+            let border_padding = match decoration {
+                Some(Decoration::Box(box_)) => box_.padding().map_or(EdgeInsets::ZERO, |insets| {
+                    insets.resolve(direction.unwrap_or(TextDirection::Ltr))
+                }),
+                None => value
+                    .border
+                    .map_or(EdgeInsets::ZERO, |border| EdgeInsets::all(border.width)),
+                _ => EdgeInsets::ZERO,
+            };
+            let effective_padding = value.padding.unwrap_or(EdgeInsets::ZERO) + border_padding;
+            if !effective_padding.is_zero() {
+                current = Padding::new(effective_padding, current).into();
+            }
+            // Clip only the child, not a decoration's shadow or outside stroke.
+            if value.clip_behavior != Clip::None {
+                current = match decoration {
+                    Some(Decoration::Box(box_)) => box_.clip_child(value.clip_behavior, current),
+                    Some(Decoration::Logo(_)) => ClipRect::new(current)
+                        .clip_behavior(value.clip_behavior)
+                        .into(),
+                    _ => current,
+                };
+            }
         }
         let standalone_clip = value.clip_behavior != Clip::None && decoration.is_none();
 
-        // 3. Decoration, then the optional foreground over it. Stay on the
-        // single render-object fast path for simple rounded rectangles.
+        // 3. Decoration, then the optional foreground over it. Keep the
+        // single render object for simple boxes.
         let background = value
             .color
             .map(Brush::Solid)
             .or(value.background)
             .or_else(|| {
-                decoration.and_then(|decoration| {
-                    decoration
-                        .gradient
+                box_decoration.and_then(|box_| {
+                    box_.gradient
                         .clone()
-                        .or_else(|| decoration.color.map(Brush::Solid))
+                        .or_else(|| box_.color.map(Brush::Solid))
                 })
             });
         match value.decoration {
-            Some(decoration)
-                if decoration.needs_full_painter()
-                    || logical_paint.as_ref().is_some_and(|source| source.directional_border.is_some()) =>
+            Some(Decoration::Box(box_))
+                if box_.needs_full_painter()
+                    || logical_paint
+                        .as_ref()
+                        .is_some_and(|source| source.directional_border.is_some()) =>
             {
                 current = crate::painting_effects::decorated(
-                    logical_paint.unwrap_or(decoration),
-                    crate::DecorationPosition::Background,
+                    logical_paint.unwrap_or(box_),
+                    DecorationPosition::Background,
                     current,
                 );
             }
-            decoration
-                if decoration.is_some()
-                    || background.is_some()
-                    || border.is_some()
-                    || !radius.is_zero() =>
-            {
+            Some(Decoration::Box(box_)) => {
                 current = Widget::decorated_with_hit(
                     None,
                     background,
                     border,
                     radius,
                     current,
-                    decoration.map(Rc::new),
+                    Some(Rc::new(box_)),
                 );
             }
-            _ => {}
+            Some(decoration) => {
+                current = decoration.decorate(current, DecorationPosition::Background);
+            }
+            None if background.is_some() || border.is_some() || !radius.is_zero() => {
+                current =
+                    Widget::decorated_with_hit(None, background, border, radius, current, None);
+            }
+            None => {}
         }
         if let Some(foreground) = value.foreground_decoration {
-            current = crate::painting_effects::decorated(
-                foreground,
-                crate::DecorationPosition::Foreground,
-                current,
-            );
+            current = foreground.decorate(current, DecorationPosition::Foreground);
         }
 
         // 4. Sizing / Constraints, as Flutter's `Container` builds them:

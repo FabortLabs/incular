@@ -480,11 +480,11 @@ impl From<RelativePositionedTransition> for Widget {
     }
 }
 
-/// Flutter's neutral decoration values used in paint transitions.
+/// Flutter's neutral decoration values for painting and transitions.
 ///
 /// A box and shape can convert to an interpolated shape. Unrelated
 /// types switch at the midpoint and preserve their exact endpoint kinds.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Decoration {
     Box(BoxDecoration),
     Shape(ShapeDecoration),
@@ -510,6 +510,16 @@ impl From<FlutterLogoDecoration> for Decoration {
 }
 
 impl Decoration {
+    pub(crate) fn decorate(self, child: Widget, position: DecorationPosition) -> Widget {
+        match self {
+            Self::Box(decoration) => DecoratedBox::new(child).decoration(decoration)
+                .position(position).into(),
+            Self::Shape(decoration) => DecoratedShapeBox::new(decoration, child)
+                .position(position).into(),
+            Self::Logo(decoration) => decoration.decorate(child, position),
+        }
+    }
+
     /// Interpolates optional decorations. If both are absent, no decoration
     /// is produced. A single present decoration scales from or to empty.
     #[must_use]
@@ -643,13 +653,7 @@ impl From<DecoratedBoxTransition> for Widget {
                 };
                 return decorate_with_art(value.child.clone(), art, value.position);
             }
-            match decoration {
-                Decoration::Box(decoration) => DecoratedBox::new(value.child.clone())
-                    .decoration(decoration).position(value.position).into(),
-                Decoration::Shape(decoration) => DecoratedShapeBox::new(decoration, value.child.clone())
-                    .position(value.position).into(),
-                Decoration::Logo(logo) => logo.decorate(value.child.clone(), value.position),
-            }
+            decoration.decorate(value.child.clone(), value.position)
         })
     }
 }

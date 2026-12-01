@@ -131,14 +131,39 @@ fn lowering_preserves_the_outer_wrapper_order() {
 }
 
 #[test]
-fn lowering_without_clipping_keeps_content_sized_child_path() {
-    let widget: Widget = Container::builder()
-        .child(Text::new("content"))
-        .clip_behavior(Clip::None)
-        .build()
-        .into();
-
-    assert_eq!(widget.debug_type_name(), "Text");
+fn a_no_op_container_keeps_its_child_content_sized_without_clipping() {
+    let text =
+        Widget::from(Text::new("content").text_direction(incular_config::TextDirection::Ltr))
+            .with_key("content text");
+    let widget = Widget::from(
+        Container::builder()
+            .child(text)
+            .clip_behavior(Clip::None)
+            .build(),
+    )
+    .with_key("container");
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(widget).unwrap();
+    tree.layout(Constraints::loose(Size::new(300., 120.)))
+        .unwrap();
+    let child = tree.element_with_key(&"content text".into()).unwrap();
+    assert_ne!(
+        root, child,
+        "container and child keep independent identities"
+    );
+    let content = tree.element_layout_size(child).unwrap();
+    assert!(content.width > 0. && content.width < 300.);
+    assert_eq!(tree.element_layout_size(root), Some(content));
+    assert!(tree.paint().commands().iter().all(|command| {
+        !matches!(
+            command,
+            incular_rendering::PaintCommand::PushClip { .. }
+                | incular_rendering::PaintCommand::PushClipPath { .. }
+                | incular_rendering::PaintCommand::PushClipRRect { .. }
+                | incular_rendering::PaintCommand::PushClipOval { .. }
+                | incular_rendering::PaintCommand::Border { .. }
+        )
+    }));
 }
 
 #[test]
