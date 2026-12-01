@@ -6,7 +6,7 @@
 use crate::tree::{ElementId, InvalidationCause, Key, RenderKind, WidgetKind, WidgetTree};
 use crate::util::truncate;
 use incular_config::{Alignment, Axis};
-use incular_core::{Rect, Size};
+use incular_core::{ArenaId, Rect, Size};
 use incular_devtools_protocol::{
     DebugValue, DevSemanticsId, DevWidgetId, DevWindowId, ElementState, FlexChildInspection,
     InvalidationReason, LayoutDetails, LayoutHistoryEntry, LayoutInspection, NodeDetails,
@@ -171,10 +171,11 @@ impl WidgetTree {
     /// Resolves an opaque DevTools id to a currently mounted element.  The
     /// generation check rejects stale arena slots after unmount/reuse.
     pub fn devtools_resolve_id(&self, target: DevWidgetId) -> Option<ElementId> {
-        self.dev_elements().iter().find_map(|(raw, _)| {
-            let id = ElementId(raw);
-            (dev_id(id) == target).then_some(id)
-        })
+        let raw = ArenaId::from_parts(
+            u32::try_from(target.index()).ok()?,
+            u32::try_from(target.generation()).ok()?,
+        );
+        self.dev_elements().get(raw).map(|_| ElementId(raw))
     }
 
     /// Opaque DevTools identity for a currently mounted element.
@@ -210,6 +211,11 @@ impl WidgetTree {
             }
         }
         out
+    }
+
+    /// Type label for a retained target without serializing its properties.
+    pub fn devtools_node_type_name(&self, id: ElementId) -> Option<String> {
+        Some(self.dev_elements().get(id.0)?.widget.kind().dev_type_name_widget())
     }
 
     /// Exact stored baseline and clip geometry for a selected node. Baselines

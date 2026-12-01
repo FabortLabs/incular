@@ -358,3 +358,64 @@ fn a_zero_area_window_has_no_inspector_pixels_and_does_not_crash() {
     assert!(state.inspect_pointer(&app, window, Offset::ZERO, PRESS));
     assert!(state.inspect_pointer(&app, window, Offset::ZERO, RELEASE));
 }
+
+#[test]
+fn selected_geometry_is_window_local_and_follows_its_retained_layout() {
+    use incular_devtools_protocol::{DevWidgetId, ErrorCode};
+    use incular_platform::WindowOptions;
+
+    let (mut app, primary) = application();
+    let other = app
+        .open_window(
+            WindowOptions::default(),
+            incular_widgets::Padding::all(
+                15.,
+                Widget::box_(Size::new(60., 40.), Color::WHITE),
+            )
+            .into(),
+        )
+        .unwrap()
+        .id();
+    frame(&mut app, primary);
+    frame(&mut app, other);
+
+    let id = root_id(&app, other);
+    let mut state = DevToolsState::new(None);
+    state.set_option(DebugOption::PaddingContent, true);
+    state.set_option(DebugOption::Baselines, true);
+    state.set_option(DebugOption::Clips, true);
+    state.highlight_node(&app, other, Some(id)).unwrap();
+    let overlay = |state: &DevToolsState, window| {
+        let mut list = DisplayList::new();
+        state.paint_overlay(window, Size::new(200., 120.), &mut list);
+        list
+    };
+    assert!(overlay(&state, primary).is_empty());
+    let before = overlay(&state, other);
+    assert!(!before.is_empty());
+
+    // A delayed clear from another inspector tab cannot remove this target.
+    state.highlight_node(&app, primary, None).unwrap();
+    assert_eq!(overlay(&state, other).commands(), before.commands());
+    assert_eq!(
+        state.highlight_node(&app, other, Some(DevWidgetId::new(u64::MAX, 1))),
+        Err(ErrorCode::UnknownId)
+    );
+    assert_eq!(overlay(&state, other).commands(), before.commands());
+
+    app.note_frame_requested(other);
+    let _ = app
+        .run_window_frame_at(
+            other,
+            Constraints::tight(Size::new(140., 90.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .expect("selected window completed its new layout");
+    state.frame_update(&app, other);
+    assert_ne!(overlay(&state, other).commands(), before.commands());
+    assert!(overlay(&state, primary).is_empty());
+
+    state.highlight_node(&app, other, None).unwrap();
+    assert!(overlay(&state, other).is_empty());
+}

@@ -10,6 +10,8 @@ use incular_devtools_protocol::{
     DebugOption, DebugValue, DevWidgetId, DevWindowId, DevtoolsProfilerMode, ErrorCode,
     MemorySnapshot, RequestMethod, ResponsePayload, TargetEvent, TreeDelta, WidgetNode,
 };
+use incular_platform::WindowId;
+use incular_widgets::devtools::DevOverlayGeometry;
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
@@ -41,6 +43,14 @@ struct Flash {
     started: [Option<Instant>; 5],
 }
 
+struct NodeHighlight {
+    window: WindowId,
+    id: DevWidgetId,
+    geometry: DevOverlayGeometry,
+    type_name: String,
+    label: String,
+}
+
 struct RainbowEntry {
     bounds: [f32; 4],
     generation: u8,
@@ -66,12 +76,8 @@ pub struct DevToolsState {
     hover: Option<(DevWidgetId, [f32; 4])>,
     hover_content: Option<[f32; 4]>,
     hover_label: Option<String>,
-    highlight_label: Option<String>,
-    /// Node highlighted from the DevTools tree (per window).
-    highlight: Option<(DevWidgetId, [f32; 4])>,
-    highlight_content: Option<[f32; 4]>,
-    highlight_baseline: Option<f32>,
-    highlight_clip: Option<[f32; 4]>,
+    /// Selected widget, owned by one retained window.
+    highlight: Option<NodeHighlight>,
     /// Window-space rectangle selected from the Semantics/Layers inspectors.
     highlight_rect: Option<(incular_platform::WindowId, [f32; 4])>,
     options: std::collections::BTreeSet<DebugOption>,
@@ -345,23 +351,11 @@ impl DevToolsState {
                         Err(ErrorCode::Unsupported)
                     }
                 }
-                RequestMethod::HighlightNode { id, .. } => {
-                    let geometry = id.and_then(|id| {
-                        application
-                            .devtools_node_overlay_geometry(id)
-                            .map(|geometry| (id, geometry))
-                    });
-                    self.highlight_label = geometry.and_then(|(id, geometry)| {
-                        let details = application.devtools_node_details(id).ok()?;
-                        Some(chip_text(&details.type_name, geometry.bounds))
-                    });
-                    self.highlight = geometry.map(|(id, geometry)| (id, geometry.bounds));
-                    self.highlight_content =
-                        geometry.and_then(|(_, geometry)| geometry.content_bounds);
-                    self.highlight_baseline =
-                        geometry.and_then(|(_, geometry)| geometry.baseline_y);
-                    self.highlight_clip = geometry.and_then(|(_, geometry)| geometry.clip_bounds);
-                    Ok(ResponsePayload::Ok)
+                RequestMethod::HighlightNode { window, id } => {
+                    self.resolve_window(application, window)
+                        .ok_or(ErrorCode::UnknownId)
+                        .and_then(|window| self.highlight_node(application, window, id))
+                        .map(|()| ResponsePayload::Ok)
                 }
                 RequestMethod::HighlightRect { window, rect } => match rect {
                     None => {
@@ -478,11 +472,7 @@ impl DevToolsState {
         self.hover = None;
         self.hover_content = None;
         self.hover_label = None;
-        self.highlight_label = None;
         self.highlight = None;
-        self.highlight_content = None;
-        self.highlight_baseline = None;
-        self.highlight_clip = None;
         self.highlight_rect = None;
         self.options.clear();
         self.animation_speed = 1.0;
@@ -572,11 +562,56 @@ impl DevToolsState {
                     application.devtools_window_layout_bounds(window, LIMIT),
                 );
             }
-        } else if let Some((id, _)) = self.highlight
-            && let Some((window, bounds)) = application.devtools_subtree_layout_bounds(id, LIMIT)
+        } else if let Some(highlight) = &self.highlight
+            && let Some(bounds) = application.devtools_window_node_subtree_layout_bounds(
+                highlight.window, highlight.id, LIMIT,
+            )
         {
-            self.layout_bounds.insert(window, bounds);
+            self.layout_bounds.insert(highlight.window, bounds);
         }
+    }
+
+    /// Selects or clears a highlight in the named target window.
+    pub fn highlight_node(
+        &mut self,
+        application: &incular_runtime::Application,
+        window: WindowId,
+        id: Option<DevWidgetId>,
+    ) -> Result<(), ErrorCode> {
+        if let Some(id) = id {
+            let geometry = application
+                .devtools_window_node_overlay_geometry(window, id)
+                .ok_or(ErrorCode::UnknownId)?;
+            let type_name = application
+                .devtools_window_node_type_name(window, id)
+                .ok_or(ErrorCode::UnknownId)?;
+            self.highlight = Some(NodeHighlight {
+                window,
+                id,
+                geometry,
+                label: chip_text(&type_name, geometry.bounds),
+                type_name,
+            });
+        } else if self.highlight.as_ref().is_some_and(|node| node.window == window) {
+            self.highlight = None;
+        }
+        self.last_layout_bounds_sample = None;
+        Ok(())
+    }
+
+    fn refresh_highlight(&mut self, application: &incular_runtime::Application, window: WindowId) {
+        let Some(node) = self.highlight.as_mut().filter(|node| node.window == window) else {
+            return;
+        };
+        let Some(geometry) = application.devtools_window_node_overlay_geometry(window, node.id) else {
+            self.highlight = None;
+            self.last_layout_bounds_sample = None;
+            return;
+        };
+        if [node.geometry.bounds[2], node.geometry.bounds[3]] != [geometry.bounds[2], geometry.bounds[3]] {
+            node.label = chip_text(&node.type_name, geometry.bounds);
+        }
+        node.geometry = geometry;
     }
 
     /// Per-frame overlay maintenance for one window, run right after the
@@ -606,6 +641,7 @@ impl DevToolsState {
         application: &incular_runtime::Application,
         window: incular_platform::WindowId,
     ) {
+        self.refresh_highlight(application, window);
         self.refresh_layout_bounds(application);
         self.refresh_auxiliary_overlays(application);
         self.refresh_phase_flashes(application, window);
@@ -773,6 +809,7 @@ impl DevToolsState {
         list: &mut incular_rendering::DisplayList,
     ) {
         use devtools_overlay::{chrome_highlight, fill, inset, outline, with_alpha};
+        let highlight = self.highlight.as_ref().filter(|node| node.window == window);
         // Adjacent Rect commands are consumed by the renderer's existing
         // rect-instance batch. This is one diagnostic display-list pass, not
         // a widget or a GPU pass per target node.
@@ -810,7 +847,7 @@ impl DevToolsState {
             }
         }
         if self.options.contains(&DebugOption::PaddingContent)
-            && let Some(bounds) = self.highlight_content
+            && let Some(bounds) = highlight.and_then(|node| node.geometry.content_bounds)
         {
             outline(
                 list,
@@ -833,7 +870,7 @@ impl DevToolsState {
             }
         }
         if self.options.contains(&DebugOption::Clips)
-            && let Some(bounds) = self.highlight_clip
+            && let Some(bounds) = highlight.and_then(|node| node.geometry.clip_bounds)
         {
             outline(
                 list,
@@ -843,10 +880,11 @@ impl DevToolsState {
             );
         }
         if self.options.contains(&DebugOption::Baselines)
-            && let Some(y) = self.highlight_baseline
-            && let Some((_, [x, _, width, _])) = self.highlight
-            && width > 0.
+            && let Some(node) = highlight
+            && let Some(y) = node.geometry.baseline_y
+            && node.geometry.bounds[2] > 0.
         {
+            let [x, _, width, _] = node.geometry.bounds;
             fill(
                 list,
                 [x, y, width, 1.],
@@ -858,13 +896,12 @@ impl DevToolsState {
         {
             chrome_highlight(list, bounds, None);
         }
-        let picked = self
-            .highlight
-            .map(|(_, bounds)| (bounds, self.highlight_content, &self.highlight_label))
+        let picked = highlight
+            .map(|node| (node.geometry.bounds, node.geometry.content_bounds, Some(node.label.as_str())))
             .or_else(|| {
                 self.hover
                     .filter(|_| self.is_selecting(window))
-                    .map(|(_, bounds)| (bounds, self.hover_content, &self.hover_label))
+                    .map(|(_, bounds)| (bounds, self.hover_content, self.hover_label.as_deref()))
             });
         if let Some((bounds, content, label)) = picked
             && bounds[2] > 0.
@@ -1056,13 +1093,12 @@ impl DevToolsState {
             };
             if self.hover != Some((id, bounds)) {
                 self.hover_label = application
-                    .devtools_node_details(id)
-                    .ok()
-                    .map(|details| chip_text(&details.type_name, bounds));
+                    .devtools_window_node_type_name(window, id)
+                    .map(|name| chip_text(&name, bounds));
             }
             self.note_hover(id, bounds);
             self.hover_content = application
-                .devtools_node_overlay_geometry(id)
+                .devtools_window_node_overlay_geometry(window, id)
                 .and_then(|geometry| geometry.content_bounds);
             if input.pressed {
                 self.emit_selection(window, id);

@@ -990,6 +990,51 @@ impl Application {
         None
     }
 
+    #[cfg(feature = "devtools")]
+    fn with_devtools_window_target<T>(
+        &self,
+        window: WindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+        read: impl FnOnce(&incular_widgets::internal::WidgetTree, incular_widgets::internal::ElementId) -> Option<T>,
+    ) -> Option<T> {
+        let registry = self.registry.borrow();
+        let tree = registry.get(window)?.runtime.tree();
+        read(tree, tree.devtools_resolve_id(id)?)
+    }
+
+    /// Reads a target only in the window named by an inspector request.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_node_overlay_geometry(
+        &self,
+        window: WindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Option<incular_widgets::devtools::DevOverlayGeometry> {
+        self.with_devtools_window_target(window, id, |tree, node| tree.devtools_overlay_geometry(node))
+    }
+
+    /// Returns the live type label behind a window-local inspector id.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_node_type_name(
+        &self,
+        window: WindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Option<String> {
+        self.with_devtools_window_target(window, id, |tree, node| tree.devtools_node_type_name(node))
+    }
+
+    /// Retained subtree layout bounds, limited to the requested view.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_node_subtree_layout_bounds(
+        &self,
+        window: WindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+        limit: usize,
+    ) -> Option<Vec<[f32; 4]>> {
+        self.with_devtools_window_target(window, id, |tree, node| {
+            Some(tree.devtools_subtree_layout_bounds(node, limit))
+        })
+    }
+
     /// Bounded exact retained layout rectangles for one target window. The
     /// platform adapter consumes these in its compositor-only overlay pass;
     /// no widget, layout or semantics state changes as a consequence.

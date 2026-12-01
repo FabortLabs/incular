@@ -32,3 +32,23 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/widget
 cargo test --locked -j1 -p incular-desktop --features devtools \
   --test devtools_inspect -- --test-threads=1
 ```
+
+## Selected outlines stay in their own window
+
+A DevTools selection names a window as well as a widget. Incular
+previously ignored that window on `HighlightNode` and painted the
+same saved coordinates in every open window. The selection now
+resolves in the named retained tree and applies its outline, label,
+baseline, padding and clip only there. A foreign clear cannot
+remove it. The selected window refreshes live geometry after layout
+and drops a target if its generational ID is no longer present.
+The exact slot lookup is constant time and rejects oversized IDs;
+ordinary frames with no selected target do not resolve a node.
+
+The two-window regression mounts both windows and verifies actual
+display lists before and after resizing the selected one, including
+no paint leakage to the other window, no change from a foreign
+clear or invalid ID, and no leftover commands after clearing the
+selected window. All 13 focused desktop inspector checks and six
+adjacent widget-tree checks passed. This is independent native
+coverage and does not add an upstream registration.
