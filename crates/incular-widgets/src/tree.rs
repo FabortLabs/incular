@@ -2515,7 +2515,9 @@ impl TrackedElements {
                 &mut self.scroll_views,
                 matches!(
                     render,
-                    RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. }
+                    RenderKind::Scroll { .. }
+                        | RenderKind::SliverViewport { .. }
+                        | RenderKind::TwoDimensionalScrollView { .. }
                 ),
             ),
             (

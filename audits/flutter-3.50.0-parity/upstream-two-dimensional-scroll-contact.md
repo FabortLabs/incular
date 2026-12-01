@@ -97,3 +97,20 @@ at zero. After the velocity reaches zero and the view has passed
 Both positions and both zero velocities stay unchanged by the contact.
 This is distinct from the earlier case where a tap interrupts a still
 moving viewport and must not yet reach a child.
+
+## Keyboard dismissal on a moving grid
+
+The unchanged Flutter original at :948 and an application-level native
+test each tap an editable child, observe the keyboard open, and dismiss
+it with a real diagonal drag in the adjacent grid. Opening an overlay
+afterward does not restore focus or reopen the keyboard. Native checks
+also cover inheriting the policy from ScrollConfiguration, overriding
+an ambient OnDrag with Manual, and the default manual behavior.
+Outside-pointer dismissal is disabled in the control so only a real
+drag scroll update can cause the result.
+
+The two mounted axis controllers now deliver updates through the
+existing scroll notification and focus-scope mechanism. Replacing
+the controller pair transfers both subscriptions to the new pair.
+The original Flutter registration passes, and so do the focused
+two-axis, one-axis keyboard dismissal and scroll lifecycle targets.

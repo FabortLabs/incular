@@ -36,19 +36,29 @@ fn wheel_notification_controller(kind: &RenderKind) -> Option<&ScrollController>
     }
 }
 
-/// Semantics-only reactive sources use the same retained render consumer,
-/// so neither rebuild nor measurement is scheduled when an inset changes.
-fn keyboard_dismiss_controller(kind: &RenderKind) -> Option<&ScrollController> {
+fn two_dimensional_notification_controllers(kind: &RenderKind) -> Option<[&ScrollController; 2]> {
+    let RenderKind::TwoDimensionalScrollView { config } = kind else {
+        return None;
+    };
+    let [(horizontal, ..), (vertical, ..)] = config.scroll_interactions();
+    Some([horizontal, vertical])
+}
+
+// Keyboard dismissal subscribes to drag updates on every mounted axis.
+fn keyboard_dismiss_sources(
+    kind: &RenderKind,
+) -> Option<(&ScrollController, Option<&ScrollController>)> {
+    use crate::ScrollViewKeyboardDismissBehavior::OnDrag;
     match kind {
-        RenderKind::Scroll { controller, behavior, .. }
-            if behavior.keyboard_dismiss == crate::ScrollViewKeyboardDismissBehavior::OnDrag =>
-        {
-            Some(controller)
+        RenderKind::Scroll { controller, behavior, .. } if behavior.keyboard_dismiss == OnDrag => {
+            Some((controller, None))
         }
-        RenderKind::SliverViewport { config }
-            if config.behavior.keyboard_dismiss == crate::ScrollViewKeyboardDismissBehavior::OnDrag =>
-        {
-            Some(&config.controller)
+        RenderKind::SliverViewport { config } if config.behavior.keyboard_dismiss == OnDrag => {
+            Some((&config.controller, None))
+        }
+        RenderKind::TwoDimensionalScrollView { config } if config.keyboard_dismiss == Some(OnDrag) => {
+            let [(x, ..), (y, ..)] = config.scroll_interactions();
+            Some((x, Some(y)))
         }
         _ => None,
     }
@@ -3094,8 +3104,10 @@ impl WidgetTree {
             .render_live(render, "updated render must remain live")
             .object
             .kind();
-        if keyboard_dismiss_controller(previous) != keyboard_dismiss_controller(next)
+        if keyboard_dismiss_sources(previous) != keyboard_dismiss_sources(next)
             || wheel_notification_controller(previous) != wheel_notification_controller(next)
+            || two_dimensional_notification_controllers(previous)
+                != two_dimensional_notification_controllers(next)
             || (cfg!(debug_assertions)
                 && match (previous, next) {
                     (
@@ -3141,7 +3153,7 @@ impl WidgetTree {
             if self
                 .renders
                 .get(render.0)
-                .and_then(|node| keyboard_dismiss_controller(node.object.kind()))
+                .and_then(|node| keyboard_dismiss_sources(node.object.kind()))
                 .is_none()
             {
                 continue;
@@ -3900,14 +3912,24 @@ impl WidgetTree {
             let Some(element) = self.elements.get(current.0) else {
                 continue;
             };
-            let controller = self.scroll_controller_for_element(current).or_else(|| {
-                let render = self.renders.get(element.render.0)?;
-                wheel_notification_controller(render.object.kind()).cloned()
-            });
-            let next_depth = if let Some(controller) = controller {
-                if !out.iter().any(|(existing, _)| *existing == controller) {
-                    out.push((controller, depth));
+            let mut add = |controller: &ScrollController| {
+                if !out.iter().any(|(existing, _)| existing == controller) {
+                    out.push((controller.clone(), depth));
                 }
+            };
+            let rendered = self.renders.get(element.render.0).map(|node| node.object.kind());
+            let next_depth = if let Some(controllers) =
+                rendered.and_then(two_dimensional_notification_controllers)
+            {
+                for controller in controllers {
+                    add(controller);
+                }
+                depth + 1
+            } else if let Some(controller) = self.scroll_controller_for_element(current) {
+                add(&controller);
+                depth + 1
+            } else if let Some(controller) = rendered.and_then(wheel_notification_controller) {
+                add(controller);
                 depth + 1
             } else {
                 depth

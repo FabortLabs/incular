@@ -869,6 +869,7 @@ pub struct TwoDimensionalViewportConfig<T> {
     pub(crate) diagonal_drag_behavior: DiagonalDragBehavior,
     pub(crate) drag_start_behavior: DragStartBehavior,
     pub(crate) hit_test_behavior: crate::HitTestBehavior,
+    pub(crate) keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
     pub(crate) restoration_id: Option<RestorationKey>,
     pub(crate) restoration_bucket: Option<RestorationScope>,
     main_axis: Axis,
@@ -921,6 +922,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.diagonal_drag_behavior == other.diagonal_drag_behavior
             && self.drag_start_behavior == other.drag_start_behavior
             && self.hit_test_behavior == other.hit_test_behavior
+            && self.keyboard_dismiss == other.keyboard_dismiss
             && self.restoration_id == other.restoration_id
             && match (&self.restoration_bucket, &other.restoration_bucket) {
                 (Some(left), Some(right)) => left.same_location(right),
@@ -1025,6 +1027,7 @@ impl<T> TwoDimensionalViewport<T> {
             diagonal_drag_behavior: DiagonalDragBehavior::None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
+            keyboard_dismiss: None,
             restoration_id: None,
             restoration_bucket: None,
             main_axis: self.main_axis,
@@ -1615,6 +1618,7 @@ pub struct TwoDimensionalScrollView<T> {
     scrollable: TwoDimensionalScrollable,
     viewport: TwoDimensionalViewport<T>,
     restoration_id: Option<RestorationKey>,
+    keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
 }
 
 pub(crate) const fn grid_restoration_axis_id(axis: Axis) -> &'static str {
@@ -1663,6 +1667,7 @@ impl<T> TwoDimensionalScrollView<T> {
             scrollable,
             viewport,
             restoration_id: None,
+            keyboard_dismiss: None,
         }
     }
 
@@ -1692,6 +1697,17 @@ impl<T> TwoDimensionalScrollView<T> {
     #[must_use]
     pub fn hit_test_behavior(mut self, behavior: crate::HitTestBehavior) -> Self {
         self.scrollable.set_hit_test_behavior(behavior);
+        self
+    }
+
+    /// Sets when a user drag dismisses the keyboard. Without an override,
+    /// the mounted ScrollConfiguration supplies the policy.
+    #[must_use]
+    pub fn keyboard_dismiss_behavior(
+        mut self,
+        behavior: crate::ScrollViewKeyboardDismissBehavior,
+    ) -> Self {
+        self.keyboard_dismiss = Some(behavior);
         self
     }
 
@@ -1744,6 +1760,7 @@ impl<T> TwoDimensionalScrollView<T> {
         config.drag_start_behavior = self.scrollable.drag_start_behavior;
         config.hit_test_behavior = self.scrollable.hit_test_behavior;
         config.restoration_id = self.restoration_id;
+        config.keyboard_dismiss = self.keyboard_dismiss;
         config
     }
 

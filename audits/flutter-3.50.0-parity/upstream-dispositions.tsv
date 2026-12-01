@@ -8215,3 +8215,4 @@ packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	847	Diagonal
 packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	897	DiagonalDragBehavior.weightedContinuous	paired-match	upstream-two-dimensional-scroll-contact.md#pan-with-no-range-on-one-axis-and-cache-units
 packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	995	cacheExtentStyle is passed to viewport	paired-match	upstream-two-dimensional-scroll-contact.md#pan-with-no-range-on-one-axis-and-cache-units
 packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	557	Fling, wait to stop and tap	paired-match	upstream-two-dimensional-scroll-contact.md#first-contact-after-a-settled-fling
+packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	948	Dismiss keyboard onDrag and keep dismissed on drawer opened	paired-match	upstream-two-dimensional-scroll-contact.md#keyboard-dismissal-on-a-moving-grid

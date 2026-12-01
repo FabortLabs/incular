@@ -367,3 +367,228 @@ fn a_tap_after_a_settled_fling_reaches_the_new_cell_without_moving_the_view() {
     assert_eq!((x.offset(), y.offset()), (0., settled));
     assert_eq!((x.activity_velocity(), y.activity_velocity()), (0., 0.));
 }
+
+#[test]
+fn the_grid_dismisses_the_editor_only_on_a_drag_update_and_an_overlay_does_not_reopen_it() {
+    use incular_config::EdgeInsets;
+    use incular_platform::TextInputCommand;
+    use incular_text::TextEditingController;
+    use incular_widgets::{
+        ColoredBox, Column, EditableText, Expanded, FocusNode, Positioned, ScrollBehavior,
+        ScrollConfiguration, ScrollController, ScrollViewKeyboardDismissBehavior as Dismiss, Stack,
+    };
+    for (explicit, ambient, dismissed) in [
+        (Some(Dismiss::OnDrag), Dismiss::Manual, true),
+        (None, Dismiss::OnDrag, true),
+        (Some(Dismiss::Manual), Dismiss::OnDrag, false),
+        (None, Dismiss::Manual, false),
+    ] {
+        let node = FocusNode::new();
+        let text = TextEditingController::new();
+        let x = ScrollController::new();
+        let y = ScrollController::new();
+        let delegate =
+            TwoDimensionalChildDelegate::new(100, 100, |_| Some(SizedBox::square(CELL).into()));
+        let scene = |overlay| {
+            let editor: Widget = EditableText::new(text.clone())
+                .focus_node(node.clone())
+                .on_tap_outside(|_| {})
+                .content_padding(EdgeInsets::ZERO)
+                .text_direction(TextDirection::Ltr)
+                .size(Size::new(800., 30.))
+                .into();
+            let editor = editor.with_key("grid-editor");
+            let grid = TwoDimensionalScrollView::with_controllers(
+                delegate.clone(),
+                x.clone(),
+                y.clone(),
+                CELL,
+                CELL,
+            );
+            let grid = if let Some(dismiss) = explicit {
+                grid.keyboard_dismiss_behavior(dismiss)
+            } else {
+                grid
+            };
+            let mut contents = vec![Widget::from(Column::new([
+                editor,
+                Expanded::new(grid).into(),
+            ]))];
+            if overlay {
+                contents.push(
+                    Positioned::fill(ColoredBox::new(
+                        incular_core::Color::rgba(0, 0, 0, 136),
+                        SizedBox::shrink(),
+                    ))
+                    .into(),
+                );
+            }
+            Directionality::new(
+                TextDirection::Ltr,
+                ScrollConfiguration::new(Stack::new(contents))
+                    .behavior(ScrollBehavior::new().keyboard_dismiss_behavior(ambient)),
+            )
+            .into()
+        };
+        let mut contact = Contact {
+            runtime: Runtime::new(scene(false)).unwrap(),
+            start: Instant::now(),
+            last_time: 0,
+            pointer: 0,
+        };
+        contact.frame(0);
+        assert!(!node.has_primary_focus());
+        assert!(
+            !contact
+                .runtime
+                .take_text_input_commands()
+                .iter()
+                .any(|event| { matches!(event, TextInputCommand::Show { .. }) })
+        );
+        let id = contact
+            .runtime
+            .tree()
+            .element_with_key(&"grid-editor".into())
+            .unwrap();
+        let rect = contact.runtime.tree().element_bounds(id).unwrap();
+        let at = rect.origin + Offset::new(rect.size.width * 0.5, rect.size.height * 0.5);
+        contact.pointer += 1;
+        for (phase, buttons) in [
+            (PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+            (PointerPhase::Up, 0),
+        ] {
+            contact.last_time += 10;
+            contact.runtime.handle_raw_pointer_event(
+                RawPointerEvent::new(
+                    contact.pointer,
+                    contact.pointer,
+                    PointerDeviceKind::Touch,
+                    buttons,
+                    at,
+                    phase,
+                    contact.start + Duration::from_millis(contact.last_time),
+                )
+                .with_button(Some(PRIMARY_POINTER_BUTTON)),
+            );
+        }
+        contact.frame(30);
+        assert!(
+            node.has_primary_focus(),
+            "editor rect={rect:?}, focused={:?}, editor={id:?}",
+            contact.runtime.focused_element()
+        );
+        assert!(
+            contact
+                .runtime
+                .take_text_input_commands()
+                .iter()
+                .any(|event| { matches!(event, TextInputCommand::Show { .. }) })
+        );
+        contact.pointer += 1;
+        contact.touch(PointerPhase::Down, Offset::new(400., 300.), 5);
+        for step in 1..=8 {
+            let distance = step as f32 * 5.;
+            contact.touch(
+                PointerPhase::Move,
+                Offset::new(400. - distance, 300. - distance),
+                16,
+            );
+            contact.frame(0);
+        }
+        contact.touch(PointerPhase::Up, Offset::new(360., 260.), 10);
+        contact.frame(20);
+        assert!(x.offset() > 0. || y.offset() > 0.);
+        assert_eq!(
+            node.has_primary_focus(),
+            !dismissed,
+            "{explicit:?}, {ambient:?}"
+        );
+        assert_eq!(
+            contact
+                .runtime
+                .take_text_input_commands()
+                .iter()
+                .any(|event| { matches!(event, TextInputCommand::Hide { .. }) }),
+            dismissed
+        );
+        let root = contact.runtime.tree().root().unwrap();
+        contact
+            .runtime
+            .tree_mut()
+            .update(root, scene(true))
+            .unwrap();
+        contact.frame(16);
+        if dismissed {
+            assert!(!node.has_primary_focus());
+            assert!(
+                !contact
+                    .runtime
+                    .take_text_input_commands()
+                    .iter()
+                    .any(|event| { matches!(event, TextInputCommand::Show { .. }) })
+            );
+        }
+    }
+}
+
+#[test]
+fn dual_axis_notifications_follow_the_current_controller_pair() {
+    use incular_config::Axis;
+    use incular_scroll::ScrollNotificationType;
+    use incular_widgets::{NotificationListener, ScrollController};
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let delegate =
+        TwoDimensionalChildDelegate::new(20, 20, |_| Some(SizedBox::square(CELL).into()));
+    let scene = |x: &ScrollController, y: &ScrollController| {
+        let events = events.clone();
+        let view = TwoDimensionalScrollView::with_controllers(
+            delegate.clone(),
+            x.clone(),
+            y.clone(),
+            CELL,
+            CELL,
+        );
+        Directionality::new(
+            TextDirection::Ltr,
+            NotificationListener::new(view).on_notification(move |event| {
+                if event.kind == ScrollNotificationType::Update {
+                    events.borrow_mut().push((
+                        event.metrics.axis,
+                        event.metrics.pixels,
+                        event.depth,
+                    ));
+                }
+                false
+            }),
+        )
+        .into()
+    };
+    let (old_x, old_y) = (ScrollController::new(), ScrollController::new());
+    let (new_x, new_y) = (ScrollController::new(), ScrollController::new());
+    let mut runtime = Runtime::new(scene(&old_x, &old_y)).unwrap();
+    let bounds = Constraints::tight(WINDOW);
+    runtime.run_frame(bounds).unwrap();
+    assert!(old_x.jump_to(40.));
+    assert!(old_y.jump_to(60.));
+    assert_eq!(
+        *events.borrow(),
+        [(Axis::Horizontal, 40., 0), (Axis::Vertical, 60., 0)]
+    );
+
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .tree_mut()
+        .update(root, scene(&new_x, &new_y))
+        .unwrap();
+    runtime.run_frame(bounds).unwrap();
+    events.borrow_mut().clear();
+    old_x.jump_to(20.);
+    old_y.jump_to(25.);
+    assert!(new_y.jump_to(70.));
+    assert!(new_x.jump_to(90.));
+    assert_eq!(
+        *events.borrow(),
+        [(Axis::Vertical, 70., 0), (Axis::Horizontal, 90., 0)]
+    );
+}

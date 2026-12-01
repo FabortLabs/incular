@@ -107,11 +107,20 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             }
         }
         WidgetKind::TwoDimensionalScrollView { config } => {
-            let config = if let Some(id) = &config.restoration_id
-                && let Some(ambient) = crate::navigation::render_restoration_scope(context)
-            {
+            let keyboard_dismiss = config.keyboard_dismiss.or_else(|| {
+                let [(controller, ..), _] = config.scroll_interactions();
+                let ambient = ambient_scroll_behavior(context, controller).resolve();
+                (ambient.keyboard_dismiss == crate::ScrollViewKeyboardDismissBehavior::OnDrag)
+                    .then_some(ambient.keyboard_dismiss)
+            });
+            let restoration = config.restoration_id.as_ref().and_then(|id| {
+                crate::navigation::render_restoration_scope(context)
+                    .map(|ambient| ambient.child(id.clone()))
+            });
+            let config = if restoration.is_some() || keyboard_dismiss != config.keyboard_dismiss {
                 let mut resolved = config.as_ref().clone();
-                resolved.restoration_bucket = Some(ambient.child(id.clone()));
+                resolved.restoration_bucket = restoration;
+                resolved.keyboard_dismiss = keyboard_dismiss;
                 Rc::new(resolved)
             } else {
                 config.clone()
