@@ -547,3 +547,120 @@ fn wheel_forms_restore_intermediate_pixels_without_snapping_to_an_item() {
         check(&tree, &position, 542.);
     }
 }
+
+#[test]
+fn nested_restoration_recovers_the_collapsed_header_and_body_together() {
+    use incular_core::{Offset, PointerDeviceKind, PointerPhase};
+    use incular_gestures::PointerEvent;
+    use incular_scroll::ScrollPhysics;
+    use incular_widgets::{
+        ListView, NestedScrollView, SliverHeaderScrollBehavior, SliverOverlapAbsorber,
+        SliverOverlapHandle, SliverPersistentHeader,
+    };
+    use std::time::Duration;
+    const HEADER: Key = Key::Value(584_150);
+    let controllers = || {
+        (
+            ScrollController::new(),
+            ScrollController::new().with_nested_scope_participation(true),
+        )
+    };
+    let make = |outer: &ScrollController, inner: &ScrollController| -> Widget {
+        let handle = SliverOverlapHandle::new();
+        let body = ListView::new((0..50).map(tile))
+            .controller(inner.clone())
+            .cache_extent(0.)
+            .physics(ScrollPhysics::CLAMPING)
+            .restoration_id("inner");
+        NestedScrollView::new([], body)
+            .controller(outer.clone())
+            .physics(ScrollPhysics::CLAMPING)
+            .restoration_id("outer")
+            .header_sliver_builder(move |_, _| {
+                let header = SliverPersistentHeader::with_delegate(56., 150., |_, _| {
+                    Widget::from(SizedBox::expand()).with_key(HEADER)
+                })
+                .scroll_behavior(SliverHeaderScrollBehavior::Pinned);
+                vec![Box::new(
+                    SliverOverlapAbsorber::new(header).with_handle(handle.clone()),
+                )]
+            })
+            .into()
+    };
+    let check = |tree: &WidgetTree, collapsed| {
+        let header = tree.element_with_key(&HEADER).unwrap();
+        assert_eq!(
+            tree.element_bounds(header).unwrap().size.height,
+            if collapsed { 56. } else { 150. }
+        );
+        let visible = |index| {
+            tree.element_with_key(&Key::Value(FIRST_TILE + index))
+                .and_then(|element| tree.element_bounds(element))
+                .is_some_and(|rect| rect.origin.y < 200. && rect.origin.y + rect.size.height > 0.)
+        };
+        assert_eq!(visible(0), !collapsed);
+        assert_eq!(visible(10), collapsed);
+    };
+    let frame = |tree: &mut WidgetTree, at| {
+        tree.pump_scroll_flings(at, false);
+        tree.layout(Constraints::tight(Size::new(50., 200.)))
+            .unwrap();
+        tree.update_compositor(at).unwrap();
+    };
+    let drag = |tree: &mut WidgetTree, at, distance: f32| {
+        for (phase, dy, ms) in [
+            (PointerPhase::Down, 0., 0),
+            (PointerPhase::Move, distance.signum() * 20., 0),
+            (PointerPhase::Move, distance, 0),
+            (PointerPhase::Up, distance, 500),
+        ] {
+            tree.dispatch_pointer_gesture_in_window(
+                0,
+                1,
+                PointerDeviceKind::Touch,
+                PointerEvent {
+                    pointer: 1,
+                    phase,
+                    position: Offset::new(25., 100. + dy),
+                    time: at + Duration::from_millis(ms),
+                },
+            );
+        }
+        frame(tree, at + Duration::from_millis(516));
+    };
+    let (outer, inner) = controllers();
+    let store = Rc::new(Store::default());
+    let widget = make(&outer, &inner);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(store.clone(), widget.clone())).unwrap();
+    let at = Instant::now();
+    frame(&mut tree, at);
+    check(&tree, false);
+    assert_eq!((outer.offset(), inner.offset()), (0., 0.));
+
+    drag(&mut tree, at + Duration::from_millis(16), -500.);
+    check(&tree, true);
+    assert_eq!((outer.offset(), inner.offset()), (94., 406.));
+    assert_eq!(
+        (store.offset("outer"), store.offset("inner")),
+        (Some(94.), Some(406.))
+    );
+    let saved = store.checkpoint();
+    {
+        let (outer, inner) = controllers();
+        let mut restarted = WidgetTree::new();
+        restarted
+            .mount(scene(saved.clone(), make(&outer, &inner)))
+            .unwrap();
+        frame(&mut restarted, at + Duration::from_millis(540));
+        check(&restarted, true);
+        assert_eq!((outer.offset(), inner.offset()), (94., 406.));
+    }
+    drag(&mut tree, at + Duration::from_millis(560), 600.);
+    check(&tree, false);
+    assert_eq!((outer.offset(), inner.offset()), (0., 0.));
+    tree.update(root, scene(saved, widget)).unwrap();
+    frame(&mut tree, at + Duration::from_millis(1090));
+    check(&tree, true);
+    assert_eq!((outer.offset(), inner.offset()), (94., 406.));
+}

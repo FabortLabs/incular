@@ -1208,6 +1208,8 @@ pub struct NestedScrollView {
     clip_behavior: Clip,
     #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
+    #[builder(default, setter(transform = |id: impl Into<String>| incular_core::RestorationKey::new(id).ok()))]
+    restoration_id: Option<incular_core::RestorationKey>,
 }
 
 impl NestedScrollView {
@@ -1224,6 +1226,7 @@ impl NestedScrollView {
             float_header_slivers: false,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             physics: None,
+            restoration_id: None,
         }
     }
 
@@ -1245,6 +1248,13 @@ impl NestedScrollView {
     #[must_use]
     pub fn controller(mut self, controller: ScrollController) -> Self {
         self.controller = Some(controller);
+        self
+    }
+
+    /// Saves the outer position independently of the body's restoration ID.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = incular_core::RestorationKey::new(id).ok();
         self
     }
 
@@ -1290,6 +1300,7 @@ impl From<NestedScrollView> for Widget {
                 controller,
                 value.clip_behavior,
                 value.physics,
+                value.restoration_id,
             );
         };
         let revision = Rc::new(std::cell::Cell::<u64>::new(0));
@@ -1297,6 +1308,7 @@ impl From<NestedScrollView> for Widget {
         let dynamic_viewport = Widget::stateful_builder(revision.clone(), {
             let inner_scrolled = inner_scrolled.clone();
             let (clip, physics) = (value.clip_behavior, value.physics);
+            let restoration_id = value.restoration_id;
             move |context| {
                 build_nested_viewport(
                     builder(context, inner_scrolled.get()),
@@ -1304,6 +1316,7 @@ impl From<NestedScrollView> for Widget {
                     controller.clone(),
                     clip,
                     physics,
+                    restoration_id.clone(),
                 )
             }
         });
@@ -1327,6 +1340,7 @@ fn build_nested_viewport(
     controller: ScrollController,
     clip: Clip,
     physics: Option<ScrollPhysics>,
+    restoration_id: Option<incular_core::RestorationKey>,
 ) -> Widget {
     // Flutter `NestedScrollView._buildSlivers`: the body fills the
     // remaining viewport as a scroll body.
@@ -1337,7 +1351,7 @@ fn build_nested_viewport(
     if let Some(physics) = physics {
         viewport = viewport.physics(physics);
     }
-    viewport.into()
+    Widget::from(viewport).with_sliver_restoration_id(restoration_id)
 }
 
 /// A viewport bounding visible slivers.

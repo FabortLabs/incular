@@ -7509,3 +7509,4 @@ packages/flutter/test/widgets/scrollable_restoration_test.dart	246	PageView.buil
 packages/flutter/test/widgets/scrollable_restoration_test.dart	260	PageView.custom restoration	paired-match	upstream-scrollable-restoration.md#pageview-stores-logical-pages
 packages/flutter/test/widgets/scrollable_restoration_test.dart	278	ListWheelScrollView restoration	paired-match	upstream-scrollable-restoration.md#listwheelscrollview-keeps-intermediate-pixels
 packages/flutter/test/widgets/scrollable_restoration_test.dart	292	ListWheelScrollView.useDelegate restoration	paired-match	upstream-scrollable-restoration.md#listwheelscrollview-keeps-intermediate-pixels
+packages/flutter/test/widgets/scrollable_restoration_test.dart	311	NestedScrollView restoration	paired-match	upstream-scrollable-restoration.md#nestedscrollview-restores-both-positions

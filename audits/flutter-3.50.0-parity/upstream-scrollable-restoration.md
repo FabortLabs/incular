@@ -110,3 +110,14 @@ exist and tiles 10–12 do not; at 542 px those memberships reverse.
 Both a fresh tree and a live reset/restore replay the same pixels
 and membership. Raw render wheels keep their old behavior.
 The 33 focused ordinary, signed, and restoration tests passed.
+
+## NestedScrollView restores both positions
+
+Pinned :311 and `nested_restore_pixels_test.dart` passed. In the
+50 × 200 fixture, a 500 px touch drag collapses the outer pinned
+header from 150 to 56 px. Independently persisted offsets are
+94 for the outer viewport and 406 for the body; tile 10 replaces
+tile 0 in view. A backwards drag expands the header and clears
+both positions to zero. Fresh and already-mounted snapshot restores
+recover the identical header height, body visibility and both
+offsets. Both focused native nested-routing controls also passed.
