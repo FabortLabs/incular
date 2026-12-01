@@ -175,3 +175,122 @@ fn a_retained_unique_key_is_parked_when_reordered_offscreen() {
 fn a_retained_value_key_is_parked_when_reordered_offscreen() {
     verify(true, KeyMode::Value, true);
 }
+
+fn visible_sliver(children: impl IntoIterator<Item = Widget>, filling: bool) -> Widget {
+    use incular_widgets::SliverList;
+    let sliver: Box<dyn Sliver> = if filling {
+        Box::new(SliverFillViewport::new(children).viewport_fraction(0.1))
+    } else {
+        Box::new(SliverList::list(children))
+    };
+    Directionality::new(
+        TextDirection::Ltr,
+        Center::new(
+            SizedBox::new()
+                .height(100.)
+                .child(CustomScrollView::new([sliver]).cache_extent(0.)),
+        ),
+    )
+    .into()
+}
+
+fn show_in_order(runtime: &mut Runtime, visible: &[u8]) {
+    let (paint, _) = runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let colors: Vec<_> = paint
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { color, .. } => (0..3).find(|&i| fill(i) == *color),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(colors, visible);
+}
+
+fn replace_visible(runtime: &mut Runtime, scene: Widget, expected: &[u8]) {
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene)
+        .unwrap();
+    show_in_order(runtime, expected);
+}
+
+fn verify_visible_swaps(filling: bool, swaps: &[(usize, usize)], anonymous: u8) {
+    use LifeEvent::{Drop, Mount};
+    let history = Rc::new(RefCell::new(Vec::new()));
+    let keys: [Option<Key>; 3] =
+        std::array::from_fn(|i| (i != anonymous as usize).then(|| UniqueKey::new().into()));
+    let rows = [
+        row::<0>(&history, keys[0].clone(), true),
+        row::<1>(&history, keys[1].clone(), !filling),
+        row::<2>(&history, keys[2].clone(), filling),
+    ];
+    let scene = |order: [u8; 3]| visible_sliver(order.map(|i| rows[i as usize].clone()), filling);
+    let mut order = [0_u8, 1, 2];
+    let mut runtime = Runtime::new(scene(order)).unwrap();
+    show_in_order(&mut runtime, &order);
+    let identities: [Option<_>; 3] = keys.each_ref().map(|key| {
+        key.as_ref()
+            .map(|key| runtime.tree().element_with_key(key).unwrap())
+    });
+    for &(first, second) in swaps {
+        order.swap(first, second);
+        replace_visible(&mut runtime, scene(order), &order);
+    }
+    let trace = history.borrow();
+    assert!(trace.contains(&Drop(anonymous)), "{trace:?}");
+    for slot in [0_u8, 1, 2].into_iter().filter(|&slot| slot != anonymous) {
+        assert!(!trace.contains(&Drop(slot)), "{trace:?}");
+        assert_eq!(
+            trace.iter().filter(|&&event| event == Mount(slot)).count(),
+            1
+        );
+        let index = slot as usize;
+        assert_eq!(
+            runtime
+                .tree()
+                .element_with_key(keys[index].as_ref().unwrap()),
+            identities[index]
+        );
+    }
+}
+
+#[test]
+fn filling_slivers_keep_both_keyed_children_during_visible_moves() {
+    verify_visible_swaps(true, &[(0, 2), (0, 1), (1, 2), (0, 1)], 2);
+}
+
+#[test]
+fn natural_sliver_rows_keep_keyed_state_through_visible_moves() {
+    verify_visible_swaps(false, &[(0, 2), (1, 2), (1, 2), (0, 1), (0, 2), (0, 1)], 1);
+}
+
+#[test]
+fn removing_a_visible_key_disposes_it_without_losing_the_other_key() {
+    use LifeEvent::Drop;
+    let history = Rc::new(RefCell::new(Vec::new()));
+    let key: Key = UniqueKey::new().into();
+    let removed: Key = UniqueKey::new().into();
+    let first = row::<0>(&history, Some(key.clone()), true);
+    let second = row::<1>(&history, None, true);
+    let third = row::<2>(&history, Some(removed.clone()), false);
+    let mut runtime = Runtime::new(visible_sliver(
+        [first.clone(), second.clone(), third],
+        false,
+    ))
+    .unwrap();
+    show_in_order(&mut runtime, &[0, 1, 2]);
+    let original = runtime.tree().element_with_key(&key).unwrap();
+    replace_visible(
+        &mut runtime,
+        visible_sliver([second, first], false),
+        &[1, 0],
+    );
+    assert_eq!(runtime.tree().element_with_key(&key), Some(original));
+    assert!(runtime.tree().element_with_key(&removed).is_none());
+    let trace = history.borrow();
+    assert!(!trace.contains(&Drop(0)));
+    assert!(trace.contains(&Drop(1)));
+    assert!(trace.contains(&Drop(2)));
+}

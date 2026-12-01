@@ -7799,3 +7799,6 @@ packages/flutter/test/widgets/slivers_keepalive_test.dart	59	Sliver without keep
 packages/flutter/test/widgets/slivers_keepalive_test.dart	84	Sliver with keep alive with key - should not dispose after reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
 packages/flutter/test/widgets/slivers_keepalive_test.dart	108	Sliver with keep alive with Unique key - should not dispose after reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
 packages/flutter/test/widgets/slivers_keepalive_test.dart	132	Sliver with keep alive with Value key - should not dispose after reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
+packages/flutter/test/widgets/slivers_keepalive_test.dart	286	SliverFillViewport should not dispose widget with key during in screen reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
+packages/flutter/test/widgets/slivers_keepalive_test.dart	319	SliverList should not dispose widget with key during in screen reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
+packages/flutter/test/widgets/slivers_keepalive_test.dart	357	SliverList remove child from child list	paired-match	upstream-sliver-keepalive-offscreen-reorder.md

@@ -29,3 +29,13 @@ cargo test --locked -j1 -p incular-runtime --test flutter350_sliver_keepalive_re
 
 Run the pinned reference runner with the six exact test names in
 `upstream-dispositions.tsv`, at most five registrations per call.
+
+## Visible reordering and removal
+
+The pinned upstream tests at lines 286, 319, and 357 pass unchanged. The
+native cases exercise the same visible reorder sequences in a fraction-0.1
+`SliverFillViewport` and a naturally sized `SliverList`, and the same visible
+child removal. They check actual paint order after each update, stable element
+identity and a single mount for each surviving key, disposal of unkeyed state
+on a slot change, and disposal of the removed key without losing the other
+one. All nine tests in the focused runtime target pass.
