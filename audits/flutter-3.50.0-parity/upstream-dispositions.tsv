@@ -7739,3 +7739,9 @@ packages/flutter/test/widgets/list_view_viewporting_test.dart	517	ListView shoul
 packages/flutter/test/widgets/list_view_viewporting_test.dart	253	ListView reinvoke builders	paired-match	upstream-list-viewport-lifecycle.md
 packages/flutter/test/widgets/list_view_viewporting_test.dart	292	ListView padding	paired-match	upstream-list-viewport-lifecycle.md
 packages/flutter/test/widgets/list_view_viewporting_test.dart	319	ListView underflow extents	partial-match	upstream-list-viewport-lifecycle.md
+packages/flutter/test/widgets/list_view_relayout_test.dart	10	Nested ListView with shrinkWrap	paired-match	upstream-list-view-relayout.md
+packages/flutter/test/widgets/list_view_relayout_test.dart	25	Underflowing ListView should relayout for additional children	paired-match	upstream-list-view-relayout.md
+packages/flutter/test/widgets/list_view_relayout_test.dart	52	Underflowing ListView contentExtent should track additional children	paired-match	upstream-list-view-relayout.md
+packages/flutter/test/widgets/list_view_relayout_test.dart	82	Overflowing ListView should relayout for missing children	paired-match	upstream-list-view-relayout.md
+packages/flutter/test/widgets/list_view_relayout_test.dart	116	Overflowing ListView should not relayout for additional children	paired-match	upstream-list-view-relayout.md
+packages/flutter/test/widgets/list_view_relayout_test.dart	152	Overflowing ListView should become scrollable	paired-match	upstream-list-view-relayout.md
