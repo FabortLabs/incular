@@ -397,6 +397,10 @@ jumping near row 900,000 of one million items does not construct the preceding
 rows. `SliverVariedExtentList` provides Flutter-shaped item extent builders
 when the application has a deterministic extent function.
 
+Use `SliverList::builder_unbounded` or an uncounted child delegate to
+discover the end during layout. An omitted count does not call the
+builder at construction; returning `None` ends the contiguous rows.
+
 When a lazy source can reorder, supply
 `SliverChildBuilderDelegate::find_child_index_callback` to
 `SliverList::delegate`. Resolve a retained key to its new index, or return

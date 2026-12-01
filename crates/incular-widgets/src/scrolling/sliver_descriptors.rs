@@ -143,8 +143,8 @@ impl Sliver for SliverToBoxAdapter {
 /// [`SliverVariedExtentList`] when the extent comes from an index builder.
 #[derive(Clone)]
 pub struct SliverList {
-    item_count: usize,
-    builder: Rc<dyn Fn(usize) -> Widget>,
+    item_count: Option<usize>,
+    builder: LazyBoxBuilder,
     explicit_children: bool,
     separated: bool,
     semantic_index_offset: usize,
@@ -155,11 +155,28 @@ impl SliverList {
     #[must_use]
     pub fn builder<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
     {
+        Self::from_lazy_builder(
+            Some(item_count),
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
+    }
+
+    /// A lazy SliverList whose leading cache does not need a declared count.
+    /// An optional child builder can end the sequence by returning `None`.
+    #[must_use]
+    pub fn builder_unbounded<W>(builder: impl Fn(usize) -> W + 'static) -> Self
+    where
+        W: ScrollItemBuilderResult + 'static,
+    {
+        Self::from_lazy_builder(None, LazyBoxBuilder::from_items(builder).recover_child_errors(false))
+    }
+
+    fn from_lazy_builder(item_count: Option<usize>, builder: LazyBoxBuilder) -> Self {
         Self {
             item_count,
-            builder: Rc::new(move |i| builder(i).into()),
+            builder,
             explicit_children: false,
             separated: false,
             semantic_index_offset: 0,
@@ -188,12 +205,11 @@ impl SliverList {
             }
         });
         Self {
-            item_count: super::scroll_views::separated_slot_count(item_count),
-            builder: super::scroll_views::automatic_keep_alive_builder(builder, true),
-            explicit_children: false,
             separated: true,
-            semantic_index_offset: 0,
-            find_child_index: None,
+            ..Self::from_lazy_builder(
+                Some(super::scroll_views::separated_slot_count(item_count)),
+                LazyBoxBuilder::Required(super::scroll_views::automatic_keep_alive_builder(builder, true)),
+            )
         }
     }
 
@@ -234,11 +250,13 @@ impl SliverList {
             let delegate = delegate.clone();
             Rc::new(move |key: &WidgetKey| delegate.find_index_by_key(key)) as FindChildIndex
         });
-        let (count, builder) = delegate_builder(delegate);
+        let count = delegate.estimated_child_count_hint();
+        let builder = LazyBoxBuilder::Nullable(Rc::new(move |index| delegate.build(index)))
+            .recover_child_errors(false);
         Self {
             explicit_children,
             find_child_index,
-            ..Self::builder(count, builder)
+            ..Self::from_lazy_builder(count, builder)
         }
     }
 }
@@ -262,15 +280,18 @@ impl Sliver for SliverList {
         _axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        let mut sliver = VariableExtentRenderSliver::new(
-            MeasuredExtentIndex::new(self.item_count, DEFAULT_LAZY_ITEM_EXTENT),
-            self.builder.clone(),
+        let index = self.item_count.map_or_else(
+            || MeasuredExtentIndex::new_sparse(SliverChildId::MAX_LAZY_SLOTS, DEFAULT_LAZY_ITEM_EXTENT),
+            |count| MeasuredExtentIndex::new(count, DEFAULT_LAZY_ITEM_EXTENT),
         );
+        let mut sliver = VariableExtentRenderSliver::from_builder(index, self.builder.clone());
+        sliver.open_end_lower_bound = self.item_count.is_none().then_some(0);
         sliver.sample_scroll_extent = true;
         // When retained keys move, an unmeasured predecessor still
         // contributes to their geometry. Carry a measured uniform scale
         // across the delegate change rather than introducing fallback gaps.
-        sliver.seed_uniform_placement = self.explicit_children || self.find_child_index.is_some();
+        sliver.seed_uniform_placement =
+            self.item_count.is_none() || self.explicit_children || self.find_child_index.is_some();
         sliver.separated = self.separated;
         sliver.semantic_index_offset = self.semantic_index_offset;
         sliver.find_child_index = self.find_child_index.clone().map(|index| ListIndexLookup {

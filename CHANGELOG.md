@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `SliverList::builder_unbounded` accepts a lazy source without an
+  item count, with optional children to terminate the list.
+
 - `SliverChildBuilderDelegate::find_child_index_callback` lets
   `SliverList::delegate` resolve a retained key after source reordering.
 
@@ -601,6 +604,10 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+
+- An uncounted `SliverList` child delegate no longer exhausts its
+  source during construction. Returning no child ends the list
+  even if the delegate declared a larger count.
 
 - An uncounted fixed- or variable-height `ListView` no longer reports a
   guessed finite maximum scroll offset before its builder reaches the end.

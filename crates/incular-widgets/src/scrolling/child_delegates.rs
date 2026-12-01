@@ -19,6 +19,12 @@ pub trait SliverChildDelegate {
     /// slivers lay out exactly.
     fn estimated_child_count(&self) -> usize;
 
+    /// A count available without probing the builder, if known.
+    /// Lazy viewports can discover an unknown end during layout.
+    fn estimated_child_count_hint(&self) -> Option<usize> {
+        Some(self.estimated_child_count())
+    }
+
     /// Reports the inclusive retained child range after a custom ListView
     /// finishes layout, including cached and kept-alive children.
     /// An empty layout reports `(0, 0)`. Provisional layout sweeps do not
@@ -195,6 +201,10 @@ impl SliverChildDelegate for SliverChildBuilderDelegate {
 
     fn find_index_by_key(&self, key: &Key) -> Option<usize> {
         self.find_child_index.as_ref().and_then(|find| find(key))
+    }
+
+    fn estimated_child_count_hint(&self) -> Option<usize> {
+        self.child_count
     }
 
     fn estimated_child_count(&self) -> usize {
