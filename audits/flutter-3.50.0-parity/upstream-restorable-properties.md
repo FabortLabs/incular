@@ -8,7 +8,8 @@ reporter title was `RestorableProperty<dynamic> dispatches creation in construct
   without restoration enabled, persistence across relaunch, a live checkpoint
   replacement without remounting the field, and an empty rollback which
   restores the initial value. The Dart originals cover a larger combined
-  fixture, including DateTime, permitted enum sets and a subclassed value.
+  fixture including multiple property types and a subclassed value.
+  The native editor, enum and date cases test the types separately.
 - :10 differs for access before registration. Creating an explicitly
   detached Incular property starts usable local state, rather than creating
   a restricted unregistered Flutter property.
@@ -16,7 +17,9 @@ reporter title was `RestorableProperty<dynamic> dispatches creation in construct
   the text changes and native value signals suppress equal updates. This
   does not implement every Flutter property subclass or hook for its prior
   value.
-- :61 ran upstream. The nullable date property lifetime is still open.
+- :61 matches: a nullable date with default null reports exactly one
+  creation and disposal with the same allocation identity. Clones and a
+  rejected second dispose do not add lifetime events.
 - :525, :544 and :561 now have native comparisons. Both ordinary and
   nullable enum properties reject a default, assignment or saved string
   outside the allowed set. They store only the stable names, preserve
@@ -46,3 +49,12 @@ fixture, bucket parity and restoration mixin.
 
 The enum targets passed thirty focused native checks with the text and
 restoration-mixin regressions. The no-default-features facade check passed.
+
+
+The pinned authored date precision probe checks live microseconds, nullable
+values and an actual relaunch. The saved values are 1234 and -2 milliseconds,
+not microseconds; -1500 microseconds floors to -2 milliseconds before 1970.
+The restored instants are 1234000 and -2000 microseconds. Incular retains the
+same signed instants and explicit nulls in its native store. Its Rust value
+does not carry Dart's local-time/UTC display flag. Thirteen focused date,
+enum and editor tests passed together, as did the facade check.

@@ -23,11 +23,13 @@ use incular_core::{RestorationBackend, RestorationKey, RestorationScope};
 
 use crate::{Signal, tasks};
 
+mod date;
 mod enumeration;
 mod handoff;
 mod properties;
 mod relocation;
 mod text;
+pub use date::{RestorableDateTime, RestorableDateTimeN, RestorationDateOutOfRange, RestorationDateTime};
 pub use enumeration::{RestorableEnum, RestorableEnumError, RestorableEnumN};
 pub use handoff::{PendingRestorationScope, RestorationHandoffError};
 pub use properties::{RestorationPropertyRegistry, RestorationRegistrationError};
@@ -1266,7 +1268,7 @@ pub type RestorableStringN = Restorable<Option<String>>;
 ///
 /// Any `Serialize + DeserializeOwned` type is restorable: the primitive
 /// aliases above, other numeric types, and enums or structs that derive serde.
-/// Store signed Unix timestamps as numbers. Use
+/// Use [`RestorableDateTime`] for microsecond dates with millisecond checkpoints,
 /// [`RestorableTextEditingController`] for Flutter's text-only editor property
 /// and [`Restorable::signal`] to observe ordinary value changes.
 #[derive(Clone)]

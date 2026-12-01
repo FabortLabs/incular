@@ -284,10 +284,11 @@ pub mod prelude {
         GlobalShortcutUnregistrationRequest, NotificationHandle, TrayItemHandle,
     };
     pub use incular_runtime::{
-        RestorableBool, RestorableBoolN, RestorableDouble, RestorableDoubleN, RestorableEnum,
+        RestorableBool, RestorableBoolN, RestorableDateTime, RestorableDateTimeN,
+        RestorableDouble, RestorableDoubleN, RestorableEnum,
         RestorableEnumError, RestorableEnumN, RestorableInt,
         RestorableIntN, RestorablePropertyDisposed, RestorableString, RestorableStringN,
-        RestorableTextEditingController,
+        RestorableTextEditingController, RestorationDateOutOfRange, RestorationDateTime,
         RestorationPropertyRegistry, RestorationRegistrationError,
     };
     pub use incular_semantics::{

@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Restorable dates preserve microseconds while live and save signed whole
+  milliseconds, including dates before 1970 and explicit null values.
+
 - RestorableEnum and RestorableEnumN store stable variant names and reject
   unsupported defaults, assignments, and saved names without changing data.
 
