@@ -587,6 +587,10 @@ impl Runtime {
                 focused,
                 DeleteToNextWordBoundaryIntent::new(forward),
             ),
+            TextIntent::SelectAll => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                incular_widgets::SelectAllTextIntent::KEYBOARD,
+            ),
             TextIntent::Copy => self.tree.dispatch_default_keyboard_intent(focused, CopySelectionTextIntent::COPY),
             TextIntent::Cut => self.tree.dispatch_default_keyboard_intent(
                 focused,

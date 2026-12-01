@@ -315,7 +315,7 @@ pub mod prelude {
     };
     pub use incular_widgets::UndoHistoryController as WidgetUndoHistoryController;
     pub use incular_widgets::{RadioClient, RadioGroupRegistry, RawRadioState};
-    pub use incular_widgets::{RedoTextIntent, UndoTextIntent};
+    pub use incular_widgets::{RedoTextIntent, SelectAllTextIntent, UndoTextIntent};
     pub use incular_widgets::{
         AutomaticNotchedShape, BoxRadialGradient, BoxSweepGradient, CircularNotchedRectangle,
         NotchedShape,

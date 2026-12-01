@@ -1172,6 +1172,21 @@ impl RedoTextIntent {
     }
 }
 
+/// Requests selecting all text in the focused action context.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct SelectAllTextIntent {
+    pub cause: incular_text::SelectionChangedCause,
+}
+
+impl SelectAllTextIntent {
+    pub const KEYBOARD: Self = Self::new(incular_text::SelectionChangedCause::Keyboard);
+
+    #[must_use]
+    pub const fn new(cause: incular_text::SelectionChangedCause) -> Self {
+        Self { cause }
+    }
+}
+
 /// Requests copying the current selection, or cutting it after the
 /// clipboard write succeeds.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
