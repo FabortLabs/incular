@@ -109,3 +109,30 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_auxiliary_window_scope --test flutter350_view_anchor_native_host \
   --test flutter350_window_scope -- --test-threads=1
 ```
+
+## Auxiliary destruction defaults
+
+The eight unchanged Flutter registrations at :2003/:2025/:2047/:2069
+and :2113/:2135/:2157/:2179 all passed. A newly hosted dialog, tooltip,
+popup or satellite returns present false from both destruction getters.
+The paired Incular scopes also return false from the required and
+optional getters while attached. Seventeen focused native tests
+passed; closure detaches the correct scope only after host
+acknowledgment and does not destroy its siblings. This pairs the
+observed boolean behavior, not the independently compared specialized
+window controller types.
+
+```sh
+r=audits/flutter-3.50.0-parity/run-reference-linux.sh
+prefix='Windowing isWindowingEnabled is true'
+for getter in isDestroyedOf maybeIsDestroyedOf; do
+  bash "$r" upstream widgets/windowing_test.dart \
+    "$prefix Can access WindowScope.$getter for dialog windows" \
+    "$prefix Can access WindowScope.$getter for tooltip windows" \
+    "$prefix Can access WindowScope.$getter for popup windows" \
+    "$prefix Can access WindowScope.$getter for satellite windows"
+done
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_auxiliary_window_scope --test flutter350_view_anchor_native_host \
+  --test flutter350_window_scope -- --test-threads=1
+```

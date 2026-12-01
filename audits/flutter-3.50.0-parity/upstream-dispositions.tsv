@@ -7023,14 +7023,14 @@ packages/flutter/test/widgets/windowing_test.dart	1866	Can access WindowScope.ma
 packages/flutter/test/widgets/windowing_test.dart	1888	Can access WindowScope.maybeIsFullscreenOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/windowing_test.dart	1910	Can access WindowScope.maybeIsFullscreenOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/windowing_test.dart	1932	Can access WindowScope.maybeIsFullscreenOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	2003	Can access WindowScope.isDestroyedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	2025	Can access WindowScope.isDestroyedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	2047	Can access WindowScope.isDestroyedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	2069	Can access WindowScope.isDestroyedOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	2113	Can access WindowScope.maybeIsDestroyedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	2135	Can access WindowScope.maybeIsDestroyedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	2157	Can access WindowScope.maybeIsDestroyedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	2179	Can access WindowScope.maybeIsDestroyedOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2003	Can access WindowScope.isDestroyedOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
+packages/flutter/test/widgets/windowing_test.dart	2025	Can access WindowScope.isDestroyedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
+packages/flutter/test/widgets/windowing_test.dart	2047	Can access WindowScope.isDestroyedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
+packages/flutter/test/widgets/windowing_test.dart	2069	Can access WindowScope.isDestroyedOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
+packages/flutter/test/widgets/windowing_test.dart	2113	Can access WindowScope.maybeIsDestroyedOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
+packages/flutter/test/widgets/windowing_test.dart	2135	Can access WindowScope.maybeIsDestroyedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
+packages/flutter/test/widgets/windowing_test.dart	2157	Can access WindowScope.maybeIsDestroyedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
+packages/flutter/test/widgets/windowing_test.dart	2179	Can access WindowScope.maybeIsDestroyedOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
 packages/flutter/test/widgets/windowing_test.dart	2248	SatelliteWindow does not throw	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/reorderable_list_test.dart	76	SliverReorderableList item has correct semantics	paired-match	upstream-reorderable-semantic-movement.md
 packages/flutter/test/widgets/reorderable_list_test.dart	137	SliverReorderableList custom semantics action has correct label	paired-match	upstream-reorderable-semantic-movement.md
