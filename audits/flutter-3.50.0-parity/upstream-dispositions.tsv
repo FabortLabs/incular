@@ -7505,5 +7505,5 @@ packages/flutter/test/widgets/scrollable_restoration_test.dart	171	GridView.exte
 packages/flutter/test/widgets/scrollable_restoration_test.dart	189	SingleChildScrollView restoration	paired-match	upstream-scrollable-restoration.md#singlechildscrollview
 packages/flutter/test/widgets/scrollable_restoration_test.dart	387	RestorationData is flushed even if no frame is scheduled	paired-match	upstream-scrollable-restoration.md#save-restoration-at-the-end-of-a-scroll-activity
 packages/flutter/test/widgets/scrollable_restoration_test.dart	233	PageView restoration	paired-match	upstream-scrollable-restoration.md#pageview-stores-logical-pages
-packages/flutter/test/widgets/scrollable_restoration_test.dart	246	PageView.builder restoration	partial-match	upstream-scrollable-restoration.md#pageview-stores-logical-pages
+packages/flutter/test/widgets/scrollable_restoration_test.dart	246	PageView.builder restoration	paired-match	upstream-scrollable-restoration.md#pageview-stores-logical-pages
 packages/flutter/test/widgets/scrollable_restoration_test.dart	260	PageView.custom restoration	paired-match	upstream-scrollable-restoration.md#pageview-stores-logical-pages

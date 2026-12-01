@@ -402,7 +402,7 @@ fn page_views_restore_page_ten_on_the_same_and_a_different_width() {
         let make = |page: &PageController| -> Widget {
             let view = match strategy {
                 0 => PageView::new((0..50).map(tile)),
-                1 => PageView::builder(50, tile),
+                1 => PageView::builder_unbounded(tile),
                 2 => PageView::custom(SliverChildListDelegate::new((0..50).map(tile))),
                 _ => unreachable!(),
             };
@@ -439,4 +439,31 @@ fn page_views_restore_page_ten_on_the_same_and_a_different_width() {
         assert_eq!(page.scroll_controller().offset(), 500.);
         assert_eq!(visible_page(&tree, 50.), [10]);
     }
+}
+
+#[test]
+fn distant_uncounted_page_seek_discovers_the_exact_end_without_a_prefix_walk() {
+    use incular_widgets::{PageController, PageView};
+    let page = PageController::default();
+    let calls = Rc::new(std::cell::Cell::new(0));
+    let builder_calls = calls.clone();
+    let view = PageView::builder_unbounded(move |index| {
+        builder_calls.set(builder_calls.get() + 1);
+        (index < 50).then(|| tile(index))
+    })
+    .controller(page.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+        .unwrap();
+    frame(&mut tree);
+    let before = calls.get();
+    assert!(page.scroll_controller().jump_to(100_000_000.));
+    frame(&mut tree);
+    assert_eq!(page.scroll_controller().max_offset(), 2450.);
+    assert_eq!(page.page(), Some(49.));
+    assert!(
+        calls.get() - before < 40,
+        "builder calls: {}",
+        calls.get() - before
+    );
 }

@@ -2591,6 +2591,7 @@ impl RenderSliver for FillRemainingRenderSliver {
 
 pub(super) struct ViewportExtentRenderSliver {
     pub(super) item_count: usize,
+    pub(super) open_end_lower_bound: Option<usize>,
     pub(super) children: Option<Rc<Vec<Widget>>>,
     pub(super) builder: Option<LazyBoxBuilder>,
     pub(super) find_child_index: Option<FindChildIndex>,
@@ -2668,7 +2669,7 @@ impl RenderSliver for ViewportExtentRenderSliver {
     }
 
     fn child_count(&self) -> Option<usize> {
-        Some(self.item_count)
+        self.open_end_lower_bound.is_none().then_some(self.item_count)
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
@@ -2712,11 +2713,19 @@ impl RenderSliver for ViewportExtentRenderSliver {
         let (metrics, range) = loop {
             let metrics = FixedExtentSliverMetrics::new(self.item_count, f64::from(extent));
             let range = metrics.cache_range_f32(cache_start, cache_end);
-            if let Some(end) = self.builder.as_ref().and_then(|builder| {
-                builder.materialize_until_end(range.clone(), &mut self.widgets)
-            }) {
-                self.item_count = end;
+            if let Some(builder) = self.builder.as_ref()
+                && let Some(end) = builder.materialize_until_end(range.clone(), &mut self.widgets)
+            {
+                self.item_count = match self.open_end_lower_bound.take() {
+                    Some(known) if end == range.start => {
+                        builder.resolve_contiguous_end(known.min(end), end, &mut self.widgets)
+                    }
+                    _ => end,
+                };
             } else {
+                if let Some(known) = self.open_end_lower_bound.as_mut() && !range.is_empty() {
+                    *known = (*known).max(range.end);
+                }
                 break (metrics, range);
             }
         };

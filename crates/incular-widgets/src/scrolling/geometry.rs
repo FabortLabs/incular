@@ -53,6 +53,9 @@ impl From<f32> for ScrollCacheExtent {
 pub struct SliverChildId(pub u64);
 
 impl SliverChildId {
+    /// Leave reserved identities out of the unknown-count indexed range.
+    pub(super) const MAX_LAZY_SLOTS: usize = (u32::MAX - 65_536) as usize;
+
     pub(super) const fn list_item(index: usize) -> Self {
         Self(index as u64 + 1)
     }

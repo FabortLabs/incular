@@ -1684,9 +1684,8 @@ impl SliverFixedExtentList {
         W: ScrollItemBuilderResult + 'static,
     {
         // The leaf IDs reserve the highest 65,536 slots for semantics.
-        const MAX_LAZY_SLOTS: usize = (u32::MAX - 65_536) as usize;
         Self {
-            item_count: child_count.unwrap_or(MAX_LAZY_SLOTS),
+            item_count: child_count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS),
             item_extent: finite_non_negative(item_extent),
             builder: LazyBoxBuilder::from_items(build)
                 .recover_child_errors(false)
@@ -2080,6 +2079,23 @@ impl SliverFillViewport {
         }
     }
 
+    pub(super) fn without_child_count(mut self) -> Self {
+        if self.builder.is_some() {
+            self.item_count = None;
+        }
+        self
+    }
+
+    fn materialization_limit(&self) -> usize {
+        self.item_count.unwrap_or_else(|| {
+            if self.builder.is_some() {
+                SliverChildId::MAX_LAZY_SLOTS
+            } else {
+                self.children.len()
+            }
+        })
+    }
+
     pub(super) fn with_child_index_lookup(mut self, callback: Option<FindChildIndex>) -> Self {
         if self.builder.is_some() {
             self.find_child_index = callback;
@@ -2113,7 +2129,7 @@ impl SliverFillViewport {
     pub fn extent_metrics(&self, viewport_main_axis_extent: f32) -> FixedExtentSliverMetrics {
         let viewport_extent = fill_viewport_extent(viewport_main_axis_extent, self.fallback_extent);
         FixedExtentSliverMetrics::new(
-            self.item_count.unwrap_or(self.children.len()),
+            self.materialization_limit(),
             f64::from(viewport_extent * self.viewport_fraction),
         )
     }
@@ -2161,9 +2177,10 @@ impl Sliver for SliverFillViewport {
         _axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        let item_count = self.item_count.unwrap_or(self.children.len());
+        let item_count = self.materialization_limit();
         Box::new(ViewportExtentRenderSliver {
             item_count,
+            open_end_lower_bound: (self.builder.is_some() && self.item_count.is_none()).then_some(0),
             children: (!self.children.is_empty()).then(|| Rc::clone(&self.children)),
             builder: self.builder.clone(),
             find_child_index: self.find_child_index.clone(),

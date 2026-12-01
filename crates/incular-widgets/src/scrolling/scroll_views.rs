@@ -1470,8 +1470,7 @@ impl GridView {
         W: ScrollItemBuilderResult + 'static,
     {
         // The retained sliver identifies rows with a scoped 32-bit leaf ID.
-        const MAX_LAZY_SLOTS: usize = (u32::MAX - 65_536) as usize;
-        let mut view = Self::builder(MAX_LAZY_SLOTS, grid_delegate, builder);
+        let mut view = Self::builder(SliverChildId::MAX_LAZY_SLOTS, grid_delegate, builder);
         if let Some(GridViewStrategy::Builder { unbounded, .. }) = &mut view.strategy {
             *unbounded = true;
         }
@@ -2043,6 +2042,7 @@ enum PageViewStrategy {
     Children(Vec<Widget>),
     Builder {
         page_count: usize,
+        unbounded: bool,
         builder: LazyBoxBuilder,
         find_child_index: Option<FindChildIndex>,
     },
@@ -2140,6 +2140,7 @@ impl PageView {
             children: Vec::new(),
             strategy: Some(PageViewStrategy::Builder {
                 page_count,
+                unbounded: false,
                 builder: LazyBoxBuilder::from_items(builder),
                 find_child_index: None,
             }),
@@ -2159,6 +2160,20 @@ impl PageView {
             restoration_id: None,
             on_page_changed: None,
         }
+    }
+
+    /// Creates a page builder without an app-supplied page count.
+    /// A nullable builder may end the contiguous page sequence.
+    #[must_use]
+    pub fn builder_unbounded<W>(builder: impl Fn(usize) -> W + 'static) -> Self
+    where
+        W: ScrollItemBuilderResult + 'static,
+    {
+        let mut view = Self::builder(SliverChildId::MAX_LAZY_SLOTS, builder);
+        if let Some(PageViewStrategy::Builder { unbounded, .. }) = &mut view.strategy {
+            *unbounded = true;
+        }
+        view
     }
 
     /// Uses a custom child delegate to build pages and retain keyed identity.
@@ -2549,10 +2564,12 @@ fn page_view_widget(value: PageView) -> Widget {
         }
         PageViewStrategy::Builder {
             page_count,
+            unbounded,
             builder,
             find_child_index,
         } => {
-            let sliver = SliverFillViewport::from_builder(page_count, builder)
+            let sliver = SliverFillViewport::from_builder(page_count, builder);
+            let sliver = if unbounded { sliver.without_child_count() } else { sliver }
                 .with_child_index_lookup(find_child_index)
                 .viewport_fraction(fraction)
                 .pad_ends(value.pad_ends)

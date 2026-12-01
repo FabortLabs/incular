@@ -93,7 +93,10 @@ Pinned :233 and :260 passed, along with the authored
 a mounted pager and restoring the old snapshot also selects tile
 10, not tile 0.
 
-The standard child list and custom-delegate forms reproduce the
-entire sequence. The builder form does too with a finite count;
-the original :246 supplies no count, so that registration is
-still partial pending the uncounted page-builder API.
+The standard child list, custom-delegate, and uncounted builder
+forms reproduce the entire sequence. The uncounted :246 builder
+does not allocate a page table up front. An additional nullable
+builder case discovered page 49 as its true end after a 100-million
+pixel jump, using fewer than 40 builder calls. The native provisional
+range is fenced by retained IDs rather than infinite, like the grid;
+the restoration assertions do not depend on its exact value.
