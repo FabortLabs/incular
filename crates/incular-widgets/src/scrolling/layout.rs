@@ -376,6 +376,10 @@ impl RenderSliver for FixedExtentRenderSliver {
             })
     }
 
+    fn has_open_trailing_extent(&self) -> bool {
+        self.open_end_lower_bound.is_some()
+    }
+
     fn child_count(&self) -> Option<usize> {
         self.open_end_lower_bound.is_none().then_some(self.item_count)
     }
@@ -1218,6 +1222,10 @@ impl RenderSliver for VariableExtentRenderSliver {
             && child.item_index().is_some_and(|index| {
                 set_cached_keep_alive(&mut self.widgets, index, source, keep_alive)
             })
+    }
+
+    fn has_open_trailing_extent(&self) -> bool {
+        self.open_end_lower_bound.is_some()
     }
 
     fn child_count(&self) -> Option<usize> {

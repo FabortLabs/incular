@@ -602,6 +602,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- An uncounted fixed- or variable-height `ListView` no longer reports a
+  guessed finite maximum scroll offset before its builder reaches the end.
+
 - Reordering a keyed `SliverList` no longer shows a sliver of the
   next row when a newly inserted predecessor has not been measured.
 
