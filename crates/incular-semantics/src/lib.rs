@@ -14,6 +14,7 @@ use std::{
 };
 
 mod attributed_string;
+mod contrast;
 mod custom_action;
 mod detached;
 mod evaluation;
@@ -24,6 +25,7 @@ mod visibility;
 pub use attributed_string::{
     AttributedString, InvalidStringAttribute, SemanticTextAttributes, StringAttribute,
 };
+pub use contrast::{ContrastImage, ContrastSample, ContrastViolation, InvalidContrastImage};
 pub use custom_action::{CustomSemanticsAction, CustomSemanticsActionId};
 pub use detached::{
     DetachedSemanticId, DetachedSemanticNode, DetachedSemantics, SemanticsActionCallback,

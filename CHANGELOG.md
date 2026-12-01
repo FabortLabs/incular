@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Accessibility tooling can sample a captured frame to evaluate the
+  contrast of visible non-text controls.
+
 - On-demand accessibility checks report undersized tap targets, missing
   tap labels, important semantic leaves without a description, and a
   mounted view that lacks a Title.

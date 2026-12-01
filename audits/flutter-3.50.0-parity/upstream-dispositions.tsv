@@ -8008,3 +8008,9 @@ packages/flutter/test/widgets/accessibility_evaluations_test.dart	571	passes if 
 packages/flutter/test/widgets/accessibility_evaluations_test.dart	585	passes if title widget is deeply nested (recursive check)	paired-match	upstream-accessibility-title.md
 packages/flutter/test/widgets/accessibility_evaluations_test.dart	612	fails if there is no title widget	paired-match	upstream-accessibility-title.md
 packages/flutter/test/widgets/accessibility_evaluations_test.dart	628	fails if title widget is missing in deeply nested tree	paired-match	upstream-accessibility-title.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	384	passes for high contrast button	paired-match	upstream-accessibility-contrast.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	413	fails for low contrast button	paired-match	upstream-accessibility-contrast.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	446	passes when transparent and background is uniform	paired-match	upstream-accessibility-contrast.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	472	fails for low contrast slider	paired-match	upstream-accessibility-contrast.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	505	passes for high contrast textfield	paired-match	upstream-accessibility-contrast.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	534	fails for low contrast node with onTap	paired-match	upstream-accessibility-contrast.md
