@@ -6,11 +6,13 @@ use std::path::PathBuf;
 use incular_config::{Alignment, Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};
 use incular_text::{
-    FontFamily, StrutStyle, TextAlign, TextSpan, TextStyle, register_application_font_as,
+    FontFamily, StrutStyle, TextAlign, TextHeightBehavior, TextLeadingDistribution, TextOverflow,
+    TextSpan, TextStyle, register_application_font_as,
 };
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    Align, Center, ColoredBox, RepaintBoundary, SizedBox, Text, Widget, internal::WidgetTree,
+    Align, Center, ColoredBox, Column, RepaintBoundary, SizedBox, Text, Widget,
+    internal::WidgetTree,
 };
 
 const GREEN: Color = Color::rgba(0, 255, 0, 255);
@@ -108,6 +110,47 @@ fn strut_rich(force: bool) -> Widget {
     .into()
 }
 
+fn fade() -> Widget {
+    let label = Text::new("Pp PPp PPPp PPPPp PPPPpp PPPPppp PPPPppppp ")
+        .style(style().color(Color::BLACK))
+        .text_direction(TextDirection::Ltr)
+        .max_lines(Some(3))
+        .overflow(TextOverflow::Fade);
+    let strip = SizedBox::new()
+        .width(100.)
+        .child(ColoredBox::new(Color::rgba(0, 0, 255, 255), label));
+    let inner = SizedBox::new()
+        .width(200.)
+        .height(200.)
+        .child(ColoredBox::new(GREEN, Center::new(strip)));
+    Widget::from(RepaintBoundary::new(Center::new(inner))).with_key(BOUNDARY)
+}
+
+fn text_height_behavior() -> Widget {
+    let long = "Hello\nLine 2\nLine 3";
+    let make = |label, first, last| {
+        Widget::from(
+            Text::new(label)
+                .style(style().height(Some(5.)).color(Color::WHITE))
+                .text_direction(TextDirection::Ltr)
+                .text_height_behavior(TextHeightBehavior::new(
+                    first,
+                    last,
+                    TextLeadingDistribution::Proportional,
+                )),
+        )
+    };
+    Center::new(pane(
+        Column::new([
+            make(long, true, true),
+            make(long, false, false),
+            make("Hello", false, true),
+        ]),
+        700.,
+    ))
+    .into()
+}
+
 #[test]
 fn capture_original_text_goldens() {
     let Some(directory) = std::env::var_os("INCULAR_TEXT_CAPTURE_DIR").map(PathBuf::from) else {
@@ -164,6 +207,8 @@ fn capture_original_text_goldens() {
             100,
         ),
         ("StrutForce.1", strut_rich(true), 100),
+        ("Fade", fade(), 600),
+        ("TextHeightBehavior.1", text_height_behavior(), 600),
     ] {
         let mut tree = WidgetTree::new();
         tree.mount(scene).unwrap();
@@ -197,8 +242,14 @@ fn capture_original_text_goldens() {
             .record_repaint_boundary_for_image(boundary, 1.)
             .unwrap();
         let pixels = renderer.capture_layer_image(&capture).unwrap();
-        assert_eq!((pixels.width, pixels.height), (200, height));
-        assert_eq!(&pixels.rgba8[pixels.rgba8.len() - 4..], &[0, 255, 0, 255]);
+        if name == "Fade" {
+            assert_eq!((pixels.width, pixels.height), (800, height));
+            let center = (300 * 800 + 449) * 4;
+            assert_eq!(&pixels.rgba8[center..center + 4], &[0, 0, 255, 255]);
+        } else {
+            assert_eq!((pixels.width, pixels.height), (200, height));
+            assert_eq!(&pixels.rgba8[pixels.rgba8.len() - 4..], &[0, 255, 0, 255]);
+        }
         assert!(
             pixels
                 .rgba8

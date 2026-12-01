@@ -74,3 +74,27 @@ measurements did not change. The registration stays a paired mismatch.
 The authored Flutter probe also distinguishes public `LineMetrics` from
 physical line boxes: it reports the 5 px run height and baseline 42.45,
 not the expanded 17 px box and Incular's internal baseline of 42.25.
+
+## Overflow fade and outer leading
+
+`Text Fade` compares the entire 800×600 reference boundary, including the
+transparent area around the 200 px green panel and 100 px blue strip. The
+third text line fades over the same bottom seven rows. At the first glyph's
+center, blue channel values across those rows are 18, 55, 91, 128, 164,
+200, 237 in Flutter and 18, 55, 91, 127, 164, 200, 237 in Incular.
+Other differences come from the glyph transitions at rows 279, 289, 293,
+303, 307 and 317. The panel geometry and all surrounding pixels agree.
+
+`Text TextHeightBehavior` keeps the original 700 px requested height under
+the 600 px view. The Flutter and Incular columns agree on the placement
+of the seven text lines, including independently trimming the first
+ascent and last descent. The remaining differences are at glyph edges;
+this does not establish that every public line-metrics field matches.
+
+| Original capture | Exact pixels | Pixels differing by more than 1 byte | Maximum channel error | Sum per-pixel maximum channel error |
+| --- | ---: | ---: | ---: | ---: |
+| Fade | 479,706 / 480,000 | 238 | 255 | 34,370 |
+| TextHeightBehavior.1 | 119,076 / 120,000 | 924 | 188 | 111,678 |
+
+Both remain paired mismatches. The vertical fade ramp itself agrees
+within one channel byte in the solid interior of the glyph.
