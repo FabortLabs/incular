@@ -26,7 +26,7 @@ pub trait SliverChildDelegate {
     }
 
     /// Reports the inclusive retained child range after a custom ListView
-    /// finishes layout, including cached and kept-alive children.
+    /// or PageView finishes layout, including cached and kept-alive children.
     /// An empty layout reports `(0, 0)`. Provisional layout sweeps do not
     /// notify the delegate.
     fn did_finish_layout(&self, _first_index: usize, _last_index: usize) {}

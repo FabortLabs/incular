@@ -608,6 +608,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- `PageView::custom` delivers the delegate's layout completion callback
+  with the final retained page range, including for an empty view.
+
 - Arbitrary `SliverGrid` layouts no longer pre-count unbounded
   child delegates, and keep the real tile geometry when the end resolves.
 

@@ -2141,6 +2141,8 @@ pub struct PageView {
     children: Vec<Widget>,
     #[builder(default, setter(skip))]
     strategy: Option<PageViewStrategy>,
+    #[builder(default, setter(skip))]
+    layout_observer: Option<Rc<dyn SliverChildDelegate>>,
     #[builder(default, setter(strip_option))]
     controller: Option<PageController>,
     #[builder(default = WidgetDefaults::DEFAULT.page_scroll_direction)]
@@ -2194,6 +2196,7 @@ impl PageView {
         Self {
             children: children.into_iter().map(Into::into).collect(),
             strategy: None,
+            layout_observer: None,
             controller: None,
             scroll_direction: WidgetDefaults::DEFAULT.page_scroll_direction,
             reverse: false,
@@ -2227,6 +2230,7 @@ impl PageView {
                 builder: LazyBoxBuilder::from_items(builder),
                 find_child_index: None,
             }),
+            layout_observer: None,
             controller: None,
             scroll_direction: WidgetDefaults::DEFAULT.page_scroll_direction,
             reverse: false,
@@ -2265,10 +2269,11 @@ impl PageView {
         let delegate: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
         let (count, builder) = lazy_delegate_builder(delegate.clone());
         let build = move |index| builder.build(index);
-        let view = match count {
+        let mut view = match count {
             Some(count) => Self::builder(count, build),
             None => Self::builder_unbounded(build),
         };
+        view.layout_observer = Some(delegate.clone());
         view.find_child_index_callback(move |key| delegate.find_index_by_key(key))
     }
 
@@ -2681,6 +2686,7 @@ fn page_view_widget(value: PageView) -> Widget {
         }
     }
     .with_sliver_cache_extent(cache_extent)
+    .with_sliver_child_layout_observer(value.layout_observer)
     .with_exact_sliver_cache_window()
     .with_ambient_sliver_axis()
 }
