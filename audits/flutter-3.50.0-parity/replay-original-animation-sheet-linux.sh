@@ -16,7 +16,7 @@ cmp "$ref/$fixture" "$scratch/test/animation_sheet_test.dart"
   unset SWARMING_TASK_ID
   export XDG_CONFIG_HOME="$scratch/config" CI=true FLUTTER_SUPPRESS_ANALYTICS=true
   "$ref/bin/flutter" pub get --offline >pub.log 2>&1 || { cat pub.log; exit 1; }
-  nice -n 12 "$ref/bin/flutter" test --no-pub --update-goldens --concurrency=1     --reporter expanded --name '^(correctly records frames using collate|use allLayers to record out-of-subtree contents)$'     test/animation_sheet_test.dart
+  nice -n 12 "$ref/bin/flutter" test --no-pub --update-goldens --concurrency=1     --reporter expanded --name '^(recording disposes images|correctly records frames using collate|use allLayers to record out-of-subtree contents)$'     test/animation_sheet_test.dart
 )
 cd "$root"
 export INCULAR_ANIMATION_SHEET_REFERENCE_DIR="$scratch" INCULAR_WGPU_REQUIRE_GPU=1 WGPU_BACKEND=vulkan

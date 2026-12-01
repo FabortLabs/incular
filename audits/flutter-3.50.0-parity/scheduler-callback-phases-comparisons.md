@@ -66,8 +66,10 @@ duplicate requests and delivers the waiting ordinary callback once.
 Normal lifecycle suspension and host-driven restoration frames still
 retain the previous scheduling policy.
 
-The original at :12 is partial: Rust verifies the frame request and
-callback delivery, not Flutter's native dispatcher callback registration.
+The original at :12 is a paired host-contract difference. Rust verifies
+the pending forced request and actual callback delivery; it does not
+install a Dart platform-dispatcher callback. The runtime's frame entry
+point is wired by the native host independently of the first request.
 Eighteen focused Rust checks, two named Flutter originals, and two
 authored Flutter cases passed. The behavior is verified at the runtime
 boundary; a physically suspended OS host still has to supply a frame.
@@ -204,10 +206,10 @@ Pinned `scheduler/scheduler_test.dart:148` and :167 both passed.
 Runtime warm-up owns one begin/draw pair. Transient callbacks run on
 begin, their microtasks (including nested microtasks) drain before the
 actual retained build/layout/paint, and post-frame callbacks run after
-paint. :148 pairs the same checkpoint. :167 is partial: there is one
-reservation across duplicate requests and queued prioritized work stays
-locked until draw, but a Runtime driven directly by its Rust host has
-two explicit phases rather than two Dart Zone Timer registrations.
+paint. :148 pairs the same checkpoint. The :167 difference is explicit:
+there is one reservation across duplicate requests and queued prioritized
+work stays locked until draw, but a Runtime driven directly by its Rust
+host advances two explicit phases rather than registering Dart Zone timers.
 
 The same Rust tests check the epoch does not absorb warm-up wall time,
 the last native frame timestamp is unmodified, a previous normal frame

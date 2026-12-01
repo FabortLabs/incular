@@ -26,6 +26,6 @@ against actual WGPU Vulkan output. Both match.
   The count measures live owned GPU textures; the driver may defer
   freeing hardware memory until its submitted work completes.
 
-The Linux replay script runs two exact Flutter registrations and one
+The Linux replay script runs three exact Flutter registrations and one
 focused native WGPU test target. The default native test also
 verifies every expected cell without a Flutter checkout.
