@@ -7570,3 +7570,13 @@ packages/flutter/test/widgets/expansible_test.dart	412	AnimationStyle takes prec
 packages/flutter/test/widgets/expansible_test.dart	454	AnimationStyle.noAnimation disables animation	paired-match	upstream-expansible.md
 packages/flutter/test/widgets/expansible_test.dart	485	Expansible does not crash at zero area	paired-match	upstream-expansible.md
 packages/flutter/test/widgets/expansible_test.dart	507	Controller can be toggled	paired-match	upstream-expansible.md
+packages/flutter/test/widgets/banner_test.dart	25	A Banner with a location of topStart paints in the top left (LTR)	paired-match	upstream-banner.md
+packages/flutter/test/widgets/banner_test.dart	53	A Banner with a location of topStart paints in the top right (RTL)	paired-match	upstream-banner.md
+packages/flutter/test/widgets/banner_test.dart	81	A Banner with a location of topEnd paints in the top right (LTR)	paired-match	upstream-banner.md
+packages/flutter/test/widgets/banner_test.dart	109	A Banner with a location of topEnd paints in the top left (RTL)	paired-match	upstream-banner.md
+packages/flutter/test/widgets/banner_test.dart	137	A Banner with a location of bottomStart paints in the bottom left (LTR)	paired-match	upstream-banner.md
+packages/flutter/test/widgets/banner_test.dart	165	A Banner with a location of bottomStart paints in the bottom right (RTL)	paired-match	upstream-banner.md
+packages/flutter/test/widgets/banner_test.dart	193	A Banner with a location of bottomEnd paints in the bottom right (LTR)	paired-match	upstream-banner.md
+packages/flutter/test/widgets/banner_test.dart	221	A Banner with a location of bottomEnd paints in the bottom left (RTL)	paired-match	upstream-banner.md
+packages/flutter/test/widgets/banner_test.dart	343	Banner does not crash at zero area	paired-match	upstream-banner.md
+packages/flutter/test/widgets/banner_test.dart	362	CheckedModeBanner does not crash at zero area	paired-match	upstream-banner.md
