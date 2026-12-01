@@ -2483,11 +2483,139 @@ pub(super) struct HeaderRevealFrame {
     extent: f32,
 }
 
+/// Flutter resizing headers measure prototypes and give the visible child
+/// a range, rather than forcing the full range used by explicit extents.
+pub(super) struct ResizingHeaderPrototypes {
+    minimum: Option<PrototypeExtent>,
+    maximum: Option<PrototypeExtent>,
+    dimensions: Option<(Axis, f32)>,
+    dry_maximum: Option<f32>,
+    dry_maximum_stale: bool,
+    measuring_dry_maximum: bool,
+    requested: Option<Constraints>,
+    presented: Option<(Constraints, f32)>,
+    estimated_presentation: f32,
+}
+
+impl ResizingHeaderPrototypes {
+    const MINIMUM: SliverChildId = SliverChildId::HEADER_MINIMUM;
+    const MAXIMUM: SliverChildId = SliverChildId::HEADER_MAXIMUM;
+    const CHILD: SliverChildId = SliverChildId(0);
+
+    pub(super) fn new(minimum: Option<Widget>, maximum: Option<Widget>) -> Self {
+        Self {
+            minimum: minimum.map(PrototypeExtent::new),
+            maximum: maximum.map(PrototypeExtent::new),
+            dimensions: None,
+            dry_maximum: None,
+            dry_maximum_stale: true,
+            measuring_dry_maximum: false,
+            requested: None,
+            presented: None,
+            estimated_presentation: 0.,
+        }
+    }
+
+    fn prepare(&mut self, constraints: SliverConstraints, child: &Widget) -> (f32, f32) {
+        let dimensions = Some((constraints.axis, constraints.cross_axis_extent));
+        if self.dimensions != dimensions {
+            self.dimensions = dimensions;
+            self.dry_maximum_stale = true;
+            self.presented = None;
+        }
+        self.measuring_dry_maximum = self.maximum.is_none() && self.dry_maximum_stale;
+        let minimum = self
+            .minimum
+            .as_ref()
+            .map_or(0., |p| p.extent(constraints.axis));
+        let maximum = self.maximum.as_ref().map_or_else(
+            || {
+                self.dry_maximum
+                    .or_else(|| widget_main_extent_hint(child, constraints.axis))
+                    .unwrap_or(0.)
+            },
+            |p| p.extent(constraints.axis),
+        );
+        (minimum, maximum)
+    }
+
+    fn visible_child_layout(
+        &mut self,
+        axis: Axis,
+        cross: f32,
+        minimum: f32,
+        maximum: f32,
+    ) -> (Constraints, f32) {
+        let loose = self.measuring_dry_maximum;
+        let (min, max) = if loose {
+            (0., f32::INFINITY)
+        } else {
+            (minimum, maximum)
+        };
+        let constraints = match axis {
+            Axis::Vertical => Constraints::new(cross, cross, min, max),
+            Axis::Horizontal => Constraints::new(min, max, cross, cross),
+        };
+        self.requested = Some(constraints);
+        let extent = self
+            .presented
+            .filter(|(last, _)| *last == constraints)
+            .map_or(maximum, |(_, extent)| extent);
+        self.estimated_presentation = extent;
+        (constraints, extent)
+    }
+
+    fn record(&mut self, child: SliverChildId, extent: f32) -> bool {
+        match child {
+            Self::MINIMUM => self.minimum.as_mut().is_some_and(|p| p.record(extent)),
+            Self::MAXIMUM => self.maximum.as_mut().is_some_and(|p| p.record(extent)),
+            Self::CHILD if self.measuring_dry_maximum => {
+                self.dry_maximum = Some(finite_non_negative(extent));
+                self.dry_maximum_stale = false;
+                // Even an unchanged size must transition out of dry-only
+                // measurement and restore the real child's placement.
+                true
+            }
+            Self::CHILD => {
+                let Some(requested) = self.requested else {
+                    return false;
+                };
+                let extent = finite_non_negative(extent);
+                self.presented = Some((requested, extent));
+                // A local rebuild can invalidate the natural size while
+                // this old bound still clamps the child's new size. Do not
+                // mistake that unchanged presentation for settled geometry.
+                self.estimated_presentation != extent
+                    || (self.maximum.is_none() && self.dry_maximum_stale)
+            }
+            _ => false,
+        }
+    }
+
+    fn append_prototypes(
+        &self,
+        layout: &mut Vec<SliverChildLayout>,
+        constraints: SliverConstraints,
+    ) {
+        for (id, prototype) in [
+            (Self::MINIMUM, &self.minimum),
+            (Self::MAXIMUM, &self.maximum),
+        ] {
+            if let Some(prototype) = prototype {
+                let mut child = prototype.child(constraints);
+                child.id = id;
+                layout.push(child);
+            }
+        }
+    }
+}
+
 pub(super) struct ResizingHeaderRenderSliver {
     pub(super) child: Widget,
     pub(super) delegate: Option<crate::scrolling::PersistentHeaderBuilder>,
     pub(super) min_extent: f32,
     pub(super) max_extent: f32,
+    pub(super) prototypes: Option<Box<ResizingHeaderPrototypes>>,
     pub(super) scroll_behavior: SliverHeaderScrollBehavior,
     pub(super) overscroll_behavior: SliverHeaderOverscrollBehavior,
     pub(super) scroll_state: HeaderScrollState,
@@ -3022,12 +3150,41 @@ impl RenderSliver for ResizingHeaderRenderSliver {
         ))
     }
 
+    fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
+        self.prototypes.as_mut().is_some_and(|model| model.record(child, extent))
+    }
+
+    fn invalidate_child_measurement(&mut self, child: SliverChildId) {
+        if let Some(model) = self.prototypes.as_mut() {
+            match child {
+                ResizingHeaderPrototypes::CHILD => {
+                    model.presented = None;
+                    model.dry_maximum_stale = true;
+                }
+                ResizingHeaderPrototypes::MINIMUM => {
+                    if let Some(minimum) = model.minimum.as_mut() {
+                        minimum.measured = None;
+                    }
+                }
+                ResizingHeaderPrototypes::MAXIMUM => {
+                    if let Some(maximum) = model.maximum.as_mut() {
+                        maximum.measured = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {
         SliverScrollDependency::ScrollOffset
     }
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        let range = self.max_extent - self.min_extent;
+        if let Some(model) = self.prototypes.as_mut() {
+            (self.min_extent, self.max_extent) = model.prepare(constraints, &self.child);
+        }
+        let range = (self.max_extent - self.min_extent).max(0.);
         let scroll_offset = constraints.scroll_offset;
         let allow_floating_expansion =
             self.persistent_controller
@@ -3081,10 +3238,19 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             _ => 0.,
         };
         let stretch = configured_stretch.max(translated_stretch);
-        let current = ((self.max_extent - effective_offset)
-            .clamp(self.min_extent, self.max_extent)
+        let requested_extent = ((self.max_extent - effective_offset)
+            .clamp(self.min_extent, self.max_extent.max(self.min_extent))
             + stretch)
             .min(f32::MAX);
+        let (child_constraints, current) = self.prototypes.as_mut().map_or_else(
+            || (
+                sliver_child_constraints(constraints.axis, constraints.cross_axis_extent, Some(requested_extent)),
+                requested_extent,
+            ),
+            |model| model.visible_child_layout(
+                constraints.axis, constraints.cross_axis_extent, self.min_extent, requested_extent,
+            ),
+        );
         // Pinned persistent headers trim their leading edge even without
         // a floating expansion configuration or an animation provider.
         if self.reveal_configuration.is_some()
@@ -3103,6 +3269,28 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             self.scroll_state.cancel_snap();
         }
         let (mut geometry, offset, mut placement) = match self.scroll_behavior {
+            SliverHeaderScrollBehavior::Pinned if self.prototypes.is_some() => {
+                let remaining = constraints.remaining_paint_extent;
+                let paint_extent = current.min(remaining);
+                let layout_extent = current.min(self.max_extent - scroll_offset).clamp(0., remaining);
+                (
+                    SliverGeometry {
+                        scroll_extent: self.max_extent,
+                        paint_origin: constraints.overlap,
+                        paint_extent,
+                        layout_extent,
+                        max_paint_extent: current,
+                        max_scroll_obstruction_extent: self.min_extent,
+                        hit_test_extent: paint_extent,
+                        cache_extent: calculate_cache_offset(constraints, 0., current),
+                        visible: paint_extent > 0.,
+                        has_visual_overflow: true,
+                        scroll_offset_correction: None,
+                    },
+                    0.,
+                    if paint_extent > 0. { SliverChildPlacement::Pinned } else { SliverChildPlacement::CacheOnly },
+                )
+            }
             SliverHeaderScrollBehavior::Pinned | SliverHeaderScrollBehavior::FloatingPinned => (
                 // Flutter's SliverResizingHeader reports the cache covered by its
                 // current extent, `calculateCacheOffset(0..childExtent)`
@@ -3159,7 +3347,7 @@ impl RenderSliver for ResizingHeaderRenderSliver {
                 settings.notify();
             }
         }
-        if self.delegate.is_some()
+        if (self.delegate.is_some() || self.prototypes.is_some())
             && placement == SliverChildPlacement::Pinned
             && geometry.paint_origin < 0.
         {
@@ -3198,22 +3386,25 @@ impl RenderSliver for ResizingHeaderRenderSliver {
         let excluded = self.scroll_behavior == SliverHeaderScrollBehavior::Pinned
             && (self.delegate.is_some() || geometry.layout_extent < current);
         let widget = widget.with_sliver_scroll_exclusion(excluded);
+        let mut children = vec![SliverChildLayout {
+            id: SliverChildId(0),
+            widget,
+            semantic_index: None,
+            offset,
+            cross_offset: 0.,
+            constraints: child_constraints,
+            extent: current,
+            placement,
+        }];
+        if let Some(model) = self.prototypes.as_ref() {
+            if model.measuring_dry_maximum {
+                children[0].placement = SliverChildPlacement::DryMeasureOnly;
+            }
+            model.append_prototypes(&mut children, constraints);
+        }
         SliverLayout {
             geometry,
-            children: vec![SliverChildLayout {
-                id: SliverChildId(0),
-                widget,
-                semantic_index: None,
-                offset,
-                cross_offset: 0.,
-                constraints: sliver_child_constraints(
-                    constraints.axis,
-                    constraints.cross_axis_extent,
-                    Some(current),
-                ),
-                extent: current,
-                placement,
-            }],
+            children,
             absorbed_overlap: if stretch > 0. {
                 0.
             } else {

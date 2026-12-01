@@ -48,26 +48,29 @@ impl From<f32> for ScrollCacheExtent {
 /// compact stack of eight-bit group scopes, with the innermost scope in the
 /// least-significant byte. Keeping the scope path in the ID means nested main
 /// and cross-axis groups cannot accidentally reuse each other's child state.
-/// The top 65,536 values of the low half are reserved for semantics anchors.
+/// The top 65,536 local values are semantics anchors; the next two
+/// values are reserved for resizing-header measurement boxes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SliverChildId(pub u64);
 
 impl SliverChildId {
     /// Leave reserved identities out of the unknown-count indexed range.
-    pub(super) const MAX_LAZY_SLOTS: usize = (u32::MAX - 65_536) as usize;
+    pub(super) const MAX_LAZY_SLOTS: usize = (u32::MAX - 65_538) as usize;
+    pub(super) const HEADER_MINIMUM: Self = Self(Self::MAX_LAZY_SLOTS as u64 + 1);
+    pub(super) const HEADER_MAXIMUM: Self = Self(Self::MAX_LAZY_SLOTS as u64 + 2);
 
     pub(super) const fn list_item(index: usize) -> Self {
         Self(index as u64 + 1)
     }
 
     pub(crate) fn item_index(self) -> Option<usize> {
-        if is_semantics_anchor(self) {
+        let local = self.0 & u32::MAX as u64;
+        if local > Self::MAX_LAZY_SLOTS as u64 {
             return None;
         }
         // The scope bits must not borrow into a zero leaf ID. Box and
         // header slivers use local ID zero, which has no collection index.
-        (self.0 & u32::MAX as u64)
-            .checked_sub(1)
+        local.checked_sub(1)
             .and_then(|index| usize::try_from(index).ok())
     }
 
@@ -197,6 +200,10 @@ pub enum SliverChildPlacement {
     Parked,
     /// Lay out a prototype to obtain its size, without painting or input.
     MeasureOnly,
+    /// Read the child's dry size before its normal layout, without painting
+    /// or invoking retained layout side effects.
+    #[doc(hidden)]
+    DryMeasureOnly,
     /// Pin to the viewport edge and paint above flowing content.
     Pinned,
     /// Use sliver-computed placement and paint above flowing content.
@@ -205,7 +212,11 @@ pub enum SliverChildPlacement {
 
 impl SliverChildPlacement {
     pub(crate) const fn is_hidden(self) -> bool {
-        matches!(self, Self::Parked | Self::MeasureOnly)
+        matches!(self, Self::Parked) || self.is_measurement()
+    }
+
+    pub(crate) const fn is_measurement(self) -> bool {
+        matches!(self, Self::MeasureOnly | Self::DryMeasureOnly)
     }
 }
 

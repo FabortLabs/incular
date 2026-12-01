@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- SliverResizingHeader can measure optional extent prototypes and use
+  the child’s dry size when the maximum is omitted.
+
 - SliverPrototypeExtentList supports counted and nullable lazy builders,
   explicit child lists, and typed delegates.
 

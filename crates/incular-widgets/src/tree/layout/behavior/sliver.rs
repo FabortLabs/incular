@@ -119,13 +119,28 @@ impl WidgetTree {
         layout
     }
 
-    /// Reconciles materialized sliver children against `sliver_layout`,
-    /// measures each under its constraints, applies offsets, and reports
-    /// whether any retained measurement changed. When `record_measurements`
-    /// the measured extents are fed back into the delegate so estimates keep
-    /// learning; the nonconvergence fallback applies a retained snapshot with
-    /// recording disabled so the snapshot's geometry stays authoritative for
-    /// the delegate. Either way children are positioned from identical code.
+    // These wrappers belong to build, not to wet layout. A dry query
+    // can inspect their built children without executing constraint-
+    // dependent LayoutBuilders or assigning any render geometry.
+    fn materialize_header_dry_builders(
+        &mut self,
+        root: RenderObjectId,
+        constraints: Constraints,
+    ) -> Result<(), TreeError> {
+        let mut pending = vec![root];
+        while let Some(render) = pending.pop() {
+            match self.layout_builder_uses_constraints(render) {
+                Some(false) => self.materialize_layout_builder(render, constraints)?,
+                Some(true) => continue,
+                None => {}
+            }
+            if let Some(node) = self.renders.get(render.0) {
+                pending.extend(node.children.iter().rev().copied());
+            }
+        }
+        Ok(())
+    }
+
     /// Measures materialized sliver children. Returns `(pass_changed,
     /// mapping_changed)`: whether any measurement changed, and whether
     /// any element moved index this pass (which suppresses that pass's
@@ -154,6 +169,26 @@ impl WidgetTree {
                 .children[index];
             let layout = &sliver_layout.children[index];
             if layout.placement == crate::scrolling::SliverChildPlacement::Parked {
+                continue;
+            }
+            if layout.placement == crate::scrolling::SliverChildPlacement::DryMeasureOnly {
+                self.materialize_header_dry_builders(child, layout.constraints)?;
+                let measured = match self.dry_layout_size(child, layout.constraints) {
+                    Some(size) => size,
+                    None if cfg!(debug_assertions) => {
+                        return Err(TreeError::InvalidWidgetConfiguration {
+                            widget: "SliverResizingHeader",
+                            reason: "Cannot compute the header child's dry size; provide a max-extent prototype".into(),
+                        });
+                    }
+                    None => Size::ZERO,
+                };
+                if record_measurements {
+                    pass_changed |= config.delegate.set_child_extent(
+                        layout.id,
+                        config.axis.main_extent(measured),
+                    );
+                }
                 continue;
             }
             self.layout_render(child, layout.constraints)?;
@@ -604,10 +639,18 @@ impl WidgetTree {
                     // Anchor at rest only. Measurements reached while moving
                     // must not feed back into the caller's requested pixels,
                     // including the exact final position of a driven scroll.
+                    // Dry-only children are provisional text/box
+                    // measurements. Moving into or out of their temporary
+                    // placement is not a change to a lazy row's scroll anchor.
+                    let is_dry = |child: &crate::scrolling::SliverChildLayout| {
+                        child.placement == crate::scrolling::SliverChildPlacement::DryMeasureOnly
+                    };
                     if !structural
                         && !externally_scrolled
                         && corrections_before == explicit_corrections.get()
                         && let Some((anchor_id, anchor_offset)) = anchor_before
+                        && !sliver_layout.children.iter().any(is_dry)
+                        && !next_layout.children.iter().any(is_dry)
                         && !crate::scrolling::sliver_anchors_its_own_measurements(
                             &*config.delegate,
                             anchor_id,
@@ -730,7 +773,7 @@ impl WidgetTree {
                 }
                 if let Some(observer) = &config.child_layout_observer {
                     let mut indices = final_layout.children.iter().filter_map(|child| {
-                        (child.placement != crate::scrolling::SliverChildPlacement::MeasureOnly)
+                        (!child.placement.is_measurement())
                             .then(|| child.id.item_index())
                             .flatten()
                     });

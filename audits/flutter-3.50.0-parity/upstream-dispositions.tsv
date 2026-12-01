@@ -8089,3 +8089,10 @@ packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	127	SliverP
 packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	153	SliverPrototypeExtentList change the prototype item	paired-match	upstream-sliver-prototype-extent.md
 packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	179	SliverPrototypeExtentList first item is also the prototype	paired-match	upstream-sliver-prototype-extent.md
 packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	211	SliverPrototypeExtentList prototypeItem paint transform is zero.	paired-match	upstream-sliver-prototype-extent.md
+packages/flutter/test/widgets/sliver_resizing_header_test.dart	12	SliverResizingHeader basics	paired-match	upstream-sliver-resizing-header.md
+packages/flutter/test/widgets/sliver_resizing_header_test.dart	173	SliverResizingHeader default minExtent is 0	paired-match	upstream-sliver-resizing-header.md
+packages/flutter/test/widgets/sliver_resizing_header_test.dart	204	SliverResizingHeader with identical min/max prototypes is effectively a pinned header	paired-match	upstream-sliver-resizing-header.md
+packages/flutter/test/widgets/sliver_resizing_header_test.dart	244	SliverResizingHeader default maxExtent matches the child	paired-match	upstream-sliver-resizing-header.md
+packages/flutter/test/widgets/sliver_resizing_header_test.dart	277	SliverResizingHeader overrides initial out of bounds child size	paired-match	upstream-sliver-resizing-header.md
+packages/flutter/test/widgets/sliver_resizing_header_test.dart	301	SliverResizingHeader update prototypes	paired-match	upstream-sliver-resizing-header.md
+packages/flutter/test/widgets/sliver_resizing_header_test.dart	351	SliverResizingHeader maxScrollObstructionExtent	paired-match	upstream-sliver-resizing-header.md

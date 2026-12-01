@@ -3846,6 +3846,8 @@ pub struct SliverResizingHeader {
     /// overlapsContent)`: builds the child for each layout.
     #[builder(default, setter(skip))]
     delegate: Option<PersistentHeaderBuilder>,
+    #[builder(default, setter(skip))]
+    extent_prototypes: Option<(Option<Widget>, Option<Widget>)>,
 }
 
 /// Builds a persistent header's child from its shrink offset and whether it
@@ -3871,7 +3873,35 @@ impl SliverResizingHeader {
             show_on_screen_configuration: None,
             stretch_configuration: None,
             delegate: None,
+            extent_prototypes: None,
         }
+    }
+
+    /// Flutter's measured resizing header. The minimum defaults to zero;
+    /// the maximum defaults to the child's dry size. Supplied prototypes
+    /// are laid out without painting or participating in hit testing.
+    #[must_use]
+    pub fn from_prototypes(
+        child: impl Into<Widget>,
+        min_extent_prototype: Option<Widget>,
+        max_extent_prototype: Option<Widget>,
+    ) -> Self {
+        Self {
+            extent_prototypes: Some((min_extent_prototype, max_extent_prototype)),
+            ..Self::new(0., 0., child)
+        }
+    }
+
+    /// The optional retained prototype supplying the minimum extent.
+    #[must_use]
+    pub fn min_extent_prototype(&self) -> Option<&Widget> {
+        self.extent_prototypes.as_ref()?.0.as_ref()
+    }
+
+    /// The optional retained prototype supplying the maximum extent.
+    #[must_use]
+    pub fn max_extent_prototype(&self) -> Option<&Widget> {
+        self.extent_prototypes.as_ref()?.1.as_ref()
     }
 
     /// Flutter `SliverPersistentHeader(delegate: ...)`: a header between
@@ -3981,6 +4011,17 @@ impl Sliver for SliverResizingHeader {
         axis: Axis,
         reverse: bool,
     ) -> Widget {
+        if self.extent_prototypes.is_some() {
+            return single_sliver_viewport(
+                controller.clone(),
+                axis,
+                reverse,
+                ScrollPhysics::default(),
+                DEFAULT_SLIVER_CACHE_EXTENT,
+                Clip::HardEdge,
+                self.create_render_sliver(controller, axis, reverse),
+            );
+        }
         SliverPersistentHeader::new(self.max_extent(), self.child.clone())
             .pinned(matches!(
                 self.scroll_behavior,
@@ -4012,6 +4053,9 @@ impl Sliver for SliverResizingHeader {
             delegate: self.delegate.clone(),
             min_extent: self.min_extent(),
             max_extent: self.max_extent(),
+            prototypes: self.extent_prototypes.as_ref().map(|(min, max)| {
+                Box::new(super::layout::ResizingHeaderPrototypes::new(min.clone(), max.clone()))
+            }),
             scroll_behavior: self.scroll_behavior,
             overscroll_behavior: self.overscroll_behavior,
             scroll_state: HeaderScrollState::default(),
