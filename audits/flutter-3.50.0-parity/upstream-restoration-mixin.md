@@ -43,3 +43,18 @@ Both unmodified Flutter originals and seven focused native tests passed.
   through another clone and after a redundant attempt to unregister.
 
 All three unmodified Flutter originals and ten focused native tests passed.
+
+## Unmount and restart
+
+- **:144**: A mounted owner claims the prepopulated `child1` scope. Actual
+  unmount disposes the lease, deleting its value and nested subtree even
+  while an application clone of its declaration remains alive. A similarly
+  named `child10` sibling survives. A stale edit cannot bring the retired
+  data back, and the flushed snapshot confirms only the intended data
+  was removed.
+- **:356**: A mounted control changes from default 10 to 20. A separate
+  application instance reopens the persisted checkpoint and displays 20
+  on its first layout. Its new typed value does not share the retired
+  signal; editing the old value does not change the relaunched view.
+
+Both unmodified Flutter originals and eleven focused native tests passed.

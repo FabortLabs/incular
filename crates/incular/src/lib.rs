@@ -284,7 +284,7 @@ pub mod prelude {
     };
     pub use incular_runtime::{
         RestorableBool, RestorableBoolN, RestorableDouble, RestorableDoubleN, RestorableInt,
-        RestorableIntN, RestorableString, RestorableStringN,
+        RestorableIntN, RestorablePropertyDisposed, RestorableString, RestorableStringN,
     };
     pub use incular_semantics::{
         AccessibilityFocusBlockType, CustomSemanticsSortKey, OrdinalSortKey, Role as SemanticRole,

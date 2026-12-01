@@ -7,7 +7,7 @@ use incular_core::{RestorationBackend, RestorationKey, RestorationScope, Size};
 use incular_platform::WindowOptions;
 use incular_runtime::{
     Application, InMemoryRestorationStore, Restorable, RestorablePropertyDisposed,
-    RestorationConfig, Runtime,
+    RestorationConfig, RestorationHandle, Runtime,
 };
 use incular_widgets::{Builder, SizedBox, UnmanagedRestorationScope, Widget, internal::Key};
 use serde_json::{Value, json};
@@ -126,11 +126,11 @@ fn mounting_a_preclaimed_scope_restores_existing_data_without_writing_again() {
     assert_eq!(*backing.calls.borrow(), [BucketCall::Read(path)]);
 }
 
-#[test]
-fn a_live_mounted_scope_can_be_claimed_and_checkpoints_the_seeded_property() {
-    let store = Arc::new(InMemoryRestorationStore::new());
+fn open_store(
+    store: Arc<InMemoryRestorationStore>,
+) -> (Application, RestorationHandle, RestorationScope) {
     let runtime_owner = Rc::new(RefCell::new(None));
-    let mut app = Application::new_with_restoration(
+    let app = Application::new_with_restoration(
         WindowOptions::default(),
         RestorationConfig::new("org.incular.flutter350.restoration-mixin", 1, store.clone()),
         {
@@ -146,6 +146,13 @@ fn a_live_mounted_scope_can_be_claimed_and_checkpoints_the_seeded_property() {
     )
     .unwrap();
     let (handle, root) = runtime_owner.borrow_mut().take().unwrap();
+    (app, handle, root)
+}
+
+#[test]
+fn a_live_mounted_scope_can_be_claimed_and_checkpoints_the_seeded_property() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let (mut app, handle, root) = open_store(store.clone());
     let scope = root.child(key("hello world 1234"));
     let claim = handle.claim_scope(&scope).unwrap();
     assert!(handle.claim_scope(&scope).is_err());
@@ -340,4 +347,96 @@ fn unregistering_an_additional_property_erases_the_checkpoint_but_leaves_local_s
     assert!(fresh.rebind_scope(Some(scope)));
     assert_eq!(fresh.get(), 11);
     assert_eq!(backing.values.borrow().get(&path), Some(&json!(11)));
+}
+
+#[test]
+fn unmounting_a_claim_owner_deletes_only_its_own_saved_subtree() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let (mut app, handle, root) = open_store(store.clone());
+    let scope = root.child(key("child1"));
+    let neighbor = root.child(key("child10"));
+    scope.set_json(&key("foo"), json!(22));
+    scope
+        .child(key("nested"))
+        .set_json(&key("value"), json!(12));
+    neighbor.set_json(&key("foo"), json!(88));
+    let namespaced = Restorable::from_scope(scope.clone(), key("foo"), 10);
+    let painted = observing(namespaced.clone(), Rc::new(RefCell::new(Vec::new())));
+    let lease = RefCell::new(None::<incular_runtime::ClaimedRestorationScope>);
+    let child = Widget::from(UnmanagedRestorationScope::with_scope(
+        scope.clone(),
+        namespaced.bind_to_ambient_scope(painted),
+    ))
+    .observe_retained_mount({
+        let handle = handle.clone();
+        let scope = scope.clone();
+        let namespaced = namespaced.clone();
+        move |mounted| {
+            if mounted {
+                lease.replace(Some(handle.claim_scope(&scope).unwrap()));
+            } else {
+                namespaced.dispose().unwrap();
+                assert_eq!(lease.borrow_mut().take().unwrap().dispose(), 2);
+            }
+        }
+    });
+    // Keep the descriptor alive after actual unmount. Drop of the
+    // caller's Widget clone must not control persistence cleanup.
+    let retained_descriptor = child.clone();
+    let mut runtime =
+        Runtime::new(UnmanagedRestorationScope::with_scope(root.clone(), child).into()).unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(22., 22.));
+    assert!(handle.claim_scope(&scope).is_err());
+    let mounted = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(
+            mounted,
+            UnmanagedRestorationScope::with_scope(root, SizedBox::shrink()).into(),
+        )
+        .unwrap();
+    runtime
+        .run_frame(Constraints::loose(Size::new(100., 100.)))
+        .unwrap();
+    assert_eq!(scope.get_json(&key("foo")), None);
+    assert_eq!(scope.child(key("nested")).get_json(&key("value")), None);
+    assert_eq!(neighbor.get_json(&key("foo")), Some(json!(88)));
+    assert!(namespaced.set(40));
+    assert_eq!(scope.get_json(&key("foo")), None);
+    drop(retained_descriptor);
+    app.shutdown();
+    let bytes = store.bytes().unwrap();
+    let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+    let state = snapshot["state"].as_object().unwrap();
+    assert!(!state.keys().any(|path| path.contains("/child1/")));
+    assert!(state.keys().any(|path| path.ends_with("/child10/foo")));
+}
+
+#[test]
+fn application_restart_loads_the_edit_in_a_new_state_before_its_first_frame() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let (mut app, handle, root) = open_store(store.clone());
+    let scope = root.child(key("root-child")).child(key("widget"));
+    let claim = handle.claim_scope(&scope).unwrap();
+    let (mut runtime, old) = mount_counter(scope);
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    assert!(old.set(20));
+    assert_eq!(run_frame(&mut runtime), Size::new(20., 20.));
+    drop(runtime);
+    drop(claim);
+    app.shutdown();
+    drop(app);
+
+    let (_app, new_handle, root) = open_store(store.clone());
+    let scope = root.child(key("root-child")).child(key("widget"));
+    let _claim = new_handle.claim_scope(&scope).unwrap();
+    let loaded = Restorable::from_scope(scope.clone(), key("foo"), 10);
+    let child = observing(loaded.clone(), Rc::new(RefCell::new(Vec::new())));
+    let mut restarted = Runtime::new(
+        UnmanagedRestorationScope::with_scope(scope, loaded.bind_to_ambient_scope(child)).into(),
+    )
+    .unwrap();
+    assert_eq!(run_frame(&mut restarted), Size::new(20., 20.));
+    assert!(old.set(45));
+    assert_eq!(loaded.get(), 20);
+    assert_eq!(run_frame(&mut restarted), Size::new(20., 20.));
 }
