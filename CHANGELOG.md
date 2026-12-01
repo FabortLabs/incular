@@ -9,7 +9,8 @@ a version and date when publishing.
 
 - RootRestorationScope can observe a pending or ready fallback store. An
   initially pending root mounts its child only when the store resolves;
-  later changes update restoration without hiding the mounted child.
+  later changes update restoration without hiding the mounted child. Pending
+  roots hold the runtime window's first frame until they resolve or unmount.
 
 - `require_restoration_scope` reports when a widget needs restoration but
   no enabled scope is visible, and tracks the same scope dependency as

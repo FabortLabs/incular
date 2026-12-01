@@ -7967,5 +7967,5 @@ packages/flutter/test/widgets/root_restoration_scope_test.dart	89	no delay when 
 packages/flutter/test/widgets/root_restoration_scope_test.dart	114	does not insert root when restoration id is null	paired-match	upstream-root-restoration-scope.md
 packages/flutter/test/widgets/root_restoration_scope_test.dart	172	injects root bucket when moved out of scope	partial-match	upstream-root-restoration-scope.md
 packages/flutter/test/widgets/root_restoration_scope_test.dart	263	injects new root when old one is decommissioned	paired-match	upstream-root-restoration-scope.md
-packages/flutter/test/widgets/root_restoration_scope_test.dart	314	injects null when rootBucket is null	partial-match	upstream-root-restoration-scope.md
+packages/flutter/test/widgets/root_restoration_scope_test.dart	314	injects null when rootBucket is null	paired-match	upstream-root-restoration-scope.md
 packages/flutter/test/widgets/root_restoration_scope_test.dart	350	can switch to null	paired-match	upstream-root-restoration-scope.md

@@ -421,6 +421,14 @@ impl<'a> BuildContext<'a> {
         })
     }
 
+    pub(crate) fn hold_first_frame(&self) -> Option<crate::internal::FirstFrameHold> {
+        self.location?
+            .tree
+            .dependency_root
+            .get::<crate::internal::FirstFrameDeferral>()
+            .map(|host| host.hold())
+    }
+
     pub(crate) fn focus_traversal_policy(&self) -> Option<crate::FocusTraversalPolicyData> {
         let location = self.location?;
         location.tree.focus_traversal_policy_of(location.element)

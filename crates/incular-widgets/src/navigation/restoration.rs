@@ -177,9 +177,16 @@ enum RootScopeSource {
 #[derive(Default)]
 struct MountedRootScope {
     has_presented_child: Cell<bool>,
+    first_frame: RefCell<Option<crate::internal::FirstFrameHold>>,
 }
 
 impl RetainedState for MountedRootScope {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.first_frame.take();
+    }
+
     fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
 }
 
@@ -247,7 +254,9 @@ impl RootRestorationScope {
     ///
     /// Only an initially enabled scope with a pending fallback delays mounting
     /// its child. A mounted child stays visible across a later pending load,
-    /// replacement, or a transition to disabled restoration.
+    /// replacement, or a transition to disabled restoration. A runtime
+    /// window also defers initial frame delivery until its pending scopes
+    /// are resolved or removed.
     #[must_use]
     pub fn root_state(mut self, state: ValueNotifier<RootRestorationState>) -> Self {
         self.source = RootScopeSource::Observed(state);
@@ -294,28 +303,33 @@ impl From<RootRestorationScope> for Widget {
         Widget::mount_scoped_builder(
             |_| MountedRootScope::default(),
             move |state, context| {
-                let scope = if let Some(key) = &key {
-                    let root = if let Some(parent) = current_restoration_scope(context) {
-                        RootRestorationState::Ready(Some(parent))
-                    } else {
-                        match &source {
-                            RootScopeSource::Explicit(root) => {
-                                RootRestorationState::Ready(root.clone())
-                            }
-                            RootScopeSource::Observed(source) => source.value(),
+                let root = if key.is_none() {
+                    RootRestorationState::Ready(None)
+                } else if let Some(parent) = current_restoration_scope(context) {
+                    RootRestorationState::Ready(Some(parent))
+                } else {
+                    match &source {
+                        RootScopeSource::Explicit(root) => {
+                            RootRestorationState::Ready(root.clone())
                         }
-                    };
-                    match root {
-                        RootRestorationState::Pending if !state.has_presented_child.get() => {
+                        RootScopeSource::Observed(source) => source.value(),
+                    }
+                };
+                let scope = match root {
+                    RootRestorationState::Pending => {
+                        if state.first_frame.borrow().is_none() {
+                            state.first_frame.replace(context.hold_first_frame());
+                        }
+                        if !state.has_presented_child.get() {
                             return SizedBox::shrink().into();
                         }
-                        RootRestorationState::Pending => None,
-                        RootRestorationState::Ready(root) => {
-                            root.map(|root| root.child(key.clone()))
-                        }
+                        None
                     }
-                } else {
-                    None
+                    RootRestorationState::Ready(root) => {
+                        state.first_frame.take();
+                        root.zip(key.as_ref())
+                            .map(|(root, key)| root.child(key.clone()))
+                    }
                 };
                 state.has_presented_child.set(true);
                 Widget::environment_scope(RestorationEnvironment::fixed(scope), child.clone())

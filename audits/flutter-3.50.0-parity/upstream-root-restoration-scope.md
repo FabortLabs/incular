@@ -15,12 +15,21 @@ A ready null root disables restoration and keeps the same descendant.
 A globally keyed root can move out of and back into an ambient scope; it only
 subscribes to the fallback while outside and retains the same child element.
 
-- :114, :263 and :350 match the mounted behavior for null IDs, replacing a
-  ready root and turning a ready root off.
+- :114, :263, :314 and :350 match the mounted behavior for null IDs,
+  replacing a ready root, first resolving to no data, and turning a ready
+  root off.
 - :24, :89 and :172 are partial on the serialized ownership side. Native
   scope locations do not automatically publish metadata for an empty
   child, or dispose former locations when moving across root stores.
-- :54 and :314 are partial. The child is blank while first resolution
-  is pending, but the widget does not yet hold the host's first-frame
-  presentation gate. The reactive fallback is supplied by an embedder;
-  it does not subscribe to Flutter's platform restoration channel.
+- :54 remains partial because native handling uses a supplied reactive
+  store and does not automatically publish an empty child bucket as
+  Flutter's platform restoration stack does.
+
+Native runtime checks now verify the actual host delivery path: two pending
+roots keep frame and accessibility delivery withheld, an early resolution
+is laid out while the other remains pending, and the first delivered frame
+includes the restored label rather than an empty build. A removed pending
+widget releases its hold and its root subscription. The native input is
+an embedder-provided notifier, not Flutter's platform restoration channel.
+Eighteen focused checks across root widgets, first-frame deferral and
+restoration frame boundaries passed after wiring the presentation gate.

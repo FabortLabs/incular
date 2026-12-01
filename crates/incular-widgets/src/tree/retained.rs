@@ -232,6 +232,12 @@ impl WidgetTree {
         self.dependency_root.insert(loader);
     }
 
+    /// Supplies the host's counted first-frame delivery gate to mounted builders.
+    #[doc(hidden)]
+    pub fn install_first_frame_deferral(&self, deferral: crate::internal::FirstFrameDeferral) {
+        self.dependency_root.insert(deferral);
+    }
+
     /// Bridges this retained root's dependency queue into its host's frame
     /// scheduler. Standalone trees can still drain changes explicitly.
     #[doc(hidden)]

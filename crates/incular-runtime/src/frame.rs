@@ -702,6 +702,16 @@ impl Runtime {
         ));
         tree.install_window_scope(None);
         tree.install_visual_update_notifier(scheduler.borrow().visual_update_notifier());
+        tree.install_first_frame_deferral(incular_widgets::internal::FirstFrameDeferral::new({
+            let first_frame = first_frame.clone();
+            move |hold| {
+                if hold {
+                    first_frame.defer_first_frame();
+                } else {
+                    first_frame.allow_first_frame();
+                }
+            }
+        }));
         let system_sound = incular_platform::SystemSound::default();
         tree.install_system_sound(system_sound.clone());
         let image_spawner = window_id.map_or_else(

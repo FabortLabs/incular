@@ -17,6 +17,31 @@ pub use crate::provider_image::ImagePlaybackLoader;
 pub use crate::recursion::FramePhase;
 pub use crate::tree::{DirectionalFocusResolution, SequentialFocusResolution};
 
+/// Host callback for one window's counted initial-frame holds.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct FirstFrameDeferral(Rc<dyn Fn(bool)>);
+
+impl FirstFrameDeferral {
+    /// True acquires a hold; false releases exactly one held deferral.
+    pub fn new(update: impl Fn(bool) + 'static) -> Self {
+        Self(Rc::new(update))
+    }
+
+    pub(crate) fn hold(&self) -> FirstFrameHold {
+        (self.0)(true);
+        FirstFrameHold(self.clone())
+    }
+}
+
+pub(crate) struct FirstFrameHold(FirstFrameDeferral);
+
+impl Drop for FirstFrameHold {
+    fn drop(&mut self) {
+        (self.0.0)(false);
+    }
+}
+
 /// Callback-bearing compilation of Flutter's semantic platform-menu model.
 /// Native application-shell integrations receive only the immutable snapshot;
 /// callbacks stay on the runtime/UI thread and are dispatched by stable menu
