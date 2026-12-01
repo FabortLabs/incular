@@ -47,7 +47,8 @@ impl RetainedBytes for Arc<TextLayout> {
         let layout = &**self;
         let mut bytes = size_of::<TextLayout>()
             + layout.lines.len() * size_of::<TextLine>()
-            + layout.font_runs.len() * size_of::<super::FontRunDebug>();
+            + layout.font_runs.len() * size_of::<super::FontRunDebug>()
+            + layout.strut_content_metrics.as_ref().map_or(0, |metrics| size_of_val(metrics.as_ref()));
         for line in layout.lines.iter() {
             bytes += line.runs.len() * size_of::<Arc<GlyphRun>>()
                 + line.clusters.len() * size_of::<super::TextClusterSpan>();

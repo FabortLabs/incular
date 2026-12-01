@@ -98,3 +98,19 @@ this does not establish that every public line-metrics field matches.
 
 Both remain paired mismatches. The vertical fade ramp itself agrees
 within one channel byte in the solid interior of the glyph.
+
+### Public strut line metrics
+
+For text-only strut paragraphs, the public painter now exposes the extents
+before strut expansion, with the baseline derived from the rounded layout
+box. It leaves actual glyph, caret and selection positioning unchanged.
+The rich fixture reports height 5 on its second line even though the
+unforced strut occupies a 17 px box. The baseline reports 42.45 instead
+of the internal 42.25. Forcing the strut still reports native run heights
+30 / 5 / 25 / 25 / 25, and changes the reported baseline sequence to
+13.15 / 30.15 / 47.15 / 64.15 / 81.15. These are checked against the pinned
+Flutter probe with the same embedded font and three focused native test
+targets (75 tests). Inline-box metrics are not covered by this change.
+
+Reference: [Flutter's line metrics bridge](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/lib/ui/text/paragraph.cc)
+and [SkParagraph's line metrics at the engine's pinned revision](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/modules/skparagraph/src/TextLine.cpp#L1067).

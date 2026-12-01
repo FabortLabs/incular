@@ -299,6 +299,9 @@ pub struct TextLayout {
     /// denotes a marker on the left of an RTL source edge.
     pub(crate) discretionary_advances: Option<Arc<Vec<(usize, f32)>>>,
     pub(crate) selection_strut: Option<TextStrut>,
+    /// Line ascent/descent before strut expands or replaces the layout box.
+    /// Only strut paragraphs need to retain a separate metrics projection.
+    pub(crate) strut_content_metrics: Option<Arc<[(f32, f32)]>>,
     pub(crate) selection_run_heights: Option<Arc<[SelectionRunHeight]>>,
 }
 
@@ -1649,6 +1652,7 @@ impl TextEngine {
         let mut lines: Vec<TextLine> = Vec::new();
         let mut font_runs = Vec::new();
         let mut backgrounds = Vec::new();
+        let mut strut_content_metrics = options.strut.is_some().then(Vec::new);
         let mut starts = Vec::new();
         let mut state = ParagraphStart {
             byte: 0,
@@ -1668,6 +1672,12 @@ impl TextEngine {
             let previous = &self.documents[index];
             state = previous.starts[carried];
             lines.extend_from_slice(&previous.lines[..state.line]);
+            if let (Some(out), Some(previous)) = (
+                &mut strut_content_metrics,
+                previous.layout.strut_content_metrics.as_deref(),
+            ) {
+                out.extend_from_slice(&previous[..state.line]);
+            }
             font_runs.extend_from_slice(&previous.font_runs[..state.font_run]);
             if let Some(retained) = previous.layout.backgrounds.as_deref() {
                 let count = retained.partition_point(|rect| rect.line < state.line);
@@ -1730,6 +1740,12 @@ impl TextEngine {
                     shifted.rect.origin.y += height;
                     shifted
                 }));
+            }
+            if let (Some(out), Some(metrics)) = (
+                &mut strut_content_metrics,
+                paragraph_layout.strut_content_metrics.as_deref(),
+            ) {
+                out.extend_from_slice(metrics);
             }
             for line in paragraph_layout.lines.iter() {
                 // Exact-size iterators collect straight into `Arc<[T]>` with
@@ -1835,6 +1851,7 @@ impl TextEngine {
             placeholders: Arc::new([]),
             discretionary_advances: None,
             selection_strut: options.strut,
+            strut_content_metrics: strut_content_metrics.map(Arc::from),
             selection_run_heights: selection_run_heights(text, style, &[], options.height_behavior),
         };
         // Same horizontal-overflow policy as `shape_and_wrap` for unwrapped
@@ -2271,6 +2288,14 @@ impl TextEngine {
         translated.selection_run_heights = selection_run_heights(text, style, runs, height_behavior);
         translated.color_runs = color_runs(runs);
         let mut boxes = line_boxes(&layout);
+        if strut.is_some() && translated.placeholders.is_empty() {
+            translated.strut_content_metrics = Some(
+                boxes
+                    .iter()
+                    .map(|line| (line.baseline - line.top, line.bottom - line.baseline))
+                    .collect(),
+            );
+        }
         if matches!(
             style.line_height,
             Some(LineHeight::Multiplier(_) | LineHeight::Absolute(_))
@@ -2701,6 +2726,7 @@ impl TextEngine {
             placeholders: placeholders.into(),
             discretionary_advances: None,
             selection_strut: None,
+            strut_content_metrics: None,
             selection_run_heights: None,
         };
         if has_join_controls(text) {
@@ -3076,6 +3102,11 @@ fn clipped_layout(mut layout: TextLayout, limit: usize) -> TextLayout {
     layout.metrics.size = Size::new(width, height);
     layout.metrics.baseline = lines.first().map_or(0.0, |line| line.baseline);
     layout.retained_source_end = lines.last().map_or(0, |line| line.end.min(layout.retained_source_end));
+    if let Some(metrics) = &mut layout.strut_content_metrics
+        && metrics.len() > lines.len()
+    {
+        *metrics = Arc::from(&metrics[..lines.len()]);
+    }
     layout.lines = lines;
     layout.line_carets = OnceLock::new();
     layout.overflowed = true;

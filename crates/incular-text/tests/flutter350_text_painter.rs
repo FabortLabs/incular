@@ -2358,3 +2358,36 @@ fn an_ellipsis_marker_is_a_shaping_boundary_not_a_ligature_suffix() {
         );
     }
 }
+
+#[test]
+fn public_strut_line_metrics_separate_run_height_from_layout_boxes() {
+    use incular_text::StrutStyle;
+    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    let span = TextSpan::new("Hello\n")
+        .style(TextStyle::default().font_family("FlutterTest").font_size(30.))
+        .child(TextSpan::new("Second line!\n").style(TextStyle::default().font_size(5.)))
+        .child(TextSpan::new("Third line!\n").style(TextStyle::default().font_size(25.)));
+    let mut p = painter(span, TextDirection::Ltr);
+    for (force, baselines) in [
+        (false, [22.5, 42.45, 65.75, 90.75, 115.75]),
+        (true, [13.15, 30.15, 47.15, 64.15, 81.15]),
+    ] {
+        p.set_strut_style(Some(StrutStyle::new().font_family("FlutterTest")
+            .font_size(14.).height(1.1).leading(0.1).force_strut_height(force)));
+        p.layout_with_engine(&mut engine, 0., 200.).unwrap();
+        let lines = p.line_metrics().unwrap();
+        assert_eq!(lines.len(), 5);
+        for (i, (&height, baseline)) in [30., 5., 25., 25., 25.].iter().zip(baselines).enumerate() {
+            let line = &lines[i];
+            assert_eq!(line.height, height);
+            assert!((line.ascent - height * 0.75).abs() < 0.001);
+            assert!((line.descent - height * 0.25).abs() < 0.001);
+            assert!((line.baseline - baseline).abs() < 0.001,
+                "force={force} line={i}: {:?} expected {baseline}", line);
+        }
+    }
+}

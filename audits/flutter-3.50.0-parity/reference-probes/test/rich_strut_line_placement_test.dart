@@ -18,6 +18,17 @@ void main() {
       strutStyle: const StrutStyle(fontSize: 14, height: 1.1, leading: 0.1),
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: 200);
+    final forced = TextPainter(
+      text: span,
+      strutStyle: const StrutStyle(
+        fontSize: 14,
+        height: 1.1,
+        leading: 0.1,
+        forceStrutHeight: true,
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 200);
+    addTearDown(forced.dispose);
     addTearDown(natural.dispose);
     addTearDown(withStrut.dispose);
 
@@ -33,5 +44,10 @@ void main() {
     expect(enlarged[2].baseline, closeTo(65.75, 0.001));
     expect(enlarged[3].baseline, closeTo(90.75, 0.001));
     expect(enlarged[4].baseline, closeTo(115.75, 0.001));
+    final fixed = forced.computeLineMetrics();
+    expect(fixed.map((line) => line.height), [30, 5, 25, 25, 25]);
+    for (final (i, baseline) in [13.15, 30.15, 47.15, 64.15, 81.15].indexed) {
+      expect(fixed[i].baseline, closeTo(baseline, 0.001));
+    }
   });
 }

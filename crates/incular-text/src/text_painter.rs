@@ -1321,58 +1321,93 @@ impl TextPainter {
             lines
                 .iter()
                 .enumerate()
-                .map(|(i, line)| TextPainterLine {
-                    line_number: i,
-                    start: line.start,
-                    end: line.end.min(source_end),
-                    hard_break: if self.ellipsis.is_some()
-                        && measured.shaped.overflowed
-                        && i + 1 == lines.len()
-                    {
-                        // A painted marker terminates the source line. If
-                        // even the marker does not fit, leave the empty line soft.
-                        line.clusters
-                            .iter()
-                            .any(|cluster| cluster.start as usize >= source_end)
-                    } else {
-                        line.caret_end < line.end
-                            || matches!(
-                                self.plain.as_bytes().get(line.caret_end),
-                                Some(b'\n' | b'\r')
-                            )
-                            || line.end.checked_sub(1).is_some_and(|byte| {
-                                matches!(self.plain.as_bytes().get(byte), Some(b'\n' | b'\r'))
-                            })
-                            || (i + 1 == lines.len() && !measured.shaped.overflowed)
-                    },
-                    left: line.offset
-                        + if self.direction == Some(TextDirection::Rtl)
-                            && !(i + 1 == lines.len() && measured.unpainted_marker_caret.is_some())
+                .map(|(i, line)| {
+                    let content = measured
+                        .shaped
+                        .strut_content_metrics
+                        .as_deref()
+                        .and_then(|content| content.get(i).copied());
+                    let (baseline, ascent, descent, unscaled_ascent, height) =
+                        if let (Some((ascent, descent)), Some(strut)) =
+                            (content, measured.shaped.selection_strut)
                         {
-                            line.hanging_advance
+                            // Flutter reports the run extents, but its public
+                            // baseline is derived from the rounded layout box.
+                            let box_descent = if strut.force {
+                                strut.box_descent
+                            } else {
+                                line.descent
+                            };
+                            (
+                                line.top + line.height - box_descent,
+                                ascent,
+                                descent,
+                                ascent,
+                                (ascent + descent).round(),
+                            )
                         } else {
-                            0.
-                        }
-                        + measured.paint_offset.x,
-                    top: line.top,
-                    width: if line.end > source_end && self.ellipsis.is_some() {
-                        // Flutter reports the retained source advance here;
-                        // the synthetic marker still participates in paint.
-                        let marker_width: f32 = line
-                            .clusters
-                            .iter()
-                            .filter(|cluster| cluster.start as usize >= source_end)
-                            .map(|cluster| cluster.right - cluster.left)
-                            .sum();
-                        (line.visible_advance - marker_width).max(0.)
-                    } else {
-                        line.visible_advance
-                    },
-                    baseline: line.baseline,
-                    ascent: line.ascent,
-                    descent: line.descent,
-                    unscaled_ascent: line.unscaled_ascent,
-                    height: line.height,
+                            (
+                                line.baseline,
+                                line.ascent,
+                                line.descent,
+                                line.unscaled_ascent,
+                                line.height,
+                            )
+                        };
+                    TextPainterLine {
+                        line_number: i,
+                        start: line.start,
+                        end: line.end.min(source_end),
+                        hard_break: if self.ellipsis.is_some()
+                            && measured.shaped.overflowed
+                            && i + 1 == lines.len()
+                        {
+                            // A painted marker terminates the source line. If
+                            // even the marker does not fit, leave the empty line soft.
+                            line.clusters
+                                .iter()
+                                .any(|cluster| cluster.start as usize >= source_end)
+                        } else {
+                            line.caret_end < line.end
+                                || matches!(
+                                    self.plain.as_bytes().get(line.caret_end),
+                                    Some(b'\n' | b'\r')
+                                )
+                                || line.end.checked_sub(1).is_some_and(|byte| {
+                                    matches!(self.plain.as_bytes().get(byte), Some(b'\n' | b'\r'))
+                                })
+                                || (i + 1 == lines.len() && !measured.shaped.overflowed)
+                        },
+                        left: line.offset
+                            + if self.direction == Some(TextDirection::Rtl)
+                                && !(i + 1 == lines.len()
+                                    && measured.unpainted_marker_caret.is_some())
+                            {
+                                line.hanging_advance
+                            } else {
+                                0.
+                            }
+                            + measured.paint_offset.x,
+                        top: line.top,
+                        width: if line.end > source_end && self.ellipsis.is_some() {
+                            // Flutter reports the retained source advance here;
+                            // the synthetic marker still participates in paint.
+                            let marker_width: f32 = line
+                                .clusters
+                                .iter()
+                                .filter(|cluster| cluster.start as usize >= source_end)
+                                .map(|cluster| cluster.right - cluster.left)
+                                .sum();
+                            (line.visible_advance - marker_width).max(0.)
+                        } else {
+                            line.visible_advance
+                        },
+                        baseline,
+                        ascent,
+                        descent,
+                        unscaled_ascent,
+                        height,
+                    }
                 })
                 .collect()
         }))
