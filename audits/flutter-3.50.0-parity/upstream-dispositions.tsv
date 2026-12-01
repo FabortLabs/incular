@@ -8253,3 +8253,6 @@ packages/flutter/test/widgets/image_package_asset_test.dart	26	Image.asset from 
 packages/flutter/test/widgets/pinned_header_sliver_test.dart	12	PinnedHeaderSliver basics	paired-mismatch	upstream-pinned-header-geometry.md
 packages/flutter/test/widgets/pinned_header_sliver_test.dart	147	PinnedHeaderSliver: multiple headers layout one after the other	paired-match	upstream-pinned-header-geometry.md
 packages/flutter/test/widgets/pinned_header_sliver_test.dart	179	PinnedHeaderSliver: headers that do not start at the top	paired-match	upstream-pinned-header-geometry.md
+packages/flutter/test/widgets/sliver_floating_header_test.dart	9	SliverFloatingHeader basics	paired-match	upstream-floating-header-gestures.md
+packages/flutter/test/widgets/sliver_floating_header_test.dart	174	SliverFloatingHeader override default AnimationStyle	paired-match	upstream-floating-header-gestures.md
+packages/flutter/test/widgets/sliver_floating_header_test.dart	237	SliverFloatingHeader snapMode parameter	paired-match	upstream-floating-header-gestures.md

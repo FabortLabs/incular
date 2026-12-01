@@ -1670,8 +1670,7 @@ pub(super) struct FloatingHeaderRenderSliver {
     /// paint extent while the header snaps (`Scroll`) or stays at its full
     /// scroll-driven extent (`Overlay`).
     pub(super) snap_mode: FloatingHeaderSnapMode,
-    pub(super) snap_duration: Duration,
-    pub(super) snap_curve: Curve,
+    snap_style: incular_animation::AnimationStyle,
     /// Last reduced-motion policy stamped by the owning delegate. The tree
     /// pushes the retained environment value before every tick, so fresh
     /// render slivers observe the current policy on their first decision
@@ -1693,8 +1692,7 @@ impl FloatingHeaderRenderSliver {
         extent: f32,
         snap: bool,
         snap_mode: FloatingHeaderSnapMode,
-        snap_duration: Duration,
-        snap_curve: Curve,
+        snap_style: incular_animation::AnimationStyle,
     ) -> Self {
         let (signal, subscription) = floating_scroll_subscription(controller);
         Self {
@@ -1703,8 +1701,7 @@ impl FloatingHeaderRenderSliver {
             scroll_state: FloatingHeaderState::default(),
             snap,
             snap_mode,
-            snap_duration,
-            snap_curve,
+            snap_style,
             reduced_motion: Cell::new(false),
             signal,
             _subscription: subscription,
@@ -1729,11 +1726,16 @@ impl FloatingHeaderRenderSliver {
                 if !self.snap {
                     return false;
                 }
+                let (duration, curve) = if signal.ended_direction == UserScrollDirection::Forward {
+                    (self.snap_style.duration, &self.snap_style.curve)
+                } else {
+                    (self.snap_style.reverse_duration, &self.snap_style.reverse_curve)
+                };
                 self.scroll_state.begin_snap(
                     signal.ended_direction,
                     self.extent.get().max(0.),
-                    self.snap_duration,
-                    self.snap_curve.clone(),
+                    duration.unwrap_or(Duration::from_millis(300)),
+                    curve.clone().unwrap_or(Curve::EaseInOut),
                     self.reduced_motion.get(),
                 )
             }

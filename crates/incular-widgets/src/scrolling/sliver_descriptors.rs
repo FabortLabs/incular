@@ -3589,8 +3589,8 @@ pub enum FloatingHeaderSnapMode {
 ///
 /// Snapping is on by default, as in Flutter: when a scroll activity ends with
 /// the header partially revealed, scroll-activity ends animate it to the revealed
-/// or hidden edge (whichever half is showing) over the snap duration and curve
-/// (300 ms, ease-in-out by default). Snapping animates presentation only: the
+/// or hidden edge according to the last user scroll direction, using
+/// the direction's timing (300 ms, ease-in-out by default). Snapping changes presentation: the
 /// logical scroll extent and controller offset never move. A new scroll
 /// activity interrupts from the current presentation even before the offset
 /// moves, and an end stranded inside that newer activity never starts a run.
@@ -3607,6 +3607,8 @@ pub struct SliverFloatingHeader {
     snap_duration: Duration,
     #[builder(default = Curve::EaseInOut)]
     snap_curve: Curve,
+    #[builder(default, setter(strip_option))]
+    animation_style: Option<incular_animation::AnimationStyle>,
 }
 
 impl SliverFloatingHeader {
@@ -3618,6 +3620,7 @@ impl SliverFloatingHeader {
             snap_mode: FloatingHeaderSnapMode::Overlay,
             snap_duration: Duration::from_millis(300),
             snap_curve: Curve::EaseInOut,
+            animation_style: None,
         }
     }
 
@@ -3636,6 +3639,14 @@ impl SliverFloatingHeader {
     #[must_use]
     pub fn snap_mode(mut self, mode: FloatingHeaderSnapMode) -> Self {
         self.snap_mode = mode;
+        self
+    }
+
+    /// Overrides reveal and conceal snap timing independently. Unspecified
+    /// fields retain the common snap duration and curve.
+    #[must_use]
+    pub fn animation_style(mut self, style: incular_animation::AnimationStyle) -> Self {
+        self.animation_style = Some(style);
         self
     }
 
@@ -3681,6 +3692,15 @@ impl Sliver for SliverFloatingHeader {
         axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
+        let base = incular_animation::AnimationStyle::new()
+            .duration(self.snap_duration)
+            .reverse_duration(self.snap_duration)
+            .curve(self.snap_curve.clone())
+            .reverse_curve(self.snap_curve.clone());
+        let style = match &self.animation_style {
+            Some(overrides) => base.merge(overrides.clone()),
+            None => base,
+        };
         Box::new(FloatingHeaderRenderSliver::new(
             controller,
             self.child.clone(),
@@ -3689,8 +3709,7 @@ impl Sliver for SliverFloatingHeader {
                 .max(1.),
             self.snap,
             self.snap_mode,
-            self.snap_duration,
-            self.snap_curve.clone(),
+            style,
         ))
     }
 }
