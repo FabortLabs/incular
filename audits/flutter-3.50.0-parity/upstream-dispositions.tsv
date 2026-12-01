@@ -8162,3 +8162,8 @@ packages/flutter/test/widgets/scroll_cache_extent_export_test.dart	11	ScrollCach
 packages/flutter/test/widgets/scrollable_in_overlay_test.dart	9	Can dispose ScrollPosition when hasPixels is false	reference-ran-incular-open	upstream-scroll-overlay-and-pointer-edges.md#scroll-position-behind-an-opaque-overlay
 packages/flutter/test/widgets/scrollable_in_overlay_test.dart	21	scrollable in hidden overlay does not crash when unhidden	paired-match	upstream-scroll-overlay-and-pointer-edges.md#scroll-position-behind-an-opaque-overlay
 packages/flutter/test/widgets/widget_inspector_test.dart	698	WidgetInspector long press	paired-match	upstream-widget-inspector-geometry.md#long-press-uses-the-actual-contact
+packages/flutter/test/widgets/reparent_state_test.dart	52	can reparent state	paired-match	upstream-reparent-state.md
+packages/flutter/test/widgets/reparent_state_test.dart	123	can reparent state with multichild widgets	paired-match	upstream-reparent-state.md
+packages/flutter/test/widgets/reparent_state_test.dart	182	can with scrollable list	paired-match	upstream-reparent-state.md
+packages/flutter/test/widgets/reparent_state_test.dart	215	Reparent during update children	paired-match	upstream-reparent-state.md
+packages/flutter/test/widgets/reparent_state_test.dart	258	Reparent to child during update children	paired-match	upstream-reparent-state.md
