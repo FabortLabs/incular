@@ -451,8 +451,11 @@ its configured fraction on bounded axes.
 
 `Positioned` resolves edge pairs or explicit dimensions against a `Stack`.
 `IndexedStack` retains and lays out every child but attaches only the selected
-layer branch, hit-test branch, and semantic branch. `LayoutBuilder` rebuilds
-and reconciles one retained child only when its incoming `Constraints` change.
+layer branch, hit-test branch, and semantic branch. Use
+`try_signed_index` when a selection comes from a signed input; a negative
+index is rejected and `None` deliberately hides every child.
+`LayoutBuilder` rebuilds and reconciles one retained child only when its
+incoming `Constraints` change.
 
 ## Coordinate spaces and transform composition
 

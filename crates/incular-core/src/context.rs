@@ -779,20 +779,33 @@ impl BuildContext {
     pub fn all_retained_inherited<T: Any>(&self, mut accept: impl FnMut(&T) -> bool) -> bool {
         let type_id = TypeId::of::<T>();
         let mut current = Some(self.environment.as_ref());
+        let mut outermost = self.environment.as_ref();
+        let mut observed_provider = false;
+        let observe = |environment| {
+            let key = DependencyKey::Environment {
+                environment,
+                type_id,
+            };
+            with_active_scope(|scope| scope.tracker.retain_inherited(scope.consumer, key))
+                .unwrap_or_else(|| self.tracker.retain_inherited(self.consumer, key));
+        };
         while let Some(environment) = current {
+            outermost = environment;
             let value = environment.values.borrow().get(&type_id).cloned();
             if let Some(value) = value.and_then(|value| value.downcast::<T>().ok()) {
-                let key = DependencyKey::Environment {
-                    environment: environment.id,
-                    type_id,
-                };
-                with_active_scope(|scope| scope.tracker.retain_inherited(scope.consumer, key))
-                    .unwrap_or_else(|| self.tracker.retain_inherited(self.consumer, key));
+                observed_provider = true;
+                observe(environment.id);
                 if !accept(&value) {
                     return false;
                 }
             }
             current = environment.parent.as_deref();
+        }
+        if !observed_provider {
+            // Reading the default is still an inherited dependency. A keyed
+            // consumer can move below a provider with the same initial value
+            // and must rebuild to subscribe to subsequent changes there.
+            observe(outermost.id);
         }
         true
     }

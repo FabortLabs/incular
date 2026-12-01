@@ -571,7 +571,7 @@ packages/flutter/test/widgets/indexed_stack_test.dart	307	Can update clipBehavio
 packages/flutter/test/widgets/indexed_stack_test.dart	325	IndexedStack sizing: explicit	paired-match	upstream-indexed-stack.md
 packages/flutter/test/widgets/indexed_stack_test.dart	368	IndexedStack does not assert with the default parameters	paired-match	upstream-indexed-stack.md
 packages/flutter/test/widgets/indexed_stack_test.dart	378	IndexedStack does not assert when index is null	paired-match	upstream-indexed-stack.md#explicit-no-selection
-packages/flutter/test/widgets/indexed_stack_test.dart	389	IndexedStack asserts when index is negative	reference-ran-incular-open	upstream-indexed-stack.md
+packages/flutter/test/widgets/indexed_stack_test.dart	389	IndexedStack asserts when index is negative	paired-match	upstream-indexed-stack.md#signed-selection-input
 packages/flutter/test/widgets/indexed_stack_test.dart	400	IndexedStack asserts when index is not in children range	paired-match	upstream-indexed-stack.md#current-focus-positioning-and-selection-validation
 packages/flutter/test/widgets/stack_test.dart	20	Can construct an empty Stack	paired-match	upstream-stack.md
 packages/flutter/test/widgets/stack_test.dart	24	Can construct an empty Centered Stack	paired-match	upstream-stack.md

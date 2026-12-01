@@ -13,8 +13,8 @@ state-preserving tab bodies. Defaults: `index = 0`,
 <TypeTable
   type={{
     index: {
-      description: 'Visible child; others stay laid out but unpainted',
-      type: 'usize',
+      description: 'Visible child, or None to hide every child without unmounting it',
+      type: 'Option<usize>',
       default: '0',
     },
     children: {
@@ -86,7 +86,8 @@ shows the same calls without a signal.
 
 ```rust
 pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self
-pub fn index(mut self, index: usize) -> Self
+pub fn index(self, index: impl Into<Option<usize>>) -> Self
+pub fn try_signed_index(self, index: Option<i64>) -> Result<Self, std::num::TryFromIntError>
 pub fn alignment(mut self, alignment: impl Into<AlignmentGeometry>) -> Self
 pub fn text_direction(mut self, direction: TextDirection) -> Self
 pub fn fit(mut self, fit: StackFit) -> Self
@@ -95,6 +96,7 @@ pub fn get_index(&self) -> usize
 ```
 
 Drive `index` from a [`Signal`](/docs/api/state/signal) for tab navigation
-without losing per-tab state.
+without losing per-tab state. When a selection comes from a signed source,
+use `try_signed_index` to reject a negative value before updating the tree.
 
 Related: [`Stack`](/docs/api/layout-widgets/stack).

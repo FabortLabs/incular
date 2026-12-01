@@ -121,3 +121,28 @@ element reads false. Incular rebinds on the move and reads false upon
 deselection without forcing a fresh descriptor. This divergence is a
 stale retained dependency in the authored reference, not a change to
 the original :104 or :264 expectations.
+
+### Rebinding a default visibility read
+
+A later focused run exposed stale visibility after moving a GlobalKey
+from ordinary content to a selected branch, then hiding it. Its
+unscoped default read had no provider to subscribe to, so the move
+discarded the old context without rerunning the reader. The default read
+now counts as a retained inherited dependency, keyed to the outer
+environment until the context changes. The mounted control again reads
+false, true, true, false without rebuilding the descriptor or replacing
+the GlobalKey element. A core control also verifies that adding a
+relevant provider invalidates a default reader, but unrelated providers
+and writes after detach do not. This preserves the deliberate correction
+over the stale pinned authored edge case above; it adds no registration.
+
+### Signed selection input
+
+The pinned originals for no selection, negative selection, and a positive
+selection beyond the child range passed. Native typed indices are unsigned;
+the checked signed entry point now rejects -1 explicitly rather than
+making callers cast it or conflate it with no selection. In a retained
+scene the rejected input leaves the original element and tap target
+unchanged. A valid signed 1 selects its own target; None keeps both child
+layouts but dispatches to neither. The original default and upper-bound
+paths continue to use the native typed index.

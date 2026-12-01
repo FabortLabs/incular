@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- IndexedStack accepts a checked signed index without treating a negative
+  value as either a valid child or an intentional empty selection.
+
 - ScrollController offers checked position reads and commands that
   return a typed error when no viewport is attached.
 
@@ -748,6 +751,9 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+
+- Retained widgets reconnect inherited visibility after moving from an
+  unscoped location into an IndexedStack, even when initially visible.
 
 - A newly mounted ListView starts at its configured initial offset instead
   of keeping the previous view’s pixels. Changing controllers on a retained

@@ -487,3 +487,30 @@ fn deselecting_detaches_retained_paint_and_focus_but_preserves_the_child() {
     assert!(contains_marker(&restored));
     assert_eq!(r.tree().element_with_key(&Key::Value(1)), Some(child_id));
 }
+
+#[test]
+fn signed_stack_selection_rejects_negative_without_changing_the_retained_hit_target() {
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let make = |selection| {
+        let children = (0..2).map(|index| {
+            let taps = taps.clone();
+            GestureDetector::new(box_()).on_tap(move || taps.borrow_mut().push(index))
+        });
+        IndexedStack::new(children)
+            .try_signed_index(selection)
+            .map(|stack| Widget::from(stack).with_key(Key::Value(STACK)))
+    };
+    let mut runtime = host(make(Some(0)).unwrap());
+    let key = Key::Value(STACK);
+    let identity = runtime.tree().element_with_key(&key);
+    let point = bounds(&runtime, STACK).origin + Offset::new(25., 25.);
+    assert!(make(Some(-1)).is_err());
+    assert_eq!(runtime.tree().element_with_key(&key), identity);
+    tap(&mut runtime, 1, point);
+    change(&mut runtime, make(Some(1)).unwrap());
+    assert_eq!(runtime.tree().element_with_key(&key), identity);
+    tap(&mut runtime, 2, point);
+    change(&mut runtime, make(None).unwrap());
+    tap(&mut runtime, 3, point);
+    assert_eq!(*taps.borrow(), [0, 1]);
+}

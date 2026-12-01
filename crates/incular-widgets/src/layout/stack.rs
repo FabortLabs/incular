@@ -283,6 +283,21 @@ impl IndexedStack {
         self
     }
 
+    /// Accepts a selection from a signed source, such as an integer
+    /// from a platform channel. `None` still hides all children.
+    ///
+    /// # Errors
+    ///
+    /// Rejects negative values and values that do not fit a native
+    /// index. A representable positive index follows the same child
+    /// range rules as [`Self::index`].
+    pub fn try_signed_index(
+        self,
+        index: Option<i64>,
+    ) -> Result<Self, std::num::TryFromIntError> {
+        Ok(self.index(index.map(usize::try_from).transpose()?))
+    }
+
     /// Sets alignment for children.
     #[must_use]
     pub fn alignment(mut self, alignment: impl Into<AlignmentGeometry>) -> Self {
