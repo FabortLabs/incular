@@ -74,3 +74,18 @@ Both unmodified Flutter originals and eleven focused native tests passed.
 Incular uses an explicit pre-frame rebind for a user-requested restore,
 rather than Flutter's `restoreState` mixin callback. The two unmodified
 Flutter originals and thirteen focused mounted native tests passed.
+
+## Live attachment is not a restore
+
+- **:167** toggles the retained owner's restoration ID from absent to
+  present and back. Before the transition, the view displays default 10
+  and the dormant bucket contains 22. Attaching the live value writes 10
+  instead of restoring stale 22. Detaching and disposing the lease removes
+  the bucket, and later local edits do not recreate it.
+- **:231** repeats the operation by actually reparenting a globally keyed
+  control into and out of the ambient scope. It keeps the same mounted
+  output and its live value throughout.
+
+`Restorable::rebind_live_scope` explicitly preserves an already-initialized
+value; `rebind_scope` still loads saved data during a real restoration.
+Both unmodified Flutter originals and sixteen focused native tests passed.

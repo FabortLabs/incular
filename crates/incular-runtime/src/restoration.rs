@@ -1343,6 +1343,19 @@ where
     /// scope without erasing its previous checkpoint. Call from a mount or
     /// dependency effect, not during a pure widget build.
     pub fn rebind_scope(&self, next: Option<RestorationScope>) -> bool {
+        self.change_scope(next, true)
+    }
+
+    /// Attaches an already-initialized property to a new scope without
+    /// restoring from it. The current live value takes precedence over a
+    /// stale checkpoint at the destination; this is appropriate when a
+    /// retained owner gains a restoration ID, not when loading saved state.
+    /// Passing None detaches without deleting data owned by a scope lease.
+    pub fn rebind_live_scope(&self, next: Option<RestorationScope>) -> bool {
+        self.change_scope(next, false)
+    }
+
+    fn change_scope(&self, next: Option<RestorationScope>, restore: bool) -> bool {
         let (old, key, enabled) = {
             let mut registered = self.registration.borrow_mut();
             let Some(registration) = registered.active_mut() else { return false };
@@ -1357,7 +1370,7 @@ where
         };
         drop(old);
         if let Some(scope) = next {
-            if let Some(value) = Self::read(&scope, &key) {
+            if restore && let Some(value) = Self::read(&scope, &key) {
                 self.signal.set(value);
             } else if enabled && let Ok(value) = serde_json::to_value(self.get()) {
                 scope.set_json(&key, value);

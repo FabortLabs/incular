@@ -7666,3 +7666,5 @@ packages/flutter/test/widgets/restoration_mixin_test.dart	144	Disposing widget r
 packages/flutter/test/widgets/restoration_mixin_test.dart	356	restartAndRestore	paired-match	upstream-restoration-mixin.md#unmount-and-restart
 packages/flutter/test/widgets/restoration_mixin_test.dart	393	restore while running	paired-match	upstream-restoration-mixin.md#restoring-while-the-widget-is-still-mounted
 packages/flutter/test/widgets/restoration_mixin_test.dart	430	can register additional property outside of restoreState	paired-match	upstream-restoration-mixin.md#restoring-while-the-widget-is-still-mounted
+packages/flutter/test/widgets/restoration_mixin_test.dart	167	toggling id between null and non-null	paired-match	upstream-restoration-mixin.md#live-attachment-is-not-a-restore
+packages/flutter/test/widgets/restoration_mixin_test.dart	231	move in and out of scope	paired-match	upstream-restoration-mixin.md#live-attachment-is-not-a-restore

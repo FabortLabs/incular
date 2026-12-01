@@ -594,3 +594,62 @@ fn a_property_registered_after_first_build_joins_the_existing_states_checkpoint(
     assert_eq!(restored.get_json(&key("additional")), Some(json!(33)));
     assert_eq!(restored_handle.diagnostics().save_requests, before);
 }
+
+fn verify_live_scope_toggle(physically_moves: bool) {
+    use incular_config::EdgeInsets;
+    use incular_widgets::{GlobalKey, Padding};
+
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let (_app, handle, root) = open_store(store);
+    let scope = root.child(key("child1"));
+    scope.set_json(&key("foo"), json!(22));
+    let property = Restorable::detached(key("foo"), 10);
+    let child = property
+        .bind_to_ambient_scope(observing(
+            property.clone(),
+            Rc::new(RefCell::new(Vec::new())),
+        ))
+        .with_key(GlobalKey::new());
+    let scene = |value: Option<RestorationScope>| {
+        let inner = if physically_moves && value.is_none() {
+            child.clone()
+        } else {
+            UnmanagedRestorationScope::with_optional_scope(value, child.clone()).into()
+        };
+        Padding::new(EdgeInsets::ZERO, inner).into()
+    };
+    let mut runtime = Runtime::new(scene(None)).unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    assert_eq!(scope.get_json(&key("foo")), Some(json!(22)));
+    let before = mounted_output(&runtime, "restored-output");
+
+    let claim = handle.claim_scope(&scope).unwrap();
+    assert!(property.rebind_live_scope(Some(scope.clone())));
+    let retained_root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(retained_root, scene(Some(scope.clone())))
+        .unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    assert_eq!(mounted_output(&runtime, "restored-output"), before);
+    assert_eq!(scope.get_json(&key("foo")), Some(json!(10)));
+
+    assert!(property.rebind_live_scope(None));
+    assert_eq!(claim.dispose(), 1);
+    runtime.schedule_update(retained_root, scene(None)).unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    assert_eq!(mounted_output(&runtime, "restored-output"), before);
+    assert_eq!(scope.get_json(&key("foo")), None);
+    assert!(property.set(18));
+    assert_eq!(run_frame(&mut runtime), Size::new(18., 18.));
+    assert_eq!(scope.get_json(&key("foo")), None);
+}
+
+#[test]
+fn enabling_then_disabling_an_id_preserves_the_live_value_without_restoring_the_stale_one() {
+    verify_live_scope_toggle(false);
+}
+
+#[test]
+fn moving_a_globally_keyed_property_beneath_a_scope_and_out_again_preserves_mounted_state() {
+    verify_live_scope_toggle(true);
+}
