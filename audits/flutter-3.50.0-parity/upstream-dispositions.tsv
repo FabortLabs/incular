@@ -1763,12 +1763,12 @@ packages/flutter/test/widgets/editable_text_test.dart	16557	findSuggestionSpanAt
 packages/flutter/test/widgets/editable_text_test.dart	16595	findSuggestionSpanAtCursorIndex finds no span when word correctly spelled	paired-match	upstream-spell-check-at-caret.md
 packages/flutter/test/widgets/text_selection_test.dart	597	TextSelectionGestureDetectorBuilder right click Apple platforms	paired-match	upstream-secondary-editor-focus.md
 packages/flutter/test/widgets/text_selection_test.dart	648	TextSelectionGestureDetectorBuilder right click non-Apple platforms	paired-match	upstream-secondary-editor-focus.md
-packages/flutter/test/widgets/editable_text_test.dart	16633	can show spell check suggestions toolbar when there are spell check results	partial-match	upstream-spell-check-toolbar.md
-packages/flutter/test/widgets/editable_text_test.dart	16693	can show spell check suggestions toolbar when there are no spell check results on iOS	partial-match	upstream-spell-check-toolbar.md
-packages/flutter/test/widgets/editable_text_test.dart	16997	tapping on a misspelled word hides the handles	partial-match	upstream-spell-check-toolbar.md#android-single-tap-handles
+packages/flutter/test/widgets/editable_text_test.dart	16633	can show spell check suggestions toolbar when there are spell check results	paired-match	upstream-spell-check-toolbar.md
+packages/flutter/test/widgets/editable_text_test.dart	16693	can show spell check suggestions toolbar when there are no spell check results on iOS	paired-match	upstream-spell-check-toolbar.md
+packages/flutter/test/widgets/editable_text_test.dart	16997	tapping on a misspelled word hides the handles	paired-match	upstream-spell-check-toolbar.md#android-single-tap-handles
 packages/flutter/test/widgets/text_selection_test.dart	959	Touch drag moves the cursor	paired-match	upstream-android-touch-caret.md
 packages/flutter/test/widgets/editable_text_test.dart	1527	hintLocales is sent to the engine	paired-match	upstream-ime-hint-locales.md
-packages/flutter/test/widgets/editable_text_test.dart	16448	Spell check disabled when spell check configuration specified but no default spell check service available	partial-match	upstream-default-spell-provider.md
+packages/flutter/test/widgets/editable_text_test.dart	16448	Spell check disabled when spell check configuration specified but no default spell check service available	paired-mismatch	upstream-default-spell-provider.md
 packages/flutter/test/services/text_input_test.dart	593	enableInlinePrediction serializes to JSON	paired-match	upstream-smart-keyboard-options.md
 packages/flutter/test/widgets/editable_text_test.dart	1561	enableInlinePrediction is sent to the engine properly	paired-match	upstream-smart-keyboard-options.md
 packages/flutter/test/widgets/editable_text_test.dart	1589	enableInlinePrediction defaults to null in engine args	paired-match	upstream-smart-keyboard-options.md
@@ -3745,7 +3745,7 @@ packages/flutter/test/widgets/editable_text_test.dart	336	Tight selectionWidthSt
 packages/flutter/test/widgets/editable_text_test.dart	13726	SelectAll toolbar action will not set max scroll on designated platforms	paired-match	upstream-editable-selection-paint.md#select-all-and-private-editor-scroll
 packages/flutter/test/widgets/editable_text_test.dart	13742	Selection will be scrolled into view with SelectionChangedCause	paired-match	upstream-editable-selection-paint.md#clipboard-actions-selection-cause-and-scroll
 packages/flutter/test/widgets/editable_text_test.dart	13797	Should not scroll on paste if caret already visible	paired-match	upstream-editable-selection-paint.md#clipboard-actions-selection-cause-and-scroll
-packages/flutter/test/widgets/editable_text_test.dart	1715	selection overlay will update when text grow bigger	partial-match	upstream-editable-selection-paint.md#selection-handle-anchors-after-font-changes
+packages/flutter/test/widgets/editable_text_test.dart	1715	selection overlay will update when text grow bigger	paired-match	upstream-editable-selection-paint.md#selection-handle-anchors-after-font-changes
 packages/flutter/test/widgets/editable_text_test.dart	448	when open input connection in didUpdateWidget, should not throw	paired-match	upstream-text-input-reattach.md#reparenting-a-focused-editor-and-swapping-its-controller
 packages/flutter/test/widgets/editable_text_test.dart	10368	input from changing controller	paired-match	upstream-text-input-reattach.md#flutter-wire-snapshots-from-the-mounted-editor
 packages/flutter/test/widgets/editable_text_test.dart	4729	EditableText identifies as text field (w/ focus) in semantics	paired-match	upstream-raw-editor-semantics.md

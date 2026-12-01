@@ -275,7 +275,7 @@ fn android_single_taps_switch_between_suggestions_and_selection_handles() {
     };
     use std::time::{Duration, Instant};
 
-    let controller = TextEditingController::with_text("tset here");
+    let controller = TextEditingController::with_text("test test test");
     let focus = FocusNode::new();
     let shown = BuiltMenus::default();
     let mut runtime = Runtime::new(input(&controller, &focus, &shown, false, false)).unwrap();
@@ -283,7 +283,8 @@ fn android_single_taps_switch_between_suggestions_and_selection_handles() {
     layout(&mut runtime);
     let field = runtime.tree().text_field_at(Offset::new(15., 12.)).unwrap();
     controller.move_end(false);
-    controller.insert_text("!");
+    controller.insert_text("t");
+    assert_eq!(controller.text(), "test test testt");
     let mut position_at = |offset| {
         controller.set_selection(TextSelection::collapsed(offset));
         layout(&mut runtime);
@@ -292,18 +293,23 @@ fn android_single_taps_switch_between_suggestions_and_selection_handles() {
             .text_field_input_geometry(field)
             .unwrap()
             .caret_rect;
-        Offset::new(rect.origin.x, rect.origin.y + rect.size.height / 2.0)
+        Offset::new(
+            rect.origin.x.max(0.) + 0.01,
+            rect.origin.y + rect.size.height / 2.0,
+        )
     };
-    let good = position_at(7);
-    let misspelled = position_at(2);
+    let first_good = position_at(0);
+    let misspelled = position_at(12);
+    let last_good = position_at(5);
     controller.set_selection(TextSelection::collapsed(0));
     layout(&mut runtime);
     assert_eq!(runtime.focused_element(), None);
 
     let start = Instant::now();
-    for (index, (position, spelling)) in [(good, false), (misspelled, true), (good, false)]
-        .into_iter()
-        .enumerate()
+    for (index, (position, spelling)) in
+        [(first_good, false), (misspelled, true), (last_good, false)]
+            .into_iter()
+            .enumerate()
     {
         let at = start + Duration::from_millis(600 * index as u64);
         for (phase, buttons) in [
@@ -344,6 +350,13 @@ fn android_single_taps_switch_between_suggestions_and_selection_handles() {
                 .is_showing(),
             !spelling
         );
+        if spelling {
+            let menu = last_menu(&shown);
+            let span = menu.spell_check_span().unwrap();
+            assert_eq!(span.range, 10..15);
+            assert_eq!(menu.button_items.len(), 1);
+            assert_eq!(menu.button_items[0].resolved_label(), "test");
+        }
     }
 }
 

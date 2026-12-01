@@ -539,6 +539,8 @@ struct ElementAuxiliaryState {
     spell_check_session: Option<Rc<crate::spell_check::SpellCheckSession>>,
     native_spell_checker: Option<Rc<dyn incular_platform::SpellCheckService>>,
     spell_check_refresh_on_enable: bool,
+    #[cfg(debug_assertions)]
+    unavailable_spell_check_notice: Option<Rc<()>>,
     layout_builder_constraints: Option<Constraints>,
     layout_builder_revision: u64,
     dependency_effect: Option<Box<DependencyEffectState>>,

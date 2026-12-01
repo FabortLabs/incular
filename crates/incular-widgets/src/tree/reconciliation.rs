@@ -465,6 +465,10 @@ impl WidgetTree {
         if spec.spell_check_suppressed && spec.spell_check.is_some() {
             let auxiliary = element.auxiliary_state_mut();
             auxiliary.spell_check_refresh_on_enable = true;
+            #[cfg(debug_assertions)]
+            {
+                auxiliary.unavailable_spell_check_notice = None;
+            }
             auxiliary.spell_check_session = None;
             auxiliary.native_spell_checker = None;
             return;
@@ -475,6 +479,25 @@ impl WidgetTree {
         if custom.is_none() && native.is_none() {
             if let Some(menu) = &spec.context_menu && menu.is_spell_check_showing() {
                 menu.hide();
+            }
+            #[cfg(debug_assertions)]
+            if configuration.is_some() {
+                let auxiliary = element.auxiliary_state_mut();
+                auxiliary.unavailable_spell_check_notice.get_or_insert_with(|| {
+                    let active = Rc::new(());
+                    let alive = Rc::downgrade(&active);
+                    incular_animation::scheduler::add_post_frame_callback(move |_| {
+                        if alive.upgrade().is_some() {
+                            use incular_core::{FlutterError, FlutterErrorDetails};
+                            FlutterError::report_error(&FlutterErrorDetails::from_flutter_error(
+                                FlutterError::new("Spell check was enabled, but no compatible platform or custom spelling service is available. Pass a service or disable spell checking for this editor."),
+                            ).library("widget library"));
+                        }
+                    });
+                    active
+                });
+            } else if let Some(auxiliary) = element.auxiliary_state.as_mut() {
+                auxiliary.unavailable_spell_check_notice = None;
             }
             if let Some(auxiliary) = element.auxiliary_state.as_mut() {
                 auxiliary.native_spell_checker = None;
@@ -496,6 +519,10 @@ impl WidgetTree {
                 .unwrap_or(incular_config::Locale::UNKNOWN)
         };
         let auxiliary = element.auxiliary_state_mut();
+        #[cfg(debug_assertions)]
+        {
+            auxiliary.unavailable_spell_check_notice = None;
+        }
         let service = if let Some(custom) = custom {
             auxiliary.native_spell_checker = None;
             custom

@@ -810,7 +810,7 @@ fn a_live_two_x_y_transform_doubles_the_global_line_jump_distance() {
 fn visible_touch_handles_follow_the_retained_editors_larger_font() {
     use incular_config::Alignment;
     use incular_text::{TextStyle, register_application_font_as};
-    use incular_widgets::Align;
+    use incular_widgets::{Align, GlobalKey, Positioned, SelectionHandleType, Stack, StackFit};
 
     let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
         return;
@@ -818,13 +818,31 @@ fn visible_touch_handles_follow_the_retained_editors_larger_font() {
     const FAMILY: &str = "Pinned editable handle relayout FlutterTest";
     register_application_font_as(FAMILY, std::fs::read(font).unwrap());
     let controller = TextEditingController::with_text("initial value");
+    let leading_key = GlobalKey::new();
+    let trailing_key = GlobalKey::new();
     let widget = |font_size| {
         Align::new(
             Alignment::TOP_LEFT,
             EditableText::new(controller.clone())
                 .text_direction(TextDirection::Ltr)
                 .style(TextStyle::new().font_family(FAMILY).font_size(font_size))
-                .selection_handles_builder(|_, _| SizedBox::shrink().into()),
+                .selection_handle_builder(move |_, handle| {
+                    // Real neutral boxes follow the endpoints; the Material
+                    // artwork and its absolute padding are out of scope.
+                    let key = match handle.handle_type {
+                        SelectionHandleType::Left => leading_key,
+                        SelectionHandleType::Right => trailing_key,
+                        SelectionHandleType::Collapsed => unreachable!("a range has two handles"),
+                    };
+                    Stack::new([
+                        Positioned::new(Widget::from(SizedBox::square(8.)).with_key(key))
+                            .left(handle.anchor.x)
+                            .top(handle.anchor.y),
+                    ])
+                    .fit(StackFit::Passthrough)
+                    .clip_behavior(incular_config::Clip::None)
+                    .into()
+                }),
         )
         .into()
     };
@@ -860,6 +878,14 @@ fn visible_touch_handles_follow_the_retained_editors_larger_font() {
     let before = shown_handles(&runtime).expect("original handles");
     let before_end = before.end.unwrap();
     assert_eq!([before.start.anchor.x, before_end.anchor.x], [0., 126.]);
+    let mounted_handles = [leading_key, trailing_key].map(|key| {
+        let element = runtime
+            .tree()
+            .element_with_key(&key.into())
+            .expect("visible handle");
+        let origin = runtime.tree().element_bounds(element).unwrap().origin;
+        (element, origin)
+    });
 
     let root = runtime.tree().root().unwrap();
     runtime.schedule_update(root, widget(30.)).unwrap();
@@ -874,6 +900,24 @@ fn visible_touch_handles_follow_the_retained_editors_larger_font() {
     assert_eq!([after.start.anchor.x, after_end.anchor.x], [0., 210.]);
     assert_eq!(after.start.anchor.y - before.start.anchor.y, 12.);
     assert_eq!(after_end.anchor.y - before_end.anchor.y, 12.);
+    // Both Flutter's follower overlay and the native portal must settle.
+    runtime
+        .run_frame_at(bounds, held + Duration::from_millis(32))
+        .unwrap();
+    runtime
+        .run_frame_at(bounds, held + Duration::from_millis(48))
+        .unwrap();
+    for ((key, (element, origin)), delta) in [leading_key, trailing_key]
+        .into_iter()
+        .zip(mounted_handles)
+        .zip([Offset::new(0., 12.), Offset::new(84., 12.)])
+    {
+        assert_eq!(runtime.tree().element_with_key(&key.into()), Some(element));
+        assert_eq!(
+            runtime.tree().element_bounds(element).unwrap().origin - origin,
+            delta
+        );
+    }
 }
 
 #[test]

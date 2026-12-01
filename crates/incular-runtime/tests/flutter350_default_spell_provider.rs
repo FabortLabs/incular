@@ -199,3 +199,91 @@ fn assigning_an_enabled_configuration_without_a_style_asserts() {
     let _ = EditableText::new(TextEditingController::new())
         .spell_check_configuration(SpellCheckConfiguration::new());
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn requesting_spelling_without_a_service_reports_once_and_keeps_the_editor_disabled() {
+    use incular_core::FlutterError;
+
+    let reported = Rc::new(RefCell::new(Vec::new()));
+    let editor = TextEditingController::with_text("A");
+    let password = TextEditingController::with_text("hidden");
+    let opted_in = SpellCheckConfiguration::new().misspelled_text_style(
+        TextStyle::new()
+            .color(MISSPELLING)
+            .decoration(TextDecoration::UNDERLINE),
+    );
+    FlutterError::with_error_handler(
+        {
+            let reported = reported.clone();
+            move |details| {
+                if let Some(error) = details.flutter_error() {
+                    reported.borrow_mut().push(error.to_string());
+                }
+            }
+        },
+        || {
+            let mut runtime = Runtime::new(
+                Column::new([
+                    field(&editor, false, opted_in.clone()),
+                    field(&password, true, opted_in),
+                ])
+                .into(),
+            )
+            .unwrap();
+            frame(&mut runtime);
+            let ids = runtime.tree().text_field_elements().collect::<Vec<_>>();
+            assert_eq!(ids.len(), 2);
+            assert!(
+                ids.into_iter()
+                    .all(|id| !runtime.tree().text_field_spell_check_enabled(id))
+            );
+            let notices = reported.borrow();
+            assert_eq!(
+                notices.len(),
+                1,
+                "the password editor must not request spelling"
+            );
+            assert!(notices[0].starts_with("Spell check was enabled, but no compatible platform or custom spelling service is available."));
+            drop(notices);
+            editor.insert_text("B");
+            assert_eq!(editor.text(), "AB");
+            frame(&mut runtime);
+            assert_eq!(
+                reported.borrow().len(),
+                1,
+                "the mounted editor should not report every frame"
+            );
+        },
+    );
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn installing_platform_spelling_before_the_first_frame_cancels_the_pending_diagnostic() {
+    use incular_core::FlutterError;
+
+    let reported = Rc::new(Cell::new(0));
+    let editor = TextEditingController::with_text("A");
+    let config =
+        SpellCheckConfiguration::new().misspelled_text_style(TextStyle::new().color(MISSPELLING));
+    FlutterError::with_error_handler(
+        {
+            let reported = reported.clone();
+            move |_| reported.set(reported.get() + 1)
+        },
+        || {
+            let mut runtime = Runtime::new(field(&editor, false, config)).unwrap();
+            runtime.set_default_spell_check_provider(Some(Rc::new(|| {
+                Rc::new(Checker {
+                    id: 0,
+                    requests: Requests::default(),
+                })
+            })));
+            frame(&mut runtime);
+            let id = runtime.tree().text_field_elements().next().unwrap();
+            assert!(runtime.tree().text_field_spell_check_enabled(id));
+            assert_eq!(reported.get(), 0);
+        },
+    );
+}

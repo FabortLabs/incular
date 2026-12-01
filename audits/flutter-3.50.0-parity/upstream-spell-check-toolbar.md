@@ -13,11 +13,20 @@ that empty span; the host application supplies the presentation. A
 retained button is invalid once its menu closes, a new menu opens, or
 the relevant editing state changes.
 
-The two original registrations ran in Flutter. They are partial because
-they assert Material/Cupertino widgets and labels, and one also has a
-web variant of its behavior which was not run in a browser. No design
-system toolbar, automatic gesture policy or alternate selection paint is
-claimed here.
+The original results-toolbar registration (:16633) pairs for raw
+EditableText behavior. The same original passed in both pinned Flutter
+Linux and Flutter in headless Chromium. An actual mounted Incular
+WebAssembly editor has focus and the current `0..4` result with
+`test`, `sets`, and `set`, but it never calls the custom toolbar
+builder on the web. On native the corresponding menu requires focus,
+current results, and a caret in the misspelled range, and sends exactly
+the available options to the builder. The Delete option is covered by an
+explicitly opted-in native configuration.
+
+The original iOS empty-suggestions case (:16693) also pairs for the raw
+editor: a valid result span with no replacements still opens the custom
+menu, with zero actionable replacements. Rendering a disabled Cupertino
+button or the Material/Cupertino toolbar artwork is outside scope.
 
 ## Alternate selection paint
 
@@ -37,7 +46,10 @@ The pinned Android test and the native runtime pointer sequence compare
 three transitions: a correctly spelled word shows the caret handle;
 a misspelled word opens suggestions and hides the handle; another tap on
 a correctly spelled word restores the handle. The original designer toolbar
-label is not part of Incular's comparison, so the registration is partial.
+presentation is outside scope. The native test now uses the exact
+`test test testt` fixture, taps UTF-8 offsets 0, 12, and 5, and
+verifies the single available `test` replacement for span 10..15.
+The handle/toolbar lifecycle in :16997 is paired.
 
 The neighboring Android first-drag focus expectation also failed with
 this change reverted. That baseline issue is separate from spelling and
@@ -75,3 +87,13 @@ places the caret at 4, 9, and 14 respectively while keeping focus and
 closing the toolbar. The new text and selection commit atomically
 through the controller's user-edit path. All seven focused native
 toolbar tests passed.
+
+
+The browser suppression test can be repeated with:
+
+```sh
+bash audits/flutter-3.50.0-parity/native-probes/browser-spell-toolbar/run.sh /path/to/chrome
+```
+
+Eight focused native toolbar checks, the pinned native originals, and both
+browser observations passed.

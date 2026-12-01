@@ -13,6 +13,11 @@ rejects an outstanding result from the old session. No particular OS
 dictionary is installed by this API.
 
 The pinned no-provider registration (editable_text_test.dart:16448)
-also ran. Incular matches the disabled runtime state when no default
-checker is available, but does not emit Flutter's captured debug
-framework error; that registration is partial.
+and the native runtime both disable spell checking while leaving editing
+usable. Incular now emits a recoverable debug framework diagnostic with
+an actionable message. A registered checker before the first frame
+cancels the pending diagnostic, and password fields do not report it.
+The Flutter fixture captures a Dart assertion while the native handler
+receives a structured FlutterError, so the exact diagnostic surface is
+recorded as a paired mismatch. Six focused provider tests and eight
+editable regressions passed.

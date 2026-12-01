@@ -78,10 +78,11 @@ probe passed. For `initial value`, growing the font from 18 to 30 moves
 the selected word's trailing anchor from x=126 to x=210; the leading
 anchor stays at x=0 and both move down 12 px. The retained native test
 opens real touch handles before the update and verifies both anchors,
-the range, focus and render identity after it. All 21 nearby native
-handle and reveal tests passed. The original remains partial because
-its additional absolute Padding coordinates include Material's handle
-artwork, outside the parity scope.
+the range, focus and render identity after it. It also measures actual
+mounted neutral handle boxes: the leading box moves by (0, 12) and
+the trailing box by (84, 12), matching the original movement.
+The in-scope overlay relayout pairs. Absolute Padding coordinates that
+depend on Material artwork are excluded.
 
 ## Default width with a fully selected two-line editor
 
