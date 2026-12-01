@@ -15,7 +15,8 @@ fn labeled_box(label: impl Into<String>, height: f32) -> Widget {
 }
 
 fn viewport(controller: &ScrollController, label: &'static str, sliver: bool) -> Widget {
-    let child = labeled_box(format!("{label} content"), 800.);
+    let child =
+        labeled_box(format!("{label} content"), 800.).with_key(format!("{label} content").as_str());
     let scroll: Widget = if sliver {
         let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(SliverToBoxAdapter::new(child))];
         CustomScrollView::new(slivers)
@@ -90,6 +91,10 @@ fn scrolling_updates_only_the_moving_semantics_and_keeps_static_nodes() {
     frame(&mut tree);
     assert_scroll(&tree, "viewport", &controller);
     let moving = find(&tree, "viewport content").clone();
+    let moving_element = tree.element_with_key(&"viewport content".into()).unwrap();
+    let raw_start = tree.element_bounds(moving_element).unwrap();
+    let pane_start = find(&tree, "viewport").bounds;
+    assert_eq!(moving.bounds, raw_start.intersection(pane_start).unwrap());
     let retained: Vec<_> = tree
         .semantics()
         .iter()
@@ -109,7 +114,10 @@ fn scrolling_updates_only_the_moving_semantics_and_keeps_static_nodes() {
         assert_scroll(&tree, "viewport", &controller);
         let current = find(&tree, "viewport content");
         assert_eq!(current.id, moving.id, "scrolling retains semantic identity");
-        assert_eq!(current.bounds.origin.y, moving.bounds.origin.y - offset);
+        let raw = tree.element_bounds(moving_element).unwrap();
+        assert_eq!(raw.origin.y, raw_start.origin.y - offset);
+        assert_eq!(raw.size, raw_start.size);
+        assert_eq!(current.bounds, raw.intersection(pane_start).unwrap());
         for node in &retained {
             assert_eq!(tree.semantics().node(node.id), Some(node));
         }

@@ -1159,7 +1159,7 @@ impl WidgetTree {
             }
             self.remember_semantic_point_order(Some(id), &edges[start..cursor]);
             if let Some(pane) = self.viewport_semantic_panes.get(&element).copied() {
-                self.remember_semantic_point_order(Some(pane), &edges[start..cursor]);
+                self.remember_viewport_pane_point_order(element, pane, &edges[start..cursor]);
             }
             #[cfg(feature = "devtools")]
             if (inserted.contains(&element)

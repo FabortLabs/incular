@@ -19,6 +19,93 @@ impl PaneChild {
 }
 
 impl WidgetTree {
+    /// Keep the scrolling pane's point dispatch in paint order without
+    /// changing its reading order or its logical first-visible index.
+    pub(super) fn remember_viewport_pane_point_order(
+        &mut self,
+        viewport: ElementId,
+        pane: SemanticNodeId,
+        edges: &[(u32, u32, ElementId)],
+    ) {
+        let Some(node) = self.semantics.node(pane) else {
+            return;
+        };
+        let children = &node.children;
+        let entry = self.element_live(viewport, "semantic viewport remains live");
+        let scopes = if let RenderKind::SliverViewport { config } = self
+            .render_live(entry.render, "semantic viewport render remains live")
+            .object
+            .kind()
+            && config.paint_order == crate::SliverPaintOrder::FirstIsTop
+            && let Some(first) = entry.sliver_child_ids().first()
+            && entry
+                .sliver_child_ids()
+                .iter()
+                .any(|id| id.scope() != first.scope())
+        {
+            Some(
+                entry
+                    .children
+                    .iter()
+                    .copied()
+                    .zip(entry.sliver_child_ids().iter().map(|id| id.scope()))
+                    .collect::<FastHashMap<_, _>>(),
+            )
+        } else {
+            None
+        };
+        if scopes.is_none() && children.len() == edges.len() {
+            self.remember_semantic_point_order(Some(pane), edges);
+            return;
+        }
+
+        // An excluded header is a sibling of the pane, not eligible inside
+        // this permutation. The remaining descendants inherit their sliver
+        // rank even when the actual semantic node is a box inside it.
+        let selected = (children.len() != edges.len())
+            .then(|| children.iter().copied().collect::<FastHashSet<_>>());
+        let mut physical: Vec<_> = edges
+            .iter()
+            .filter_map(|&(_, sequence, element)| {
+                let id = *self.semantic_ids.get(&element)?;
+                if selected.as_ref().is_some_and(|set| !set.contains(&id)) {
+                    return None;
+                }
+                let mut direct = element;
+                let mut rank = 0;
+                if let Some(scopes) = &scopes {
+                    loop {
+                        if let Some(&scope) = scopes.get(&direct) {
+                            rank = scope;
+                            break;
+                        }
+                        let Some(parent) = self.elements.get(direct.0)?.parent else {
+                            break;
+                        };
+                        if parent == viewport {
+                            break;
+                        }
+                        direct = parent;
+                    }
+                }
+                Some((std::cmp::Reverse(rank), sequence, id))
+            })
+            .collect();
+        physical.sort_unstable_by_key(|&(rank, sequence, _)| (rank, sequence));
+        if physical.len() != children.len()
+            || physical
+                .iter()
+                .map(|&(_, _, id)| id)
+                .eq(children.iter().copied())
+        {
+            self.semantic_point_order.remove(&Some(pane));
+            return;
+        }
+        let order = self.semantic_point_order.entry(Some(pane)).or_default();
+        order.clear();
+        order.extend(physical.into_iter().map(|(_, sequence, id)| (sequence, id)));
+    }
+
     /// Assemble the viewport boundary separately from its scrolling pane.
     /// The outer ID stays attached to the parent; the inner ID serves
     /// scroll actions and survives changes to the visible child list.
