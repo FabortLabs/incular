@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Standalone selection overlays can present custom handles and a toolbar
+  over a retained child without requiring an editable text widget.
+
 - Legacy linear text scaling is available on TextPainter, RichText,
   and EditableText; MediaQuery can explicitly install a scoped scaler.
 

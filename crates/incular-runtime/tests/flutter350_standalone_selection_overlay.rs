@@ -1,0 +1,106 @@
+use incular_config::{Constraints, TextDirection};
+use incular_core::{Color, Offset, Size};
+use incular_rendering::PaintCommand;
+use incular_runtime::Runtime;
+use incular_widgets::{
+    SelectionHandleType as Handle, SelectionOverlay, SelectionOverlayControls, SizedBox,
+    TextSelectionHandle, TextSelectionHandleLayout, TextSelectionHandles, Widget,
+};
+
+const LEFT: Color = Color::rgba(155, 17, 182, 255);
+const RIGHT: Color = Color::rgba(134, 108, 11, 255);
+
+fn handle(kind: Handle, height: f32, anchor: Offset) -> TextSelectionHandle {
+    TextSelectionHandle {
+        handle_type: kind,
+        line_height: height,
+        anchor,
+        direction: TextDirection::Ltr,
+    }
+}
+
+fn paint(runtime: &mut Runtime) -> Vec<(Color, f32)> {
+    let (display, _) = runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    display
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { rect, color } if [LEFT, RIGHT].contains(color) => {
+                Some((*color, rect.size.height))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn standalone_handles_swap_their_artwork_and_apply_new_line_heights() {
+    let overlay = SelectionOverlay::new();
+    let start = Offset::new(10., 10.);
+    let end = Offset::new(20., 20.);
+    assert!(overlay.set_handles(Some(TextSelectionHandles {
+        start: handle(Handle::Left, 10., start),
+        end: Some(handle(Handle::Right, 11., end)),
+    })));
+    let controls = SelectionOverlayControls::new(|_, handle| {
+        let color = if handle.handle_type == Handle::Left {
+            LEFT
+        } else {
+            RIGHT
+        };
+        Widget::box_(Size::new(10., handle.line_height), color)
+    })
+    .handle_layout(|handle| {
+        TextSelectionHandleLayout::new(Size::new(10., handle.line_height), Offset::ZERO)
+    });
+    let anchor = Widget::from(SizedBox::square(20.)).with_key("non-editor overlay host");
+    let mut runtime = Runtime::new(overlay.host(anchor, controls)).unwrap();
+    assert_eq!(paint(&mut runtime), []);
+    let host = runtime
+        .tree()
+        .element_with_key(&"non-editor overlay host".into())
+        .unwrap();
+    assert!(overlay.show_handles());
+    assert_eq!(paint(&mut runtime), [(LEFT, 10.), (RIGHT, 11.)]);
+    assert!(overlay.set_handles(Some(TextSelectionHandles {
+        start: handle(Handle::Right, 12., start),
+        end: Some(handle(Handle::Left, 13., end)),
+    })));
+    assert_eq!(paint(&mut runtime), [(RIGHT, 12.), (LEFT, 13.)]);
+    assert_eq!(
+        runtime
+            .tree()
+            .element_with_key(&"non-editor overlay host".into()),
+        Some(host)
+    );
+    assert!(overlay.dispose());
+    assert_eq!(paint(&mut runtime), []);
+    assert!(!overlay.show_handles());
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn standalone_selection_overlay_reports_one_create_and_dispose() {
+    use incular_core::memory::allocations::{MemoryAllocations, ObjectEventKind};
+    use std::{cell::RefCell, rc::Rc};
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let capture = events.clone();
+    let _listener = MemoryAllocations::current().add_listener(move |notice| {
+        if notice.library == "widgets" && notice.class_name == "SelectionOverlay" {
+            capture.borrow_mut().push(notice);
+        }
+    });
+    let overlay = SelectionOverlay::new();
+    assert_eq!(events.borrow().len(), 1);
+    assert!(overlay.dispose());
+    assert!(!overlay.dispose());
+    drop(overlay);
+    let events = events.borrow();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].kind, ObjectEventKind::Created);
+    assert_eq!(events[1].kind, ObjectEventKind::Disposed);
+    assert_eq!(events[0].id, events[1].id);
+}

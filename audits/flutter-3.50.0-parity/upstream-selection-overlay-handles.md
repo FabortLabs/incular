@@ -29,3 +29,19 @@ show both and hide both. Each frame counts actual painted markers,
 and the original focused element and range remain unchanged. A collapsed
 selection requested on its mounted caret paints exactly one collapsed
 handle and no range handles or toolbar. All 26 focused handle tests pass.
+
+## Standalone overlay geometry and lifetime
+
+The unchanged registrations at :1515 and :1590 pass on pinned Flutter.
+The native `SelectionOverlay` hosts visual controls independently of
+an EditableText. Its debug create/dispose pair shares a single object
+identity and an explicit second dispose emits nothing. In the mounted
+test a custom handle builder initially paints 10px left and 11px right
+artwork; updating the same underlying endpoints paints 12px right and
+13px left artwork without replacing the retained host child. Explicit
+disposal removes both overlays and prevents reopening them.
+
+The host uses the retained overlay portal with explicit endpoint
+coordinates instead of requiring a design system or a text field for
+standalone use. Two focused native tests and the 26 editor handle
+controls pass. Raw standalone drag callbacks are tracked separately.

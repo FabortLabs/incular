@@ -68,6 +68,7 @@ pub mod extensions;
 mod stateful_builder;
 mod text_selection_gestures;
 mod text_selection_handles;
+mod selection_overlay;
 pub use dx::motion;
 pub use dx::transition::{TransitionExt, Transitionable};
 mod external_drop;
@@ -526,6 +527,7 @@ pub use stateful_builder::{DependencyEffect, MountedState, StateSetter, Stateful
 pub use text_selection_gestures::{
     TextSelectionGestureCallbacks, TextSelectionGestureDetector, TextSelectionGestureDetectorBuilder,
 };
+pub use selection_overlay::{SelectionOverlay, SelectionOverlayControls};
 pub use text_selection_handles::{
     SELECTION_HANDLE_SIZE, TextSelectionHandle, TextSelectionHandleBuilder, TextSelectionHandleLayout, TextSelectionHandleViewport,
     TextSelectionHandles,
