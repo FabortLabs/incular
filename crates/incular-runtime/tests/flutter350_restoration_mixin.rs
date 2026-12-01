@@ -440,3 +440,157 @@ fn application_restart_loads_the_edit_in_a_new_state_before_its_first_frame() {
     assert_eq!(loaded.get(), 20);
     assert_eq!(run_frame(&mut restarted), Size::new(20., 20.));
 }
+
+fn capture_checkpoint(
+    app: &mut Application,
+    handle: &RestorationHandle,
+    store: &InMemoryRestorationStore,
+) -> Vec<u8> {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
+    handle.flush();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        app.process_runtime_work();
+        let diag = handle.diagnostics();
+        assert_eq!(diag.last_save_error, None);
+        if diag.persisted_generation == diag.dirty_generation {
+            return store.bytes().unwrap();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "restoration checkpoint did not finish"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn restore_checkpoint(bytes: Vec<u8>) -> (Application, RestorationHandle, RestorationScope) {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    store.set_bytes(Some(bytes));
+    open_store(store)
+}
+
+fn mounted_output(runtime: &Runtime, name: &str) -> incular_widgets::internal::ElementId {
+    runtime.tree().element_with_key(&Key::from(name)).unwrap()
+}
+
+#[test]
+fn applying_a_saved_scope_while_running_updates_the_existing_mounted_control() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let (mut app, handle, root) = open_store(store.clone());
+    let scope = root.child(key("root-child")).child(key("widget"));
+    let _claim = handle.claim_scope(&scope).unwrap();
+    let property = Restorable::detached(key("foo"), 10);
+    let child = property.bind_to_ambient_scope(observing(
+        property.clone(),
+        Rc::new(RefCell::new(Vec::new())),
+    ));
+    let scene = |scope| UnmanagedRestorationScope::with_scope(scope, child.clone()).into();
+    let mut runtime = Runtime::new(scene(scope.clone())).unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    assert!(property.set(20));
+    assert_eq!(run_frame(&mut runtime), Size::new(20., 20.));
+    let bytes = capture_checkpoint(&mut app, &handle, &store);
+    assert!(property.set(30));
+    assert_eq!(run_frame(&mut runtime), Size::new(30., 30.));
+    let mounted = mounted_output(&runtime, "restored-output");
+
+    let (_recovery, restored_handle, root) = restore_checkpoint(bytes);
+    let restored = root.child(key("root-child")).child(key("widget"));
+    let _claim = restored_handle.claim_scope(&restored).unwrap();
+    let before = restored_handle.diagnostics().save_requests;
+    assert!(property.rebind_scope(Some(restored.clone())));
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(restored.clone()))
+        .unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(20., 20.));
+    assert_eq!(mounted_output(&runtime, "restored-output"), mounted);
+    assert_eq!(restored_handle.diagnostics().save_requests, before);
+    assert_eq!(scope.get_json(&key("foo")), Some(json!(30)));
+    assert_eq!(restored.get_json(&key("foo")), Some(json!(20)));
+
+    assert!(property.set(42));
+    assert_eq!(run_frame(&mut runtime), Size::new(42., 42.));
+    assert_eq!(scope.get_json(&key("foo")), Some(json!(30)));
+    assert_eq!(restored.get_json(&key("foo")), Some(json!(42)));
+}
+
+#[test]
+fn a_property_registered_after_first_build_joins_the_existing_states_checkpoint() {
+    use incular_widgets::{Column, StateSetter, StatefulBuilder};
+
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let (mut app, handle, root) = open_store(store.clone());
+    let scope = root.child(key("root-child")).child(key("widget"));
+    let _claim = handle.claim_scope(&scope).unwrap();
+    let main = Restorable::detached(key("foo"), 10);
+    let additional = Restorable::detached(key("additional"), 11);
+    let main_child =
+        main.bind_to_ambient_scope(observing(main.clone(), Rc::new(RefCell::new(Vec::new()))));
+    let extra_widget = additional.bind_to_ambient_scope(Builder::new({
+        let additional = additional.clone();
+        move |_| Widget::from(SizedBox::square(additional.get() as f32)).with_key("later-property")
+    }));
+    let extra = Rc::new(RefCell::new(None::<Widget>));
+    let set = Rc::new(RefCell::new(None::<StateSetter>));
+    let owner: Widget = StatefulBuilder::new({
+        let extra = extra.clone();
+        let set = set.clone();
+        move |_, setter| {
+            set.replace(Some(setter));
+            Column::new(std::iter::once(main_child.clone()).chain(extra.borrow().clone())).into()
+        }
+    })
+    .into();
+    let scene = |scope| UnmanagedRestorationScope::with_scope(scope, owner.clone()).into();
+    let mut runtime = Runtime::new(scene(scope.clone())).unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    let mounted_main = mounted_output(&runtime, "restored-output");
+    assert_eq!(scope.get_json(&key("additional")), None);
+    assert!(set.borrow().as_ref().unwrap().set_state(|| {
+        extra.replace(Some(extra_widget));
+    }));
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    let mounted_extra = mounted_output(&runtime, "later-property");
+    let extra_size = |runtime: &Runtime| {
+        runtime
+            .tree()
+            .render_size(
+                runtime
+                    .tree()
+                    .render_id(mounted_output(runtime, "later-property"))
+                    .unwrap(),
+            )
+            .unwrap()
+    };
+    assert_eq!(extra_size(&runtime), Size::new(11., 11.));
+    assert_eq!(scope.get_json(&key("additional")), Some(json!(11)));
+
+    assert!(additional.set(33));
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    assert_eq!(extra_size(&runtime), Size::new(33., 33.));
+    let bytes = capture_checkpoint(&mut app, &handle, &store);
+    assert!(additional.set(44));
+    run_frame(&mut runtime);
+    assert_eq!(extra_size(&runtime), Size::new(44., 44.));
+
+    let (_restored, restored_handle, root) = restore_checkpoint(bytes);
+    let restored = root.child(key("root-child")).child(key("widget"));
+    let _claim = restored_handle.claim_scope(&restored).unwrap();
+    let before = restored_handle.diagnostics().save_requests;
+    assert!(main.rebind_scope(Some(restored.clone())));
+    assert!(additional.rebind_scope(Some(restored.clone())));
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(restored.clone()))
+        .unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    assert_eq!(mounted_output(&runtime, "restored-output"), mounted_main);
+    assert_eq!(mounted_output(&runtime, "later-property"), mounted_extra);
+    assert_eq!(extra_size(&runtime), Size::new(33., 33.));
+    assert_eq!(restored.get_json(&key("additional")), Some(json!(33)));
+    assert_eq!(restored_handle.diagnostics().save_requests, before);
+}

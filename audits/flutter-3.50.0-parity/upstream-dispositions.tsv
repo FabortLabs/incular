@@ -7664,3 +7664,5 @@ packages/flutter/test/widgets/restoration_mixin_test.dart	595	Disposing a proper
 packages/flutter/test/widgets/restoration_mixin_test.dart	621	RestorableProperty throws after disposed	paired-match	upstream-restoration-mixin.md#unregistering-and-disposing
 packages/flutter/test/widgets/restoration_mixin_test.dart	144	Disposing widget removes its data	paired-match	upstream-restoration-mixin.md#unmount-and-restart
 packages/flutter/test/widgets/restoration_mixin_test.dart	356	restartAndRestore	paired-match	upstream-restoration-mixin.md#unmount-and-restart
+packages/flutter/test/widgets/restoration_mixin_test.dart	393	restore while running	paired-match	upstream-restoration-mixin.md#restoring-while-the-widget-is-still-mounted
+packages/flutter/test/widgets/restoration_mixin_test.dart	430	can register additional property outside of restoreState	paired-match	upstream-restoration-mixin.md#restoring-while-the-widget-is-still-mounted

@@ -58,3 +58,19 @@ All three unmodified Flutter originals and ten focused native tests passed.
   signal; editing the old value does not change the relaunched view.
 
 Both unmodified Flutter originals and eleven focused native tests passed.
+
+## Restoring while the widget is still mounted
+
+- **:393**: Captures the real runtime snapshot at 20, edits to 30, and
+  applies the captured checkpoint to the already-mounted control. The
+  first frame after the explicit runtime rebind lays out at 20 with the
+  same element. Applying data does not write it again; a subsequent edit
+  writes only to the replacement checkpoint, not the earlier scope.
+- **:430**: Adds and seeds a second property at 11 using the mounted
+  state setter after the first build, changes it to 33, and takes a
+  real snapshot. After changing it to 44, restoration returns it to
+  33 without remounting either control or rewriting the checkpoint.
+
+Incular uses an explicit pre-frame rebind for a user-requested restore,
+rather than Flutter's `restoreState` mixin callback. The two unmodified
+Flutter originals and thirteen focused mounted native tests passed.
