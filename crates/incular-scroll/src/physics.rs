@@ -1426,19 +1426,29 @@ impl ScrollController {
                 state.pending_jump_offset = None;
             }
             None
-        } else if let Some(restored) = state.pending_restored_offset {
-            let next = restored.clamp(min, max);
-            if next != state.offset {
-                state.offset = next;
-                state.revision += 1;
-            }
-            // Keep a larger requested position pending while asynchronous
-            // content grows, instead of overwriting the only snapshot
-            // with a temporary short-content clamp.
-            if restored <= max {
-                state.pending_restored_offset = None;
-                if let Some(restoration) = state.restoration.clone() {
-                    restoration.scope.note_restoration_outcome(1, 0);
+        } else if let Some(stored) = state.pending_restored_offset {
+            let page = state.restoration.as_ref().and_then(|binding| binding.page_fraction);
+            // A saved page has no pixel coordinate until the viewport is
+            // sized. Restore it using the live dimension, not the old one.
+            let requested = match page {
+                Some(fraction) if viewport > 0. => Some(crate::pixels_for_page(stored, viewport, fraction)),
+                Some(_) => None,
+                None => Some(stored),
+            };
+            if let Some(restored) = requested {
+                let next = restored.clamp(min, max);
+                if next != state.offset {
+                    state.offset = next;
+                    state.revision += 1;
+                }
+                state.pending_initial_offset = None;
+                // Don't replace saved data with an early short-content
+                // clamp while asynchronous content is still growing.
+                if (min..=max).contains(&restored) {
+                    state.pending_restored_offset = None;
+                    if let Some(restoration) = &state.restoration {
+                        restoration.scope.note_restoration_outcome(1, 0);
+                    }
                 }
             }
             None

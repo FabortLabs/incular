@@ -345,6 +345,7 @@ impl WidgetTree {
                         viewport,
                         &config.controller,
                         config.restoration_bucket.as_ref(),
+                        config.physics.page_geometry_fraction(),
                     );
                     // A restored snapshot replaces the live viewport
                     // position, even when the rebuilt view chose a new

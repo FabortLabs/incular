@@ -31,7 +31,7 @@ impl WidgetTree {
                     let viewport_element = self.element_for_render(id);
                     if let Some(viewport) = viewport_element {
                         self.claim_scroll_viewport(viewport, controller, None)?;
-                        self.sync_viewport_restoration(viewport, controller, restoration_bucket.as_deref());
+                        self.sync_viewport_restoration(viewport, controller, restoration_bucket.as_deref(), None);
                     }
                     self.publish_scroll_extents(
                         viewport_element,

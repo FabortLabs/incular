@@ -368,10 +368,15 @@ impl ScrollController {
             let had_direction = std::mem::take(&mut state.activity_user_direction) != 0;
             let (pixels, revision) = (state.offset, state.revision);
             let in_range = (state.min_offset..=state.max_offset).contains(&pixels);
+            let viewport = state.viewport_extent;
             let save = state.restoration.as_mut().and_then(|restoration| {
                 let dirty = std::mem::take(&mut restoration.dirty);
                 (restoration.viewport && dirty && in_range)
-                    .then(|| (restoration.clone(), pixels, revision))
+                    .then(|| {
+                        let mut snapshot = restoration.clone();
+                        snapshot.viewport_extent = viewport;
+                        (snapshot, pixels, revision)
+                    })
             });
             (state.activity_generation, had_direction, save)
         };

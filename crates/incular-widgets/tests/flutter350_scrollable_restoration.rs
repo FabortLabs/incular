@@ -378,3 +378,65 @@ fn an_active_drag_saves_no_snapshot_until_release_without_another_frame() {
     // Do not pump another frame; the activity's End must save immediately.
     assert_eq!(store.offset("list"), Some(525.));
 }
+
+#[test]
+fn page_views_restore_page_ten_on_the_same_and_a_different_width() {
+    use incular_widgets::{PageController, PageView, SliverChildListDelegate};
+    let at_width = |tree: &mut WidgetTree, width| {
+        tree.layout(Constraints::tight(Size::new(width, VIEW.height)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+    };
+    let visible_page = |tree: &WidgetTree, width| {
+        (0..50)
+            .filter(|&index| {
+                tree.element_with_key(&Key::Value(FIRST_TILE + index))
+                    .and_then(|element| tree.element_bounds(element))
+                    .is_some_and(|rect| {
+                        rect.origin.x < width && rect.origin.x + rect.size.width > 0.
+                    })
+            })
+            .collect::<Vec<_>>()
+    };
+    for strategy in 0..3 {
+        let make = |page: &PageController| -> Widget {
+            let view = match strategy {
+                0 => PageView::new((0..50).map(tile)),
+                1 => PageView::builder(50, tile),
+                2 => PageView::custom(SliverChildListDelegate::new((0..50).map(tile))),
+                _ => unreachable!(),
+            };
+            view.controller(page.clone()).restoration_id("pager").into()
+        };
+        let store = Rc::new(Store::default());
+        let page = PageController::default();
+        let view = make(&page);
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene(store.clone(), view.clone())).unwrap();
+        at_width(&mut tree, 50.);
+        assert_eq!(visible_page(&tree, 50.), [0]);
+        assert!(page.scroll_controller().jump_to(500.));
+        at_width(&mut tree, 50.);
+        assert_eq!(visible_page(&tree, 50.), [10]);
+        assert_eq!(store.offset("pager"), Some(10.));
+        let saved = store.checkpoint();
+        for width in [50., 100.] {
+            let reopened = PageController::default();
+            let mut restarted = WidgetTree::new();
+            restarted
+                .mount(scene(saved.clone(), make(&reopened)))
+                .unwrap();
+            at_width(&mut restarted, width);
+            assert_eq!(reopened.scroll_controller().offset(), width * 10.);
+            assert_eq!(reopened.page(), Some(10.));
+            assert_eq!(visible_page(&restarted, width), [10]);
+        }
+        assert!(page.scroll_controller().jump_to(0.));
+        at_width(&mut tree, 50.);
+        assert_eq!(visible_page(&tree, 50.), [0]);
+        tree.update(root, scene(saved, view)).unwrap();
+        at_width(&mut tree, 50.);
+        assert_eq!(page.scroll_controller().offset(), 500.);
+        assert_eq!(visible_page(&tree, 50.), [10]);
+    }
+}

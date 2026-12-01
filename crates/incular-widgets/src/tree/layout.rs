@@ -202,6 +202,7 @@ impl WidgetTree {
         viewport: ElementId,
         controller: &ScrollController,
         bucket: Option<&incular_core::RestorationScope>,
+        page_fraction: Option<f32>,
     ) {
         let Some(element) = self.elements.get_mut(viewport.0) else {
             return;
@@ -213,17 +214,20 @@ impl WidgetTree {
         match (&*binding, bucket) {
             (None, None) => return,
             (Some(binding), Some(scope))
-                if binding.scope.same_location(scope) && &binding.controller == controller => return,
+                if binding.scope.same_location(scope)
+                    && &binding.controller == controller
+                    && binding.page_fraction == page_fraction => return,
             _ => {}
         }
         drop(binding.take());
         *binding = bucket.map(|scope| {
             let key = incular_core::RestorationKey::new("offset").expect("fixed viewport offset key");
-            controller.bind_viewport_restoration(scope.clone(), key.clone());
+            controller.bind_viewport_restoration(scope.clone(), key.clone(), page_fraction);
             Box::new(ViewportRestorationBinding {
                 scope: scope.clone(),
                 controller: controller.clone(),
                 key,
+                page_fraction,
             })
         });
     }

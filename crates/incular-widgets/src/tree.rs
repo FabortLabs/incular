@@ -481,6 +481,7 @@ struct ViewportRestorationBinding {
     scope: incular_core::RestorationScope,
     controller: ScrollController,
     key: incular_core::RestorationKey,
+    page_fraction: Option<f32>,
 }
 
 impl Drop for ViewportRestorationBinding {

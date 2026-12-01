@@ -83,3 +83,17 @@ edge. Lower-level Incular controller bindings still store each
 committed movement as before. An interrupted stale activity
 cannot overwrite the new owning activity's snapshot. The activity,
 wheel, header, and restoration controls passed.
+
+## PageView stores logical pages
+
+Pinned :233 and :260 passed, along with the authored
+`page_restore_across_width_test.dart`. The view saves logical page
+10, not its old 500 px coordinate. A fresh viewport places it at
+500 px when 50 px wide and at 1,000 px when 100 px wide. Resetting
+a mounted pager and restoring the old snapshot also selects tile
+10, not tile 0.
+
+The standard child list and custom-delegate forms reproduce the
+entire sequence. The builder form does too with a finite count;
+the original :246 supplies no count, so that registration is
+still partial pending the uncounted page-builder API.

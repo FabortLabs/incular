@@ -288,7 +288,9 @@ impl ScrollState {
             restoration.dirty = true;
             None
         } else {
-            Some(restoration.clone())
+            let mut snapshot = restoration.clone();
+            snapshot.viewport_extent = self.viewport_extent;
+            Some(snapshot)
         }
     }
 }
@@ -501,14 +503,19 @@ impl ScrollController {
     /// written until a position actually changes, so defaults remain defaults
     /// when an application never scrolls the viewport.
     pub fn bind_restoration(&self, scope: RestorationScope, key: RestorationKey) {
-        self.bind_restoration_with_kind(scope, key, false);
+        self.bind_restoration_with_kind(scope, key, false, None);
     }
 
     /// View restoration saves user activity at scroll end, unlike the
     /// lower-level controller binding used by Incular applications.
     #[doc(hidden)]
-    pub fn bind_viewport_restoration(&self, scope: RestorationScope, key: RestorationKey) {
-        self.bind_restoration_with_kind(scope, key, true);
+    pub fn bind_viewport_restoration(
+        &self,
+        scope: RestorationScope,
+        key: RestorationKey,
+        page_fraction: Option<f32>,
+    ) {
+        self.bind_restoration_with_kind(scope, key, true, page_fraction);
     }
 
     fn bind_restoration_with_kind(
@@ -516,11 +523,12 @@ impl ScrollController {
         scope: RestorationScope,
         key: RestorationKey,
         viewport: bool,
+        page_fraction: Option<f32>,
     ) {
         let stored = scope.get_json(&key);
         let pending_restored_offset = match stored {
             None => None,
-            Some(value) => match restored_scroll_offset(value, viewport) {
+            Some(value) => match restored_scroll_offset(value, viewport && page_fraction.is_none()) {
                 Some(offset) => Some(offset),
                 None => {
                     scope.note_restoration_outcome(0, 1);
@@ -529,7 +537,14 @@ impl ScrollController {
             },
         };
         let mut state = self.state.borrow_mut();
-        state.restoration = Some(ScrollRestoration { scope, key, viewport, dirty: false });
+        state.restoration = Some(ScrollRestoration {
+            scope,
+            key,
+            viewport,
+            dirty: false,
+            page_fraction,
+            viewport_extent: state.viewport_extent,
+        });
         state.pending_restored_offset = pending_restored_offset;
     }
     /// Whether the next viewport measurement needs to apply a saved offset.
