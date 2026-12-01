@@ -226,3 +226,83 @@ fn focus_acquired_inside_layout_cannot_leave_the_old_password_echo_in_that_frame
     assert_ne!(runtime.focused_element(), Some(original));
     assert_eq!(runtime.tree().text_field_password_deadline(original), None);
 }
+
+#[test]
+fn flutter_wire_insertion_after_a_surrogate_pair_echoes_the_inserted_glyph_not_the_suffix() {
+    use incular_platform::TextInputCommand;
+    use serde_json::json;
+
+    let controller = TextEditingController::new();
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(editor(&controller, &focus, true)).unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Android);
+    runtime.set_platform_semantics_enabled(true);
+    runtime.set_briefly_show_password(true);
+    let start = Instant::now();
+    glyphs(&mut runtime, start);
+    let client = runtime
+        .take_text_input_commands()
+        .into_iter()
+        .find_map(|command| match command {
+            TextInputCommand::SetClient { configuration, .. } => Some(configuration.client.get()),
+            _ => None,
+        })
+        .unwrap();
+    let host_value = |runtime: &mut Runtime, text, caret| {
+        let message = serde_json::to_vec(&json!({
+            "method": "TextInputClient.updateEditingState",
+            "args": [client, {
+                "text": text, "selectionBase": caret, "selectionExtent": caret,
+                "selectionAffinity": "TextAffinity.downstream", "selectionIsDirectional": false,
+                "composingBase": -1, "composingExtent": -1,
+            }]
+        }))
+        .unwrap();
+        assert_eq!(
+            runtime
+                .handle_flutter_text_input_editing_call(&message)
+                .unwrap(),
+            Some(true)
+        );
+    };
+
+    host_value(&mut runtime, "A😀B", 3);
+    let masked = glyphs(&mut runtime, start);
+    assert_eq!(masked, [masked[0]; 4]);
+    let bullet = masked[0];
+    assert_eq!(
+        controller.selection(),
+        TextSelection::collapsed("A😀".len())
+    );
+
+    let mut plain = Runtime::new(editor(
+        &TextEditingController::with_text("W"),
+        &FocusNode::new(),
+        false,
+    ))
+    .unwrap();
+    let w = glyphs(&mut plain, start)[0];
+    assert_ne!(w, bullet);
+    host_value(&mut runtime, "A😀WB", 4);
+    assert_eq!(
+        glyphs(&mut runtime, start),
+        [bullet, bullet, bullet, w, bullet]
+    );
+    assert_eq!(
+        controller.selection(),
+        TextSelection::collapsed("A😀W".len())
+    );
+    let semantics = runtime.tree().semantics();
+    let node = semantics.node(semantics.roots()[0]).unwrap();
+    assert_eq!(node.value.as_deref(), Some("•••••"));
+    let caret = node.state.selection.unwrap();
+    // The retained Rust graph records model byte offsets; the Flutter
+    // input channel is measured separately in UTF-16 units.
+    assert_eq!((caret.base, caret.extent), ("A😀W".len(), "A😀W".len()));
+    let wire = controller.flutter_selection();
+    assert_eq!((wire.base_offset, wire.extent_offset), (4, 4));
+
+    host_value(&mut runtime, "AB", 1);
+    host_value(&mut runtime, "A😀B", 3);
+    assert_eq!(glyphs(&mut runtime, start), [bullet; 4]);
+}

@@ -63,3 +63,19 @@ INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular \
   -- --test-threads=1
 cargo check --locked --offline -j1 -p incular-android --target aarch64-linux-android
 ```
+
+The authored UTF-16 control compares a single insertion after a
+supplementary character in the middle of a focused field. Both the
+Flutter platform-input probe and the Rust JSON channel test turn
+`A😀B` into `A😀WB` and display `•••W•`, not a revealed final glyph.
+They retain caret 4 in the wire's UTF-16 units. The native retained graph
+uses the corresponding model byte offset, 6, and publishes only bullets
+as its value. A separate insertion of the two-unit emoji remains
+entirely masked. This authored fixture does not add an upstream
+registration to the audit count.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe password_echo_utf16_test.dart
+cargo test --locked --offline -j1 -p incular-runtime --test flutter350_password_echo \
+  -- --test-threads=1
+```
