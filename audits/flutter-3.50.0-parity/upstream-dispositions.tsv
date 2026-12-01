@@ -7673,3 +7673,23 @@ packages/flutter/test/widgets/restoration_mixin_test.dart	107	renames existing b
 packages/flutter/test/widgets/restoration_mixin_test.dart	292	moving scope moves its data	paired-match	upstream-restoration-mixin.md#renaming-and-moving-a-retained-scope
 packages/flutter/test/widgets/restoration_mixin_test.dart	471	cannot register same property twice	paired-match	upstream-restoration-mixin.md#duplicate-live-property-registration
 packages/flutter/test/widgets/restoration_mixin_test.dart	485	cannot register under ID that is already in use	paired-match	upstream-restoration-mixin.md#duplicate-live-property-registration
+packages/flutter/test/widgets/window_positioner_test.dart	13	WindowPositioner.toString	paired-mismatch	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	73	Client anchors to parent given anchor rectangle right of parent	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	100	Client anchors to parent given anchor rectangle above parent	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	128	Client anchors to parent given offset right of parent	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	157	Client anchors to parent given offset above parent	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	189	Client anchors to parent given anchor rectangle and offset below left parent	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	236	'parent: $parentAnchor, child: $childAnchor'	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	259	Placement is flipped given anchor rectangle near right side and offset	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	283	Placement is flipped given anchor rectangle near bottom and offset	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	307	Placement is flipped both ways given anchor rectangle near bottom right and offset	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	333	Placement can slide in X given anchor rectangle near right side	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	351	Placement can slide in X given anchor rectangle near left side	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	369	Placement can slide in Y given anchor rectangle near bottom	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	387	Placement can slide in Y given anchor rectangle near top	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	405	Placement can slide in X and Y given anchor rectangle near bottom right and offset	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	428	Placement can resize in X given anchor rectangle near right side	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	446	Placement can resize in X given anchor rectangle near left side	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	464	Placement can resize in Y given anchor rectangle near bottom	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	482	Placement can resize in Y given anchor rectangle near top	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/window_positioner_test.dart	500	Placement can resize in X and Y given anchor rectangle near bottom right and offset	paired-match	upstream-window-positioner.md

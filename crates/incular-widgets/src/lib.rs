@@ -187,6 +187,7 @@ pub use app_shell::{
     ViewAnchor, ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewController,
     ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription, WidgetsApp,
     WidgetsAppController, WidgetsAppData, WindowChromeSink, WindowDragRegion, WindowResizeRegion,
+    WindowPositioner, WindowPositionerAnchor, WindowPositionerConstraintAdjustment,
     WindowScope, WindowScopeData,
     normalize_route_location,
 };
