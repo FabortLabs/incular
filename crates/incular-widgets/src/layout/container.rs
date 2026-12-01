@@ -217,16 +217,18 @@ impl From<Container> for Widget {
                 Decoration::Shape(_) | Decoration::Logo(_) => None,
             })
         {
-            return crate::Builder::new(move |context| {
-                let direction = context
-                    .text_direction()
-                    .expect("validated directional Container");
-                Container::build_widget(value.clone(), Some(direction))
-            })
-            .require_directionality(requirement)
-            .into();
+            return Widget::from(
+                crate::Builder::new(move |context| {
+                    let direction = context
+                        .text_direction()
+                        .expect("validated directional Container");
+                    Container::build_widget(value.clone(), Some(direction))
+                })
+                .require_directionality(requirement),
+            )
+            .with_container_diagnostic_identity();
         }
-        Container::build_widget(value, None)
+        Container::build_widget(value, None).with_container_diagnostic_identity()
     }
 }
 

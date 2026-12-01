@@ -2805,6 +2805,10 @@ impl WidgetTree {
             let context = BuildContext::for_layout_builder(context, self, element_id);
             builder(&context, constraints)
         });
+        let owner = &self
+            .element_live(element_id, "layout-builder element must remain live")
+            .widget;
+        super::builder_diagnostics::validate_layout_builder_child(owner, &child)?;
         if let Some(error) = child.environment_value::<super::context::LayoutConfigurationFailure>()
         {
             return Err(TreeError::InvalidWidgetConfiguration {

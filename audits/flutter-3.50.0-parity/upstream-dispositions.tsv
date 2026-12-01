@@ -8107,3 +8107,4 @@ packages/flutter/test/widgets/sliver_tree_test.dart	968	TreeSliver renders corre
 packages/flutter/test/widgets/debug_test.dart	273	debugCreator of layers should not be null	paired-match	upstream-widget-debug-diagnostics.md#compositing-layer-creators
 packages/flutter/test/widgets/debug_test.dart	12	debugChildrenHaveDuplicateKeys control test	paired-match	upstream-widget-debug-diagnostics.md#duplicate-widget-keys
 packages/flutter/test/widgets/debug_test.dart	38	debugItemsHaveDuplicateKeys control test	paired-match	upstream-widget-debug-diagnostics.md#duplicate-widget-keys
+packages/flutter/test/widgets/debug_test.dart	144	debugWidgetBuilderValue control test	paired-match	upstream-widget-debug-diagnostics.md#builder-return-values

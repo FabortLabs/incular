@@ -31,3 +31,20 @@ buffer, and that the same key under two different parents is legal.
 Diagnostic substance and line breaks are checked; adaptive wrapping is
 not separately tested. The focused duplicate and global key run passed
 all 17 tests.
+
+## Builder return values
+
+The original `widgets/debug_test.dart:144` passed on the pinned reference.
+The native checked helper tests both absent and identity-equal results,
+including the exact wrapped text, diagnostic levels, and typed offending
+widget node. A different descriptor with the same configuration is legal.
+An ordinary Rust builder cannot return a null widget; the helper accepts an
+optional value so callers can validate that input explicitly.
+
+The actual mounted builder rejects its own descriptor, directly and below
+declarative child edges, before mounting any of the invalid subtree. This
+also prevents the direct failure in release builds. The runtime fixture
+checks that the existing root is intact, then successfully updates and lays
+out distinct nested builders. The public Container diagnostic name survives
+its lowering without adding a render node. All 37 selected native builder,
+layout-builder, container, and global-key tests passed.

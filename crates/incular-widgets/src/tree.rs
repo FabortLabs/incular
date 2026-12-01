@@ -128,6 +128,8 @@ use crate::selection::{
 
 mod autofill;
 mod back_route;
+mod builder_diagnostics;
+pub use builder_diagnostics::debug_widget_builder_value;
 mod context;
 pub(crate) use context::InheritedFocusNode;
 mod departing;

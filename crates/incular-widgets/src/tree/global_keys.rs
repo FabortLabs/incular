@@ -373,18 +373,8 @@ fn key_description(key: &Key) -> String {
     }
 }
 
-fn parent_description(parent: &Widget) -> String {
-    // A no-op Container uses the static identity shell, not a dynamic
-    // LayoutBuilder. Describe the public parent rather than that shell.
-    let name = match parent.kind() {
-        WidgetKind::LayoutBuilder {
-            static_child: Some(_),
-            environment: None,
-            environment_boundary: false,
-            ..
-        } => "Container",
-        _ => parent.ancestry_diagnostic_name(),
-    };
+pub(super) fn parent_description(parent: &Widget) -> String {
+    let name = parent.ancestry_diagnostic_name();
     match parent.key() {
         Some(key) => format!("{name}-{}", key_description(key)),
         None => name.to_owned(),

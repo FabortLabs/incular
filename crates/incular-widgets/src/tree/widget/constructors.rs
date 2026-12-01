@@ -14,6 +14,7 @@ impl Widget {
             node: Some(Rc::new(WidgetAllocation {
                 node,
                 validation: Cell::new(0),
+                is_container: false,
             })),
         }
     }
@@ -85,7 +86,9 @@ impl Widget {
         }
         let current = self.node();
         let incoming = other.node();
-        if current.key != incoming.key {
+        if current.key != incoming.key
+            || self.is_container_descriptor() != other.is_container_descriptor()
+        {
             return false;
         }
 
@@ -2498,10 +2501,25 @@ impl Widget {
     pub fn debug_type_name(&self) -> &'static str {
         self.type_().name()
     }
+    pub(crate) fn with_container_diagnostic_identity(mut self) -> Self {
+        Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle")).is_container = true;
+        self
+    }
+
+    pub(super) fn is_container_descriptor(&self) -> bool {
+        self.node
+            .as_ref()
+            .expect("live widget descriptor handle")
+            .is_container
+    }
+
     /// Name of the public descriptor used in ancestor-query diagnostics.
     #[doc(hidden)]
     #[must_use]
     pub fn ancestry_diagnostic_name(&self) -> &'static str {
+        if self.is_container_descriptor() {
+            return "Container";
+        }
         if self.is_lookup_boundary() {
             return "LookupBoundary";
         }
