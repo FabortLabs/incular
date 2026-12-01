@@ -301,6 +301,9 @@ impl WidgetTree {
                 // intrinsic result is scaled.
                 Some(child_extent(cross)? * factor.unwrap_or(1.))
             }
+            // LimitedBox applies its fallback only to layout constraints.
+            // Intrinsic queries are forwarded to the child unchanged.
+            RenderKind::Limited { .. } => child_extent(cross),
             RenderKind::Padding { padding } => {
                 let (main_insets, cross_insets) = if axis.is_horizontal() {
                     (padding.horizontal(), padding.vertical())
@@ -472,6 +475,10 @@ impl WidgetTree {
                 constraints: additional,
                 fill_axes,
             } => child(fitted_additional_constraints(constraints, *additional, *fill_axes)),
+            RenderKind::Limited { max_width, max_height } => {
+                child(limited_child_constraints(constraints, *max_width, *max_height))
+                    .map(|size| constraints.constrain(size))
+            }
             RenderKind::Unconstrained { constrained_axis, transform, .. } => {
                 if node.children.is_empty() {
                     return Some(constraints.smallest());

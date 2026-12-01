@@ -135,6 +135,20 @@ impl WidgetTree {
                 })?;
                 return Ok(intrinsic + main);
             }
+            RenderKind::Limited { .. } => {
+                let cross = dimension.cross_extent(probe.biggest());
+                if let Some(extent) =
+                    self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross)
+                {
+                    return Ok(extent);
+                }
+                let Some(&grandchild) = node.children.first() else {
+                    return Ok(0.);
+                };
+                return with_recursive_tree_stack(|| {
+                    self.probe_intrinsic_extent(grandchild, dimension, probe)
+                });
+            }
             kind if forwards_intrinsic_child(kind) => {
                 let Some(&grandchild) = node.children.first() else {
                     return Ok(0.0);
@@ -334,20 +348,7 @@ impl WidgetTree {
                 max_width,
                 max_height,
             } => {
-                let child_constraints = Constraints::new(
-                    constraints.min_width(),
-                    if constraints.max_width().is_infinite() {
-                        max_width.max(constraints.min_width())
-                    } else {
-                        constraints.max_width()
-                    },
-                    constraints.min_height(),
-                    if constraints.max_height().is_infinite() {
-                        max_height.max(constraints.min_height())
-                    } else {
-                        constraints.max_height()
-                    },
-                );
+                let child_constraints = limited_child_constraints(constraints, max_width, max_height);
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
                     let size = self

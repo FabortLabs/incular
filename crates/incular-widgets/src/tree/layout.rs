@@ -320,6 +320,20 @@ fn fitted_additional_constraints(
     Constraints::new(min_width, max_width, min_height, max_height)
 }
 
+fn limited_child_constraints(parent: Constraints, max_width: f32, max_height: f32) -> Constraints {
+    let max_width = if parent.is_width_bounded() {
+        parent.max_width()
+    } else {
+        max_width.max(parent.min_width())
+    };
+    let max_height = if parent.is_height_bounded() {
+        parent.max_height()
+    } else {
+        max_height.max(parent.min_height())
+    };
+    Constraints::new(parent.min_width(), max_width, parent.min_height(), max_height)
+}
+
 fn preview_unbounded_axis(
     constraints: Constraints,
     width: bool,
