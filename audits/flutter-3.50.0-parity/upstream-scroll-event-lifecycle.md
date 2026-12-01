@@ -18,6 +18,31 @@ Start, Update, and End through the scroll widget's ancestor.
 - **:221:** Flinging outward at the leading edge reports a balanced
   bracket despite staying at zero pixels.
 
-Five focused native cases pass. The three animation cases are tracked
-separately: the initial run found Incular deferred Start to the first
-frame, whereas Flutter sends Start before pumping any frame.
+## Driven animations
+
+The original :64, :96, and :155 cases initially failed because Incular
+deferred Start to the first frame. The mounted controller now reports
+Start synchronously once laid out, with the ticker still starting at
+elapsed zero on the first frame. The native traces also verify:
+
+- Going from idle to a drive reports Start, then the first real Update
+  at 10px. The last Update lands at 100px, followed by End and completion.
+- A jump during the drive reports the old End followed by the jump's
+  Start, Update, End. The interrupted request completes on the next
+  tick and never moves to its old target again.
+- Replacing a live drive without going idle completes the prior request
+  and keeps a single Start/End pair. Its replacement starts without a
+  first-frame movement, then ends at 100px.
+
+An authored Flutter control in `driven_scroll_frame_boundary_test.dart`
+also confirms that jumping to the current pixels before the first frame
+reports only the old End and completes without changing pixels. The
+native control agrees, and its reduced-motion path lands and closes the
+already-announced bracket exactly once. The reentrant hold control
+preserves the original End, idle direction, and next Start ordering.
+The second Flutter control records touch takeover before the first
+ticker tick for separate follow-up.
+
+All eight original registrations are paired. The 10 focused lifecycle
+checks and 18 neighboring runtime activity, animation, detached-controller
+and reentrant-jump checks passed after the change.

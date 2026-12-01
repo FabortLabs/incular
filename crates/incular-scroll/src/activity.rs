@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use incular_core::time::Instant;
 
 use crate::{
@@ -21,6 +23,16 @@ fn next_activity_generation(state: &mut ScrollState) -> u64 {
         None => {
             panic!("scroll activity identity space exhausted: refusing to reuse a generation")
         }
+    }
+}
+
+/// Keeps an animation requested during End queued until the old activity
+/// has finished publishing its idle direction. Unwinding cannot strand it.
+struct ActivityEndDelivery<'a>(&'a RefCell<ScrollState>);
+
+impl Drop for ActivityEndDelivery<'_> {
+    fn drop(&mut self) {
+        self.0.borrow_mut().activity_end_depth -= 1;
     }
 }
 
@@ -214,6 +226,14 @@ impl ScrollController {
     /// Repeated pointer/wheel samples in the same gesture do not emit
     /// duplicate starts.
     pub fn begin_activity(&self) -> bool {
+        self.begin_activity_with_drive(false)
+    }
+
+    pub(crate) fn begin_driven_activity(&self) {
+        self.begin_activity_with_drive(true);
+    }
+
+    fn begin_activity_with_drive(&self, driven: bool) -> bool {
         let (started, notify) = {
             let mut state = self.state.borrow_mut();
             if state.activity_active {
@@ -222,6 +242,7 @@ impl ScrollController {
                 let notify = !state.reports_scrolling();
                 state.activity_active = true;
                 state.activity_has_drag_contact = false;
+                state.activity_is_driven = driven;
                 next_activity_generation(&mut state);
                 (true, notify)
             }
@@ -247,20 +268,27 @@ impl ScrollController {
     /// whether `Start` was emitted cannot express this — the token's
     /// generation distinguishes a later activity on the same controller.
     pub fn start_owned_activity(&self, origin: ActivityOrigin) -> OwnedActivity {
-        self.start_owned_activity_with_details(origin, None)
+        self.start_owned_activity_with_details(origin, None, false)
+    }
+
+    /// Hands the synchronous notification bracket to the animated ticker.
+    #[doc(hidden)]
+    pub fn start_owned_driven_activity(&self) -> OwnedActivity {
+        self.start_owned_activity_with_details(ActivityOrigin::Animation, None, true)
     }
 
     /// Opens a bracket on acceptance of a physical drag.
     #[doc(hidden)]
     pub fn start_owned_drag_activity(&self, details: ScrollDragDetails) -> OwnedActivity {
         let details = matches!(details, ScrollDragDetails::Start { .. }).then_some(details);
-        self.start_owned_activity_with_details(ActivityOrigin::Drag, details)
+        self.start_owned_activity_with_details(ActivityOrigin::Drag, details, false)
     }
 
     fn start_owned_activity_with_details(
         &self,
         origin: ActivityOrigin,
         details: Option<ScrollDragDetails>,
+        driven: bool,
     ) -> OwnedActivity {
         // Commit the identity first, then notify: the token below owns
         // the open bracket before any listener runs, so a panic
@@ -274,6 +302,7 @@ impl ScrollController {
             let notify = !state.reports_scrolling();
             state.activity_active = true;
             state.activity_has_drag_contact = details.is_some();
+            state.activity_is_driven = driven;
             state.activity_drag_blocks_children = matches!(
                 details,
                 Some(ScrollDragDetails::Start { kind, .. })
@@ -334,21 +363,23 @@ impl ScrollController {
         self.end_owned_or_current_activity(None, None)
     }
 
-    pub(crate) fn interrupt_active_drag_for_jump(&self) {
+    pub(crate) fn interrupt_active_activity_for_jump(&self) {
         let generation = {
             let mut state = self.state.borrow_mut();
             if state.metric_attachment.is_none()
                 || !state.activity_active
-                || !state.activity_has_drag_contact
+                || !(state.activity_has_drag_contact || state.activity_is_driven)
             {
                 return;
             }
             let generation = state.activity_generation;
-            state.interrupted_drag_generation = Some(generation);
+            if state.activity_has_drag_contact {
+                state.interrupted_drag_generation = Some(generation);
+            }
             generation
         };
         // Flutter's jumpTo goes idle before publishing the separate
-        // programmatic bracket. The original pointer is no longer a driver.
+        // programmatic bracket. Old pointer or ticker ownership is stale.
         self.end_owned_or_current_activity(Some(generation), None);
     }
 
@@ -364,6 +395,10 @@ impl ScrollController {
             {
                 return false;
             }
+            state.activity_end_depth = state
+                .activity_end_depth
+                .checked_add(1)
+                .expect("scroll activity End notification nesting exhausted");
             state.activity_active = false;
             let had_direction = std::mem::take(&mut state.activity_user_direction) != 0;
             let (pixels, revision) = (state.offset, state.revision);
@@ -380,6 +415,7 @@ impl ScrollController {
             });
             (state.activity_generation, had_direction, save)
         };
+        let _delivery = ActivityEndDelivery(&self.state);
         self.dispatch_with_drag_details(ScrollNotificationType::End, 0., 0., 0., details);
         if let Some((restoration, pixels, revision)) = save {
             let still_current = {

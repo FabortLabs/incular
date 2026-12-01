@@ -6,9 +6,9 @@ use incular_core::{
     Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Size, time::Instant,
 };
 use incular_runtime::Runtime;
-use incular_scroll::ScrollNotificationType as Kind;
+use incular_scroll::{ScrollAnimationCompletion, ScrollNotificationType as Kind};
 use incular_widgets::{
-    NotificationListener, RawPointerEvent, ScrollController, SingleChildScrollView, SizedBox,
+    Curve, NotificationListener, RawPointerEvent, ScrollController, SingleChildScrollView, SizedBox,
 };
 
 use Kind::{End, Start, Update};
@@ -127,6 +127,24 @@ impl Scene {
             down + Duration::from_micros((micros_per_sample * 51.).round() as u64),
         );
     }
+
+    fn animate(&self) -> ScrollAnimationCompletion {
+        self.controller
+            .animate_to_completion(100., Duration::from_secs(1), Curve::Linear)
+    }
+
+    fn halfway_trace(&mut self) -> ScrollAnimationCompletion {
+        let completion = self.animate();
+        assert!(!completion.is_complete());
+        self.expect(&[Start]);
+        self.pump(100);
+        self.expect(&[Start]);
+        self.pump(100);
+        self.expect(&[Start, Update]);
+        assert_eq!(self.controller.offset(), 10.);
+        assert!(!completion.is_complete());
+        completion
+    }
 }
 
 #[test]
@@ -149,6 +167,16 @@ fn a_slow_drag_reports_start_before_moving_and_ends_on_release() {
 }
 
 #[test]
+fn animate_to_starts_before_the_first_frame_and_completes_after_end() {
+    let mut scene = Scene::mount();
+    let completion = scene.halfway_trace();
+    scene.pump(1500);
+    scene.expect(&[Start, Update, Update, End]);
+    assert_eq!(scene.controller.offset(), 100.);
+    assert!(completion.is_complete());
+}
+
+#[test]
 fn jump_to_dispatches_the_entire_bracket_synchronously() {
     let mut scene = Scene::mount();
     assert!(scene.controller.jump_to(100.));
@@ -156,6 +184,37 @@ fn jump_to_dispatches_the_entire_bracket_synchronously() {
     assert_eq!(scene.controller.offset(), 100.);
     scene.pump(0);
     scene.expect(&[Start, Update, End]);
+}
+
+#[test]
+fn jump_to_ends_a_running_animation_before_its_own_bracket() {
+    let mut scene = Scene::mount();
+    let completion = scene.halfway_trace();
+    assert!(scene.controller.jump_to(100.));
+    scene.expect(&[Start, Update, End, Start, Update, End]);
+    scene.pump(100);
+    assert!(completion.is_complete());
+    scene.expect(&[Start, Update, End, Start, Update, End]);
+    scene.pump(1500);
+    scene.expect(&[Start, Update, End, Start, Update, End]);
+    assert_eq!(scene.controller.offset(), 100.);
+}
+
+#[test]
+fn replacing_a_running_animation_does_not_end_the_existing_bracket() {
+    let mut scene = Scene::mount();
+    let old = scene.halfway_trace();
+    let replacement = scene.animate();
+    assert!(!replacement.is_complete());
+    scene.expect(&[Start, Update]);
+    scene.pump(100);
+    scene.expect(&[Start, Update]);
+    assert!(old.is_complete());
+    assert!(!replacement.is_complete());
+    scene.pump(1500);
+    scene.expect(&[Start, Update, Update, End]);
+    assert_eq!(scene.controller.offset(), 100.);
+    assert!(replacement.is_complete());
 }
 
 fn verify_followup_fling(pause: bool) {
@@ -195,4 +254,36 @@ fn flinging_past_the_start_still_balances_start_and_end() {
     assert_eq!(scene.events.borrow().last(), Some(&End));
     scene.transitions(&[Start, End]);
     assert_eq!(scene.controller.offset(), 0.);
+}
+
+#[test]
+fn jumping_to_current_pixels_before_the_first_tick_only_ends_the_drive() {
+    let mut scene = Scene::mount();
+    let completion = scene.animate();
+    assert!(scene.controller.is_scrolling());
+    scene.expect(&[Start]);
+    assert!(!scene.controller.jump_to(scene.controller.offset()));
+    assert!(!scene.controller.is_scrolling());
+    scene.expect(&[Start, End]);
+    scene.pump(2000);
+    scene.expect(&[Start, End]);
+    assert!(completion.is_complete());
+    assert_eq!(scene.controller.offset(), 0.);
+}
+
+#[test]
+fn reduced_motion_lands_and_closes_an_already_announced_drive_once() {
+    let mut scene = Scene::mount();
+    let mut environment = scene.runtime.environment();
+    environment.reduced_motion = true;
+    assert!(scene.runtime.set_environment(environment));
+    let completion = scene.animate();
+    scene.expect(&[Start]);
+    scene.pump(16);
+    scene.expect(&[Start, Update, End]);
+    assert!(completion.is_complete());
+    assert!(!scene.controller.is_scrolling());
+    assert_eq!(scene.controller.offset(), 100.);
+    scene.pump(100);
+    scene.expect(&[Start, Update, End]);
 }

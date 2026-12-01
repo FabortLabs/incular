@@ -611,6 +611,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- Mounted scroll animations report Start immediately rather than on the
+  first animation tick. A jump closes the old driven activity before
+  emitting the jump's own notifications.
+
 - Sliver delegate wrappers no longer register a child's global key
   twice. The original widget keeps its global identity, and index
   callbacks receive the original key.

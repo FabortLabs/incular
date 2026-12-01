@@ -235,6 +235,8 @@ pub(crate) struct ScrollState {
     pub(crate) notification_context: Option<(incular_config::Axis, bool)>,
     pub(crate) activity_active: bool,
     pub(crate) activity_has_drag_contact: bool,
+    pub(crate) activity_is_driven: bool,
+    pub(crate) activity_end_depth: usize,
     /// Irreversibly cleared for this drag once pixels leave the range.
     pub(crate) activity_drag_blocks_children: bool,
     pub(crate) interrupted_drag_generation: Option<u64>,
@@ -874,9 +876,9 @@ impl ScrollController {
     ///
     /// When the position changes outside an open activity bracket, one
     /// `Start`, `Update` and `End` follow, as Flutter's `jumpTo` dispatches
-    /// them. Inside an open bracket a jump reports a bare `Update` and leaves
-    /// the bracket to its owner, so gesture and fling takeover keep their
-    /// ordering. A position attached to a viewport is not clamped: beyond an
+    /// them. A mounted drag or driven animation ends before that programmatic
+    /// bracket. Other internal activity owners keep their established
+    /// takeover ordering. A position attached to a viewport is not clamped: beyond an
     /// extent it is sprung back on the viewport's next frame, as Flutter's
     /// `goBallistic(0)` does. Without an attached viewport nothing would
     /// spring it back, so it is clamped. Returns whether the offset changed.
@@ -896,7 +898,7 @@ impl ScrollController {
             }
             return moved;
         }
-        self.interrupt_active_drag_for_jump();
+        self.interrupt_active_activity_for_jump();
         self.jump_to_position(offset)
     }
 
@@ -1152,8 +1154,9 @@ impl ScrollController {
     }
 
     /// Flutter `ScrollController.animateTo`: moves the offset to `offset`
-    /// over `duration` along `curve`. The viewport that owns this controller
-    /// starts the motion on its next frame, replacing any fling, drag-end
+    /// over `duration` along `curve`. A laid-out position opens its scroll
+    /// notification bracket immediately. The owning viewport starts the
+    /// clock on its next frame, replacing any fling, drag-end
     /// ballistic or earlier animation; a pointer going down on the viewport,
     /// a drag, or a [`jump_to`](Self::jump_to) stops it. Like Flutter's
     /// `DrivenScrollActivity`, the motion stops at a content edge it reaches.
@@ -1244,22 +1247,33 @@ impl ScrollController {
             self.jump_to_position(offset);
             return true;
         }
-        let replaced = {
+        let (replaced, publish_start) = {
             let mut state = self.state.borrow_mut();
             state.pending_page_snap = false;
             if exact_target {
                 state.pending_settle = false;
                 state.pending_ballistic = None;
             }
-            state.pending_animation.replace(PendingScrollAnimation {
+            let replaced = state.pending_animation.replace(PendingScrollAnimation {
                 motion: ScrollAnimation {
                     target: offset,
                     duration,
                     curve,
                 },
                 completion,
-            })
+            });
+            let publish_start = !exact_target
+                && state.metric_attachment.is_some()
+                && state.last_physics.is_some()
+                && state.activity_end_depth == 0;
+            (replaced, publish_start)
         };
+        // Establish the activity before listeners run, while leaving its
+        // ticker untouched. Replacements share this bracket, except when
+        // requested by the End/idle callbacks of an activity still closing.
+        if publish_start {
+            self.begin_driven_activity();
+        }
         self.changes.notify();
         drop(replaced);
         true

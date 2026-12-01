@@ -2934,9 +2934,11 @@ impl WidgetTree {
                 continue;
             };
             if reduced_motion {
-                // Reduced motion lands on the target without the motion.
+                // Keep the existing Start, but land and close without a ticker.
                 self.hold_scroll_flings(&controller);
+                let activity = controller.start_owned_driven_activity();
                 controller.jump_to_position(request.target);
+                activity.finish();
                 continue;
             }
             self.start_driven_scroll(controller, request, completion);
@@ -2952,7 +2954,7 @@ impl WidgetTree {
         let mut from = controller.offset();
         // A switch from a drag or another drive still scrolls. Transfer
         // the existing notification bracket before retiring its old driver.
-        let activity = controller.start_owned_activity(ActivityOrigin::Animation);
+        let activity = controller.start_owned_driven_activity();
         self.input.scroll_flings.retain(|driver| driver.controller != controller);
         // A Start listener can replace this request while its position
         // is beginning to scroll. Its replacement shares the current
