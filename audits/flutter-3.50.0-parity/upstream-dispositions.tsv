@@ -7759,3 +7759,7 @@ packages/flutter/test/widgets/list_view_viewporting_test.dart	68	ListView vertic
 packages/flutter/test/widgets/list_view_viewporting_test.dart	140	ListView horizontal	paired-match	upstream-list-viewport-initial-offset.md
 packages/flutter/test/widgets/list_view_vertical_test.dart	23	Drag vertically	paired-match	upstream-list-view-vertical.md
 packages/flutter/test/widgets/list_view_vertical_test.dart	66	Drag vertically	paired-match	upstream-list-view-vertical.md
+packages/flutter/test/widgets/list_view_horizontal_test.dart	31	Drag horizontally with scroll anchor at start (LTR)	paired-match	upstream-list-view-horizontal.md
+packages/flutter/test/widgets/list_view_horizontal_test.dart	153	Drag horizontally with scroll anchor at end (LTR)	paired-match	upstream-list-view-horizontal.md
+packages/flutter/test/widgets/list_view_horizontal_test.dart	253	Drag horizontally with scroll anchor at start (RTL)	paired-match	upstream-list-view-horizontal.md
+packages/flutter/test/widgets/list_view_horizontal_test.dart	353	Drag horizontally with scroll anchor at end (LTR)	paired-match	upstream-list-view-horizontal.md
