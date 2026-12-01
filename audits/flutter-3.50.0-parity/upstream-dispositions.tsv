@@ -7818,3 +7818,4 @@ packages/flutter/test/widgets/scroll_activity_test.dart	49	Scrolling with list v
 packages/flutter/test/widgets/scroll_activity_test.dart	217	Pointer is not ignored during trackpad scrolling.	paired-match	upstream-scroll-activity-pointer-routing.md
 packages/flutter/test/widgets/scroll_activity_test.dart	128	Ability to keep a PageView at the end manually (issue 62209)	paired-match	upstream-scroll-activity-carousel-anchor.md
 packages/flutter/test/widgets/scroll_activity_test.dart	314	DrivenScrollActivity.simulation constructor	paired-match	upstream-scroll-activity-driven-simulation.md
+packages/flutter/test/widgets/scroll_activity_test.dart	74	DrivenScrollActivity allows overriding applyMoveTo	paired-match	upstream-scroll-activity-driven-simulation.md#overriding-the-proposed-move

@@ -100,11 +100,39 @@ impl Drop for ScrollAnimationSignal {
     }
 }
 
+/// A proposed absolute position from a driven simulation and the live bounds
+/// against which it will be applied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollDriveSample {
+    /// The mounted metrics just before this sample.
+    pub metrics: crate::ScrollMetrics,
+    /// The simulation's proposed absolute logical pixel offset.
+    pub position: f32,
+    /// The simulation's current velocity in logical pixels per second.
+    pub velocity: f32,
+}
+
+/// How a driven scroll should apply the proposed position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScrollDriveMove {
+    /// Try this absolute position and continue if the bounds allow it.
+    Continue(f32),
+    /// Try this absolute position, then end the activity.
+    FinishAt(f32),
+    /// End without applying the proposed move.
+    Stop,
+}
+
+pub(crate) type ScrollDriveMoveCallback = Box<dyn Fn(ScrollDriveSample) -> ScrollDriveMove>;
+
 /// A mounted viewport's next programmatic drive.
 #[doc(hidden)]
 pub enum ScrollDriveRequest {
     Offset(ScrollAnimation),
-    Simulation(Box<dyn incular_animation::Simulation>),
+    Simulation {
+        simulation: Box<dyn incular_animation::Simulation>,
+        move_to: Option<ScrollDriveMoveCallback>,
+    },
 }
 
 pub(crate) struct PendingScrollAnimation {

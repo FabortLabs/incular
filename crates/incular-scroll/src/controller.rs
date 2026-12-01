@@ -4,7 +4,8 @@ use incular_core::{RestorationKey, RestorationScope};
 
 use crate::{
     animation_completion::{
-        PendingScrollAnimation, ScrollAnimationCompletion, ScrollAnimationSignal, ScrollDriveRequest,
+        PendingScrollAnimation, ScrollAnimationCompletion, ScrollAnimationSignal, ScrollDriveMove,
+        ScrollDriveMoveCallback, ScrollDriveRequest, ScrollDriveSample,
     },
     attachment::{AttachmentConflict, MetricAttachment, MetricOwner, StoredAttachment},
     ballistic::FlingSimulation,
@@ -1190,20 +1191,39 @@ impl ScrollController {
     }
 
     /// Runs an absolute position simulation on this mounted scroll position.
-    /// The returned future completes when the simulation settles, reaches
-    /// an edge, or is interrupted. A detached position does not start a drive.
+    /// The returned future completes when the simulation settles, tries to
+    /// pass an edge, or is interrupted. A detached position does not start a drive.
     /// Reduced motion completes without advancing an arbitrary simulation
     /// whose destination is not known in advance.
     pub fn animate_with_simulation(
         &self,
         simulation: impl incular_animation::Simulation + 'static,
     ) -> ScrollAnimationCompletion {
+        self.queue_simulation_drive(Box::new(simulation), None)
+    }
+
+    /// Like [`animate_with_simulation`](Self::animate_with_simulation), but
+    /// lets the app transform or stop each motion sample before scroll
+    /// bounds are applied (Flutter's `DrivenScrollActivity.applyMoveTo`).
+    pub fn animate_with_simulation_and_move(
+        &self,
+        simulation: impl incular_animation::Simulation + 'static,
+        move_to: impl Fn(ScrollDriveSample) -> ScrollDriveMove + 'static,
+    ) -> ScrollAnimationCompletion {
+        self.queue_simulation_drive(Box::new(simulation), Some(Box::new(move_to)))
+    }
+
+    fn queue_simulation_drive(
+        &self,
+        simulation: Box<dyn incular_animation::Simulation>,
+        move_to: Option<ScrollDriveMoveCallback>,
+    ) -> ScrollAnimationCompletion {
         if self.state.borrow().metric_attachment.is_none() {
             return ScrollAnimationCompletion::ready();
         }
         let (completion, signal) = ScrollAnimationCompletion::pending();
         self.replace_pending_drive(
-            ScrollDriveRequest::Simulation(Box::new(simulation)),
+            ScrollDriveRequest::Simulation { simulation, move_to },
             Some(signal),
             false,
         );
@@ -1289,7 +1309,7 @@ impl ScrollController {
         let (replaced, publish_start) = {
             let mut state = self.state.borrow_mut();
             state.pending_page_snap = false;
-            if exact_target || matches!(motion, ScrollDriveRequest::Simulation(_)) {
+            if exact_target || matches!(motion, ScrollDriveRequest::Simulation { .. }) {
                 state.pending_settle = false;
                 state.pending_ballistic = None;
             }
@@ -1313,8 +1333,8 @@ impl ScrollController {
         drop(replaced);
     }
 
-    /// Whether an [`animate_to`](Self::animate_to) request is waiting for
-    /// the owning viewport's next frame.
+    /// Whether a driven scroll request is waiting for the owning
+    /// viewport's next frame.
     #[must_use]
     pub fn has_pending_animation(&self) -> bool {
         self.state.borrow().pending_animation.is_some()

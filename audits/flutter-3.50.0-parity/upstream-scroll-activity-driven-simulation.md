@@ -17,5 +17,20 @@ completes without sampling an arbitrary trajectory with no declared
 instant destination.
 
 All three focused simulation tests and 22 adjacent lifecycle, reentrant
-animation, and rebound checks pass. Overriding movement to change how
-the activity handles overscroll is a separate upstream case.
+animation, and rebound checks pass.
+
+## Overriding the proposed move
+
+The unchanged Flutter registration at :74 passes: a 100ms drive from
+0px to 410px produces one overscroll at the 400px limit by default;
+an application move override clamps to 400px and ends without emitting
+overscroll. The native counterpart drives the same schedule in a
+mounted list, applies the hook to a sample with live metrics, and checks
+the exact attempted position, end offset, callback count, and future
+completion. The mapped path omits only the unwanted overscroll.
+
+Additional native controls verify that an outward attempt while
+already on the edge still reports overscroll without an Update; a
+custom curve can touch the edge and reverse without stopping; and a
+simulation cannot overwrite a move made reentrantly by its own callback.
+Seven focused simulation tests and 22 neighboring checks passed.

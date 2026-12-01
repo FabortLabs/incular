@@ -355,6 +355,7 @@ pub use incular_rendering::{
 };
 pub use incular_scroll::{
     ClampingScrollPhysics, FixedExtentSliverMetrics, PageMetrics, PageMetricsUpdate, ScrollAnimation, ScrollAnimationCompletion, ScrollController,
+    ScrollDriveMove, ScrollDriveSample,
     ScrollDragDetails, ScrollMetrics, ScrollMetricsNotification, ScrollNotification,
     ScrollNotificationSubscription, ScrollNotificationType, ScrollPhysics,
     ScrollViewKeyboardDismissBehavior, SliverConstraints, SliverGrowthDirection,

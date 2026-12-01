@@ -1334,7 +1334,10 @@ enum ScrollFlingGeometry {
 
 enum ScrollTickerMotion {
     BuiltIn(FlingSimulation),
-    Custom(Box<dyn incular_animation::Simulation>),
+    Custom {
+        simulation: Box<dyn incular_animation::Simulation>,
+        move_to: Option<Box<dyn Fn(incular_scroll::ScrollDriveSample) -> incular_scroll::ScrollDriveMove>>,
+    },
 }
 
 impl From<FlingSimulation> for ScrollTickerMotion {
@@ -1347,21 +1350,21 @@ impl ScrollTickerMotion {
     fn x(&self, seconds: f32) -> f32 {
         match self {
             Self::BuiltIn(value) => value.x(seconds),
-            Self::Custom(value) => value.position(std::time::Duration::from_secs_f32(seconds)),
+            Self::Custom { simulation, .. } => simulation.position(std::time::Duration::from_secs_f32(seconds)),
         }
     }
 
     fn dx(&self, seconds: f32) -> f32 {
         match self {
             Self::BuiltIn(value) => value.dx(seconds),
-            Self::Custom(value) => value.velocity(std::time::Duration::from_secs_f32(seconds)),
+            Self::Custom { simulation, .. } => simulation.velocity(std::time::Duration::from_secs_f32(seconds)),
         }
     }
 
     fn is_done(&self, seconds: f32) -> bool {
         match self {
             Self::BuiltIn(value) => value.is_done(seconds),
-            Self::Custom(value) => value.is_done(std::time::Duration::from_secs_f32(seconds)),
+            Self::Custom { simulation, .. } => simulation.is_done(std::time::Duration::from_secs_f32(seconds)),
         }
     }
 }

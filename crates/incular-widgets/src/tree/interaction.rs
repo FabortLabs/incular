@@ -2775,8 +2775,8 @@ impl WidgetTree {
                 started
             } else {
                 driver.started = Some(now);
-                driver.activity.set_velocity(driver.simulation.dx(0.));
                 if !driver.sample_initial_origin {
+                    driver.activity.set_velocity(driver.simulation.dx(0.));
                     self.input.scroll_flings.push(driver);
                     continue;
                 }
@@ -2784,16 +2784,55 @@ impl WidgetTree {
             };
             let elapsed = now.saturating_duration_since(started).as_secs_f32();
             driver.elapsed = elapsed;
-            let position = driver.simulation.x(elapsed);
+            let mut position = driver.simulation.x(elapsed);
+            let velocity = driver.simulation.dx(elapsed);
+            let mut settled = driver.simulation.is_done(elapsed);
+            let absolute_sample = matches!(driver.simulation, ScrollTickerMotion::Custom { .. });
+            if absolute_sample {
+                // Application simulations can run arbitrary code. Their
+                // stale sample must not overwrite a controller edit.
+                if !driver.activity.is_current() {
+                    continue;
+                }
+                if driver.controller.revision() != driver.expected_revision {
+                    driver.activity.finish();
+                    continue;
+                }
+            }
+            if let ScrollTickerMotion::Custom { move_to: Some(move_to), .. } = &driver.simulation {
+                use incular_scroll::{ScrollDriveMove, ScrollDriveSample};
+                let decision = move_to(ScrollDriveSample {
+                    metrics: driver.controller.metrics(),
+                    position,
+                    velocity,
+                });
+                if !driver.activity.is_current() {
+                    continue;
+                }
+                if driver.controller.revision() != driver.expected_revision {
+                    driver.activity.finish();
+                    continue;
+                }
+                match decision {
+                    ScrollDriveMove::Continue(value) => position = value,
+                    ScrollDriveMove::FinishAt(value) => {
+                        position = value;
+                        settled = true;
+                    }
+                    ScrollDriveMove::Stop => {
+                        driver.activity.finish();
+                        continue;
+                    }
+                }
+            }
             if !position.is_finite() {
                 driver.activity.finish();
                 continue;
             }
-            let settled = driver.simulation.is_done(elapsed);
             // Land on the simulation's end even after an unclamped bounce.
             // Rounded per-frame increments can leave a spring a fraction of
             // a pixel from its exact extent after the last frame.
-            let offset_delta = if settled || matches!(driver.simulation, ScrollTickerMotion::Custom(_)) {
+            let offset_delta = if settled || absolute_sample {
                 position - driver.expected_offset
             } else {
                 position - driver.simulated
@@ -2811,11 +2850,12 @@ impl WidgetTree {
             // `BallisticScrollActivity.velocity` and
             // `DrivenScrollActivity.velocity`, read by
             // `recommendDeferredLoading`.
-            let velocity = driver.simulation.dx(elapsed);
             driver.activity.set_velocity(velocity);
             // Bouncing physics and the springs back from an extent own the
             // overscroll, so they drive without clamping to the content.
-            let drive = if driver.overscroll {
+            let drive = if absolute_sample {
+                driver.activity.drive_simulation_sample(position, velocity)
+            } else if driver.overscroll {
                 driver.activity.drive_unclamped(step.offset_delta)
             } else {
                 driver
@@ -2851,10 +2891,14 @@ impl WidgetTree {
             // could leave again; demanding another frame would only
             // rediscover the same wall. The final movement and its
             // notification above are preserved.
-            let reached_boundary = !driver.overscroll
-                && ((step.offset_delta > 0. && committed.offset >= driver.controller.max_offset())
-                    || (step.offset_delta < 0.
-                        && committed.offset <= driver.controller.min_offset()));
+            let reached_boundary = if absolute_sample {
+                position > driver.controller.max_offset() || position < driver.controller.min_offset()
+            } else {
+                !driver.overscroll
+                    && ((step.offset_delta > 0. && committed.offset >= driver.controller.max_offset())
+                        || (step.offset_delta < 0.
+                            && committed.offset <= driver.controller.min_offset()))
+            };
             if reached_boundary {
                 driver.activity.finish();
                 continue;
@@ -3032,8 +3076,8 @@ impl WidgetTree {
                 ).into(),
                 false,
             ),
-            incular_scroll::ScrollDriveRequest::Simulation(simulation) => {
-                (ScrollTickerMotion::Custom(simulation), true)
+            incular_scroll::ScrollDriveRequest::Simulation { simulation, move_to } => {
+                (ScrollTickerMotion::Custom { simulation, move_to }, true)
             }
         };
         self.input.scroll_flings.push(ScrollFlingDriver {

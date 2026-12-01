@@ -8,7 +8,9 @@ a version and date when publishing.
 ### Added
 
 - `ScrollController::animate_with_simulation` drives a mounted position
-  from a custom time-based simulation and returns its completion.
+  from a custom time-based simulation and returns its completion. A
+  movement callback can clamp or stop a sample before an overscroll
+  notification is generated.
 
 - `SliverFillViewport::delegate` accepts a lazy child delegate, including
   automatic keep-alive and key lookup across reorders.

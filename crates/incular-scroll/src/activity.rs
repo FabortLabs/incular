@@ -769,6 +769,18 @@ impl OwnedActivity {
     /// velocity, as Flutter's `BallisticScrollActivity` reports hitting an
     /// edge (`OverscrollNotification.velocity`).
     pub fn drive_with_velocity(&self, delta: f32, velocity: f32) -> Option<OwnedDrive> {
+        self.drive_clamped(delta, velocity, false)
+    }
+
+    /// Drives an exact absolute simulation sample. Unlike the incremental
+    /// fling path, an attempt beyond the edge still reports overscroll
+    /// when the position is already resting on that edge.
+    #[doc(hidden)]
+    pub fn drive_simulation_sample(&self, position: f32, velocity: f32) -> Option<OwnedDrive> {
+        self.drive_clamped(position, velocity, true)
+    }
+
+    fn drive_clamped(&self, motion: f32, velocity: f32, absolute: bool) -> Option<OwnedDrive> {
         let (committed, persistence, applied, overscroll) = {
             let mut state = self.controller.state.borrow_mut();
             if !(state.activity_active && state.activity_generation == self.generation) {
@@ -778,31 +790,36 @@ impl OwnedActivity {
                 offset: state.offset,
                 revision: state.revision,
             };
-            if !delta.is_finite() {
+            if !motion.is_finite() {
                 return Some(snapshot());
             }
-            let target = state.offset + delta;
+            let target = if absolute { motion } else { state.offset + motion };
             let value = target.clamp(state.min_offset, state.max_offset);
             if value == state.offset {
-                return Some(snapshot());
+                if !absolute || target == value {
+                    return Some(snapshot());
+                }
+                (snapshot(), None, 0., target - value)
+            } else {
+                let previous = state.offset;
+                state.offset = value;
+                state.pending_restored_offset = None;
+                state.revision += 1;
+                (
+                    OwnedDrive {
+                        offset: value,
+                        revision: state.revision,
+                    },
+                    state.restoration_for_motion(),
+                    value - previous,
+                    target - value,
+                )
             }
-            let previous = state.offset;
-            state.offset = value;
-            state.pending_restored_offset = None;
-            state.revision += 1;
-            (
-                OwnedDrive {
-                    offset: value,
-                    revision: state.revision,
-                },
-                state.restoration_for_motion(),
-                value - previous,
-                target - value,
-            )
         };
         persist_scroll_offset(persistence, committed.offset);
-        self.controller
-            .dispatch_notification(ScrollNotificationType::Update, applied, 0.);
+        if applied != 0. {
+            self.controller.dispatch_notification(ScrollNotificationType::Update, applied, 0.);
+        }
         if overscroll != 0. {
             self.controller
                 .dispatch_overscroll_with_velocity(applied, overscroll, velocity);

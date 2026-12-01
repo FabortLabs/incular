@@ -48,6 +48,7 @@ pub mod scroll {
         BoundaryPhysics, ClampingScrollPhysics, DragStartBehavior, FixedExtentSliverMetrics,
         PageMetrics, PageMetricsUpdate, RedundantBoundaryRequest, ScrollDecelerationRate,
         ScrollAnimation, ScrollAnimationCompletion, ScrollDeferredLoadingHeuristic,
+        ScrollDriveMove, ScrollDriveSample,
         ScrollController, ScrollMetrics, ScrollNotification, ScrollNotificationSubscription,
         ScrollNotificationType, ScrollPhysics, ScrollViewKeyboardDismissBehavior, Scrollability,
         SliverGeometryValidationError, SnapPhysics, apply_growth_direction_to_axis_direction,
