@@ -9,7 +9,22 @@ use incular_gestures::{
 
 struct PanZoomListenerRouteEntry {
     element: ElementId,
-    world_to_local: Option<CoreTransform>,
+    world_to_local: Option<PointerLocalTransform>,
+}
+
+impl PanZoomListenerRouteEntry {
+    fn local_motion(&self, position: Offset, delta: Offset) -> (Offset, Offset) {
+        match &self.world_to_local {
+            Some(PointerLocalTransform::Affine(affine)) => (
+                affine.transform_point(position),
+                affine.transform_vector(delta),
+            ),
+            Some(PointerLocalTransform::Projective(matrix)) => {
+                incular_gestures::project_pointer_motion(**matrix, position, delta)
+            }
+            None => (position, delta),
+        }
+    }
 }
 
 enum Recognizer {
@@ -231,26 +246,21 @@ impl WidgetTree {
             let Some(callbacks) = self.listener_callbacks(entry.element) else {
                 continue;
             };
-            let (callback, local_pan) = match event.phase {
-                PointerPanZoomPhase::Start => (callbacks.on_pointer_pan_zoom_start, Offset::ZERO),
-                PointerPanZoomPhase::Update { .. } => (
-                    callbacks.on_pointer_pan_zoom_update,
-                    entry
-                        .world_to_local
-                        .map_or(pan, |transform| transform.transform_point(pan)),
-                ),
-                PointerPanZoomPhase::End => (callbacks.on_pointer_pan_zoom_end, Offset::ZERO),
+            let callback = match event.phase {
+                PointerPanZoomPhase::Start => callbacks.on_pointer_pan_zoom_start,
+                PointerPanZoomPhase::Update { .. } => callbacks.on_pointer_pan_zoom_update,
+                PointerPanZoomPhase::End => callbacks.on_pointer_pan_zoom_end,
             };
             if let Some(callback) = callback {
-                let local_position = entry.world_to_local.map_or(event.position, |transform| {
-                    transform.transform_point(event.position)
-                });
-                // For an affine path the difference of two projected points
-                // equals the mapped vector. Don't subtract rounded absolute
-                // pan positions: that can erase a small measured delta.
-                let local_pan_delta = entry
-                    .world_to_local
-                    .map_or(pan_delta, |transform| transform.transform_vector(pan_delta));
+                let (local_position, _) = entry.local_motion(event.position, Offset::ZERO);
+                let (local_pan, local_pan_delta) = if matches!(
+                    event.phase,
+                    PointerPanZoomPhase::Update { .. }
+                ) {
+                    entry.local_motion(pan, pan_delta)
+                } else {
+                    (Offset::ZERO, Offset::ZERO)
+                };
                 callback(PointerPanZoomDetails {
                     event,
                     pan_delta,
@@ -366,7 +376,7 @@ impl WidgetTree {
                 element,
                 world_to_local: self
                     .render_id(element)
-                    .and_then(|id| self.pointer_world_to_local(id)),
+                    .and_then(|id| self.pointer_listener_mapping(id)),
             })
             .collect();
         let target = hit

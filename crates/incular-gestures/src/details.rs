@@ -471,8 +471,9 @@ impl RawPointerEvent {
     }
 }
 
-// Used by raw routes and borrowed projections of other pointer packet types.
-pub(crate) fn project_motion(
+/// Maps a pointer position and displacement to the local plane. Shared by
+/// the raw widget routes and borrowed projections of physical packets.
+pub fn project_motion(
     transform: Matrix4,
     position: Offset,
     delta: Offset,

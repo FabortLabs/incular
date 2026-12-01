@@ -484,3 +484,86 @@ fn a_cancellation_during_warm_up_keeps_its_order_between_packet_contacts() {
     assert_eq!(fixture.hit_phases(), [PointerPhase::Down, PointerPhase::Cancel]);
     assert!(fixture.taps.borrow().is_empty());
 }
+
+#[test]
+fn projective_pan_zoom_listener_uses_captured_point_and_pan_endpoint_mapping() {
+    use incular_config::Alignment;
+    use incular_core::{Matrix4, PointerPanZoomPhase};
+    use incular_widgets::{Align, PointerPanZoomDetails, Transform};
+
+    let trace = Rc::new(RefCell::new(Vec::<PointerPanZoomDetails>::new()));
+    let record = || {
+        let trace = trace.clone();
+        move |details| trace.borrow_mut().push(details)
+    };
+    let listener = Listener::new(SizedBox::square(100.))
+        .behavior(HitTestBehavior::Opaque)
+        .on_pointer_pan_zoom_start(record())
+        .on_pointer_pan_zoom_update(record())
+        .on_pointer_pan_zoom_end(record());
+    let mut columns = *Matrix4::IDENTITY.columns();
+    columns[7] = 0.01;
+    let transformed = Transform::from_matrix4(Matrix4::from_columns(columns), listener).unwrap();
+    let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, transformed).into()).unwrap();
+    let now = Instant::now();
+    runtime
+        .run_frame_at(Constraints::tight(Size::new(800., 600.)), now)
+        .unwrap();
+    let start = PointerData {
+        view_id: VIEW,
+        device: 25,
+        pointer: 11,
+        kind: PointerDeviceKind::Trackpad,
+        physical_position: Offset::new(50., 50.),
+        ..PointerData::new(Data::PanZoomStart, now)
+    };
+    let update = PointerData {
+        change: Data::PanZoomUpdate {
+            physical_pan: Offset::new(40., 30.),
+            physical_pan_delta: Offset::new(10., -15.),
+            scale: 1.2,
+            rotation: 0.23,
+        },
+        physical_position: Offset::new(350., 150.),
+        time: now + Duration::from_millis(10),
+        ..start
+    };
+    let end = PointerData {
+        change: Data::PanZoomEnd,
+        physical_position: Offset::new(375., 137.5),
+        time: now + Duration::from_millis(20),
+        ..start
+    };
+    runtime.handle_pointer_data_packet(VIEW, RATIO, [start, update, end]);
+    let trace = trace.borrow();
+    let [start, update, end] = &trace[..] else {
+        panic!("listener should receive start, update, and end on the captured path")
+    };
+    let near = |actual: Offset, expected: Offset| {
+        assert!(
+            (actual.x - expected.x).abs() < 0.00004 && (actual.y - expected.y).abs() < 0.00004,
+            "{actual:?} != {expected:?}"
+        );
+    };
+    assert_eq!(start.event.phase, PointerPanZoomPhase::Start);
+    near(start.local_position, Offset::new(25., 25.));
+    assert_eq!(
+        update.event.phase,
+        PointerPanZoomPhase::Update {
+            pan: Offset::new(16., 12.),
+            scale: 1.2,
+            rotation: 0.23,
+        }
+    );
+    assert_eq!(update.event.position, Offset::new(140., 60.));
+    near(update.local_position, Offset::new(350., 150.));
+    assert_eq!(update.pan_delta, Offset::new(4., -6.));
+    let local_pan = Offset::new(16. / 0.88, 12. / 0.88);
+    near(update.local_pan, local_pan);
+    near(
+        update.local_pan_delta,
+        local_pan - Offset::new(12. / 0.82, 18. / 0.82),
+    );
+    assert_eq!(end.event.phase, PointerPanZoomPhase::End);
+    near(end.local_position, Offset::new(150. / 0.45, 55. / 0.45));
+}

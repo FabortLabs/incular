@@ -69,3 +69,19 @@ region. Cursor selection and global delta are unchanged. The pinned
 probe and all 33 focused native tests passed. This supplements the
 mounted perspective touch comparison without adding an original
 upstream registration.
+
+### Raw trackpad listener coordinates
+
+A DPR 2.5 physical packet starts over a mounted projective Listener
+and sends its update and end outside the projected box. Pinned Flutter
+keeps the start hit path and inverse matrix. Before the fix, Incular
+kept the path but returned the start's view position (20, 20) instead
+of local (25, 25). The mounted packet test now verifies transformed
+start/update/end positions, projected pan, and the difference between
+the two pan endpoints reconstructed from the separately measured
+delta. Global position, measured delta, scale and rotation remain
+unchanged. This covers raw Listener delivery, not perspective inside
+scale and drag recognizers. It is a supplemental authored comparison,
+not another original registration.
+
+The pinned probe and all 17 focused native pointer and trackpad tests passed.

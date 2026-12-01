@@ -746,6 +746,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Trackpad pan/zoom listeners retain the start hit transform even when
+  a later packet moves outside a region painted in perspective.
+
 - Mouse enter, hover, and exit now report projective local coordinates
   without changing global pointer motion or cursor routing.
 

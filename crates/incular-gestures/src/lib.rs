@@ -49,6 +49,8 @@ pub use arena::{
 };
 #[doc(hidden)]
 pub use details::{ActionListenerRegistrations, MountActionListener};
+#[doc(hidden)]
+pub use details::project_motion as project_pointer_motion;
 pub use details::GestureDetailDiagnostics;
 pub use details::{
     ButtonGestureCallbacks, DragCallbacks, DragDownDetails, DragEndDetails, DragStartDetails, FocusKeyHandlerOwner,
