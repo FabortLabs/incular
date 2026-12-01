@@ -5942,11 +5942,11 @@ packages/flutter/test/animation/animation_sheet_test.dart	34	correctly records f
 packages/flutter/test/animation/animation_sheet_test.dart	66	use allLayers to record out-of-subtree contents	paired-match	upstream-animation-sheet.md
 packages/flutter/test/animation/live_binding_test.dart	21	Should show event indicator for pointer events	reference-skipped	upstream-animation-live-pointer.md
 packages/flutter/test/animation/live_binding_test.dart	80	Should show event indicator for pointer events with setSurfaceSize	paired-mismatch	upstream-animation-live-pointer.md
-packages/flutter/test/foundation/service_extensions_test.dart	294	Service extensions - debugDumpFocusTree	partial-match	upstream-foundation-diagnostics.md
-packages/flutter/test/foundation/service_extensions_test.dart	363	Service extensions - debugDumpSemanticsTreeInTraversalOrder	partial-match	upstream-foundation-diagnostics.md
-packages/flutter/test/foundation/service_extensions_test.dart	382	Service extensions - debugDumpSemanticsTreeInInverseHitTestOrder	partial-match	upstream-foundation-diagnostics.md
-packages/flutter/test/foundation/service_extensions_test.dart	545	Service extensions - invertOversizedImages	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
-packages/flutter/test/foundation/service_extensions_test.dart	1214	Service extensions - debugDisableOpacityLayers	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
+packages/flutter/test/foundation/service_extensions_test.dart	294	Service extensions - debugDumpFocusTree	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
+packages/flutter/test/foundation/service_extensions_test.dart	363	Service extensions - debugDumpSemanticsTreeInTraversalOrder	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
+packages/flutter/test/foundation/service_extensions_test.dart	382	Service extensions - debugDumpSemanticsTreeInInverseHitTestOrder	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
+packages/flutter/test/foundation/service_extensions_test.dart	545	Service extensions - invertOversizedImages	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
+packages/flutter/test/foundation/service_extensions_test.dart	1214	Service extensions - debugDisableOpacityLayers	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
 packages/flutter/test/foundation/service_extensions_test.dart	1359	Service extensions - timeDilation	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
 packages/flutter/test/rendering/slivers_layout_test.dart	24	RenderViewport basic test - impact of layout	paired-match	upstream-viewport-relayout-boundary.md
 packages/flutter/test/rendering/debug_test.dart	203	debugDisableOpacity keeps things in the right spot	paired-match	upstream-render-debug-switches.md

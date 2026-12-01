@@ -15,7 +15,7 @@ The focused reference runner uses a scratch copy and changes only that
 assertion, to the number of selected tests plus three bookkeeping entries.
 It keeps the assertion for the full number of extensions registered by the
 binding, every selected test body, and the rest of setup/teardown. This
-rerun passed all three. None of these comparisons adds paired credit.
+rerun passed all three. The five-callback rerun below records the interface differences for this group.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
@@ -39,7 +39,7 @@ also passed.
 | 1214, disable opacity layers | Default retains Flutter's rounded 128/255 group opacity. The native switch requests a frame, preserves the retained boundary and position, and lets the actual paint bypass the opacity. Repeating the same value does not schedule a frame; disabling it restores the group. | The VM service callback and response are not present. |
 | 1359, time dilation | An idle mounted view stays idle on 1→100→100→1. The typed thread scheduler reports each value; adjacent mounted ticker tests verify actual advancement at 0.5× and 2×. | No VM service map or `Flutter.ServiceExtensionStateChanged` event. |
 
-These are partial matches, not paired credit.
+The rerun below closes the two rendering cases as exact interface differences. Time dilation remains partial.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
@@ -137,7 +137,7 @@ targets passed two, eleven and four native tests, respectively.
 | 892, platformOverride | Focused editor tests drive the expected per-platform keyboard undo on Android, Fuchsia, iOS, Linux, macOS and Windows using real mounted editors and platform configurations. This exercises the per-runtime editor override, not a process-wide override with Flutter's exact reassembly and state-change events. Partial. |
 | 1423, brightnessOverride | A mounted brightness consumer renders light by default, renders dark on a typed window environment change, stays idle when the same value is reported again, then renders light again. The Flutter VM response `Brightness.light` is not part of the native typed API. Partial. |
 
-None of these results adds paired credit.
+Only platform-channel profiling has a paired disposition here; the other four comparisons are partial.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
@@ -211,4 +211,44 @@ bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
 cargo test --locked --offline -j1 -p incular-platform \
   --test flutter350_channel_profiler --test flutter350_json_method_channel \
   --test flutter350_basic_message_channel -- --test-threads=1
+```
+
+
+## Verified native diagnostic interface differences
+
+Reran all five pinned callbacks below with only the shared teardown's test
+count adapted for filtering. All five and the 17 focused native tests
+passed. These are paired mismatches, not five claims of Flutter parity:
+
+- **294:** With no focus widgets, the mounted focus tree consistently
+  contains just the default root scope and no primary focus. The native
+  response is a typed debug snapshot, not the Flutter text containing a
+  debug hash from its root focus scope.
+- **363 and 382:** The mounted view starts with no collected semantics,
+  reports the same disabled diagnostic in either order, and does not wake
+  on a read. After enabling semantics, the next frame generates labels.
+  Overlapping descendants have forward traversal and inverse hit-test
+  order. The native diagnostic and activation APIs are not the Flutter
+  VM callback or its exact text.
+- **545:** The default produces no debug effect. Enabling schedules a
+  frame and draws an oversized decoded image vertically inverted with
+  inverted color, without changing its existing paint bounds. Disabling
+  restores the ordinary drawing; a repeated disabled write is idle.
+  Incular's typed policy is view-local rather than a Flutter global flag.
+- **1214:** The default fractional opacity retains its 128/255 group.
+  Enabling bypasses the group effect without moving or remounting the
+  child, and disabling restores it. A duplicate value does not queue a
+  frame. The switch is native per view and has no Flutter VM response.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
+  'Service extensions - debugDumpFocusTree' \
+  'Service extensions - debugDumpSemanticsTreeInTraversalOrder' \
+  'Service extensions - debugDumpSemanticsTreeInInverseHitTestOrder' \
+  'Service extensions - invertOversizedImages' \
+  'Service extensions - debugDisableOpacityLayers'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_focus_debug_trace --test flutter350_rendering_pipeline \
+  --test flutter350_semantic_point_paint_order --test flutter350_image_paint_diagnostics \
+  --test flutter350_debug_opacity -- --test-threads=1
 ```
