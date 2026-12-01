@@ -781,6 +781,14 @@ pub struct DefaultTextParagraph {
     pub(crate) width_basis: Option<TextWidthBasis>,
 }
 
+impl DefaultTextParagraph {
+    /// The configured maximum number of lines, if one was supplied.
+    #[must_use]
+    pub const fn max_lines(self) -> Option<usize> {
+        self.max_lines
+    }
+}
+
 impl DefaultTextStyle {
     #[must_use]
     pub fn new(style: TextStyle, child: impl Into<Widget>) -> Self {

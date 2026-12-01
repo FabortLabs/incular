@@ -7631,3 +7631,7 @@ packages/flutter/test/widgets/router_test.dart	672	router can be forced to recog
 packages/flutter/test/widgets/router_test.dart	757	router ignore navigating events updates RouteInformationProvider	paired-match	upstream-router-reporting.md
 packages/flutter/test/widgets/router_test.dart	814	state change without location changes updates RouteInformationProvider	paired-match	upstream-router-reporting.md
 packages/flutter/test/widgets/router_test.dart	1463	Router reports location if it is different from location given by OS	paired-match	upstream-router-reporting.md
+packages/flutter/test/widgets/router_test.dart	47	Router respects update order	paired-match	upstream-router-context.md
+packages/flutter/test/widgets/router_test.dart	1500	RouterInformationParser can look up dependencies and reparse	paired-match	upstream-router-context.md
+packages/flutter/test/widgets/router_test.dart	1553	RouterInformationParser can look up dependencies without reparsing	paired-match	upstream-router-context.md
+packages/flutter/test/widgets/router_test.dart	1608	Looks up dependencies in RouterDelegate does not trigger re-parsing	paired-match	upstream-router-context.md

@@ -24,6 +24,8 @@ use std::{
     rc::{Rc, Weak},
 };
 type RouteParser<T> = Rc<dyn Fn(&RouteInformation) -> Result<T, RouterError>>;
+type ContextRouteParser<T> =
+    Rc<dyn for<'a> Fn(&RouteInformation, &BuildContext<'a>) -> RouteWork<T>>;
 type RouteRestorer<T> = Rc<dyn Fn(&T) -> Result<RouteInformation, RouterError>>;
 type SetRoutePath<T> = Rc<dyn Fn(T) -> Result<(), RouterError>>;
 type PopRoute = Rc<dyn Fn() -> bool>;
@@ -459,6 +461,25 @@ pub trait RouteInformationParser<T>: 'static {
         RouteWork::ready(self.parse_route_information(information))
     }
 
+    /// Whether this parser must run at its mounted build context.
+    fn uses_build_context(&self) -> bool {
+        false
+    }
+
+    /// Parses with a mounted context. Tracked inherited reads invalidate only
+    /// the router's parsing builder; untracked reads do not request a reparse.
+    /// A custom implementation should return true from [`Self::uses_build_context`].
+    fn parse_route_information_with_dependencies(
+        &self,
+        information: &RouteInformation,
+        _context: &BuildContext<'_>,
+    ) -> RouteWork<T>
+    where
+        T: 'static,
+    {
+        self.parse_route_information_work(information)
+    }
+
     /// Converts the delegate's current configuration back into route information.
     fn restore_route_information(&self, configuration: &T)
     -> Result<RouteInformation, RouterError>;
@@ -466,14 +487,26 @@ pub trait RouteInformationParser<T>: 'static {
 
 /// A closure-backed route parser for application-owned route types.
 pub struct ClosureRouteInformationParser<T> {
-    parse: RouteParser<T>,
+    parse: ClosureRouteParser<T>,
     restore: RouteRestorer<T>,
+}
+
+enum ClosureRouteParser<T> {
+    Synchronous(RouteParser<T>),
+    Contextual(ContextRouteParser<T>),
 }
 
 impl<T> Clone for ClosureRouteInformationParser<T> {
     fn clone(&self) -> Self {
         Self {
-            parse: self.parse.clone(),
+            parse: match &self.parse {
+                ClosureRouteParser::Synchronous(parse) => {
+                    ClosureRouteParser::Synchronous(parse.clone())
+                }
+                ClosureRouteParser::Contextual(parse) => {
+                    ClosureRouteParser::Contextual(parse.clone())
+                }
+            },
             restore: self.restore.clone(),
         }
     }
@@ -487,7 +520,34 @@ impl<T> ClosureRouteInformationParser<T> {
         restore: impl Fn(&T) -> Result<RouteInformation, RouterError> + 'static,
     ) -> Self {
         Self {
-            parse: Rc::new(parse),
+            parse: ClosureRouteParser::Synchronous(Rc::new(parse)),
+            restore: Rc::new(restore),
+        }
+    }
+
+    /// Creates a parser that reads inherited state during the router's build.
+    #[must_use]
+    pub fn with_dependencies(
+        parse: impl for<'a> Fn(&RouteInformation, &BuildContext<'a>) -> Result<T, RouterError> + 'static,
+        restore: impl Fn(&T) -> Result<RouteInformation, RouterError> + 'static,
+    ) -> Self
+    where
+        T: 'static,
+    {
+        Self::with_dependency_work(
+            move |info, context| RouteWork::ready(parse(info, context)),
+            restore,
+        )
+    }
+
+    /// Creates a context-dependent parser that may defer its result.
+    #[must_use]
+    pub fn with_dependency_work(
+        parse: impl for<'a> Fn(&RouteInformation, &BuildContext<'a>) -> RouteWork<T> + 'static,
+        restore: impl Fn(&T) -> Result<RouteInformation, RouterError> + 'static,
+    ) -> Self {
+        Self {
+            parse: ClosureRouteParser::Contextual(Rc::new(parse)),
             restore: Rc::new(restore),
         }
     }
@@ -495,7 +555,27 @@ impl<T> ClosureRouteInformationParser<T> {
 
 impl<T: 'static> RouteInformationParser<T> for ClosureRouteInformationParser<T> {
     fn parse_route_information(&self, information: &RouteInformation) -> Result<T, RouterError> {
-        (self.parse)(information)
+        match &self.parse {
+            ClosureRouteParser::Synchronous(parse) => parse(information),
+            ClosureRouteParser::Contextual(_) => Err(RouterError::Parse(
+                "this parser requires a mounted Router context".into(),
+            )),
+        }
+    }
+
+    fn uses_build_context(&self) -> bool {
+        matches!(&self.parse, ClosureRouteParser::Contextual(_))
+    }
+
+    fn parse_route_information_with_dependencies(
+        &self,
+        information: &RouteInformation,
+        context: &BuildContext<'_>,
+    ) -> RouteWork<T> {
+        match &self.parse {
+            ClosureRouteParser::Synchronous(parse) => RouteWork::ready(parse(information)),
+            ClosureRouteParser::Contextual(parse) => parse(information, context),
+        }
     }
 
     fn restore_route_information(
@@ -1468,6 +1548,22 @@ impl<T: 'static> Router<T> {
         let retained = runtime.clone();
         let content =
             Widget::stateful_builder(revision, move |_| RouterRuntime::build_widget(&retained));
+        let parse_revision = runtime
+            .borrow()
+            .contextual_parse
+            .as_ref()
+            .map(|parse| parse.revision.clone());
+        let content = if let Some(parse_revision) = parse_revision {
+            let runtime = runtime.clone();
+            // The delegate lives in its own builder. Its inherited reads
+            // and ordinary notifications never invalidate this parser.
+            Widget::stateful_builder(parse_revision, move |context| {
+                RouterRuntime::drive_contextual_parse(&runtime, context);
+                content.clone()
+            })
+        } else {
+            content
+        };
         Widget::mount_scoped_builder(
             |_| RouterReportMount(RefCell::new(Weak::<RefCell<RouterRuntime<T>>>::new())),
             move |mount, _| {
@@ -1557,6 +1653,12 @@ struct RouteAttempt {
     deferred: bool,
 }
 
+#[derive(Default)]
+struct ContextualRouteParse {
+    revision: Rc<Cell<u64>>,
+    pending: Option<(RouteInformation, RouteApplyKind)>,
+}
+
 struct RouterRuntime<T: 'static> {
     provider: Option<Rc<dyn RouteInformationProvider>>,
     parser: Option<Rc<dyn RouteInformationParser<T>>>,
@@ -1575,6 +1677,7 @@ struct RouterRuntime<T: 'static> {
     /// even if it has not yet committed a new route.
     generation: u64,
     pending_work: Option<(u64, RouteWorkLease)>,
+    contextual_parse: Option<ContextualRouteParse>,
     report_mounts: usize,
     report_epoch: u64,
     report_queued: bool,
@@ -1639,6 +1742,11 @@ impl<T: 'static> RouterRuntime<T> {
     fn new(router: Router<T>) -> Rc<RefCell<Self>> {
         let descriptor = Rc::new(router);
         let config = descriptor.config.clone();
+        let contextual_parse = config
+            .route_information_parser
+            .as_ref()
+            .filter(|parser| parser.uses_build_context())
+            .map(|_| ContextualRouteParse::default());
         let runtime = Rc::new_cyclic(|weak: &Weak<RefCell<Self>>| {
             let history = RouterHistory {
                 set_mode: Rc::new({
@@ -1666,6 +1774,7 @@ impl<T: 'static> RouterRuntime<T> {
                 transaction: 0,
                 generation: 0,
                 pending_work: None,
+                contextual_parse,
                 report_mounts: 0,
                 report_epoch: 0,
                 report_queued: false,
@@ -1819,7 +1928,7 @@ impl<T: 'static> RouterRuntime<T> {
         {
             match RouteInformation::from_json(&value) {
                 Ok(information) => {
-                    if Self::apply_route(runtime, information, RouteApplyKind::Restored).is_ok() {
+                    if Self::start_route(runtime, information, RouteApplyKind::Restored).is_ok() {
                         return;
                     }
                 }
@@ -1851,7 +1960,7 @@ impl<T: 'static> RouterRuntime<T> {
             (
                 state.provider.clone(),
                 state.parser.clone(),
-                state.current.is_some() || state.pending_work.is_some(),
+                state.current.is_some() || state.pending_work.is_some() || state.has_queued_parse(),
             )
         };
         if !installed && let (Some(provider), Some(_parser)) = (provider, parser) {
@@ -1859,11 +1968,11 @@ impl<T: 'static> RouterRuntime<T> {
             // Provider code can publish reentrantly during this read.
             if {
                 let state = runtime.borrow();
-                state.current.is_some() || state.pending_work.is_some()
+                state.current.is_some() || state.pending_work.is_some() || state.has_queued_parse()
             } {
                 return;
             }
-            if Self::apply_route(runtime, information, RouteApplyKind::Initial).is_ok() {
+            if Self::start_route(runtime, information, RouteApplyKind::Initial).is_ok() {
                 return;
             }
         }
@@ -1879,7 +1988,57 @@ impl<T: 'static> RouterRuntime<T> {
     ) {
         // Every failure inside `apply_route` already notified exactly once;
         // adding another notification here would double-report.
-        let _ = Self::apply_route(runtime, information, kind);
+        let _ = Self::start_route(runtime, information, kind);
+    }
+
+    fn has_queued_parse(&self) -> bool {
+        self.contextual_parse
+            .as_ref()
+            .is_some_and(|parse| parse.pending.is_some())
+    }
+
+    fn start_route(
+        runtime: &Rc<RefCell<Self>>,
+        information: RouteInformation,
+        kind: RouteApplyKind,
+    ) -> Result<(), RouterError> {
+        if runtime.borrow().contextual_parse.is_none() {
+            return Self::apply_route(runtime, information, kind, None);
+        }
+        let (revision, retired) = {
+            let mut state = runtime.borrow_mut();
+            state.generation = state.generation.wrapping_add(1);
+            let retired = state.cancel_pending_work();
+            let parse = state.contextual_parse.as_mut().unwrap();
+            parse.pending = Some((information, kind));
+            (parse.revision.clone(), retired)
+        };
+        drop(retired);
+        revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+        Ok(())
+    }
+
+    fn drive_contextual_parse(runtime: &Rc<RefCell<Self>>, context: &BuildContext<'_>) {
+        let (pending, current, provider) = {
+            let mut state = runtime.borrow_mut();
+            (
+                state.contextual_parse.as_mut().unwrap().pending.take(),
+                state.current.clone(),
+                state.provider.clone(),
+            )
+        };
+        let Some((information, kind)) = pending.or_else(|| {
+            current
+                .or_else(|| provider.map(|provider| provider.value()))
+                .map(|value| (value, RouteApplyKind::New))
+        }) else {
+            return;
+        };
+        if Self::apply_route(runtime, information, kind, Some(context)).is_err()
+            && kind == RouteApplyKind::Restored
+        {
+            Self::initialize_from_provider(runtime);
+        }
     }
 
     /// Applies one route attempt with exactly-once failure reporting.
@@ -1913,6 +2072,7 @@ impl<T: 'static> RouterRuntime<T> {
         runtime: &Rc<RefCell<Self>>,
         information: RouteInformation,
         kind: RouteApplyKind,
+        context: Option<&BuildContext<'_>>,
     ) -> Result<(), RouterError> {
         let (attempt, parser, previous_work, _open) = {
             let mut state = runtime.borrow_mut();
@@ -1944,7 +2104,13 @@ impl<T: 'static> RouterRuntime<T> {
         let parser = parser.ok_or_else(|| {
             RouterError::InvalidConfiguration("a route provider requires a route parser".into())
         })?;
-        match parser.parse_route_information_work(&attempt.information).0 {
+        let work = match context {
+            Some(context) => {
+                parser.parse_route_information_with_dependencies(&attempt.information, context)
+            }
+            None => parser.parse_route_information_work(&attempt.information),
+        };
+        match work.0 {
             RouteWorkState::Ready(configuration) => {
                 Self::route_parsed(runtime, attempt, configuration)
             }
@@ -2075,7 +2241,7 @@ impl<T: 'static> RouterRuntime<T> {
         let stale = {
             let state = runtime.borrow();
             state.generation != attempt.generation
-                && (attempt.deferred || state.pending_work.is_some())
+                && (attempt.deferred || state.pending_work.is_some() || state.has_queued_parse())
         };
         if stale {
             Self::take_pending_delegate(runtime, attempt.operation);
