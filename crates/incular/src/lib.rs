@@ -417,7 +417,7 @@ pub mod prelude {
         RootBackButtonDispatcher, RootRestorationScope, RotatedBox, RotationTransition,
         RoundedCircleOutline, RoundedRectangleBorder, RoundedSuperellipseBorder, RouteInformation,
         RouteInformationListener, RouteInformationParser, RouteInformationProvider,
-        RouteInformationReportingType, RouteInformationSubscription, Router, RouterConfig,
+        RouteInformationReportingType, RouteInformationSubscription, RouteWork, Router, RouterConfig,
         RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
         RouterError, Row, SafeArea, ScaleTransition, ScrollAwareContext, ScrollAwareImageProvider,
         ScopedActionDispatcher, ScrollAxisModifier, ScrollBehavior, ScrollCacheExtent, ScrollConfiguration, ScrollController, ScrollMetrics,

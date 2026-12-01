@@ -21,7 +21,7 @@ pub use router::{
     ClosureRouteInformationParser, MemoryRouteInformationProvider, NavigationNotification,
     NavigationNotificationKind, NavigationNotificationListener, NavigationNotificationSubscription,
     RootBackButtonDispatcher, RouteInformation, RouteInformationListener, RouteInformationParser,
-    RouteInformationProvider, RouteInformationReportingType, RouteInformationSubscription, Router,
+    RouteInformationProvider, RouteInformationReportingType, RouteInformationSubscription, RouteWork, Router,
     RouterConfig, RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
     RouterError, StringRouteInformationParser, normalize_route_location,
 };

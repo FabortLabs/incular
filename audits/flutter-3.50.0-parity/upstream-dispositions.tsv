@@ -7610,3 +7610,5 @@ packages/flutter/test/widgets/router_test.dart	19	Simple router basic functional
 packages/flutter/test/widgets/router_test.dart	193	Simple router can handle pop route	paired-match	upstream-router-synchronous.md
 packages/flutter/test/widgets/router_test.dart	234	Router throw when passing routeInformationProvider without routeInformationParser	paired-mismatch	upstream-router-synchronous.md
 packages/flutter/test/widgets/router_test.dart	1662	Router can initialize with RouterConfig	paired-match	upstream-router-synchronous.md
+packages/flutter/test/widgets/router_test.dart	87	Simple router basic functionality - asynchronized	paired-match	upstream-router-async.md
+packages/flutter/test/widgets/router_test.dart	129	Interrupts route parsing should not crash	paired-match	upstream-router-async.md

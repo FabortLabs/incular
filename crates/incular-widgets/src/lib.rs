@@ -181,7 +181,7 @@ pub use app_shell::{
     NavigationNotification, NavigationNotificationKind, NavigationNotificationListener,
     NavigationNotificationSubscription, NoopAuxiliaryViewHost, NoopWindowChromeSink,
     RootBackButtonDispatcher, RouteInformation, RouteInformationListener, RouteInformationParser,
-    RouteInformationProvider, RouteInformationReportingType, RouteInformationSubscription, Router,
+    RouteInformationProvider, RouteInformationReportingType, RouteInformationSubscription, RouteWork, Router,
     RouterConfig, RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
     RouterError, StringRouteInformationParser, Title, TitleController, TitleData, TitleError, View,
     ViewAnchor, ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewController,
