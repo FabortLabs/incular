@@ -197,6 +197,38 @@ macro_rules! image_option_setters {
 }
 pub(crate) use image_option_setters;
 
+/// Bundle selection for a named image asset. An absent scale uses
+/// the bundle's density variants; an explicit scale bypasses them.
+#[derive(Clone, Default)]
+pub struct ImageAssetOptions {
+    package: Option<String>,
+    scale: Option<f64>,
+    bundle: Option<std::sync::Arc<dyn incular_assets::AssetBundle>>,
+}
+
+impl ImageAssetOptions {
+    /// Reads the asset from the specified package namespace.
+    #[must_use]
+    pub fn package(mut self, package: impl Into<String>) -> Self {
+        self.package = Some(package.into());
+        self
+    }
+
+    /// Requests the exact asset with this pixel-to-logical scale.
+    #[must_use]
+    pub fn scale(mut self, scale: f64) -> Self {
+        self.scale = Some(scale);
+        self
+    }
+
+    /// Uses an explicit bundle instead of the closest inherited bundle.
+    #[must_use]
+    pub fn bundle(mut self, bundle: std::sync::Arc<dyn incular_assets::AssetBundle>) -> Self {
+        self.bundle = Some(bundle);
+        self
+    }
+}
+
 /// A declarative raster image. It retains only a shared asset handle.
 ///
 /// For an image that loads from an [`ImageProvider`](crate::ImageProvider)
@@ -234,6 +266,37 @@ impl Image {
     #[must_use]
     pub fn asset(path: impl Into<std::path::PathBuf>) -> crate::ProviderImage {
         Self::provider(crate::AssetImage::new(path))
+    }
+
+    /// Loads a named bundled asset with optional package, scale and bundle
+    /// overrides. Like Flutter's Image.asset, specifying a scale chooses an
+    /// exact provider rather than resolving density variants.
+    #[must_use]
+    pub fn asset_with_options(
+        asset: impl Into<String>,
+        options: ImageAssetOptions,
+    ) -> crate::ProviderImage {
+        let asset = asset.into();
+        let ImageAssetOptions { package, scale, bundle } = options;
+        if let Some(scale) = scale {
+            let mut provider = crate::ExactAssetImage::new(asset).scale(scale);
+            if let Some(package) = package {
+                provider = provider.package(package);
+            }
+            if let Some(bundle) = bundle {
+                provider = provider.bundle(bundle);
+            }
+            Self::provider(provider)
+        } else {
+            let mut provider = crate::AssetImage::new(asset);
+            if let Some(package) = package {
+                provider = provider.package(package);
+            }
+            if let Some(bundle) = bundle {
+                provider = provider.bundle(bundle);
+            }
+            Self::provider(provider)
+        }
     }
 
     /// Loads a local image on a native host.

@@ -8246,3 +8246,7 @@ packages/flutter/test/widgets/rtl_test.dart	9	Padding RTL	paired-match	upstream-
 packages/flutter/test/widgets/rtl_test.dart	42	Container padding/margin RTL	paired-match	upstream-rtl-padding-and-margin.md
 packages/flutter/test/widgets/rtl_test.dart	56	Container padding/margin mixed RTL/absolute	paired-match	upstream-rtl-padding-and-margin.md
 packages/flutter/test/widgets/rtl_test.dart	70	EdgeInsetsDirectional without Directionality	paired-match	upstream-rtl-padding-and-margin.md
+packages/flutter/test/widgets/image_package_asset_test.dart	9	AssetImage from package	paired-match	upstream-package-image-assets.md
+packages/flutter/test/widgets/image_package_asset_test.dart	14	ExactAssetImage from package	paired-match	upstream-package-image-assets.md
+packages/flutter/test/widgets/image_package_asset_test.dart	19	Image.asset from package	paired-match	upstream-package-image-assets.md
+packages/flutter/test/widgets/image_package_asset_test.dart	26	Image.asset from package	paired-match	upstream-package-image-assets.md

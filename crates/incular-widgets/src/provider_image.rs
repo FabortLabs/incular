@@ -111,6 +111,17 @@ impl ProviderImage {
         Self::new_erased(AnyImageProvider::new(provider))
     }
 
+    /// The configured provider before any cache-resize wrapper.
+    /// Direct playback has no provider.
+    #[must_use]
+    pub fn image_provider(&self) -> Option<&AnyImageProvider> {
+        match &self.source {
+            ImageWidgetSource::Provider(provider)
+            | ImageWidgetSource::AnimatedMemory { fallback: provider, .. } => Some(provider),
+            ImageWidgetSource::Playback(_) => None,
+        }
+    }
+
     /// An image over an already erased provider with the given options.
     pub(crate) fn from_erased(provider: AnyImageProvider, options: ImageOptions) -> Self {
         Self {
