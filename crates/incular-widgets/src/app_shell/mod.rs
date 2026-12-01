@@ -16,6 +16,7 @@ pub use app::{
     ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec,
     InitialRouteWarning, WidgetsApp, WidgetsAppController, WidgetsAppData,
 };
+pub(crate) use router::RouterBackScope;
 pub use router::{
     BackButtonDispatcher, BackCallbackSubscription, BasicRouterDelegate, ChildBackButtonDispatcher,
     ClosureRouteInformationParser, MemoryRouteInformationProvider, NavigationNotification,

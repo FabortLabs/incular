@@ -3,7 +3,11 @@
 use super::back_dispatch::{
     BackButtonDispatcher, BackDispatchReport, BackHandlerResult, BackRegistration, PopAttempt,
 };
-use crate::Widget;
+use crate::app_shell::RouterBackScope;
+use crate::{
+    BackButtonDispatcher as RouterBackDispatcher, BackCallbackSubscription,
+    ChildBackButtonDispatcher, Widget,
+};
 use incular_core::reactivity::DependencySource;
 use serde_json::Value;
 use std::{
@@ -18,10 +22,19 @@ type ResultCallback = Rc<dyn Fn(Option<Value>)>;
 type AnyResultCallback = Rc<dyn Fn(Option<&dyn Any>)>;
 type PopHandler = Rc<dyn Fn() -> PopAttempt>;
 
+type BackCallback = Rc<dyn Fn() -> bool>;
 type InstallBackRegistration = Rc<dyn Fn(&BackButtonDispatcher) -> Option<BackRegistration>>;
 
 struct MountedBackRegistration {
     binding: RefCell<Option<BackBinding>>,
+    routed: RefCell<Option<RouterBackBinding>>,
+}
+
+struct RouterBackBinding {
+    parent: RouterBackDispatcher,
+    callback: BackCallback,
+    _lease: BackCallbackSubscription,
+    _child: ChildBackButtonDispatcher,
 }
 
 struct BackBinding {
@@ -40,13 +53,38 @@ impl crate::tree::RetainedState for MountedBackRegistration {
 fn mount_back_registration(
     explicit_dispatcher: Option<BackButtonDispatcher>,
     install: InstallBackRegistration,
+    routed_callback: Option<BackCallback>,
     child: Widget,
 ) -> Widget {
     Widget::mount_scoped_builder(
         |_| MountedBackRegistration {
             binding: RefCell::new(None),
+            routed: RefCell::new(None),
         },
         move |state, context| {
+            if let (Some(callback), None) = (&routed_callback, &explicit_dispatcher)
+                && let Some(RouterBackScope(Some(parent))) = context.depend_on::<RouterBackScope>()
+            {
+                drop(state.binding.take());
+                let unchanged = state.routed.borrow().as_ref().is_some_and(|old| {
+                    old.parent.same_dispatcher(&parent) && Rc::ptr_eq(&old.callback, callback)
+                });
+                if !unchanged {
+                    drop(state.routed.take());
+                    let dispatcher = parent.create_child();
+                    let listen = callback.clone();
+                    let lease = dispatcher.add_callback(move || listen());
+                    dispatcher.take_priority();
+                    state.routed.replace(Some(RouterBackBinding {
+                        parent,
+                        callback: callback.clone(),
+                        _lease: lease,
+                        _child: dispatcher,
+                    }));
+                }
+                return child.clone();
+            }
+            drop(state.routed.take());
             let dispatcher = explicit_dispatcher
                 .clone()
                 .or_else(|| context.depend_on::<BackButtonDispatcher>());
@@ -274,6 +312,7 @@ impl From<PopScope> for Widget {
         mount_back_registration(
             value.dispatcher,
             Rc::new(move |dispatcher| Some(controller.register(dispatcher))),
+            None,
             value.child,
         )
     }
@@ -579,11 +618,13 @@ impl From<NavigatorPopHandler> for Widget {
                 let controller = controller.clone();
                 move |dispatcher| Some(controller.register_parent_guard(dispatcher))
             }),
+            None,
             child,
         );
         mount_back_registration(
             value.dispatcher,
             Rc::new(move |dispatcher| Some(controller.register(dispatcher))),
+            None,
             guard,
         )
     }
@@ -606,7 +647,7 @@ fn pop_attempt_from_report(report: BackDispatchReport) -> PopAttempt {
 /// Listens for a platform/system back button at a retained widget boundary.
 #[derive(Clone)]
 pub struct BackButtonListener {
-    callback: Option<Rc<dyn Fn() -> bool>>,
+    callback: Option<BackCallback>,
     dispatcher: Option<BackButtonDispatcher>,
     child: Widget,
 }
@@ -631,7 +672,8 @@ impl BackButtonListener {
     }
 
     /// Supplies the dispatcher used by this listener.  When omitted,
-    /// conversion looks up the nearest ambient dispatcher.
+    /// the listener uses its nearest Router's dispatcher or the ambient
+    /// Navigator dispatcher when not inside a configured Router.
     #[must_use]
     pub fn dispatcher(mut self, dispatcher: BackButtonDispatcher) -> Self {
         self.dispatcher = Some(dispatcher);
@@ -655,10 +697,14 @@ impl From<BackButtonListener> for Widget {
         };
         mount_back_registration(
             value.dispatcher,
-            Rc::new(move |dispatcher| {
+            Rc::new({
                 let callback = callback.clone();
-                Some(dispatcher.add_callback(move || callback()))
+                move |dispatcher| {
+                    let callback = callback.clone();
+                    Some(dispatcher.add_callback(move || callback()))
+                }
             }),
+            Some(callback),
             value.child,
         )
     }

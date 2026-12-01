@@ -7612,3 +7612,9 @@ packages/flutter/test/widgets/router_test.dart	234	Router throw when passing rou
 packages/flutter/test/widgets/router_test.dart	1662	Router can initialize with RouterConfig	paired-match	upstream-router-synchronous.md
 packages/flutter/test/widgets/router_test.dart	87	Simple router basic functionality - asynchronized	paired-match	upstream-router-async.md
 packages/flutter/test/widgets/router_test.dart	129	Interrupts route parsing should not crash	paired-match	upstream-router-async.md
+packages/flutter/test/widgets/router_test.dart	539	ChildBackButtonDispatcher take priority recursively	paired-match	upstream-router-back-listeners.md
+packages/flutter/test/widgets/router_test.dart	1109	BackButtonListener takes priority over root back dispatcher	paired-match	upstream-router-back-listeners.md
+packages/flutter/test/widgets/router_test.dart	1158	BackButtonListener updates callback if it has been changed	paired-match	upstream-router-back-listeners.md
+packages/flutter/test/widgets/router_test.dart	1235	BackButtonListener clears callback if it is disposed	paired-match	upstream-router-back-listeners.md
+packages/flutter/test/widgets/router_test.dart	1299	Nested backButtonListener should take priority	paired-match	upstream-router-back-listeners.md
+packages/flutter/test/widgets/router_test.dart	1352	Nested backButtonListener that returns false should call next on the line	paired-match	upstream-router-back-listeners.md

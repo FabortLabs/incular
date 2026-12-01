@@ -756,6 +756,10 @@ impl fmt::Debug for BackButtonDispatcher {
 }
 
 impl BackButtonDispatcher {
+    pub(crate) fn same_dispatcher(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.state, &other.state)
+    }
+
     /// Adds a callback.  Newer callbacks get first refusal, matching nested
     /// Flutter back-dispatcher priority.
     pub fn add_callback(&self, callback: impl Fn() -> bool + 'static) -> BackCallbackSubscription {
@@ -784,14 +788,11 @@ impl BackButtonDispatcher {
         }
     }
 
-    /// Flutter `hasCallbacks`: whether a live callback is registered.
+    /// Flutter `hasCallbacks`: whether a live callback or prioritized child
+    /// can handle a notification.
     #[must_use]
     pub fn has_callbacks(&self) -> bool {
-        self.state
-            .borrow()
-            .callbacks
-            .values()
-            .any(|callback| callback.strong_count() > 0)
+        self.state.borrow().has_callbacks()
     }
 
     /// Flutter `createChildBackButtonDispatcher`: a dispatcher for a nested
@@ -811,12 +812,24 @@ impl BackButtonDispatcher {
         if !child.is_child_of(self) {
             return;
         }
-        let target = Rc::downgrade(&child.dispatcher.state);
-        let mut state = self.state.borrow_mut();
-        state
-            .children
-            .retain(|entry| entry.strong_count() > 0 && !entry.ptr_eq(&target));
-        state.children.push(target);
+        self.prioritize_child(&child.dispatcher);
+    }
+
+    fn prioritize_child(&self, child: &Self) {
+        let target = Rc::downgrade(&child.state);
+        let ancestor = {
+            let mut state = self.state.borrow_mut();
+            state
+                .children
+                .retain(|entry| entry.strong_count() > 0 && !entry.ptr_eq(&target));
+            state.children.push(target);
+            state.parent.as_ref().and_then(Weak::upgrade)
+        };
+        // Flutter's ChildBackButtonDispatcher.deferTo promotes this branch
+        // all the way to the root without clearing its own prioritized child.
+        if let Some(state) = ancestor {
+            Self { state }.prioritize_child(self);
+        }
     }
 
     /// Flutter `forget`: stops consulting `child` before this dispatcher's
@@ -959,6 +972,15 @@ impl fmt::Debug for BackCallbackSubscription {
     }
 }
 
+impl BackDispatcherState {
+    fn has_callbacks(&self) -> bool {
+        self.callbacks
+            .values()
+            .any(|entry| entry.strong_count() > 0)
+            || self.children.iter().any(|entry| entry.strong_count() > 0)
+    }
+}
+
 impl Drop for BackCallbackSubscription {
     fn drop(&mut self) {
         let Some(dispatcher) = self.dispatcher.upgrade() else {
@@ -967,11 +989,7 @@ impl Drop for BackCallbackSubscription {
         let (parent, platform_observer) = {
             let mut state = dispatcher.borrow_mut();
             state.callbacks.remove(&self.id);
-            let empty = !state
-                .callbacks
-                .values()
-                .any(|callback| callback.strong_count() > 0);
-            if empty {
+            if !state.has_callbacks() {
                 (
                     state.parent.as_ref().and_then(Weak::upgrade),
                     state.platform_observer.take(),
@@ -1389,7 +1407,7 @@ struct RouterRuntime<T: 'static> {
     provider: Option<Rc<dyn RouteInformationProvider>>,
     parser: Option<Rc<dyn RouteInformationParser<T>>>,
     delegate: Rc<dyn RouterDelegate<T>>,
-    back_dispatcher: BackButtonDispatcher,
+    back_dispatcher: Option<BackButtonDispatcher>,
     restoration: Option<RouterRestoration>,
     listeners: NavigationNotificationListeners,
     current: Option<RouteInformation>,
@@ -1462,12 +1480,11 @@ impl SubscriptionKeepAlive {
 impl<T: 'static> RouterRuntime<T> {
     fn new(router: Router<T>) -> Rc<RefCell<Self>> {
         let config = router.config;
-        let back_dispatcher = config.back_button_dispatcher.clone().unwrap_or_default();
         let runtime = Rc::new(RefCell::new(Self {
             provider: config.route_information_provider,
             parser: config.route_information_parser,
             delegate: config.router_delegate,
-            back_dispatcher,
+            back_dispatcher: config.back_button_dispatcher,
             restoration: router.restoration,
             listeners: router.listeners,
             current: None,
@@ -1505,10 +1522,12 @@ impl<T: 'static> RouterRuntime<T> {
         };
 
         let weak_runtime = Rc::downgrade(&runtime);
-        let back_subscription = runtime.borrow().back_dispatcher.add_callback(move || {
-            weak_runtime
-                .upgrade()
-                .is_some_and(|runtime| Self::handle_back(&runtime))
+        let back_subscription = runtime.borrow().back_dispatcher.as_ref().map(|dispatcher| {
+            dispatcher.add_callback(move || {
+                weak_runtime
+                    .upgrade()
+                    .is_some_and(|runtime| Self::handle_back(&runtime))
+            })
         });
 
         {
@@ -1521,9 +1540,11 @@ impl<T: 'static> RouterRuntime<T> {
             state
                 .subscriptions
                 .push(SubscriptionKeepAlive::Delegate(delegate_subscription));
-            state
-                .subscriptions
-                .push(SubscriptionKeepAlive::Back(back_subscription));
+            if let Some(subscription) = back_subscription {
+                state
+                    .subscriptions
+                    .push(SubscriptionKeepAlive::Back(subscription));
+            }
         }
         Self::initialize(&runtime);
         runtime
@@ -2122,7 +2143,7 @@ impl<T: 'static> RouterRuntime<T> {
     }
 
     fn build_widget(runtime: &Rc<RefCell<Self>>) -> Widget {
-        let (delegate, current_route, revision) = {
+        let (delegate, current_route, revision, back_dispatcher) = {
             let state = runtime.borrow();
             for subscription in &state.subscriptions {
                 subscription.touch();
@@ -2131,6 +2152,7 @@ impl<T: 'static> RouterRuntime<T> {
                 state.delegate.clone(),
                 state.current.clone(),
                 state.revision.get(),
+                state.back_dispatcher.clone(),
             )
         };
         // Delegate queries are application code and run outside the borrow.
@@ -2139,9 +2161,17 @@ impl<T: 'static> RouterRuntime<T> {
             can_pop: delegate.current_configuration().is_some(),
             revision,
         };
-        Widget::environment_scope(data, delegate.build())
+        Widget::environment_scope(
+            RouterBackScope(back_dispatcher),
+            Widget::environment_scope(data, delegate.build()),
+        )
     }
 }
+
+/// The nearest router's dispatcher, including routers without one so nested
+/// listeners never bind to a more distant router by mistake.
+#[derive(Clone)]
+pub(crate) struct RouterBackScope(pub(crate) Option<BackButtonDispatcher>);
 
 /// Ambient router state installed above a delegate's current route subtree.
 #[derive(Clone, Debug, PartialEq)]
