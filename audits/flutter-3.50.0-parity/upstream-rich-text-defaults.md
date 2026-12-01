@@ -14,3 +14,20 @@ raw-view fixture. LookupBoundary hides that view from the fallback
 query, so a raw view under an ambient 3× runtime gets 1×. A separate
 control keeps the usual inheritance across LookupBoundary: an
 explicit ancestor MediaQuery still supplies 4×.
+
+## Handlerless spans and pronunciation
+
+The pinned :11, :50, and :114 registrations passed. Rust's
+`TextSpanGesture::without_handler` keeps the literal span boundaries:
+the semantic children are `root`, `one`, `two`, `three` with no
+activation or long-press actions. A tap over a passive span still
+reaches the enclosing gesture instead of entering the arena for a
+callback that does not exist. The declared recognizer still supplies
+Flutter's default click cursor.
+
+With an actual zero-size inline child between literal spans,
+the three spoken labels `root`, `one`, and `three` retain their
+separate UTF-16 ranges (0..4, 0..3, 0..5), including their inherited
+es-MX language or spell-out flag. Twelve focused native tests
+passed; the neighboring live tap, long-press, and double-tap
+handlers still expose and execute their proper actions.

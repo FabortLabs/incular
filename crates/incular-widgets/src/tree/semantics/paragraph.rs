@@ -405,7 +405,8 @@ impl WidgetTree {
             // final visual selection box's direction to the next fragment.
             let fragment_direction = current_direction;
             current_direction = trailing_direction;
-            let action = gesture.as_ref().map(|gesture| match gesture.kind {
+            let active_gesture = gesture.as_ref().filter(|gesture| gesture.has_handler());
+            let action = active_gesture.map(|gesture| match gesture.kind {
                 TextSpanGestureKind::LongPress => SemanticActionKind::LongPress,
                 TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap => SemanticActionKind::Activate,
             });
@@ -417,7 +418,7 @@ impl WidgetTree {
             let hidden = paint_clip.is_some_and(|clip| !semantic_clip_overlaps(clip, bounds));
             let node = SemanticNode {
                 id: parent,
-                role: if gesture.as_ref().is_some_and(|gesture| {
+                role: if active_gesture.is_some_and(|gesture| {
                     matches!(gesture.kind, TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap)
                 }) {
                     SemanticRole::Link
@@ -449,7 +450,7 @@ impl WidgetTree {
                 self.semantics.insert(node)
             };
             self.paragraph_semantic_targets
-                .insert(id, (paragraph, gesture.clone()));
+                .insert(id, (paragraph, active_gesture.cloned()));
             current.push(id);
             child_ids.push(id);
         }

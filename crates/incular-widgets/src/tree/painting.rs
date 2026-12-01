@@ -165,10 +165,11 @@ impl PointerHitTest {
             return None;
         }
         let hit = self.pointer_spans.first()?;
+        let gesture = hit.span.text_span().gesture.as_ref().filter(|gesture| gesture.has_handler())?;
         Some(ParagraphGestureHit {
             owner: hit.element,
             span: hit.span.index,
-            gesture: hit.span.text_span().gesture.clone()?,
+            gesture: gesture.clone(),
         })
     }
 

@@ -7931,3 +7931,6 @@ packages/flutter/test/widgets/selectable_region_test.dart	989	SelectableRegion d
 packages/flutter/test/widgets/rich_text_test.dart	240	RichText propagates devicePixelRatio	paired-match	upstream-rich-text-defaults.md#device-pixel-ratio
 packages/flutter/test/widgets/rich_text_test.dart	268	RichText propagates devicePixelRatio from View	paired-match	upstream-rich-text-defaults.md#device-pixel-ratio
 packages/flutter/test/widgets/rich_text_test.dart	293	RichText defaults to 1.0 devicePixelRatio when no View or MediaQuery is present	paired-match	upstream-rich-text-defaults.md#device-pixel-ratio
+packages/flutter/test/widgets/rich_text_test.dart	11	RichText with recognizers without handlers does not throw	paired-match	upstream-rich-text-defaults.md#handlerless-spans-and-pronunciation
+packages/flutter/test/widgets/rich_text_test.dart	50	TextSpan Locale works	paired-match	upstream-rich-text-defaults.md#handlerless-spans-and-pronunciation
+packages/flutter/test/widgets/rich_text_test.dart	114	TextSpan spellOut works	paired-match	upstream-rich-text-defaults.md#handlerless-spans-and-pronunciation

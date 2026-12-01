@@ -138,21 +138,35 @@ pub enum TextSpanGestureKind {
     DoubleTap,
 }
 
-/// One retained span recognizer and the callback it invokes.
+/// One retained span recognizer and its optional callback.
 #[derive(Clone)]
 pub struct TextSpanGesture {
     pub kind: TextSpanGestureKind,
-    callback: Arc<dyn Fn() + Send + Sync>,
+    callback: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl TextSpanGesture {
     #[must_use]
     pub fn new(kind: TextSpanGestureKind, callback: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { kind, callback: Arc::new(callback) }
+        Self { kind, callback: Some(Arc::new(callback)) }
+    }
+
+    /// Keeps the span's recognizer and literal semantics boundary without
+    /// competing for input or exposing an accessibility action.
+    #[must_use]
+    pub const fn without_handler(kind: TextSpanGestureKind) -> Self {
+        Self { kind, callback: None }
+    }
+
+    #[must_use]
+    pub const fn has_handler(&self) -> bool {
+        self.callback.is_some()
     }
 
     pub fn invoke(&self) {
-        (self.callback)();
+        if let Some(callback) = &self.callback {
+            callback();
+        }
     }
 }
 
@@ -164,7 +178,12 @@ impl fmt::Debug for TextSpanGesture {
 
 impl PartialEq for TextSpanGesture {
     fn eq(&self, other: &Self) -> bool {
-        self.kind == other.kind && Arc::ptr_eq(&self.callback, &other.callback)
+        self.kind == other.kind
+            && match (&self.callback, &other.callback) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 

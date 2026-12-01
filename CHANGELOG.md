@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Rich text accepts span recognizers without handlers. Their literal
+  labels stay separate without creating empty gesture or accessibility actions.
+
 - The focused-editor system menu can use caller-supplied items and
   callbacks while anchoring to the editor's current selection.
 
