@@ -407,8 +407,9 @@ pub use navigation::{
     BackRegistration, ModalBarrier, NavigatorPopHandler, NavigatorPopHandlerController,
     OptionalColorAnimation,
     PageStorage, PageStorageBucket, PageStorageIdentifier, PageStorageKey, PopAttempt, PopScope,
-    PopScopeController, RootRestorationScope, UnmanagedRestorationScope,
-    current_page_storage_bucket, current_restoration_scope,
+    PopScopeController, RestorationScopeUnavailable, RootRestorationScope,
+    UnmanagedRestorationScope, current_page_storage_bucket, current_restoration_scope,
+    require_restoration_scope,
 };
 pub use navigation_scopes::{OverlayHost, OverlayPortal, OverlayPortalController};
 pub use notification::{LayoutChangedNotification, NotificationDispatcher};

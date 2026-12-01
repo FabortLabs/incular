@@ -66,6 +66,19 @@ pub fn current_restoration_scope(context: &BuildContext<'_>) -> Option<CoreResto
     }
 }
 
+/// Restoration is unavailable because no enabled scope is visible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("State restoration must be enabled for a RestorationScope to exist")]
+pub struct RestorationScopeUnavailable;
+
+/// Requires an enabled restoration scope and registers the same dependency as
+/// [`current_restoration_scope`]. A nearer disabled scope masks enabled ancestors.
+pub fn require_restoration_scope(
+    context: &BuildContext<'_>,
+) -> Result<CoreRestorationScope, RestorationScopeUnavailable> {
+    current_restoration_scope(context).ok_or(RestorationScopeUnavailable)
+}
+
 pub(crate) fn render_restoration_scope(
     context: &incular_core::BuildContext,
 ) -> Option<CoreRestorationScope> {

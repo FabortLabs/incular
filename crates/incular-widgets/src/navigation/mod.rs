@@ -24,5 +24,8 @@ pub use pop_scopes::{
     BackButtonListener, NavigatorPopHandler, NavigatorPopHandlerController, PopScope,
     PopScopeController,
 };
-pub use restoration::{RootRestorationScope, UnmanagedRestorationScope, current_restoration_scope};
+pub use restoration::{
+    RestorationScopeUnavailable, RootRestorationScope, UnmanagedRestorationScope,
+    current_restoration_scope, require_restoration_scope,
+};
 pub(crate) use restoration::{RestorationEnvironment, render_restoration_scope};

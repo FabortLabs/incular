@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- `require_restoration_scope` reports when a widget needs restoration but
+  no enabled scope is visible, and tracks the same scope dependency as
+  the optional lookup.
+
 - Retained element diagnostics report measured constraints, size, and
   offset, with layout and paint state at the debug level.
 
