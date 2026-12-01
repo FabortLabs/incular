@@ -38,3 +38,13 @@ the viewport. It still verifies that compositor-only scrolling neither
 relays out nor rebuilds and leaves 128 static siblings unchanged.
 Fifty-eight focused native checks passed across six targets, together
 with the eight originals and two supplemental Flutter checks.
+
+## Mounted point dispatch across a pinned header
+
+A supplemental probe dispatches real semantic tap actions with the viewport
+at offset 150. The pin occupies (0, 0)–(800, 56). The first 200px row still
+has an accessible exposed strip at (0, 56)–(800, 150). Flutter and Incular
+published those exact world-space bounds. A point at (20, 25) runs only the
+header callback; (20, 80) runs only the row callback; (800, 80) is outside
+both. The pinned Flutter probe and 25 focused native runtime tests passed.
+This is additional validation, not another upstream registration.
