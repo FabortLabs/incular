@@ -8063,3 +8063,8 @@ packages/flutter/test/widgets/sliver_semantics_test.dart	606	SemanticsNodes of a
 packages/flutter/test/widgets/sliver_semantics_test.dart	714	Slivers fully covered by another overlapping sliver are hidden (reverse)	paired-match	upstream-sliver-semantics-visibility.md
 packages/flutter/test/widgets/sliver_semantics_test.dart	823	Slivers fully covered by another overlapping sliver are hidden (with center sliver)	paired-match	upstream-sliver-semantics-visibility.md
 packages/flutter/test/widgets/view_test.dart	122	cannot have multiple views with same FlutterView	paired-match	upstream-explicit-view-identity.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	25	SnapshotWidget can rasterize child	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	64	Changing devicePixelRatio does not repaint if snapshotting is not enabled	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	103	Changing devicePixelRatio forces raster regeneration	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	144	SnapshotWidget paints its child as a single picture layer	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	200	RenderSnapshotWidget does not error on rasterization of child with empty size	reference-ran-incular-open	upstream-snapshot-widget.md

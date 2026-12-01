@@ -16,7 +16,8 @@ use crate::{
     Stack, StackFit, Widget,
 };
 
-/// Renders its child into a retained raster snapshot for performance optimization.
+/// Isolates the child's painting. The current implementation provides a
+/// repaint boundary; it does not yet freeze the child into a raster.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct SnapshotWidget {
     #[builder(setter(into))]
