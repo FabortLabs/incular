@@ -7915,3 +7915,16 @@ packages/flutter/test/widgets/system_context_menu_test.dart	780	can use custom m
 packages/flutter/test/widgets/system_context_menu_test.dart	907	system context menu auto-closes after custom action	paired-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	979	can trigger custom menu action through platform channel message	paired-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	1054	two TextFields can have different custom SystemContextMenu items	paired-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
+packages/flutter/test/widgets/selectable_region_test.dart	233	mouse selection single click sends correct events	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	272	mouse double click sends select-word event	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	302	touch double click sends select-word event	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	329	Does not crash when using Navigator pages	paired-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	356	can draw handles when they are at rect boundaries	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	385	touch does not accept drag	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	715	mouse single-click selection collapses the selection	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	751	touch long press sends select-word event	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	859	touch long press and drag sends correct events	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	891	touch long press cancel does not send ClearSelectionEvent	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	919	scrolling after the selection does not send ClearSelectionEvent	paired-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	960	mouse long press does not send select-word event	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	989	SelectableRegion does not crash at zero area	paired-match	upstream-selectable-region-pointer-events.md

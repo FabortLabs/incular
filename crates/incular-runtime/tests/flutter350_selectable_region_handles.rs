@@ -1082,3 +1082,127 @@ fn paragraph_fade_keeps_both_mounted_selection_handles_after_its_text() {
         );
     }
 }
+
+fn selection_event_scene(platform: TargetPlatform) -> (Scene, SelectionAreaController) {
+    let controller = SelectionAreaController::new();
+    let text = Widget::from(
+        Text::new("How are you?").style(TextStyle::new().font_family("monospace").font_size(48.)),
+    )
+    .with_key("text");
+    let scene = Scene::mount_configured(
+        platform,
+        Align::new(Alignment::CENTER, text).into(),
+        "text",
+        |region| region,
+        |region| region.controller(controller.clone()),
+    );
+    (scene, controller)
+}
+
+#[test]
+fn mouse_drag_keeps_the_first_contact_as_the_anchor_and_only_moves_the_end() {
+    let (mut scene, controller) = selection_event_scene(TargetPlatform::Linux);
+    let pointer = |scene: &mut Scene, phase, off| {
+        let at = scene.position(scene.label, off, false);
+        scene.pointer_kind_at(phase, at, PointerDeviceKind::Mouse);
+    };
+    pointer(&mut scene, PointerPhase::Down, 8);
+    pointer(&mut scene, PointerPhase::Move, 4);
+    assert_eq!(scene.selection(), TextSelection::new(8, 4));
+    assert_eq!(controller.selected_text(), "are ");
+    pointer(&mut scene, PointerPhase::Move, 1);
+    assert_eq!(scene.selection(), TextSelection::new(8, 1));
+    assert_eq!(controller.selected_text(), "ow are ");
+    pointer(&mut scene, PointerPhase::Up, 1);
+    scene.settle();
+    assert_eq!(scene.selection(), TextSelection::new(8, 1));
+
+    pointer(&mut scene, PointerPhase::Down, 6);
+    scene.frame(500);
+    pointer(&mut scene, PointerPhase::Up, 6);
+    scene.frame(300);
+    assert_eq!(scene.selection(), TextSelection::collapsed(6));
+    assert_eq!(
+        controller.selection().status,
+        incular_widgets::SelectionStatus::Collapsed
+    );
+}
+
+#[test]
+fn a_double_activation_selects_the_containing_word_with_mouse_or_touch() {
+    for kind in [PointerDeviceKind::Mouse, PointerDeviceKind::Touch] {
+        let (mut scene, controller) = selection_event_scene(TargetPlatform::Android);
+        let at = scene.position(scene.label, 5, false);
+        scene.pointer_kind_at(PointerPhase::Down, at, kind);
+        scene.frame(5);
+        scene.pointer_kind_at(PointerPhase::Up, at, kind);
+        scene.frame(100);
+        scene.pointer_kind_at(PointerPhase::Down, at, kind);
+        scene.frame(5);
+        scene.pointer_kind_at(PointerPhase::Up, at, kind);
+        scene.settle();
+        assert_eq!(scene.selection(), TextSelection::new(4, 7), "{kind:?}");
+        assert_eq!(controller.selected_text(), "are", "{kind:?}");
+    }
+}
+
+#[test]
+fn touch_drag_waits_for_a_long_press_and_extends_by_whole_words_after_it() {
+    let (mut scene, controller) = selection_event_scene(TargetPlatform::Android);
+    scene.pointer(PointerPhase::Down, 5);
+    scene.frame(20);
+    scene.pointer(PointerPhase::Move, 10);
+    scene.pointer(PointerPhase::Up, 10);
+    scene.settle();
+    assert!(!controller.selection().has_selection());
+
+    scene.pointer(PointerPhase::Down, 5);
+    scene.frame(500);
+    assert_eq!(controller.selected_text(), "are");
+    assert_eq!(scene.selection(), TextSelection::new(4, 7));
+    scene.pointer(PointerPhase::Move, 9);
+    scene.pointer(PointerPhase::Up, 9);
+    scene.settle();
+    assert_eq!(controller.selected_text(), "are you");
+    assert_eq!(scene.selection(), TextSelection::new(4, 11));
+}
+
+#[test]
+fn a_canceled_long_press_preserves_its_selected_word_without_notifying_clear() {
+    let (mut scene, controller) = selection_event_scene(TargetPlatform::Android);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    controller.set_selection_changed_listener({
+        let changes = changes.clone();
+        move |value| changes.borrow_mut().push(value.map(|text| text.plain_text))
+    });
+    scene.pointer(PointerPhase::Down, 5);
+    scene.frame(500);
+    assert_eq!(scene.selection(), TextSelection::new(4, 7));
+    scene.pointer(PointerPhase::Cancel, 5);
+    scene.settle();
+    assert_eq!(scene.selection(), TextSelection::new(4, 7));
+    assert_eq!(*changes.borrow(), [Some("are".to_owned())]);
+}
+
+#[test]
+fn both_handles_mount_at_the_texts_outer_selection_edges() {
+    let label = Widget::from(Text::new("Boundary").style(TextStyle::new().font_size(44.)))
+        .with_key("boundary text");
+    let mut scene = Scene::mount(
+        TargetPlatform::Android,
+        Align::new(Alignment::CENTER, label).into(),
+        "boundary text",
+        |region| region,
+    );
+    scene.pointer(PointerPhase::Down, 3);
+    scene.frame(500);
+    scene.pointer(PointerPhase::Up, 3);
+    scene.settle();
+    assert_eq!(scene.selection(), TextSelection::new(0, 8));
+    let handles = scene.handles().handles().unwrap();
+    let x_start = scene.position(scene.label, 0, true).x;
+    let x_end = scene.position(scene.label, 8, true).x;
+    assert!((handles.start.anchor.x - x_start).abs() < 0.01);
+    assert!((handles.end.unwrap().anchor.x - x_end).abs() < 0.01);
+    assert!(scene.visible("start") && scene.visible("end"));
+}

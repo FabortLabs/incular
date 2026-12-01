@@ -950,6 +950,14 @@ impl Widget {
                 semantics: None,
             })
         };
+        if let (Some(menu_builder), Some(handle_builder)) = (&builder, &handle_builder) {
+            return super::super::editable_overlays::with_region_accessories(
+                move |menu, handles| create(Some(menu), Some(handles)),
+                menu_builder.clone(),
+                handle_builder.clone(),
+                magnifier,
+            );
+        }
         let with_handles = move |menu: Option<Rc<crate::context_menu::TextContextMenuState>>| {
             if let Some(builder) = &handle_builder {
                 let create = create.clone();
@@ -964,8 +972,6 @@ impl Widget {
             }
         };
         if let Some(builder) = builder {
-            // Keep the toolbar above the handle portal for both paint and hit
-            // testing, including when Android opens both in the same frame.
             crate::context_menu::with_text_context_menu(
                 move |state| with_handles(Some(state)), builder,
             )

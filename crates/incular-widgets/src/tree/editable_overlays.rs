@@ -176,6 +176,61 @@ fn configure(spec: &mut TextFieldSpec, previous: Option<&TextFieldSpec>) {
     }));
 }
 
+struct RegionAccessories {
+    menu: Rc<TextContextMenuState>,
+    handles: Rc<TextSelectionHandlesState>,
+}
+
+impl RetainedState for RegionAccessories {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.menu.dispose();
+    }
+
+    fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
+        self.menu.rebind_revision(revision.clone());
+        self.handles.rebind_revision(revision);
+    }
+}
+
+/// Give both accessories one retained owner and one ordered set of children.
+/// The handle portals are built and painted first; the toolbar is above them
+/// even when a release makes all three visible in the same frame.
+pub(super) fn with_region_accessories(
+    child: impl Fn(Rc<TextContextMenuState>, Rc<TextSelectionHandlesState>) -> Widget + 'static,
+    menu_builder: EditableTextContextMenuBuilder,
+    handle_builder: crate::TextSelectionHandleBuilder,
+    magnifier: TextMagnifierConfiguration,
+) -> Widget {
+    let collapsed = TextSelectionHandleLayout::standard(SelectionHandleType::Collapsed);
+    let handle_builder = HandleOverlayBuilder::Individual(handle_builder);
+    Widget::mount_scoped_builder(
+        move |revision| RegionAccessories {
+            menu: Rc::new(TextContextMenuState::new(revision.clone())),
+            handles: Rc::new(TextSelectionHandlesState::new(revision, collapsed)),
+        },
+        move |state, _| {
+            let position = |portal| {
+                Positioned::new(portal).left(0.).top(0.).width(0.).height(0.).into()
+            };
+            Stack::new([
+                child(state.menu.clone(), state.handles.clone()),
+                position(editable_handles_portal(
+                    &state.handles,
+                    &handle_builder,
+                    collapsed,
+                    &magnifier,
+                )),
+                position(editable_toolbar_portal(&state.menu, Some(&menu_builder), None)),
+            ])
+            .fit(StackFit::Passthrough)
+            .clip_behavior(incular_config::Clip::None)
+            .into()
+        },
+    )
+}
+
 pub(super) fn dispose(widget: &Widget) {
     if let WidgetKind::TextField(spec) = widget.kind()
         && spec.mounted_overlays.is_some()

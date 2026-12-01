@@ -636,6 +636,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Selectable regions build both selection handles before their toolbar
+  when the same release opens all three.
+
 - A supported iOS editor now includes the Live Text action in its native
   system menu when its caret and text-input state allow it.
 

@@ -90,3 +90,171 @@ fn a_drag_to_the_bottom_right_includes_the_final_newline() {
     );
     assert_eq!(controller.selected_text(), TEXT);
 }
+
+#[test]
+fn scrolling_a_parent_does_not_clear_a_retained_touch_selection() {
+    use incular_config::TargetPlatform;
+    use incular_core::{PRIMARY_POINTER_BUTTON, time::Instant};
+    use incular_scroll::ScrollController;
+    use incular_widgets::{Align, Alignment, Column, SingleChildScrollView};
+    use std::time::Duration;
+
+    let area = SelectionAreaController::new();
+    let scroll = ScrollController::new();
+    let mut runtime = Runtime::new(
+        Directionality::new(
+            TextDirection::Ltr,
+            SingleChildScrollView::new(Column::new([
+                Widget::from(
+                    SelectableRegion::new(Align::new(
+                        Alignment::TOP_LEFT,
+                        Widget::from(Text::new("are").style(TextStyle::new().font_size(48.)))
+                            .with_key("scroll selection"),
+                    ))
+                    .controller(area.clone()),
+                ),
+                Widget::from(SizedBox::new().height(2000.)),
+            ]))
+            .controller(scroll.clone()),
+        )
+        .into(),
+    )
+    .unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Android);
+    let now = Instant::now();
+    let frame = |runtime: &mut Runtime, elapsed| {
+        runtime
+            .run_frame_at(
+                Constraints::tight(VIEW),
+                now + Duration::from_millis(elapsed),
+            )
+            .unwrap();
+    };
+    frame(&mut runtime, 0);
+    let tree = runtime.tree();
+    let label = tree.element_with_key(&"scroll selection".into()).unwrap();
+    let bounds = tree.element_bounds(label).unwrap();
+    let at = bounds.origin + Offset::new(bounds.size.width * 0.5, bounds.size.height * 0.5);
+    let contact = |runtime: &mut Runtime, phase, millis| {
+        let _ = runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer: 1,
+                device: 9,
+                kind: PointerDeviceKind::Touch,
+                position: at,
+                phase,
+                buttons: if phase == PointerPhase::Down {
+                    PRIMARY_POINTER_BUTTON
+                } else {
+                    0
+                },
+                button: Some(PRIMARY_POINTER_BUTTON),
+                sample: PointerSampleMetadata::default(),
+            },
+            now + Duration::from_millis(millis),
+        );
+    };
+    contact(&mut runtime, PointerPhase::Down, 1);
+    frame(&mut runtime, 502);
+    contact(&mut runtime, PointerPhase::Up, 503);
+    frame(&mut runtime, 520);
+    assert_eq!(area.selected_text(), "are");
+    let _ = runtime.handle_input_at(
+        InputEvent::ScrollAt {
+            position: Offset::new(200., 300.),
+            delta: Offset::new(0., 90.),
+        },
+        now + Duration::from_millis(530),
+    );
+    frame(&mut runtime, 546);
+    assert_eq!(scroll.offset(), 90.);
+    assert_eq!(area.selected_text(), "are");
+    assert_eq!(
+        area.selection().range,
+        Some(SelectedContentRange::new(0, 3))
+    );
+}
+
+#[test]
+fn mounting_a_selectable_region_at_zero_area_is_safe() {
+    let region = Widget::from(SelectableRegion::new(SizedBox::shrink())).with_key("empty region");
+    let runtime = mounted(Center::new(SizedBox::square(0.).child(region)));
+    let tree = runtime.tree();
+    let element = tree.element_with_key(&"empty region".into()).unwrap();
+    assert_eq!(tree.element_layout_size(element), Some(Size::ZERO));
+}
+
+#[test]
+fn a_declarative_page_can_cover_a_selectable_region_without_layout_errors() {
+    use incular_core::time::Instant;
+    use incular_navigation::{Navigator, Page, PageKey};
+    use incular_runtime::RouteOutlet;
+    use incular_widgets::{Column, SelectionEvent};
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    let navigator = Navigator::new();
+    navigator.set_on_did_remove_page(|_| {});
+    let selection = SelectionAreaController::new();
+    let covered = Widget::from(Text::new("selectable")).with_key("covered text");
+    let background = Page::new(
+        "background",
+        Column::new([
+            Widget::from(Text::new("How are you?")),
+            Widget::from(
+                SelectableRegion::new(SizedBox::square(100.).child(covered))
+                    .controller(selection.clone()),
+            ),
+            Widget::from(Text::new("Fine, thank you.")),
+        ]),
+    )
+    .key(PageKey::new("background").unwrap());
+    let foreground = Page::new(
+        "foreground",
+        Widget::from(Text::new("Foreground Page")).with_key("foreground label"),
+    )
+    .key(PageKey::new("foreground").unwrap());
+    navigator.set_declarative_pages([background.clone()]).unwrap();
+
+    let mut runtime =
+        Runtime::new(Directionality::new(TextDirection::Ltr, SizedBox::shrink()).into()).unwrap();
+    let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+        &navigator,
+        &runtime.spawner().scope(),
+    )));
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(
+            root,
+            Directionality::new(TextDirection::Ltr, outlet.borrow().widget()).into(),
+        )
+        .unwrap();
+    let now = Instant::now();
+    runtime.run_frame_at(Constraints::tight(VIEW), now).unwrap();
+    RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+    let label = runtime.tree().element_with_key(&"covered text".into()).unwrap();
+    runtime
+        .tree_mut()
+        .dispatch_paragraph_selection_event(label, SelectionEvent::SelectAll)
+        .unwrap();
+    assert_eq!(selection.selected_text(), "selectable");
+
+    navigator
+        .set_declarative_pages([background, foreground])
+        .unwrap();
+    for millis in [1, 17, 350] {
+        RouteOutlet::present_frame_at(
+            &outlet,
+            &mut runtime,
+            Constraints::tight(VIEW),
+            now + Duration::from_millis(millis),
+        )
+        .unwrap();
+    }
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"foreground label".into())
+            .is_some()
+    );
+    runtime.tree().verify_invariants().unwrap();
+}
