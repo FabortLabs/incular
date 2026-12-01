@@ -21,9 +21,7 @@ Flutter supplies separate regular, dialog, tooltip, popup, and
 satellite controller classes. Incular has a generic native auxiliary
 view rather than those four public auxiliary controller families.
 Views are configured individually through the native window host.
-Equivalent aspects of generic side views are partial comparisons,
-not proof of subtype constructors, modal behavior, focusability,
-or authority over one of the special controllers. In particular,
+The getter comparisons below establish the identity and type difference. Other partially compared aspects are not proof of subtype constructors, modal behavior, focusability, or authority over one of the special controllers. In particular,
 some pinned stub controllers are already activated, whereas Incular
 awaits a native focus event instead of synthesizing activation.
 
@@ -43,3 +41,38 @@ factory or its controller-creation methods.
 The original native scope tests separately cover regular windows,
 hosted metrics and a confirmed destruction notification in
 [upstream-native-window-scope.md](upstream-native-window-scope.md).
+
+
+## Required and optional auxiliary scope identity
+
+The eight unchanged registrations :496/:516/:536/:556 and
+:598/:618/:640/:660 passed. Flutter's required and optional getters
+return its corresponding dialog, tooltip, popup or satellite controller.
+This is a type contract, not evidence that a regular window may
+substitute for each specialized controller.
+
+The eight focused native tests passed. Four actual side-window records
+are created through application host requests. Each attached subtree
+resolves its own live window ID and equal required/optional scope
+snapshots; ownership, individual metrics, focus acknowledgment and
+close are tracked against that same ID rather than the parent's ID.
+An unhosted lookup does not invent a view. Updating an opted-in
+positioning policy moves the existing side-view request without
+creating another window. There is still no separate native modal
+dialog, tooltip, popup or satellite controller object exposed by
+these lookups, so all eight registrations are paired mismatches.
+
+```sh
+r=audits/flutter-3.50.0-parity/run-reference-linux.sh
+prefix='Windowing isWindowingEnabled is true'
+for getter in of maybeOf; do
+  bash "$r" upstream widgets/windowing_test.dart \
+    "$prefix Can access WindowScope.$getter for dialog windows" \
+    "$prefix Can access WindowScope.$getter for tooltip windows" \
+    "$prefix Can access WindowScope.$getter for popup windows" \
+    "$prefix Can access WindowScope.$getter for satellite windows"
+done
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_auxiliary_window_scope --test flutter350_view_anchor_native_host \
+  -- --test-threads=1
+```
