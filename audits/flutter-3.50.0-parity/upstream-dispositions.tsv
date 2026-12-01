@@ -8105,3 +8105,5 @@ packages/flutter/test/widgets/sliver_tree_test.dart	821	TreeSliverNode should cl
 packages/flutter/test/widgets/sliver_tree_test.dart	897	TreeSliver and PinnedHeaderSliver can render correctly when used together.	paired-match	upstream-widget-tree-sliver-controller.md#node-metadata-insertion-collapse-and-pixels
 packages/flutter/test/widgets/sliver_tree_test.dart	968	TreeSliver renders correctly after scrolling.	paired-match	upstream-widget-tree-sliver-controller.md#node-metadata-insertion-collapse-and-pixels
 packages/flutter/test/widgets/debug_test.dart	273	debugCreator of layers should not be null	paired-match	upstream-widget-debug-diagnostics.md#compositing-layer-creators
+packages/flutter/test/widgets/debug_test.dart	12	debugChildrenHaveDuplicateKeys control test	paired-match	upstream-widget-debug-diagnostics.md#duplicate-widget-keys
+packages/flutter/test/widgets/debug_test.dart	38	debugItemsHaveDuplicateKeys control test	paired-match	upstream-widget-debug-diagnostics.md#duplicate-widget-keys

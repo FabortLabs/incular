@@ -19,3 +19,15 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/debug_
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_layer_debug_creator -- --test-threads=1
 ```
+
+## Duplicate widget keys
+
+The two original duplicate-key cases (`widgets/debug_test.dart:12,38`)
+and the authored Flutter probe passed. Incular's checked debug helpers
+and mounted sibling validation share the same first-duplicate detector.
+Native tests verify the default parent description and key in the mount
+error, a caller-provided prefix, first-repeat order beyond the inline key
+buffer, and that the same key under two different parents is legal.
+Diagnostic substance and line breaks are checked; adaptive wrapping is
+not separately tested. The focused duplicate and global key run passed
+all 17 tests.

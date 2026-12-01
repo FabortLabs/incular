@@ -368,6 +368,7 @@ fn key_description(key: &Key) -> String {
             }
         }
         Key::Value(value) => format!("[<{value}>]"),
+        Key::String(value) => format!("[<'{value}'>]"),
         _ => format!("{key:?}"),
     }
 }
@@ -445,7 +446,138 @@ pub(super) fn sibling_parent_description(parent: &Widget) -> Box<str> {
         });
         description.push(')');
     }
+    if let WidgetKind::Flex {
+        axis,
+        main_axis_alignment,
+        main_axis_size,
+        cross_axis_alignment,
+        text_direction,
+        vertical_direction,
+        text_baseline,
+        clip_behavior,
+        spacing,
+        ..
+    } = parent.kind()
+    {
+        use std::fmt::Write as _;
+        fn enum_name(value: impl std::fmt::Debug) -> String {
+            let mut name = format!("{value:?}");
+            name[..1].make_ascii_lowercase();
+            name
+        }
+        let _ = write!(
+            description,
+            "(direction: {}, mainAxisAlignment: {}",
+            enum_name(axis),
+            enum_name(main_axis_alignment)
+        );
+        if *main_axis_size != incular_config::MainAxisSize::Max {
+            let _ = write!(description, ", mainAxisSize: {}", enum_name(main_axis_size));
+        }
+        let _ = write!(
+            description,
+            ", crossAxisAlignment: {}",
+            enum_name(cross_axis_alignment)
+        );
+        if let Some(direction) = text_direction {
+            let _ = write!(description, ", textDirection: {}", enum_name(direction));
+        }
+        if *vertical_direction != incular_config::VerticalDirection::Down {
+            let _ = write!(
+                description,
+                ", verticalDirection: {}",
+                enum_name(vertical_direction)
+            );
+        }
+        if let Some(baseline) = text_baseline {
+            let _ = write!(description, ", textBaseline: {}", enum_name(baseline));
+        }
+        if *clip_behavior != Clip::None {
+            let _ = write!(description, ", clipBehavior: {}", enum_name(clip_behavior));
+        }
+        if *spacing != 0. {
+            let _ = write!(description, ", spacing: {spacing:?}");
+        }
+        description.push(')');
+    }
     description.into_boxed_str()
+}
+
+/// Finds the first duplicate non-null key in one sibling list.
+pub(super) fn first_duplicate_widget_key<'a>(
+    widgets: impl IntoIterator<Item = &'a Widget>,
+) -> Option<&'a Key> {
+    // Small child lists compare keys from an inline buffer; only larger
+    // lists pay for a hash set.
+    const INLINE: usize = 8;
+    let mut inline: [Option<&Key>; INLINE] = [None; INLINE];
+    let mut count = 0;
+    let mut spilled: Option<HashSet<&Key>> = None;
+    for key in widgets.into_iter().filter_map(Widget::key) {
+        if let Some(set) = spilled.as_mut() {
+            if !set.insert(key) {
+                return Some(key);
+            }
+        } else if count < INLINE {
+            if inline[..count].iter().flatten().any(|seen| *seen == key) {
+                return Some(key);
+            }
+            inline[count] = Some(key);
+            count += 1;
+        } else {
+            let mut set: HashSet<&Key> = inline.iter().flatten().copied().collect();
+            if !set.insert(key) {
+                return Some(key);
+            }
+            spilled = Some(set);
+        }
+    }
+    None
+}
+
+/// Checks a parent's child list and describes the first duplicate key.
+/// Returns false if no key is duplicated or debug assertions are disabled.
+///
+/// # Errors
+/// Reports the duplicate, the originating parent, and the optional caller message.
+pub fn debug_children_have_duplicate_keys<'a>(
+    parent: &Widget,
+    children: impl IntoIterator<Item = &'a Widget>,
+    message: Option<&str>,
+) -> Result<bool, incular_core::FlutterError> {
+    if cfg!(debug_assertions)
+        && let Some(key) = first_duplicate_widget_key(children)
+    {
+        let parent = sibling_parent_description(parent);
+        let message = match message {
+            Some(message) => format!(
+                "{message}\n{parent} has multiple children with key {}.",
+                key_description(key)
+            ),
+            None => format_duplicate_sibling_key(key, None, Some(&parent)),
+        };
+        return Err(incular_core::FlutterError::new(message));
+    }
+    Ok(false)
+}
+
+/// Checks a loose list of widgets without a parent. Returns false if
+/// there are no duplicates or debug assertions are disabled.
+///
+/// # Errors
+/// Reports the first duplicate non-null key.
+pub fn debug_items_have_duplicate_keys<'a>(
+    items: impl IntoIterator<Item = &'a Widget>,
+) -> Result<bool, incular_core::FlutterError> {
+    if cfg!(debug_assertions)
+        && let Some(key) = first_duplicate_widget_key(items)
+    {
+        return Err(incular_core::FlutterError::new(format!(
+            "Duplicate key found: {}.",
+            key_description(key)
+        )));
+    }
+    Ok(false)
 }
 
 pub(super) fn format_duplicate_sibling_key(

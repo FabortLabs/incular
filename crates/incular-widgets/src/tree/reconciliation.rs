@@ -4163,39 +4163,16 @@ impl WidgetTree {
         descriptor: Option<&Widget>,
         widgets: impl IntoIterator<Item = &'a Widget>,
     ) -> Result<(), TreeError> {
-        // Small child lists compare keys pairwise from an inline buffer;
-        // only larger keyed lists pay for a hash set.
-        const INLINE: usize = 8;
-        let duplicate = |key: &Key| TreeError::DuplicateKey {
+        let Some(key) = super::global_keys::first_duplicate_widget_key(widgets) else {
+            return Ok(());
+        };
+        Err(TreeError::DuplicateKey {
             key: key.clone(),
             parent,
             parent_description: descriptor
                 .or_else(|| parent.and_then(|id| self.elements.get(id.0).map(|node| &node.widget)))
                 .map(super::global_keys::sibling_parent_description),
-        };
-        let mut inline: [Option<&Key>; INLINE] = [None; INLINE];
-        let mut count = 0;
-        let mut spilled: Option<HashSet<&Key>> = None;
-        for key in widgets.into_iter().filter_map(Widget::key) {
-            if let Some(set) = spilled.as_mut() {
-                if !set.insert(key) {
-                    return Err(duplicate(key));
-                }
-            } else if count < INLINE {
-                if inline[..count].iter().flatten().any(|seen| *seen == key) {
-                    return Err(duplicate(key));
-                }
-                inline[count] = Some(key);
-                count += 1;
-            } else {
-                let mut set: HashSet<&Key> = inline.iter().flatten().copied().collect();
-                if !set.insert(key) {
-                    return Err(duplicate(key));
-                }
-                spilled = Some(set);
-            }
-        }
-        Ok(())
+        })
     }
 
     /// Validates immutable widget topology without allocating retained state.
