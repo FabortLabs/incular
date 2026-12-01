@@ -3313,7 +3313,14 @@ fn snap_line_boxes(translated: &mut TextLayout, boxes: &[LineBox]) {
                 lines.get(placed.line),
                 shifts.peek().filter(|(index, _)| *index == placed.line),
             ) {
-                placed.rect.origin.y += baseline - line.baseline;
+                // Flutter's placeholder bounds include the line's rounded
+                // height minus its raw ascent and descent. Otherwise an odd
+                // middle-aligned child can lie half a pixel above the
+                // position reported by Paragraph.getBoxesForPlaceholders.
+                let bounds = boxes[placed.line];
+                let raw_height = (bounds.bottom - bounds.top).max(0.);
+                let rounding_delta = raw_height.round() - raw_height;
+                placed.rect.origin.y += baseline - line.baseline + rounding_delta;
             }
         }
     }

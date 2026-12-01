@@ -16,6 +16,7 @@ use incular_widgets::{
 
 const FAMILY: &str = "Pinned inline golden FlutterTest";
 const ROOT: &str = "inline-golden-boundary";
+const YELLOW_CHILD: &str = "inline-golden-yellow";
 const GREEN: Color = Color::rgba(0, 255, 0, 255);
 const RED: Color = Color::rgba(255, 0, 0, 255);
 const YELLOW: Color = Color::rgba(255, 255, 0, 255);
@@ -90,7 +91,8 @@ fn fixture(alignment: Option<WidgetSpanAlignment>) -> Widget {
                 55.,
                 YELLOW,
                 Center::new(color_box(10., 15., RED, SizedBox::new())),
-            ),
+            )
+            .with_key(YELLOW_CHILD),
         )
         .inline_child(4, square(false, false))
         .inline_child(5, square(true, true))
@@ -148,6 +150,12 @@ fn capture_inline_alignment_goldens_on_the_retained_widget_tree() {
         tree.update_compositor(Instant::now()).unwrap();
         tree.try_paint().unwrap();
         let id = tree.element_with_key(&ROOT.into()).unwrap();
+        if alignment == Some(WidgetSpanAlignment::Middle) {
+            let child = tree.element_with_key(&YELLOW_CHILD.into()).unwrap();
+            let child_rect = tree.element_bounds(child).unwrap();
+            let panel_rect = tree.element_bounds(id).unwrap();
+            assert_eq!(child_rect.origin.y - panel_rect.origin.y, 13.);
+        }
         let record = tree.record_repaint_boundary_for_image(id, 1.).unwrap();
         let pixels = renderer.capture_layer_image(&record).unwrap();
         assert_eq!((pixels.width, pixels.height), (400, 200));

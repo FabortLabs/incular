@@ -74,15 +74,19 @@ fn a_middle_widget_span_reserves_its_box_in_the_line() {
 }
 
 #[test]
-fn baseline_alignments_place_the_box_against_the_baseline() {
+fn baseline_alignments_place_the_box_against_the_rounded_line_bottom() {
     let mut engine = TextEngine::new();
     let below = widget_paragraph(WidgetSpanAlignment::BelowBaseline).layout(&mut engine, None);
     let placed = below.placeholders[0];
-    assert!((placed.rect.origin.y - below.lines[0].baseline).abs() < 0.01);
+    assert_eq!(below.metrics.size.height, 54.);
+    assert!((placed.rect.origin.y - 14.).abs() < 0.001);
+    assert!((below.lines[0].baseline - 13.5625).abs() < 0.001);
 
     let above = widget_paragraph(WidgetSpanAlignment::AboveBaseline).layout(&mut engine, None);
     let placed = above.placeholders[0];
-    assert!((placed.rect.origin.y + 40. - above.lines[0].baseline).abs() < 0.01);
+    assert_eq!(above.metrics.size.height, 43.);
+    assert!((placed.rect.origin.y - (-0.376_953_13)).abs() < 0.001);
+    assert!((above.lines[0].baseline - 40.).abs() < 0.001);
 
     // Baseline alignment with an explicit child baseline puts that baseline
     // on the text baseline.

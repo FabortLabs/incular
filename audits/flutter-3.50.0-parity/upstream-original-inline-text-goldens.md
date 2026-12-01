@@ -27,3 +27,29 @@ Flutter golden has fully colored or background pixels. The black and white
 checkbox edge samples also differ at this fractional position. The peak
 channel error is 142 in all six images. These are paired mismatches, not
 byte-perfect matches.
+
+## Rounded line height and middle placement
+
+A probe of the pinned Flutter widget tree reports the yellow child at
+(188,13)–(238,68) and the red inset at (208,33)–(218,48), before rasterization.
+The standalone fixture confirms that the 67.5 px unrounded middle line
+occupies 68 px and places its 55 px child at y=13, not y=12.5. The
+native layout now applies the rounded-minus-unrounded line height to the
+placeholder position; it does not snap layer or pixel coordinates globally.
+
+On the original middle capture the total error fell from 53,288 to
+24,803 (53.5%). Only the 224 glyph-edge pixels differ by more than one
+byte; 51 other pixels differ by one byte. 79,725 of the 80,000 pixels
+match exactly. The five other originals are unchanged. The middle
+registration remains a paired mismatch until glyph rasterization matches.
+
+Reference: [pinned placeholder bounds calculation](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/modules/skparagraph/src/Run.h#L435).
+
+The independent Inter probe also confirms this rule outside middle
+alignment: below-baseline begins at y=14 with an internal alphabetic
+baseline of 13.5625, and above-baseline begins at y=-0.376953125 in a
+43 px line. An explicit 20 px child baseline in an integral 30 px line
+is unchanged. Both focused Flutter probes and 10 focused Rust line-height
+and placeholder controls passed. To replay the Inter probe, set
+`INCULAR_INTER_PATH` to the absolute path of
+`harness/flutter/fonts/Inter-Regular.ttf`.
