@@ -7805,3 +7805,8 @@ packages/flutter/test/widgets/slivers_keepalive_test.dart	243	Sliver with Sliver
 packages/flutter/test/widgets/slivers_keepalive_test.dart	286	SliverFillViewport should not dispose widget with key during in screen reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
 packages/flutter/test/widgets/slivers_keepalive_test.dart	319	SliverList should not dispose widget with key during in screen reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
 packages/flutter/test/widgets/slivers_keepalive_test.dart	357	SliverList remove child from child list	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
+packages/flutter/test/widgets/scroll_events_test.dart	45	Scroll event drag	paired-match	upstream-scroll-event-lifecycle.md
+packages/flutter/test/widgets/scroll_events_test.dart	85	Scroll jumpTo	paired-match	upstream-scroll-event-lifecycle.md
+packages/flutter/test/widgets/scroll_events_test.dart	179	fling, fling generates two start/end pairs	paired-match	upstream-scroll-event-lifecycle.md
+packages/flutter/test/widgets/scroll_events_test.dart	202	fling, pause, fling generates two start/end pairs	paired-match	upstream-scroll-event-lifecycle.md
+packages/flutter/test/widgets/scroll_events_test.dart	221	fling up ends	paired-match	upstream-scroll-event-lifecycle.md
