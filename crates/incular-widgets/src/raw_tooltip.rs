@@ -246,33 +246,13 @@ impl TooltipGestureFeedback {
     }
 
     fn play(&self, controller: &RawTooltipController, long_press: bool) {
-        use incular_platform::{HapticFeedbackType, SystemSoundType};
-
         if controller.state.borrow().detached || controller.is_presenting() {
             return;
         }
         controller.queue_gesture_semantics(long_press);
-        let sound = || {
-            if let Some(sound) = &self.sound {
-                sound.play(SystemSoundType::Click);
-            }
-        };
-        let haptic = |effect| {
-            if let Some(haptics) = &self.haptics {
-                haptics.emit(effect);
-            }
-        };
-        match (self.platform, long_press) {
-            (TargetPlatform::Android | TargetPlatform::Fuchsia, false) => sound(),
-            (TargetPlatform::Android | TargetPlatform::Fuchsia, true) => {
-                haptic(HapticFeedbackType::Vibrate);
-            }
-            (TargetPlatform::Ios, true) => {
-                sound();
-                haptic(HapticFeedbackType::HeavyImpact);
-            }
-            _ => {}
-        }
+        crate::feedback::play_platform_feedback(
+            self.platform, self.sound.as_ref(), self.haptics.as_ref(), long_press,
+        );
     }
 }
 

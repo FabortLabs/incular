@@ -101,6 +101,7 @@ mod radio_selection;
 mod raw_input;
 mod raw_menu_anchor;
 mod raw_tooltip;
+mod feedback;
 mod recursion;
 mod render_object;
 mod repeating_animation_builder;
@@ -466,6 +467,7 @@ pub use raw_menu_anchor::{
     MenuControllerDelegate, MenuControllerOpen, MenuOpenRequested, RawMenuAnchor,
     RawMenuAnchorChildBuilder, RawMenuAnchorGroup, RawMenuAnchorOverlayBuilder, RawMenuOverlayInfo,
 };
+pub use feedback::Feedback;
 pub use raw_tooltip::{
     RawTooltip, RawTooltipBuilder, RawTooltipController, RawTooltipDurations,
     RawTooltipTriggerMode, RawTooltipVisibility, TooltipAnimationBuilder, TooltipComponentBuilder,

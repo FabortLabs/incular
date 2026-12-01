@@ -822,6 +822,11 @@ impl<'a> BuildContext<'a> {
         self.find()
     }
 
+    pub(crate) fn feedback_target(&self) -> Option<Rc<crate::feedback::FeedbackTarget>> {
+        let ContextLocation { tree, element, .. } = self.location?;
+        Some(tree.feedback_targets.bind(element, || tree.feedback_semantic_nodes(element)))
+    }
+
     pub(crate) fn haptic_feedback(&self) -> Option<super::HapticFeedbackSink> {
         self.find()
     }

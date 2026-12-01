@@ -38,7 +38,7 @@ impl SemanticEventSink {
         self.0.borrow().is_some()
     }
 
-    fn emit(&self, node: Option<SemanticNodeId>, event: incular_platform::SemanticsEvent) {
+    pub(crate) fn emit(&self, node: Option<SemanticNodeId>, event: incular_platform::SemanticsEvent) {
         let handler = self.0.borrow().clone();
         if let Some(handler) = handler {
             handler(node, event);
@@ -2115,6 +2115,7 @@ pub struct WidgetTree {
     input: InputState,
     haptic_feedback: HapticFeedbackSink,
     semantic_events: SemanticEventSink,
+    feedback_targets: crate::feedback::FeedbackTargets,
     semantics: SemanticsTree,
     #[cfg(debug_assertions)]
     semantic_role_issues: Vec<incular_semantics::SemanticRoleIssue>,

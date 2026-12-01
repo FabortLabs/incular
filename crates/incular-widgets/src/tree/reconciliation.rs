@@ -3950,6 +3950,7 @@ impl WidgetTree {
                     let Some(mut element) = self.elements.remove(id.0) else {
                         continue;
                     };
+                    self.feedback_targets.unmount(id);
                     self.update_content_sensitivity_registration(
                         element.environment_override.as_ref(),
                         None,

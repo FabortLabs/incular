@@ -403,6 +403,7 @@ impl WidgetTree {
             self.paragraph_semantic_targets.clear();
             self.semantic_reveal_bounds.clear();
             self.semantic_point_order.clear();
+            self.feedback_targets.refresh(|_| [None; 2]);
             // Marks recorded while the graph is released are not kept up to
             // date, so the next pass collects everything.
             self.semantics_full_pass = true;
@@ -599,6 +600,7 @@ impl WidgetTree {
         );
         self.apply_semantics(&mut scratch);
         self.apply_grafted_hit_orders(hit_orders);
+        self.feedback_targets.refresh(|element| self.feedback_semantic_nodes(element));
         scratch.traversal_links_last_pass = has_traversal_links;
         #[cfg(debug_assertions)]
         {
@@ -3667,7 +3669,7 @@ impl WidgetTree {
         }
     }
 
-    fn semantics_hidden(&self, entry: &Element) -> bool {
+    pub(super) fn semantics_hidden(&self, entry: &Element) -> bool {
         semantics_hidden(entry)
             || self
                 .renders

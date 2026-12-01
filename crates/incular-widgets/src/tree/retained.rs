@@ -124,6 +124,7 @@ impl WidgetTree {
             input: InputState::default(),
             haptic_feedback,
             semantic_events,
+            feedback_targets: Default::default(),
             semantics: SemanticsTree::new(),
             #[cfg(debug_assertions)]
             semantic_role_issues: Vec::new(),
@@ -907,6 +908,44 @@ impl WidgetTree {
             }
         });
         pending
+    }
+
+    /// A borrowed builder can name its own semantic node or a concrete
+    /// gesture child behind layout-only wrappers.
+    pub(super) fn feedback_semantic_nodes(&self, start: ElementId) -> [Option<SemanticNodeId>; 2] {
+        use incular_semantics::SemanticActionKind::{Activate, LongPress};
+
+        let target = |action| {
+            let mut children = vec![start];
+            let mut fallback = None;
+            while let Some(id) = children.pop() {
+                let Some(entry) = self.elements.get(id.0) else {
+                    continue;
+                };
+                if self.semantics_hidden(entry) {
+                    continue;
+                }
+                if let Some(semantic) = self.semantic_node_for_element(id)
+                    && let Some(node) = self.semantics.node(semantic)
+                    && !node.state.hidden
+                {
+                    if node.supports_action(action) {
+                        return Some(semantic);
+                    }
+                    fallback = fallback.or(Some(semantic));
+                }
+                children.extend(entry.children.iter().rev().copied());
+            }
+            let mut parent = self.elements.get(start.0).and_then(|element| element.parent);
+            while let Some(id) = parent {
+                if let Some(node) = self.semantic_node_for_element(id) {
+                    return Some(node);
+                }
+                parent = self.elements.get(id.0)?.parent;
+            }
+            fallback
+        };
+        [target(Activate), target(LongPress)]
     }
 
     fn tooltip_anchor_semantic_node(
