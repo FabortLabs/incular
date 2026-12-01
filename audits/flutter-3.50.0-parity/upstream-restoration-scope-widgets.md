@@ -31,3 +31,22 @@ passed with the pinned Flutter SDK.
 Native tests: `flutter350_restoration_scope_widgets`,
 `flutter350_scrollable_restoration`, and
 `flutter350_restoration_bucket_parity` (focused targets only).
+
+## A live child of a moving scope
+
+The authored pinned Flutter probe `restoration_live_child_reparent_test.dart`
+moves an outer, globally keyed scope out from under `fixed` while an
+independent `live` scope remains mounted underneath. Both original bucket
+objects and child states survive. Writing 44 through the live child's
+existing bucket writes at `moving-child/live`, not the former path.
+Removing the child clears only the new `live` subtree, not the moving
+parent's value 11 or the fixed sibling's value 33.
+
+The native control
+`a_claimed_relocation_rejects_the_wrong_owner_and_live_descendants_atomically`
+passes in `flutter350_restoration_mixin`. It intentionally rejects the
+same overlapping live claims with `ActiveScope`, keeping the source value,
+destination and save count unchanged. Native claims and value handles
+cannot yet follow a live ancestor's new address; the guard prevents stale
+writes or deletion. This authored probe adds no upstream registration
+credit.
