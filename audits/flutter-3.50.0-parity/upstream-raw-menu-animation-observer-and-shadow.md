@@ -388,9 +388,17 @@ element or closing. The mounted Container updates both the clip node
 and retained paint coverage; no border draw is added. Nineteen
 focused native geometry, inherited-state and traversal checks passed.
 
-### Remaining raw menu registration gap
+### MenuController operation overrides
 
-Pinned :3138 overrides Dart's non-final MenuController methods.
-Incular's concrete, cloneable handle supports app wrappers and request
-callbacks, but does not yet accept operation overrides on the same
-handle given to the anchor.
+Pinned :3138 now pairs. An application-defined controller delegate
+replaces subclass overrides on the same native handle passed to
+RawMenuAnchor. Programmatic open calls its override once and mounts
+the real panel; closing through the inherited controller lookup
+calls the close override once and removes the panel.
+
+The default operations are explicit one-shot Rust requests. An
+additional mounted control changes the relative open position and
+omits an initial close. Resuming the normal close still invokes the
+anchor's close-request callback exactly once. Internal anchor-tree
+dismissal keeps its existing behavior. Twenty selected runtime checks
+passed, including inherited controller lookup and outside taps.

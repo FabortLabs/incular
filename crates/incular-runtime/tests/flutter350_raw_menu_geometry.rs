@@ -713,3 +713,130 @@ fn the_open_raw_menu_panel_keeps_its_caller_supplied_clip_during_update() {
     assert!(controller.is_open());
     check(&runtime, &paint, Clip::HardEdge, ClipCoverage::HardEdge);
 }
+
+#[test]
+fn a_custom_menu_controller_reaches_the_same_live_panel_once_per_override() {
+    use incular_widgets::{
+        Builder, MenuControllerClose, MenuControllerDelegate, MenuControllerOpen,
+    };
+    use std::cell::Cell;
+
+    struct CustomController {
+        open_calls: Rc<Cell<u32>>,
+        close_calls: Rc<Cell<u32>>,
+    }
+    impl MenuControllerDelegate for CustomController {
+        fn open(&self, request: MenuControllerOpen<'_>) {
+            self.open_calls.set(self.open_calls.get() + 1);
+            request.proceed();
+        }
+
+        fn close(&self, request: MenuControllerClose<'_>) {
+            self.close_calls.set(self.close_calls.get() + 1);
+            request.proceed();
+        }
+    }
+
+    let opens = Rc::new(Cell::new(0));
+    let closes = Rc::new(Cell::new(0));
+    let controller = MenuController::with_delegate(CustomController {
+        open_calls: opens.clone(),
+        close_calls: closes.clone(),
+    });
+    let inherited = Rc::new(RefCell::new(None));
+    let panel = Key::from("a custom controller panel");
+    let widget = RawMenuAnchor::new(controller.clone(), {
+        let panel = panel.clone();
+        move |_, _| Widget::box_(Size::new(60., 20.), PANEL).with_key(panel.clone())
+    })
+    .child(Builder::new({
+        let inherited = inherited.clone();
+        move |context| {
+            inherited.replace(MenuController::maybe_of(context));
+            SizedBox::square(25.).into()
+        }
+    }));
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    frame(&mut runtime);
+    assert!(runtime.tree().element_with_key(&panel).is_none());
+    assert_eq!((opens.get(), closes.get()), (0, 0));
+
+    controller.open(None);
+    frame(&mut runtime);
+    assert!(controller.is_open());
+    assert_eq!((opens.get(), closes.get()), (1, 0));
+    assert!(runtime.tree().element_with_key(&panel).is_some());
+
+    let inherited = inherited.borrow().clone().expect("nearest controller");
+    assert!(inherited == controller);
+    inherited.close();
+    frame(&mut runtime);
+    assert!(!controller.is_open());
+    assert_eq!((opens.get(), closes.get()), (1, 1));
+    assert!(runtime.tree().element_with_key(&panel).is_none());
+}
+
+#[test]
+fn a_menu_delegate_can_replace_the_open_position_or_consume_a_close_request() {
+    use incular_widgets::{MenuControllerClose, MenuControllerDelegate, MenuControllerOpen};
+    use std::cell::Cell;
+
+    let requested = Offset::new(2., 3.);
+    let resolved = Offset::new(8., 9.);
+    struct OverridePosition {
+        requested: Offset,
+        resolved: Offset,
+        allow_close: Rc<Cell<bool>>,
+    }
+    impl MenuControllerDelegate for OverridePosition {
+        fn open(&self, request: MenuControllerOpen<'_>) {
+            assert_eq!(request.position(), Some(self.requested));
+            request.proceed_at(Some(self.resolved));
+        }
+
+        fn close(&self, request: MenuControllerClose<'_>) {
+            if self.allow_close.get() {
+                request.proceed();
+            }
+        }
+    }
+
+    let allow_close = Rc::new(Cell::new(false));
+    let controller = MenuController::with_delegate(OverridePosition {
+        requested,
+        resolved,
+        allow_close: allow_close.clone(),
+    });
+    let observed = Rc::new(Cell::new(None));
+    let close_callbacks = Rc::new(Cell::new(0));
+    let widget = RawMenuAnchor::new(controller.clone(), {
+        let observed = observed.clone();
+        move |_, info| {
+            observed.set(info.position);
+            SizedBox::square(20.).into()
+        }
+    })
+    .on_close_requested({
+        let close_callbacks = close_callbacks.clone();
+        move |hide| {
+            close_callbacks.set(close_callbacks.get() + 1);
+            hide();
+        }
+    })
+    .child(SizedBox::square(25.));
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    frame(&mut runtime);
+    controller.open(Some(requested));
+    frame(&mut runtime);
+    assert!(controller.is_open());
+    assert_eq!(observed.get(), Some(resolved));
+    controller.close();
+    frame(&mut runtime);
+    assert!(controller.is_open());
+    assert_eq!(close_callbacks.get(), 0);
+    allow_close.set(true);
+    controller.close();
+    frame(&mut runtime);
+    assert!(!controller.is_open());
+    assert_eq!(close_callbacks.get(), 1);
+}

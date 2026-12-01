@@ -369,11 +369,68 @@ impl AnchorNode {
     }
 }
 
+/// Application-defined open and close behavior on a shared MenuController.
+///
+/// Each operation may invoke its normal behavior once or consume the
+/// request without doing so. Internal anchor-tree dismissal still uses
+/// the anchor's normal lifecycle callbacks.
+pub trait MenuControllerDelegate: 'static {
+    fn open(&self, request: MenuControllerOpen<'_>) {
+        request.proceed();
+    }
+
+    fn close(&self, request: MenuControllerClose<'_>) {
+        request.proceed();
+    }
+}
+
+/// One call to [MenuController::open], before its default behavior.
+pub struct MenuControllerOpen<'a> {
+    controller: &'a MenuController,
+    position: Option<Offset>,
+}
+
+impl MenuControllerOpen<'_> {
+    /// The requested position relative to the anchor, if supplied.
+    #[must_use]
+    pub const fn position(&self) -> Option<Offset> {
+        self.position
+    }
+
+    /// Opens normally, honoring the anchor's opening callback.
+    pub fn proceed(self) {
+        let position = self.position;
+        self.proceed_at(position);
+    }
+
+    /// Opens normally with a replacement position.
+    pub fn proceed_at(self, position: Option<Offset>) {
+        if let Some(node) = self.controller.node() {
+            node.request_open(position);
+        }
+    }
+}
+
+/// One call to [MenuController::close], before its default behavior.
+pub struct MenuControllerClose<'a> {
+    controller: &'a MenuController,
+}
+
+impl MenuControllerClose<'_> {
+    /// Closes normally, honoring the anchor's closing callback.
+    pub fn proceed(self) {
+        if let Some(node) = self.controller.node() {
+            node.request_close();
+        }
+    }
+}
+
 /// Flutter's `MenuController`: opens and closes the [`RawMenuAnchor`] or
 /// [`RawMenuAnchorGroup`] it is given to. Clones control the same menu.
 #[derive(Clone, Default)]
 pub struct MenuController {
     anchor: Rc<RefCell<Weak<AnchorNode>>>,
+    delegate: Option<Rc<dyn MenuControllerDelegate>>,
 }
 
 impl PartialEq for MenuController {
@@ -390,6 +447,16 @@ impl MenuController {
         Self::default()
     }
 
+    /// Creates a controller with overridable programmatic operations.
+    /// Clones and inherited lookups share the same delegate.
+    #[must_use]
+    pub fn with_delegate(delegate: impl MenuControllerDelegate) -> Self {
+        Self {
+            delegate: Some(Rc::new(delegate)),
+            ..Self::default()
+        }
+    }
+
     fn node(&self) -> Option<Rc<AnchorNode>> {
         self.anchor.borrow().upgrade()
     }
@@ -403,15 +470,21 @@ impl MenuController {
     /// Opens the menu, at `position` relative to the anchor when given.
     /// Open sibling menus close. A group cannot be opened.
     pub fn open(&self, position: Option<Offset>) {
-        if let Some(node) = self.node() {
-            node.request_open(position);
+        let request = MenuControllerOpen { controller: self, position };
+        if let Some(delegate) = &self.delegate {
+            delegate.open(request);
+        } else {
+            request.proceed();
         }
     }
 
     /// Closes the menu and its submenus; for a group, all of its menus.
     pub fn close(&self) {
-        if let Some(node) = self.node() {
-            node.request_close();
+        let request = MenuControllerClose { controller: self };
+        if let Some(delegate) = &self.delegate {
+            delegate.close(request);
+        } else {
+            request.proceed();
         }
     }
 

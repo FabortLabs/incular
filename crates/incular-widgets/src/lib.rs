@@ -457,7 +457,8 @@ pub use raw_input::{
     TapRegionSurface, TextFieldTapRegion,
 };
 pub use raw_menu_anchor::{
-    DismissIntent, DismissMenuAction, MenuCloseRequested, MenuController, MenuOpenRequested, RawMenuAnchor,
+    DismissIntent, DismissMenuAction, MenuCloseRequested, MenuController, MenuControllerClose,
+    MenuControllerDelegate, MenuControllerOpen, MenuOpenRequested, RawMenuAnchor,
     RawMenuAnchorChildBuilder, RawMenuAnchorGroup, RawMenuAnchorOverlayBuilder, RawMenuOverlayInfo,
 };
 pub use raw_tooltip::{

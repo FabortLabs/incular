@@ -8,7 +8,8 @@ a version and date when publishing.
 ### Added
 
 - RawMenuAnchor and RawMenuAnchorGroup expose typed diagnostics for
-  their focus, overlay and controller choices.
+  their focus, overlay and controller choices. MenuController delegates
+  can wrap or replace programmatic open and close on the same handle.
 
 - Single-use and multi-ticker providers for animation controllers,
   with inherited TickerMode policy and structured errors for duplicate
