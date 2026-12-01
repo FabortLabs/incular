@@ -7828,3 +7828,8 @@ packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	106	t
 packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	180	RichText	paired-match	upstream-legacy-text-scaling.md
 packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	192	Text	paired-match	upstream-legacy-text-scaling.md
 packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	203	EditableText	paired-match	upstream-legacy-text-scaling.md
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	40	specifying both textScaler and textScalingFactor asserts	paired-mismatch	upstream-legacy-text-scaling.md#copies-precedence-and-live-relayout
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	47	copyWith is backward compatible	paired-match	upstream-legacy-text-scaling.md#copies-precedence-and-live-relayout
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	59	copyWith specifying both textScaler and textScalingFactor asserts	paired-mismatch	upstream-legacy-text-scaling.md#copies-precedence-and-live-relayout
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	141	RenderEditable	partial-match	upstream-legacy-text-scaling.md#copies-precedence-and-live-relayout
+packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	163	RenderParagraph	partial-match	upstream-legacy-text-scaling.md#copies-precedence-and-live-relayout

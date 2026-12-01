@@ -20,3 +20,29 @@ the resulting layout, not just API names.
 
 Seven focused compatibility checks and three neighboring system
 scaler checks pass.
+
+## Copies, precedence, and live relayout
+
+The five remaining unchanged registrations in this file pass on pinned
+Flutter. Native comparisons cover the following:
+
+- **:47:** Replacing a captured media snapshot's scalar with 42
+  exposes 42 and a linear 42 policy; overriding that snapshot with
+  no scaling exposes 1. Unrelated brightness and device scale fields
+  and the original snapshot are unchanged.
+- **:40, :59:** Flutter rejects simultaneous legacy and modern
+  arguments both in construction and in `copyWith`. The Rust API
+  instead takes one stored environment and an explicit replacement
+  policy. It accepts a previous non-default scalar and exposes only
+  the replacement, including when the factors differ. These are paired
+  differences, not Rust tests of matching Flutter assertions.
+- **:141, :163:** On each retained native render object, changing from
+  1× to legacy 3× to modern 4× paints 10px, 30px and 40px glyphs.
+  The editor keeps focus, preserves its collapsed selection at
+  offset 3, and repaints a taller caret on each scale change. These
+  are partial matches: the native API updates the retained objects
+  from declarative widgets instead of offering Flutter's public mutable
+  RenderEditable and RenderParagraph setters.
+
+All ten focused native tests pass. All 12 original registrations in
+this file have a recorded disposition.
