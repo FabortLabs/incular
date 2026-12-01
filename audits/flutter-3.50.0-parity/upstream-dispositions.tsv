@@ -7640,3 +7640,5 @@ packages/flutter/test/widgets/router_test.dart	322	Nested routers back button di
 packages/flutter/test/widgets/router_test.dart	374	Nested router back button dispatcher works for multiple children	paired-match	upstream-router-navigator-dispatch.md
 packages/flutter/test/widgets/router_test.dart	464	ChildBackButtonDispatcher can be replaced without calling the takePriority	paired-match	upstream-router-navigator-dispatch.md
 packages/flutter/test/widgets/router_test.dart	1407	`didUpdateWidget` test	paired-match	upstream-router-navigator-dispatch.md
+packages/flutter/test/widgets/router_restoration_test.dart	10	Router state restoration without RouteInformationProvider	paired-match	upstream-router-restoration.md
+packages/flutter/test/widgets/router_restoration_test.dart	47	Router state restoration with RouteInformationProvider	paired-match	upstream-router-restoration.md

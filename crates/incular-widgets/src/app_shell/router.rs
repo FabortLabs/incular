@@ -1364,6 +1364,7 @@ pub struct Router<T> {
     config: RouterConfig<T>,
     from_explicit_config: bool,
     restoration: Option<RouterRestoration>,
+    restoration_id: Option<RestorationKey>,
     listeners: NavigationNotificationListeners,
 }
 
@@ -1373,6 +1374,7 @@ impl<T> Clone for Router<T> {
             config: self.config.clone(),
             from_explicit_config: self.from_explicit_config,
             restoration: self.restoration.clone(),
+            restoration_id: self.restoration_id.clone(),
             listeners: self.listeners.clone(),
         }
     }
@@ -1383,7 +1385,10 @@ impl<T> fmt::Debug for Router<T> {
         formatter
             .debug_struct("Router")
             .field("config", &self.config)
-            .field("restorable", &self.restoration.is_some())
+            .field(
+                "restorable",
+                &(self.restoration.is_some() || self.restoration_id.is_some()),
+            )
             .finish()
     }
 }
@@ -1408,6 +1413,20 @@ impl<T: 'static> Router<T> {
         )
     }
 
+    /// Supplies a parser without installing a platform provider.
+    ///
+    /// A delegate can manage its own routes while the parser serializes its
+    /// configuration for restoration. No platform startup path is invented.
+    #[must_use]
+    pub fn with_route_information_parser(
+        delegate: impl RouterDelegate<T>,
+        parser: impl RouteInformationParser<T>,
+    ) -> Self {
+        let mut config = RouterConfig::new(delegate);
+        config.route_information_parser = Some(Rc::new(parser));
+        Self::from_parts(config, false)
+    }
+
     /// Uses the default platform route, `/`, with a parser. Hosts with a
     /// different initial location can pass an explicit provider instead.
     #[must_use]
@@ -1429,6 +1448,7 @@ impl<T: 'static> Router<T> {
             config,
             from_explicit_config,
             restoration: None,
+            restoration_id: None,
             listeners: Rc::new(RefCell::new(Vec::new())),
         }
     }
@@ -1437,6 +1457,17 @@ impl<T: 'static> Router<T> {
     #[must_use]
     pub fn restoration_scope(mut self, scope: RestorationScope, key: RestorationKey) -> Self {
         self.restoration = Some(RouterRestoration { scope, key });
+        self.restoration_id = None;
+        self
+    }
+
+    /// Claims a child bucket in the mounted restoration scope. Rebinding the
+    /// ambient scope applies its saved route through the restoration hook
+    /// without replacing this router's delegate or its mounted subtree.
+    #[must_use]
+    pub fn restoration_id(mut self, id: RestorationKey) -> Self {
+        self.restoration = None;
+        self.restoration_id = Some(id);
         self
     }
 
@@ -1544,31 +1575,12 @@ impl<T: 'static> Router<T> {
     #[must_use]
     pub fn into_widget(self) -> Widget {
         let runtime = RouterRuntime::new(self);
-        let revision = runtime.borrow().revision.clone();
-        let retained = runtime.clone();
-        let content =
-            Widget::stateful_builder(revision, move |_| RouterRuntime::build_widget(&retained));
-        let parse_revision = runtime
-            .borrow()
-            .contextual_parse
-            .as_ref()
-            .map(|parse| parse.revision.clone());
-        let content = if let Some(parse_revision) = parse_revision {
-            let runtime = runtime.clone();
-            // The delegate lives in its own builder. Its inherited reads
-            // and ordinary notifications never invalidate this parser.
-            Widget::stateful_builder(parse_revision, move |context| {
-                RouterRuntime::drive_contextual_parse(&runtime, context);
-                content.clone()
-            })
-        } else {
-            content
-        };
         Widget::mount_scoped_builder(
             |_| RouterReportMount(RefCell::new(Weak::<RefCell<RouterRuntime<T>>>::new())),
-            move |mount, _| {
+            move |mount, context| {
                 mount.bind(&runtime);
-                content.clone()
+                RouterRuntime::sync_ambient_restoration(&runtime, context);
+                RouterRuntime::content_widget(&runtime)
             },
         )
     }
@@ -1659,12 +1671,19 @@ struct ContextualRouteParse {
     pending: Option<(RouteInformation, RouteApplyKind)>,
 }
 
+struct AmbientRouterRestoration {
+    id: RestorationKey,
+    initialized: bool,
+    parent: Option<RestorationScope>,
+}
+
 struct RouterRuntime<T: 'static> {
     provider: Option<Rc<dyn RouteInformationProvider>>,
     parser: Option<Rc<dyn RouteInformationParser<T>>>,
     delegate: Rc<dyn RouterDelegate<T>>,
     scope: Rc<RouterScope>,
     restoration: Option<RouterRestoration>,
+    ambient_restoration: Option<AmbientRouterRestoration>,
     listeners: NavigationNotificationListeners,
     current: Option<RouteInformation>,
     revision: Rc<Cell<u64>>,
@@ -1768,6 +1787,13 @@ impl<T: 'static> RouterRuntime<T> {
                     history,
                 }),
                 restoration: descriptor.restoration.clone(),
+                ambient_restoration: descriptor.restoration_id.clone().map(|id| {
+                    AmbientRouterRestoration {
+                        id,
+                        initialized: false,
+                        parent: None,
+                    }
+                }),
                 listeners: descriptor.listeners.clone(),
                 current: None,
                 revision: Rc::new(Cell::new(0)),
@@ -1839,8 +1865,44 @@ impl<T: 'static> RouterRuntime<T> {
                     .push(SubscriptionKeepAlive::Back(subscription));
             }
         }
-        Self::initialize(&runtime);
+        if runtime.borrow().ambient_restoration.is_none() {
+            Self::initialize(&runtime);
+        }
         runtime
+    }
+
+    fn sync_ambient_restoration(runtime: &Rc<RefCell<Self>>, context: &BuildContext<'_>) {
+        if runtime.borrow().ambient_restoration.is_none() {
+            return;
+        }
+        let parent = crate::current_restoration_scope(context);
+        let (first, retired) = {
+            let mut state = runtime.borrow_mut();
+            let ambient = state.ambient_restoration.as_mut().unwrap();
+            if ambient.initialized && ambient.parent == parent {
+                return;
+            }
+            let first = !ambient.initialized;
+            ambient.initialized = true;
+            let restoration = parent.as_ref().map(|parent| RouterRestoration {
+                scope: parent.child_unchecked(ambient.id.clone()),
+                key: RestorationKey::new("route").expect("valid router state key"),
+            });
+            ambient.parent = parent;
+            state.restoration = restoration;
+            state.generation = state.generation.wrapping_add(1);
+            let retired = state.cancel_pending_work();
+            if let Some(context) = &mut state.contextual_parse {
+                context.pending = None;
+            }
+            (first, retired)
+        };
+        drop(retired);
+        let revision = runtime.borrow().revision.clone();
+        revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+        if first || runtime.borrow().restoration.is_some() {
+            Self::initialize(runtime);
+        }
     }
 
     fn release_report_mount(&mut self) {
@@ -1986,6 +2048,17 @@ impl<T: 'static> RouterRuntime<T> {
         information: RouteInformation,
         kind: RouteApplyKind,
     ) {
+        // Before an ambient scope mounts, its saved value must have
+        // precedence over a provider that publishes during subscription.
+        // Without a saved value, startup reads the provider's latest value.
+        if runtime
+            .borrow()
+            .ambient_restoration
+            .as_ref()
+            .is_some_and(|scope| !scope.initialized)
+        {
+            return;
+        }
         // Every failure inside `apply_route` already notified exactly once;
         // adding another notification here would double-report.
         let _ = Self::start_route(runtime, information, kind);
@@ -2562,8 +2635,30 @@ impl<T: 'static> RouterRuntime<T> {
         }
     }
 
+    fn content_widget(runtime: &Rc<RefCell<Self>>) -> Widget {
+        let revision = runtime.borrow().revision.clone();
+        let retained = runtime.clone();
+        let content = Widget::stateful_builder(revision, move |_| Self::build_widget(&retained));
+        let parse_revision = runtime
+            .borrow()
+            .contextual_parse
+            .as_ref()
+            .map(|parse| parse.revision.clone());
+        if let Some(parse_revision) = parse_revision {
+            let retained = runtime.clone();
+            // The delegate lives in its own builder. Its inherited reads
+            // and ordinary notifications never invalidate this parser.
+            Widget::stateful_builder(parse_revision, move |context| {
+                Self::drive_contextual_parse(&retained, context);
+                content.clone()
+            })
+        } else {
+            content
+        }
+    }
+
     fn build_widget(runtime: &Rc<RefCell<Self>>) -> Widget {
-        let (delegate, current_route, revision, scope) = {
+        let (delegate, current_route, revision, scope, ambient_restoration) = {
             let state = runtime.borrow();
             for subscription in &state.subscriptions {
                 subscription.touch();
@@ -2573,6 +2668,12 @@ impl<T: 'static> RouterRuntime<T> {
                 state.current.clone(),
                 state.revision.get(),
                 state.scope.clone(),
+                state.ambient_restoration.as_ref().map(|_| {
+                    state
+                        .restoration
+                        .as_ref()
+                        .map(|restoration| restoration.scope.clone())
+                }),
             )
         };
         // Delegate queries are application code and run outside the borrow.
@@ -2581,7 +2682,12 @@ impl<T: 'static> RouterRuntime<T> {
             can_pop: delegate.current_configuration().is_some(),
             revision,
         };
-        Widget::shared_environment_scope(scope, Widget::environment_scope(data, delegate.build()))
+        let mut content = delegate.build();
+        if let Some(restoration) = ambient_restoration {
+            content =
+                crate::UnmanagedRestorationScope::with_optional_scope(restoration, content).into();
+        }
+        Widget::shared_environment_scope(scope, Widget::environment_scope(data, content))
     }
 }
 
