@@ -746,6 +746,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Mouse enter, hover, and exit now report projective local coordinates
+  without changing global pointer motion or cursor routing.
+
 - Unfiltered repeated decoration images apply opacity to each draw,
   preventing over-dark seams where antialiased tile edges meet.
 

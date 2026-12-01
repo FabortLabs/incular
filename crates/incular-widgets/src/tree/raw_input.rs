@@ -1039,8 +1039,8 @@ impl WidgetTree {
                     {
                         let transform = self
                             .render_id(element)
-                            .and_then(|id| self.pointer_world_to_local(id));
-                        callback(localize_with_transform(transform, event));
+                            .and_then(|id| self.pointer_listener_mapping(id));
+                        callback(localize_with_transform(transform.as_ref(), event));
                     }
                 }
             }
@@ -1070,7 +1070,7 @@ impl WidgetTree {
                 Some(MouseHoverEntry {
                     element,
                     world_to_local: self.render_id(element)
-                        .and_then(|id| self.pointer_world_to_local(id)),
+                        .and_then(|id| self.pointer_listener_mapping(id)),
                     span,
                 })
             }));
@@ -1110,7 +1110,7 @@ impl WidgetTree {
             .clone()
             .filter_map(|entry| {
                 self.mouse_transition_callback(entry, false)
-                    .map(|callback| (callback, entry.world_to_local))
+                    .map(|callback| (callback, entry.world_to_local.as_ref()))
             })
             .collect::<Vec<_>>();
         let enter_callbacks = enters
@@ -1118,7 +1118,7 @@ impl WidgetTree {
             .rev()
             .filter_map(|entry| {
                 self.mouse_transition_callback(entry, true)
-                    .map(|callback| (callback, entry.world_to_local))
+                    .map(|callback| (callback, entry.world_to_local.as_ref()))
             })
             .collect::<Vec<_>>();
         let exit_behaviors = exits
@@ -1148,7 +1148,7 @@ impl WidgetTree {
                 .filter_map(|entry| {
                     self.mouse_region_config(entry.element)
                         .and_then(|(callbacks, ..)| callbacks.on_hover)
-                        .map(|callback| (callback, entry.world_to_local))
+                        .map(|callback| (callback, entry.world_to_local.as_ref()))
                 })
                 .collect::<Vec<_>>();
             for (callback, transform) in hover_callbacks {
@@ -1692,14 +1692,10 @@ struct ListenerDelivery {
 
 impl ListenerDelivery {
     fn deliver(self, event: RawPointerEvent, projection: Option<PointerLocalTransform>) {
-        let (event, transform) = match projection {
-            Some(PointerLocalTransform::Projective(matrix)) => {
-                (event.transformed_matrix4(Some(*matrix)), None)
-            }
-            Some(PointerLocalTransform::Affine(affine)) => {
-                (event.transformed(Some(affine)), Some(affine))
-            }
-            None => (event, None),
+        let event = localize_with_transform(projection.as_ref(), event);
+        let transform = match projection {
+            Some(PointerLocalTransform::Affine(affine)) => Some(affine),
+            _ => None,
         };
         if let Some(callback) = self.phase {
             callback(event);
@@ -1711,10 +1707,16 @@ impl ListenerDelivery {
 }
 
 fn localize_with_transform(
-    world_to_local: Option<CoreTransform>,
+    world_to_local: Option<&PointerLocalTransform>,
     event: RawPointerEvent,
 ) -> RawPointerEvent {
-    event.transformed(world_to_local)
+    match world_to_local {
+        Some(PointerLocalTransform::Affine(affine)) => event.transformed(Some(*affine)),
+        Some(PointerLocalTransform::Projective(matrix)) => {
+            event.transformed_matrix4(Some(**matrix))
+        }
+        None => event,
+    }
 }
 
 fn is_inside_tap_region(

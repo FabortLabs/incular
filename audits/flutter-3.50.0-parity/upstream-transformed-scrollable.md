@@ -55,3 +55,17 @@ endpoint, and the next update is the difference of two mapped
 positions, not a scaled vector. An invalid replacement does not
 erase the live map. All 15 focused gesture tests passed. This
 prepares the native scene comparison above; it does not add a second paired case.
+
+### Mouse annotations under perspective
+
+The paired authored Flutter and Runtime probes use a 100 px MouseRegion
+with a homogeneous y coefficient of 0.01. The pointer enters at (20, 20)
+in view coordinates and must report (25, 25) locally. Before the fix,
+Incular delivered the original view position. It now retains the same
+inverse as other raw pointer listeners: the second hover reports the
+difference of two projected endpoints, and exit at (80, 60) reports
+(200, 150) using the previous hit rather than the new hit outside the
+region. Cursor selection and global delta are unchanged. The pinned
+probe and all 33 focused native tests passed. This supplements the
+mounted perspective touch comparison without adding an original
+upstream registration.

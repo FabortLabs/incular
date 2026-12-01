@@ -1917,7 +1917,7 @@ impl Eq for MouseSpanTarget {}
 
 struct MouseHoverEntry {
     element: ElementId,
-    world_to_local: Option<CoreTransform>,
+    world_to_local: Option<PointerLocalTransform>,
     span: Option<MouseSpanTarget>,
 }
 
