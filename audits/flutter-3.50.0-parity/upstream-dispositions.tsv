@@ -6838,8 +6838,8 @@ packages/flutter/test/rendering/proxy_box_test.dart	754	RenderObject with repain
 packages/flutter/test/rendering/proxy_box_test.dart	772	RenderObject with repaint boundary asserts when a composited layer tries to update its own offset	partial-match	upstream-render-final-diagnostics.md
 packages/flutter/test/rendering/proxy_box_test.dart	1015	RenderProxyBox behavior can be mixed in along with another base class	reference-ran-incular-open	upstream-render-final-diagnostics.md
 packages/flutter/test/rendering/proxy_box_test.dart	1027	computeDryLayout constraints are covariant	reference-ran-incular-open	upstream-render-final-diagnostics.md
-packages/flutter/test/rendering/painting_context_test.dart	13	PaintingContext.setIsComplexHint	reference-ran-incular-open	upstream-render-final-diagnostics.md
-packages/flutter/test/rendering/painting_context_test.dart	23	PaintingContext.setWillChangeHint	reference-ran-incular-open	upstream-render-final-diagnostics.md
+packages/flutter/test/rendering/painting_context_test.dart	13	PaintingContext.setIsComplexHint	paired-match	upstream-render-final-diagnostics.md#lazy-picture-recording
+packages/flutter/test/rendering/painting_context_test.dart	23	PaintingContext.setWillChangeHint	paired-match	upstream-render-final-diagnostics.md#lazy-picture-recording
 packages/flutter/test/rendering/painting_mocks_test.dart	20	createSceneBuilder et al	reference-ran-incular-open	upstream-render-final-diagnostics.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	81	will return null from build for exceeding maxXIndex and maxYIndex	paired-match	upstream-two-dimensional-delegate-bounds.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	112	maxXIndex and maxYIndex assertions	paired-match	upstream-two-dimensional-delegate-bounds.md

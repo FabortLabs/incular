@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Retained PaintingContext lazily creates its picture on the first
+  canvas access or cache hint and isolates incomplete recordings.
+
 - CustomPaint supports advisory complex and will-change hints on its
   retained painter picture, and rejects set hints without any painter.
 

@@ -1071,6 +1071,40 @@ impl LayerTree {
             bounds,
         })
     }
+    pub(crate) fn is_painting_container(&self, id: LayerId) -> bool {
+        self.layers.get(id.0).is_some_and(|layer| !matches!(layer.kind, LayerKind::Picture { .. }))
+    }
+
+    pub(crate) fn append_recording_picture(&mut self, container: LayerId, bounds: Rect) -> LayerId {
+        debug_assert!(self.is_painting_container(container));
+        let picture = self.create_picture(DisplayList::new(), bounds);
+        self.layers.get_mut(picture.0).expect("new picture").parent = Some(container);
+        let parent = self.layers.get_mut(container.0).expect("validated container");
+        parent.children.push(picture);
+        parent.generation = next_generation(&mut self.next_generation);
+        self.reset_cull_bounds(container);
+        picture
+    }
+
+    pub(crate) fn discard_recording_picture(&mut self, container: LayerId, picture: LayerId) {
+        let parent = self.layers.get_mut(container.0).expect("validated container");
+        // The context owns the tree's only mutable borrow for this recording.
+        debug_assert_eq!(parent.children.last(), Some(&picture));
+        parent.children.pop();
+        parent.generation = next_generation(&mut self.next_generation);
+        self.remove(picture);
+    }
+
+    pub(crate) fn set_recording_picture_hints(&mut self, picture: LayerId, hints: crate::PictureCacheHints) {
+        let LayerKind::Picture { display_list, .. } =
+            &mut self.layers.get_mut(picture.0).expect("active picture").kind
+        else {
+            unreachable!("active recording owns a picture");
+        };
+        // The tentative picture has not been flattened or published.
+        Arc::make_mut(display_list).set_picture_cache_hints(hints);
+    }
+
     /// The cache policy of a live picture, not of surrounding siblings.
     #[must_use]
     pub fn picture_cache_hints(&self, id: LayerId) -> Option<crate::PictureCacheHints> {

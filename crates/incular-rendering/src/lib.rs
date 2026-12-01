@@ -12,6 +12,7 @@ mod glyphs;
 mod gradients;
 mod image_filter_config;
 mod paint;
+mod painting_context;
 mod paths;
 mod rsuperellipse;
 mod selection;
@@ -57,6 +58,7 @@ pub use image_filter_config::{ImageFilterConfig, ImageFilterContext, SampledBlur
 pub use paint::{
     Border, Decoration, FillRule, LineCap, LineJoin, Paint, PaintStyle, Shadow, Stroke,
 };
+pub use painting_context::{InvalidPaintingContainer, PaintingContext};
 mod path_boolean;
 pub use path_boolean::{PathBooleanError, PathOperation};
 pub use paths::{Path, PathBuilder, PathId};
