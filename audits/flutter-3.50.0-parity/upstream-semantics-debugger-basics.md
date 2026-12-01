@@ -41,3 +41,18 @@ node decreases its value from 0.5 to 0.4 once. All pointers use the
 existing retained gesture recognizers rather than a separate debugger
 gesture timer. Thirteen debugger checks and 28 neighboring acquisition,
 tap-region, and custom semantics action tests pass.
+
+## Checkbox behavior and label formatting
+
+The unchanged :357, :392, :466, :488 and :534 registrations passed,
+including all six target-platform variants of :466. Native mounted
+tests tap the enabled checkbox and verify that the same debugger
+gesture over the disabled checkbox does not change the enabled one's
+reset value. They compare the actual debugger message for all four
+checked/enabled combinations, the active editor's textfield annotation,
+and the exact RTL label with its U+2067/U+2069 isolates. The same
+mounted label and tooltip collapse to one line only on Android; the
+other five platforms retain both copies separated by a newline.
+A supplementary native control verifies the missing-direction warning
+and the annotation order for a mixed checkable node supporting long
+press, scroll, and decrease. The formatter is shared with the painter.

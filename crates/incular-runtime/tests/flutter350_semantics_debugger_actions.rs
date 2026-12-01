@@ -1,5 +1,9 @@
 //! Pointer gestures drive the debugger's semantics graph, not raw children.
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{
@@ -97,6 +101,41 @@ fn debugger_taps_dispatch_the_action_at_each_semantic_location() {
         now + Duration::from_millis(450),
     );
     assert_eq!(*calls.borrow(), ["top", "bottom"]);
+}
+
+#[test]
+fn a_debugger_tap_toggles_only_the_enabled_checkbox() {
+    let checked = Rc::new(Cell::new(false));
+    let value = checked.clone();
+    let enabled = Semantics::new(SizedBox::new().width(800.).height(100.))
+        .container(true)
+        .checked(false)
+        .enabled(true)
+        .on_tap(move || value.set(!value.get()));
+    let disabled = Semantics::new(SizedBox::new().width(800.).height(100.))
+        .container(true)
+        .checked(false)
+        .enabled(false);
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        SemanticsDebugger::new(Column::new([enabled, disabled])),
+    );
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    let now = Instant::now();
+    frame(&mut runtime, now);
+    tap(
+        &mut runtime,
+        Offset::new(50., 50.),
+        now + Duration::from_millis(50),
+    );
+    assert!(checked.get());
+    checked.set(false);
+    tap(
+        &mut runtime,
+        Offset::new(50., 150.),
+        now + Duration::from_millis(450),
+    );
+    assert!(!checked.get());
 }
 
 #[test]

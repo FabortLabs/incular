@@ -5,8 +5,9 @@ use std::{
     rc::Rc,
 };
 
+use incular_config::{TargetPlatform, TextDirection};
 use incular_core::Offset;
-use incular_semantics::SemanticAction;
+use incular_semantics::{Role, SemanticAction, SemanticActionKind, SemanticNode};
 
 use crate::{GestureDetector, HitTestBehavior, Listener, Widget};
 use incular_text::TextStyle;
@@ -72,6 +73,16 @@ impl SemanticsDebugger {
         self
     }
 
+    /// Formats a retained node exactly as it is labeled on the overlay for
+    /// the given platform, including its annotations and text direction.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn message_for(node: &SemanticNode, platform: TargetPlatform) -> String {
+        let mut message = String::new();
+        write_message(node, platform, &mut message);
+        message
+    }
+
     #[must_use]
     pub fn child(&self) -> &Widget {
         &self.child
@@ -85,6 +96,86 @@ impl SemanticsDebugger {
     #[must_use]
     pub const fn node_limit(&self) -> usize {
         self.max_nodes
+    }
+}
+
+pub(crate) fn write_message(node: &SemanticNode, platform: TargetPlatform, out: &mut String) {
+    use SemanticActionKind as Action;
+
+    let tooltip = node.state.tooltip.as_deref().unwrap_or_default();
+    let mut label = node.label.as_deref().unwrap_or_default();
+    if platform == TargetPlatform::Android && label == tooltip {
+        label = "";
+    }
+    let has_text = !tooltip.is_empty() || !label.is_empty();
+    let isolate = match node.state.text_direction {
+        None => Some('\u{2068}'),
+        Some(TextDirection::Rtl) => Some('\u{2067}'),
+        Some(TextDirection::Ltr) => None,
+    };
+    if has_text {
+        if let Some(isolate) = isolate {
+            out.push(isolate);
+        }
+        out.push_str(tooltip);
+        if !tooltip.is_empty() && !label.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(label);
+        if isolate.is_some() {
+            out.push('\u{2069}');
+        }
+    }
+    let textfield = node.state.editable || matches!(node.role, Role::TextField | Role::TextArea);
+    let checked = node.state.checked;
+    let wants_tap = textfield || checked.is_some();
+    let has_tap = node.supports_action(Action::Activate);
+    let scrollable = node.actions.iter().any(|action| {
+        matches!(
+            action,
+            Action::ScrollLeft | Action::ScrollRight | Action::ScrollUp | Action::ScrollDown
+        )
+    });
+    let adjustable = node
+        .actions
+        .iter()
+        .any(|action| matches!(action, Action::Increment | Action::Decrement));
+    let mut annotations = [
+        (has_text && node.state.text_direction.is_none()).then_some("MISSING TEXT DIRECTION"),
+        checked.map(|checked| {
+            if checked.is_checked() {
+                "checked"
+            } else {
+                "unchecked"
+            }
+        }),
+        textfield.then_some("textfield"),
+        (has_tap && !wants_tap).then_some("button"),
+        (!has_tap && wants_tap).then_some("disabled"),
+        node.supports_action(Action::LongPress)
+            .then_some("long-pressable"),
+        scrollable.then_some("scrollable"),
+        adjustable.then_some("adjustable"),
+    ]
+    .into_iter()
+    .flatten();
+    if let Some(first) = annotations.next() {
+        if has_text {
+            out.push_str(" (");
+        }
+        out.push_str(first);
+        for annotation in annotations {
+            out.push_str("; ");
+            out.push_str(annotation);
+        }
+        if has_text {
+            out.push(')');
+        }
+    }
+    let start = out.len() - out.trim_start().len();
+    out.truncate(out.trim_end().len());
+    if start != 0 && !out.is_empty() {
+        out.drain(..start);
     }
 }
 

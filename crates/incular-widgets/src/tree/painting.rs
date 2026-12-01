@@ -2,7 +2,6 @@
 
 use incular_semantics::SemanticAction;
 use super::*;
-use std::fmt::Write as _;
 
 mod behavior;
 
@@ -2254,6 +2253,7 @@ impl WidgetTree {
             Color::rgba(145, 65, 190, 230),
             Color::rgba(20, 155, 155, 230),
         ];
+        let platform = incular_config::TargetPlatform::current();
         let mut message = String::new();
         while let Some((id, depth)) = stack.pop() {
             if painted >= limit {
@@ -2276,7 +2276,7 @@ impl WidgetTree {
                 border: Border::new(1.0, color),
             });
             message.clear();
-            semantics_debug_message(node, &mut message);
+            crate::semantics_debugger::write_message(node, platform, &mut message);
             if !message.is_empty() {
                 self.paint_semantics_debug_label(output, &label_style, bounds, &message);
             }
@@ -3073,122 +3073,6 @@ pub(super) fn scrollbar_min_interactive_rect(rect: Rect, thumb: Rect) -> Rect {
         Offset::new(left, top),
         Size::new(right - left, bottom - top),
     )
-}
-
-/// Writes the debugger's one-line description of `node` into `out`.
-fn semantics_debug_message(node: &SemanticNode, out: &mut String) {
-    out.push_str(semantic_role_name(node.role));
-    if let Some(label) = node.label.as_deref().filter(|label| !label.is_empty()) {
-        let _ = write!(out, " label={:?}", bounded_debug_text(label, 120));
-    }
-    if let Some(value) = node.value.as_deref().filter(|value| !value.is_empty()) {
-        let _ = write!(out, " value={:?}", bounded_debug_text(value, 120));
-    }
-    if let Some(description) = node
-        .description
-        .as_deref()
-        .filter(|description| !description.is_empty())
-    {
-        let _ = write!(
-            out,
-            " description={:?}",
-            bounded_debug_text(description, 120)
-        );
-    }
-    if let Some(checked) = node.state.checked {
-        let _ = write!(out, " checked={checked}");
-    }
-    if semantic_role_is_interactive(node.role) && !node.state.enabled {
-        out.push_str(" disabled");
-    }
-    if node.state.read_only {
-        out.push_str(" readOnly");
-    }
-    if let Some(index) = node.state.item_index {
-        let position = index.saturating_add(1);
-        let _ = match node.state.set_size {
-            Some(size) => write!(out, " position={position}/{size}"),
-            None => write!(out, " position={position}"),
-        };
-    }
-    if !node.actions.is_empty() {
-        let _ = write!(out, " actions={:?}", node.actions);
-    }
-}
-
-fn semantic_role_name(role: SemanticRole) -> &'static str {
-    match role {
-        SemanticRole::Button => "button",
-        SemanticRole::Text => "text",
-        SemanticRole::TextField => "text field",
-        SemanticRole::TextArea => "text area",
-        SemanticRole::List => "list",
-        SemanticRole::ListItem => "list item",
-        SemanticRole::Table => "table",
-        SemanticRole::Row => "row",
-        SemanticRole::Cell => "cell",
-        SemanticRole::ColumnHeader => "column header",
-        SemanticRole::ScrollView => "scroll view",
-        SemanticRole::GenericContainer => "container",
-        SemanticRole::Checkbox => "checkbox",
-        SemanticRole::Radio => "radio",
-        SemanticRole::RadioGroup => "radio group",
-        SemanticRole::Switch => "switch",
-        SemanticRole::Slider => "slider",
-        SemanticRole::Menu => "menu",
-        SemanticRole::MenuBar => "menu bar",
-        SemanticRole::Dialog => "dialog",
-        SemanticRole::AlertDialog => "alert dialog",
-        SemanticRole::Alert => "alert",
-        SemanticRole::Status => "status",
-        SemanticRole::Form => "form",
-        SemanticRole::Complementary => "complementary",
-        SemanticRole::ContentInfo => "content information",
-        SemanticRole::Main => "main",
-        SemanticRole::Navigation => "navigation",
-        SemanticRole::Region => "region",
-        SemanticRole::Image => "image",
-        SemanticRole::Heading => "heading",
-        SemanticRole::Link => "link",
-        SemanticRole::Group => "group",
-        SemanticRole::Tab => "tab",
-        SemanticRole::TabList => "tab list",
-        SemanticRole::TabPanel => "tab panel",
-        SemanticRole::MenuItem => "menu item",
-        SemanticRole::MenuItemCheckbox => "menu item checkbox",
-        SemanticRole::MenuItemRadio => "menu item radio",
-        SemanticRole::ProgressBar => "progress bar",
-        SemanticRole::Meter => "meter",
-        SemanticRole::SearchField => "search field",
-    }
-}
-
-fn semantic_role_is_interactive(role: SemanticRole) -> bool {
-    matches!(
-        role,
-        SemanticRole::Button
-            | SemanticRole::TextField
-            | SemanticRole::TextArea
-            | SemanticRole::Checkbox
-            | SemanticRole::Radio
-            | SemanticRole::Switch
-            | SemanticRole::Slider
-            | SemanticRole::Link
-            | SemanticRole::Tab
-            | SemanticRole::MenuItem
-            | SemanticRole::MenuItemCheckbox
-            | SemanticRole::MenuItemRadio
-            | SemanticRole::SearchField
-    )
-}
-
-fn bounded_debug_text(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
-    if text.chars().count() <= limit {
-        return text.into();
-    }
-    let mut result = text.chars().take(limit).collect::<String>();
-    result.push('…');
-    result.into()
 }
 
 /// Whether a render none of whose children claimed the point is itself the

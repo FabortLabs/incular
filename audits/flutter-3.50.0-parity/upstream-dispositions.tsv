@@ -7854,3 +7854,8 @@ packages/flutter/test/widgets/semantics_debugger_test.dart	201	SemanticsDebugger
 packages/flutter/test/widgets/semantics_debugger_test.dart	239	SemanticsDebugger scroll test	paired-match	upstream-semantics-debugger-basics.md#accessibility-action-routing
 packages/flutter/test/widgets/semantics_debugger_test.dart	296	SemanticsDebugger long press	paired-match	upstream-semantics-debugger-basics.md#accessibility-action-routing
 packages/flutter/test/widgets/semantics_debugger_test.dart	318	SemanticsDebugger slider	paired-match	upstream-semantics-debugger-basics.md#accessibility-action-routing
+packages/flutter/test/widgets/semantics_debugger_test.dart	357	SemanticsDebugger checkbox	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting
+packages/flutter/test/widgets/semantics_debugger_test.dart	392	SemanticsDebugger checkbox message	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting
+packages/flutter/test/widgets/semantics_debugger_test.dart	466	SemanticsDebugger ignores duplicated label and tooltip for Android	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting
+packages/flutter/test/widgets/semantics_debugger_test.dart	488	SemanticsDebugger textfield	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting
+packages/flutter/test/widgets/semantics_debugger_test.dart	534	SemanticsDebugger label for rtl.	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting

@@ -630,6 +630,8 @@ a version and date when publishing.
 - The semantics debugger does not draw borders or labels for zero-area
   nodes, or paint when the entire debugger has zero area. Its gestures
   now drive accessibility actions without reaching excluded controls.
+  Labels describe checked, disabled, and editable states, preserve
+  right-to-left reading order, and omit duplicate tooltips only on Android.
 
 - Tapping either end of a text selection invokes the editor's handle
   callback without moving the selection or opening its toolbar.
