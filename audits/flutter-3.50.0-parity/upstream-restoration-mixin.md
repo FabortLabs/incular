@@ -27,3 +27,19 @@ and three focused native tests passed.
   scope. All clones share the same persistence flag.
 
 Both unmodified Flutter originals and seven focused native tests passed.
+
+## Unregistering and disposing
+
+- **:571**: Unregistering a mounted additional property removes its
+  checkpoint, and stale edits cannot recreate it. Flutter rejects reading
+  the property until it is registered again. Incular deliberately retains
+  the detached local signal and requires a new persistence wrapper to
+  register the key again. The new wrapper starts from 11 in the now-empty
+  bucket. The unregistered-access and re-registration differences remain.
+- **:595**: Disposing the binding leaves 11 in the bucket, immediately
+  stops persistence for old clones, and lets a fresh property with default
+  22 read the saved 11 under the same key without rewriting it.
+- **:621**: A second disposal returns a typed disposed error, including
+  through another clone and after a redundant attempt to unregister.
+
+All three unmodified Flutter originals and ten focused native tests passed.

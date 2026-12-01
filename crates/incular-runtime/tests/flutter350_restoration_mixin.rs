@@ -6,7 +6,8 @@ use incular_config::Constraints;
 use incular_core::{RestorationBackend, RestorationKey, RestorationScope, Size};
 use incular_platform::WindowOptions;
 use incular_runtime::{
-    Application, InMemoryRestorationStore, Restorable, RestorationConfig, Runtime,
+    Application, InMemoryRestorationStore, Restorable, RestorablePropertyDisposed,
+    RestorationConfig, Runtime,
 };
 use incular_widgets::{Builder, SizedBox, UnmanagedRestorationScope, Widget, internal::Key};
 use serde_json::{Value, json};
@@ -259,4 +260,84 @@ fn disabling_before_attachment_does_not_seed_an_empty_scope() {
         backing.values.borrow().get(&vec![key("new"), key("foo")]),
         Some(&json!(40))
     );
+}
+
+#[test]
+fn disposing_the_property_leaves_data_for_its_replacement_and_stops_all_old_writers() {
+    let backing = Rc::new(Bucket::default());
+    let scope = RestorationScope::root(backing.clone()).child(key("widget"));
+    let id = key("additional");
+    let path = vec![key("widget"), id.clone()];
+    let additional = Restorable::detached(id.clone(), 11);
+    let child = observing(additional.clone(), Rc::new(RefCell::new(Vec::new())));
+    let mut runtime = Runtime::new(
+        UnmanagedRestorationScope::with_scope(
+            scope.clone(),
+            additional.bind_to_ambient_scope(child),
+        )
+        .into(),
+    )
+    .unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(11., 11.));
+    assert_eq!(backing.values.borrow().get(&path), Some(&json!(11)));
+    backing.calls.borrow_mut().clear();
+
+    additional.dispose().unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(11., 11.));
+    assert!(backing.calls.borrow().is_empty());
+    let replacement = Restorable::from_scope(scope.clone(), id, 22);
+    assert_eq!(replacement.get(), 11);
+    assert_eq!(*backing.calls.borrow(), [BucketCall::Read(path.clone())]);
+
+    let old_clone = additional.clone();
+    assert!(old_clone.set(40));
+    assert!(!old_clone.rebind_scope(Some(scope)));
+    old_clone.remove();
+    assert_eq!(backing.values.borrow().get(&path), Some(&json!(11)));
+    assert_eq!(old_clone.dispose(), Err(RestorablePropertyDisposed));
+}
+
+#[test]
+fn a_detached_property_reports_a_second_disposal_across_clones() {
+    let detached = Restorable::detached(key("foo"), 10);
+    let clone = detached.clone();
+    assert_eq!(detached.dispose(), Ok(()));
+    assert_eq!(clone.dispose(), Err(RestorablePropertyDisposed));
+    clone.remove();
+    assert_eq!(detached.dispose(), Err(RestorablePropertyDisposed));
+}
+
+#[test]
+fn unregistering_an_additional_property_erases_the_checkpoint_but_leaves_local_state() {
+    let backing = Rc::new(Bucket::default());
+    let scope = RestorationScope::root(backing.clone()).child(key("widget"));
+    let id = key("additional");
+    let path = vec![key("widget"), id.clone()];
+    let additional = Restorable::detached(id.clone(), 11);
+    let child = observing(additional.clone(), Rc::new(RefCell::new(Vec::new())));
+    let mut runtime = Runtime::new(
+        UnmanagedRestorationScope::with_scope(
+            scope.clone(),
+            additional.bind_to_ambient_scope(child),
+        )
+        .into(),
+    )
+    .unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(11., 11.));
+    assert_eq!(backing.values.borrow().get(&path), Some(&json!(11)));
+
+    additional.remove();
+    assert!(!backing.values.borrow().contains_key(&path));
+    // Unlike a Flutter property whose .value asserts while unregistered,
+    // the mounted Rust control can continue to read its local value.
+    assert_eq!(additional.get(), 11);
+    assert_eq!(run_frame(&mut runtime), Size::new(11., 11.));
+    assert!(!additional.rebind_scope(Some(scope.clone())));
+    assert!(additional.set(44));
+    assert!(!backing.values.borrow().contains_key(&path));
+
+    let fresh = Restorable::detached(id, 11);
+    assert!(fresh.rebind_scope(Some(scope)));
+    assert_eq!(fresh.get(), 11);
+    assert_eq!(backing.values.borrow().get(&path), Some(&json!(11)));
 }

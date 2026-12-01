@@ -132,7 +132,8 @@ pub use restoration::{
     FRAMEWORK_RESTORATION_FORMAT_VERSION, FileRestorationStore, InMemoryRestorationStore,
     MAX_RESTORATION_SAVE_RETRIES, PendingRestorationScope, RESTORATION_RETRY_BACKOFF, Restorable,
     RestorableBool, RestorableBoolN, RestorableDouble, RestorableDoubleN, RestorableInt,
-    RestorableIntN, RestorableString, RestorableStringN, RestorationConfig, RestorationDiagnostics,
+    RestorableIntN, RestorablePropertyDisposed, RestorableString, RestorableStringN,
+    RestorationConfig, RestorationDiagnostics,
     RestorationHandle, RestorationHandoffError, RestorationMigration, RestorationRelocationError,
     RestorationStore, RestorationStoreError,
 };

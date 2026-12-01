@@ -7659,3 +7659,6 @@ packages/flutter/test/widgets/restoration_mixin_test.dart	11	claims bucket	paire
 packages/flutter/test/widgets/restoration_mixin_test.dart	43	claimed bucket with data	paired-match	upstream-restoration-mixin.md
 packages/flutter/test/widgets/restoration_mixin_test.dart	497	data of disabled property is not stored	paired-match	upstream-restoration-mixin.md#disabling-and-reenabling-a-mounted-property
 packages/flutter/test/widgets/restoration_mixin_test.dart	535	Enabling property stores its data again	paired-match	upstream-restoration-mixin.md#disabling-and-reenabling-a-mounted-property
+packages/flutter/test/widgets/restoration_mixin_test.dart	571	Unregistering a property removes its data	paired-mismatch	upstream-restoration-mixin.md#unregistering-and-disposing
+packages/flutter/test/widgets/restoration_mixin_test.dart	595	Disposing a property unregisters it, but keeps data	paired-match	upstream-restoration-mixin.md#unregistering-and-disposing
+packages/flutter/test/widgets/restoration_mixin_test.dart	621	RestorableProperty throws after disposed	paired-match	upstream-restoration-mixin.md#unregistering-and-disposing

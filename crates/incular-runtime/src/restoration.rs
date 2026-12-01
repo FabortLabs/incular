@@ -1265,7 +1265,7 @@ pub type RestorableStringN = Restorable<Option<String>>;
 #[derive(Clone)]
 pub struct Restorable<T> {
     signal: Signal<T>,
-    registration: Rc<RefCell<Option<RestorableRegistration>>>,
+    registration: Rc<RefCell<RestorableBinding>>,
 }
 
 struct RestorableRegistration {
@@ -1273,6 +1273,43 @@ struct RestorableRegistration {
     scope: Option<RestorationScope>,
     enabled: bool,
 }
+
+enum RestorableBinding {
+    Active(RestorableRegistration),
+    Unregistered,
+    Disposed,
+}
+
+impl RestorableBinding {
+    fn active(&self) -> Option<&RestorableRegistration> {
+        match self {
+            Self::Active(registration) => Some(registration),
+            _ => None,
+        }
+    }
+
+    fn active_mut(&mut self) -> Option<&mut RestorableRegistration> {
+        match self {
+            Self::Active(registration) => Some(registration),
+            _ => None,
+        }
+    }
+
+    fn unregister(&mut self) -> Option<RestorableRegistration> {
+        match std::mem::replace(self, Self::Unregistered) {
+            Self::Active(registration) => Some(registration),
+            inactive => {
+                *self = inactive;
+                None
+            }
+        }
+    }
+}
+
+/// The persistence side of this property has already been disposed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("restorable property was already disposed")]
+pub struct RestorablePropertyDisposed;
 
 impl<T> Restorable<T>
 where
@@ -1284,7 +1321,7 @@ where
     pub fn detached(key: RestorationKey, default: T) -> Self {
         Self {
             signal: Signal::new(default),
-            registration: Rc::new(RefCell::new(Some(RestorableRegistration { key, scope: None, enabled: true }))),
+            registration: Rc::new(RefCell::new(RestorableBinding::Active(RestorableRegistration { key, scope: None, enabled: true }))),
         }
     }
 
@@ -1296,7 +1333,7 @@ where
         let initial = Self::read(&scope, &key).unwrap_or(default);
         Self {
             signal: Signal::new(initial),
-            registration: Rc::new(RefCell::new(Some(RestorableRegistration { key, scope: Some(scope), enabled: true }))),
+            registration: Rc::new(RefCell::new(RestorableBinding::Active(RestorableRegistration { key, scope: Some(scope), enabled: true }))),
         }
     }
 
@@ -1308,7 +1345,7 @@ where
     pub fn rebind_scope(&self, next: Option<RestorationScope>) -> bool {
         let (old, key, enabled) = {
             let mut registered = self.registration.borrow_mut();
-            let Some(registration) = registered.as_mut() else { return false };
+            let Some(registration) = registered.active_mut() else { return false };
             let same = match (&registration.scope, &next) {
                 (Some(current), Some(next)) => current.same_location(next),
                 (None, None) => true,
@@ -1375,7 +1412,7 @@ where
         if !self.signal.set(value.clone()) {
             return false;
         }
-        let destination = self.registration.borrow().as_ref().and_then(|registration| {
+        let destination = self.registration.borrow().active().and_then(|registration| {
             if !registration.enabled {
                 return None;
             }
@@ -1399,7 +1436,7 @@ where
     /// can be true while no restoration scope is attached.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
-        self.registration.borrow().as_ref().is_some_and(|entry| entry.enabled)
+        self.registration.borrow().active().is_some_and(|entry| entry.enabled)
     }
 
     /// Enables or disables persistence without changing the local value.
@@ -1409,7 +1446,7 @@ where
     pub fn set_enabled(&self, enabled: bool) -> bool {
         let destination = {
             let mut current = self.registration.borrow_mut();
-            let Some(registration) = current.as_mut() else {
+            let Some(registration) = current.active_mut() else {
                 return false;
             };
             if registration.enabled == enabled {
@@ -1431,12 +1468,31 @@ where
     /// Unregisters persistence for every clone and removes the stored
     /// entry once. Later edits still update the live signal locally.
     pub fn remove(&self) {
-        let registration = self.registration.borrow_mut().take();
+        let registration = self.registration.borrow_mut().unregister();
         if let Some(registration) = registration
             && let Some(scope) = registration.scope
         {
             scope.remove(&registration.key);
         }
+    }
+
+    /// Releases this property's persistence binding without removing its
+    /// saved value. All clones stop persisting; the underlying local signal
+    /// still exists and can be read by a mounted control.
+    ///
+    /// # Errors
+    /// Returns [`RestorablePropertyDisposed`] if this property (or any of
+    /// its clones) was already disposed.
+    pub fn dispose(&self) -> Result<(), RestorablePropertyDisposed> {
+        let released = {
+            let mut binding = self.registration.borrow_mut();
+            if matches!(*binding, RestorableBinding::Disposed) {
+                return Err(RestorablePropertyDisposed);
+            }
+            std::mem::replace(&mut *binding, RestorableBinding::Disposed)
+        };
+        drop(released);
+        Ok(())
     }
 
     /// Exposes the reactive read primitive. Write through `Restorable::set`
