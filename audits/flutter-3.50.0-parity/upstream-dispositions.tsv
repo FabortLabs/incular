@@ -7668,3 +7668,6 @@ packages/flutter/test/widgets/restoration_mixin_test.dart	393	restore while runn
 packages/flutter/test/widgets/restoration_mixin_test.dart	430	can register additional property outside of restoreState	paired-match	upstream-restoration-mixin.md#restoring-while-the-widget-is-still-mounted
 packages/flutter/test/widgets/restoration_mixin_test.dart	167	toggling id between null and non-null	paired-match	upstream-restoration-mixin.md#live-attachment-is-not-a-restore
 packages/flutter/test/widgets/restoration_mixin_test.dart	231	move in and out of scope	paired-match	upstream-restoration-mixin.md#live-attachment-is-not-a-restore
+packages/flutter/test/widgets/restoration_mixin_test.dart	65	renames existing bucket when new ID is provided via widget	paired-match	upstream-restoration-mixin.md#renaming-and-moving-a-retained-scope
+packages/flutter/test/widgets/restoration_mixin_test.dart	107	renames existing bucket when didUpdateRestorationId is called	paired-match	upstream-restoration-mixin.md#renaming-and-moving-a-retained-scope
+packages/flutter/test/widgets/restoration_mixin_test.dart	292	moving scope moves its data	paired-match	upstream-restoration-mixin.md#renaming-and-moving-a-retained-scope

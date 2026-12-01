@@ -653,3 +653,206 @@ fn enabling_then_disabling_an_id_preserves_the_live_value_without_restoring_the_
 fn moving_a_globally_keyed_property_beneath_a_scope_and_out_again_preserves_mounted_state() {
     verify_live_scope_toggle(true);
 }
+
+#[derive(Clone, Copy)]
+enum Relocation {
+    WidgetId,
+    ManualId,
+    Reparent,
+}
+
+fn verify_relocation(kind: Relocation) {
+    use incular_config::EdgeInsets;
+    use incular_runtime::RestorationRelocationError;
+    use incular_widgets::{GlobalKey, Padding, Row, StateSetter, StatefulBuilder};
+
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let (mut app, handle, root) = open_store(store.clone());
+    let reparent = matches!(kind, Relocation::Reparent);
+    let fixed = root.child(key("fixed"));
+    let (source, target) = match kind {
+        Relocation::WidgetId => (root.child(key("child1")), root.child(key("something else"))),
+        Relocation::ManualId => (root.child(key("child1")), root.child(key("newnewnew"))),
+        Relocation::Reparent => (
+            fixed.child(key("moving-child")),
+            root.child(key("moving-child")),
+        ),
+    };
+    let key_global = GlobalKey::new();
+    let foo = key("foo");
+    let value = key("value");
+    source.set_json(&foo, json!(22));
+    source.set_json(&value, json!(11));
+    source.child(key("nested")).set_json(&value, json!(33));
+    fixed.set_json(&key("local"), json!(70));
+    let mut claim = handle.claim_scope(&source).unwrap();
+    let property = Restorable::from_scope(source.clone(), foo.clone(), 10);
+    let child = property
+        .bind_to_ambient_scope(observing(
+            property.clone(),
+            Rc::new(RefCell::new(Vec::new())),
+        ))
+        .with_key(key_global);
+
+    let scene = {
+        let fixed = fixed.clone();
+        let child = child.clone();
+        move |scope: RestorationScope, moved| -> Widget {
+            let scoped: Widget = UnmanagedRestorationScope::with_scope(scope, child.clone()).into();
+            let empty = || -> Widget { SizedBox::shrink().into() };
+            let body: Widget = if reparent {
+                if moved {
+                    Row::new([
+                        UnmanagedRestorationScope::with_scope(fixed.clone(), empty()).into(),
+                        scoped,
+                    ])
+                    .text_direction(incular_config::TextDirection::Ltr)
+                    .into()
+                } else {
+                    Row::new([
+                        UnmanagedRestorationScope::with_scope(fixed.clone(), scoped).into(),
+                        empty(),
+                    ])
+                    .text_direction(incular_config::TextDirection::Ltr)
+                    .into()
+                }
+            } else {
+                scoped
+            };
+            Padding::new(EdgeInsets::ZERO, body).into()
+        }
+    };
+    let manually_set = Rc::new(RefCell::new(source.clone()));
+    let setter = Rc::new(RefCell::new(None::<StateSetter>));
+    let widget = if matches!(kind, Relocation::ManualId) {
+        StatefulBuilder::new({
+            let scene = scene.clone();
+            let manually_set = manually_set.clone();
+            let setter = setter.clone();
+            move |_, set| {
+                setter.replace(Some(set));
+                scene(manually_set.borrow().clone(), false)
+            }
+        })
+        .into()
+    } else {
+        scene(source.clone(), false)
+    };
+    let mut runtime = Runtime::new(widget).unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(22., 22.));
+    let before = mounted_output(&runtime, "restored-output");
+    let before_owner = runtime.tree().element_with_key(&key_global.into()).unwrap();
+
+    // The legacy API still refuses to move a live lease; the current
+    // owner can use the atomic API and keeps that lease at the new address.
+    assert_eq!(
+        handle.relocate_scope(&source, &target),
+        Err(RestorationRelocationError::ActiveScope)
+    );
+    let requests = handle.diagnostics().save_requests;
+    assert_eq!(
+        handle.relocate_claimed_scope(&mut claim, &source, &target),
+        Ok(3)
+    );
+    assert!(property.follow_relocated_scope(target.clone()));
+    if let Some(setter) = setter.borrow().clone() {
+        assert!(setter.set_state(|| {
+            manually_set.replace(target.clone());
+        }));
+    } else {
+        runtime
+            .schedule_update(runtime.tree().root().unwrap(), scene(target.clone(), true))
+            .unwrap();
+    }
+    assert_eq!(run_frame(&mut runtime), Size::new(22., 22.));
+    assert_eq!(mounted_output(&runtime, "restored-output"), before);
+    assert_eq!(
+        runtime.tree().element_with_key(&key_global.into()),
+        Some(before_owner)
+    );
+    assert_eq!(handle.diagnostics().save_requests, requests + 1);
+    assert!(handle.claim_scope(&target).is_err());
+    assert!(handle.claim_scope(&source).is_ok());
+    assert_eq!(source.get_json(&foo), None);
+    assert_eq!(source.get_json(&value), None);
+    assert_eq!(target.get_json(&foo), Some(json!(22)));
+    assert_eq!(target.get_json(&value), Some(json!(11)));
+    assert_eq!(
+        target.child(key("nested")).get_json(&value),
+        Some(json!(33))
+    );
+    assert_eq!(fixed.get_json(&key("local")), Some(json!(70)));
+
+    assert!(property.set(23));
+    assert_eq!(run_frame(&mut runtime), Size::new(23., 23.));
+    assert_eq!(source.get_json(&foo), None);
+    assert_eq!(target.get_json(&foo), Some(json!(23)));
+    let checkpoint = capture_checkpoint(&mut app, &handle, &store);
+    let bytes: Value = serde_json::from_slice(&checkpoint).unwrap();
+    let old_prefix = source
+        .path()
+        .iter()
+        .map(RestorationKey::as_str)
+        .collect::<Vec<_>>()
+        .join("/")
+        + "/";
+    assert!(
+        !bytes["state"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|path| path.starts_with(&old_prefix))
+    );
+    drop(claim);
+    assert!(handle.claim_scope(&target).is_ok());
+}
+
+#[test]
+fn changing_the_mounted_widgets_id_moves_its_existing_claim_and_data() {
+    verify_relocation(Relocation::WidgetId);
+}
+
+#[test]
+fn an_explicit_id_update_relocates_the_same_mounted_owner() {
+    verify_relocation(Relocation::ManualId);
+}
+
+#[test]
+fn relocating_and_reparenting_a_keyed_owner_moves_its_subtree_without_restoring() {
+    verify_relocation(Relocation::Reparent);
+}
+
+#[test]
+fn a_claimed_relocation_rejects_the_wrong_owner_and_live_descendants_atomically() {
+    use incular_runtime::RestorationRelocationError as Error;
+
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let (_app, handle, root) = open_store(store);
+    let old = root.child(key("old"));
+    let other = root.child(key("other"));
+    let new = root.child(key("new"));
+    old.set_json(&key("count"), json!(8));
+    let mut other_claim = handle.claim_scope(&other).unwrap();
+    assert_eq!(
+        handle.relocate_claimed_scope(&mut other_claim, &old, &new),
+        Err(Error::NotSourceOwner)
+    );
+    let mut claim = handle.claim_scope(&old).unwrap();
+    let child = old.child(key("live"));
+    let child_claim = handle.claim_scope(&child).unwrap();
+    let before = handle.diagnostics().save_requests;
+    assert_eq!(
+        handle.relocate_claimed_scope(&mut claim, &old, &new),
+        Err(Error::ActiveScope)
+    );
+    assert_eq!(old.get_json(&key("count")), Some(json!(8)));
+    assert_eq!(new.get_json(&key("count")), None);
+    assert_eq!(handle.diagnostics().save_requests, before);
+    drop(child_claim);
+    assert_eq!(handle.relocate_claimed_scope(&mut claim, &old, &new), Ok(1));
+    assert_eq!(
+        handle.relocate_claimed_scope(&mut claim, &old, &new),
+        Err(Error::NotSourceOwner)
+    );
+    assert_eq!(new.get_json(&key("count")), Some(json!(8)));
+}

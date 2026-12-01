@@ -1311,6 +1311,13 @@ impl RestorableBinding {
 #[error("restorable property was already disposed")]
 pub struct RestorablePropertyDisposed;
 
+#[derive(Clone, Copy)]
+enum RestorableScopeChange {
+    Restore,
+    SaveLive,
+    FollowMove,
+}
+
 impl<T> Restorable<T>
 where
     T: Clone + PartialEq + Serialize + DeserializeOwned + 'static,
@@ -1343,7 +1350,7 @@ where
     /// scope without erasing its previous checkpoint. Call from a mount or
     /// dependency effect, not during a pure widget build.
     pub fn rebind_scope(&self, next: Option<RestorationScope>) -> bool {
-        self.change_scope(next, true)
+        self.change_scope(next, RestorableScopeChange::Restore)
     }
 
     /// Attaches an already-initialized property to a new scope without
@@ -1352,10 +1359,17 @@ where
     /// retained owner gains a restoration ID, not when loading saved state.
     /// Passing None detaches without deleting data owned by a scope lease.
     pub fn rebind_live_scope(&self, next: Option<RestorationScope>) -> bool {
-        self.change_scope(next, false)
+        self.change_scope(next, RestorableScopeChange::SaveLive)
     }
 
-    fn change_scope(&self, next: Option<RestorationScope>, restore: bool) -> bool {
+    /// Retargets the binding after the owner has atomically moved its scope.
+    /// The current local value is retained without reading or writing the
+    /// checkpoint, which was already transferred by the scope owner.
+    pub fn follow_relocated_scope(&self, next: RestorationScope) -> bool {
+        self.change_scope(Some(next), RestorableScopeChange::FollowMove)
+    }
+
+    fn change_scope(&self, next: Option<RestorationScope>, mode: RestorableScopeChange) -> bool {
         let (old, key, enabled) = {
             let mut registered = self.registration.borrow_mut();
             let Some(registration) = registered.active_mut() else { return false };
@@ -1369,8 +1383,12 @@ where
             (old, registration.key.clone(), registration.enabled)
         };
         drop(old);
-        if let Some(scope) = next {
-            if restore && let Some(value) = Self::read(&scope, &key) {
+        if !matches!(mode, RestorableScopeChange::FollowMove)
+            && let Some(scope) = next
+        {
+            if matches!(mode, RestorableScopeChange::Restore)
+                && let Some(value) = Self::read(&scope, &key)
+            {
                 self.signal.set(value);
             } else if enabled && let Ok(value) = serde_json::to_value(self.get()) {
                 scope.set_json(&key, value);

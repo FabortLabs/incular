@@ -1,9 +1,12 @@
-//! Atomic relocation of inactive state namespaces inside one restoration root.
+//! Atomic relocation of saved state namespaces inside one restoration root.
+
+use std::rc::Weak;
 
 use incular_core::{RestorationKey, RestorationScope};
 
 use super::{
-    RestorationHandle, count_scope, decrement_scope, encode_path, refresh_counts, uncount_scope,
+    ClaimedRestorationScope, RestorationHandle, ScopeLease, count_scope, decrement_scope,
+    encode_path, refresh_counts, uncount_scope,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -15,6 +18,8 @@ pub enum RestorationRelocationError {
     OverlappingScopes,
     #[error("a live claim or pending handoff overlaps the scope relocation")]
     ActiveScope,
+    #[error("the supplied live claim does not own the source restoration scope")]
+    NotSourceOwner,
     #[error("the source restoration scope has no saved values or bucket")]
     MissingSource,
     #[error("the destination restoration scope already has saved values or a bucket")]
@@ -35,6 +40,33 @@ impl RestorationHandle {
         from: &RestorationScope,
         to: &RestorationScope,
     ) -> Result<usize, RestorationRelocationError> {
+        self.relocate_scope_with_lease(from, to, None)
+    }
+
+    /// Atomically moves the owned scope's values, metadata and live claim.
+    /// No other active claim may overlap either moved subtree. The owner
+    /// retains its lease, but address handles remain immutable: update
+    /// ambient scopes and call `Restorable::follow_relocated_scope` for
+    /// values that should persist at the new address without reloading.
+    ///
+    /// # Errors
+    /// Returns an error without changing data or claims if the lease does
+    /// not own the source, either subtree conflicts, or the move is invalid.
+    pub fn relocate_claimed_scope(
+        &self,
+        claim: &mut ClaimedRestorationScope,
+        from: &RestorationScope,
+        to: &RestorationScope,
+    ) -> Result<usize, RestorationRelocationError> {
+        self.relocate_scope_with_lease(from, to, Some(&mut claim._lease))
+    }
+
+    fn relocate_scope_with_lease(
+        &self,
+        from: &RestorationScope,
+        to: &RestorationScope,
+        lease: Option<&mut ScopeLease>,
+    ) -> Result<usize, RestorationRelocationError> {
         use RestorationRelocationError as Error;
 
         let root_len = |path: &[RestorationKey]| match path.first().map(RestorationKey::as_str) {
@@ -49,31 +81,40 @@ impl RestorationHandle {
         if from[..from_root] != to[..to_root] {
             return Err(Error::IncompatibleRoots);
         }
-        if from == to {
-            return Ok(0);
-        }
-        if from.starts_with(to) || to.starts_with(from) {
+        let same_address = from == to;
+        if !same_address && (from.starts_with(to) || to.starts_with(from)) {
             return Err(Error::OverlappingScopes);
         }
 
         let from = encode_path(from);
         let to = encode_path(to);
+        if let Some(lease) = &lease
+            && (lease.path != from
+                || !Weak::ptr_eq(&lease.manager, &std::rc::Rc::downgrade(&self.manager.inner)))
+        {
+            return Err(Error::NotSourceOwner);
+        }
         let from_children = format!("{from}/");
         let to_children = format!("{to}/");
         let inside =
             |key: &str, base: &str, children: &str| key == base || key.starts_with(children);
         let mut state = self.manager.inner.state.borrow_mut();
-        if state
-            .active_scope_paths
-            .iter()
-            .any(|key| inside(key, &from, &from_children) || inside(key, &to, &to_children))
-            || state.pending_scope_handoffs.keys().any(|key| {
-                inside(key, &from, &from_children)
-                    || inside(key, &to, &to_children)
-                    || nested(&from, key)
-                    || nested(&to, key)
-            })
-        {
+        if lease.is_some() && !state.active_scope_paths.contains(&from) {
+            return Err(Error::NotSourceOwner);
+        }
+        if same_address {
+            return Ok(0);
+        }
+        if state.active_scope_paths.iter().any(|key| {
+            let is_owned_source = lease.is_some() && key == &from;
+            !is_owned_source
+                && (inside(key, &from, &from_children) || inside(key, &to, &to_children))
+        }) || state.pending_scope_handoffs.keys().any(|key| {
+            inside(key, &from, &from_children)
+                || inside(key, &to, &to_children)
+                || nested(&from, key)
+                || nested(&to, key)
+        }) {
             return Err(Error::ActiveScope);
         }
 
@@ -137,6 +178,11 @@ impl RestorationHandle {
             decrement_scope(&mut state.scope_counts, &path);
             *state.scope_counts.entry(relocated.clone()).or_default() += 1;
             state.snapshot.claimed_scopes.insert(relocated);
+        }
+        if let Some(lease) = lease {
+            state.active_scope_paths.remove(&from);
+            state.active_scope_paths.insert(to.clone());
+            lease.path = to;
         }
         refresh_counts(&mut state);
         drop(state);

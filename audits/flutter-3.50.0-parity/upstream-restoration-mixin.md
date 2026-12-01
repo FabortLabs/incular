@@ -89,3 +89,22 @@ Flutter originals and thirteen focused mounted native tests passed.
 `Restorable::rebind_live_scope` explicitly preserves an already-initialized
 value; `rebind_scope` still loads saved data during a real restoration.
 Both unmodified Flutter originals and sixteen focused native tests passed.
+
+## Renaming and moving a retained scope
+
+- **:65** and **:107**: Changing the widget's ID, or explicitly updating it
+  with its mounted state setter, moves the active lease and all data. The
+  same mounted control stays at 22, the old address loses its values, and
+  the original lease continues to exclude a second owner at the new address.
+- **:292**: An actually reparented globally keyed control moves from
+  `fixed/moving-child` to `moving-child`. Its property value, other value,
+  and nested data move together. An unrelated value on `fixed` remains.
+- All three transitions schedule exactly one snapshot update and do not
+  separately write properties. The next real edit writes only at the new
+  address. Wrong-owner and live-descendant conflicts cannot mutate data
+  or request a save.
+
+Flutter changes the address of its existing bucket object; Incular
+transfers the existing lease, and its immutable value bindings explicitly
+follow the new address without loading or rewriting state. The three
+unmodified Flutter cases and 29 focused native tests passed.
