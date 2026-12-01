@@ -8220,3 +8220,7 @@ packages/flutter/test/widgets/dual_transition_builder_test.dart	9	runs animation
 packages/flutter/test/widgets/dual_transition_builder_test.dart	65	keeps state	paired-match	upstream-dual-transition-builder.md
 packages/flutter/test/widgets/dual_transition_builder_test.dart	120	does not jump when interrupted - forward	paired-match	upstream-dual-transition-builder.md
 packages/flutter/test/widgets/dual_transition_builder_test.dart	173	does not jump when interrupted - reverse	paired-match	upstream-dual-transition-builder.md
+packages/flutter/test/widgets/animated_switcher_test.dart	159	AnimatedSwitcher doesn't start any animations after dispose.	paired-match	upstream-animated-switcher-lifecycle.md
+packages/flutter/test/widgets/animated_switcher_test.dart	191	AnimatedSwitcher uses custom transitions.	paired-match	upstream-animated-switcher-lifecycle.md
+packages/flutter/test/widgets/animated_switcher_test.dart	240	AnimatedSwitcher doesn't reset state of the children in transitions.	paired-match	upstream-animated-switcher-lifecycle.md
+packages/flutter/test/widgets/animated_switcher_test.dart	293	AnimatedSwitcher updates widgets without animating if they are isomorphic.	paired-match	upstream-animated-switcher-lifecycle.md
