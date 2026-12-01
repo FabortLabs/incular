@@ -2134,6 +2134,21 @@ impl TextEngine {
             builder.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::BreakWord));
         }
         for_each_style_property(style, |property| builder.push_default(property));
+        if runs.len() > 1 && boxes.is_empty() {
+            // Parley treats the ranged builder's root style as a CSS strut
+            // on every line. A Flutter paragraph instead measures the runs
+            // that actually occur on each line, then applies only the
+            // caller's optional Flutter strut. Keep the base properties
+            // on uncovered text, but give the synthetic root no extents.
+            builder.push_default(StyleProperty::FontSize(0.));
+            builder.push_default(StyleProperty::LineHeight(parley::LineHeight::Absolute(0.)));
+            builder.push(StyleProperty::FontSize(style.size.max(0.)), ..);
+            let line_height = style
+                .line_height
+                .and_then(|height| height.to_parley(style.size))
+                .unwrap_or(parley::LineHeight::MetricsRelative(1.));
+            builder.push(StyleProperty::LineHeight(line_height), ..);
+        }
         // Each styled run overrides the paragraph defaults over its own bytes,
         // so per-span size, weight, family and line height shape and measure
         // as Flutter's `TextSpan` tree does.

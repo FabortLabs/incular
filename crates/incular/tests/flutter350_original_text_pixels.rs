@@ -16,6 +16,7 @@ use incular_widgets::{
 const GREEN: Color = Color::rgba(0, 255, 0, 255);
 const RED: Color = Color::rgba(255, 0, 0, 255);
 const FAMILY: &str = "Pinned text golden FlutterTest";
+const RICH_STRUT_TEXT: &str = "rich-strut-text";
 const BOUNDARY: &str = "text-golden-boundary";
 
 fn pane(text: impl Into<Widget>, height: f32) -> Widget {
@@ -96,9 +97,12 @@ fn strut_rich(force: bool) -> Widget {
         strut.leading(0.1)
     };
     Center::new(pane(
-        Text::rich(span)
-            .text_direction(TextDirection::Ltr)
-            .strut_style(strut),
+        Widget::from(
+            Text::rich(span)
+                .text_direction(TextDirection::Ltr)
+                .strut_style(strut),
+        )
+        .with_key(RICH_STRUT_TEXT),
         height,
     ))
     .into()
@@ -165,6 +169,27 @@ fn capture_original_text_goldens() {
         tree.mount(scene).unwrap();
         tree.layout(Constraints::tight(Size::new(800., 600.)))
             .unwrap();
+        if name == "Strut.3" {
+            let text = tree.element_with_key(&RICH_STRUT_TEXT.into()).unwrap();
+            let layout = tree.text_layout(tree.render_id(text).unwrap()).unwrap();
+            let positions: Vec<_> = layout
+                .lines
+                .iter()
+                .map(|line| (line.top, line.height, line.visible_advance))
+                .collect();
+            // The only enlarged line box is the 5 px run (30..47).
+            // The first 30 px font is not a default minimum on later lines.
+            assert_eq!(
+                positions,
+                [
+                    (0., 30., 150.),
+                    (30., 17., 60.),
+                    (47., 25., 125.),
+                    (72., 25., 125.),
+                    (97., 25., 0.)
+                ],
+            );
+        }
         tree.update_compositor(Instant::now()).unwrap();
         tree.try_paint().unwrap();
         let boundary = tree.element_with_key(&BOUNDARY.into()).unwrap();

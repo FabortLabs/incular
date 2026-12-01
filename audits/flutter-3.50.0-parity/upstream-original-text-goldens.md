@@ -55,3 +55,22 @@ covers rows 38–42, while Incular's blue line paints at 49–54. Flutter's 25 p
 white glyphs cover rows 47–96 in two tightly spaced lines, whereas Incular
 places them around rows 64–89 and 94–119. These are not explainable by
 one-pixel mask coverage; the rich text line metrics need their own check.
+
+### Rich strut layout correction
+
+Parley's ranged builder normally contributes the root span as a CSS minimum
+on each line. For rich paragraphs without inline boxes, retain the root's
+typography on uncovered text but stop its synthetic box from inflating lines
+that only contain smaller runs. Uniform text and inline-box positioning keep
+their previous paths. The retained rich fixture now has line-box tops
+0 / 30 / 47 / 72 / 97 with heights 30 / 17 / 25 / 25 / 25. The 17 px box
+belongs to the 5 px run plus the explicitly supplied unforced strut.
+
+The original rich strut capture now has **29,215 / 30,000 exact pixels**,
+785 differing by more than 1 byte, and total error 69,415 (95.4% lower).
+The blue and white glyphs start at the same rows as Flutter, and all
+remaining differences are confined to glyph-edge rows. The other golden
+measurements did not change. The registration stays a paired mismatch.
+The authored Flutter probe also distinguishes public `LineMetrics` from
+physical line boxes: it reports the 5 px run height and baseline 42.45,
+not the expanded 17 px box and Incular's internal baseline of 42.25.

@@ -108,3 +108,29 @@ fn ellipsis_keeps_the_style_of_the_text_before_it() {
     assert_eq!(layout.lines.len(), 1);
     assert!(layout.overflowed);
 }
+
+#[test]
+fn a_large_first_span_does_not_inflate_later_lines() {
+    let mut engine = TextEngine::new();
+    let small = small().font_size(5.);
+    let large = large();
+    let text = "Large\nSmall\nSmall";
+    let runs = TextSpan::new("Large\n")
+        .style(large.clone())
+        .child(TextSpan::new("Small\nSmall").style(small.clone()))
+        .flatten(&TextStyle::default());
+    let options = TextLayoutOptions::new(Some(220.), TextAlign::Start);
+    let large_line = engine.layout_with_options("Large", &large, options);
+    let small_line = engine.layout_with_options("Small", &small, options);
+    let layout = engine.layout_runs_with_options(text, &runs, options);
+    let [first, second, third] = layout.lines.as_ref() else {
+        panic!("expected three lines");
+    };
+
+    assert_eq!(first.height, large_line.lines[0].height);
+    assert_eq!(second.height, small_line.lines[0].height);
+    assert_eq!(third.height, second.height);
+    assert_eq!(second.top, first.height);
+    assert_eq!(third.top, first.height + second.height);
+    assert!((second.baseline - second.top - small_line.lines[0].baseline).abs() < 0.001);
+}
