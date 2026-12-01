@@ -13,6 +13,9 @@
 //! ([`FrameHarness::value`]). Input carries the frame clock's time stamp, as
 //! Flutter's `TestPointer` events do.
 
+mod live_pointer_view;
+pub use live_pointer_view::LivePointerView;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
