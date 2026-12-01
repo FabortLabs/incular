@@ -419,3 +419,84 @@ fn selected_geometry_is_window_local_and_follows_its_retained_layout() {
     state.highlight_node(&app, other, None).unwrap();
     assert!(overlay(&state, other).is_empty());
 }
+
+#[test]
+fn a_long_press_used_to_inspect_does_not_reach_the_application_gesture() {
+    use std::{cell::Cell, rc::Rc};
+
+    use incular_core::{
+        InputEvent, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
+    };
+    use incular_platform::{PlatformEvent, WindowEvent};
+    use incular_widgets::{GestureDetector, HitTestBehavior};
+
+    let callbacks = Rc::new(Cell::new(0));
+    let mut application = Application::new({
+        let callbacks = callbacks.clone();
+        move |_| {
+            let callbacks = callbacks.clone();
+            GestureDetector::new(Widget::box_(Size::new(200., 120.), Color::WHITE))
+                .behavior(HitTestBehavior::Opaque)
+                .on_long_press(move || callbacks.set(callbacks.get() + 1))
+                .into()
+        }
+    })
+    .unwrap();
+    let window = application.primary_window();
+    let mut picker = DevToolsState::new(None);
+    let start = Instant::now();
+    let bounds = Constraints::tight(Size::new(200., 120.));
+    let render = |application: &mut Application, elapsed| {
+        application
+            .run_window_frame_at(window, bounds, start + Duration::from_millis(elapsed))
+            .unwrap()
+            .expect("the window participates in the input test");
+    };
+    render(&mut application, 0);
+
+    let dispatch = |picker: &mut DevToolsState,
+                    application: &mut Application,
+                    phase,
+                    pointer,
+                    elapsed| {
+        let position = Offset::new(30., 20.);
+        let down = phase == PointerPhase::Down;
+        let event = PlatformEvent::InputAt {
+            input: InputEvent::PointerWithMetadata {
+                pointer,
+                device: 1,
+                kind: PointerDeviceKind::Touch,
+                buttons: if down { PRIMARY_POINTER_BUTTON } else { 0 },
+                button: Some(PRIMARY_POINTER_BUTTON),
+                sample: PointerSampleMetadata::EMPTY,
+                phase,
+                position,
+            },
+            time: start + Duration::from_millis(elapsed),
+        };
+        // A touchscreen contact need not be near the last mouse cursor.
+        let captured = picker.inspect_platform_input(
+            application,
+            window,
+            Offset::new(5000., 5000.),
+            false,
+            [&event],
+        );
+        if !captured {
+            application.handle_window_event(WindowEvent::platform(window, event));
+        }
+        captured
+    };
+    picker.begin_inspection(window);
+    assert!(dispatch(&mut picker, &mut application, PointerPhase::Down, 1, 10));
+    assert!(!picker.is_selecting(window), "the contact, not the mouse, picked a widget");
+    render(&mut application, 660);
+    assert!(dispatch(&mut picker, &mut application, PointerPhase::Up, 1, 670));
+    assert_eq!(callbacks.get(), 0);
+    assert!(!picker.captures_pointer(window));
+
+    assert!(!dispatch(&mut picker, &mut application, PointerPhase::Down, 2, 700));
+    render(&mut application, 1350);
+    assert!(!dispatch(&mut picker, &mut application, PointerPhase::Up, 2, 1360));
+    assert_eq!(callbacks.get(), 1, "the same mounted target accepts a real hold");
+}

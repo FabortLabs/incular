@@ -57,10 +57,6 @@ use incular_config::Constraints;
 #[cfg(feature = "devtools")]
 use incular_core::InputEvent;
 use incular_core::Offset;
-#[cfg(feature = "devtools")]
-use incular_core::PRIMARY_POINTER_BUTTON;
-#[cfg(feature = "devtools")]
-use incular_core::PointerPhase;
 use incular_core::WindowResizeDirection;
 use incular_core::time::Instant;
 use incular_platform::{
@@ -1673,46 +1669,13 @@ impl DesktopHost {
                 }
                 return;
             }
-            let mut picker = devtools_runner::InspectInput {
-                moved: matches!(event, WindowEvent::CursorMoved { .. }),
-                ..devtools_runner::InspectInput::default()
-            };
-            let mut pointer_event = false;
-            for event in input.events.iter().flatten() {
-                match event {
-                    PlatformEvent::Input(InputEvent::PointerWithMetadata {
-                        phase, button, ..
-                    }) => {
-                        pointer_event = true;
-                        match phase {
-                            PointerPhase::Down if *button == Some(PRIMARY_POINTER_BUTTON) => {
-                                picker.pressed = true;
-                            }
-                            PointerPhase::Up | PointerPhase::Cancel => picker.released = true,
-                            _ => {}
-                        }
-                    }
-                    PlatformEvent::Input(
-                        InputEvent::Pointer { phase, .. } | InputEvent::PointerWithId { phase, .. },
-                    ) => {
-                        pointer_event = true;
-                        if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
-                            picker.released = true;
-                        }
-                    }
-                    PlatformEvent::Input(
-                        InputEvent::Scroll { .. }
-                        | InputEvent::TrackpadGesture(_)
-                        | InputEvent::PointerPanZoom(_),
-                    ) => pointer_event = true,
-                    _ => {}
-                }
-            }
-            if (pointer_event || picker.moved)
-                && self
-                    .devtools_state
-                    .inspect_pointer(&self.application, id, position, picker)
-            {
+            if self.devtools_state.inspect_platform_input(
+                &self.application,
+                id,
+                position,
+                matches!(event, WindowEvent::CursorMoved { .. }),
+                input.events.iter().flatten(),
+            ) {
                 if let Some(state) = self.windows.get(&native_id) {
                     state.window.request_redraw();
                 }

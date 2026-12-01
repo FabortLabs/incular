@@ -52,3 +52,20 @@ clear or invalid ID, and no leftover commands after clearing the
 selected window. All 13 focused desktop inspector checks and six
 adjacent widget-tree checks passed. This is independent native
 coverage and does not add an upstream registration.
+
+## Long press uses the actual contact
+
+The pinned :698 original passed. The native regression mounts an actual
+long-press handler, routes a touch down and up through desktop inspection
+and advances past the recognition deadline. Inspection consumes both
+packets, and the handler stays silent. With inspection off, a subsequent
+hold at the same location invokes that handler once.
+
+The desktop host had passed its last mouse coordinate even for a touch
+or pen contact. The production inspection entry now consumes the logical
+coordinate from the translated pointer packet. The native test places
+the fallback mouse position outside the window and proves the touch still
+picks its target, leaves selection mode, and retains capture until release.
+All 14 focused desktop inspector tests passed, and the touch case passed
+again after removing unused imports. This tests translated native packets,
+not a touch digitizer or Flutter's inspector-specific controls.

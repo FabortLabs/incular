@@ -1060,6 +1060,61 @@ impl DevToolsState {
         }
     }
 
+    /// Routes one translated host input event to Select Widget. A contact
+    /// can be far from the last mouse cursor position, so use its own point.
+    pub fn inspect_platform_input<'a>(
+        &mut self,
+        application: &incular_runtime::Application,
+        window: WindowId,
+        mut point: incular_core::Offset,
+        moved: bool,
+        events: impl IntoIterator<Item = &'a incular_platform::PlatformEvent>,
+    ) -> bool {
+        use incular_core::{InputEvent, PRIMARY_POINTER_BUTTON, PointerPhase};
+        use incular_platform::PlatformEvent;
+
+        if !self.captures_pointer(window) {
+            return false;
+        }
+        let mut facts = InspectInput {
+            moved,
+            ..InspectInput::default()
+        };
+        let mut pointer_event = false;
+        for packet in events {
+            let event = match packet {
+                PlatformEvent::Input(event) | PlatformEvent::InputAt { input: event, .. } => event,
+                _ => continue,
+            };
+            match event {
+                InputEvent::PointerWithMetadata {
+                    phase,
+                    button,
+                    position,
+                    ..
+                } => {
+                    point = *position;
+                    pointer_event = true;
+                    facts.pressed |=
+                        *phase == PointerPhase::Down && *button == Some(PRIMARY_POINTER_BUTTON);
+                    facts.released |= matches!(phase, PointerPhase::Up | PointerPhase::Cancel);
+                }
+                InputEvent::Pointer { phase, position }
+                | InputEvent::PointerWithId { phase, position, .. } => {
+                    point = *position;
+                    pointer_event = true;
+                    facts.released |= matches!(phase, PointerPhase::Up | PointerPhase::Cancel);
+                }
+                InputEvent::Scroll { .. } | InputEvent::ScrollAt { .. }
+                | InputEvent::TrackpadGesture(_) | InputEvent::PointerPanZoom(_) => {
+                    pointer_event = true;
+                }
+                _ => {}
+            }
+        }
+        (pointer_event || moved) && self.inspect_pointer(application, window, point, facts)
+    }
+
     /// Intercepts Select Widget pointer input before normal dispatch. Hover
     /// never alters app state. A primary press over a retained widget reports
     /// it and ends the mode, but the whole gesture stays captured until the
