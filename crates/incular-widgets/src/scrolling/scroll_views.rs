@@ -1323,6 +1323,8 @@ pub struct GridView {
     children: Vec<Widget>,
     #[builder(default, setter(skip))]
     strategy: Option<GridViewStrategy>,
+    #[builder(default, setter(skip))]
+    find_child_index: Option<FindChildIndex>,
     #[builder(default)]
     grid_delegate: SliverGridDelegate,
     #[builder(default = WidgetDefaults::DEFAULT.scroll_direction)]
@@ -1386,6 +1388,7 @@ impl GridView {
         Self {
             children: children.into_iter().map(Into::into).collect(),
             strategy: None,
+            find_child_index: None,
             grid_delegate,
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
@@ -1473,6 +1476,7 @@ impl GridView {
                 delegate: grid_delegate,
                 builder: LazyBoxBuilder::from_items(builder),
             }),
+            find_child_index: None,
             grid_delegate: SliverGridDelegate::default(),
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
@@ -1512,6 +1516,18 @@ impl GridView {
             *unbounded = true;
         }
         view
+    }
+
+    /// Looks up the new index of a keyed tile when the grid delegate changes.
+    /// Supplying this callback lets kept-alive tiles follow their keys across
+    /// rows even when neither the old nor new slot is visible.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
+    ) -> Self {
+        self.find_child_index = Some(Rc::new(callback));
+        self
     }
 
     #[must_use]
@@ -1721,19 +1737,19 @@ impl From<GridView> for Widget {
 fn grid_view_widget(value: GridView) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let automatic = value.add_automatic_keep_alives;
-    let mut sliver: Box<dyn RenderSliver> =
+    let mut grid =
         match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
             delegate: value.grid_delegate,
             children: value.children,
         }) {
             GridViewStrategy::Count { delegate, children } => {
                 let children = Rc::new(children);
-                Box::new(GridRenderSliver::new(
+                GridRenderSliver::new(
                     children.len(),
                     delegate,
                     automatic_keep_alive_builder(Rc::new(move |index| children[index].clone()), automatic),
                     value.scroll_direction,
-                ))
+                )
             }
             GridViewStrategy::Builder {
                 item_count,
@@ -1748,9 +1764,15 @@ fn grid_view_widget(value: GridView) -> Widget {
                     value.scroll_direction,
                 );
                 sliver.open_end_lower_bound = unbounded.then_some(0);
-                Box::new(sliver)
+                sliver
             }
         };
+    grid.layout_keyed_tiles = value.find_child_index.is_some();
+    grid.find_child_index = value.find_child_index.map(|index| ListIndexLookup {
+        index,
+        include_active: true,
+    });
+    let mut sliver: Box<dyn RenderSliver> = Box::new(grid);
 
     if let Some(padding) = value.padding {
         sliver = Box::new(PaddingRenderSliver {

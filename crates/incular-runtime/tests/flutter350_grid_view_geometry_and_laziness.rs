@@ -250,3 +250,299 @@ fn maximum_cross_axis_extent_relayout_updates_visible_and_cached_tiles() {
         SliverGridDelegate::max_cross_axis_extent(400.),
     );
 }
+
+fn moved_tile(index: usize, swapped: bool) -> usize {
+    match (index, swapped) {
+        (0, true) => 5,
+        (5, true) => 0,
+        _ => index,
+    }
+}
+
+#[test]
+fn grid_view_only_calls_the_index_lookup_when_rebuilding_cached_children() {
+    use incular_widgets::internal::Key;
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let controller = ScrollController::new();
+    let grid = |count| {
+        let calls = calls.clone();
+        GridView::builder(count, SliverGridDelegate::fixed_cross_axis_count(4), tile)
+            .controller(controller.clone())
+            .find_child_index_callback(move |key| {
+                calls.borrow_mut().push(key.clone());
+                None
+            })
+    };
+    let mut p = Probe::new(grid(7));
+    p.frame();
+    assert!(calls.borrow().is_empty());
+    p.runtime
+        .schedule_update(p.runtime.tree().root().unwrap(), scene(grid(77)))
+        .unwrap();
+    p.frame();
+    assert!(calls.borrow().contains(&Key::from(0_u64)));
+    calls.borrow_mut().clear();
+    assert!(controller.jump_to(800.));
+    p.frame();
+    assert!(calls.borrow().is_empty());
+}
+
+#[test]
+fn grid_view_relocates_mounted_and_parked_tiles_across_rows() {
+    use incular_widgets::{KeepAlive, Semantics, internal::Key};
+    use std::cell::Cell;
+
+    const COLORS: [Color; 2] = [Color::rgba(255, 0, 1, 255), Color::rgba(1, 0, 255, 255)];
+    for parked in [false, true] {
+        let controller = ScrollController::new();
+        let next_state = Rc::new(Cell::new(0));
+        let grid = |swapped| {
+            let next_state = next_state.clone();
+            GridView::builder(
+                60,
+                SliverGridDelegate::fixed_cross_axis_count(4),
+                move |index| {
+                    let id = moved_tile(index, swapped);
+                    if id != 0 && id != 5 {
+                        return tile(id);
+                    }
+                    let color = COLORS[usize::from(id == 5)];
+                    let next_state = next_state.clone();
+                    let child = Widget::with_mounted_value(
+                        move || {
+                            let state = next_state.get();
+                            next_state.set(state + 1);
+                            state
+                        },
+                        move |state, _| {
+                            Semantics::new(Widget::box_(Size::new(100., 100.), color))
+                                .label(format!("state {id}: {state}"))
+                                .container(true)
+                                .into()
+                        },
+                    )
+                    .with_key(id as u64);
+                    KeepAlive::new(true, child).into()
+                },
+            )
+            .cache_extent(0.)
+            .controller(controller.clone())
+            .find_child_index_callback(move |key| match key {
+                Key::Value(id) => Some(moved_tile(*id as usize, swapped)),
+                _ => None,
+            })
+        };
+
+        let mut p = Probe::new(grid(false));
+        let elements = |p: &Probe| {
+            [0_u64, 5].map(|id| p.runtime.tree().element_with_key(&Key::from(id)).unwrap())
+        };
+        let labels = |p: &Probe| {
+            let mut labels: Vec<_> = p
+                .runtime
+                .tree()
+                .semantics()
+                .iter()
+                .filter_map(|(_, node)| node.label.as_deref())
+                .filter(|label| label.starts_with("state "))
+                .map(str::to_owned)
+                .collect();
+            labels.sort();
+            labels
+        };
+        let painted = |list: &DisplayList, expected| {
+            for color in COLORS {
+                assert_eq!(list.commands().iter().filter(|command| {
+                    matches!(command, PaintCommand::Rect { color: actual, .. } if *actual == color)
+                }).count(), expected);
+            }
+        };
+        painted(&p.frame(), 1);
+        let before = elements(&p);
+        let states = labels(&p);
+        assert_eq!(
+            states.len(),
+            2,
+            "both state markers are initially accessible"
+        );
+        let positions = [0, 5].map(|index| p.bounds(index).unwrap().origin);
+        if parked {
+            assert!(controller.jump_to(1400.));
+            painted(&p.frame(), 0);
+            assert_eq!(elements(&p), before);
+            assert!(labels(&p).is_empty());
+        }
+
+        p.runtime
+            .schedule_update(p.runtime.tree().root().unwrap(), scene(grid(true)))
+            .unwrap();
+        let after = p.frame();
+        assert_eq!(elements(&p), before, "parked={parked}");
+        if parked {
+            painted(&after, 0);
+            assert!(labels(&p).is_empty());
+            assert!(controller.jump_to(0.));
+            painted(&p.frame(), 1);
+        } else {
+            painted(&after, 1);
+        }
+        assert_eq!(elements(&p), before);
+        assert_eq!(labels(&p), states);
+        assert_eq!(
+            [0, 5].map(|index| p.bounds(index).unwrap().origin),
+            [positions[1], positions[0]]
+        );
+        assert_eq!(next_state.get(), 2, "neither tile initialized again");
+    }
+}
+
+#[test]
+fn horizontal_grid_only_builds_the_destination_cache_after_large_jumps() {
+    use incular_config::Axis;
+
+    let controller = ScrollController::new();
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let children = (0..80).map(|index| {
+        let built = built.clone();
+        Widget::from(Builder::new(move |_| {
+            built.borrow_mut().push(index);
+            tile(index)
+        }))
+    });
+    let grid = GridView::new(
+        SliverGridDelegate::max_cross_axis_extent(200.).child_aspect_ratio(0.75),
+        children,
+    )
+    .scroll_direction(Axis::Horizontal)
+    .controller(controller.clone());
+    let mut p = Probe::new(grid);
+    for (offset, materialized, visible) in [
+        (0., 0..12, 0..9),
+        (3025., 30..48, 33..45),
+        (975., 6..24, 9..21),
+    ] {
+        if offset != 0. {
+            assert!(controller.jump_to(offset));
+        }
+        assert!(
+            built.borrow().is_empty(),
+            "jump itself must not build children"
+        );
+        p.frame();
+        assert_eq!(
+            std::mem::take(&mut *built.borrow_mut()),
+            materialized.collect::<Vec<_>>()
+        );
+        assert_eq!(
+            (0..80)
+                .filter(|index| p.visible(*index))
+                .collect::<Vec<_>>(),
+            visible.collect::<Vec<_>>()
+        );
+        let size = p
+            .bounds(if offset == 0. {
+                4
+            } else if offset == 3025. {
+                34
+            } else {
+                10
+            })
+            .unwrap()
+            .size;
+        assert!((size.width - 200. / 0.75).abs() < 0.001);
+        assert_eq!(size.height, 200.);
+    }
+}
+
+#[test]
+fn count_and_extent_grids_dispatch_taps_to_the_visible_tiles_after_dragging() {
+    use incular_core::DragStartBehavior;
+    use incular_widgets::GestureDetector;
+
+    for count_constructor in [true, false] {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let tiles = (0..50).map(|index| {
+            let calls = calls.clone();
+            Widget::from(GestureDetector::new(tile(index)).on_tap(move || {
+                calls.borrow_mut().push(index);
+            }))
+        });
+        let grid = if count_constructor {
+            GridView::count(4, tiles)
+        } else {
+            GridView::extent(200., tiles)
+        };
+        let mut p = Probe::new(grid.drag_start_behavior(DragStartBehavior::Down));
+        p.frame();
+        let center = |p: &Probe, index| {
+            let rect = p.bounds(index).unwrap();
+            rect.origin + Offset::new(rect.size.width * 0.5, rect.size.height * 0.5)
+        };
+        let gesture = |p: &mut Probe, index, delta: f32| {
+            let start = center(p, index);
+            let event = |p: &mut Probe, phase, y| {
+                let _ = p.runtime.handle_input_at(
+                    InputEvent::PointerWithMetadata {
+                        pointer: 1,
+                        device: 0,
+                        kind: PointerDeviceKind::Touch,
+                        buttons: if phase == PointerPhase::Up {
+                            0
+                        } else {
+                            PRIMARY_POINTER_BUTTON
+                        },
+                        button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                        sample: PointerSampleMetadata::EMPTY,
+                        phase,
+                        position: start + Offset::new(0., y),
+                    },
+                    p.now,
+                );
+            };
+            event(p, PointerPhase::Down, 0.);
+            if delta != 0. {
+                event(p, PointerPhase::Move, delta.signum() * 21.);
+                event(p, PointerPhase::Move, delta);
+            }
+            // Keep timestamps fixed, as the pinned fixture's tester.drag does.
+            event(p, PointerPhase::Up, delta);
+            p.frame();
+        };
+        let tap = |p: &mut Probe, index| {
+            assert!(
+                p.visible(index),
+                "tile {index} must be visible before a tap"
+            );
+            gesture(p, index, 0.);
+            assert_eq!(std::mem::take(&mut *calls.borrow_mut()), [index]);
+        };
+
+        assert_eq!(p.bounds(3).unwrap().size, Size::new(200., 200.));
+        for index in 0..8 {
+            tap(&mut p, index);
+        }
+        assert!(!p.visible(12) && !p.visible(27));
+        if count_constructor {
+            gesture(&mut p, 3, -200.);
+            assert!(calls.borrow().is_empty(), "a drag is not a tap");
+            assert!((0..4).all(|index| !p.visible(index)));
+            for index in 4..12 {
+                tap(&mut p, index);
+            }
+            gesture(&mut p, 7, -4000.);
+        } else {
+            gesture(&mut p, 3, -4000.);
+        }
+        assert!(calls.borrow().is_empty());
+        assert!(!p.visible(0));
+        assert_eq!(center(&p, 41), Offset::new(300., 100.));
+        tap(&mut p, 41);
+        if count_constructor {
+            assert!(!p.visible(37));
+            gesture(&mut p, 41, 200.);
+            assert!(calls.borrow().is_empty());
+            tap(&mut p, 41);
+            tap(&mut p, 37);
+        }
+    }
+}

@@ -1,7 +1,7 @@
 # GridView lazy layout, paint, and rebuilding
 
-Seven unchanged Widget GridView registrations pass on pinned
-Flutter. The mounted Incular comparisons observe actual render bounds,
+Eleven unchanged GridView registrations pass on the pinned Flutter
+revision. Eight match Incular; the other three differences are recorded below. The mounted Incular comparisons observe actual render bounds,
 display-list rectangles, builder calls, and a touch drag at the real
 retained input boundary.
 
@@ -25,8 +25,37 @@ retained input boundary.
   the first absent child at index 12. Both then publish and settle at
   exactly 472 logical pixels. The initial extent differs.
 
-These comparisons don't claim keyed state relocation on rebuild.
-That is independently exercised by the :15 callback original.
+- **Count and extent controls (:58, :128).** Both constructors create
+  200 × 200 tiles in the 800-wide view. Touch taps reach the target
+  tile without firing on a drag. The large drag puts tile 41 at
+  (300, 100); the count constructor also reveals and correctly taps
+  tile 37 after dragging back.
+- **Distant horizontal jumps (:172).** At offsets 0, 3,025, and 975,
+  the native fixture records the same materialized and visible index
+  ranges as Flutter. A position jump itself builds nothing; the next
+  frame builds only the destination cache range.
+
+## Keyed tile relocation (:15)
+
+The original asserts that changing a builder's item count calls
+`findChildIndexCallback`, while initial layout does not. The focused
+native test also verifies that a normal scroll does not call it.
+An additional probe swaps two keyed tiles in different rows, both
+while visible and after both have been parked with keep-alive. The
+native checks track each tile's original mounted element and state,
+its final bounds, exactly one paint per tile after the swap, and
+absence from both paint and accessibility while parked.
+
+Ordinary grids still batch their tiles in rows. A GridView that
+supplies the callback materializes its tiles as siblings instead,
+so moving to a new row does not imply changing the mounted parent.
+Tile positioning and the cache window still use the regular grid
+layout. For parked tiles, the callback transfers cached children
+to their destinations before reconciliation takes place.
+
+Both authored probes (visible and parked) pass on the pinned
+Flutter revision. The focused native regression pack (grid geometry,
+extents, cache, and local keep-alive) passed 22 tests.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh
@@ -36,6 +65,11 @@ bash "$r" upstream widgets/grid_view_test.dart \
   'SliverGrid sets correct extent for null returning builder delegate'
 bash "$r" upstream widgets/grid_view_test.dart \
   'GridView - change crossAxisCount' 'GridView - change maxChildCrossAxisExtent'
+bash "$r" upstream widgets/grid_view_test.dart \
+  'GridView.builder respects findChildIndexCallback' \
+  'GridView.count control test' 'GridView.extent control test' 'GridView large scroll jump'
+bash "$r" probe grid_keyed_reorder_test.dart
 cargo test --locked --offline -j1 -p incular-runtime \
-  --test flutter350_grid_view_geometry_and_laziness -- --test-threads=1
+  --test flutter350_grid_view_geometry_and_laziness --test flutter350_grid_extents \
+  --test flutter350_grid_view_cache --test flutter350_local_keep_alive -- --test-threads=1
 ```

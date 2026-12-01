@@ -674,6 +674,7 @@ pub(super) struct GridRenderSliver {
     pub(super) axis: Axis,
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
+    pub(super) layout_keyed_tiles: bool,
 }
 
 impl GridRenderSliver {
@@ -700,6 +701,7 @@ impl GridRenderSliver {
             axis,
             widgets: HashMap::new(),
             find_child_index: None,
+            layout_keyed_tiles: false,
         }
     }
 
@@ -714,12 +716,13 @@ impl GridRenderSliver {
 impl RenderSliver for GridRenderSliver {
     fn update_child_retention(
         &mut self,
-        _child: SliverChildId,
+        child: SliverChildId,
         grid_tile: Option<usize>,
         source: super::SliverKeepAliveSource,
         keep_alive: bool,
     ) -> bool {
-        grid_tile.is_some_and(|index| {
+        let tile = if self.layout_keyed_tiles { child.item_index() } else { grid_tile };
+        tile.is_some_and(|index| {
             set_cached_keep_alive(&mut self.widgets, index, source, keep_alive)
         })
     }
@@ -766,6 +769,35 @@ impl RenderSliver for GridRenderSliver {
             }
         };
         let total = layout.compute_max_scroll_offset(self.item_count);
+        if self.layout_keyed_tiles {
+            // The rows in the regular fast path own separate child lists.
+            // Keyed tiles need a common parent so a move between rows does
+            // not unmount the old element. The cache still selects the
+            // same tile indices; only the materialized ownership differs.
+            let parked = retain_fixed_cache(&mut self.widgets, &active, self.item_count);
+            let children = fixed_cache_slots(active, &parked)
+                .map(|(index, placement)| {
+                    let tile = layout.geometry_for_child_index(index);
+                    let widget = self.child_widget(index);
+                    SliverChildLayout {
+                        id: SliverChildId::list_item(index),
+                        semantic_index: widget.semantic_index().or(Some(index)),
+                        widget,
+                        offset: tile.scroll_offset,
+                        cross_offset: tile.cross_axis_offset,
+                        constraints: Constraints::tight(constraints.axis.size(
+                            tile.main_axis_extent,
+                            tile.cross_axis_extent,
+                        )),
+                        extent: tile.main_axis_extent,
+                        placement,
+                    }
+                })
+                .collect();
+            let mut geometry = SliverGeometry::from_scroll_extent(constraints, total);
+            geometry.has_visual_overflow |= constraints.overlap != 0.;
+            return SliverLayout { geometry, children, absorbed_overlap: 0. };
+        }
         let start_row = active.start / columns;
         let row_range = if active.is_empty() {
             start_row..start_row

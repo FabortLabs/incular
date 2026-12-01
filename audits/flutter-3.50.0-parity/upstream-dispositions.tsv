@@ -7728,3 +7728,7 @@ packages/flutter/test/widgets/grid_view_test.dart	445	One-line GridView paints	p
 packages/flutter/test/widgets/grid_view_test.dart	525	GridView.builder control test	paired-match	upstream-grid-view-geometry-and-laziness.md
 packages/flutter/test/widgets/grid_view_test.dart	544	GridView.builder with undefined itemCount	paired-match	upstream-grid-view-geometry-and-laziness.md
 packages/flutter/test/widgets/grid_view_test.dart	918	SliverGrid sets correct extent for null returning builder delegate	paired-mismatch	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	15	GridView.builder respects findChildIndexCallback	paired-match	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	58	GridView.count control test	paired-match	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	128	GridView.extent control test	paired-match	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	172	GridView large scroll jump	paired-match	upstream-grid-view-geometry-and-laziness.md
