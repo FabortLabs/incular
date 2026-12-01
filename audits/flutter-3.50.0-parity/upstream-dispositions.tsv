@@ -7534,3 +7534,8 @@ packages/flutter/test/widgets/transitions_test.dart	939	uses ImageFilter when pr
 packages/flutter/test/widgets/transitions_test.dart	1008	does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
 packages/flutter/test/widgets/transitions_test.dart	1030	uses ImageFilter when provided with FilterQuality argument	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
 packages/flutter/test/widgets/transitions_test.dart	1281	DefaultTextStyleTransition does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
+packages/flutter/test/widgets/animated_grid_test.dart	604	AnimatedGrid.clipBehavior is forwarded to its inner CustomScrollView	paired-match	upstream-animated-grid-viewport.md
+packages/flutter/test/widgets/animated_grid_test.dart	633	AnimatedGrid.scrollCacheExtent is forwarded to its inner CustomScrollView	paired-match	upstream-animated-grid-viewport.md
+packages/flutter/test/widgets/animated_grid_test.dart	662	AnimatedGrid.scrollCacheExtent defaults to null	paired-match	upstream-animated-grid-viewport.md
+packages/flutter/test/widgets/animated_grid_test.dart	686	AnimatedGrid applies MediaQuery padding	paired-match	upstream-animated-grid-viewport.md
+packages/flutter/test/widgets/animated_grid_test.dart	721	AnimatedGrid does not crash at zero area	paired-match	upstream-animated-grid-viewport.md

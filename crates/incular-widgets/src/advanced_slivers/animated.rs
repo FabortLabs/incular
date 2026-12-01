@@ -917,43 +917,21 @@ impl AnimatedCollectionRenderSliver {
         constraints: SliverConstraints,
         delegate: &SliverGridDelegate,
     ) -> SliverLayout {
-        let metrics = grid_metrics(delegate, constraints.cross_axis_extent);
-        let Some((columns, cell_cross_extent, row_extent, cross_spacing, main_spacing)) = metrics
-        else {
-            return SliverLayout {
-                geometry: SliverGeometry::from_scroll_extent(constraints, 0.0),
-                children: Vec::new(),
-                absorbed_overlap: 0.0,
-            };
-        };
+        let layout = delegate.get_layout(constraints);
         let count = self.entries.len();
-        if count == 0 {
-            return SliverLayout {
-                geometry: SliverGeometry::from_scroll_extent(constraints, 0.0),
-                children: Vec::new(),
-                absorbed_overlap: 0.0,
-            };
-        }
-        let row_step = row_extent + main_spacing;
-        let row_count = count.div_ceil(columns);
-        let scroll_extent = (row_count as f32 * row_extent
-            + row_count.saturating_sub(1) as f32 * main_spacing)
-            .max(0.0);
-        let start_row = ((constraints.scroll_offset - constraints.remaining_cache_extent.max(0.0))
-            / row_step.max(f32::EPSILON))
-        .floor()
-        .max(0.0) as usize;
-        let end_row = ((constraints.scroll_offset
-            + constraints.remaining_paint_extent
-            + constraints.remaining_cache_extent.max(0.0))
-            / row_step.max(f32::EPSILON))
-        .ceil()
-        .min(row_count as f32) as usize;
-        let mut positions = Vec::new();
-        for row in start_row.min(row_count)..end_row.max(start_row.min(row_count)).min(row_count) {
-            let first = row * columns;
-            positions.extend(first..(first + columns).min(count));
-        }
+        let scroll_extent = layout.compute_max_scroll_offset(count);
+        let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+        let cache_end = cache_start + constraints.remaining_cache_extent.max(0.);
+        let first = layout.min_child_index_for_scroll_offset(cache_start).min(count);
+        let end = if cache_end.is_finite() {
+            layout
+                .max_child_index_for_scroll_offset(cache_end)
+                .saturating_add(1)
+                .min(count)
+        } else {
+            count
+        };
+        let mut positions: Vec<_> = (first..end).collect();
         positions.extend(
             self.entries
                 .iter()
@@ -966,33 +944,15 @@ impl AnimatedCollectionRenderSliver {
             .into_iter()
             .filter_map(|position| {
                 let entry = *self.entries.get(position)?;
-                let row = position / columns;
-                let column = position % columns;
-                let child = self.widget_for(entry);
-                let widget = match constraints.axis {
-                    Axis::Vertical => SizedBox::new()
-                        .width(cell_cross_extent)
-                        .height(row_extent)
-                        .child(child)
-                        .into(),
-                    Axis::Horizontal => SizedBox::new()
-                        .width(row_extent)
-                        .height(cell_cross_extent)
-                        .child(child)
-                        .into(),
-                };
+                let geometry = layout.geometry_for_child_index(position);
                 Some(SliverChildLayout {
                     id: SliverChildId(entry.id),
-                    widget,
+                    widget: self.widget_for(entry),
                     semantic_index: Some(entry.index),
-                    offset: row as f32 * row_step,
-                    cross_offset: column as f32 * (cell_cross_extent + cross_spacing),
-                    constraints: box_constraints(
-                        constraints.axis,
-                        constraints.cross_axis_extent,
-                        row_extent,
-                    ),
-                    extent: row_extent,
+                    offset: geometry.scroll_offset,
+                    cross_offset: geometry.cross_axis_offset,
+                    constraints: geometry.box_constraints(constraints.axis),
+                    extent: geometry.main_axis_extent,
                     placement: crate::scrolling::SliverChildPlacement::Flow,
                 })
             })
@@ -1076,69 +1036,6 @@ fn animated_list_row_constraints(axis: Axis, cross: f32, extent: Option<f32>) ->
         Axis::Vertical => Constraints::new(cross, cross, min, max),
         Axis::Horizontal => Constraints::new(min, max, cross, cross),
     }
-}
-
-fn box_constraints(axis: Axis, cross_axis_extent: f32, main_extent: f32) -> Constraints {
-    let cross_axis_extent = cross_axis_extent.max(0.0);
-    let main_extent = main_extent.max(0.0);
-    match axis {
-        Axis::Vertical => Constraints::new(0.0, cross_axis_extent, main_extent, main_extent),
-        Axis::Horizontal => Constraints::new(main_extent, main_extent, 0.0, cross_axis_extent),
-    }
-}
-
-fn grid_metrics(
-    delegate: &SliverGridDelegate,
-    available_cross_extent: f32,
-) -> Option<(usize, f32, f32, f32, f32)> {
-    let available_cross_extent = available_cross_extent.max(0.0);
-    let (columns, cross_spacing, main_spacing, main_axis_extent, aspect_ratio) = match delegate {
-        SliverGridDelegate::FixedCrossAxisCount {
-            cross_axis_count,
-            main_axis_spacing,
-            cross_axis_spacing,
-            child_aspect_ratio,
-            main_axis_extent,
-        } => (
-            (*cross_axis_count).max(1),
-            (*cross_axis_spacing).max(0.0),
-            (*main_axis_spacing).max(0.0),
-            *main_axis_extent,
-            (*child_aspect_ratio).max(f32::EPSILON),
-        ),
-        SliverGridDelegate::MaxCrossAxisExtent {
-            max_cross_axis_extent,
-            main_axis_spacing,
-            cross_axis_spacing,
-            child_aspect_ratio,
-            main_axis_extent,
-        } => {
-            let cross_spacing = (*cross_axis_spacing).max(0.0);
-            let columns = ((available_cross_extent + cross_spacing)
-                / ((*max_cross_axis_extent).max(f32::EPSILON) + cross_spacing))
-                .floor()
-                .max(1.0) as usize;
-            (
-                columns,
-                cross_spacing,
-                (*main_axis_spacing).max(0.0),
-                *main_axis_extent,
-                (*child_aspect_ratio).max(f32::EPSILON),
-            )
-        }
-    };
-    let usable_cross =
-        (available_cross_extent - cross_spacing * columns.saturating_sub(1) as f32).max(0.0);
-    let cell_cross_extent = (usable_cross / columns as f32).max(0.0);
-    let row_extent = main_axis_extent
-        .unwrap_or_else(|| (cell_cross_extent / aspect_ratio.max(f32::EPSILON)).max(f32::EPSILON));
-    row_extent.is_finite().then_some((
-        columns,
-        cell_cross_extent,
-        row_extent,
-        cross_spacing,
-        main_spacing,
-    ))
 }
 
 #[derive(Clone)]
@@ -1435,7 +1332,11 @@ pub struct AnimatedGrid {
     scroll_direction: Axis,
     reverse: bool,
     physics: Option<ScrollPhysics>,
-    cache_extent: f32,
+    cache_extent: Option<ScrollCacheExtent>,
+    scroll_controller: Option<ScrollController>,
+    primary: Option<bool>,
+    padding: Option<EdgeInsetsGeometry>,
+    clip_behavior: Clip,
 }
 
 impl AnimatedGrid {
@@ -1475,7 +1376,11 @@ impl AnimatedGrid {
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
             physics: None,
-            cache_extent: WidgetDefaults::DEFAULT.sliver_cache_extent,
+            cache_extent: None,
+            scroll_controller: None,
+            primary: None,
+            padding: None,
+            clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
         }
     }
 
@@ -1529,8 +1434,42 @@ impl AnimatedGrid {
     }
 
     #[must_use]
-    pub fn cache_extent(mut self, extent: f32) -> Self {
-        self.cache_extent = extent.max(0.0);
+    pub fn cache_extent(self, extent: f32) -> Self {
+        self.scroll_cache_extent(ScrollCacheExtent::pixels(extent.max(0.0)))
+    }
+
+    /// Overrides the inherited viewport cache with a pixel or viewport extent.
+    #[must_use]
+    pub fn scroll_cache_extent(mut self, extent: ScrollCacheExtent) -> Self {
+        self.cache_extent = Some(extent);
+        self
+    }
+
+    /// Controls clipping at the viewport boundary.
+    #[must_use]
+    pub fn clip_behavior(mut self, behavior: Clip) -> Self {
+        self.clip_behavior = behavior;
+        self
+    }
+
+    /// Attaches an external scroll controller, independently of item mutations.
+    #[must_use]
+    pub fn scroll_controller(mut self, controller: ScrollController) -> Self {
+        self.scroll_controller = Some(controller);
+        self
+    }
+
+    /// Overrides whether the viewport inherits the primary scroll controller.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
+        self
+    }
+
+    /// Inset the sliver explicitly instead of consuming ambient main-axis padding.
+    #[must_use]
+    pub fn padding(mut self, padding: impl Into<EdgeInsetsGeometry>) -> Self {
+        self.padding = Some(padding.into());
         self
     }
 
@@ -1539,14 +1478,27 @@ impl AnimatedGrid {
         self.collection.controller.clone()
     }
 
-    fn viewport(&self, controller: &ScrollController) -> Widget {
-        // Viewport clipping is unconditional, so there is no clip
-        // override to forward here.
-        let mut viewport = CustomScrollView::new(vec![Box::new(self.clone()) as Box<dyn Sliver>])
-            .controller(controller.clone())
+    fn viewport(&self, controller: Option<&ScrollController>) -> Widget {
+        let sliver: Box<dyn Sliver> = match self.padding {
+            Some(padding) => Box::new(SliverPadding::new(padding, self.clone())),
+            None => Box::new(SliverSafeArea::media_main_axis(
+                self.clone(),
+                self.scroll_direction,
+            )),
+        };
+        let mut viewport = CustomScrollView::new([sliver])
             .scroll_direction(self.scroll_direction)
             .reverse(self.reverse)
-            .cache_extent(self.cache_extent);
+            .clip_behavior(self.clip_behavior);
+        if let Some(controller) = self.scroll_controller.as_ref().or(controller) {
+            viewport = viewport.controller(controller.clone());
+        }
+        if let Some(primary) = self.primary {
+            viewport = viewport.primary(primary);
+        }
+        if let Some(cache_extent) = self.cache_extent {
+            viewport = viewport.scroll_cache_extent(cache_extent);
+        }
         if let Some(physics) = self.physics {
             viewport = viewport.physics(physics);
         }
@@ -1556,7 +1508,7 @@ impl AnimatedGrid {
 
 impl Sliver for AnimatedGrid {
     fn build(&self, controller: &ScrollController) -> Widget {
-        self.viewport(controller)
+        self.viewport(Some(controller))
     }
 
     fn create_render_sliver(
@@ -1571,8 +1523,7 @@ impl Sliver for AnimatedGrid {
 
 impl From<AnimatedGrid> for Widget {
     fn from(grid: AnimatedGrid) -> Self {
-        let controller = ScrollController::new();
-        grid.viewport(&controller)
+        grid.viewport(None)
     }
 }
 
