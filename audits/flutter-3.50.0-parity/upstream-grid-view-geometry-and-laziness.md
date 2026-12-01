@@ -1,7 +1,7 @@
 # GridView lazy layout, paint, and rebuilding
 
 Eleven unchanged GridView registrations pass on the pinned Flutter
-revision. Eight match Incular; the other three differences are recorded below. The mounted Incular comparisons observe actual render bounds,
+revision. Nine match Incular; the two remaining builder-sequence differences are recorded below. The mounted Incular comparisons observe actual render bounds,
 display-list rectangles, builder calls, and a touch drag at the real
 retained input boundary.
 
@@ -19,12 +19,14 @@ retained input boundary.
   tile 4. Flutter calls all 20 previous builders again. Incular
   calls only the six tiles left in the new cache range. The observed
   call sequence differs, even with matching visible geometry.
-- **Discovering the last row (:918).** The initial Incular range
-  exposes a huge finite estimate rather than Flutter's positive
-  infinity. A 1,300-pixel touch path at 100 pixels per second reaches
-  the first absent child at index 12. Both then publish and settle at
-  exactly 472 logical pixels. The initial extent differs.
-
+- **Discovering the last row (:918).** The mounted position initially
+  reports positive infinity, rather than the finite indexing bound
+  used internally by the native grid. A 1,300-pixel touch path at
+  100 pixels per second reaches the first absent child at index 12.
+  Both then publish and settle at exactly 472 logical pixels.
+  Incular additionally verifies the initial and final metrics
+  notifications and that neither scrollbar draws a thumb for the
+  open-ended range.
 - **Count and extent controls (:58, :128).** Both constructors create
   200 × 200 tiles in the 800-wide view. Touch taps reach the target
   tile without firing on a drag. The large drag puts tile 41 at

@@ -163,7 +163,19 @@ fn shrink_wrapped_builder_with_no_count_continues_after_a_touch_drag() {
 
 #[test]
 fn a_null_returning_grid_builder_replaces_unknown_extent_with_the_last_row() {
+    use incular_scroll::{ScrollNotificationType, ScrollbarStyle, scrollbar_geometry};
+
     let controller = ScrollController::new();
+    let max_reports = Rc::new(RefCell::new(Vec::new()));
+    let reports = max_reports.clone();
+    let _metrics = controller.add_notification_listener(move |notification| {
+        if notification.kind == ScrollNotificationType::Metrics {
+            reports
+                .borrow_mut()
+                .push(notification.metrics.max_scroll_extent);
+        }
+        false
+    });
     let seen = Rc::new(RefCell::new(Vec::new()));
     let grid = GridView::builder_unbounded(
         SliverGridDelegate::fixed_cross_axis_count(3)
@@ -179,18 +191,26 @@ fn a_null_returning_grid_builder_replaces_unknown_extent_with_the_last_row() {
     )
     .controller(controller.clone());
     let mut p = Probe::new(grid);
+    let scrollbar = incular_widgets::RawScrollbar::new(controller.clone()).thumb_visibility(true);
     p.settle();
-    let unknown_bound = controller.max_offset();
-    // Flutter publishes positive infinity here; the native lazy-slot
-    // representation still exposes a very large finite provisional bound.
-    assert!(unknown_bound.is_finite() && unknown_bound > 1_000_000.);
+    assert_eq!(controller.metrics().max_scroll_extent, f32::INFINITY);
+    assert!(
+        controller.max_offset().is_finite(),
+        "geometry must remain indexable"
+    );
     assert_eq!(controller.offset(), 0.);
+    assert!(!scrollbar_geometry(VIEW, &controller, ScrollbarStyle::default()).visible);
+    assert_eq!(scrollbar.geometry(VIEW).thumb.size, Size::ZERO);
     assert!(!seen.borrow().contains(&12));
     p.drag_y(-1300., Duration::from_secs(13));
     p.settle();
     assert!(seen.borrow().contains(&12));
     assert_eq!(controller.max_offset(), 472.);
+    assert_eq!(controller.metrics().max_scroll_extent, 472.);
     assert_eq!(controller.offset(), 472.);
+    assert!(scrollbar_geometry(VIEW, &controller, ScrollbarStyle::default()).visible);
+    assert!(scrollbar.geometry(VIEW).thumb.size.height > 0.);
+    assert_eq!(max_reports.borrow().as_slice(), &[f32::INFINITY, 472.]);
 }
 
 fn changing_grid_delegate(before: SliverGridDelegate, after: SliverGridDelegate) {

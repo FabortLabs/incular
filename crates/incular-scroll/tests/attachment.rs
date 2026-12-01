@@ -727,3 +727,37 @@ fn viewport_callbacks_are_lease_scoped_and_silent_during_teardown() {
     assert!(!controller.has_clients());
     assert_eq!((attaches.get(), detaches.get()), (2, 1));
 }
+
+#[test]
+fn an_open_trailing_report_changes_metrics_without_removing_the_pixel_bound() {
+    let controller = ScrollController::new();
+    let (log, _guard) = notification_log(&controller);
+    let lease = controller.try_attach(owner(1)).unwrap();
+    let finite = extents(1000., 100.);
+    let open = finite.with_open_trailing_extent(true);
+
+    lease.update_extents(finite).unwrap();
+    log.borrow_mut().clear();
+    lease.update_extents(open).unwrap();
+    assert_eq!(controller.metrics().max_scroll_extent, f32::INFINITY);
+    assert_eq!(controller.max_offset(), 900.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+
+    log.borrow_mut().clear();
+    lease.update_extents(open).unwrap();
+    assert!(log.borrow().is_empty());
+    lease.update_extents(finite).unwrap();
+    assert_eq!(controller.metrics().max_scroll_extent, 900.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+
+    assert!(lease.release());
+    let replacement = controller.try_attach(owner(2)).unwrap();
+    replacement.update_extents(finite).unwrap();
+    log.borrow_mut().clear();
+    assert_eq!(
+        lease.update_extents(open),
+        Err(MetricWriteError::StaleAttachment)
+    );
+    assert_eq!(controller.metrics().max_scroll_extent, 900.);
+    assert!(log.borrow().is_empty());
+}

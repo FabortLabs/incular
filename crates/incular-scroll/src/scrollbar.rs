@@ -143,6 +143,7 @@ pub fn scrollbar_geometry_for_axis(
     };
     if !viewport.is_finite()
         || !content.is_finite()
+        || !controller.metrics().max_scroll_extent.is_finite()
         || content <= viewport
         || viewport <= 0.
         || !main.is_finite()

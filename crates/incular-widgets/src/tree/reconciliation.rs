@@ -3698,12 +3698,9 @@ impl WidgetTree {
                 .expect("viewport lease claimed above is live"),
             None => {
                 let bare =
-                    ViewportMetricsUpdate::new(update.content, update.viewport, update.physics);
-                match controller.update_extents_with_physics(
-                    bare.content,
-                    bare.viewport,
-                    bare.physics,
-                ) {
+                    ViewportMetricsUpdate::new(update.content, update.viewport, update.physics)
+                        .with_open_trailing_extent(update.open_trailing_extent);
+                match controller.try_publish_viewport_metrics(bare) {
                     Ok(()) => {}
                     Err(_) => {
                         // Owned by a live viewport elsewhere: drop the

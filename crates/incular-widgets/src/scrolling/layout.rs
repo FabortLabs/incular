@@ -714,6 +714,10 @@ impl GridRenderSliver {
 }
 
 impl RenderSliver for GridRenderSliver {
+    fn has_open_trailing_extent(&self) -> bool {
+        self.open_end_lower_bound.is_some()
+    }
+
     fn update_child_retention(
         &mut self,
         child: SliverChildId,
@@ -3396,6 +3400,10 @@ pub(super) struct PaddingRenderSliver {
 }
 
 impl RenderSliver for PaddingRenderSliver {
+    fn has_open_trailing_extent(&self) -> bool {
+        self.inner.borrow().has_open_trailing_extent()
+    }
+
     fn append_padding_hit_path(
         &self,
         child: SliverChildId,
@@ -5486,6 +5494,12 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
+    fn has_open_trailing_extent(&self) -> bool {
+        let sequence = self.sequence.borrow();
+        self.center.is_leading() && matches!(sequence.children.as_slice(), [child]
+            if child.borrow().has_open_trailing_extent())
+    }
+
     fn sliver_layout_dimensions(&self, index: usize) -> Option<incular_scroll::SliverLayoutDimensions> {
         self.sequence.try_borrow().ok()?.children.get(index)?.try_borrow().ok()?.layout_dimensions()
     }

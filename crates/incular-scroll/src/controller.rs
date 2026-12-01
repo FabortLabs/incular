@@ -181,6 +181,7 @@ pub(crate) struct ScrollState {
     /// content before its center (Flutter `minScrollExtent`).
     pub(crate) min_offset: f32,
     pub(crate) max_offset: f32,
+    pub(crate) open_trailing_extent: bool,
     pub(crate) content_extent: f32,
     pub(crate) viewport_extent: f32,
     /// The retained visual contract for an overlay scrollbar attached to this
@@ -585,6 +586,8 @@ impl ScrollController {
         self.changes.track();
         self.state.borrow().min_offset
     }
+    /// Upper operational bound for pixel offsets. Use
+    /// [`Self::metrics`] for the reported end of a lazy viewport.
     #[must_use]
     pub fn max_offset(&self) -> f32 {
         self.changes.track();

@@ -292,6 +292,7 @@ impl MetricAttachment {
                     physics,
                     context: state.notification_context,
                     fixed_item_extent: None,
+                    open_trailing_extent: false,
                     position_handoff: Some(ViewportPositionHandoff::Page(page)),
                 })
             });
@@ -427,6 +428,10 @@ pub struct ViewportMetricsUpdate {
     pub context: Option<(Axis, bool)>,
     /// The fixed size of one item, for a fixed-extent position.
     pub fixed_item_extent: Option<f32>,
+    /// Whether the trailing end is not yet known. The finite content value
+    /// still governs indexable geometry and physical controller limits.
+    #[doc(hidden)]
+    pub open_trailing_extent: bool,
     /// Existing position of a retained viewport that is changing controller.
     pub position_handoff: Option<ViewportPositionHandoff>,
 }
@@ -461,6 +466,7 @@ impl ViewportMetricsUpdate {
             physics,
             context: None,
             fixed_item_extent: None,
+            open_trailing_extent: false,
             position_handoff: None,
         }
     }
@@ -483,6 +489,7 @@ impl ViewportMetricsUpdate {
             physics,
             context: Some((axis, reverse)),
             fixed_item_extent: None,
+            open_trailing_extent: false,
             position_handoff: None,
         }
     }
@@ -493,6 +500,15 @@ impl ViewportMetricsUpdate {
     pub fn with_fixed_item_extent(mut self, item_extent: f32) -> Self {
         self.fixed_item_extent =
             (item_extent.is_finite() && item_extent > 0.).then_some(item_extent);
+        self
+    }
+
+    /// Publishes an open trailing end through metrics without treating
+    /// infinity as a finite index or paint extent.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_open_trailing_extent(mut self, open: bool) -> Self {
+        self.open_trailing_extent = open;
         self
     }
 

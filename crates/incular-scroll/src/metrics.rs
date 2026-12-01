@@ -148,7 +148,11 @@ impl ScrollController {
         ScrollMetrics {
             pixels: state.offset,
             min_scroll_extent: state.min_offset,
-            max_scroll_extent: state.max_offset,
+            max_scroll_extent: if state.open_trailing_extent {
+                f32::INFINITY
+            } else {
+                state.max_offset
+            },
             viewport_dimension: state.viewport_extent,
             axis,
             axis_direction: match (axis, reverse) {

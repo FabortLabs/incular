@@ -1328,6 +1328,9 @@ impl ScrollController {
         let old_viewport = state.viewport_extent;
         let old_min_offset = state.min_offset;
         let old_max_offset = state.max_offset;
+        let reported_end_changed =
+            std::mem::replace(&mut state.open_trailing_extent, update.open_trailing_extent)
+                != update.open_trailing_extent;
         let leading = if update.leading.is_finite() {
             update.leading.max(0.)
         } else {
@@ -1344,8 +1347,8 @@ impl ScrollController {
             state.max_offset = (state.content_extent - leading - state.viewport_extent).max(0.);
         }
         let (min, max) = (state.min_offset, state.max_offset);
-        let explicit_bounds_changed =
-            bounds.is_some() && (min != old_min_offset || max != old_max_offset);
+        let explicit_bounds_changed = reported_end_changed
+            || (bounds.is_some() && (min != old_min_offset || max != old_max_offset));
         let previous_physics = state.last_physics.replace(update.physics);
         if let Some((axis, reverse)) = update.context {
             state.notification_context = Some((axis, reverse));

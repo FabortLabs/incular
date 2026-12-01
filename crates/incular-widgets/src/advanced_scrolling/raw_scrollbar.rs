@@ -1016,6 +1016,8 @@ impl RawScrollbar {
         let track = Rect::from_origin_size(track_origin, axis.size(track_extent, track_cross));
 
         if cross_extent <= 0.0
+            || !metrics.min_scroll_extent.is_finite()
+            || !metrics.max_scroll_extent.is_finite()
             || content_extent <= viewport_extent
             || viewport_extent <= 0.0
             || track_extent <= 0.0

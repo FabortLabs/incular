@@ -241,6 +241,12 @@ pub struct SliverPaddingExtents {
 pub trait RenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout;
 
+    /// Whether the latest layout has yet to discover the trailing extent.
+    #[doc(hidden)]
+    fn has_open_trailing_extent(&self) -> bool {
+        false
+    }
+
     /// Dimensions observed by the most recent layout, where the sliver
     /// exposes them. A newly constructed sliver has no dimensions yet.
     fn layout_dimensions(&self) -> Option<incular_scroll::SliverLayoutDimensions> {
@@ -460,6 +466,8 @@ impl SliverRevealGeometry {
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
+    fn has_open_trailing_extent(&self) -> bool { false }
+
     fn sliver_layout_dimensions(&self, _index: usize) -> Option<incular_scroll::SliverLayoutDimensions> {
         None
     }
