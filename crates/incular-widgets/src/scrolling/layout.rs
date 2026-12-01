@@ -2812,7 +2812,7 @@ impl ViewportExtentRenderSliver {
             let old = &previous.widgets[&index];
             let destination = old.key().and_then(|key| {
                 if let Some(find) = &find_index {
-                    return find(key);
+                    return super::child_delegates::lookup_child_index(find, key);
                 }
                 let children = children.as_ref()?;
                 static_indices.get_or_init(|| {
@@ -4912,7 +4912,9 @@ fn transfer_keep_alives(
     for index in indices {
         let old = &retained[&index];
         let destination = match (old.key(), find_child_index) {
-            (Some(key), Some(lookup)) => (lookup.index)(key).unwrap_or(index),
+            (Some(key), Some(lookup)) => {
+                super::child_delegates::lookup_child_index(&lookup.index, key).unwrap_or(index)
+            }
             _ => index,
         };
         if !old.keep_alive_request() || destination >= count || fresh.contains_key(&destination) {

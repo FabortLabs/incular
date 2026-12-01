@@ -170,6 +170,8 @@ pub enum Key {
     WidgetsAppEntry(u64),
     #[doc(hidden)]
     VisibilityRetention(u8),
+    #[doc(hidden)]
+    SliverDelegateGlobal(GlobalKey),
     String(String),
     PageStorage(crate::PageStorageKey),
     Global(GlobalKey),
@@ -251,6 +253,10 @@ impl std::hash::Hash for Key {
             Key::TableDecoration(index) => {
                 state.write_usize(*index);
                 state.write_u8(0x54);
+            }
+            Key::SliverDelegateGlobal(key) => {
+                state.write_u64(key.0);
+                state.write_u8(0x4c);
             }
             Key::Global(key) => {
                 state.write_u64(key.0);

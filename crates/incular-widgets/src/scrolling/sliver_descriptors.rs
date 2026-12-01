@@ -2148,6 +2148,22 @@ impl SliverFillViewport {
         }
     }
 
+    /// Flutter's `SliverFillViewport(delegate:)`: builds only the pages
+    /// needed by layout and preserves retained keys that change index.
+    #[must_use]
+    pub fn delegate(delegate: impl SliverChildDelegate + 'static) -> Self {
+        let delegate: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
+        let find_child_index = delegate.can_find_index_by_key().then(|| {
+            let delegate = delegate.clone();
+            Rc::new(move |key: &WidgetKey| delegate.find_index_by_key(key)) as FindChildIndex
+        });
+        let (count, builder) = lazy_delegate_builder(delegate);
+        let mut sliver = Self::from_builder(count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS), builder);
+        sliver.item_count = count;
+        sliver.find_child_index = find_child_index;
+        sliver
+    }
+
     /// Creates a lazy viewport-filling sliver from an indexed child builder.
     #[must_use]
     pub fn builder<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self

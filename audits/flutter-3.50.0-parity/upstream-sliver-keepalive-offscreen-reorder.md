@@ -49,3 +49,22 @@ keys are still live, and when the unkeyed child is disposed. Across the
 final swap both originally mounted GlobalKeys survive in case one; case
 two disposes the non-retained UniqueKey while preserving the retained
 GlobalKey. Each of the three children mounts exactly once.
+
+## Lazy viewport delegate and global key ownership
+
+The pinned upstream registration at line 243 also passes unchanged.
+The native counterpart uses `SliverFillViewport::delegate`, the
+`SliverChildBuilderDelegate` index callback and mounted automatic
+keep-alive clients. The same four reorders retain the original UniqueKey
+element while it leaves and returns to the viewport; the non-retained
+GlobalKey and the unkeyed client both dispose. Before the fix, mounting
+the non-retained global child failed because the wrapper and its descendant
+both carried the same GlobalKey. Like Flutter's local salted wrapper key,
+Incular's wrapper now uses a local alias and supplies the original key
+to index callbacks. The added retained-GlobalKey variant verifies that
+the real global child retains its element without exposing its
+offscreen state to paint or semantics.
+
+All 12 original registrations in this upstream file are now paired.
+The 13 keep-alive reorder, 9 adjacent automatic keep-alive, and 1 custom
+lazy page runtime tests pass.

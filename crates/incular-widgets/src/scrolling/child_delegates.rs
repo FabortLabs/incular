@@ -75,8 +75,9 @@ impl Default for ChildWrapping {
 
 impl ChildWrapping {
     /// `SliverChildBuilderDelegate.build`'s wrapping, innermost first:
-    /// repaint boundary, semantic index, automatic keep-alive; the child's
-    /// key stays on the outermost widget.
+    /// repaint boundary, semantic index, automatic keep-alive. A wrapper
+    /// uses a local alias of a global key; only the original keyed child
+    /// participates in global element registration.
     fn wrap(&self, child: Widget, index: usize) -> Widget {
         let key = child.key().cloned();
         let mut child = child;
@@ -93,9 +94,20 @@ impl ChildWrapping {
             child = child.with_implicit_keep_alive_scope();
         }
         match key {
+            Some(key) if child.key() == Some(&key) => child,
+            Some(Key::Global(key)) => child.with_key(Key::SliverDelegateGlobal(key)),
             Some(key) => child.with_key(key),
             None => child,
         }
+    }
+}
+
+/// Delegate lookups use the original caller-supplied key, not the local
+/// alias attached to a framework wrapper.
+pub(super) fn lookup_child_index(find: &super::FindChildIndex, key: &Key) -> Option<usize> {
+    match key {
+        Key::SliverDelegateGlobal(key) => find(&Key::Global(*key)),
+        key => find(key),
     }
 }
 

@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `SliverFillViewport::delegate` accepts a lazy child delegate, including
+  automatic keep-alive and key lookup across reorders.
+
 - `SliverGrid::builder_unbounded` discovers a regular grid's end from
   its item builder instead of requiring a declared count.
 
@@ -607,6 +610,10 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+
+- Sliver delegate wrappers no longer register a child's global key
+  twice. The original widget keeps its global identity, and index
+  callbacks receive the original key.
 
 - A viewport-filling sliver retains keyed child state when a kept
   child moves outside the visible range after a static reorder.

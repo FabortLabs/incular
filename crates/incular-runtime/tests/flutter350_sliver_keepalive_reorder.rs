@@ -359,3 +359,82 @@ fn repeated_swaps_move_both_parked_global_keys_without_losing_either_state() {
 fn repeated_swaps_park_the_retained_key_but_dispose_the_non_retained_key() {
     verify_repeated_swaps(false);
 }
+
+fn delegate_row<const SLOT: u8>(
+    log: &Rc<RefCell<Vec<LifeEvent>>>,
+    key: Option<Key>,
+    keep: bool,
+) -> Widget {
+    use incular_widgets::{AutomaticKeepAliveClient, AutomaticKeepAliveClientController};
+    let client = AutomaticKeepAliveClientController::new(keep);
+    let widget: Widget =
+        AutomaticKeepAliveClient::new(client, row::<SLOT>(log, None, false)).into();
+    if let Some(key) = key {
+        widget.with_key(key)
+    } else {
+        widget
+    }
+}
+
+fn delegate_view(children: [Widget; 3]) -> Widget {
+    use incular_widgets::SliverChildBuilderDelegate;
+    let children = Rc::new(children);
+    let lookup = children.clone();
+    let delegate = SliverChildBuilderDelegate::new(move |index| children.get(index).cloned())
+        .child_count(3)
+        .find_child_index_callback(move |key| {
+            lookup.iter().position(|child| child.key() == Some(key))
+        });
+    let sliver = Box::new(SliverFillViewport::delegate(delegate)) as Box<dyn Sliver>;
+    Directionality::new(
+        TextDirection::Ltr,
+        Center::new(
+            SizedBox::new()
+                .height(100.)
+                .child(CustomScrollView::new([sliver]).cache_extent(0.)),
+        ),
+    )
+    .into()
+}
+
+fn verify_delegate_swaps(retained: Key) {
+    use LifeEvent::{Drop, Mount};
+    let history = Rc::new(RefCell::new(Vec::new()));
+    let global: Key = GlobalKey::new().into();
+    let rows = [
+        delegate_row::<0>(&history, Some(retained.clone()), true),
+        delegate_row::<1>(&history, Some(global.clone()), false),
+        delegate_row::<2>(&history, None, true),
+    ];
+    let build = |order: [u8; 3]| delegate_view(order.map(|i| rows[i as usize].clone()));
+    let mut runtime = Runtime::new(build([0, 1, 2])).unwrap();
+    show(&mut runtime, 0);
+    let old = runtime.tree().element_with_key(&retained).unwrap();
+    let root = runtime.tree().root().unwrap();
+    for (order, visible) in [
+        ([2, 1, 0], 2),
+        ([1, 2, 0], 1),
+        ([1, 0, 2], 1),
+        ([0, 1, 2], 0),
+    ] {
+        runtime.schedule_update(root, build(order)).unwrap();
+        show(&mut runtime, visible);
+        assert_eq!(runtime.tree().element_with_key(&retained), Some(old));
+    }
+    let trace = history.borrow();
+    assert_eq!(trace.iter().filter(|&&event| event == Mount(0)).count(), 1);
+    assert!(!trace.contains(&Drop(0)));
+    assert!(trace.contains(&Drop(1)));
+    assert!(trace.contains(&Drop(2)));
+    assert!(runtime.tree().element_with_key(&global).is_none());
+}
+
+#[test]
+fn a_viewport_delegate_reuses_the_keyed_page_when_it_returns_from_parking() {
+    verify_delegate_swaps(UniqueKey::new().into());
+}
+
+#[test]
+fn a_viewport_delegate_keeps_a_global_key_on_the_original_child_across_moves() {
+    verify_delegate_swaps(GlobalKey::new().into());
+}
