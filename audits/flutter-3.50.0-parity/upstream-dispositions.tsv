@@ -7693,3 +7693,12 @@ packages/flutter/test/widgets/window_positioner_test.dart	446	Placement can resi
 packages/flutter/test/widgets/window_positioner_test.dart	464	Placement can resize in Y given anchor rectangle near bottom	paired-match	upstream-window-positioner.md
 packages/flutter/test/widgets/window_positioner_test.dart	482	Placement can resize in Y given anchor rectangle near top	paired-match	upstream-window-positioner.md
 packages/flutter/test/widgets/window_positioner_test.dart	500	Placement can resize in X and Y given anchor rectangle near bottom right and offset	paired-match	upstream-window-positioner.md
+packages/flutter/test/widgets/orientation_builder_test.dart	10	OrientationBuilder determines orientation from constraints	paired-match	upstream-orientation-builders.md
+packages/flutter/test/widgets/orientation_builder_test.dart	41	OrientationBuilder reports landscape when width > height	paired-match	upstream-orientation-builders.md
+packages/flutter/test/widgets/orientation_builder_test.dart	69	OrientationBuilder rebuilds when constraints change	paired-match	upstream-orientation-builders.md
+packages/flutter/test/widgets/orientation_builder_test.dart	99	OrientationBuilder does not crash at zero area	paired-match	upstream-orientation-builders.md
+packages/flutter/test/widgets/orientation_builder_test.dart	111	DeviceOrientationBuilder does not crash at zero area	paired-match	upstream-orientation-builders.md
+packages/flutter/test/widgets/orientation_builder_test.dart	129	DeviceOrientationBuilder uses MediaQuery orientation	paired-match	upstream-orientation-builders.md
+packages/flutter/test/widgets/orientation_builder_test.dart	161	DeviceOrientationBuilder reports portrait when device is portrait	paired-match	upstream-orientation-builders.md
+packages/flutter/test/widgets/orientation_builder_test.dart	193	DeviceOrientationBuilder rebuilds when MediaQuery orientation changes	paired-match	upstream-orientation-builders.md
+packages/flutter/test/widgets/orientation_builder_test.dart	219	DeviceOrientationBuilder differs from OrientationBuilder	paired-match	upstream-orientation-builders.md

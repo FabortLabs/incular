@@ -367,7 +367,7 @@ pub mod prelude {
         CustomPainterSemantics, CustomScrollView, CustomSingleChildLayout, DecoratedBox,
         DecoratedBoxTransition, DecoratedShapeBox, DecoratedSliver, DecorationImage, DecorationImageErrorHandler, DecorationImageSource,
         DecorationPosition, DefaultAssetBundle, DefaultSelectionStyle, DefaultTextHeightBehavior,
-        DefaultTextParagraph, DefaultTextStyle, DefaultTextStyleTransition, DiagonalDragBehavior, Directionality,
+        DefaultTextParagraph, DefaultTextStyle, DefaultTextStyleTransition, DeviceOrientationBuilder, DiagonalDragBehavior, Directionality,
         DirectionalFocusIntent, DismissDirection, DismissIntent, DismissMenuAction, DismissUpdateDetails, Dismissible, DisplayFeatureSubScreen,
         DragAnchorStrategy, DragBoundary, DragBoundaryDelegate, DragDropContext, DragEndDetails,
         DragStartDetails, DragTarget, DragTargetDetails, DragUpdateDetails, Draggable,

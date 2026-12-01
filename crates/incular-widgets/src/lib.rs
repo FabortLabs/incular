@@ -240,7 +240,7 @@ pub use glyph_icon::{GlyphIcon, UnsupportedGlyphBlendMode};
 pub use icon_theme::{IconTheme, IconThemeBuilder, IconThemeData};
 pub use environment::{
     ContentSensitivity, DisplayCornerRadii, DefaultSelectionStyle, DefaultTextHeightBehavior, DefaultTextParagraph, DefaultTextStyle,
-    Directionality, InheritedProvider, Localizations, LookupBoundary, MediaQuery,
+    DeviceOrientationBuilder, Directionality, InheritedProvider, Localizations, LookupBoundary, MediaQuery,
     MediaQueryData, MediaQueryEdges, Orientation, OrientationBuilder, PrimaryScrollController,
     ScrollConfiguration, SensitiveContent, SensitiveContentHost, TickerMode, TickerModeData,
     TickerModeEnabledNotifier, TickerModeValuesNotifier,

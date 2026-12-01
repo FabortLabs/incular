@@ -933,6 +933,8 @@ pub enum Orientation {
 /// Builds a widget subtree depending on the parent's orientation.
 type OrientationCallback = Rc<dyn for<'a> Fn(&BuildContext<'a>, Orientation) -> Widget>;
 
+/// Builds from local layout constraints rather than the device dimensions.
+/// Equal widths and heights, including two unbounded axes, prefer portrait.
 #[derive(Clone)]
 pub struct OrientationBuilder {
     builder: OrientationCallback,
@@ -962,6 +964,35 @@ impl From<OrientationBuilder> for Widget {
             builder(context, orientation)
         })
         .into()
+    }
+}
+
+/// Builds from the nearest [`MediaQuery`]'s orientation rather than the
+/// parent's layout constraints. Only changes to that inherited aspect
+/// trigger a media-driven rebuild.
+///
+/// Like [`MediaQuery::orientation_of`], this requires a MediaQuery ancestor.
+#[derive(Clone)]
+pub struct DeviceOrientationBuilder {
+    builder: OrientationCallback,
+}
+
+impl DeviceOrientationBuilder {
+    #[must_use]
+    pub fn new<W>(builder: impl for<'a> Fn(&BuildContext<'a>, Orientation) -> W + 'static) -> Self
+    where
+        W: Into<Widget> + 'static,
+    {
+        Self {
+            builder: Rc::new(move |context, orientation| builder(context, orientation).into()),
+        }
+    }
+}
+
+impl From<DeviceOrientationBuilder> for Widget {
+    fn from(value: DeviceOrientationBuilder) -> Self {
+        let builder = value.builder;
+        Builder::new(move |context| builder(context, MediaQuery::orientation_of(context))).into()
     }
 }
 
