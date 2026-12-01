@@ -519,6 +519,10 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
         self.entries.get_mut(id).map(|(entry, _)| entry)
     }
 
+    pub(crate) fn retained_resources(&self) -> impl Iterator<Item = &R> {
+        self.entries.values().map(|(entry, _)| &entry.resource)
+    }
+
     /// Records use of a locally retained entry for `frame`. Returns false
     /// when absent. Takes no shared lock; use is flushed in batch by
     /// [`Self::sync_with_shared`].

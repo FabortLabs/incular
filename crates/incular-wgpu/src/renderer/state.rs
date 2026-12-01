@@ -109,6 +109,8 @@ pub struct WgpuRenderer {
         crate::fast_hash::FastHashMap<incular_painting::LayerId, OffscreenCacheEntry>,
     pub(super) effect_cache:
         crate::fast_hash::FastHashMap<incular_painting::LayerId, EffectCacheEntry>,
+    #[cfg(not(incular_d3d11))]
+    pub(super) raw_image_mipper: Option<super::image_mips::RawImageMipper>,
     pub(super) offscreen_target_pool: OffscreenTargetPool,
     /// Clip stencils for offscreen passes, shared by pass size.
     pub(super) offscreen_stencils: StencilAttachments,
@@ -444,6 +446,8 @@ impl WgpuRenderer {
             retained_layer_images: Default::default(),
             offscreen_cache: Default::default(),
             effect_cache: Default::default(),
+            #[cfg(not(incular_d3d11))]
+            raw_image_mipper: None,
             offscreen_target_pool: OffscreenTargetPool::default(),
             offscreen_stencils: StencilAttachments::default(),
             offscreen_cache_budget: 64 * 1024 * 1024,

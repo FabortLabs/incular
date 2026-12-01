@@ -6,6 +6,8 @@ mod backdrop_cache;
 mod capture;
 mod effects;
 mod frame;
+#[cfg(not(incular_d3d11))]
+mod image_mips;
 mod layer_images;
 mod lowering;
 mod matrix_filter;

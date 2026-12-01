@@ -712,7 +712,9 @@ a version and date when publishing.
   read stays unconditional until the dependent leaves the scope.
 
 - High raw-image quality now uses cubic WGPU sampling instead of
-  silently using the same linear sampling as Low.
+  silently using the same linear sampling as Low. Medium now samples
+  a retained mip chain when minifying, including when a parent transform
+  causes the reduction. Non-minifying images do not allocate the chain.
 
 - FadeInImage supports memory and bundled-asset placeholders with the
   shared network loader. Separate decoded cache sizes can use physical

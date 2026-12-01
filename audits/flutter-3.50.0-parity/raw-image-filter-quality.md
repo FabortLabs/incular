@@ -19,9 +19,32 @@ byte in two pixels of the same fixture; the audit keeps that difference
 visible rather than treating the Low outputs as identical. Nine focused
 WGPU tests passed, including retained image capture controls.
 
-A mounted FadeInImage placeholder now emits the cubic GPU draw for
-either inherited High or an explicit High override, and still honors
-an explicit Low override. Medium's raw mipmap minification remains
-open. This makes the high-override registration (:731) partial, not a
-new paired registration. The default Medium registration (:716) is
-still open until the raw mip chain is implemented and measured.
+## Medium minification and mounted FadeInImage
+
+On WGPU, Medium now builds a retained premultiplied UNorm mip chain
+on the GPU only when the image-to-device transform needs it. The
+mip level uses the largest pixel footprint and Flutter's half-level
+sharpness bias. Below that threshold, including magnification, Medium
+uses the original texture and a single linear sample. The retained
+image cache reuses the chain and reports its nominal GPU bytes.
+
+The pinned Flutter probe and WGPU readback agree on the 8×1 red source:
+8→2 Low [255, 0], 8→2 Medium [191, 63], and 8→3 Medium
+[154, 128, 100]. A separate 32×32 fixture gives red 0 at every
+pixel under Low and 63 under Medium, whether 4:1 minification comes
+from the destination rectangle or a parent transform. A native
+trilinear sampler produced 64 where the reference gave 63;
+interpolating the two GPU mip levels in float avoids that intermediate
+rounding. The native test also checks the allocation count and bytes
+on repetitive draws and the absence of a retained chain under Low.
+
+Mounted provider-backed FadeInImage emits Medium for both images
+by default, changes only the placeholder to cubic when given High,
+and still draws the decoded target with Medium after the fade.
+This directly verifies :716 and :731 of widgets/fade_in_image_test.dart
+in addition to the raw GPU pixel probes. Explicit Low override and
+inherited High remain covered by the mounted paint test.
+
+Native D3D11's separate compatibility backend still falls back to Low
+for Medium raw draws. The pixel evidence is native WGPU on Linux GL;
+it does not claim equivalent pixel measurements on other backends.

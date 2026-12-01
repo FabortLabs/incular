@@ -4,7 +4,7 @@ struct Out {
     @location(1) opacity: f32,
     @location(2) @interpolate(flat) source_uv: vec4<f32>,
     @location(3) @interpolate(flat) clamp_to_source: f32,
-    @location(4) @interpolate(flat) cubic: f32,
+    @location(4) @interpolate(flat) sampling: vec2<f32>,
 };
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var image_sampler: sampler;
@@ -27,7 +27,7 @@ struct Out {
     out.opacity = 1. - surface.z;
     out.source_uv = uv;
     out.clamp_to_source = surface.w;
-    out.cubic = translation.z;
+    out.sampling = translation.zw;
     return out;
 }
 
@@ -56,6 +56,36 @@ fn cubic_image(uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(clamp(sum.rgb, vec3<f32>(0.), vec3<f32>(alpha)) / alpha, alpha);
 }
 
+fn bilinear_mip(uv: vec2<f32>, level: i32) -> vec4<f32> {
+    let size = textureDimensions(image, level);
+    let centered = uv * vec2<f32>(size) - vec2<f32>(0.5);
+    let origin = vec2<i32>(floor(centered));
+    let last = vec2<i32>(size) - vec2<i32>(1);
+    let a = clamp(origin, vec2<i32>(0), last);
+    let b = clamp(origin + vec2<i32>(1), vec2<i32>(0), last);
+    let t = fract(centered);
+    return mix(
+        mix(textureLoad(image, a, level), textureLoad(image, vec2<i32>(b.x, a.y), level), t.x),
+        mix(textureLoad(image, vec2<i32>(a.x, b.y), level), textureLoad(image, b, level), t.x),
+        t.y,
+    );
+}
+
+fn mipmapped_image(uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    let last = i32(textureNumLevels(image)) - 1;
+    let lower = min(i32(floor(lod)), last);
+    let upper = min(lower + 1, last);
+    var sum = bilinear_mip(uv, lower);
+    let fraction = fract(lod);
+    if lower != upper && fraction != 0. {
+        sum = mix(sum, bilinear_mip(uv, upper), fraction);
+    }
+    if sum.a > 0. {
+        return vec4<f32>(sum.rgb / sum.a, sum.a);
+    }
+    return vec4<f32>(0.);
+}
+
 // Samples work in the encoded color space. Scaling straight alpha by the
 // folded opacity has the same source-over result as an isolated layer.
 fn draw_color(input: Out) -> vec4<f32> {
@@ -65,9 +95,15 @@ fn draw_color(input: Out) -> vec4<f32> {
         let inset = min(0.5 * texel, 0.5 * (input.source_uv.zw - input.source_uv.xy));
         uv = clamp(uv, input.source_uv.xy + inset, input.source_uv.zw - inset);
     }
-    var color = textureSample(image, image_sampler, uv);
-    if input.cubic > 0. {
+    var color: vec4<f32>;
+    if input.sampling.x > 1.5 {
+        // Interpolate in float across the two UNorm levels. Native
+        // trilinear samplers can round each bilinear result first.
+        color = mipmapped_image(uv, input.sampling.y);
+    } else if input.sampling.x > 0.5 {
         color = cubic_image(uv);
+    } else {
+        color = textureSampleLevel(image, image_sampler, uv, 0.);
     }
     return vec4<f32>(color.rgb, color.a * input.opacity);
 }

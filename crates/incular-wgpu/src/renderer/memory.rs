@@ -50,6 +50,10 @@ impl WgpuRenderer {
                 1 + u64::from(targets.second.is_some()),
             );
         }
+        let (mip_bytes, mip_count) = self.image_cache.retained_resources()
+            .filter_map(|image| image.mips.as_ref())
+            .fold((0, 0), |(bytes, count), mip| (bytes + mip.bytes, count + 1));
+        push("Retained image mipmaps", mip_bytes, mip_count);
         push(
             "Retained layer groups",
             self.offscreen_cache

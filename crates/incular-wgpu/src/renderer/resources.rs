@@ -242,6 +242,7 @@ impl WgpuRenderer {
             id,
             GpuImage {
                 resource,
+                mips: None,
                 bind_groups: HashMap::new(),
             },
             retention,
@@ -427,7 +428,13 @@ impl WgpuRenderer {
                 let Some(view) = self
                     .image_cache
                     .get(image)
-                    .map(|entry| &entry.resource.resource.view)
+                    .and_then(|entry| {
+                        if *sampling == ImageSampling::LinearMipmap {
+                            entry.resource.mips.as_ref().map(|mips| &mips.view)
+                        } else {
+                            Some(&entry.resource.resource.view)
+                        }
+                    })
                 else {
                     continue;
                 };

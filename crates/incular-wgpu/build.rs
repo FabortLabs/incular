@@ -41,7 +41,7 @@ fn main() {
             .expect("UTF-8 shader name");
         let base = shader_source::with_shared_functions(name, base);
         #[cfg(feature = "d3d11")]
-        if native && name != "bootstrap_shader" {
+        if native && !matches!(name, "bootstrap_shader" | "raw_image_mip_shader") {
             fs::write(output.join(format!("{name}.hlsl")), direct3d_shader(&base))
                 .expect("write D3D11 shader");
             writeln!(native_bindings,r#"pub(crate) const {}: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/{name}.hlsl"));"#,name.to_ascii_uppercase()).expect("write to String");

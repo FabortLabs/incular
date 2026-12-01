@@ -241,8 +241,13 @@ pub(crate) struct GpuAtlasPage {
     pub(crate) _texture: wgpu::Texture,
     pub(crate) bind_group: wgpu::BindGroup,
 }
+pub(crate) struct GpuImageMips {
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) bytes: u64,
+}
 pub(crate) struct GpuImage {
     pub(crate) resource: Arc<SharedGpuImage>,
+    pub(crate) mips: Option<GpuImageMips>,
     pub(crate) bind_groups: HashMap<ImageSampling, wgpu::BindGroup>,
 }
 /// Resources that are immutable for a target format and can therefore be

@@ -567,7 +567,8 @@ impl FilterQuality {
     pub const fn sampling(self) -> ImageSampling {
         match self {
             Self::None => ImageSampling::Nearest,
-            Self::Low | Self::Medium => ImageSampling::Linear,
+            Self::Low => ImageSampling::Linear,
+            Self::Medium => ImageSampling::LinearMipmap,
             Self::High => ImageSampling::MatrixCubic,
         }
     }

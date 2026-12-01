@@ -1177,9 +1177,41 @@ pub(crate) fn glyph_instance(
     }
 }
 impl GpuImageInstance {
-    pub(crate) fn with_cubic_sampling(mut self, cubic: bool) -> Self {
-        self.translation[2] = if cubic { 1. } else { 0. };
+    pub(crate) fn with_image_sampling(mut self, sampling: ImageSampling, mip_lod: f32) -> Self {
+        self.translation[2] = match sampling {
+            ImageSampling::MatrixCubic => 1.,
+            ImageSampling::LinearMipmap => 2.,
+            _ => 0.,
+        };
+        self.translation[3] = mip_lod;
         self
+    }
+
+    #[cfg(not(incular_d3d11))]
+    pub(crate) fn image_mip_lod(&self, source_size: Size) -> f32 {
+        let [a, b, c, d] = self.affine;
+        let from_local = [
+            source_size.width / self.rect[2],
+            source_size.height / self.rect[3],
+        ];
+        let determinant = a * d - b * c;
+        if !determinant.is_finite() || determinant == 0. {
+            return 0.;
+        }
+        let [s, t] = from_local;
+        let (dux, duy) = (s * d / determinant, -s * c / determinant);
+        let (dvx, dvy) = (-t * b / determinant, t * a / determinant);
+        let dx = dux * dux + dvx * dvx;
+        let dy = duy * duy + dvy * dvy;
+        let cross = dux * duy + dvx * dvy;
+        let largest_eigenvalue = (dx + dy + ((dx - dy).powi(2) + 4. * cross * cross).sqrt()) * 0.5;
+        // Flutter sharpens by half a mip level. Until the first nonzero
+        // mip contributes, keep the normal texture and one linear sample.
+        if largest_eigenvalue > 2. && largest_eigenvalue.is_finite() {
+            0.5 * largest_eigenvalue.log2() - 0.5
+        } else {
+            0.
+        }
     }
 
     pub(crate) fn with_source_clamp(mut self, clamp: bool) -> Self {

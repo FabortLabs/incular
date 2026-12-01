@@ -104,3 +104,151 @@ fn cubic_weights_cannot_reveal_color_from_fully_transparent_texels() {
     assert_eq!(left, right);
     assert!(left.iter().any(|pixel| pixel[3] > 0 && pixel[3] < 255));
 }
+
+fn minified(
+    renderer: &mut WgpuRenderer,
+    image: &ImageHandle,
+    source_size: Size,
+    output_size: Size,
+    quality: FilterQuality,
+    through_transform: bool,
+) -> Vec<[u8; 4]> {
+    let source = Rect::from_origin_size(Offset::ZERO, source_size);
+    let output = Rect::from_origin_size(Offset::ZERO, output_size);
+    let destination = if through_transform { source } else { output };
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::Image {
+        image: image.clone(),
+        source,
+        destination,
+        sampling: quality.sampling(),
+    });
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let picture = tree.create_picture(list, destination);
+    if through_transform {
+        let transform =
+            tree.create_transform(Transform::scale(output_size.width / source_size.width));
+        tree.set_children(transform, vec![picture]);
+        tree.set_children(root, vec![transform]);
+    } else {
+        tree.set_children(root, vec![picture]);
+    }
+    tree.set_root(root);
+    let scene = tree
+        .record_offset_layer_for_image(root, output, 1.)
+        .unwrap();
+    renderer
+        .capture_layer_image(&scene)
+        .unwrap()
+        .rgba8
+        .chunks_exact(4)
+        .map(|pixel| pixel.try_into().unwrap())
+        .collect()
+}
+
+fn medium_renderer() -> Option<WgpuRenderer> {
+    match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => Some(renderer),
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for mipmapped image readback: {error}");
+            None
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    }
+}
+
+#[test]
+fn medium_minification_matches_flutter_across_octave_boundaries() {
+    let Some(mut renderer) = medium_renderer() else {
+        return;
+    };
+    let image = ImageHandle::from_rgba8(
+        8,
+        1,
+        [0, 255, 255, 255, 0, 0, 0, 255u8]
+            .into_iter()
+            .flat_map(|r| [r, 0, 0, 255])
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let source = Size::new(8., 1.);
+    for (quality, width, expected) in [
+        (FilterQuality::Low, 2., &[255, 0][..]),
+        (FilterQuality::Medium, 2., &[191, 63][..]),
+        (FilterQuality::Medium, 3., &[154, 128, 100][..]),
+    ] {
+        let actual = minified(
+            &mut renderer,
+            &image,
+            source,
+            Size::new(width, 1.),
+            quality,
+            false,
+        );
+        let expected: Vec<_> = expected.iter().map(|&r| [r, 0, 0, 255]).collect();
+        assert_eq!(actual, expected, "{quality:?} at width {width}");
+    }
+}
+
+#[test]
+fn medium_minification_observes_parent_scale_and_reuses_the_retained_chain() {
+    let Some(mut renderer) = medium_renderer() else {
+        return;
+    };
+    let image = ImageHandle::from_rgba8(
+        32,
+        32,
+        (0..32 * 32)
+            .flat_map(|i| {
+                let value = if i % 4 == 0 { 255 } else { 0 };
+                [value, value, value, 255]
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let source = Size::new(32., 32.);
+    let output = Size::new(8., 8.);
+    for transform in [false, true] {
+        assert_eq!(
+            minified(
+                &mut renderer,
+                &image,
+                source,
+                output,
+                FilterQuality::Low,
+                transform
+            ),
+            [[0, 0, 0, 255]; 64],
+        );
+    }
+    assert!(
+        renderer
+            .memory_usage()
+            .iter()
+            .all(|e| e.name != "Retained image mipmaps")
+    );
+    for transform in [false, true] {
+        assert_eq!(
+            minified(
+                &mut renderer,
+                &image,
+                source,
+                output,
+                FilterQuality::Medium,
+                transform
+            ),
+            [[63, 63, 63, 255]; 64],
+        );
+        let entry = renderer
+            .memory_usage()
+            .into_iter()
+            .find(|e| e.name == "Retained image mipmaps")
+            .unwrap();
+        assert_eq!(entry.count, 1);
+        assert_eq!(
+            entry.bytes,
+            (32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2 + 1) * 4
+        );
+    }
+}

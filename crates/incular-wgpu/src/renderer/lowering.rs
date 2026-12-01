@@ -449,7 +449,33 @@ impl WgpuRenderer {
                     }
                     self.ensure_gpu_image(image)?;
                     let clamp_to_source = *sampling == ImageSampling::LinearClamped;
-                    let sampler = if clamp_to_source {
+                    let instance = image_instance(
+                        *destination,
+                        *source,
+                        image,
+                        self.target_width as f32,
+                        self.target_height as f32,
+                        scale,
+                        transform,
+                    )
+                    .with_opacity(self.content_opacity)
+                    .with_source_clamp(clamp_to_source);
+                    #[cfg(not(incular_d3d11))]
+                    let mip_lod = if *sampling == ImageSampling::LinearMipmap {
+                        let lod = instance.image_mip_lod(source.size);
+                        if lod > 0. && self.ensure_raw_image_mips(image.id()) {
+                            lod
+                        } else {
+                            0.
+                        }
+                    } else {
+                        0.
+                    };
+                    #[cfg(incular_d3d11)]
+                    let mip_lod = 0.;
+                    let sampler = if clamp_to_source
+                        || (*sampling == ImageSampling::LinearMipmap && mip_lod == 0.)
+                    {
                         ImageSampling::Linear
                     } else {
                         *sampling
@@ -459,18 +485,7 @@ impl WgpuRenderer {
                         clip,
                         image.id(),
                         sampler,
-                        image_instance(
-                            *destination,
-                            *source,
-                            image,
-                            self.target_width as f32,
-                            self.target_height as f32,
-                            scale,
-                            transform,
-                        )
-                        .with_opacity(self.content_opacity)
-                        .with_source_clamp(clamp_to_source)
-                        .with_cubic_sampling(*sampling == ImageSampling::MatrixCubic),
+                        instance.with_image_sampling(sampler, mip_lod),
                     );
                 }
                 PaintCommand::PushOpacity {

@@ -6341,8 +6341,8 @@ packages/flutter/test/widgets/fade_in_image_test.dart	292	handles updating the p
 packages/flutter/test/widgets/fade_in_image_test.dart	334	does not keep the placeholder in the tree if it is invisible	paired-match	upstream-fade-in-image-transitions.md
 packages/flutter/test/widgets/fade_in_image_test.dart	360	doesn't interrupt in-progress animation when animation values are updated	paired-match	upstream-fade-in-image-transitions.md
 packages/flutter/test/widgets/fade_in_image_test.dart	400	can be disposed while the fade animation is in progress	paired-match	upstream-fade-in-image-transitions.md
-packages/flutter/test/widgets/fade_in_image_test.dart	716	should be the image's FilterQuality when not set	reference-ran-incular-open	upstream-fade-in-image-transitions.md#gapless-provider-changes
-packages/flutter/test/widgets/fade_in_image_test.dart	731	should be the given value when set	partial-match	raw-image-filter-quality.md
+packages/flutter/test/widgets/fade_in_image_test.dart	716	should be the image's FilterQuality when not set	paired-match	raw-image-filter-quality.md#medium-minification-and-mounted-fadeinimage
+packages/flutter/test/widgets/fade_in_image_test.dart	731	should be the given value when set	paired-match	raw-image-filter-quality.md#medium-minification-and-mounted-fadeinimage
 packages/flutter/test/widgets/fade_in_image_test.dart	750	sequential transition handles a zero fadeOutDuration	paired-match	upstream-fade-in-image-transitions.md
 packages/flutter/test/widgets/fade_in_image_test.dart	790	sequential transition handles a zero fadeInDuration	paired-match	upstream-fade-in-image-transitions.md
 packages/flutter/test/widgets/fade_in_image_test.dart	825	handles a zero fadeInDuration and fadeOutDuration	paired-match	upstream-fade-in-image-transitions.md

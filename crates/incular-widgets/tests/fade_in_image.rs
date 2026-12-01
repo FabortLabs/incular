@@ -787,3 +787,46 @@ fn placeholder_high_quality_reaches_the_mounted_cubic_draw() {
         assert_eq!(sampling, [expected]);
     }
 }
+
+#[test]
+fn mounted_fade_defaults_both_images_to_medium_and_overrides_only_the_placeholder() {
+    use incular_rendering::{FilterQuality, ImageSampling};
+
+    fn sampling(harness: &mut Harness) -> Vec<ImageSampling> {
+        harness
+            .tree
+            .paint()
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Image { sampling, .. } => Some(*sampling),
+                _ => None,
+            })
+            .collect()
+    }
+
+    for override_quality in [None, Some(FilterQuality::High)] {
+        let (target, target_ready) = deferred(92);
+        let mut fade = FadeInImage::from_providers(ready(91, 128), target)
+            .width(1.)
+            .height(1.);
+        if let Some(quality) = override_quality {
+            fade = fade.placeholder_filter_quality(quality);
+        }
+        let mut harness = Harness::new(fade.into());
+        assert_eq!(
+            sampling(&mut harness),
+            [if override_quality.is_some() {
+                ImageSampling::MatrixCubic
+            } else {
+                ImageSampling::LinearMipmap
+            }]
+        );
+        target_ready.complete(image(255));
+        harness.frame(1_000);
+        harness.frame(1_000);
+        harness.frame(2_000);
+        harness.frame(2_016);
+        assert_eq!(sampling(&mut harness), [ImageSampling::LinearMipmap]);
+    }
+}
