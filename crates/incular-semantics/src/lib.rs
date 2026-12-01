@@ -25,7 +25,10 @@ mod visibility;
 pub use attributed_string::{
     AttributedString, InvalidStringAttribute, SemanticTextAttributes, StringAttribute,
 };
-pub use contrast::{ContrastImage, ContrastSample, ContrastViolation, InvalidContrastImage};
+pub use contrast::{
+    ContrastImage, ContrastSample, ContrastViolation, InvalidContrastImage,
+    TextContrastCandidate, TextContrastSettings, TextContrastViolation,
+};
 pub use custom_action::{CustomSemanticsAction, CustomSemanticsActionId};
 pub use detached::{
     DetachedSemanticId, DetachedSemanticNode, DetachedSemantics, SemanticsActionCallback,

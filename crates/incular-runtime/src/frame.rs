@@ -2034,6 +2034,16 @@ impl Runtime {
         self.system_sound.clone()
     }
 
+    /// Evaluates mounted plain text against a captured frame for this view.
+    #[must_use]
+    pub fn evaluate_text_contrast(
+        &self,
+        image: incular_semantics::ContrastImage<'_>,
+        settings: incular_semantics::TextContrastSettings,
+    ) -> Vec<incular_semantics::TextContrastViolation> {
+        image.evaluate_text(self.tree.semantics(), self.tree.text_contrast_candidates(), settings)
+    }
+
     /// Finds a missing mounted Title in this view for accessibility tooling.
     #[must_use]
     pub fn evaluate_application_title(&self) -> Option<incular_widgets::MissingApplicationTitle> {

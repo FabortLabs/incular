@@ -141,53 +141,55 @@ impl<'a> ContrastImage<'a> {
         })
     }
 
+    fn far_offscreen(self, rect: Rect) -> bool {
+        rect.origin.x < -50.
+            || rect.origin.y < -50.
+            || rect.origin.x + rect.size.width > self.width as f32 + 50.
+            || rect.origin.y + rect.size.height > self.height as f32 + 50.
+    }
+
     /// Checks exposed controls against the 3.0 non-text threshold, using
     /// a four-logical-pixel margin around each retained rectangle.
     #[must_use]
     pub fn evaluate_non_text(self, tree: &SemanticsTree) -> Vec<ContrastViolation> {
         const REQUIRED: f64 = 3.;
         const TOLERANCE: f64 = -0.01;
-        let mut pending: Vec<_> = tree
-            .roots()
-            .iter()
-            .rev()
-            .map(|node| (*node, false))
-            .collect();
-        let mut visited = HashSet::new();
         let mut output = Vec::new();
-        while let Some((id, after_children)) = pending.pop() {
-            let Some(node) = tree.node(id) else { continue };
-            if after_children {
-                if !is_control(node) {
-                    continue;
-                }
-                let rect = Rect::from_origin_size(
-                    node.bounds.origin - Offset::new(4., 4.),
-                    Size::new(node.bounds.size.width + 8., node.bounds.size.height + 8.),
-                );
-                if rect.origin.x < -50.
-                    || rect.origin.y < -50.
-                    || rect.origin.x + rect.size.width > self.width as f32 + 50.
-                    || rect.origin.y + rect.size.height > self.height as f32 + 50.
-                {
-                    continue;
-                }
-                if let Some(sample) = self.sample(rect)
-                    && sample.distinct_colors > 1
-                    && sample.ratio - REQUIRED < TOLERANCE
-                {
-                    output.push(ContrastViolation {
-                        node: id,
-                        minimum: REQUIRED,
-                        sample,
-                    });
-                }
-            } else if visited.insert(id) && visible_and_enabled(node) {
-                pending.push((id, true));
-                pending.extend(node.children.iter().rev().map(|child| (*child, false)));
+        visit_accessible_nodes(tree, |node| {
+            if !is_control(node) {
+                return;
             }
-        }
+            let rect = Rect::from_origin_size(
+                node.bounds.origin - Offset::new(4., 4.),
+                Size::new(node.bounds.size.width + 8., node.bounds.size.height + 8.),
+            );
+            if !self.far_offscreen(rect)
+                && let Some(sample) = self.sample(rect)
+                && sample.distinct_colors > 1
+                && sample.ratio - REQUIRED < TOLERANCE
+            {
+                output.push(ContrastViolation {
+                    node: node.id,
+                    minimum: REQUIRED,
+                    sample,
+                });
+            }
+        });
         output
+    }
+}
+
+fn visit_accessible_nodes(tree: &SemanticsTree, mut visit: impl FnMut(&SemanticNode)) {
+    let mut pending: Vec<_> = tree.roots().iter().rev().map(|id| (*id, false)).collect();
+    let mut visited = HashSet::new();
+    while let Some((id, after_children)) = pending.pop() {
+        let Some(node) = tree.node(id) else { continue };
+        if after_children {
+            visit(node);
+        } else if visited.insert(id) && visible_and_enabled(node) {
+            pending.push((id, true));
+            pending.extend(node.children.iter().rev().map(|child| (*child, false)));
+        }
     }
 }
 
@@ -229,4 +231,118 @@ fn luminance(color: Color) -> f64 {
         }
     }
     0.2126 * component(color.red) + 0.7152 * component(color.green) + 0.0722 * component(color.blue)
+}
+
+/// A mounted text element associated with its overlapping semantic node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextContrastCandidate {
+    pub node: SemanticNodeId,
+    /// Logical paint bounds inclusive of the four-pixel sampling margin.
+    pub sample_bounds: Rect,
+    /// Effective inherited font size before the environment text scale.
+    pub font_size: Option<f32>,
+    /// Whether its effective style reports the Flutter bold weight.
+    pub bold: bool,
+}
+
+/// The small- and large-text WCAG thresholds for one contrast comparison.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextContrastSettings {
+    pub normal: f64,
+    pub large: f64,
+}
+
+impl Default for TextContrastSettings {
+    fn default() -> Self {
+        Self {
+            normal: 4.5,
+            large: 3.,
+        }
+    }
+}
+
+impl TextContrastSettings {
+    #[must_use]
+    pub fn minimum_for(self, font_size: Option<f32>, bold: bool) -> f64 {
+        let size = font_size.unwrap_or(12.);
+        if size >= 18. || (bold && size >= 14.) {
+            self.large
+        } else {
+            self.normal
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextContrastViolation {
+    pub node: SemanticNodeId,
+    pub font_size: Option<f32>,
+    pub minimum: f64,
+    pub sample: ContrastSample,
+}
+
+impl std::fmt::Display for TextContrastViolation {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "Expected contrast ratio of at least {:.1} but found {:.2}.",
+            self.minimum, self.sample.ratio,
+        )
+    }
+}
+
+impl ContrastImage<'_> {
+    /// Checks text matched by mounted render geometry, using effective font
+    /// sizes and weights. Hidden or disabled semantic subtrees are skipped.
+    #[must_use]
+    pub fn evaluate_text(
+        self,
+        tree: &SemanticsTree,
+        candidates: impl IntoIterator<Item = TextContrastCandidate>,
+        settings: TextContrastSettings,
+    ) -> Vec<TextContrastViolation> {
+        let mut by_node = HashMap::<SemanticNodeId, Vec<TextContrastCandidate>>::new();
+        for candidate in candidates {
+            by_node.entry(candidate.node).or_default().push(candidate);
+        }
+        let mut found = Vec::new();
+        visit_accessible_nodes(tree, |node| {
+            if node
+                .state
+                .annotation_flags
+                .get(Flag::ScopesRoute)
+                .unwrap_or(false)
+                || [node.label.as_deref(), node.value.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .all(|text| {
+                        text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+                            .is_empty()
+                    })
+            {
+                return;
+            }
+            let Some(candidates) = by_node.remove(&node.id) else {
+                return;
+            };
+            for candidate in candidates {
+                if self.far_offscreen(candidate.sample_bounds) {
+                    continue;
+                }
+                let Some(sample) = self.sample(candidate.sample_bounds) else {
+                    continue;
+                };
+                let minimum = settings.minimum_for(candidate.font_size, candidate.bold);
+                if sample.ratio - minimum < -0.01 {
+                    found.push(TextContrastViolation {
+                        node: node.id,
+                        font_size: candidate.font_size,
+                        minimum,
+                        sample,
+                    });
+                }
+            }
+        });
+        found
+    }
 }

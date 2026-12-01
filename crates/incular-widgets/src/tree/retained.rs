@@ -1749,6 +1749,91 @@ impl WidgetTree {
     pub fn diagnostics(&self) -> Diagnostics {
         self.diagnostics
     }
+    /// Associates mounted plain text with the overlapping semantic labels used
+    /// for captured-frame contrast checks. It never substitutes widget names
+    /// for actual shaping or paint geometry.
+    #[must_use]
+    pub fn text_contrast_candidates(&self) -> Vec<incular_semantics::TextContrastCandidate> {
+        use incular_semantics::TextContrastCandidate;
+        use incular_text::{FontWeight, TextStyle};
+        struct TextRun {
+            bounds: Rect,
+            sample: Rect,
+            font_size: Option<f32>,
+            bold: bool,
+        }
+        let mut by_text = std::collections::HashMap::<&str, Vec<TextRun>>::new();
+        let mut pending: Vec<_> = self.root.into_iter().collect();
+        while let Some(id) = pending.pop() {
+            let Some(element) = self.elements.get(id.0) else {
+                continue;
+            };
+            pending.extend(element.children.iter().rev().copied());
+            let WidgetKind::Text {
+                text,
+                style,
+                spans: None,
+                inline: None,
+                ..
+            } = element.widget.kind()
+            else {
+                continue;
+            };
+            let Some((transform, size)) = self.element_geometry(id) else {
+                continue;
+            };
+            if text.is_empty() || size.width <= 0. || size.height <= 0. {
+                continue;
+            }
+            let Some(bounds) =
+                transform.try_transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size))
+            else {
+                continue;
+            };
+            let local = Rect::from_origin_size(
+                Offset::new(-4., -4.),
+                Size::new(size.width + 8., size.height + 8.),
+            );
+            let Some(sample) = transform.try_transform_rect_bbox(local) else {
+                continue;
+            };
+            let base = element.render_context.get::<TextStyle>();
+            let effective = base.as_ref().map(|base| base.merge(style));
+            let effective = effective.as_ref().unwrap_or(style);
+            by_text.entry(text.as_str()).or_default().push(TextRun {
+                bounds,
+                sample,
+                font_size: effective.has_explicit_size.then_some(effective.size),
+                bold: effective.weight == FontWeight::BOLD,
+            });
+        }
+        let mut output = Vec::new();
+        for (id, semantic) in self.semantics.iter() {
+            let Some(text) = semantic
+                .label
+                .as_deref()
+                .filter(|text| !text.is_empty())
+                .or(semantic.value.as_deref())
+            else {
+                continue;
+            };
+            if let Some(candidates) = by_text.get(text) {
+                output.extend(
+                    candidates
+                        .iter()
+                        .filter(|run| run.bounds.intersects(semantic.bounds))
+                        .map(|run| TextContrastCandidate {
+                            node: id,
+                            sample_bounds: run.sample,
+                            font_size: run.font_size,
+                            bold: run.bold,
+                        }),
+                );
+            }
+        }
+        output
+    }
+
     /// Reports a missing mounted Title, regardless of where it is nested.
     /// An empty tree has nothing to evaluate.
     #[must_use]

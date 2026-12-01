@@ -8014,3 +8014,5 @@ packages/flutter/test/widgets/accessibility_evaluations_test.dart	446	passes whe
 packages/flutter/test/widgets/accessibility_evaluations_test.dart	472	fails for low contrast slider	paired-match	upstream-accessibility-contrast.md
 packages/flutter/test/widgets/accessibility_evaluations_test.dart	505	passes for high contrast textfield	paired-match	upstream-accessibility-contrast.md
 packages/flutter/test/widgets/accessibility_evaluations_test.dart	534	fails for low contrast node with onTap	paired-match	upstream-accessibility-contrast.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	107	passes for high contrast	paired-match	upstream-accessibility-contrast.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	129	fails for low contrast	paired-match	upstream-accessibility-contrast.md
