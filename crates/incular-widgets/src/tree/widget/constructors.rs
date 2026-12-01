@@ -1850,6 +1850,18 @@ impl Widget {
             semantics: None,
         })
     }
+    pub(crate) fn with_sliver_restoration_id(
+        mut self,
+        restoration_id: Option<incular_core::RestorationKey>,
+    ) -> Self {
+        if restoration_id.is_some()
+            && let WidgetKind::SliverViewport { config } = self.kind_mut()
+        {
+            Rc::make_mut(config).restoration_id = restoration_id;
+        }
+        self
+    }
+
     pub(crate) fn with_sliver_keyboard_dismissal(
         mut self,
         policy: Option<crate::ScrollViewKeyboardDismissBehavior>,

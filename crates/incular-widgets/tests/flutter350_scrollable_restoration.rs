@@ -104,11 +104,10 @@ fn visible_tiles(tree: &WidgetTree) -> Vec<u64> {
         .collect()
 }
 
-#[test]
-fn custom_scroll_view_restores_fresh_and_mounted_positions_with_exact_visible_rows() {
+fn check_round_trip(make: impl Fn(&ScrollController) -> Widget) {
     let storage = Rc::new(Store::default());
     let position = ScrollController::new();
-    let view = scroll(&position);
+    let view = make(&position);
     let mut tree = WidgetTree::new();
     let root = tree.mount(scene(storage.clone(), view.clone())).unwrap();
     frame(&mut tree);
@@ -125,7 +124,7 @@ fn custom_scroll_view_restores_fresh_and_mounted_positions_with_exact_visible_ro
         let reopened = ScrollController::new();
         let mut restarted = WidgetTree::new();
         restarted
-            .mount(scene(saved.clone(), scroll(&reopened)))
+            .mount(scene(saved.clone(), make(&reopened)))
             .unwrap();
         frame(&mut restarted);
         check(&restarted, &reopened, 525., &[10, 11, 12]);
@@ -139,6 +138,30 @@ fn custom_scroll_view_restores_fresh_and_mounted_positions_with_exact_visible_ro
     frame(&mut tree);
     check(&tree, &position, 525., &[10, 11, 12]);
     assert_eq!(saved.offset("list"), Some(525.));
+}
+
+#[test]
+fn custom_scroll_view_restores_fresh_and_mounted_positions_with_exact_visible_rows() {
+    check_round_trip(scroll);
+}
+
+#[test]
+fn static_and_lazy_list_constructors_restore_the_same_natural_rows() {
+    use incular_widgets::{ListView, SliverChildListDelegate};
+    for strategy in 0..3 {
+        check_round_trip(|position| {
+            let list = match strategy {
+                0 => ListView::new((0..50).map(tile)),
+                1 => ListView::builder(50, tile),
+                2 => ListView::custom(SliverChildListDelegate::new((0..50).map(tile))),
+                _ => unreachable!(),
+            };
+            list.controller(position.clone())
+                .restoration_id("list")
+                .cache_extent(0.)
+                .into()
+        });
+    }
 }
 
 #[test]

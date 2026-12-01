@@ -17,3 +17,17 @@ Unmounting removes the binding but leaves the saved offset intact.
 The uniform leading sample seeds a restored seek without enumerating
 the skipped prefix; a measurement-only guess previously displaced
 tile 10 by 14 px even though the correct row was visible.
+
+## Static and custom ListView constructors
+
+The pinned :31, :48, :63, and :80 originals passed. The mounted static
+and custom-delegate lists both preserve the exact offset, exact row
+coordinates, and visible set through restart and live snapshot restore.
+The builder-backed list also passes that sequence with a 50-row bound;
+the original uses a builder without a count, which is not exposed by this
+constructor yet, so :48 stays partial.
+
+For :63, the restoration ID is wired up but the initial comparison with
+collapsed separators returned tiles 6, 7 and 8 instead of 10, 11 and 12
+at 525 px. The default lazy placement estimate is incorrectly reserving
+space for unmeasured separators. That case remains open.

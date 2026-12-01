@@ -561,6 +561,8 @@ pub struct ListView {
     /// Flutter scroll view keyed with a `PageStorageKey` does.
     #[builder(default, setter(strip_option))]
     page_storage_key: Option<crate::PageStorageKey>,
+    #[builder(default, setter(transform = |id: impl Into<String>| incular_core::RestorationKey::new(id).ok()))]
+    restoration_id: Option<incular_core::RestorationKey>,
 }
 
 impl Default for ListView {
@@ -610,6 +612,7 @@ impl ListView {
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             increment_calculator: None,
         }
     }
@@ -653,6 +656,7 @@ impl ListView {
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             increment_calculator: None,
         }
     }
@@ -707,6 +711,7 @@ impl ListView {
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             increment_calculator: None,
         }
     }
@@ -878,6 +883,13 @@ impl ListView {
         self
     }
 
+    /// Persists this list's scroll offset in the nearest restoration scope.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = incular_core::RestorationKey::new(id).ok();
+        self
+    }
+
     /// Overrides the number of logical items announced by accessibility.
     ///
     /// The count cannot be negative.
@@ -977,12 +989,14 @@ impl From<ListView> for Widget {
         let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
         let controller = scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
+        let restoration_id = value.restoration_id.take();
         let increment_calculator = value.increment_calculator.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
         let viewport = list_view_widget(value)
             .with_scroll_increment_calculator(increment_calculator)
             .with_sliver_primary_selection(primary)
-            .with_sliver_default_scrollability(always_scrollable);
+            .with_sliver_default_scrollability(always_scrollable)
+            .with_sliver_restoration_id(restoration_id);
         keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
     }
 }
