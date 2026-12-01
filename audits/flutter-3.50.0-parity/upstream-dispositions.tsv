@@ -7495,5 +7495,5 @@ packages/flutter/test/widgets/sliver_persistent_header_test.dart	484	SliverPersi
 packages/flutter/test/widgets/scrollable_restoration_test.dart	10	CustomScrollView restoration	paired-match	upstream-scrollable-restoration.md#customscrollview-and-natural-sliver-rows
 packages/flutter/test/widgets/scrollable_restoration_test.dart	31	ListView restoration	paired-match	upstream-scrollable-restoration.md#static-and-custom-listview-constructors
 packages/flutter/test/widgets/scrollable_restoration_test.dart	48	ListView.builder restoration	partial-match	upstream-scrollable-restoration.md#static-and-custom-listview-constructors
-packages/flutter/test/widgets/scrollable_restoration_test.dart	63	ListView.separated restoration	partial-mismatch	upstream-scrollable-restoration.md#static-and-custom-listview-constructors
+packages/flutter/test/widgets/scrollable_restoration_test.dart	63	ListView.separated restoration	paired-match	upstream-scrollable-restoration.md#separated-listview-restoration
 packages/flutter/test/widgets/scrollable_restoration_test.dart	80	ListView.custom restoration	paired-match	upstream-scrollable-restoration.md#static-and-custom-listview-constructors

@@ -27,7 +27,18 @@ The builder-backed list also passes that sequence with a 50-row bound;
 the original uses a builder without a count, which is not exposed by this
 constructor yet, so :48 stays partial.
 
-For :63, the restoration ID is wired up but the initial comparison with
-collapsed separators returned tiles 6, 7 and 8 instead of 10, 11 and 12
-at 525 px. The default lazy placement estimate is incorrectly reserving
-space for unmeasured separators. That case remains open.
+## Separated ListView restoration
+
+For :63, the initial comparison returned tiles 6, 7 and 8 instead of 10,
+11 and 12 at 525 px. Unmeasured zero-height separators were provisionally
+reserving the same space as items. A restoring sliver now learns
+separate estimates when its measured item and separator samples each
+agree. The chunk index stores parity counts instead of writing guessed
+measurements; its seeks stay logarithmic in the number of chunks.
+
+The mounted separated ListView now checks the same restart and live
+snapshot stages at both 0 and 525, matching the visible rows and their
+exact origins. Additional controls verify mixed measurements, chunk
+edges, insert/remove/move changing slot parity, and a seek to slot
+92,000 without recording any unmeasured rows. All 46 focused native tests
+passed.

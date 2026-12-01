@@ -426,15 +426,16 @@ impl WidgetTree {
                         Ok(candidate)
                     }
                 };
-                if config.restoration_bucket.is_some() && config.controller.offset() == 0. {
-                    config.delegate.seed_uniform_scroll_positions();
-                    if config.controller.has_pending_restored_offset() && !config.shrink_wrap {
-                        // Learn the leading rows' real extents before applying
-                        // a deep saved position. A uniform range can then seek
-                        // without enumerating the skipped prefix.
-                        let leading = perform_layout(0., viewport_extent)?;
-                        self.measure_sliver_children(id, config, &leading, true)?;
-                    }
+                if config.restoration_bucket.is_some()
+                    && config.controller.offset() == 0.
+                    && config.controller.has_pending_restored_offset()
+                    && !config.shrink_wrap
+                {
+                    // Learn the leading rows' real extents before applying
+                    // a deep saved position. A uniform range can then seek
+                    // without enumerating the skipped prefix.
+                    let leading = perform_layout(0., viewport_extent)?;
+                    self.measure_sliver_children(id, config, &leading, true)?;
                 }
                 let initial_layout = perform_layout(config.controller.offset(), viewport_extent)?;
                 let initial_layout = if handoff.is_none() {

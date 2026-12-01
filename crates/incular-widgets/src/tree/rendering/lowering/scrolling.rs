@@ -200,6 +200,9 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 }
                 Rc::new(config)
             };
+            if config.restoration_bucket.is_some() {
+                config.delegate.seed_uniform_scroll_positions();
+            }
             RenderKind::SliverViewport { config }
         }
         _ => unreachable!("scroll lowering received a non-scrolling widget"),

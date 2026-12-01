@@ -1094,6 +1094,7 @@ fn list_view_widget(value: ListView) -> Widget {
                     item_extent,
                     item_extent_builder,
                     prototype_item,
+                    false,
                     lookup,
                 )
             }
@@ -1109,6 +1110,7 @@ fn list_view_widget(value: ListView) -> Widget {
                 item_extent,
                 item_extent_builder,
                 prototype_item,
+                false,
                 value.find_child_index.map(|index| ListIndexLookup {
                     index,
                     include_active: true,
@@ -1127,6 +1129,7 @@ fn list_view_widget(value: ListView) -> Widget {
             item_extent,
             item_extent_builder,
             prototype_item,
+            separated,
             value.find_child_index.map(|index| ListIndexLookup {
                 index,
                 include_active: true,
@@ -1210,6 +1213,7 @@ fn build_list_render_sliver(
     item_extent: Option<f32>,
     item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
+    alternating_slots: bool,
     find_child_index: Option<ListIndexLookup>,
 ) -> Box<dyn RenderSliver> {
     if let Some(extent) = item_extent {
@@ -1242,6 +1246,7 @@ fn build_list_render_sliver(
     // range as its underlying Flutter SliverList, including for
     // accessibility. Keep explicit Incular extent indexes authoritative.
     sliver.sample_scroll_extent = sample_scroll_extent;
+    sliver.alternating_slots = alternating_slots;
     Box::new(sliver)
 }
 

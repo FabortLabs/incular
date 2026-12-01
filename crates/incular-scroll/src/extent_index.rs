@@ -122,8 +122,15 @@ impl Fenwick {
 }
 
 #[derive(Clone)]
+struct AlternatingEstimate {
+    odd_extent: f32,
+    unmeasured_odd: Fenwick,
+}
+
+#[derive(Clone)]
 struct MeasuredExtentState {
     estimate: f32,
+    alternating_estimate: Option<AlternatingEstimate>,
     chunks: Vec<ExtentChunk>,
     measured_extent_tree: Fenwick,
     unmeasured_count_tree: Fenwick,
@@ -188,6 +195,32 @@ impl MeasuredExtentState {
         );
         self.count_tree =
             Fenwick::from_values(self.chunks.iter().map(|chunk| chunk.values.len() as f64));
+        if self.alternating_estimate.is_some() {
+            let unmeasured_odd = self.build_unmeasured_odd();
+            self.alternating_estimate.as_mut().unwrap().unmeasured_odd = unmeasured_odd;
+        }
+    }
+
+    fn build_unmeasured_odd(&self) -> Fenwick {
+        let mut start = 0;
+        Fenwick::from_values(self.chunks.iter().map(|chunk| {
+            let skip = if start % 2 == 0 { 1 } else { 0 };
+            let mut odd = (chunk.values.len() + start % 2) / 2;
+            if chunk.measured != 0 {
+                odd -= chunk.values.iter().skip(skip).step_by(2).flatten().count();
+            }
+            start += chunk.values.len();
+            odd as f64
+        }))
+    }
+
+    fn estimate_at(&self, index: usize) -> f32 {
+        if !index.is_multiple_of(2)
+            && let Some(pattern) = &self.alternating_estimate
+        {
+            return pattern.odd_extent;
+        }
+        self.estimate
     }
 
     fn len(&self) -> usize {
@@ -195,14 +228,30 @@ impl MeasuredExtentState {
     }
 
     fn extent_prefix(&self, end: usize) -> f64 {
-        self.measured_extent_tree.prefix(end)
-            + self.unmeasured_count_tree.prefix(end) * f64::from(self.estimate)
+        let measured = self.measured_extent_tree.prefix(end);
+        let unmeasured = self.unmeasured_count_tree.prefix(end);
+        measured + self.estimated_sum(unmeasured, |pattern| pattern.unmeasured_odd.prefix(end))
+    }
+
+    fn estimated_sum(
+        &self,
+        unmeasured: f64,
+        odd_count: impl FnOnce(&AlternatingEstimate) -> f64,
+    ) -> f64 {
+        let estimate = f64::from(self.estimate);
+        if let Some(pattern) = &self.alternating_estimate {
+            let odd = odd_count(pattern);
+            (unmeasured - odd) * estimate + odd * f64::from(pattern.odd_extent)
+        } else {
+            unmeasured * estimate
+        }
     }
 
     fn extent_upper_bound(&self, target: f64) -> usize {
-        let estimate = f64::from(self.estimate);
         self.measured_extent_tree.upper_bound_with(target, |block| {
-            self.unmeasured_count_tree.0[block] * estimate
+            self.estimated_sum(self.unmeasured_count_tree.0[block], |pattern| {
+                pattern.unmeasured_odd.0[block]
+            })
         })
     }
 
@@ -224,9 +273,17 @@ impl MeasuredExtentState {
 
     /// Extent of the rows of `chunk` before slot `local`.
     fn chunk_prefix(&self, chunk: usize, local: usize) -> f64 {
+        let first = if self.alternating_estimate.is_some() {
+            self.count_tree.prefix(chunk) as usize
+        } else {
+            0
+        };
         self.chunks[chunk].values[..local]
             .iter()
-            .map(|value| f64::from(value.unwrap_or(self.estimate)))
+            .enumerate()
+            .map(|(local, value)| {
+                f64::from(value.unwrap_or_else(|| self.estimate_at(first + local)))
+            })
             .sum::<f64>()
     }
 
@@ -260,7 +317,8 @@ impl MeasuredExtentState {
                 // The last slot of a chunk is followed by another chunk's
                 // first; a fresh lookup also steps over empty chunks.
                 (local + 1 < values.len()).then(|| {
-                    let extent = f64::from(values[local].unwrap_or(self.estimate));
+                    let extent =
+                        f64::from(values[local].unwrap_or_else(|| self.estimate_at(index - 1)));
                     (chunk, local + 1, before, sum + extent)
                 })
             });
@@ -294,6 +352,7 @@ impl MeasuredExtentIndex {
             .collect::<Vec<_>>();
         let mut state = MeasuredExtentState {
             estimate: estimated_extent,
+            alternating_estimate: None,
             chunks,
             measured_extent_tree: Fenwick::default(),
             unmeasured_count_tree: Fenwick::default(),
@@ -352,10 +411,49 @@ impl MeasuredExtentIndex {
             return false;
         }
         let mut state = self.state.borrow_mut();
-        if state.estimate == estimate {
+        if state.estimate == estimate && state.alternating_estimate.is_none() {
             return false;
         }
         state.estimate = estimate;
+        state.alternating_estimate = None;
+        state.revision += 1;
+        true
+    }
+
+    /// The provisional even and odd extents, if an alternating sample is set.
+    #[must_use]
+    pub fn alternating_unmeasured_estimate(&self) -> Option<(f32, f32)> {
+        let state = self.state.borrow();
+        Some((
+            state.estimate,
+            state.alternating_estimate.as_ref()?.odd_extent,
+        ))
+    }
+
+    /// Uses separate provisional extents for items and separators. Either
+    /// may be zero. Recorded measurements always take precedence.
+    pub fn set_alternating_unmeasured_estimate(&self, even: f32, odd: f32) -> bool {
+        if !even.is_finite() || !odd.is_finite() || even < 0. || odd < 0. || even + odd == 0. {
+            return false;
+        }
+        let mut state = self.state.borrow_mut();
+        if state.estimate == even
+            && state
+                .alternating_estimate
+                .as_ref()
+                .is_some_and(|p| p.odd_extent == odd)
+        {
+            return false;
+        }
+        state.estimate = even;
+        if let Some(pattern) = &mut state.alternating_estimate {
+            pattern.odd_extent = odd;
+        } else {
+            state.alternating_estimate = Some(AlternatingEstimate {
+                odd_extent: odd,
+                unmeasured_odd: state.build_unmeasured_odd(),
+            });
+        }
         state.revision += 1;
         true
     }
@@ -464,7 +562,7 @@ impl MeasuredExtentIndex {
         let before_count = state.count_tree.prefix(chunk) as usize;
         let mut cursor = before_extent;
         for (local, value) in state.chunks[chunk].values.iter().enumerate() {
-            cursor += f64::from(value.unwrap_or(state.estimate));
+            cursor += f64::from(value.unwrap_or_else(|| state.estimate_at(before_count + local)));
             if cursor > target {
                 return Some(before_count + local);
             }
@@ -573,6 +671,11 @@ impl MeasuredExtentIndex {
         state.measured_extent_tree.add(chunk_index, delta);
         if previous.is_none() {
             state.unmeasured_count_tree.add(chunk_index, -1.);
+            if !index.is_multiple_of(2)
+                && let Some(pattern) = &mut state.alternating_estimate
+            {
+                pattern.unmeasured_odd.add(chunk_index, -1.);
+            }
         }
         state.revision += 1;
         drop(state);
@@ -597,6 +700,11 @@ impl MeasuredExtentIndex {
         chunk.measured_sum += delta;
         state.measured_extent_tree.add(chunk_index, delta);
         state.unmeasured_count_tree.add(chunk_index, 1.);
+        if !index.is_multiple_of(2)
+            && let Some(pattern) = &mut state.alternating_estimate
+        {
+            pattern.unmeasured_odd.add(chunk_index, 1.);
+        }
         state.revision += 1;
         true
     }

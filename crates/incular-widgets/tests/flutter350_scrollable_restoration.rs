@@ -213,3 +213,14 @@ fn restored_snapshot_wins_over_an_implicit_controller_handoff() {
         Offset::new(0., -25.)
     );
 }
+#[test]
+fn separated_list_restoration_excludes_collapsed_separators_from_coordinate_spacing() {
+    use incular_widgets::ListView;
+    check_round_trip(|position| {
+        ListView::separated(50, tile, |_| SizedBox::shrink())
+            .controller(position.clone())
+            .restoration_id("list")
+            .cache_extent(0.)
+            .into()
+    });
+}

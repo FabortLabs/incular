@@ -943,6 +943,9 @@ pub(super) struct VariableExtentRenderSliver {
     /// Physical slots alternate items and separators, but accessibility
     /// collection positions enumerate only items.
     pub(super) separated: bool,
+    /// ListView owns semantic indexing separately, but its physical slots
+    /// still alternate between item and separator.
+    pub(super) alternating_slots: bool,
     group_placement_estimate: bool,
     last_sampled_extent: Option<f64>,
     /// A fully seeded ListView can preserve the physical origin of its
@@ -998,6 +1001,7 @@ impl VariableExtentRenderSliver {
             sample_scroll_extent: false,
             seed_uniform_placement: false,
             separated: false,
+            alternating_slots: false,
             group_placement_estimate: false,
             last_sampled_extent: None,
             known_static_bias: None,
@@ -1267,19 +1271,29 @@ impl RenderSliver for VariableExtentRenderSliver {
         {
             // The same leading sample that forecasts the scroll range can
             // inform physical placement on a later deep seek. Only use it
-            // when the measured rows agree, while the leading anchor is
-            // still at zero. Mixed samples retain the established estimate
-            // rather than shifting offscreen prefixes during a scroll.
+            // when the measured rows agree (or each parity agrees for a
+            // separated list) while the leading anchor is still at zero.
+            // Mixed samples otherwise keep the established estimate.
             let transferred = self.transferred.borrow();
-            let mut measured = range
-                .clone()
-                .filter(|index| !transferred.contains(index))
-                .filter_map(|index| self.index.measured_extent(index));
-            if let Some(extent) = measured.next()
-                && extent != self.index.estimated_extent()
-                && measured.all(|sample| sample == extent)
-                && self.index.set_unmeasured_estimate(extent)
-            {
+            let agreed_extent = |parity: Option<usize>| {
+                let mut measured = range
+                    .clone()
+                    .filter(|index| parity.is_none_or(|parity| index % 2 == parity))
+                    .filter(|index| !transferred.contains(index))
+                    .filter_map(|index| self.index.measured_extent(index));
+                let extent = measured.next()?;
+                measured.all(|sample| sample == extent).then_some(extent)
+            };
+            let learned = if self.separated || self.alternating_slots {
+                agreed_extent(Some(0))
+                    .zip(agreed_extent(Some(1)))
+                    .is_some_and(|(item, separator)| {
+                        self.index.set_alternating_unmeasured_estimate(item, separator)
+                    })
+            } else {
+                agreed_extent(None).is_some_and(|extent| self.index.set_unmeasured_estimate(extent))
+            };
+            if learned {
                 range = materialized_range(bias);
             }
         }
@@ -4881,9 +4895,11 @@ fn adopt_variable_extent_measurements(
             // Reported and physical child extents share this provisional
             // scale. Dropping it between a descriptor update and a jump
             // can clamp the jump to an artificial end before remeasurement.
-            fresh
-                .index
-                .set_unmeasured_estimate(retained.index.estimated_extent());
+            if let Some((even, odd)) = retained.index.alternating_unmeasured_estimate() {
+                fresh.index.set_alternating_unmeasured_estimate(even, odd);
+            } else {
+                fresh.index.set_unmeasured_estimate(retained.index.estimated_extent());
+            }
         }
     }
     if preserve_anchor && !fresh.tight_main_extent && !retained.tight_main_extent {
