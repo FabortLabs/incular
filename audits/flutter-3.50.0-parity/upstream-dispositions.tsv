@@ -8115,3 +8115,7 @@ packages/flutter/test/widgets/scrollbar_test.dart	1662	ScrollbarPainter asserts 
 packages/flutter/test/widgets/scrollbar_test.dart	2358	ScrollbarPainter.shouldRepaint returns true when any of the properties changes	paired-match	upstream-scrollbar-track-paint.md#standalone-scrollbarpainter
 packages/flutter/test/widgets/scrollbar_test.dart	1361	Interactive scrollbars should have a valid scroll controller	paired-match	upstream-raw-scrollbar-attachment.md#interaction-when-a-hidden-thumb-is-revealed
 packages/flutter/test/widgets/scrollbar_test.dart	1410	Scrollbars assert on multiple scroll positions	paired-mismatch	upstream-raw-scrollbar-attachment.md#interaction-when-a-hidden-thumb-is-revealed
+packages/flutter/test/widgets/raw_radio_test.dart	54	RawRadio disabled	paired-match	upstream-raw-radio.md#mounted-effects-and-spoken-hints
+packages/flutter/test/widgets/raw_radio_test.dart	104	Unselected radio should be vocalized via hint on iOS/macOS platform	paired-match	upstream-raw-radio.md#mounted-effects-and-spoken-hints
+packages/flutter/test/widgets/raw_radio_test.dart	140	Selected radio should be vocalized via the selected flag on all platforms	paired-match	upstream-raw-radio.md#mounted-effects-and-spoken-hints
+packages/flutter/test/widgets/raw_radio_test.dart	171	RawRadio does not crash at zero area	paired-match	upstream-raw-radio.md#mounted-effects-and-spoken-hints

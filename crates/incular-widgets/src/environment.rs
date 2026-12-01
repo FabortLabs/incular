@@ -524,6 +524,15 @@ impl Localizations {
         &self.locale
     }
 
+    /// Resolves a message from the nearest catalog and subscribes to that
+    /// scope, so a locale or catalog change rebuilds the reader.
+    #[must_use]
+    pub fn maybe_text_of(context: &BuildContext<'_>, key: &str) -> Option<String> {
+        let scope = context.depend_on_shared::<(Locale, Rc<dyn LocalizationCatalog>)>()?;
+        LocaleResolver::resolve_message(std::slice::from_ref(&scope.0), scope.1.as_ref(), key)
+            .map(|message| message.value.to_owned())
+    }
+
     /// Reads and subscribes to the nearest localization scope.
     #[must_use]
     pub fn maybe_locale_of(context: &BuildContext<'_>) -> Option<Locale> {

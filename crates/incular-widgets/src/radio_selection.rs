@@ -452,6 +452,24 @@ impl<T: Clone + PartialEq + 'static> From<RawRadio<T>> for Widget {
                     .checked(selected)
                     .in_mutually_exclusive_group(true)
                     .enabled(value.enabled);
+                use incular_config::TargetPlatform;
+                if matches!(
+                    context.depend_on::<TargetPlatform>().unwrap_or_default(),
+                    TargetPlatform::Ios | TargetPlatform::MacOs
+                ) {
+                    // VoiceOver announces selected directly. The complementary
+                    // hint is needed only for an unselected radio, not as a
+                    // second description on the selected one.
+                    semantics = semantics.selected(selected);
+                    if !selected {
+                        let hint = crate::Localizations::maybe_text_of(
+                            context,
+                            "radioButtonUnselectedLabel",
+                        )
+                        .unwrap_or_else(|| "Not selected".to_owned());
+                        semantics = semantics.hint(hint);
+                    }
+                }
                 if let Some(activate) = activate {
                     semantics = semantics.on_tap(move || activate());
                 }
