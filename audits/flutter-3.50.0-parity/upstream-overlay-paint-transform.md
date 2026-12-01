@@ -25,3 +25,9 @@ Validation: the unchanged Flutter original, 18 runtime overlay tests,
 15 render-proxy tests and one existing layout-builder control passed.
 This compares the owning view's overlay; it does not verify a bounded
 nested OverlayHost or perspective rendering.
+
+The public API has since consolidated this callback into
+`overlay_child_layout_builder`; it now reads the full matrix from
+`info.child_paint_transform`. The core geometry and Z-only
+invalidation checks are the same. Internal bounds-only callbacks
+still do not walk the full matrix chain.

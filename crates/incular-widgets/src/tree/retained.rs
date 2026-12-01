@@ -662,13 +662,13 @@ impl WidgetTree {
             if slot.publish(crate::transient::OverlayLayoutGeometry {
                 info: crate::OverlayChildLayoutInfo {
                     anchor_rect,
+                    child_size: anchor_size,
+                    child_paint_transform: anchor_paint_matrix.unwrap_or_default(),
                     overlay_size: viewport_size,
                 },
                 anchor_center,
-                anchor_size,
                 anchor_transform,
                 view_to_overlay: overlay_inverse,
-                anchor_paint_matrix,
                 anchor_projectable,
                 anchor_in_paint_viewport,
             }) {

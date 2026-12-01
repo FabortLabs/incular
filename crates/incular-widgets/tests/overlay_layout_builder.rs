@@ -71,6 +71,8 @@ fn the_overlay_is_built_from_the_anchor_geometry() {
         info,
         OverlayChildLayoutInfo {
             anchor_rect: Rect::from_origin_size(Offset::new(80., 40.), Size::new(40., 20.)),
+            child_size: Size::new(40., 20.),
+            child_paint_transform: incular_core::Matrix4::translation(80., 40., 0.),
             overlay_size: Size::new(200., 100.),
         }
     );

@@ -334,14 +334,32 @@ impl OverlayPortal {
         self.overlay_child(crate::Builder::new(builder))
     }
 
-    /// Flutter's `OverlayPortal.overlayChildLayoutBuilder`: the overlay is
-    /// built from where the child is and how large the overlay is, fills
-    /// the overlay, and positions its content itself. A top-level
-    /// [`Positioned`] uses the overlay's coordinates directly. Only the
-    /// resulting content takes pointer hits. Before the first placement
-    /// the info is the default.
+    /// Builds after anchor layout in the target overlay's coordinates.
+    ///
+    /// The callback receives the anchor's local size, its full paint matrix,
+    /// and the overlay size. A top-level [`Positioned`] uses the overlay's
+    /// coordinates directly. Only the resulting content takes pointer hits.
     #[must_use]
     pub fn overlay_child_layout_builder(
+        self,
+        builder: impl for<'a> Fn(&crate::BuildContext<'a>, crate::OverlayChildLayoutInfo) -> Widget
+        + 'static,
+    ) -> Self {
+        let mut portal = self.overlay_child_geometry_builder(move |context, geometry| {
+            match geometry {
+                Some(geometry) => builder(context, geometry.info),
+                None => crate::SizedBox::shrink().into(),
+            }
+        });
+        if let Some(slot) = &mut portal.layout_slot {
+            slot.track_paint_matrix = true;
+        }
+        portal
+    }
+
+    // Built-in overlays that use only their own children or the projected
+    // anchor bounds don't have to walk the full paint matrix chain.
+    pub(crate) fn overlay_child_bounds_builder(
         self,
         builder: impl for<'a> Fn(&crate::BuildContext<'a>, crate::OverlayChildLayoutInfo) -> Widget
         + 'static,
@@ -349,30 +367,6 @@ impl OverlayPortal {
         self.overlay_child_geometry_builder(move |context, geometry| {
             builder(context, geometry.unwrap_or_default().info)
         })
-    }
-
-    /// Builds in the target overlay's coordinates (the owning view by default)
-    /// and observes the anchor's full retained paint matrix, including source Z.
-    /// The matrix is absent before the first placement. Its depth does not
-    /// change the affine rendering or hit testing of the overlay.
-    #[must_use]
-    pub fn overlay_child_paint_transform_builder(
-        self,
-        builder: impl for<'a> Fn(
-            &crate::BuildContext<'a>,
-            crate::OverlayChildLayoutInfo,
-            Option<incular_core::Matrix4>,
-        ) -> Widget
-        + 'static,
-    ) -> Self {
-        let mut portal = self.overlay_child_geometry_builder(move |context, geometry| {
-            let geometry = geometry.unwrap_or_default();
-            builder(context, geometry.info, geometry.anchor_paint_matrix)
-        });
-        if let Some(slot) = &mut portal.layout_slot {
-            slot.track_paint_matrix = true;
-        }
-        portal
     }
 
     pub(crate) fn overlay_child_geometry_builder(

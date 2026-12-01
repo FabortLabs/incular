@@ -193,10 +193,10 @@ fn verify_transformed_overlay_input(tight_before_transform: bool, transform_hit_
     let portal = OverlayPortal::new(SizedBox::square(10.))
         .presentation(TransientPresentation::Overlay)
         .show(true)
-        .overlay_child_paint_transform_builder({
+        .overlay_child_layout_builder({
             let (projected, last_tap) = (projected.clone(), last_tap.clone());
-            move |_, layout, matrix| {
-                projected.set(matrix.map(|matrix| (layout, matrix)));
+            move |_, layout| {
+                projected.set(Some((layout, layout.child_paint_transform)));
                 let last_tap = last_tap.clone();
                 let button = GestureDetector::new(Widget::box_(Size::new(12., 10.), BUTTON))
                     .behavior(HitTestBehavior::Opaque)

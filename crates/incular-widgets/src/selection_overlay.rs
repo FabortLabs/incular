@@ -273,7 +273,7 @@ impl SelectionOverlay {
             }
             let controls = controls.clone();
             portal
-                .overlay_child_layout_builder(move |context, _| {
+                .overlay_child_bounds_builder(move |context, _| {
                     let mut children = Vec::with_capacity(3);
                     if let Some(handles) = handles {
                         children.push(controls.positioned_handle(

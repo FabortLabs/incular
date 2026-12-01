@@ -590,6 +590,11 @@ impl TransientSurfaceSnapshot {
 pub struct OverlayChildLayoutInfo {
     /// The portal child's bounds, or its anchor override.
     pub anchor_rect: Rect,
+    /// The child's local size, before transforming it into the overlay.
+    pub child_size: Size,
+    /// Full paint transform from the child's local space into the overlay.
+    pub child_paint_transform: incular_core::Matrix4,
+    /// The target overlay's size.
     pub overlay_size: Size,
 }
 
@@ -597,10 +602,8 @@ pub struct OverlayChildLayoutInfo {
 pub(crate) struct OverlayLayoutGeometry {
     pub info: OverlayChildLayoutInfo,
     pub anchor_center: Offset,
-    pub anchor_size: Size,
     pub anchor_transform: incular_core::Transform,
     pub view_to_overlay: Option<incular_core::Transform>,
-    pub anchor_paint_matrix: Option<incular_core::Matrix4>,
     pub anchor_projectable: bool,
     /// The anchor has nonempty bounds in its current paint viewport.
     pub anchor_in_paint_viewport: bool,

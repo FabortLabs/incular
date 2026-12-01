@@ -1858,7 +1858,7 @@ impl RawTooltip {
                         ViewportTooltipLayout {
                             overlay_size: available,
                             target: geometry.anchor_center,
-                            target_size: geometry.anchor_size,
+                            target_size: geometry.info.child_size,
                             prefer_below,
                             vertical_offset,
                             custom: custom.clone(),

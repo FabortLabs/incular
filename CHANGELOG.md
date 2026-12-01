@@ -103,6 +103,12 @@ a version and date when publishing.
 
 ### Changed
 
+- **Breaking (`incular-widgets`):** Use `overlay_child_layout_builder`
+  instead of `overlay_child_paint_transform_builder` and read
+  `info.child_paint_transform`. The callback now runs only with a measured
+  anchor. `OverlayChildLayoutInfo` literals also need `child_size` and
+  `child_paint_transform`; `anchor_rect` still reports transformed bounds.
+
 - Connected widget previews refresh the generated Cargo inputs before requesting
   a restart. Pass the unmodified host Cargo template to
   `PreviewIdeReloadHost::new` before the publication callback.

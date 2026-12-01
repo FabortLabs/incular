@@ -63,10 +63,10 @@ fn paint_transform_and_overlay_size_follow_the_positioned_anchor() {
             move |_| {
                 let observed = observed.clone();
                 let anchored = portal(SizedBox::new().width(40.).height(50.), &controller)
-                    .overlay_child_paint_transform_builder(move |_, info, matrix| {
-                        if let Some(matrix) = matrix {
-                            observed.borrow_mut().push((info, matrix));
-                        }
+                    .overlay_child_layout_builder(move |_, info| {
+                        observed
+                            .borrow_mut()
+                            .push((info, info.child_paint_transform));
                         SizedBox::shrink().into()
                     });
                 let mut transformed = Transform::new(affine.get(), anchored);
@@ -82,7 +82,13 @@ fn paint_transform_and_overlay_size_follow_the_positioned_anchor() {
         let origin = Matrix4::translation(10., 20., 0.);
         let get = || *observed.borrow().last().expect("placed anchor");
         let (info, matrix) = get();
+        assert_eq!(
+            observed.borrow().len(),
+            1,
+            "only calls the builder after placement"
+        );
         assert_eq!(info.anchor_rect, at(10., 20., 40., 50.));
+        assert_eq!(info.child_size, Size::new(40., 50.));
         assert_eq!(matrix, origin);
         assert_eq!(info.overlay_size, VIEW);
 
@@ -92,6 +98,7 @@ fn paint_transform_and_overlay_size_follow_the_positioned_anchor() {
         frame(&mut runtime);
         let (info, matrix) = get();
         assert_eq!(info.anchor_rect, at(10., 20., 80., 200.));
+        assert_eq!(info.child_size, Size::new(40., 50.));
         assert_eq!(matrix, origin.multiply(Matrix4::from_affine(transformed)));
         assert_eq!(info.overlay_size, VIEW);
         let builds = observed.borrow().len();
@@ -194,6 +201,7 @@ fn an_empty_anchor_and_empty_popup_do_not_change_the_overlay_geometry() {
     let mut runtime = mount(Positioned::new(child).left(10.).top(20.));
     frame(&mut runtime);
     assert_eq!(seen.get().anchor_rect, at(10., 20., 0., 0.));
+    assert_eq!(seen.get().child_size, Size::ZERO);
     assert_eq!(seen.get().overlay_size, VIEW);
 }
 

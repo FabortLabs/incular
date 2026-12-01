@@ -1800,7 +1800,7 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                             let top = local.origin.y;
                             let bottom = top + local.size.height;
                             let above = -top;
-                            let below = bottom - geometry.anchor_size.height;
+                            let below = bottom - geometry.info.child_size.height;
                             let opens_up = match direction {
                                 OptionsViewOpenDirection::Up => true,
                                 OptionsViewOpenDirection::Down => false,
@@ -1841,7 +1841,7 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                                 crate::Align::new(
                                     incular_config::Alignment::TOP_LEFT,
                                     crate::SizedBox::new()
-                                        .width(geometry.anchor_size.width)
+                                        .width(geometry.info.child_size.width)
                                         .height(height)
                                         .child(crate::Align::new(
                                             alignment,

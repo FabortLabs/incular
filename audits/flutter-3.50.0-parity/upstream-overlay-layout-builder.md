@@ -8,8 +8,8 @@ passed against the pinned checkout.
   paints as 80×200 after an anisotropic (2×,4×) transform, with both
   top-left and omitted alignment. The native regression verifies the
   exact matrix, no pending initial frame, and no new builder call on an
-  idle frame. The :12 comparison is partial because the API exposes
-  painted bounds but not the child's unchanged local size separately.
+  idle frame. See the complete layout info check below for the child's
+  unchanged local size.
 - **:87:** The same open anchor changes from 40×50 to 123×321 in the
   next frame. Its location stays (10,20).
 - **:138:** A stable builder reads the new state after the portal
@@ -27,3 +27,15 @@ passed against the pinned checkout.
   compositor follower in layout. Incular permits that tree and
   delivers the overlay size; the no-error behavior is a paired
   difference, not a claim about linked followers.
+
+## Complete layout info
+
+The ordinary layout builder now receives both `child_size` and
+`child_paint_transform` alongside the overlay size and projected
+anchor bounds. It is not called with a placeholder measurement. The
+40×50 child retains its local size after its matrix maps it to an
+80×200 painted rectangle, completing :12. Native verifies that the
+first callback already has real geometry and that an idle frame
+does not invoke it again. A bounded transformed overlay and Z-only
+updates retain the full matrix. Built-in placement routines that
+only use XY bounds still avoid a full matrix-chain walk.

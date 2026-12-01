@@ -810,7 +810,7 @@ pub(crate) fn editable_toolbar_portal(
         let content = Widget::from(crate::Builder::new(move |context| {
             crate::TextFieldTapRegion::new(builder(context, &menu)).into()
         }));
-        portal = portal.overlay_child_layout_builder(move |_, _| content.clone());
+        portal = portal.overlay_child_bounds_builder(move |_, _| content.clone());
     }
     portal
 }

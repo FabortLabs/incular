@@ -540,7 +540,7 @@ pub(crate) fn editable_handles_portal(
                 (None, None) => SizedBox::shrink().into(),
             }
         }));
-        portal = portal.overlay_child_layout_builder(move |_, _| content.clone());
+        portal = portal.overlay_child_bounds_builder(move |_, _| content.clone());
     }
     portal
 }

@@ -203,7 +203,7 @@ pub(crate) fn editable_magnifier_portal(
         .role(TransientRole::Tooltip)
         .show(overlay.is_some());
     if let Some(overlay) = overlay {
-        portal = portal.overlay_child_layout_builder(move |_, _| overlay.clone());
+        portal = portal.overlay_child_bounds_builder(move |_, _| overlay.clone());
     }
     portal
 }

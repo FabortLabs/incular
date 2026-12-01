@@ -1030,10 +1030,8 @@ fn overlay_layout_builder_observes_the_full_anchor_paint_matrix() {
         move |_| {
             let observed = observed.clone();
             let portal = portal(Widget::box_(Size::new(30., 40.), Color::WHITE).with_key("matrix anchor"))
-                .overlay_child_paint_transform_builder(move |_, info, matrix| {
-                    if let Some(matrix) = matrix {
-                        observed.borrow_mut().push((info, matrix));
-                    }
+                .overlay_child_layout_builder(move |_, info| {
+                    observed.borrow_mut().push((info, info.child_paint_transform));
                     SizedBox::shrink().into()
                 })
                 .show(true);

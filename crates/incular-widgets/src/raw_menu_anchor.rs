@@ -752,7 +752,7 @@ impl RawMenuAnchor {
                 focus_loss: false,
                 parent_deactivation: true,
             })
-            .overlay_child_layout_builder(move |context, layout: OverlayChildLayoutInfo| {
+            .overlay_child_bounds_builder(move |context, layout: OverlayChildLayoutInfo| {
                 let info = RawMenuOverlayInfo {
                     anchor_rect: layout.anchor_rect,
                     overlay_size: layout.overlay_size,
