@@ -5621,7 +5621,7 @@ packages/flutter/test/widgets/listview_end_append_test.dart	40	ListView.builder(
 packages/flutter/test/widgets/transformed_scrollable_test.dart	14	Scrollable scaled up	paired-match	upstream-transformed-scrollable.md#physical-motion-local-scrolling
 packages/flutter/test/widgets/transformed_scrollable_test.dart	60	Scrollable scaled down	paired-match	upstream-transformed-scrollable.md#physical-motion-local-scrolling
 packages/flutter/test/widgets/transformed_scrollable_test.dart	106	Scrollable rotated 90 degrees	paired-match	upstream-transformed-scrollable.md#physical-motion-local-scrolling
-packages/flutter/test/widgets/transformed_scrollable_test.dart	148	Perspective transform on scrollable	reference-ran-incular-open	upstream-transformed-scrollable.md#perspective-remains-open
+packages/flutter/test/widgets/transformed_scrollable_test.dart	148	Perspective transform on scrollable	paired-match	upstream-transformed-scrollable.md#perspective-scroll-under-a-real-touch#perspective-remains-open
 packages/flutter/test/widgets/semantics_blocked_geometry_test.dart	72	Regression test: semantics geometry is updated for a node that moved while its branch was blocked from the semantics tree	paired-match	upstream-blocked-semantics-geometry.md
 packages/flutter/test/widgets/semantics_blocked_geometry_test.dart	99	Regression test: semantics geometry is updated after the keyboard is dismissed while a modal route is up	paired-match	upstream-blocked-semantics-geometry.md
 packages/flutter/test/widgets/semantics_blocked_geometry_test.dart	168	blocked branch with pending geometry update can be removed	paired-match	upstream-blocked-semantics-geometry.md

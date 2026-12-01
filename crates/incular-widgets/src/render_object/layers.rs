@@ -72,6 +72,7 @@ fn widget_clips(widget: &WidgetKind) -> bool {
 enum AttachmentSpec {
     Direct,
     Transform,
+    Projection,
     Clip,
     Opacity,
     Blur,
@@ -130,6 +131,8 @@ impl LayerSpec {
             {
                 AttachmentSpec::Clip
             }
+            WidgetKind::Transform { source_matrix: Some(matrix), .. }
+                if crate::tree::has_planar_perspective(matrix) => AttachmentSpec::Projection,
             WidgetKind::PersistentHeader { .. }
             | WidgetKind::Translate { .. }
             | WidgetKind::Transform { .. }
@@ -450,6 +453,9 @@ pub(crate) enum LayerAttachment {
     Transform {
         layer: LayerId,
     },
+    Projection {
+        layer: LayerId,
+    },
     Clip {
         clip: LayerId,
         content: LayerId,
@@ -509,6 +515,7 @@ impl LayerAttachment {
             Self::BannerShadow(layers) => Some(layers.transform),
             Self::RasterEffects(layers) => layers.blend.or(layers.opacity).or(layers.filter),
             Self::Transform { layer }
+            | Self::Projection { layer }
             | Self::Opacity { layer }
             | Self::Blur { layer }
             | Self::Morphology { layer }
@@ -674,6 +681,13 @@ impl RenderLayers {
                 let layer = compositor.create_transform(CoreTransform::translation(Offset::ZERO));
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Transform { layer }
+            }
+            WidgetKind::Transform { source_matrix: Some(matrix), .. }
+                if crate::tree::has_planar_perspective(matrix) =>
+            {
+                let layer = compositor.create_projective_transform(**matrix);
+                compositor.set_children(root, vec![layer]);
+                LayerAttachment::Projection { layer }
             }
             WidgetKind::Transform { .. }
             | WidgetKind::InlineScale { .. }
@@ -891,6 +905,7 @@ impl RenderLayers {
         let attachment = match self.attachment {
             LayerAttachment::Direct => AttachmentSpec::Direct,
             LayerAttachment::Transform { .. } => AttachmentSpec::Transform,
+            LayerAttachment::Projection { .. } => AttachmentSpec::Projection,
             LayerAttachment::Clip { .. } => AttachmentSpec::Clip,
             LayerAttachment::Opacity { .. } => AttachmentSpec::Opacity,
             LayerAttachment::Blur { .. } => AttachmentSpec::Blur,
@@ -1038,8 +1053,9 @@ impl RenderLayers {
         self.picture = fresh.picture;
         self.foreground_picture = fresh.foreground_picture;
         self.attachment = fresh.attachment;
-        if let LayerAttachment::Clip { clip, .. } | LayerAttachment::Transform { layer: clip } =
-            self.attachment
+        if let LayerAttachment::Clip { clip, .. }
+            | LayerAttachment::Transform { layer: clip }
+            | LayerAttachment::Projection { layer: clip } = self.attachment
         {
             // The temporary root is gone. A clip or transform stage gets
             // its children on the content layer, so bind the fresh stage
@@ -1506,6 +1522,11 @@ impl RenderLayers {
                     },
                 );
             }
+            (LayerAttachment::Projection { layer }, _) => {
+                if let Some(matrix) = kind.projective_content(size) {
+                    compositor.update_projective_transform(*layer, matrix);
+                }
+            }
             (LayerAttachment::Transform { layer }, _) => {
                 if let Some(transform) = content_transform {
                     compositor.update_transform(*layer, transform);
@@ -1541,6 +1562,11 @@ impl RenderLayers {
             compositor.update_transform(content, transform);
         }
         match (&self.attachment, kind) {
+            (LayerAttachment::Projection { layer }, _) => {
+                if let Some(matrix) = kind.projective_content(size) {
+                    compositor.update_projective_transform(*layer, matrix);
+                }
+            }
             (
                 LayerAttachment::BannerShadow(layers),
                 RenderKind::Banner { location, layout_direction, shadow, .. },

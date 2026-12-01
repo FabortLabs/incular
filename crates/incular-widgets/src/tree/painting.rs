@@ -2695,6 +2695,15 @@ impl WidgetTree {
         let kind = node.object.kind();
         let local = point - (origin + node.offset);
         let local = if hit_test_transforms_children(kind) {
+            if let Some(matrix) = kind.projective_content(node.size) {
+                let position = matrix.unproject_xy_plane(incular_core::Point64::new(
+                    f64::from(local.x), f64::from(local.y),
+                ))?;
+                let values = matrix.columns();
+                let w = values[3] * position.x + values[7] * position.y + values[15];
+                let local = Offset::new(position.x as f32, position.y as f32);
+                return (w > 0. && local.x.is_finite() && local.y.is_finite()).then_some((local, false));
+            }
             let transform = self.child_content_transform(id);
             let unprojected = transform.inverse_transform_point(local)?;
             if matches!(kind, RenderKind::Transform { .. })
@@ -2830,7 +2839,19 @@ impl WidgetTree {
             } else {
                 CoreTransform::translation(hit_child_origin(node.object.kind(), origin))
             };
-            if allow_projective
+            if let Some(projection) = node.object.kind().projective_content(node.size)
+                .filter(|_| hit_test_transforms_children(node.object.kind()))
+            {
+                if !allow_projective {
+                    return None;
+                }
+                let projection = incular_gestures::RawPointerEvent::remove_perspective_transform(projection);
+                projective = Some(
+                    Matrix4::translation(f64::from(origin.x), f64::from(origin.y), 0.)
+                        .multiply(projection)
+                        .multiply(projective.unwrap_or_else(|| Matrix4::from_affine(affine))),
+                );
+            } else if allow_projective
                 && let Some(row) = node
                     .wheel_state()
                     .and_then(|wheel| wheel.projected_rows.iter().find(|row| row.render == child))

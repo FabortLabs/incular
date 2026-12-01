@@ -3095,9 +3095,8 @@ impl From<SlideTransition> for Widget {
     }
 }
 
-/// An arbitrary retained affine transform. Layout remains the child's normal
-/// layout; only the compositor, pointer coordinate conversion, and semantic
-/// bounds observe the affine transform.
+/// An arbitrary retained affine or perspective transform. The child lays
+/// out normally; the compositor and pointer conversion apply the matrix.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transform {
     transform: CoreTransform,
@@ -3128,19 +3127,21 @@ impl Transform {
             child: child.into(),
         }
     }
-    /// Applies a matrix whose projection of the local XY plane is affine.
-    /// WGPU draws the affine projection, while paint transform queries
-    /// retain the supplied matrix, including its depth. A plane whose
+    /// Projects the child's local XY plane through the supplied matrix.
+    /// Paint transform queries retain the original matrix, including its depth. A plane whose
     /// homogeneous denominator is zero everywhere has no visible area,
     /// but the child still lays out normally and retains local coordinates.
-    /// A variable perspective denominator is refused rather than flattened.
+    /// A variable perspective denominator uses a separate WGPU picture plane.
     #[must_use]
     pub fn from_matrix4(matrix: incular_core::Matrix4, child: impl Into<Widget>) -> Option<Self> {
         let columns = matrix.columns();
-        let [wx, wy, w] = [columns[3], columns[7], columns[15]];
-        let projected = if wx == 0.0 && wy == 0.0 && w == 0.0
-            && columns.iter().all(|value| value.is_finite())
-        {
+        if !columns.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        let projected = if crate::tree::has_planar_perspective(&matrix) {
+            // The retained projection stage owns the complete matrix.
+            CoreTransform::IDENTITY
+        } else if columns[15] == 0. {
             // Collapse paint and hit testing without making the original
             // homogeneous position appear to be finite to matrix queries.
             CoreTransform::scale(0.0)

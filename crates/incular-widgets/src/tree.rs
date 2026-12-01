@@ -316,6 +316,8 @@ pub enum TreeError {
     InvalidSemanticTraversalParent { parent: ElementId, child: ElementId },
     #[error("the source and destination are not in the same render tree")]
     UnrelatedRenderTrees,
+    #[error("the element transform includes perspective; use the paint matrix or point conversion")]
+    NonAffineElementTransform,
     #[error("{}", global_keys::format_duplicate_sibling_key(.key, *.parent, .parent_description.as_deref()))]
     DuplicateKey {
         key: Key,
@@ -1150,6 +1152,7 @@ pub enum RenderKind {
     },
     Transform {
         transform: CoreTransform,
+        projection: Option<Rc<incular_core::Matrix4>>,
         origin: Option<Offset>,
         alignment: Option<Alignment>,
         fraction: Option<Offset>,
@@ -1236,6 +1239,28 @@ pub enum RenderKind {
         target_anchor: LayerAnchor,
         follower_anchor: LayerAnchor,
     },
+}
+
+pub(crate) fn has_planar_perspective(matrix: &incular_core::Matrix4) -> bool {
+    let values = matrix.columns();
+    values[3] != 0. || values[7] != 0.
+}
+
+impl RenderKind {
+    pub(crate) fn projective_content(&self, size: Size) -> Option<incular_core::Matrix4> {
+        use incular_core::Matrix4;
+        let Self::Transform { projection: Some(matrix), origin, alignment, .. } = self else {
+            return None;
+        };
+        let pivot = alignment
+            .map(|align| origin.unwrap_or(Offset::ZERO) + align.along_size(size))
+            .or(*origin)
+            .unwrap_or(Offset::new(size.width * 0.5, size.height * 0.5));
+        let (x, y) = (f64::from(pivot.x), f64::from(pivot.y));
+        Some(Matrix4::translation(x, y, 0.)
+            .multiply(**matrix)
+            .multiply(Matrix4::translation(-x, -y, 0.)))
+    }
 }
 
 /// Snapshot of one sliver viewport. Semantic integration can expose
@@ -1745,6 +1770,17 @@ struct MeasuredOverlayGraft {
 enum PointerLocalTransform {
     Affine(CoreTransform),
     Projective(Rc<incular_core::Matrix4>),
+}
+
+impl PointerLocalTransform {
+    fn configure_recognizer(self, recognizer: &mut incular_gestures::PointerGestureRecognizer) {
+        match self {
+            Self::Affine(transform) => recognizer.set_local_transform(transform),
+            Self::Projective(matrix) => {
+                let _ = recognizer.set_local_projection(*matrix);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]

@@ -2485,6 +2485,24 @@ impl WidgetTree {
     pub fn element_bounds(&self, id: ElementId) -> Option<Rect> {
         let render = self.render_id(id)?;
         let size = self.renders.get(render.0)?.size;
+        if self.has_projective_paint_ancestor(render) {
+            let matrix = self.render_world_paint_matrix(render);
+            let values = matrix.columns();
+            let (width, height) = (f64::from(size.width), f64::from(size.height));
+            let weights = [values[15], values[3] * width + values[15],
+                values[7] * height + values[15],
+                values[3] * width + values[7] * height + values[15]];
+            if weights.iter().any(|&w| !w.is_finite() || w <= 0.) {
+                // Unclipped or hidden at the camera horizon has no finite
+                // conservative rectangle in view coordinates.
+                return None;
+            }
+            let bounds = matrix.transform_rect(incular_core::Rect64::new(0., 0., width, height));
+            let origin = Offset::new(bounds.x0 as f32, bounds.y0 as f32);
+            let size = Size::maybe_new(bounds.width() as f32, bounds.height() as f32)?;
+            return (origin.x.is_finite() && origin.y.is_finite())
+                .then(|| Rect::from_origin_size(origin, size));
+        }
         Some(
             self.render_world_transform(render)
                 .transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
@@ -2578,16 +2596,29 @@ impl WidgetTree {
         }
         placements
     }
-    /// The full world transform and laid-out size of a mounted element's
+    /// The affine world transform and laid-out size of a mounted element's
     /// render object, including scroll offsets and paint-only transforms
     /// (Flutter `RenderBox.getTransformTo(null)` and `size`). Parity tooling
     /// reads it; it never exposes a render ID.
+    /// Use [Self::element_paint_geometry] when perspective is possible.
     #[doc(hidden)]
     #[must_use]
     pub fn element_geometry(&self, id: ElementId) -> Option<(CoreTransform, Size)> {
         let render = self.render_id(id)?;
+        if self.has_projective_paint_ancestor(render) {
+            return None;
+        }
         let size = self.renders.get(render.0)?.size;
         Some((self.render_world_transform(render), size))
+    }
+
+    /// The full paint matrix and last measured size, including perspective
+    /// and scroll offsets. Returns no geometry until the element is laid out.
+    #[must_use]
+    pub fn element_paint_geometry(&self, id: ElementId) -> Option<(incular_core::Matrix4, Size)> {
+        let render = self.render_id(id)?;
+        let node = self.renders.get(render.0)?;
+        node.constraints.map(|_| (self.render_world_paint_matrix(render), node.size))
     }
     #[must_use]
     #[cfg(feature = "devtools")]

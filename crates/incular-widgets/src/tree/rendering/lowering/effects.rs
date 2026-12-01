@@ -8,6 +8,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
         },
         WidgetKind::Transform {
             transform,
+            source_matrix,
             origin,
             alignment,
             fraction,
@@ -17,6 +18,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             ..
         } => RenderKind::Transform {
             transform: *transform,
+            projection: source_matrix.as_ref().filter(|matrix| crate::tree::has_planar_perspective(matrix)).cloned(),
             origin: *origin,
             alignment: *alignment,
             fraction: *fraction,

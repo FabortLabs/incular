@@ -1672,6 +1672,9 @@ impl WidgetTree {
     fn child_content_paint_matrix(&self, id: RenderObjectId) -> incular_core::Matrix4 {
         use incular_core::Matrix4;
         let node = self.render_live(id, "paint matrix parent must remain live");
+        if let Some(matrix) = node.object.kind().projective_content(node.size) {
+            return matrix;
+        }
         if matches!(node.object.kind(), RenderKind::FittedBox { .. })
             && !self.fitted_content_is_visible(id)
         {
@@ -1747,14 +1750,67 @@ impl WidgetTree {
 
     /// Returns the paint transform from this element to an explicit render
     /// destination, or to the view's logical coordinates if absent.
-    /// A singular destination yields a zero affine projection.
+    /// A singular destination yields a zero affine projection. A genuinely
+    /// perspective map cannot be represented by this affine API.
     pub fn element_transform_to(
         &self,
         source: ElementId,
         destination: Option<ElementAddress>,
     ) -> Result<CoreTransform, TreeError> {
+        if let Some(matrix) = self.projective_element_transform(source, destination)? {
+            return if matrix == incular_core::Matrix4::ZERO {
+                Ok(CoreTransform::scale(0.))
+            } else {
+                matrix.affine_xy_plane().ok_or(TreeError::NonAffineElementTransform)
+            };
+        }
         Ok(self.resolve_element_transform(source, destination)?
             .unwrap_or_else(|| CoreTransform::scale(0.)))
+    }
+
+    pub(super) fn has_projective_paint_ancestor(&self, mut render: RenderObjectId) -> bool {
+        while !self.view_space_overlay_roots.contains(&render) {
+            let Some(parent) = self.renders.get(render.0).and_then(|node| node.parent) else {
+                break;
+            };
+            let Some(node) = self.renders.get(parent.0) else { break };
+            if matches!(node.object.kind(), RenderKind::Transform { projection: Some(_), .. }) {
+                return true;
+            }
+            render = parent;
+        }
+        false
+    }
+
+    fn projective_element_transform(
+        &self,
+        source: ElementId,
+        destination: Option<ElementAddress>,
+    ) -> Result<Option<incular_core::Matrix4>, TreeError> {
+        use incular_core::Matrix4;
+        let from = self.render_id(source).ok_or(TreeError::MissingElement(source))?;
+        let to = destination.map(|destination| {
+            if destination.tree != self.tree_id() {
+                return Err(TreeError::UnrelatedRenderTrees);
+            }
+            self.render_id(destination.element).ok_or(TreeError::MissingElement(destination.element))
+        }).transpose()?;
+        if !self.has_projective_paint_ancestor(from)
+            && !to.is_some_and(|to| self.has_projective_paint_ancestor(to))
+        {
+            return Ok(None);
+        }
+        let Some(to) = to else {
+            return Ok(Some(self.render_world_paint_matrix(from)));
+        };
+        if let Some(relative) = self.render_paint_matrix_relative_to_ancestor(from, to) {
+            return Ok(Some(relative));
+        }
+        let planar = incular_gestures::RawPointerEvent::remove_perspective_transform;
+        Ok(Some(planar(self.render_world_paint_matrix(to)).inverse_xy_plane().map_or(
+            Matrix4::ZERO,
+            |inverse| inverse.multiply(planar(self.render_world_paint_matrix(from))),
+        )))
     }
 
     fn resolve_element_transform(
@@ -1839,6 +1895,10 @@ impl WidgetTree {
         point: Offset,
         ancestor: Option<ElementAddress>,
     ) -> Result<Offset, TreeError> {
+        if let Some(matrix) = self.projective_element_transform(source, ancestor)? {
+            let point = matrix.transform_point(incular_core::Point64::new(f64::from(point.x), f64::from(point.y)));
+            return Ok(Offset::new(point.x as f32, point.y as f32));
+        }
         Ok(self.resolve_element_transform(source, ancestor)?.map_or(
             Offset::new(f32::NAN, f32::NAN),
             |transform| transform.transform_point(point),
@@ -1854,6 +1914,10 @@ impl WidgetTree {
         point: Offset,
         ancestor: Option<ElementAddress>,
     ) -> Result<Offset, TreeError> {
+        if let Some(matrix) = self.projective_element_transform(element, ancestor)? {
+            return Ok(matrix.unproject_xy_plane(incular_core::Point64::new(f64::from(point.x), f64::from(point.y)))
+                .map_or(Offset::ZERO, |point| Offset::new(point.x as f32, point.y as f32)));
+        }
         Ok(self
             .resolve_element_transform(element, ancestor)?
             .and_then(|transform| transform.inverse_transform_point(point))

@@ -21,15 +21,29 @@ An additional Flutter/native control with `transformHitTests: false`
 continues to scroll 100 local pixels for a 100-pixel gesture. The
 15 focused native touch, fling, append, and transform tests passed.
 
-## Perspective remains open
+## Perspective scroll under a real touch
 
-The exact :148 reference keeps Tile 5 under the finger: its projected
-position changes by 50 screen pixels while the controller travels
-more than 100 local pixels. The native fixture exercises the same
-matrix and confirms the public constructor rejects its nonconstant
-homogeneous denominator. An affine approximation would not verify
-the original. A complete implementation needs projective paint and
-hit-test geometry in the wgpu path and endpoint-based local deltas.
+The pinned :148 original and native Runtime now keep the center of
+the same retained Tile 5 under a physical touch dragged 50 px. The
+native test uses the original 0.001 perspective and 45° rotation,
+zero cache extent, and 100 px rows in a 200 px-wide list. The
+measured paint matrix reports 50 px of screen-space motion within
+0.00001 px, while the local controller moves more than 100 px.
+The scene contains a real projected picture instead of an affine
+fallback.
+
+A required WGPU capture separately toggles a mounted Transform from
+perspective to affine and back. Pixels inside the projected shape
+remain solid, and pixels covered only by the affine rectangle turn
+clear again after re-enabling perspective. Tests also verify the
+actual projective point round-trip, finite bounds, and typed error
+for requesting an affine matrix when that would discard perspective.
+
+The pinned original and 21 final focused native checks passed.
+Additional scroll lifecycle and wheel controls passed. The scope
+here is default projective painting and primary touch; this does
+not establish nested 3D composition, projective effect sampling,
+or native accessibility and trackpad projection.
 
 ### Recognizer coordinate mapping
 
@@ -40,4 +54,4 @@ Down behavior maps the first update back to the same physical
 endpoint, and the next update is the difference of two mapped
 positions, not a scaled vector. An invalid replacement does not
 erase the live map. All 15 focused gesture tests passed. This
-prepares the native scene comparison but does not pair :148 by itself.
+prepares the native scene comparison above; it does not add a second paired case.

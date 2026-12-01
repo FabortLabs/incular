@@ -3,13 +3,13 @@ use std::{f32::consts::FRAC_PI_2, time::Duration};
 
 use incular_config::Constraints;
 use incular_core::{
-    Color, Matrix4, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Size,
+    Color, Matrix4, Offset, PRIMARY_POINTER_BUTTON, Point64, PointerDeviceKind, PointerPhase, Size,
     time::Instant,
 };
 use incular_runtime::Runtime;
 use incular_widgets::{
     Center, ColoredBox, Directionality, ListView, RawPointerEvent, ScrollController, SizedBox,
-    Text, TextDirection, Transform, Widget,
+    Text, TextDirection, Transform, Widget, internal::Key,
 };
 
 fn list(controller: &ScrollController) -> Widget {
@@ -22,7 +22,8 @@ fn list(controller: &ScrollController) -> Widget {
                     } else {
                         Color::from_argb32(0xffff0000)
                     },
-                    Text::new(format!("Tile {i}")),
+                    Widget::from(Text::new(format!("Tile {i}")))
+                        .with_key(Key::Value(1000 + i as u64)),
                 ))
             })
             .controller(controller.clone())
@@ -39,7 +40,10 @@ fn frame(runtime: &mut Runtime, now: Instant) {
 }
 
 fn drag(runtime: &mut Runtime, id: u64, now: Instant, delta: Offset) {
-    let start = Offset::new(400., 300.);
+    drag_from(runtime, id, now, Offset::new(400., 300.), delta);
+}
+
+fn drag_from(runtime: &mut Runtime, id: u64, now: Instant, start: Offset, delta: Offset) {
     let mut send = |phase, position| {
         let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
             id,
@@ -138,12 +142,51 @@ fn a_quarter_turn_maps_physical_horizontal_touches_to_local_vertical_scrolling()
 }
 
 #[test]
-fn perspective_scroll_fixture_is_rejected_rather_than_flattened() {
+fn perspective_scroll_keeps_the_original_tile_under_the_finger() {
+    let controller = ScrollController::new();
     let mut columns = *Matrix4::IDENTITY.columns();
     columns[11] = 0.001;
     let matrix =
         Matrix4::from_columns(columns).multiply(Matrix4::rotation_x(std::f64::consts::FRAC_PI_4));
-    assert!(Transform::from_matrix4(matrix, list(&ScrollController::new())).is_none());
+    let view = Transform::from_matrix4(matrix, list(&controller)).unwrap();
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+    let now = Instant::now();
+    let (display, _) = runtime
+        .run_frame_at(Constraints::tight(Size::new(800., 600.)), now)
+        .unwrap();
+    assert!(display.commands().iter().any(|op| matches!(
+        op,
+        incular_rendering::PaintCommand::PushProjectiveTransform { .. }
+    )));
+    assert_eq!(controller.offset(), 0.);
+    let tile = runtime.tree().element_with_key(&Key::Value(1005)).unwrap();
+    let point = |runtime: &Runtime| {
+        let (transform, size) = runtime.tree().element_paint_geometry(tile).unwrap();
+        let transform = RawPointerEvent::remove_perspective_transform(transform);
+        transform.transform_point(Point64::new(
+            f64::from(size.width) * 0.5,
+            f64::from(size.height) * 0.5,
+        ))
+    };
+    let before = point(&runtime);
+    drag_from(
+        &mut runtime,
+        1,
+        now + Duration::from_millis(16),
+        Offset::new(before.x as f32, before.y as f32),
+        Offset::new(0., -50.),
+    );
+    let after = point(&runtime);
+    assert!(
+        (before.y - after.y - 50.).abs() < 0.00001,
+        "start={before:?}, end={after:?}, scroll={}",
+        controller.offset()
+    );
+    assert!(controller.offset() > 100.);
+    assert_eq!(
+        runtime.tree().element_with_key(&Key::Value(1005)),
+        Some(tile)
+    );
 }
 
 #[test]

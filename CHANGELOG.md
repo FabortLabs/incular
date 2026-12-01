@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Transform accepts perspective matrices for retained WGPU painting,
+  point conversion, and primary-pointer gesture routing.
+
 - Tap callback errors expose the gesture library and handling context
   alongside the original panic payload and callback name.
 

@@ -1,5 +1,5 @@
 use incular_config::{Alignment, Constraints, EdgeInsets};
-use incular_core::{Matrix4, Offset, Size};
+use incular_core::{Matrix4, Offset, Point64, Rect, Size};
 use incular_widgets::{
     Padding, SizedBox, Transform, Widget,
     internal::{ElementId, Key, WidgetTree},
@@ -164,8 +164,41 @@ fn true_perspective_is_not_silently_flattened() {
             .affine_xy_plane()
             .is_none()
     );
-    assert!(
-        Transform::from_matrix4(Matrix4::from_columns(perspective), SizedBox::square(100.))
-            .is_none()
+    let (mut tree, leaf) = mount(Matrix4::from_columns(perspective), false);
+    let (paint, size) = tree.element_paint_geometry(leaf).unwrap();
+    assert_eq!(size, Size::new(100., 100.));
+    assert!(paint.affine_xy_plane().is_none());
+    assert_eq!(
+        paint.transform_point(Point64::new(50., 50.)),
+        Point64::new(50., 50.)
     );
+    let origin = paint.transform_point(Point64::new(0., 0.));
+    assert_eq!(origin, Point64::new(-50., -50.));
+    assert_eq!(paint.unproject_xy_plane(origin), Some(Point64::new(0., 0.)));
+    assert_eq!(
+        tree.element_local_to_global(leaf, Offset::ZERO, None)
+            .unwrap(),
+        Offset::new(-50., -50.)
+    );
+    assert_eq!(
+        tree.element_global_to_local(leaf, Offset::new(-50., -50.), None)
+            .unwrap(),
+        Offset::ZERO
+    );
+    assert!(matches!(
+        tree.element_transform_to(leaf, None),
+        Err(incular_widgets::internal::TreeError::NonAffineElementTransform)
+    ));
+    assert!(tree.element_geometry(leaf).is_none());
+    assert_eq!(
+        tree.element_bounds(leaf),
+        Some(Rect::from_origin_size(
+            Offset::new(-50., -50.),
+            Size::new(200., 400. / 3.)
+        ))
+    );
+    assert!(tree.paint().commands().iter().any(|command| matches!(
+        command,
+        incular_rendering::PaintCommand::PushProjectiveTransform { .. }
+    )));
 }
