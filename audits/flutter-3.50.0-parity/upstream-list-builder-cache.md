@@ -28,10 +28,37 @@ failures were unchanged and were not credited.
 
 ## Open-ended builders
 
-The original mount/dismount smoke test at :11 passed in Flutter.
-It deliberately omits the item count and allows an unbounded
-builder. A fixed substitute count in native code would not pair
-that contract; the registration remains open.
+All three original fixed-extent open-ended fixtures passed on the
+pinned Flutter revision and in Incular (`:11`, `:66`, `:151`).
+The test uses no substitute count.
+
+- Mounting and remounting a list of 100-pixel rows both invoke builders
+  0–8, paint rows 0–5, and omit rows 6–8 from paint. The detached frame
+  invokes no builders.
+- Vertical and horizontal 200-pixel rows use their declared
+  `itemExtent` even when the builder asks for 400 pixels on the main axis
+  and 500 on the cross axis. After jumps to 400 and 500, a rebuilt
+  descriptor with a fresh controller preserves the mounted scroll
+  position instead of returning to the new controller's 300-pixel
+  initial offset. Rows visible in the original Flutter checks match
+  the actual paint commands.
+- The replacement delegate first invokes the previously cached builders,
+  then adds new rows during layout. At 500 pixels it still calls row
+  zero for the preceding window, then evicts it. The native tests
+  verify the exact callback order and that the evicted row is not
+  mounted or painted.
+
+The cache rebuild adjustment applies to required, open-ended,
+fixed-extent ListView callbacks. It does not change nullable builders'
+early-end contract, fixed-size prototype measurement, Open GridView
+behavior, or the fast path for a scroll without a delegate replacement.
+Existing explicit storage and restoration paths keep their separate
+ownership rules. The variable-extent positive-offset cases in
+`list_view_viewporting_test.dart` are separate from these fixed extents.
+
+The three direct tests, plus 38 controls for viewport directions,
+scroll page storage, controller lifecycle, sliver geometry, and
+variable ListView cold layout passed.
 
 
 ## Mounted ListView controls

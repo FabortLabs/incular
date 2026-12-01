@@ -291,6 +291,9 @@ pub(super) struct FixedExtentRenderSliver {
     pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
+    pub(super) rebuild_cached_window: bool,
+    last_cache_window: std::ops::Range<usize>,
+    pending_cache_rebuild: std::ops::Range<usize>,
 }
 
 impl FixedExtentRenderSliver {
@@ -309,6 +312,9 @@ impl FixedExtentRenderSliver {
             builder,
             widgets: HashMap::new(),
             find_child_index: None,
+            rebuild_cached_window: false,
+            last_cache_window: 0..0,
+            pending_cache_rebuild: 0..0,
         }
     }
 
@@ -375,6 +381,11 @@ impl RenderSliver for FixedExtentRenderSliver {
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         self.dimensions = Some(constraints.layout_dimensions());
+        // The new delegate rebuilds the previously mounted cache before
+        // layout discards rows outside the updated scroll window.
+        for index in std::mem::take(&mut self.pending_cache_rebuild) {
+            self.child_widget(index);
+        }
         let item_extent = self
             .prototype
             .as_ref()
@@ -419,6 +430,9 @@ impl RenderSliver for FixedExtentRenderSliver {
         );
         let total = total.min(f64::from(f32::MAX)) as f32;
         let geometry = fixed_extent_geometry(constraints, total, &metrics, &range, 0.);
+        if self.rebuild_cached_window {
+            self.last_cache_window = range.clone();
+        }
         let parked = retain_fixed_cache(&mut self.widgets, &range, self.item_count);
         let mut children: Vec<_> = fixed_cache_slots(range, &parked)
             .map(|(index, placement)| {
@@ -4887,6 +4901,12 @@ fn adopt_indexed_keep_alives(
             .as_any_mut()
             .and_then(|any| any.downcast_mut::<FixedExtentRenderSliver>()),
     ) {
+        if fresh.rebuild_cached_window
+            && retained.rebuild_cached_window
+            && fresh.item_extent == retained.item_extent
+        {
+            fresh.pending_cache_rebuild = retained.last_cache_window.clone();
+        }
         transfer_keep_alives(
             &retained.widgets,
             &mut fresh.widgets,

@@ -332,11 +332,10 @@ impl WidgetTree {
                     if uses_page_geometry {
                         return old.page_for_handoff().map(ViewportPositionHandoff::Page);
                     }
-                    // Like Flutter's own ScrollPosition, the position of
-                    // a controller-less CustomScrollView belongs to the
-                    // mounted viewport, not the rebuilt descriptor.
+                    // Flutter's ScrollPosition belongs to the mounted
+                    // Scrollable, not its replacement controller handle.
                     config
-                        .preserve_implicit_scroll_position
+                        .preserve_scroll_position_on_rebuild
                         .then(|| ViewportPositionHandoff::Pixels(old.offset()))
                 });
                 if let Some(viewport) = viewport_element {
@@ -411,7 +410,14 @@ impl WidgetTree {
                     let leading = perform_layout(0., viewport_extent)?;
                     self.measure_sliver_children(id, config, &leading, true)?;
                 }
-                let initial_layout = perform_layout(config.controller.offset(), viewport_extent)?;
+                // A retained pixel position is already known, so do not
+                // materialize a throwaway window at the new handle's initial
+                // offset before the extent publication transfers ownership.
+                let initial_pixels = match handoff {
+                    Some(ViewportPositionHandoff::Pixels(pixels)) => pixels,
+                    _ => config.controller.offset(),
+                };
+                let initial_layout = perform_layout(initial_pixels, viewport_extent)?;
                 let initial_layout = if handoff.is_none() {
                     stabilize_range(
                         self,
@@ -439,7 +445,12 @@ impl WidgetTree {
                         constraints,
                         cross_extent,
                     );
-                    perform_layout(config.controller.offset(), viewport_extent)?
+                    let offset = if handoff.is_some() {
+                        initial_pixels
+                    } else {
+                        config.controller.offset()
+                    };
+                    perform_layout(offset, viewport_extent)?
                 } else {
                     initial_layout
                 };

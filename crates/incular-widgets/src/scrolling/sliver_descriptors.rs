@@ -958,7 +958,7 @@ impl CustomScrollView {
             .with_sliver_default_scrollability(always_scrollable);
         if let WidgetKind::SliverViewport { config } = viewport.kind_mut() {
             let config = Rc::make_mut(config);
-            config.preserve_implicit_scroll_position = implicit;
+            config.preserve_scroll_position_on_rebuild = implicit;
             config.restoration_id = restoration_id;
         }
         keep_scroll_offset(super::inherit_physics(viewport, inherit), &controller, key)

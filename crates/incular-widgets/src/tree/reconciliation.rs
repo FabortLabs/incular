@@ -1588,7 +1588,7 @@ impl WidgetTree {
             let preserve_anchor = previous.axis == next.axis
                 && previous.reverse == next.reverse
                 && (previous.controller == next.controller
-                    || next.preserve_implicit_scroll_position);
+                    || next.preserve_scroll_position_on_rebuild);
             next.delegate.adopt_compatible_state(
                 &*previous.delegate,
                 &mut self.diagnostics.transfer_probes,

@@ -1021,11 +1021,17 @@ impl From<ListView> for Widget {
         let restoration_id = value.restoration_id.take();
         let increment_calculator = value.increment_calculator.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
-        let viewport = list_view_widget(value)
+        let mut viewport = list_view_widget(value)
             .with_scroll_increment_calculator(increment_calculator)
             .with_sliver_primary_selection(primary)
             .with_sliver_default_scrollability(always_scrollable)
             .with_sliver_restoration_id(restoration_id);
+        if let WidgetKind::SliverViewport { config } = viewport.kind_mut() {
+            // A ListView keeps its mounted ScrollPosition when a new
+            // controller is attached, unless an explicit storage key
+            // requests a different saved position.
+            Rc::make_mut(config).preserve_scroll_position_on_rebuild = key.is_none();
+        }
         keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
     }
 }
@@ -1254,7 +1260,9 @@ fn build_list_render_sliver(
     let item_count = count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS);
     let open_end = count.is_none().then_some(0);
     if let Some(extent) = item_extent {
+        let rebuild_cached_window = count.is_none() && matches!(builder, LazyBoxBuilder::Required(_));
         let mut sliver = FixedExtentRenderSliver::from_builder(item_count, extent, builder);
+        sliver.rebuild_cached_window = rebuild_cached_window;
         sliver.find_child_index = find_child_index;
         sliver.open_end_lower_bound = open_end;
         return Box::new(sliver);
