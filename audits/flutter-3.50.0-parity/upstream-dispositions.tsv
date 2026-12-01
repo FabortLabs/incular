@@ -8034,3 +8034,8 @@ packages/flutter/test/widgets/framework_test.dart	1149	GlobalKey - re-attach chi
 packages/flutter/test/widgets/framework_test.dart	34	ObjectKey control test	paired-match	upstream-object-identity-keys.md
 packages/flutter/test/widgets/framework_test.dart	47	GlobalObjectKey toString test	paired-match	upstream-object-identity-keys.md
 packages/flutter/test/widgets/framework_test.dart	59	GlobalObjectKey control test	paired-match	upstream-object-identity-keys.md
+packages/flutter/test/widgets/framework_test.dart	405	GlobalKey duplication 2 - splitting and changing type	partial-match	upstream-global-key-duplicates.md
+packages/flutter/test/widgets/framework_test.dart	454	GlobalKey duplication 3 - splitting and changing type	partial-match	upstream-global-key-duplicates.md
+packages/flutter/test/widgets/framework_test.dart	488	GlobalKey duplication 4 - splitting and half changing type	partial-match	upstream-global-key-duplicates.md
+packages/flutter/test/widgets/framework_test.dart	522	GlobalKey duplication 5 - splitting and half changing type	paired-match	upstream-global-key-duplicates.md
+packages/flutter/test/widgets/framework_test.dart	547	GlobalKey duplication 6 - splitting and not changing type	paired-match	upstream-global-key-duplicates.md
