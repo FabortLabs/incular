@@ -2,7 +2,10 @@ use std::{any::Any, cell::Cell, rc::Rc};
 
 use incular_widgets::Widget;
 
-use crate::Route;
+use crate::{
+    Route, RouteResult,
+    navigator::{deliver_isolated, resume_isolated},
+};
 
 /// The explicit lifecycle of an installed route, separate from Navigator
 /// observers and from a route widget's own mount/unmount lifecycle.
@@ -25,13 +28,39 @@ pub enum RouteLifecycle<'a> {
     Disposed,
 }
 
+/// A notification that a retired route no longer owns any presented widget.
+/// Unlike the pop result, this waits for the exit transition and unmount.
+/// Every waiter, including one attached after disposal, can complete.
+#[derive(Clone)]
+pub struct RoutePresentationCompletion(RouteResult<()>);
+
+impl RoutePresentationCompletion {
+    pub(crate) fn new() -> Self {
+        Self(RouteResult::new())
+    }
+
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.0.is_complete()
+    }
+
+    pub async fn wait(&self) {
+        self.0.wait().await;
+    }
+
+    fn complete(&self) {
+        let _ = self.0.complete(());
+    }
+}
+
 type Observer = dyn for<'a> Fn(RouteLifecycle<'a>);
 
 #[derive(Clone)]
 pub(crate) struct RouteLifecycleBinding(Rc<Binding>);
 
 struct Binding {
-    observer: Rc<Observer>,
+    observer: Option<Rc<Observer>>,
+    completed: Option<RoutePresentationCompletion>,
     mounted: Cell<usize>,
     retired: Cell<bool>,
     disposed: Cell<bool>,
@@ -39,12 +68,16 @@ struct Binding {
 
 impl RouteLifecycleBinding {
     pub(crate) fn new(observer: impl for<'a> Fn(RouteLifecycle<'a>) + 'static) -> Self {
-        Self::with_observer(Rc::new(observer))
+        Self::new_binding(Some(Rc::new(observer)), None)
     }
 
-    fn with_observer(observer: Rc<Observer>) -> Self {
+    fn new_binding(
+        observer: Option<Rc<Observer>>,
+        completed: Option<RoutePresentationCompletion>,
+    ) -> Self {
         Self(Rc::new(Binding {
             observer,
+            completed,
             mounted: Cell::new(0),
             retired: Cell::new(false),
             disposed: Cell::new(false),
@@ -52,11 +85,34 @@ impl RouteLifecycleBinding {
     }
 
     pub(crate) fn new_installation(&self) -> Self {
-        Self::with_observer(self.0.observer.clone())
+        Self::new_binding(self.0.observer.clone(), None)
+    }
+
+    pub(crate) fn with_completion(
+        template: Option<&Self>,
+        completed: RoutePresentationCompletion,
+    ) -> Self {
+        Self::new_binding(
+            template.and_then(|binding| binding.0.observer.clone()),
+            Some(completed),
+        )
     }
 
     pub(crate) fn notify(&self, event: RouteLifecycle<'_>) {
-        (self.0.observer)(event);
+        if let Some(completed) = &self.0.completed
+            && matches!(&event, RouteLifecycle::Disposed)
+        {
+            // Neither a panicking callback nor a foreign waker can prevent
+            // the other from seeing the already committed disposal.
+            let mut pending = None;
+            deliver_isolated(&mut pending, || completed.complete());
+            if let Some(observer) = &self.0.observer {
+                deliver_isolated(&mut pending, || observer(event));
+            }
+            resume_isolated(pending);
+        } else if let Some(observer) = &self.0.observer {
+            observer(event);
+        }
     }
 
     pub(crate) fn retire(&self) {

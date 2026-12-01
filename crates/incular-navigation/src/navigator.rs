@@ -43,7 +43,9 @@ use crate::pop_error::{RouteResultType, diagnose_type_mismatch};
 use crate::presentation::PagePopPolicy;
 use crate::route_observer::{ModalAspect, ModalAspectValues, ModalAspects};
 use crate::route_data::{PageRestorationGroup, RebuiltRestorableRoute};
-use crate::{RouteLifecycle, route_lifecycle::RouteLifecycleBinding};
+use crate::{
+    RouteLifecycle, RoutePresentationCompletion, route_lifecycle::RouteLifecycleBinding,
+};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
 mod observations;
@@ -1482,6 +1484,21 @@ impl Navigator {
         self.push_with_completion(route, None, None)
     }
 
+    /// Pushes a route with a typed pop result and a distinct wait for visual
+    /// disposal. The presentation wait is registered before any observer
+    /// can reenter navigation and belongs only to this installation.
+    pub fn push_with_result_and_completion<T: 'static>(
+        &self,
+        route: Route,
+    ) -> (PendingRoute<T>, RoutePresentationCompletion) {
+        let (lifetime, result) = RouteLifetime::with_pending_result(None);
+        let completion = RoutePresentationCompletion::new();
+        let id = self.push_entry_with_presentation_completion(
+            route, None, None, lifetime, Some(completion.clone()),
+        );
+        (PendingRoute { id, result }, completion)
+    }
+
     /// Pushes a route whose result-less retirement reads a route-owned
     /// fallback. As with Flutter's `Route.currentResult`, the value is
     /// resolved when the route actually retires, not when it is pushed.
@@ -1553,15 +1570,31 @@ impl Navigator {
 
     fn push_entry_with_lifetime(
         &self,
+        route: Route,
+        restorable: Option<RestorableRoute>,
+        key: Option<PageKey>,
+        lifetime: RouteLifetime,
+    ) -> RouteId {
+        self.push_entry_with_presentation_completion(route, restorable, key, lifetime, None)
+    }
+
+    fn push_entry_with_presentation_completion(
+        &self,
         mut route: Route,
         restorable: Option<RestorableRoute>,
         key: Option<PageKey>,
         lifetime: RouteLifetime,
+        completion: Option<RoutePresentationCompletion>,
     ) -> RouteId {
         let (id, previous, route) = {
             let mut state = self.state.borrow_mut();
             let previous = state.routes.last().map(|entry| entry.route.clone());
             route.assign_identity(next_route_id(&mut state));
+            if let Some(completion) = completion {
+                route.lifecycle = Some(RouteLifecycleBinding::with_completion(
+                    route.lifecycle.as_ref(), completion,
+                ));
+            }
             route.restoration_id = restorable.as_ref().map(|_| RouteRestorationId::default());
             let id = route.id;
             let lifetime = lifetime.with_lifecycle(&route);

@@ -66,5 +66,5 @@ pub use transition_delegate::{
 };
 
 pub use route_restoration_id::RouteRestorationId;
-pub use route_lifecycle::RouteLifecycle;
+pub use route_lifecycle::{RouteLifecycle, RoutePresentationCompletion};
 pub use route_result::RouteResult;

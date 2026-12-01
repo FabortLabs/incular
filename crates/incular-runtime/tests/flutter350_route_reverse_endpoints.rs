@@ -734,3 +734,109 @@ fn route_clocks_follow_the_navigator_scope_rather_than_their_readers() {
     view.draw(104);
     assert_eq!(controller.value(), 0.5);
 }
+
+/// page_transitions_test.dart:221
+#[test]
+fn pop_result_precedes_visual_disposal_and_each_waiter_can_observe_it() {
+    use incular_navigation::RouteLifecycle;
+    use std::{
+        future::Future,
+        pin::pin,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        task::{Context, Poll, Wake, Waker},
+    };
+
+    #[derive(Default)]
+    struct Wakes(AtomicUsize);
+    impl Wake for Wakes {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let mut view = Mounted::new();
+    let disposals = Rc::new(Cell::new(0));
+    let key = incular_widgets::internal::Key::from("page with completion");
+    let route = PageRouteBuilder::new(
+        "/page",
+        Widget::from(Text::new("page")).with_key(key.clone()),
+    )
+    .build()
+    .on_lifecycle({
+        let disposals = disposals.clone();
+        move |event| {
+            if matches!(event, RouteLifecycle::Disposed) {
+                disposals.set(disposals.get() + 1);
+            }
+        }
+    });
+    let (result, completed) = view.navigator.push_with_result_and_completion::<()>(route);
+    let mut pop_wait = pin!(result.wait());
+    let mut dispose_wait = pin!(completed.wait());
+    let mut other_wait = pin!(completed.wait());
+    let wakes = Arc::new(Wakes::default());
+    let waker = Waker::from(wakes.clone());
+    let mut cx = Context::from_waker(&waker);
+
+    for timestamp in [None, Some(2), Some(102), Some(202), Some(1202)] {
+        if let Some(ms) = timestamp {
+            view.draw(ms);
+        }
+        assert_eq!(pop_wait.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(dispose_wait.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(other_wait.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(disposals.get(), 0);
+        assert_eq!(wakes.0.load(Ordering::Relaxed), 0);
+    }
+
+    assert!(view.runtime.tree().element_with_key(&key).is_some());
+    assert_eq!(view.navigator.pop().unwrap().name, "/page");
+    assert_eq!(disposals.get(), 0);
+    view.draw(1203);
+    assert_eq!(pop_wait.as_mut().poll(&mut cx), Poll::Ready(None));
+
+    for timestamp in [1203, 1303, 1403] {
+        view.draw(timestamp);
+        assert!(view.runtime.tree().element_with_key(&key).is_some());
+        assert_eq!(dispose_wait.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(other_wait.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(disposals.get(), 0);
+        assert_eq!(wakes.0.load(Ordering::Relaxed), 1);
+    }
+
+    view.draw(2403);
+    assert!(view.runtime.tree().element_with_key(&key).is_none());
+    assert_eq!(disposals.get(), 1);
+    assert_eq!(wakes.0.load(Ordering::Relaxed), 3);
+    assert_eq!(dispose_wait.as_mut().poll(&mut cx), Poll::Ready(()));
+    assert_eq!(other_wait.as_mut().poll(&mut cx), Poll::Ready(()));
+    assert!(completed.is_complete());
+    assert_eq!(pin!(completed.wait()).poll(&mut cx), Poll::Ready(()));
+    view.draw(2600);
+    assert_eq!(disposals.get(), 1);
+}
+
+#[test]
+fn reusing_an_installed_route_value_keeps_each_presentation_completion_independent() {
+    let nav = Navigator::new();
+    let route = Route::new("/shared", Text::new("shared"));
+    let (first, first_completed) = nav.push_with_result_and_completion::<()>(route);
+    let installed = nav.current().unwrap();
+    let (second, second_completed) = nav.push_with_result_and_completion::<()>(installed);
+    assert_ne!(first.id(), second.id());
+    assert!(!first_completed.is_complete());
+    assert!(!second_completed.is_complete());
+
+    nav.pop().unwrap();
+    assert!(second.is_complete());
+    assert!(second_completed.is_complete());
+    assert!(!first.is_complete());
+    assert!(!first_completed.is_complete());
+
+    nav.pop().unwrap();
+    assert!(first.is_complete());
+    assert!(first_completed.is_complete());
+}
