@@ -53,3 +53,14 @@ host of a promoted group can still require rebuilding semantic child lists
 so that the group stays at the correct level; the test is not a general
 claim about rebuild locality for every possible route change. The exact
 boundary test and 32 neighboring mounted, scaling and semantic tests passed.
+
+
+## Value routing and retained bounds
+
+The pinned MergeSemantics test routes its value-only fragment by inspecting
+`configuration.value` and merges the two label fragments in group order.
+Incular exposes the selected value from the mounted configuration and
+publishes it on the enclosing merged node. The retained geometry test
+resizes an independently published sibling group from 200 to 400 pixels
+without replacing its semantic node. Conflicting values and arbitrary
+action-bearing configurations are not covered by these comparisons.

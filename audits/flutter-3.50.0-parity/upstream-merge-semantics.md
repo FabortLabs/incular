@@ -22,10 +22,12 @@ focus action on iOS, while iOS retains the focusable flag. The native
 test also switches platform after focus to ensure removing the
 action does not make the input lose focus.
 
-:199 remains open: Flutter supplies a render-object-level delegate
-that places individual semantic configurations in merge-up and
-sibling groups; an author-written fixed wrapper is not a comparison
-for that callback contract.
+:199 is now paired with a mounted callback that routes configurations by
+their actual value. The lone value-only child merges upward while the two
+label fragments form the selected sibling group. The enclosing merged
+publication contains one leaf, label `Room Height\nheight\nfeet` and
+value `123`. Ordinary implicit label merging still does not absorb
+value-only fragments unless a delegate explicitly routes them.
 
 Three paired native tests, both authored reference variants and 35
 adjacent focus, role, custom action and activation tests passed.

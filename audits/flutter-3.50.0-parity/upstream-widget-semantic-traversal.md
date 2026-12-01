@@ -45,9 +45,12 @@ branch does not appear in the accessibility graph. An unchanged
 invalid scene keeps reporting the error; removing the relation lets
 the same runtime publish the repaired branches again.
 
-:2495's render object `siblingMergeGroups` delegate resize was
-verified only on Flutter. The native API does not yet provide an
-equivalent arbitrary child-configuration delegate.
+:2495's sibling-group resize now pairs against the mounted delegate
+in Incular. The same published `sibling` node retains its identity
+when its tight width changes from 200 to 400, and its semantic rectangle
+is republished at the new size. Both exact Flutter originals and 16
+focused Incular checks passed across delegate, implicit merge and
+semantic layout targets.
 
 The Rust WASM library built in the normal web package. The Chrome probe
 and 17 targeted native traversal, point dispatch and projection tests

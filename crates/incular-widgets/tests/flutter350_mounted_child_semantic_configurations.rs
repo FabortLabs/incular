@@ -214,3 +214,85 @@ fn unrelated_node_invalidations_do_not_rerun_a_mounted_delegate() {
     assert_eq!(calls.get(), 2, "the delegate itself was invalidated");
     assert_eq!(tree.semantics_debug_dump(), published);
 }
+
+#[test]
+fn enclosing_merge_semantics_absorbs_delegate_selected_value_and_group_label() {
+    let box_child = || SizedBox::new().width(100.).height(100.);
+    let rows: Widget = Column::new([
+        Semantics::new(box_child()).label("height"),
+        Semantics::new(box_child()).value("123"),
+        Semantics::new(box_child()).label("feet"),
+    ])
+    .into();
+    let holder = rows.with_child_semantics_configurations_delegate(
+        ChildSemanticsConfigurationsDelegate::new(|configs| {
+            assert_eq!(configs.len(), 3, "a value-only child is a candidate");
+            let mut result = ChildSemanticsConfigurationsResultBuilder::new();
+            let mut siblings = Vec::new();
+            for config in configs {
+                if config.value() == "123" {
+                    result.mark_as_merge_up(config.clone());
+                } else {
+                    siblings.push(config.clone());
+                }
+            }
+            result.mark_as_sibling_merge_group(siblings);
+            result.build()
+        }),
+    );
+    let widget = Directionality::new(
+        TextDirection::Ltr,
+        MergeSemantics::new(Semantics::new(holder).label("Room Height")),
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(widget.into()).unwrap();
+    frame(&mut tree).unwrap();
+    assert_eq!(root_labels(&tree), ["Room Height\nheight\nfeet"]);
+    let root = tree.semantics().node(tree.semantics().roots()[0]).unwrap();
+    assert_eq!(root.value.as_deref(), Some("123"));
+}
+
+#[test]
+fn sibling_group_republishes_retained_rect_after_layout_resize() {
+    use incular_widgets::{Center, ConstrainedBox};
+
+    let delegate = ChildSemanticsConfigurationsDelegate::new(|configs| {
+        assert_eq!(configs.len(), 1);
+        let mut result = ChildSemanticsConfigurationsResultBuilder::new();
+        result.mark_as_sibling_merge_group(configs.iter().cloned());
+        result.build()
+    });
+    let scene = |width| {
+        let sibling: Widget = Semantics::new(SizedBox::new().width(50.).height(50.))
+            .label("sibling")
+            .into();
+        // Keep the native proxy as its own element; an unconstrained
+        // SizedBox intentionally folds away and would annotate the child.
+        let holder: Widget =
+            ConstrainedBox::new(Constraints::unbounded(), sibling.with_key("sibling")).into();
+        let holder = holder.with_child_semantics_configurations_delegate(delegate.clone());
+        Directionality::new(
+            TextDirection::Ltr,
+            Center::new(SizedBox::new().width(width).height(100.).child(holder)),
+        )
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(200.)).unwrap();
+    frame(&mut tree).unwrap();
+    let sibling = |tree: &WidgetTree| {
+        let element = tree.element_with_key(&"sibling".into()).unwrap();
+        let id = tree.semantic_node_for_element(element).unwrap();
+        let node = tree.semantics().node(id).unwrap();
+        assert_eq!(node.label.as_deref(), Some("sibling"));
+        (id, node.bounds)
+    };
+    let (id, original) = sibling(&tree);
+    tree.update(root, scene(400.)).unwrap();
+    frame(&mut tree).unwrap();
+    let (new_id, resized) = sibling(&tree);
+    assert_eq!(id, new_id, "retain the published node through layout");
+    assert_ne!(original, resized, "refresh the published geometry");
+    assert_eq!(original.size.width, 200.);
+    assert_eq!(resized.size.width, 400.);
+}

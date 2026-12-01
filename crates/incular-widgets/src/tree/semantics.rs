@@ -11,10 +11,9 @@
 
 use super::*;
 use incular_semantics::{
-    AccessibilityFocusBlockType, CustomSemanticsAction, CustomSemanticsActionId, SemanticAction,
-    SemanticAnnotationFlag, SemanticAnnotationFlags, SemanticValidationResult,
-    SemanticsHitTestBehavior, SemanticsInputType,
-    StringAttribute,
+    AccessibilityFocusBlockType, AttributedString, CustomSemanticsAction, CustomSemanticsActionId,
+    SemanticAction, SemanticAnnotationFlag, SemanticAnnotationFlags, SemanticValidationResult,
+    SemanticsHitTestBehavior, SemanticsInputType, StringAttribute,
 };
 use std::{borrow::Cow, rc::Rc};
 
@@ -71,6 +70,7 @@ struct MergedNestedHints {
 struct MergedSemanticSummary {
     label: String,
     label_attributes: Vec<StringAttribute>,
+    routed_value: Option<Box<AttributedString>>,
     direction: Option<TextDirection>,
     heading: Option<u8>,
     validation: SemanticValidationResult,
@@ -2075,6 +2075,7 @@ impl WidgetTree {
                 actions = actions_with_room(&explicit.actions);
             }
         }
+        apply_routed_semantic_value(merged.routed_value.take(), &mut value, &mut state);
         if properties.label.is_none()
             && properties.explicit.as_ref().is_none_or(|explicit| explicit.label.is_none())
             && let Some(attributes) = &properties.implicit_text_attributes
@@ -2341,7 +2342,8 @@ impl WidgetTree {
         }
         if let Some(members) = self.child_configuration_routes.group(element) {
             let mut group = MergedSemanticSummary::default();
-            self.append_child_configuration_labels(members, &mut group);
+            self.append_child_configuration_text(members, &mut group);
+            apply_routed_semantic_value(group.routed_value, &mut value, &mut state);
             merged_label = (!group.label.is_empty()).then_some(group.label);
             state.text_direction = group.direction.or(state.text_direction);
             if !group.label_attributes.is_empty() || state.text_attributes.is_some() {
@@ -3226,7 +3228,7 @@ impl WidgetTree {
         match properties.explicit.as_deref() {
             Some(explicit) => {
                 if policy == SemanticTextMerge::NestedLabelAndHint {
-                    return is_simple_semantic_text_with_child_tags(entry, routed_up);
+                    return is_simple_semantic_text_fragment(entry, routed_up);
                 }
                 // Incompatible annotations keep their independent node.
                 let state = &explicit.state;
@@ -3374,6 +3376,9 @@ impl WidgetTree {
                 self.push_nested_semantic_text(child, labels, hints);
             }
             return;
+        }
+        if self.child_configuration_routes.merges_up(element) {
+            take_routed_semantic_value(entry, labels);
         }
         let direction = self.semantic_label_direction(element, entry);
         if let Some(label) = element_own_label(entry) {
@@ -3540,9 +3545,14 @@ impl WidgetTree {
         });
     }
 
-    fn append_child_configuration_labels(&self, members: &[ElementId], merged: &mut MergedSemanticSummary) {
+    fn append_child_configuration_text(
+        &self,
+        members: &[ElementId],
+        merged: &mut MergedSemanticSummary,
+    ) {
         for &id in members {
             let entry = self.element_live(id, "selected child semantics configuration");
+            take_routed_semantic_value(entry, merged);
             if let Some(label) = element_own_label(entry) {
                 merged.add_label(
                     &label,
@@ -3561,10 +3571,10 @@ impl WidgetTree {
         let Some((merge_up, siblings, independent)) = self.child_configuration_routes.delegate(element) else {
             return false;
         };
-        self.append_child_configuration_labels(merge_up, merged);
+        self.append_child_configuration_text(merge_up, merged);
         for &anchor in siblings {
             if let Some(group) = self.child_configuration_routes.group(anchor) {
-                self.append_child_configuration_labels(group, merged);
+                self.append_child_configuration_text(group, merged);
             }
         }
         for &child in independent {
@@ -4814,13 +4824,56 @@ fn can_own_control_relations(entry: &Element) -> bool {
         .is_some_and(|data| data.state.controls_nodes.is_some() && !data.state.explicit_child_nodes)
 }
 
+fn routed_semantic_value(node: &ExplicitSemantics) -> Option<AttributedString> {
+    let value = node.value.as_deref().filter(|value| !value.is_empty())?;
+    let attributes = node
+        .state
+        .text_attributes
+        .as_ref()
+        .map_or(&[][..], |text| text.value.as_slice());
+    Some(
+        AttributedString::try_with_attributes(value, attributes.iter().cloned())
+            .unwrap_or_else(|_| AttributedString::new(value)),
+    )
+}
+
+fn take_routed_semantic_value(entry: &Element, merged: &mut MergedSemanticSummary) {
+    if merged.routed_value.is_none() {
+        merged.routed_value = entry
+            .widget
+            .semantic_properties()
+            .explicit
+            .as_deref()
+            .and_then(routed_semantic_value)
+            .map(Box::new);
+    }
+}
+
+fn apply_routed_semantic_value(
+    routed: Option<Box<AttributedString>>,
+    value: &mut Option<String>,
+    state: &mut SemanticState,
+) {
+    // Flutter retains its own nonempty value before absorbing a fragment.
+    if value.as_ref().is_none_or(String::is_empty) && let Some(routed) = routed {
+        let (text, attributes) = routed.into_parts();
+        *value = Some(text);
+        if state.text_attributes.is_some() || !attributes.is_empty() {
+            Arc::make_mut(state.text_attributes.get_or_insert_with(Arc::default)).value =
+                attributes;
+        }
+    }
+}
+
 /// Ordinary unbounded semantics annotations with only a label and/or hint
 /// contribute text without introducing a structural or interactive boundary.
 fn is_simple_semantic_text(entry: &Element) -> bool {
-    is_simple_semantic_text_with_child_tags(entry, false)
+    is_simple_semantic_text_fragment(entry, false)
 }
 
-fn is_simple_semantic_text_with_child_tags(entry: &Element, allow_child_tags: bool) -> bool {
+// A delegate explicitly selects value text and child tags. Ordinary implicit
+// text merging must keep those fields from being silently absorbed.
+fn is_simple_semantic_text_fragment(entry: &Element, delegated: bool) -> bool {
     let properties = entry.widget.semantic_properties();
     !properties.merge_descendants
         && !properties.block_user_actions
@@ -4839,15 +4892,17 @@ fn is_simple_semantic_text_with_child_tags(entry: &Element, allow_child_tags: bo
                 | WidgetKind::Table { .. }
                 | WidgetKind::IndexedSemantics { .. }
         )
-        && (allow_child_tags || properties.tag_for_children.is_none())
+        && (delegated || properties.tag_for_children.is_none())
         && properties.locale_for_subtree.is_none()
         && properties.description.is_none()
         && properties.label.is_none()
         && properties.callbacks == SemanticCallbacks::default()
         && properties.explicit.as_ref().is_some_and(|explicit| {
             explicit.role == SemanticRole::GenericContainer
-                && (explicit.label.is_some() || explicit.description.is_some())
-                && explicit.value.is_none()
+                && (explicit.label.is_some()
+                    || explicit.description.is_some()
+                    || (delegated && explicit.value.is_some()))
+                && (delegated || explicit.value.is_none())
                 && explicit.actions.is_empty()
                 && explicit.state
                     == SemanticState {

@@ -185,10 +185,17 @@ impl WidgetTree {
                 if properties.child_configurations_delegate.is_some() {
                     continue; // A nested delegate owns its own inputs.
                 }
-                if is_simple_semantic_text_with_child_tags(entry, true) {
+                if is_simple_semantic_text_fragment(entry, true) {
                     let mut configuration = SemanticsConfiguration::new();
                     if let Some(label) = element_own_label(entry) {
                         configuration.set_label(label);
+                    }
+                    if let Some(value) = properties
+                        .explicit
+                        .as_deref()
+                        .and_then(routed_semantic_value)
+                    {
+                        configuration.set_attributed_value(value);
                     }
                     if let Some(hint) = properties
                         .explicit
