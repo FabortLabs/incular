@@ -8110,3 +8110,6 @@ packages/flutter/test/widgets/debug_test.dart	38	debugItemsHaveDuplicateKeys con
 packages/flutter/test/widgets/debug_test.dart	144	debugWidgetBuilderValue control test	paired-match	upstream-widget-debug-diagnostics.md#builder-return-values
 packages/flutter/test/widgets/debug_test.dart	58	debugCheckHasTable control test	paired-match	upstream-widget-debug-diagnostics.md#table-and-mediaquery-scope-checks
 packages/flutter/test/widgets/debug_test.dart	89	debugCheckHasMediaQuery control test	paired-match	upstream-widget-debug-diagnostics.md#table-and-mediaquery-scope-checks
+packages/flutter/test/widgets/scrollbar_test.dart	601	ScrollbarPainter asserts if no TextDirection has been provided	paired-match	upstream-scrollbar-track-paint.md#standalone-scrollbarpainter
+packages/flutter/test/widgets/scrollbar_test.dart	1662	ScrollbarPainter asserts if scrollbarOrientation is used with wrong axisDirection	paired-match	upstream-scrollbar-track-paint.md#standalone-scrollbarpainter
+packages/flutter/test/widgets/scrollbar_test.dart	2358	ScrollbarPainter.shouldRepaint returns true when any of the properties changes	paired-match	upstream-scrollbar-track-paint.md#standalone-scrollbarpainter

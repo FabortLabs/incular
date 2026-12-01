@@ -308,6 +308,10 @@ pub mod prelude {
     };
     pub use incular_config::MediaQueryEdges;
     pub use incular_widgets::{GlobalObjectKey, StateSetter, StateSetterUnmounted, StatefulBuilder, SystemSound, SystemSoundType};
+    pub use incular_widgets::{
+        debug_check_has_media_query, debug_check_has_table, debug_children_have_duplicate_keys,
+        debug_items_have_duplicate_keys, debug_widget_builder_value,
+    };
     pub use incular_widgets::UndoHistoryController as WidgetUndoHistoryController;
     pub use incular_widgets::{RedoTextIntent, UndoTextIntent};
     pub use incular_widgets::{
@@ -415,7 +419,8 @@ pub mod prelude {
         PositionedTransition, PreferredSize, PrimaryScrollController, ProviderImage, RadioGroup,
         Radius, RawAutocomplete, RawGestureDetector, RawImage, RawMenuAnchor, RawMenuAnchorGroup,
         RawMenuOverlayInfo, RawPointerEvent, RawRadio, RawScrollbar, RawScrollbarGeometry,
-        RawScrollbarOrientation, RawScrollbarStyle, ScrollbarCursorState, RawTooltip, RawTooltipBuilder,
+        RawScrollbarOrientation, RawScrollbarStyle, RawTooltip, RawTooltipBuilder, ScrollbarCursorState,
+        ScrollbarPaintError, ScrollbarPainter, ScrollbarPainterStyle,
         RawTooltipController, RawTooltipDurations, RawTooltipTriggerMode, RawTooltipVisibility,
         ReadingOrderTraversalPolicy, RectDragBoundary, RelativePositionedTransition, RemovePadding,
         ReorderableDelayedDragStartListener, ReorderableDragStartListener, ReorderableList,

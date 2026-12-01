@@ -2551,64 +2551,14 @@ impl WidgetTree {
             return;
         }
         let style = scrollbar.style();
-        let faded = |mut color: Color| {
-            color.alpha = (f32::from(color.alpha) * geometry.opacity).round() as u8;
-            color
-        };
-        let (track, border) = scrollbar.track_paint_colors();
-        let paint_fill = |cache: &mut DisplayList, rect, radius: Option<crate::Radius>, color| {
-            let color = faded(color);
-            if color.alpha == 0 {
-                return;
-            }
-            match radius {
-                None => cache.push(PaintCommand::Rect { rect, color }),
-                Some(radius) if radius.x == radius.y => cache.push(PaintCommand::RRect {
-                    rrect: RRect::uniform(rect, radius.x),
-                    brush: color.into(),
-                }),
-                Some(radius) => cache.push(PaintCommand::FillPath {
-                    path: Arc::new(crate::painting_effects::rrect_path(
-                        rect,
-                        crate::BorderRadius::all(radius),
-                    )),
-                    brush: color.into(),
-                    fill_rule: FillRule::NonZero,
-                }),
-            }
-        };
-        paint_fill(cache, geometry.track, style.track_radius, track);
-        let border = faded(border);
-        if border.alpha > 0 {
-            let (start, end) = scrollbar.track_inner_edge(geometry.track);
-            let mut line = Path::builder();
-            line.move_to(start);
-            line.line_to(end);
-            cache.push(PaintCommand::StrokePath {
-                path: Arc::new(line.build()),
-                brush: border.into(),
-                stroke: Stroke::default(),
-            });
-        }
-        if let Some(shape) = shape.filter(|_| style.radius.is_none()) {
-            let mut canvas = incular_rendering::Canvas::default();
-            let fill = faded(style.thumb_color);
-            if fill.alpha > 0 {
-                let paint = incular_rendering::Paint::default().color(fill);
-                if shape.prefer_paint_interior() {
-                    shape.paint_interior(&mut canvas, geometry.thumb, &paint, None);
-                } else {
-                    let path = Arc::new(shape.outer_path(geometry.thumb));
-                    canvas.draw_path(path, &paint, FillRule::NonZero);
-                }
-            }
-            // Flutter fades the fill, but leaves a configured side unchanged
-            // while the scrollbar is visible.
-            shape.paint(&mut canvas, geometry.thumb);
-            cache.extend_from(&canvas.finish());
-        } else {
-            paint_fill(cache, geometry.thumb, style.radius, style.thumb_color);
-        }
+        crate::advanced_scrolling::paint_scrollbar(
+            cache,
+            geometry,
+            style,
+            scrollbar.track_paint_colors(),
+            scrollbar.track_inner_edge(geometry.track),
+            shape,
+        );
     }
     pub(super) fn hit_test_render(
         &self,

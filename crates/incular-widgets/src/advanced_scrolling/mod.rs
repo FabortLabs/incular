@@ -9,6 +9,9 @@
 
 pub mod draggable;
 pub mod raw_scrollbar;
+mod scrollbar_painter;
+pub(crate) use scrollbar_painter::paint_scrollbar;
+pub use scrollbar_painter::{ScrollbarPaintError, ScrollbarPainter, ScrollbarPainterStyle};
 mod signed_wheel;
 pub mod two_dimensional;
 pub mod wheel;

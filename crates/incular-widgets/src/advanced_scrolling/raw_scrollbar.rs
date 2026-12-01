@@ -233,7 +233,7 @@ pub enum RawScrollbarOrientation {
 }
 
 impl RawScrollbarOrientation {
-    fn resolve(self, axis: Axis, text_direction: TextDirection) -> (Self, Axis) {
+    pub(super) fn resolve(self, axis: Axis, text_direction: TextDirection) -> (Self, Axis) {
         match self {
             Self::Auto => match (axis, text_direction) {
                 (Axis::Horizontal, _) => (Self::Bottom, axis),
@@ -779,15 +779,7 @@ impl RawScrollbar {
     pub(crate) fn track_inner_edge(&self, track: Rect) -> (Offset, Offset) {
         let axis = self.controller.metrics().axis_direction.axis();
         let (orientation, _) = self.style.orientation.resolve(axis, self.text_direction);
-        let (x, y) = (track.origin.x, track.origin.y);
-        let (right, bottom) = (x + track.size.width, y + track.size.height);
-        match orientation {
-            RawScrollbarOrientation::Left => (Offset::new(right, y), Offset::new(right, bottom)),
-            RawScrollbarOrientation::Right => (track.origin, Offset::new(x, bottom)),
-            RawScrollbarOrientation::Top => (Offset::new(x, bottom), Offset::new(right, bottom)),
-            RawScrollbarOrientation::Bottom => (track.origin, Offset::new(right, y)),
-            RawScrollbarOrientation::Auto => unreachable!("orientation already resolved"),
-        }
+        track_inner_edge(orientation, track)
     }
 
     /// `RawScrollbar.thumbVisibility ?? false`.
@@ -976,109 +968,12 @@ impl RawScrollbar {
                 viewport_extent: 0.,
             };
         };
-        let (orientation, axis) = style
-            .orientation
-            .resolve(metrics.axis_direction.axis(), self.text_direction);
         let content_extent = if self.notification_snapshot.is_some() {
             metrics.extent_total().max(0.)
         } else {
             self.controller.content_extent().max(0.)
         };
-        let viewport_extent = metrics.viewport_dimension.max(0.);
-        let min_scroll_extent = metrics.min_scroll_extent.min(0.);
-        let max_scroll_extent = metrics.max_scroll_extent.max(0.);
-        let scroll_range = max_scroll_extent - min_scroll_extent;
-        let cross_extent = axis.cross_extent(viewport_size);
-        let padding = style.padding.map_or(EdgeInsets::ZERO, |padding| {
-            padding.resolve(self.text_direction)
-        });
-        let (track_start, main_padding) = if axis.is_horizontal() {
-            (padding.left, padding.horizontal())
-        } else {
-            (padding.top, padding.vertical())
-        };
-        let track_extent = (viewport_extent - main_padding).max(0.);
-        let travel_extent = (track_extent - style.main_axis_margin * 2.).max(0.);
-        let track_cross = style.thickness + style.cross_axis_margin * 2.;
-        let cross_start = match orientation {
-            RawScrollbarOrientation::Left => padding.left + style.cross_axis_margin,
-            RawScrollbarOrientation::Top => padding.top + style.cross_axis_margin,
-            RawScrollbarOrientation::Bottom => {
-                cross_extent - padding.bottom - style.cross_axis_margin - style.thickness
-            }
-            RawScrollbarOrientation::Auto | RawScrollbarOrientation::Right => {
-                cross_extent - padding.right - style.cross_axis_margin - style.thickness
-            }
-        };
-        // Padding offsets the track and the thumb; the main-axis margin
-        // additionally insets the thumb without shortening track paint.
-        let track_origin = axis.offset(track_start, cross_start - style.cross_axis_margin);
-        let track = Rect::from_origin_size(track_origin, axis.size(track_extent, track_cross));
-
-        if cross_extent <= 0.0
-            || !metrics.min_scroll_extent.is_finite()
-            || !metrics.max_scroll_extent.is_finite()
-            || content_extent <= viewport_extent
-            || viewport_extent <= 0.0
-            || track_extent <= 0.0
-            || travel_extent <= 0.0
-        {
-            return RawScrollbarGeometry {
-                visible: false,
-                opacity: 0.0,
-                track,
-                thumb: Rect::from_origin_size(track_origin, Size::ZERO),
-                min_scroll_extent,
-                max_scroll_extent,
-                thumb_travel: 0.0,
-                content_extent,
-                viewport_extent,
-            };
-        }
-
-        // Flutter's ScrollbarPainter: the fraction of the viewport that is
-        // overscrolled is `1 - extentInside / viewportDimension`, and the
-        // thumb minimum shrinks linearly over its first 20%.
-        let extent_inside = viewport_extent
-            - (metrics.min_scroll_extent - metrics.pixels).clamp(0.0, viewport_extent)
-            - (metrics.pixels - metrics.max_scroll_extent).clamp(0.0, viewport_extent);
-        let fraction_overscrolled = 1.0 - extent_inside / viewport_extent;
-        let fraction =
-            ((extent_inside - main_padding) / (content_extent - main_padding)).clamp(0.0, 1.0);
-        let min_extent = style.min_thumb_extent.min(travel_extent)
-            * (1.0 - fraction_overscrolled.clamp(0.0, 0.2) / 0.2);
-        let thumb_main = (travel_extent * fraction)
-            .max(style.min_overscroll_thumb_extent.min(travel_extent))
-            .max(min_extent);
-        let thumb_travel = (travel_extent - thumb_main).max(0.0);
-        let offset_fraction = if scroll_range > 0.0 {
-            ((f64::from(metrics.pixels) - f64::from(min_scroll_extent))
-                / (f64::from(max_scroll_extent) - f64::from(min_scroll_extent)))
-                .clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let offset_fraction = if metrics.axis_direction.is_reversed() {
-            1.0 - offset_fraction
-        } else {
-            offset_fraction
-        };
-        let thumb_origin = axis.offset(
-            (f64::from(track_start) + f64::from(style.main_axis_margin)
-                + f64::from(thumb_travel) * offset_fraction) as f32,
-            cross_start,
-        );
-        RawScrollbarGeometry {
-            visible: true,
-            opacity: 1.0,
-            track,
-            thumb: Rect::from_origin_size(thumb_origin, axis.size(thumb_main, style.thickness)),
-            min_scroll_extent,
-            max_scroll_extent,
-            thumb_travel,
-            content_extent,
-            viewport_extent,
-        }
+        scrollbar_geometry(metrics, content_extent, style, self.text_direction, viewport_size)
     }
 
     /// Starts a mouse thumb drag or performs a one-shot page step.
@@ -1415,5 +1310,127 @@ fn finite_positive(value: f32, fallback: f32) -> f32 {
         value
     } else {
         fallback
+    }
+}
+
+pub(super) fn track_inner_edge(
+    orientation: RawScrollbarOrientation,
+    track: Rect,
+) -> (Offset, Offset) {
+    let (x, y) = (track.origin.x, track.origin.y);
+    let (right, bottom) = (x + track.size.width, y + track.size.height);
+    match orientation {
+        RawScrollbarOrientation::Left => (Offset::new(right, y), Offset::new(right, bottom)),
+        RawScrollbarOrientation::Right => (track.origin, Offset::new(x, bottom)),
+        RawScrollbarOrientation::Top => (Offset::new(x, bottom), Offset::new(right, bottom)),
+        RawScrollbarOrientation::Bottom => (track.origin, Offset::new(right, y)),
+        RawScrollbarOrientation::Auto => unreachable!("orientation already resolved"),
+    }
+}
+
+pub(super) fn scrollbar_geometry(
+    metrics: ScrollMetrics,
+    content_extent: f32,
+    style: RawScrollbarStyle,
+    text_direction: TextDirection,
+    viewport_size: Size,
+) -> RawScrollbarGeometry {
+    let (orientation, axis) = style
+        .orientation
+        .resolve(metrics.axis_direction.axis(), text_direction);
+    let viewport_extent = metrics.viewport_dimension.max(0.);
+    let min_scroll_extent = metrics.min_scroll_extent;
+    let max_scroll_extent = metrics.max_scroll_extent;
+    let scroll_range = max_scroll_extent - min_scroll_extent;
+    let cross_extent = axis.cross_extent(viewport_size);
+    let padding = style.padding.map_or(EdgeInsets::ZERO, |padding| {
+        padding.resolve(text_direction)
+    });
+    let (track_start, main_padding) = if axis.is_horizontal() {
+        (padding.left, padding.horizontal())
+    } else {
+        (padding.top, padding.vertical())
+    };
+    let track_extent = (viewport_extent - main_padding).max(0.);
+    let travel_extent = (track_extent - style.main_axis_margin * 2.).max(0.);
+    let track_cross = style.thickness + style.cross_axis_margin * 2.;
+    let cross_start = match orientation {
+        RawScrollbarOrientation::Left => padding.left + style.cross_axis_margin,
+        RawScrollbarOrientation::Top => padding.top + style.cross_axis_margin,
+        RawScrollbarOrientation::Bottom => {
+            cross_extent - padding.bottom - style.cross_axis_margin - style.thickness
+        }
+        RawScrollbarOrientation::Auto | RawScrollbarOrientation::Right => {
+            cross_extent - padding.right - style.cross_axis_margin - style.thickness
+        }
+    };
+    // Padding offsets the track and the thumb; the main-axis margin
+    // additionally insets the thumb without shortening track paint.
+    let track_origin = axis.offset(track_start, cross_start - style.cross_axis_margin);
+    let track = Rect::from_origin_size(track_origin, axis.size(track_extent, track_cross));
+
+    if cross_extent <= 0.0
+        || !metrics.min_scroll_extent.is_finite()
+        || !metrics.max_scroll_extent.is_finite()
+        || content_extent <= viewport_extent
+        || viewport_extent <= 0.0
+        || track_extent <= 0.0
+        || travel_extent <= 0.0
+    {
+        return RawScrollbarGeometry {
+            visible: false,
+            opacity: 0.0,
+            track,
+            thumb: Rect::from_origin_size(track_origin, Size::ZERO),
+            min_scroll_extent,
+            max_scroll_extent,
+            thumb_travel: 0.0,
+            content_extent,
+            viewport_extent,
+        };
+    }
+
+    // Flutter's ScrollbarPainter: the fraction of the viewport that is
+    // overscrolled is `1 - extentInside / viewportDimension`, and the
+    // thumb minimum shrinks linearly over its first 20%.
+    let extent_inside = viewport_extent
+        - (metrics.min_scroll_extent - metrics.pixels).clamp(0.0, viewport_extent)
+        - (metrics.pixels - metrics.max_scroll_extent).clamp(0.0, viewport_extent);
+    let fraction_overscrolled = 1.0 - extent_inside / viewport_extent;
+    let fraction =
+        ((extent_inside - main_padding) / (content_extent - main_padding)).clamp(0.0, 1.0);
+    let min_extent = style.min_thumb_extent.min(travel_extent)
+        * (1.0 - fraction_overscrolled.clamp(0.0, 0.2) / 0.2);
+    let thumb_main = (travel_extent * fraction)
+        .max(style.min_overscroll_thumb_extent.min(travel_extent))
+        .max(min_extent);
+    let thumb_travel = (travel_extent - thumb_main).max(0.0);
+    let offset_fraction = if scroll_range > 0.0 {
+        ((f64::from(metrics.pixels) - f64::from(min_scroll_extent))
+            / (f64::from(max_scroll_extent) - f64::from(min_scroll_extent)))
+            .clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let offset_fraction = if metrics.axis_direction.is_reversed() {
+        1.0 - offset_fraction
+    } else {
+        offset_fraction
+    };
+    let thumb_origin = axis.offset(
+        (f64::from(track_start) + f64::from(style.main_axis_margin)
+            + f64::from(thumb_travel) * offset_fraction) as f32,
+        cross_start,
+    );
+    RawScrollbarGeometry {
+        visible: true,
+        opacity: 1.0,
+        track,
+        thumb: Rect::from_origin_size(thumb_origin, axis.size(thumb_main, style.thickness)),
+        min_scroll_extent,
+        max_scroll_extent,
+        thumb_travel,
+        content_extent,
+        viewport_extent,
     }
 }
