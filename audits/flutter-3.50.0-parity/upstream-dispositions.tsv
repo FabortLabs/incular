@@ -8064,13 +8064,13 @@ packages/flutter/test/widgets/sliver_semantics_test.dart	714	Slivers fully cover
 packages/flutter/test/widgets/sliver_semantics_test.dart	823	Slivers fully covered by another overlapping sliver are hidden (with center sliver)	paired-match	upstream-sliver-semantics-visibility.md
 packages/flutter/test/widgets/view_test.dart	122	cannot have multiple views with same FlutterView	paired-match	upstream-explicit-view-identity.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	25	SnapshotWidget can rasterize child	paired-match	upstream-snapshot-widget.md
-packages/flutter/test/widgets/snapshot_widget_test.dart	64	Changing devicePixelRatio does not repaint if snapshotting is not enabled	reference-ran-incular-open	upstream-snapshot-widget.md
-packages/flutter/test/widgets/snapshot_widget_test.dart	103	Changing devicePixelRatio forces raster regeneration	partial-match	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	64	Changing devicePixelRatio does not repaint if snapshotting is not enabled	paired-match	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	103	Changing devicePixelRatio forces raster regeneration	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	144	SnapshotWidget paints its child as a single picture layer	partial-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	200	RenderSnapshotWidget does not error on rasterization of child with empty size	paired-match	upstream-snapshot-widget.md
-packages/flutter/test/widgets/snapshot_widget_test.dart	173	SnapshotWidget can update the painter type	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	173	SnapshotWidget can update the painter type	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	217	RenderSnapshotWidget throws assertion if platform view is encountered	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	244	RenderSnapshotWidget does not assert if SnapshotMode.forced	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	265	RenderSnapshotWidget does not take a snapshot if a platform view is encountered with SnapshotMode.permissive	paired-match	upstream-snapshot-widget.md
-packages/flutter/test/widgets/snapshot_widget_test.dart	334	SnapshotPainter dispatches memory events	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	334	SnapshotPainter dispatches memory events	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	288	SnapshotWidget should have same result when enabled	paired-match	upstream-snapshot-widget.md

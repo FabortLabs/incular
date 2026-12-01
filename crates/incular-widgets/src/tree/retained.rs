@@ -99,6 +99,7 @@ impl WidgetTree {
             snapshot_boundaries: FastHashSet::default(),
             frozen_snapshots: FastHashMap::default(),
             snapshot_platform_errors: FastHashSet::default(),
+            snapshot_live_pictures: FastHashMap::default(),
             snapshot_live_fallbacks: FastHashMap::default(),
             default_spell_check_provider: None,
             text_engine: RefCell::new(text_engine),

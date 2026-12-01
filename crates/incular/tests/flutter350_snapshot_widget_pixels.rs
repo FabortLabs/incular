@@ -333,3 +333,67 @@ fn fractional_snapshot_bounds_preserve_the_exact_ten_pixel_frame() {
     assert_eq!(pixel(&enabled, 8, 8), [0, 0, 255, 255]);
     assert_eq!(pixel(&enabled, 9, 8), [0, 0, 0, 255]);
 }
+
+#[test]
+fn custom_painter_moves_the_real_cached_image_without_repainting_its_child() {
+    use incular_core::{Offset, Rect, Transform};
+    use incular_widgets::{SnapshotPainter, SnapshotPainterHandle};
+    use std::{cell::Cell, rc::Rc};
+
+    struct MoveImage(Rc<Cell<f32>>);
+    impl MoveImage {
+        fn moved(&self, content: &DisplayList) -> DisplayList {
+            let mut list = DisplayList::new();
+            list.push(PaintCommand::PushTransform {
+                transform: Transform::translation(Offset::new(self.0.get(), 0.)),
+            });
+            list.extend_from(content);
+            list.push(PaintCommand::PopTransform);
+            list
+        }
+    }
+    impl SnapshotPainter for MoveImage {
+        fn paint(&self, _size: Size, child: &mut dyn FnMut() -> DisplayList) -> DisplayList {
+            self.moved(&child())
+        }
+
+        fn paint_snapshot(&self, size: Size, image: &Arc<LayerImageScene>) -> DisplayList {
+            let mut image_list = DisplayList::new();
+            image_list.push(PaintCommand::LayerImage {
+                image: image.clone(),
+                destination: Rect::from_origin_size(Offset::ZERO, size),
+            });
+            self.moved(&image_list)
+        }
+    }
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let controller = SnapshotController::new();
+    let offset = Rc::new(Cell::new(12.));
+    let painter = SnapshotPainterHandle::new(MoveImage(offset.clone()));
+    let snapshot =
+        SnapshotWidget::with_controller(controller.clone(), Widget::box_(Size::new(30., 30.), RED))
+            .painter(painter.clone());
+    let scene = RepaintBoundary::new(MediaQuery::new(
+        RuntimeEnvironment::default(),
+        Center::new(snapshot),
+    ));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene.into()).unwrap();
+    frame(&mut tree);
+    let live = capture(&mut renderer, &mut tree, root);
+    assert_eq!(pixel(&live, 90, 80), [170, 0, 0, 255]);
+    assert_eq!(pixel(&live, 80, 80), [0; 4]);
+
+    controller.set_allow_snapshotting(true);
+    let image = raster(&frame(&mut tree)).unwrap();
+    assert_eq!(capture(&mut renderer, &mut tree, root).rgba8, live.rgba8);
+
+    offset.set(-12.);
+    painter.notify_listeners();
+    assert!(Arc::ptr_eq(&image, &raster(&frame(&mut tree)).unwrap()));
+    let moved = capture(&mut renderer, &mut tree, root);
+    assert_eq!(pixel(&moved, 70, 80), [170, 0, 0, 255]);
+    assert_eq!(pixel(&moved, 112, 80), [0; 4]);
+}

@@ -16,6 +16,7 @@ mod geometry;
 mod images;
 mod layers;
 mod snapshot_controller;
+mod snapshot_painter;
 mod notched_shape;
 pub use notched_shape::{AutomaticNotchedShape, CircularNotchedRectangle, NotchedShape};
 mod rounded_circle_outline;
@@ -45,6 +46,8 @@ pub use layers::{
     ClipRSuperellipse, GridPaper, PhysicalModel, PhysicalShape, SnapshotMode, SnapshotWidget,
 };
 pub use snapshot_controller::SnapshotController;
+pub use snapshot_painter::{SnapshotPainter, SnapshotPainterHandle};
+pub(crate) use snapshot_painter::default_snapshot_picture;
 pub use shape_borders::{
     BeveledRectangleBorder, BorderComposition, CircleBorder, CompoundBorder,
     ContinuousRectangleBorder, LinearBorder, LinearBorderEdge, OvalBorder, RoundedRectangleBorder,

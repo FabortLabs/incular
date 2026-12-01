@@ -426,7 +426,7 @@ pub use painting_effects::{
     EllipticalRoundedRect, ImageFiltered, ImageIcon, LinearBorder, LinearBorderEdge, NotchedShape, OvalBorder,
     PhysicalModel, PhysicalShape, Radius, RawImage, RoundedCircleOutline, RoundedRectangleBorder, RoundedSuperellipseBorder,
     SemanticsBuilder, ShapeBorder, ShapeBorderClipper, ShapeDecoration, SnapshotController,
-    SnapshotMode, SnapshotWidget,
+    SnapshotMode, SnapshotPainter, SnapshotPainterHandle, SnapshotWidget,
     StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate, TableBorder, TileMode,
     lerp_shape_border,
 };

@@ -36,6 +36,14 @@ impl WidgetTree {
             .renders
             .get(render.0)
             .map_or([None, None], |render| repaint_sources(render.object.kind()));
+        if !self.snapshot_boundaries.is_empty() && self.snapshot_boundaries.contains(&render) {
+            sources[0] = self
+                .element_for_render(render)
+                .and_then(|element| self.elements.get(element.0))
+                .and_then(|element| super::painting::snapshot::configuration(element.widget.kind()))
+                .and_then(|config| config.painter.as_ref())
+                .map(crate::SnapshotPainterHandle::repaint_source);
+        }
         let ids = sources
             .each_ref()
             .map(|source| source.as_ref().map(DependencySource::id));
@@ -107,10 +115,10 @@ impl WidgetTree {
         let mut any = false;
         for (render, slots) in pending {
             if let Some(node) = self.renders.get_mut(render.0)
-                && matches!(
+                && (matches!(
                     node.object.kind(),
                     RenderKind::CustomPaint { .. } | RenderKind::TextField(_)
-                )
+                ) || self.snapshot_boundaries.contains(&render))
             {
                 if let Some(recording) = node
                     .text_field_state_mut()

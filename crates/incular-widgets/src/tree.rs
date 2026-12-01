@@ -2016,6 +2016,7 @@ pub struct WidgetTree {
     snapshot_boundaries: FastHashSet<RenderObjectId>,
     frozen_snapshots: FastHashMap<RenderObjectId, painting::snapshot::FrozenSnapshot>,
     snapshot_platform_errors: FastHashSet<RenderObjectId>,
+    snapshot_live_pictures: FastHashMap<RenderObjectId, incular_rendering::LayerId>,
     snapshot_live_fallbacks: FastHashMap<RenderObjectId, crate::painting_effects::SnapshotConfig>,
     text_engine: RefCell<TextEngine>,
     editable_target_platform: incular_config::TargetPlatform,

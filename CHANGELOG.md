@@ -713,7 +713,9 @@ a version and date when publishing.
 
 - SnapshotWidget can freeze child paint into one retained WGPU image.
   SnapshotController controls live painting and recapture; the widget
-  respects device-pixel ratio, autoresize, and platform-view policies.
+  respects device-pixel ratio, autoresize, and platform-view policies. Custom
+  SnapshotPainter delegates paint live or cached content and can request
+  repaint without a new capture.
 
 - A retained widget now runs its pending dependency callback after a
   move even when its build itself has no inherited dependency.

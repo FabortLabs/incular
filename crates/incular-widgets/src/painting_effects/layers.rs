@@ -40,6 +40,8 @@ pub struct SnapshotWidget {
     autoresize: bool,
     #[builder(default)]
     mode: SnapshotMode,
+    #[builder(default, setter(strip_option))]
+    painter: Option<super::SnapshotPainterHandle>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +52,7 @@ pub(crate) struct SnapshotConfig {
     pub(crate) pixel_ratio: f64,
     pub(crate) autoresize: bool,
     pub(crate) mode: SnapshotMode,
+    pub(crate) painter: Option<super::SnapshotPainterHandle>,
 }
 
 impl SnapshotWidget {
@@ -60,6 +63,7 @@ impl SnapshotWidget {
             controller: None,
             autoresize: false,
             mode: SnapshotMode::Normal,
+            painter: None,
         }
     }
 
@@ -90,13 +94,20 @@ impl SnapshotWidget {
         self.mode = mode;
         self
     }
+
+    #[must_use]
+    pub fn painter(mut self, painter: super::SnapshotPainterHandle) -> Self {
+        self.painter = Some(painter);
+        self
+    }
 }
 
 impl From<SnapshotWidget> for Widget {
     fn from(value: SnapshotWidget) -> Self {
-        let Some(controller) = value.controller else {
+        if value.controller.is_none() && value.painter.is_none() {
             return crate::layout::RepaintBoundary::new(value.child).into();
-        };
+        }
+        let controller = value.controller.unwrap_or_default();
         crate::Builder::new(move |context| {
             let revision = controller.track_revision();
             let allow = controller.allow_snapshotting();
@@ -115,6 +126,7 @@ impl From<SnapshotWidget> for Widget {
                     pixel_ratio,
                     autoresize: value.autoresize,
                     mode: value.mode,
+                    painter: value.painter.clone(),
                 }),
             )
         })

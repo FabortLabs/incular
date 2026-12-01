@@ -1767,7 +1767,11 @@ impl WidgetTree {
         let capture = if needs_snapshot {
             match self.begin_snapshot_paint(id) {
                 snapshot::SnapshotPaint::Retained => return,
-                snapshot::SnapshotPaint::Live => None,
+                snapshot::SnapshotPaint::Live(Some(painter)) => {
+                    self.paint_snapshot_live(id, &painter);
+                    return;
+                }
+                snapshot::SnapshotPaint::Live(None) => None,
                 snapshot::SnapshotPaint::Capture(config) => Some(config),
             }
         } else {
@@ -3267,6 +3271,7 @@ fn painted_bounds(commands: &[PaintCommand], size: Size) -> Rect {
             PaintCommand::RRect { rrect, .. } | PaintCommand::Border { rrect, .. } => {
                 Some(rrect.rect)
             }
+            PaintCommand::LayerImage { destination, .. } => Some(*destination),
             PaintCommand::FillPath { path, .. } => path.tight_bounds(),
             PaintCommand::StrokePath { path, stroke, .. } => path.tight_bounds().map(|rect| {
                 let margin = stroke.width.max(0.) * 0.5 * stroke.miter_limit.max(1.);

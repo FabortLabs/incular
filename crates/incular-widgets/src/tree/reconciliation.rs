@@ -1132,7 +1132,6 @@ impl WidgetTree {
             #[cfg(feature = "devtools")]
             dev: ElementDevData::default(),
         }));
-        self.sync_custom_painter_repaint(RenderObjectId(render));
         self.sync_detector_navigation(id);
         self.note_mounted_autofocus(id, &widget);
         self.register_autofill_element(id, &widget);
@@ -1140,6 +1139,7 @@ impl WidgetTree {
         debug_assert!(previous.is_none(), "a render belongs to only one element");
         self.register_global_key(id, &widget);
         self.retrack(id);
+        self.sync_custom_painter_repaint(RenderObjectId(render));
         self.inherited_consumers.insert(
             build_context.consumer_id(),
             (id, InheritedDependencyKind::Build),
@@ -1677,11 +1677,15 @@ impl WidgetTree {
         }
         let old_snapshot = super::painting::snapshot::configuration(old.kind());
         let new_snapshot = super::painting::snapshot::configuration(widget.kind());
-        if old_snapshot != new_snapshot {
+        let snapshot_descriptor_changed = old_snapshot != new_snapshot;
+        if snapshot_descriptor_changed {
+            self.rebind_snapshot_controller(render, old_snapshot, new_snapshot);
             if new_snapshot.is_none() {
                 self.forget_frozen_snapshot(render);
             }
-            self.mark_render_dirty(render, DirtyFlags::PAINT, false);
+            if super::painting::snapshot::configuration_needs_paint(old_snapshot, new_snapshot) {
+                self.mark_render_dirty(render, DirtyFlags::PAINT, false);
+            }
         }
         self.sync_custom_painter_repaint(render);
         // Semantic configuration lives on the widget and is inherited by
@@ -1716,6 +1720,9 @@ impl WidgetTree {
         self.sync_detector_navigation(id);
         self.note_updated_autofocus(id, &old, widget);
         self.retrack(id);
+        if snapshot_descriptor_changed {
+            self.sync_custom_painter_repaint(render);
+        }
         if let WidgetKind::Button(spec) = widget.kind()
             && let Some(interaction) = spec.interaction.as_ref()
             && let Some(button) = self
@@ -4456,8 +4463,8 @@ impl WidgetTree {
             _ => {}
         }
         if !measuring_sliver || !scoped {
-            if let Some(snapshot) = self.frozen_snapshots.get(&render) {
-                self.compositor.set_children(object.layers.root, vec![snapshot.picture]);
+            if let Some(picture) = self.snapshot_output_picture(render) {
+                self.compositor.set_children(object.layers.root, vec![picture]);
             } else {
                 let overlay = editable_overlay_child_layer(&self.renders, node);
                 object.layers.set_render_children(&mut self.compositor, object.kind(), child_layers, overlay);

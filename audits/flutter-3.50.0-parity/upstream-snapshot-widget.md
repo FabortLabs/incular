@@ -94,9 +94,41 @@ host surface while retaining the native view's measured layout.
 
 The image path emits one composite picture; the exact Flutter layer
 tree count (:144) remains partial. DPR recapture is verified, but
-SnapshotPainter's image handle callback and its disposal hook (:103)
-remain partial. Painter invocation, replacement, and memory events
-(:64, :173, :334) remain open.
+the custom callback and previous-image release were completed in the
+next section.
 
 All five mounted snapshot checks and four neighboring WGPU text-contrast
 checks passed on the finalized code.
+
+### Custom painter lifecycle
+
+The custom painter now has separate live and image callbacks. A live
+delegate can omit the child entirely, or ask the tree to paint and
+record the real child. Its notification only refreshes the mounted
+picture. In image mode the notification can move or otherwise repaint
+the same captured image without rerunning the child or changing the
+capture identity. Replacing a painter of the same type can skip paint;
+changing concrete type safely repaints without comparing unlike types.
+
+The mounted fixtures cover the remaining callback cases:
+
+- :64: changing DPR while disabled leaves the live paint count at one.
+- :103: changing DPR with a snapshot replaces 100×100 with 200×200,
+  invalidates the previous owned recording, and invokes the image
+  callback again. WGPU actually draws the new capture when presented;
+  a custom delegate that omits the image does not need to allocate a
+  GPU texture. An ordinary repaint notification reuses the recording.
+- :173: replacing one concrete painter type with another works even
+  for a zero-sized enabled snapshot. Additional nonempty tests check
+  listener transfer and that a same-type false comparison skips paint.
+- :334: observed construction and disposal report one pair of events
+  for the concrete delegate, including when it is disposed through an
+  alias and both handles later drop.
+
+A replacement controller with the same allow policy leaves the image
+in place and moves invalidation to the new controller. The original
+controller's subsequent clear is ignored; the new one recaptures.
+
+Seventeen focused native controller, painter, and neighboring paint
+checks passed. Six mounted WGPU pixel checks passed as well, including
+an identical live/frozen frame and movement of the same cached image.

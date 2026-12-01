@@ -1,9 +1,12 @@
 use std::sync::Arc;
 
-use incular_rendering::{LayerId, LayerImageScene, PaintCommand};
+use incular_rendering::{LayerId, LayerImageScene};
 
 use super::*;
-use crate::{SnapshotMode, painting_effects::SnapshotConfig};
+use crate::{
+    SnapshotMode, SnapshotPainterHandle,
+    painting_effects::{SnapshotConfig, default_snapshot_picture},
+};
 
 pub(in crate::tree) struct FrozenSnapshot {
     pub(in crate::tree) picture: LayerId,
@@ -13,7 +16,7 @@ pub(in crate::tree) struct FrozenSnapshot {
 }
 
 pub(super) enum SnapshotPaint {
-    Live,
+    Live(Option<SnapshotPainterHandle>),
     Capture(SnapshotConfig),
     Retained,
 }
@@ -25,7 +28,71 @@ pub(in crate::tree) fn configuration(kind: &WidgetKind) -> Option<&SnapshotConfi
     }
 }
 
+pub(in crate::tree) fn configuration_needs_paint(
+    old: Option<&SnapshotConfig>,
+    next: Option<&SnapshotConfig>,
+) -> bool {
+    let (Some(old), Some(next)) = (old, next) else {
+        return old.is_some() != next.is_some();
+    };
+    old.allow != next.allow
+        || (old.controller == next.controller && old.revision != next.revision)
+        || old.pixel_ratio != next.pixel_ratio
+        || old.autoresize != next.autoresize
+        || old.mode != next.mode
+        || match (&old.painter, &next.painter) {
+            (Some(old), Some(next)) => next.should_repaint(old),
+            (None, None) => false,
+            _ => true,
+        }
+}
+
 impl WidgetTree {
+    pub(in crate::tree) fn rebind_snapshot_controller(
+        &mut self,
+        id: RenderObjectId,
+        old: Option<&SnapshotConfig>,
+        next: Option<&SnapshotConfig>,
+    ) {
+        let (Some(old), Some(next)) = (old, next) else {
+            return;
+        };
+        if old.controller == next.controller || old.allow != next.allow {
+            return;
+        }
+        // Replacing the notification owner with the same policy neither
+        // changes the capture nor fires a paint. Future clear now belongs
+        // to the new owner, even if no frame paints between the two.
+        let rebind = |config: &mut SnapshotConfig| {
+            config.controller = next.controller.clone();
+            config.revision = next.revision;
+        };
+        if let Some(snapshot) = self.frozen_snapshots.get_mut(&id) {
+            rebind(&mut snapshot.config);
+        }
+        if let Some(fallback) = self.snapshot_live_fallbacks.get_mut(&id) {
+            rebind(fallback);
+        }
+    }
+
+    pub(in crate::tree) fn snapshot_output_picture(&self, id: RenderObjectId) -> Option<LayerId> {
+        if self.frozen_snapshots.is_empty() && self.snapshot_live_pictures.is_empty() {
+            return None;
+        }
+        self.frozen_snapshots
+            .get(&id)
+            .map(|snapshot| snapshot.picture)
+            .or_else(|| self.snapshot_live_pictures.get(&id).copied())
+    }
+
+    fn release_live_snapshot_picture(&mut self, id: RenderObjectId) -> bool {
+        if let Some(layer) = self.snapshot_live_pictures.remove(&id) {
+            self.compositor.remove(layer);
+            return true;
+        }
+        false
+    }
+
     pub(in crate::tree) fn release_frozen_snapshot(&mut self, id: RenderObjectId) -> bool {
         if let Some(old) = self.frozen_snapshots.remove(&id) {
             self.compositor.remove(old.picture);
@@ -36,6 +103,7 @@ impl WidgetTree {
 
     pub(in crate::tree) fn forget_frozen_snapshot(&mut self, id: RenderObjectId) {
         self.release_frozen_snapshot(id);
+        self.release_live_snapshot_picture(id);
         if !self.snapshot_live_fallbacks.is_empty() {
             self.snapshot_live_fallbacks.remove(&id);
         }
@@ -103,11 +171,12 @@ impl WidgetTree {
             self.snapshot_platform_errors.remove(&id);
         }
         let Some(element) = self.element_for_render(id) else {
-            return SnapshotPaint::Live;
+            return SnapshotPaint::Live(None);
         };
         let node = self.render_live(id, "snapshot render remains live");
         let root = node.object.layers.root;
         let size = node.size;
+        let paint_dirty = node.dirty.contains(DirtyFlags::PAINT);
         let config = configuration(
             self.element_live(element, "snapshot element remains live")
                 .widget
@@ -115,22 +184,24 @@ impl WidgetTree {
         )
         .cloned();
         let has_descriptor = config.is_some();
+        let painter = config.as_ref().and_then(|config| config.painter.clone());
         let Some(config) = config.filter(|config| config.allow) else {
             if !self.snapshot_live_fallbacks.is_empty() {
                 self.snapshot_live_fallbacks.remove(&id);
             }
             let had_frozen = self.release_frozen_snapshot(id);
+            let discarded_live = painter.is_none() && self.release_live_snapshot_picture(id);
             let detached_empty = has_descriptor
                 && self
                     .compositor
                     .layer(root)
                     .is_some_and(|(_, children)| children.is_empty());
-            if had_frozen || detached_empty {
+            if had_frozen || detached_empty || discarded_live {
                 // An empty enabled snapshot detached its child without
                 // creating a resource that would be present here.
                 self.sync_render_children(element);
             }
-            return SnapshotPaint::Live;
+            return SnapshotPaint::Live(painter);
         };
 
         if size.width <= 0.
@@ -139,6 +210,7 @@ impl WidgetTree {
             || !size.height.is_finite()
         {
             self.release_frozen_snapshot(id);
+            self.release_live_snapshot_picture(id);
             self.compositor.set_children(root, Vec::new());
             self.finish_retained_snapshot_paint(id);
             return SnapshotPaint::Retained;
@@ -147,7 +219,10 @@ impl WidgetTree {
         if let Some(previous) = self.snapshot_live_fallbacks.get_mut(&id) {
             if previous.controller != config.controller || previous.revision == config.revision {
                 *previous = config;
-                return SnapshotPaint::Live;
+                if painter.is_none() && self.release_live_snapshot_picture(id) {
+                    self.sync_render_children(element);
+                }
+                return SnapshotPaint::Live(painter);
             }
             self.snapshot_live_fallbacks.remove(&id);
         }
@@ -158,10 +233,13 @@ impl WidgetTree {
                 && old.config.pixel_ratio == config.pixel_ratio
                 && (!config.autoresize || old.image.logical_size() == size);
             if valid {
+                let repaint = old.destination_size != size
+                    || (paint_dirty && (old.config.painter.is_some() || config.painter.is_some()));
                 old.config = config;
-                if old.destination_size != size {
+                if repaint {
                     old.destination_size = size;
-                    let (display, bounds) = image_picture(old.image.clone(), size);
+                    let (display, bounds) =
+                        image_picture(&old.image, size, old.config.painter.as_ref());
                     self.compositor.update_picture(old.picture, display, bounds);
                 }
                 self.finish_retained_snapshot_paint(id);
@@ -170,6 +248,7 @@ impl WidgetTree {
         }
 
         self.release_frozen_snapshot(id);
+        self.release_live_snapshot_picture(id);
         self.sync_render_children(element);
         SnapshotPaint::Capture(config)
     }
@@ -190,7 +269,11 @@ impl WidgetTree {
                     self.snapshot_platform_errors.insert(id);
                 }
                 SnapshotMode::Permissive => {
+                    let painter = config.painter.clone();
                     self.snapshot_live_fallbacks.insert(id, config);
+                    if let Some(painter) = painter {
+                        self.paint_snapshot_live(id, &painter);
+                    }
                 }
                 SnapshotMode::Forced => unreachable!(),
             }
@@ -207,7 +290,7 @@ impl WidgetTree {
         else {
             return;
         };
-        let (display, bounds) = image_picture(image.clone(), size);
+        let (display, bounds) = image_picture(&image, size, config.painter.as_ref());
         let picture = self.compositor.create_picture(display, bounds);
         self.compositor.set_children(root, vec![picture]);
         self.frozen_snapshots.insert(
@@ -220,11 +303,78 @@ impl WidgetTree {
             },
         );
     }
+    /// Invoke the live delegate before capturing any child commands. A
+    /// painter can omit the child entirely or reuse its recorded output.
+    pub(super) fn paint_snapshot_live(
+        &mut self,
+        id: RenderObjectId,
+        painter: &SnapshotPainterHandle,
+    ) {
+        let node = self.render_live(id, "live snapshot render remains live");
+        let root = node.object.layers.root;
+        let size = node.size;
+        let element = self
+            .element_for_render(id)
+            .expect("snapshot render has a mounted element");
+        if size.width <= 0.
+            || size.height <= 0.
+            || !size.width.is_finite()
+            || !size.height.is_finite()
+        {
+            self.release_live_snapshot_picture(id);
+            self.compositor.set_children(root, Vec::new());
+            self.finish_retained_snapshot_paint(id);
+            return;
+        }
+        let previous_picture = self.snapshot_live_pictures.remove(&id);
+        let mut recorded: Option<DisplayList> = None;
+        let mut paint_child = || {
+            if let Some(recorded) = &recorded {
+                return recorded.clone();
+            }
+            self.sync_render_children(element);
+            let children =
+                visible_paint_children(self.render_live(id, "live snapshot render remains live"))
+                    .to_vec();
+            for child in children {
+                self.paint_render(child);
+            }
+            let bounds = Rect::from_origin_size(Offset::ZERO, size);
+            let display = self
+                .compositor
+                .record_offset_layer_for_image(root, bounds, 1.)
+                .map_or_else(DisplayList::new, |scene| scene.display_list().clone());
+            recorded = Some(display.clone());
+            display
+        };
+        let result = painter.paint(size, &mut paint_child);
+        let bounds = painted_bounds(result.commands(), size);
+        let picture = if let Some(picture) = previous_picture {
+            self.compositor
+                .update_picture_if_changed(picture, &result, bounds);
+            picture
+        } else {
+            self.compositor.create_picture(result, bounds)
+        };
+        self.compositor.set_children(root, vec![picture]);
+        self.snapshot_live_pictures.insert(id, picture);
+        self.finish_retained_snapshot_paint(id);
+    }
 }
 
-fn image_picture(image: Arc<LayerImageScene>, size: Size) -> (DisplayList, Rect) {
-    let destination = Rect::from_origin_size(Offset::ZERO, size);
-    let mut display_list = DisplayList::new();
-    display_list.push(PaintCommand::LayerImage { image, destination });
-    (display_list, destination)
+fn image_picture(
+    image: &Arc<LayerImageScene>,
+    size: Size,
+    painter: Option<&SnapshotPainterHandle>,
+) -> (DisplayList, Rect) {
+    if let Some(painter) = painter {
+        let display = painter.paint_snapshot(size, image);
+        let bounds = painted_bounds(display.commands(), size);
+        (display, bounds)
+    } else {
+        (
+            default_snapshot_picture(size, image.clone()),
+            Rect::from_origin_size(Offset::ZERO, size),
+        )
+    }
 }
