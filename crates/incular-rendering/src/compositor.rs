@@ -1336,8 +1336,9 @@ impl LayerTree {
     pub fn create_color_filter(&mut self, filter: ColorFilter) -> LayerId {
         self.insert(LayerKind::ColorFilter { filter: Box::new(filter) })
     }
-    /// When source-bounded, a filter can recolor transparent pixels inside
-    /// the source geometry but must not paint beyond its edges.
+    /// A source-bounded filter runs on each image draw before geometric
+    /// coverage. Other commands are untouched. Otherwise the filter treats
+    /// all children as a single isolated source.
     pub fn create_color_filter_with_bounds(
         &mut self,
         filter: ColorFilter,
@@ -2222,8 +2223,8 @@ impl LayerTree {
         self.scene_dirty = true;
         true
     }
-    /// Changes clipping policy without touching the filter or its cached
-    /// source pixels. Returns whether the retained scene needs rebuilding.
+    /// Switches between image-paint filtering and isolated filtering.
+    /// Returns whether the retained scene needs rebuilding.
     pub fn set_color_filter_source_bounded(&mut self, id: LayerId, bounded: bool) -> bool {
         let Some(layer) = self.layers.get_mut(id.0) else {
             return false;
@@ -3488,52 +3489,23 @@ impl LayerTree {
                 }
             }
             LayerKind::ColorFilter { filter } => {
-                let bounded = layer.color_filter_source_bounded && filter.apply([0.; 4])[3] > 0.;
-                let clip = if bounded {
-                    let Some(local) = self.effect_source_bounds(id, Transform::IDENTITY) else {
-                        return;
-                    };
-                    let Some(shape) = world_transform.try_transform_rect_bbox(local) else {
-                        return;
-                    };
-                    let visible = match clip {
-                        Some(active) => active.intersection(shape),
-                        None => Some(shape),
-                    };
-                    if visible.is_none() {
-                        return;
-                    }
-                    // Source bounds may change when a child changes its fit,
-                    // so do not reuse the stable-geometry clip-path memo.
-                    out.push(match clip_space(world_transform) {
-                        ClipSpace::General => PaintCommand::PushClipPath {
-                            path: Arc::new(rect_as_path(local).transformed(world_transform)),
-                            fill_rule: FillRule::NonZero,
-                            coverage: ClipCoverage::HardEdge,
-                            isolation: None,
-                        },
-                        _ => PaintCommand::PushClip { rect: shape },
-                    });
-                    visible
+                if layer.color_filter_source_bounded {
+                    out.push(PaintCommand::PushImageColorFilter { filter: *filter });
                 } else {
-                    clip
-                };
-                let bounds = self
-                    .effect_source_bounds(id, world_transform)
-                    .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
-                out.push(PaintCommand::PushColorFilter {
-                    layer: id,
-                    filter: *filter,
-                    generation: self.subtree_generation(id),
-                    bounds,
-                });
+                    let bounds = self
+                        .effect_source_bounds(id, world_transform)
+                        .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
+                    out.push(PaintCommand::PushColorFilter {
+                        layer: id,
+                        filter: *filter,
+                        generation: self.subtree_generation(id),
+                        bounds,
+                    });
+                }
                 self.visit_children(id, false, |tree, child| {
                     tree.flatten_layer(child, world_transform, clip, out)
                 });
                 out.push(PaintCommand::PopEffect);
-                if bounded {
-                    out.push(PaintCommand::PopClip);
-                }
             }
             LayerKind::Blend { mode } => {
                 let bounds = self

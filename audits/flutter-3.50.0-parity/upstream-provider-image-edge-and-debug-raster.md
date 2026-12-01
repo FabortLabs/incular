@@ -46,6 +46,25 @@ match the earlier probe. The Flutter probe and all four focused WGPU
 widget captures passed. This does not erase the cross-renderer
 fringe difference or add an upstream registration.
 
+## Color filtering preserves the geometric fringe
+
+An authored pinned check rotates an ordinary fitted (20×20) image in an
+800×600 view. The unfiltered opaque blue control and the `Src`-filtered
+green draw have the same alpha mask within Flutter. The filtered RGB is
+green wherever alpha is nonzero and black in clear pixels. The first WGPU
+comparison replaced all 80 fractional pixels with hard coverage. WGPU
+now applies the filter to each texture sample and multiplies geometric
+coverage afterward. The native filtered draw preserves every alpha from
+its own unfiltered control. Explicit outer opacity remains separate:
+zero image-paint opacity followed by opaque source replacement still
+renders green, and a surrounding half-opacity group reduces its
+interior to alpha 128.
+
+The previous hard-edge, no-halo and nine-slice controls still pass.
+This does not claim Flutter's exact cross-renderer edge alpha or add
+an upstream registration. Generic `ColorFiltered` continues to apply its
+filter to an isolated source, not to individual image samples.
+
 ## Fractional seams in repeated decoration images
 
 A pinned authored probe and WGPU capture place 8 × 8 blue tiles in
@@ -59,9 +78,8 @@ independently, matching the reference without altering explicit
 group Opacity. The transparent-source and actual group controls still
 produce different pixels.
 
-When a decoration uses a color filter or inversion, the current
-renderer still owns an isolated filter source; this comparison does
-not extend to filter-plus-repeat opacity. The pinned probe and 31
+Image-paint filters also run per draw now, but this particular
+fractional seam comparison does not cover filtered repeats. The pinned probe and 31
 focused native checks passed. This supplemental case does not add
 an upstream registration.
 

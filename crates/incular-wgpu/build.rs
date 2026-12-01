@@ -19,6 +19,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/clip_math.wgsl");
     println!("cargo:rerun-if-changed=src/artistic_blend.wgsl");
     println!("cargo:rerun-if-changed=src/image_mitchell.wgsl");
+    println!("cargo:rerun-if-changed=src/image_sampling.wgsl");
+    println!("cargo:rerun-if-changed=src/color_filter_math.wgsl");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
     let mut paths: Vec<_> = fs::read_dir(&source_dir)
         .expect("built-in shader directory")

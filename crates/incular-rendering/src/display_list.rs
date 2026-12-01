@@ -236,6 +236,9 @@ pub enum PaintCommand {
         generation: u64,
         bounds: Rect,
     },
+    /// Applies a paint color filter to each enclosed image sample before
+    /// geometric coverage. Non-image commands are not filtered.
+    PushImageColorFilter { filter: ColorFilter },
     /// Begins an isolated blend group. The source is emitted once and the
     /// compositor combines it with the destination in painter order.
     PushBlend {

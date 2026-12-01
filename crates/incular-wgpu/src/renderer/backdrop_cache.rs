@@ -232,6 +232,7 @@ impl WgpuRenderer {
                 sampling,
                 clip,
                 instances,
+                filter,
             } if visible(*clip) => {
                 let mut header = Header::new(2, *clip);
                 for instance in instances {
@@ -240,6 +241,10 @@ impl WgpuRenderer {
                         if header.write(hasher) {
                             image.hash(hasher);
                             sampling.hash(hasher);
+                            filter.is_some().hash(hasher);
+                            if let Some(filter) = filter {
+                                hasher.write(bytemuck::bytes_of(&filter.params));
+                            }
                         }
                         hasher.write(bytemuck::bytes_of(instance));
                     }

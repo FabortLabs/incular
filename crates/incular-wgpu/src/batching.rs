@@ -74,6 +74,7 @@ impl BatchPlan {
                 | PaintCommand::PushMorphology { .. }
                 | PaintCommand::PushDropShadow { .. }
                 | PaintCommand::PushColorFilter { .. }
+                | PaintCommand::PushImageColorFilter { .. }
                 | PaintCommand::PushBlend { .. }
                 | PaintCommand::PushShaderMask { .. }
                 | PaintCommand::PushBackdropFilter { .. }

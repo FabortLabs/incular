@@ -84,6 +84,7 @@ pub(crate) fn find_effect_end(
             | PaintCommand::PushMorphology { .. }
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
+            | PaintCommand::PushImageColorFilter { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
@@ -252,10 +253,18 @@ pub(crate) fn display_list_composition_bounds(
                 };
                 add_composition_bounds(&mut bounds, candidate);
             }
-            PaintCommand::HardEdgeRect { rect, .. }
-            | PaintCommand::Image {
-                destination: rect, ..
+            PaintCommand::Image {
+                destination, is_anti_alias, ..
+            } => {
+                let world = transform.transform_rect_bbox(*destination);
+                let bounds_with_coverage = if *is_anti_alias {
+                    uniform_outset(world, 1. / scale)
+                } else {
+                    world
+                };
+                add_composition_bounds(&mut bounds, bounds_with_coverage);
             }
+            PaintCommand::HardEdgeRect { rect, .. }
             | PaintCommand::LayerImage {
                 destination: rect, ..
             } => add_composition_bounds(&mut bounds, transform.transform_rect_bbox(*rect)),
@@ -377,6 +386,7 @@ pub(crate) fn display_list_composition_bounds(
             | PaintCommand::PushClipPath { .. }
             | PaintCommand::PopClip
             | PaintCommand::PopOpacity
+            | PaintCommand::PushImageColorFilter { .. }
             | PaintCommand::PopEffect => {}
         }
     }

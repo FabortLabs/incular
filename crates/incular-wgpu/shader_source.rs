@@ -2,9 +2,32 @@
 
 pub fn with_shared_functions(name: &str, base: String) -> String {
     let shared = match name {
-        "blend_shader" | "color_matrix_shader" => include_str!("src/artistic_blend.wgsl"),
+        "blend_shader" => include_str!("src/artistic_blend.wgsl"),
+        "color_matrix_shader" => {
+            return format!(
+                "{base}\n{}\n{}",
+                include_str!("src/artistic_blend.wgsl"),
+                include_str!("src/color_filter_math.wgsl")
+            );
+        }
         "composite_shader" => include_str!("src/clip_math.wgsl"),
-        "image_shader" | "resample_shader" => include_str!("src/image_mitchell.wgsl"),
+        "resample_shader" => include_str!("src/image_mitchell.wgsl"),
+        "image_shader" => {
+            return format!(
+                "{base}\n{}\n{}",
+                include_str!("src/image_sampling.wgsl"),
+                include_str!("src/image_mitchell.wgsl")
+            );
+        }
+        "filtered_image_shader" => {
+            return format!(
+                "{base}\n{}\n{}\n{}\n{}",
+                include_str!("src/image_sampling.wgsl"),
+                include_str!("src/image_mitchell.wgsl"),
+                include_str!("src/artistic_blend.wgsl"),
+                include_str!("src/color_filter_math.wgsl"),
+            );
+        }
         _ => return base,
     };
     format!("{base}\n{shared}")
@@ -19,6 +42,7 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
                 | "rrect_shader"
                 | "path_shader"
                 | "image_shader"
+                | "filtered_image_shader"
                 | "text_shader"
                 | "composite_shader"
         )

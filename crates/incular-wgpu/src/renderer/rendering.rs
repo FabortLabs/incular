@@ -180,7 +180,9 @@ impl WgpuRenderer {
             let pipeline = match batch {
                 DrawBatch::Rectangles { .. } => &self.rectangle_pipeline,
                 DrawBatch::Glyphs { clear, .. } => self.glyph_pipeline(*clear),
-                DrawBatch::Images { .. } => &self.image_pipeline,
+                DrawBatch::Images { filter, .. } => {
+                    if filter.is_some() { &self.filtered_image_pipeline } else { &self.image_pipeline }
+                }
                 DrawBatch::RoundedRects { instances, .. } => {
                     if instances.iter().any(is_square_rect) {
                         self.square_rect_pipeline.get_for(stenciled)?;
@@ -412,16 +414,22 @@ impl WgpuRenderer {
                     image,
                     sampling,
                     instances,
+                    filter,
                     ..
                 } if !instances.is_empty() => {
                     let start = image_offset;
                     image_offset +=
                         (instances.len() * std::mem::size_of::<GpuImageInstance>()) as u64;
-                    let Some(bind_group) = self.image_bind_group(*image, *sampling) else {
-                        continue;
-                    };
-                    pass.set_pipeline(self.image_pipeline.get_for(stenciled)?);
-                    pass.set_bind_group(0, bind_group, &[]);
+                    if let Some(filter) = filter {
+                        pass.set_pipeline(self.filtered_image_pipeline.get_for(stenciled)?);
+                        pass.set_bind_group(0, &filter.binding, &[]);
+                    } else {
+                        let Some(bind_group) = self.image_bind_group(*image, *sampling) else {
+                            continue;
+                        };
+                        pass.set_pipeline(self.image_pipeline.get_for(stenciled)?);
+                        pass.set_bind_group(0, bind_group, &[]);
+                    }
                     if !quad_bound {
                         quad_bound = true;
                         pass.set_vertex_buffer(0, self.mesh.slice(..));

@@ -32,6 +32,7 @@ pub struct WgpuRenderer {
     pub(super) text_pipeline: DeferredPipeline,
     pub(super) clear_text_pipeline: DeferredPipeline,
     pub(super) image_pipeline: DeferredPipeline,
+    pub(super) filtered_image_pipeline: DeferredPipeline,
     pub(super) rounded_rect_pipeline: DeferredPipeline,
     pub(super) square_rect_pipeline: DeferredPipeline,
     pub(super) path_pipeline: DeferredPipeline,
@@ -123,6 +124,7 @@ pub struct WgpuRenderer {
     /// Opacity of the folded layers enclosing the commands being lowered:
     /// applied to the one image such layers contain. 1 outside them.
     pub(super) content_opacity: f32,
+    pub(super) image_paint_filter: Option<incular_painting::ColorFilter>,
     /// This frame's backdrop captures in paint order, keyed for sharing.
     pub(super) backdrop_captures: incular_painting::BackdropCaptures,
     /// The render target lowering is painting into, for backdrop sharing:
@@ -382,6 +384,7 @@ impl WgpuRenderer {
             text_pipeline: pipelines.text_pipeline.clone(),
             clear_text_pipeline: pipelines.clear_text_pipeline.clone(),
             image_pipeline: pipelines.image_pipeline.clone(),
+            filtered_image_pipeline: pipelines.filtered_image_pipeline.clone(),
             rounded_rect_pipeline: pipelines.rounded_rect_pipeline.clone(),
             square_rect_pipeline: pipelines.square_rect_pipeline.clone(),
             path_pipeline: pipelines.path_pipeline.clone(),
@@ -457,6 +460,7 @@ impl WgpuRenderer {
             target_origin: Offset::ZERO,
             offscreen_nesting_depth: 0,
             content_opacity: 1.,
+            image_paint_filter: None,
             backdrop_captures: incular_painting::BackdropCaptures::new(),
             backdrop_scope: 0,
             next_backdrop_scope: 0,

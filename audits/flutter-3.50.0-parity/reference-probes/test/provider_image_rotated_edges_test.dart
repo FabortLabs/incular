@@ -120,6 +120,95 @@ void main() {
     }
   });
 
+  testWidgets('A source color filter preserves the rotated image coverage', (
+    WidgetTester tester,
+  ) async {
+    final provider = await blueProvider(tester);
+    final key = GlobalKey();
+    Future<Uint8List> draw(
+      ui.ColorFilter? filter, {
+      double paintOpacity = 1,
+      double enclosingOpacity = 1,
+    }) async {
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: Transform.rotate(
+            angle: math.pi / 180,
+            child: Opacity(
+              opacity: enclosingOpacity,
+              child: Center(
+                child: SizedBox.square(
+                  dimension: 100,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      image: DecorationImage(
+                        image: provider,
+                        fit: BoxFit.none,
+                        scale: 5,
+                        colorFilter: filter,
+                        opacity: paintOpacity,
+                        isAntiAlias: true,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final boundary =
+          key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = (await tester.runAsync(() => boundary.toImage()))!;
+      final bytes = (await tester.runAsync(
+        () => image.toByteData(format: ui.ImageByteFormat.rawStraightRgba),
+      ))!;
+      image.dispose();
+      return bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
+    }
+
+    final plain = await draw(null);
+    final filtered = await draw(
+      const ui.ColorFilter.mode(Color(0xff00ff00), ui.BlendMode.src),
+    );
+    var mixed = 0;
+    var opaque = 0;
+    var mismatch = 0;
+    for (var i = 0; i < plain.length; i += 4) {
+      final alpha = plain[i + 3];
+      if (filtered[i + 3] != alpha ||
+          filtered[i] != 0 ||
+          filtered[i + 1] != (alpha == 0 ? 0 : 255) ||
+          filtered[i + 2] != 0) {
+        mismatch++;
+      }
+      if (alpha == 255) {
+        opaque++;
+      } else if (alpha != 0) {
+        mixed++;
+      }
+    }
+    expect(opaque, greaterThan(0));
+    expect(mixed, greaterThan(0));
+    expect(mismatch, 0, reason: 'opaque=$opaque, fractional=$mixed');
+
+    final faded = await draw(
+      const ui.ColorFilter.mode(Color(0xff00ff00), ui.BlendMode.src),
+      paintOpacity: 0,
+      enclosingOpacity: 0.5,
+    );
+    final center = (300 * 800 + 400) * 4;
+    expect(faded[center + 3], 128);
+    expect(faded[center + 1], 255);
+    for (var i = 3; i < plain.length; i += 4) {
+      final expected = filtered[i] * 128 / 255;
+      if ((faded[i] - expected).abs() > 1) {
+        fail('Enclosing opacity differed at pixel ${i ~/ 4}');
+      }
+    }
+  });
+
   testWidgets('Rotated nine-slice does not shade patch boundaries', (
     WidgetTester tester,
   ) async {

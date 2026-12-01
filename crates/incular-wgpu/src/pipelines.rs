@@ -171,10 +171,11 @@ pub(crate) struct GpuBlurParams {
     pub(crate) weights: [f32; BLUR_WEIGHT_SLOTS],
 }
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuColorMatrixParams {
     pub(crate) matrix: [f32; 20],
-    /// `ColorFilterStage::encoded`: stage code, blend mode code, padding.
+    /// Stage code, blend mode, enclosing image opacity bits (zero for the
+    /// offscreen filter), and padding.
     pub(crate) stage: [u32; 4],
     /// The premultiplied blend source of a blend stage.
     pub(crate) color: [f32; 4],
@@ -259,6 +260,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) text_pipeline: DeferredPipeline,
     pub(crate) clear_text_pipeline: DeferredPipeline,
     pub(crate) image_pipeline: DeferredPipeline,
+    pub(crate) filtered_image_pipeline: DeferredPipeline,
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
     pub(crate) square_rect_pipeline: DeferredPipeline,
     pub(crate) path_pipeline: DeferredPipeline,
@@ -303,6 +305,7 @@ impl SharedPipelineResources {
             &self.text_pipeline,
             &self.clear_text_pipeline,
             &self.image_pipeline,
+            &self.filtered_image_pipeline,
             &self.rounded_rect_pipeline,
             &self.square_rect_pipeline,
             &self.path_pipeline,
@@ -348,6 +351,7 @@ pub(crate) enum PipelineClass {
     Text,
     ClearText,
     Image,
+    FilteredImage,
     RoundedRect,
     /// Rounded-rectangle instances without corner radii: the same streams
     /// and bindings through a fragment stage with no rounded distance field.
@@ -522,6 +526,17 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             shader_module_label: "incular image pipeline",
             shader: IMAGE_SHADER,
             resources: ResourceSet::Images,
+            streams: VertexStreams::ImageInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::FilteredImage,
+            label: "incular filtered image pipeline",
+            shader_module_label: "incular filtered image pipeline",
+            shader: FILTERED_IMAGE_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
             streams: VertexStreams::ImageInstances,
             blend: ColorBlend::StraightAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
@@ -954,6 +969,7 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::Text
                 | PipelineClass::ClearText
                 | PipelineClass::Image
+                | PipelineClass::FilteredImage
                 | PipelineClass::RoundedRect
                 | PipelineClass::SquareRect
                 | PipelineClass::Path
@@ -1171,6 +1187,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     let text_pipeline = take_pipeline(PipelineClass::Text);
     let clear_text_pipeline = take_pipeline(PipelineClass::ClearText);
     let image_pipeline = take_pipeline(PipelineClass::Image);
+    let filtered_image_pipeline = take_pipeline(PipelineClass::FilteredImage);
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
     let square_rect_pipeline = take_pipeline(PipelineClass::SquareRect);
     let path_pipeline = take_pipeline(PipelineClass::Path);
@@ -1199,6 +1216,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         text_pipeline,
         clear_text_pipeline,
         image_pipeline,
+        filtered_image_pipeline,
         rounded_rect_pipeline,
         square_rect_pipeline,
         path_pipeline,

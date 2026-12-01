@@ -415,7 +415,7 @@ impl WgpuRenderer {
     pub(super) fn prepare_image_bind_groups(&mut self, batches: BatchSpan<'_>) {
         for batch in batches.iter() {
             if let DrawBatch::Images {
-                image, sampling, ..
+                image, sampling, filter: None, ..
             } = batch
             {
                 let already_bound = self
@@ -461,6 +461,44 @@ impl WgpuRenderer {
             }
         }
     }
+    pub(super) fn filtered_image_bind_group(
+        &self,
+        image: ImageId,
+        sampling: ImageSampling,
+        params: GpuColorMatrixParams,
+    ) -> Option<wgpu::BindGroup> {
+        let image = &self.image_cache.get(&image)?.resource;
+        let view = if sampling == ImageSampling::LinearMipmap {
+            &image.mips.as_ref()?.view
+        } else {
+            &image.resource.view
+        };
+        let sampler = self.image_samplers.get(&sampling)?;
+        let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("incular image paint filter parameters"),
+            contents: bytemuck::bytes_of(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("incular image paint filter"),
+            layout: &self.color_matrix_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        }))
+    }
+
     pub(super) fn image_bind_group(
         &self,
         image: ImageId,

@@ -419,3 +419,54 @@ fn a_source_filter_cannot_paint_a_halo_around_a_rotated_fitted_image() {
         assert_eq!(colored, expected, "pixel {index}");
     }
 }
+
+#[test]
+fn a_source_color_filter_preserves_rotated_image_geometric_coverage() {
+    use incular_core::Color;
+    use incular_image::MemoryImage;
+    use incular_rendering::{BlendMode, ColorFilter};
+    use incular_widgets::{BoxDecoration, BoxFit, Center, DecoratedBox, DecorationImage, SizedBox};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let mut image = DecorationImage::from_provider(MemoryImage::new(BLUE_PNG));
+    image.fit = Some(BoxFit::None);
+    image.scale = 5.;
+    image.is_anti_alias = true;
+    let box_with = |image: DecorationImage| {
+        Center::new(
+            DecoratedBox::new(SizedBox::square(100.)).decoration(BoxDecoration::new().image(image)),
+        )
+    };
+    let plain = rotated(&mut renderer, box_with(image.clone()));
+    image.color_filter = Some(ColorFilter::blend(
+        Color::rgba(0, 255, 0, 255),
+        BlendMode::Src,
+    ));
+    let filtered = rotated(&mut renderer, box_with(image.clone()));
+
+    let mut original_fringe = 0;
+    let mut filtered_fringe = 0;
+    let mut mismatches = 0;
+    for (before, after) in plain.chunks_exact(4).zip(filtered.chunks_exact(4)) {
+        let alpha = before[3];
+        original_fringe += usize::from(alpha > 0 && alpha < 255);
+        filtered_fringe += usize::from(after[3] > 0 && after[3] < 255);
+        let expected = [0, if alpha == 0 { 0 } else { 255 }, 0, alpha];
+        mismatches += usize::from(after != expected);
+    }
+    assert!(original_fringe > 0);
+    assert_eq!(
+        mismatches, 0,
+        "filtered image must keep the plain coverage exactly; fractional pixels {original_fringe} -> {filtered_fringe}"
+    );
+
+    image.opacity = 0.;
+    let faded = rotated(&mut renderer, incular_widgets::Opacity::new(0.5, box_with(image)));
+    assert_eq!(&faded[(300 * 800 + 400) * 4..][..4], &[0, 255, 0, 128]);
+    for (index, (colored, faded)) in filtered.chunks_exact(4).zip(faded.chunks_exact(4)).enumerate() {
+        let expected = f32::from(colored[3]) * 128. / 255.;
+        assert!((f32::from(faded[3]) - expected).abs() <= 1., "pixel {index}");
+    }
+}

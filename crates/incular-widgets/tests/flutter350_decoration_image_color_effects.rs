@@ -39,7 +39,7 @@ fn sample_center(commands: &[PaintCommand]) -> [u8; 4] {
     let mut rgb = None;
     for command in commands {
         match command {
-            PaintCommand::PushColorFilter { filter, .. } => scopes.push((*filter, 1.0)),
+            PaintCommand::PushImageColorFilter { filter } => scopes.push((*filter, 1.0)),
             PaintCommand::PushOpacity { alpha, .. } => {
                 scopes.push((ColorFilter::identity(), *alpha))
             }
@@ -101,7 +101,7 @@ fn an_inverted_decoration_does_not_filter_its_background() {
     let list = commands(red().invert_colors(true), true);
     let filter = list
         .iter()
-        .position(|item| matches!(item, PaintCommand::PushColorFilter { .. }))
+        .position(|item| matches!(item, PaintCommand::PushImageColorFilter { .. }))
         .unwrap();
     assert!(
         list[..filter]
@@ -118,15 +118,32 @@ fn a_filter_that_affects_transparent_pixels_is_bounded_to_the_image_draw() {
         BlendMode::Src,
     ));
     let list = commands(filtered, false);
-    let bounds = list
+    assert!(
+        !list
+            .iter()
+            .any(|item| matches!(item, PaintCommand::PushColorFilter { .. }))
+    );
+    let begin = list
         .iter()
-        .find_map(|item| match item {
-            PaintCommand::PushColorFilter { bounds, .. } => Some(*bounds),
-            _ => None,
-        })
+        .position(|item| matches!(item, PaintCommand::PushImageColorFilter { .. }))
         .unwrap();
+    let end = list
+        .iter()
+        .position(|item| matches!(item, PaintCommand::PopEffect))
+        .unwrap();
+    let [
+        PaintCommand::PushTransform { transform },
+        PaintCommand::Image { destination, .. },
+        PaintCommand::PopTransform,
+    ] = &list[begin + 1..end]
+    else {
+        panic!(
+            "filter must cover only the fitted image draw: {:?}",
+            &list[begin + 1..end]
+        );
+    };
     assert_eq!(
-        bounds,
+        transform.transform_rect_bbox(*destination),
         Rect::from_origin_size(Offset::new(7.5, 7.5), Size::new(1., 1.))
     );
 }

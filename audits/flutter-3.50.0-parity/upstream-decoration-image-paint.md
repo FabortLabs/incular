@@ -128,7 +128,10 @@ opacity, half-alpha source and source-in replacement, and opaque
 source replacement at zero opacity for both ordinary and nine-slice
 draws. A real rotated fitted-image readback checks that a filter
 capable of replacing transparent input cannot paint beyond the
-ordinary image footprint or into the rest of its allocated box.
+ordinary image footprint or into the rest of its allocated box. Later
+[rotated antialiasing controls](upstream-provider-image-edge-and-debug-raster.md#color-filtering-preserves-the-geometric-fringe)
+confirmed that the filter must run before geometric coverage, not
+through a hard clip around an isolated image layer.
 
 The directionality error at `:357` is still partial: Incular reports
 a typed image-direction error before painting, but does not reproduce

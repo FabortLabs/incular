@@ -451,6 +451,12 @@ impl WgpuRenderer {
                     }
                     self.ensure_gpu_image(image)?;
                     let clamp_to_source = *sampling == ImageSampling::LinearClamped;
+                    let paint_opacity = normalize_opacity(*opacity);
+                    let opacity = if self.image_paint_filter.is_some() {
+                        paint_opacity
+                    } else {
+                        self.content_opacity * paint_opacity
+                    };
                     let instance = image_instance(
                         *destination,
                         *source,
@@ -460,7 +466,7 @@ impl WgpuRenderer {
                         scale,
                         transform,
                     )
-                    .with_opacity(self.content_opacity * normalize_opacity(*opacity))
+                    .with_opacity(opacity)
                     .with_source_clamp(clamp_to_source)
                     .with_antialiased_edge(*is_anti_alias);
                     #[cfg(not(incular_d3d11))]
@@ -483,12 +489,22 @@ impl WgpuRenderer {
                     } else {
                         *sampling
                     };
+                    let filter_params = self.image_paint_filter.map(|filter| {
+                        let ([stage, mode], color) = filter.stage().encoded();
+                        GpuColorMatrixParams {
+                            matrix: filter.to_matrix(),
+                            stage: [stage, mode, self.content_opacity.to_bits(), 0],
+                            color,
+                        }
+                    });
                     append_image(
                         batches,
                         clip,
                         image.id(),
                         sampler,
                         instance.with_image_sampling(sampler, mip_lod),
+                        filter_params,
+                        |params| self.filtered_image_bind_group(image.id(), sampler, params),
                     );
                 }
                 PaintCommand::PushOpacity {
@@ -665,6 +681,18 @@ impl WgpuRenderer {
                         transform,
                     )?;
                     batches.extend(child);
+                    continue;
+                }
+                PaintCommand::PushImageColorFilter { filter } => {
+                    let end = find_effect_end(commands, command_index)?;
+                    let filter = self.image_paint_filter.map_or(*filter, |outer| filter.then(outer));
+                    let previous = self.image_paint_filter.replace(filter);
+                    let result = self.lower_commands_into(
+                        &commands[command_index + 1..end], scale, transform, clip, batches,
+                    );
+                    self.image_paint_filter = previous;
+                    result?;
+                    command_index = end.saturating_add(1);
                     continue;
                 }
                 PaintCommand::PushColorFilter {

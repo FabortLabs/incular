@@ -767,8 +767,9 @@ a version and date when publishing.
 - A sliver list prototype can share a local key with its first row.
   A measured prototype still has size but has no paint transform.
 
-- Decoration images apply opacity before color filtering and paint
-  inversion, without coloring pixels outside the drawn image.
+- Decoration images apply paint opacity before color filtering and
+  inversion, preserve antialiased edges, and do not color pixels
+  outside the draw.
 
 - Opt-in debug padding draws the physical padding of reversed slivers
   without adding a border to normal painting.

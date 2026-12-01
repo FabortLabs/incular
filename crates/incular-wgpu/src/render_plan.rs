@@ -57,6 +57,11 @@ pub(crate) enum BlendSource {
     /// blended over the group being painted.
     Effect,
 }
+#[derive(Debug)]
+pub(crate) struct ImagePaintFilter {
+    pub(crate) params: GpuColorMatrixParams,
+    pub(crate) binding: wgpu::BindGroup,
+}
 #[derive(Clone, Debug)]
 pub(crate) enum DrawBatch {
     Rectangles {
@@ -74,6 +79,7 @@ pub(crate) enum DrawBatch {
         sampling: ImageSampling,
         clip: ClipState,
         instances: Vec<GpuImageInstance>,
+        filter: Option<std::sync::Arc<ImagePaintFilter>>,
     },
     RoundedRects {
         clip: ClipState,
@@ -763,24 +769,37 @@ pub(crate) fn append_image(
     image: ImageId,
     sampling: ImageSampling,
     instance: GpuImageInstance,
+    filter_params: Option<GpuColorMatrixParams>,
+    make_binding: impl FnOnce(GpuColorMatrixParams) -> Option<wgpu::BindGroup>,
 ) {
     if let Some(DrawBatch::Images {
         image: old_image,
         sampling: old_sampling,
         clip: old_clip,
         instances,
+        filter,
     }) = batches.last_mut()
         && *old_image == image
         && *old_sampling == sampling
         && *old_clip == clip
+        && filter.as_ref().map(|filter| filter.params) == filter_params
     {
         instances.push(instance);
     } else {
+        let filter = if let Some(params) = filter_params {
+            let Some(binding) = make_binding(params) else {
+                return;
+            };
+            Some(std::sync::Arc::new(ImagePaintFilter { params, binding }))
+        } else {
+            None
+        };
         batches.push(DrawBatch::Images {
             image,
             sampling,
             clip,
             instances: vec![instance],
+            filter,
         });
     }
 }
