@@ -7642,3 +7642,8 @@ packages/flutter/test/widgets/router_test.dart	464	ChildBackButtonDispatcher can
 packages/flutter/test/widgets/router_test.dart	1407	`didUpdateWidget` test	paired-match	upstream-router-navigator-dispatch.md
 packages/flutter/test/widgets/router_restoration_test.dart	10	Router state restoration without RouteInformationProvider	paired-match	upstream-router-restoration.md
 packages/flutter/test/widgets/router_restoration_test.dart	47	Router state restoration with RouteInformationProvider	paired-match	upstream-router-restoration.md
+packages/flutter/test/widgets/inherited_test.dart	167	Update inherited when reparenting state	paired-match	upstream-inherited-reparent.md
+packages/flutter/test/widgets/inherited_test.dart	422	Inherited widget notifies descendants when descendant previously failed to find a match	paired-match	upstream-inherited-reparent.md
+packages/flutter/test/widgets/inherited_test.dart	448	Inherited widget doesn't notify descendants when descendant did not previously fail to find a match and had no dependencies	paired-match	upstream-inherited-reparent.md
+packages/flutter/test/widgets/inherited_test.dart	471	Inherited widget does notify descendants when descendant did not previously fail to find a match but did have other dependencies	paired-match	upstream-inherited-reparent.md
+packages/flutter/test/widgets/inherited_test.dart	498	BuildContext.getInheritedWidgetOfExactType doesn't create a dependency	paired-match	upstream-inherited-reparent.md

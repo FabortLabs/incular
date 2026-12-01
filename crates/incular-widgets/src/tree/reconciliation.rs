@@ -687,6 +687,7 @@ impl WidgetTree {
             let render_consumer = element.render_context.consumer_id();
             let old_build = element.build_context.clone();
             let old_render = element.render_context.clone();
+            let had_inherited_build_dependencies = old_build.dependency_count() != 0;
             let widget = element.widget.clone();
             let render = element.render;
             let children = element.children.clone();
@@ -748,7 +749,13 @@ impl WidgetTree {
                 } else if let Some(aux) = element.auxiliary_state.as_mut() {
                     aux.indexed_visibility = None;
                 }
-                element.reset_layout_builder_state();
+                // Reactivation replaces inherited contexts but does not
+                // rebuild a consumer that never depended on them. Keep
+                // its builder cache; changed constraints or a new widget
+                // descriptor still invalidate it independently.
+                if !reactivated || had_inherited_build_dependencies {
+                    element.reset_layout_builder_state();
+                }
             }
             if reactivated {
                 self.note_reactivated_autofocus(id, &widget);
