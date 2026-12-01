@@ -490,6 +490,7 @@ pub struct Runtime {
     debug_disable_physical_shape_layers: bool,
     warm_up_frame: Option<incular_animation::scheduler::WarmUpFrame>,
     pub(crate) first_frame: crate::FirstFrameController,
+    application_locale: incular_platform::ApplicationLocale,
     pub(crate) submit_window_frame: bool,
     pub(crate) scheduler: Rc<RefCell<tasks::TaskScheduler>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -708,6 +709,8 @@ impl Runtime {
         ));
         tree.install_window_scope(None);
         tree.install_visual_update_notifier(scheduler.borrow().visual_update_notifier());
+        let application_locale = incular_platform::ApplicationLocale::default();
+        tree.install_application_locale(application_locale.clone());
         tree.install_first_frame_deferral(incular_widgets::internal::FirstFrameDeferral::new({
             let first_frame = first_frame.clone();
             move |hold| {
@@ -889,6 +892,7 @@ impl Runtime {
             #[cfg(not(target_arch = "wasm32"))]
             file_image_worker,
             environment: Rc::new(RefCell::new(initial_environment)),
+            application_locale,
             lifecycle,
             flutter_lifecycle: AppLifecycleBinding::default(),
             frame_availability,
@@ -1646,6 +1650,17 @@ impl Runtime {
     pub const fn environment_generation(&self) -> u64 {
         self.environment_generation
     }
+    /// The effective locale published by the view's application scope.
+    #[must_use]
+    pub fn application_locale(&self) -> Option<incular_config::Locale> {
+        self.application_locale.current()
+    }
+
+    /// Pulls a locale change for the native host without erasing the value.
+    pub fn take_application_locale_update(&self) -> Option<incular_config::Locale> {
+        self.application_locale.take_update()
+    }
+
     /// Replaces normalized runtime values from a platform event. Rebuild is
     /// requested only when the declarative root read a changed value.
     pub fn set_environment(&mut self, environment: RuntimeEnvironment) -> bool {

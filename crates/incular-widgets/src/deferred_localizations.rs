@@ -76,6 +76,7 @@ struct MountedLocalizations {
     first_frame: RefCell<Option<FirstFrameHold>>,
     subscription: RefCell<Option<UiFutureSubscription<Catalog, String>>>,
     on_loaded: RefCell<Option<LoadCallback>>,
+    application_locale: RefCell<Option<incular_platform::ApplicationLocale>>,
     generation: Cell<u64>,
 }
 
@@ -95,6 +96,12 @@ impl RetainedState for MountedLocalizations {
 impl MountedLocalizations {
     fn observe(self: &Rc<Self>, config: &DeferredLocalizations, context: &BuildContext<'_>) {
         self.on_loaded.replace(config.on_loaded.clone());
+        self.application_locale.replace(
+            config
+                .application_level
+                .then(|| context.find::<incular_platform::ApplicationLocale>())
+                .flatten(),
+        );
         // Reading the outcome subscribes this mount to the original
         // completion signal, without causing an early layout or frame.
         let ready = config.catalog.outcome();
@@ -140,6 +147,9 @@ impl MountedLocalizations {
             Ok(catalog) => {
                 let previous = self.latest.replace(Some((locale.clone(), catalog)));
                 let changed = previous.as_ref().is_none_or(|(old, _)| old != &locale);
+                if let Some(host) = self.application_locale.borrow().as_ref() {
+                    host.publish(locale.clone());
+                }
                 let on_loaded = self.on_loaded.borrow().clone();
                 if changed && let Some(on_loaded) = on_loaded {
                     on_loaded(&locale);

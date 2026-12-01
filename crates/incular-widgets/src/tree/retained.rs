@@ -248,6 +248,12 @@ impl WidgetTree {
         self.dependency_root.insert(deferral);
     }
 
+    /// Installs the owning host's effective-locale publication channel.
+    #[doc(hidden)]
+    pub fn install_application_locale(&self, state: incular_platform::ApplicationLocale) {
+        self.dependency_root.insert(state);
+    }
+
     /// Bridges this retained root's dependency queue into its host's frame
     /// scheduler. Standalone trees can still drain changes explicitly.
     #[doc(hidden)]

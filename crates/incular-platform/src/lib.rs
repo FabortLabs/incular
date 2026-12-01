@@ -10,6 +10,7 @@ use incular_config::{
 use incular_core::{Color, InputEvent, KeyboardEvent, Offset, Rect, Size};
 use std::{fmt, path::PathBuf};
 
+mod application_locale;
 mod application_activation;
 mod application_shell;
 pub mod autofill;
@@ -213,6 +214,7 @@ pub use system_chrome::{
     SystemUiChangeMessageError, SystemUiMode, SystemUiOverlay, SystemUiOverlayStyleError,
     SystemUiOverlayStyleErrorCallback,
 };
+pub use application_locale::ApplicationLocale;
 pub use system_environment::{
     MemorySystemEnvironmentProvider, SystemEnvironmentPreferences, SystemEnvironmentProvider,
     canonicalize_system_locales,

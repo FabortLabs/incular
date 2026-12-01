@@ -1766,6 +1766,21 @@ impl Application {
         .is_some()
     }
 
+    /// Reads the locale resolved by one view, rather than the host's
+    /// input list of preferred locales.
+    #[must_use]
+    pub fn window_application_locale(&self, window_id: WindowId) -> Option<incular_config::Locale> {
+        self.registry.borrow().get(window_id)?.runtime.application_locale()
+    }
+
+    /// Drains the latest changed locale for one view's native host.
+    pub fn take_window_application_locale_update(
+        &self,
+        window_id: WindowId,
+    ) -> Option<incular_config::Locale> {
+        self.registry.borrow().get(window_id)?.runtime.take_application_locale_update()
+    }
+
     pub fn set_window_environment(
         &mut self,
         window_id: WindowId,

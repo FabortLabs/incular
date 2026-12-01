@@ -8263,4 +8263,4 @@ packages/flutter/test/widgets/localizations_test.dart	14	English translations ex
 packages/flutter/test/widgets/localizations_test.dart	109	LocalizationsResolver.update notifies listeners when supportedLocales changes	paired-match	upstream-localizations.md#effective-locale-observation
 packages/flutter/test/widgets/localizations_test.dart	131	LocalizationsResolver.update does not notify when resolved locale unchanged	paired-match	upstream-localizations.md#effective-locale-observation
 packages/flutter/test/widgets/localizations_test.dart	36	Locale is available when Localizations widget stops deferring frames	paired-match	upstream-localizations.md#deferred-catalogs-and-the-first-frame
-packages/flutter/test/widgets/localizations_test.dart	64	Locale is sent to engine if this is a top level Localizations	reference-ran-incular-open	upstream-localizations.md#deferred-catalogs-and-the-first-frame
+packages/flutter/test/widgets/localizations_test.dart	64	Locale is sent to engine if this is a top level Localizations	paired-match	upstream-localizations.md#host-view-application-locale

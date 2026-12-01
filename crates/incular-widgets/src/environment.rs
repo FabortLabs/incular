@@ -611,18 +611,25 @@ impl Localizations {
 impl From<Localizations> for Widget {
     fn from(value: Localizations) -> Self {
         let direction = value.text_direction();
-        let locale = (!value.application_level).then(|| value.locale.clone());
+        let locale = value.locale.clone();
+        let application_level = value.application_level;
         let scope = Widget::environment_scope(
             (value.locale, value.catalog),
             Directionality::new(direction, value.child).into(),
         );
-        if let Some(locale) = locale {
+        if application_level {
+            Builder::new(move |context| {
+                if let Some(host) = context.find::<incular_platform::ApplicationLocale>() {
+                    host.publish(locale.clone());
+                }
+                scope.clone()
+            })
+            .into()
+        } else {
             crate::Semantics::new(scope)
                 .container(true)
                 .locale_for_subtree(locale)
                 .into()
-        } else {
-            scope
         }
     }
 }

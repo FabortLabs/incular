@@ -76,5 +76,15 @@ the hold, and a catalog error frees the hold and reports once. Four
 locale startup tests and three adjacent native first-frame tests
 passed.
 
-The explicit locale-ready callback is not the application engine's
-locale property. The :64 host dispatcher assertion remains open.
+## Host view application locale
+
+Pinned `widgets/localizations_test.dart:64` now has a native
+comparison at the actual host-view boundary. Resolving a top-level
+Faroese catalog publishes to the application's own runtime locale
+property and supplies one drainable host update. The value survives
+a draw and reading the update does not clear it. No user callback
+stands in for the host property. Nested localization does not
+overwrite it, and separate runtime owners keep separate values.
+The earlier frame-hold and widget-locale comparisons remain green:
+seventeen focused native tests passed. No claim is made about
+changing the operating system's language.

@@ -193,3 +193,74 @@ fn a_load_error_reports_once_and_does_not_strand_the_startup_gate() {
     assert!(startup.published.borrow().is_empty());
     assert!(startup.child_reads.borrow().is_empty());
 }
+
+/// localizations_test.dart:64
+#[test]
+fn an_application_scope_publishes_its_locale_to_its_own_host_view() {
+    let mut startup = Startup::new();
+    let window = startup.app.primary_window();
+    assert!(!startup.frame());
+    assert_eq!(startup.app.window_application_locale(window), None);
+    assert_eq!(
+        startup.app.take_window_application_locale_update(window),
+        None
+    );
+    startup.complete(0, "fo", "loaded");
+    assert_eq!(
+        startup.app.window_application_locale(window),
+        Some(locale("fo"))
+    );
+    assert_eq!(
+        startup.app.take_window_application_locale_update(window),
+        Some(locale("fo"))
+    );
+    assert!(startup.frame());
+    assert_eq!(
+        startup.app.window_application_locale(window),
+        Some(locale("fo"))
+    );
+    assert_eq!(
+        startup.app.take_window_application_locale_update(window),
+        None
+    );
+}
+
+#[test]
+fn nested_scopes_and_other_views_do_not_overwrite_the_host_locale() {
+    use incular_runtime::Runtime;
+    use incular_widgets::Widget;
+
+    let nested: Widget = Localizations::new(
+        locale("zh-CN"),
+        Catalog([locale("zh-CN")], "nested"),
+        Text::new("nested"),
+    )
+    .into();
+    let top: Widget =
+        Localizations::new(locale("fo"), Catalog([locale("fo")], "application"), nested)
+            .application_level(true)
+            .into();
+    let mut one = Runtime::new(top).unwrap();
+    let mut other = Runtime::new(
+        Localizations::new(
+            locale("de-DE"),
+            Catalog([locale("de-DE")], "other"),
+            Text::new("other"),
+        )
+        .application_level(true)
+        .into(),
+    )
+    .unwrap();
+    let bounds = Constraints::tight(Size::new(110., 110.));
+    one.run_frame(bounds).unwrap();
+    other.run_frame(bounds).unwrap();
+    assert_eq!(one.application_locale(), Some(locale("fo")));
+    assert_eq!(other.application_locale(), Some(locale("de-DE")));
+    assert_eq!(one.take_application_locale_update(), Some(locale("fo")));
+    assert_eq!(
+        other.take_application_locale_update(),
+        Some(locale("de-DE"))
+    );
+    assert_eq!(one.take_application_locale_update(), None);
+    assert_eq!(other.take_application_locale_update(), None);
+}
