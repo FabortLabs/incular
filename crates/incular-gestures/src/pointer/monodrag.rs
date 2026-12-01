@@ -324,7 +324,7 @@ impl MonodragGestureRecognizer {
         }
         let step = motion - contact.previous;
         contact.previous = motion;
-        let local_step = inner.local_delta(step);
+        let local_step = inner.local_delta(position, step);
         if inner.pan_started {
             if contact.acceptance_order == 0 {
                 self.wants_acceptance = true;

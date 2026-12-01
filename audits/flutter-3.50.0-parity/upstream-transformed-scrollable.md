@@ -30,3 +30,14 @@ matrix and confirms the public constructor rejects its nonconstant
 homogeneous denominator. An affine approximation would not verify
 the original. A complete implementation needs projective paint and
 hit-test geometry in the wgpu path and endpoint-based local deltas.
+
+### Recognizer coordinate mapping
+
+The native gesture recognizer accepts a full invertible planar map.
+A control advances a touch 17, then 19 physical pixels through a
+nonlinear projection: it stays pending at 17, then starts at 19.
+Down behavior maps the first update back to the same physical
+endpoint, and the next update is the difference of two mapped
+positions, not a scaled vector. An invalid replacement does not
+erase the live map. All 15 focused gesture tests passed. This
+prepares the native scene comparison but does not pair :148 by itself.

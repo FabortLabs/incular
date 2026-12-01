@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use incular_core::{
-    DragStartBehavior, Offset, PRIMARY_POINTER_BUTTON, PointerPhase, SECONDARY_POINTER_BUTTON,
-    TERTIARY_POINTER_BUTTON,
+    DragStartBehavior, Matrix4, Offset, PRIMARY_POINTER_BUTTON, PointerPhase,
+    SECONDARY_POINTER_BUTTON, TERTIARY_POINTER_BUTTON, Transform,
 };
 
 use crate::details::{
@@ -17,6 +17,7 @@ use crate::details::{
     LongPressMoveUpdateDetails, LongPressStartDetails, PointerDeviceKind, PointerEvent,
     TapDownDetails, TapMoveDetails, TapUpDetails, Velocity,
 };
+use crate::details::project_motion;
 use crate::raw::GestureRecognizer;
 use crate::tap_callback_error::{TapCallbackKind, TapCancelReason, invoke as invoke_tap_callback};
 use crate::velocity::{VelocityEstimate, VelocityTracker, VelocityTrackerKind};
@@ -143,6 +144,16 @@ impl PendingTapRelease {
     }
 }
 
+enum TargetCoordinates {
+    Affine(Transform),
+    Projective(Rc<ProjectiveCoordinates>),
+}
+
+struct ProjectiveCoordinates {
+    world_to_local: Matrix4,
+    local_to_world: Matrix4,
+}
+
 /// A reusable recognizer for tap, double-tap, long-press, and pan.
 pub struct PointerGestureRecognizer {
     callbacks: GestureCallbacks,
@@ -173,9 +184,9 @@ pub struct PointerGestureRecognizer {
     post_accept_tap_slop: TapSlopTolerance,
     /// Global-to-local transform of the receiving widget; `None` reports
     /// local values equal to global ones.
-    local_transform: Option<incular_core::Transform>,
-    /// Physical length of one unit of local x/y movement. Compute this
-    /// once at routing rather than inverting or taking norms on each move.
+    local_transform: Option<TargetCoordinates>,
+    /// Physical length of one unit of local x/y movement on an affine route.
+    /// Compute once rather than inverting or taking norms on each move.
     world_axis_scale: [f64; 2],
     pan_started: bool,
     pan_action: Option<PanAction>,
@@ -635,7 +646,7 @@ impl PointerGestureRecognizer {
     /// local drag deltas and velocities (Flutter's event transform);
     /// retained adapters pass the widget's inverse world transform.
     pub fn set_local_transform(&mut self, transform: incular_core::Transform) {
-        self.local_transform = Some(transform);
+        self.local_transform = Some(TargetCoordinates::Affine(transform));
         self.world_axis_scale = if transform.is_translation() {
             [1., 1.]
         } else if let Some(world) = transform.inverse() {
@@ -645,19 +656,74 @@ impl PointerGestureRecognizer {
             [1., 1.]
         };
     }
+
+    /// Sets a global-to-local perspective map for a flat target.
+    /// Drag deltas use both endpoints. Slop remains a physical distance.
+    /// An irreversible projection leaves the previous mapping unchanged.
+    pub fn set_local_projection(&mut self, world_to_local: Matrix4) -> bool {
+        let Some(local_to_world) = world_to_local.inverse_xy_plane() else {
+            return false;
+        };
+        if let Some(affine) = world_to_local.affine_xy_plane() {
+            self.set_local_transform(affine);
+        } else {
+            self.local_transform = Some(TargetCoordinates::Projective(Rc::new(
+                ProjectiveCoordinates { world_to_local, local_to_world },
+            )));
+        }
+        true
+    }
+
     fn local(&self, point: Offset) -> Offset {
-        self.local_transform
-            .map_or(point, |transform| transform.transform_point(point))
+        match &self.local_transform {
+            Some(TargetCoordinates::Affine(transform)) => transform.transform_point(point),
+            Some(TargetCoordinates::Projective(projection)) => {
+                project_motion(projection.world_to_local, point, Offset::ZERO).0.finite_or_zero()
+            }
+            None => point,
+        }
     }
-    fn local_delta(&self, delta: Offset) -> Offset {
-        self.local_transform
-            .map_or(delta, |transform| transform.transform_vector(delta))
+    fn local_delta(&self, end: Offset, delta: Offset) -> Offset {
+        match &self.local_transform {
+            Some(TargetCoordinates::Affine(transform)) => transform.transform_vector(delta),
+            Some(TargetCoordinates::Projective(projection)) => {
+                let (end, delta) = project_motion(projection.world_to_local, end, delta);
+                if end.x.is_finite() && end.y.is_finite() && delta.x.is_finite() && delta.y.is_finite() {
+                    delta
+                } else {
+                    Offset::ZERO
+                }
+            }
+            None => delta,
+        }
     }
-    fn global_delta(&self, delta: Offset) -> Offset {
-        self.local_transform
-            .filter(|transform| !transform.is_translation())
-            .and_then(incular_core::Transform::inverse)
-            .map_or(delta, |transform| transform.transform_vector(delta))
+    fn global_delta(&self, local_end: Offset, delta: Offset) -> Offset {
+        match &self.local_transform {
+            Some(TargetCoordinates::Affine(transform)) if !transform.is_translation() => {
+                transform.inverse().map_or(delta, |transform| transform.transform_vector(delta))
+            }
+            Some(TargetCoordinates::Projective(projection)) => {
+                let delta = project_motion(projection.local_to_world, local_end, delta).1;
+                if delta.x.is_finite() && delta.y.is_finite() { delta } else { Offset::ZERO }
+            }
+            _ => delta,
+        }
+    }
+
+    fn physical_axis_motion(&self, world_end: Offset, local_delta: Offset) -> [f32; 2] {
+        if matches!(self.local_transform, Some(TargetCoordinates::Projective(_))) {
+            let local_end = self.local(world_end);
+            let x = self.global_delta(local_end, Offset::new(local_delta.x, 0.));
+            let y = self.global_delta(local_end, Offset::new(0., local_delta.y));
+            return [
+                x.x.hypot(x.y).copysign(local_delta.x),
+                y.x.hypot(y.y).copysign(local_delta.y),
+            ];
+        }
+        [
+            (f64::from(local_delta.x) * self.world_axis_scale[0]) as f32,
+            (f64::from(local_delta.y) * self.world_axis_scale[1]) as f32,
+        ]
     }
 
     fn project_drag_delta(&self, action: PanAction, delta: Offset) -> (Offset, Option<f32>) {
@@ -951,7 +1017,7 @@ impl PointerGestureRecognizer {
                     self.drag_update_local(
                         action,
                         local_delta,
-                        down.position + self.global_delta(local_delta),
+                        down.position + self.global_delta(local_down + local_delta, local_delta),
                         local_down + local_delta,
                         self.drag.pending_time.unwrap_or(event.time),
                     )
@@ -992,7 +1058,7 @@ impl PointerGestureRecognizer {
     fn drag_update(&self, action: PanAction, step: Offset, event: &PointerEvent) -> GestureAction {
         self.drag_update_local(
             action,
-            self.local_delta(step),
+            self.local_delta(event.position, step),
             event.position,
             self.local(event.position),
             event.time,
@@ -1365,15 +1431,14 @@ impl PointerGestureRecognizer {
                     return GestureDecision::Accept(self.drag_update(action, step, &event));
                 }
                 self.drag.pending = self.drag.pending + step;
-                let local_step = self.local_delta(step);
+                let local_step = self.local_delta(event.position, step);
                 self.drag.pending_local = self.drag.pending_local + local_step;
                 self.drag.pending_time = Some(event.time);
                 // Flutter first projects to the local drag axis, then
                 // measures signed physical length in world units.
-                self.drag.moved_vertical +=
-                    (f64::from(local_step.y) * self.world_axis_scale[1]) as f32;
-                self.drag.moved_horizontal +=
-                    (f64::from(local_step.x) * self.world_axis_scale[0]) as f32;
+                let [horizontal, vertical] = self.physical_axis_motion(event.position, local_step);
+                self.drag.moved_vertical += vertical;
+                self.drag.moved_horizontal += horizontal;
                 // A pan has no axis filter; projecting its full movement
                 // back to world space yields the original physical step.
                 self.drag.moved_pan += step.x.hypot(step.y);
