@@ -495,7 +495,15 @@ impl WidgetTree {
                     let color = if shows_placeholder {
                         placeholder_color
                     } else {
-                        style.effective_foreground_color()
+                        // Uniform rich spans have no per-range color table.
+                        // Their own foreground still wins over the field's
+                        // base style in that fast path.
+                        field
+                            .literal_spans
+                            .as_ref()
+                            .filter(|spans| !field.obscure_text && spans.is_current(controller))
+                            .and_then(|spans| spans.leading_foreground_color(style))
+                            .unwrap_or_else(|| style.effective_foreground_color())
                     };
                     // Only lines inside the clipped viewport, padded for
                     // overhanging glyphs: a long document otherwise emits every

@@ -1733,6 +1733,21 @@ impl EditableLiteralSpans {
         controller.preedit().is_none()
             && controller.with_value(|value| value.text == self.plain)
     }
+
+    fn leading_foreground_color(&self, inherited: &TextStyle) -> Option<Color> {
+        fn first_text_color(span: &incular_text::TextSpan, parent: &TextStyle) -> Option<Color> {
+            let resolved = span.style.as_ref().map(|style| parent.merge(style));
+            let style = resolved.as_ref().unwrap_or(parent);
+            if !span.text.is_empty() {
+                return Some(style.effective_foreground_color());
+            }
+            span.children.iter().find_map(|child| match child {
+                incular_text::InlineSpan::Text(child) => first_text_color(child, style),
+                incular_text::InlineSpan::Widget(_) => None,
+            })
+        }
+        first_text_color(&self.hits.root, inherited)
+    }
 }
 
 #[derive(Debug, PartialEq)]

@@ -538,7 +538,7 @@ pub use transient::{
 pub use tree::{FloatingCaretGeometry, StackParentData, TextEditingCallback, TextEditingCallbackError};
 pub use tree::{
     AffineController, AffineParts, BoxFit, BuildContext, ColorFiltered, ConstraintOverflowDiagnostic,
-    DEFAULT_DEBUG_IMAGE_OVERHEAD_ALLOWANCE, DebugOversizedImages, DecoratedBox, EditableText,
+    DEFAULT_DEBUG_IMAGE_OVERHEAD_ALLOWANCE, DebugOversizedImages, DecoratedBox, EditableText, EditableTextController,
     FadeTransition, FlexOverflowDiagnostic, GlobalKey, Icon, Image, ImagePaintObserver,
     ImagePaintSizeInfo, ImageRepeat, Opacity, OpacityController, OversizedImageObserver,
     OversizedImageWarning, PathView,

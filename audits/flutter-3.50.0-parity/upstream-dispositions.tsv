@@ -7198,10 +7198,10 @@ packages/flutter/test/widgets/form_test.dart	186	test.testName	paired-match	upst
 packages/flutter/test/widgets/form_test.dart	401	Should announce error text when validateGranularly is called	paired-match	upstream-form-screen-reader-errors.md
 packages/flutter/test/widgets/form_test.dart	457	Form reports error when SemanticsService.sendAnnouncement fails during validation	paired-match	upstream-form-screen-reader-errors.md
 packages/flutter/test/widgets/editable_text_test.dart	6037	allows customizing text style in subclasses	paired-match	upstream-editable-customization-and-ranges.md
-packages/flutter/test/widgets/editable_text_test.dart	11088	TextEditingController.buildTextSpan receives build context	partial-match	upstream-editable-customization-and-ranges.md
+packages/flutter/test/widgets/editable_text_test.dart	11088	TextEditingController.buildTextSpan receives build context	paired-match	upstream-editable-customization-and-ranges.md
 packages/flutter/test/widgets/editable_text_test.dart	11471	Can access characters on editing string	paired-match	upstream-editable-customization-and-ranges.md
 packages/flutter/test/widgets/editable_text_test.dart	11607	Asserts if composing text is not valid	paired-match	upstream-editable-customization-and-ranges.md
-packages/flutter/test/widgets/editable_text_test.dart	18492	Can implement TextEditingController	reference-ran-incular-open	upstream-editable-customization-and-ranges.md
+packages/flutter/test/widgets/editable_text_test.dart	18492	Can implement TextEditingController	paired-match	upstream-editable-customization-and-ranges.md
 packages/flutter/test/widgets/editable_text_test.dart	17937	when inserting a malformed string	paired-mismatch	upstream-editable-malformed-unicode.md
 packages/flutter/test/widgets/editable_text_test.dart	17989	when inserting a malformed string that is a sequence of dangling high surrogates	paired-mismatch	upstream-editable-malformed-unicode.md
 packages/flutter/test/widgets/editable_text_test.dart	18039	when inserting a malformed string that is a sequence of dangling low surrogates	paired-mismatch	upstream-editable-malformed-unicode.md

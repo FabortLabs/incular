@@ -1439,7 +1439,44 @@ impl ToolbarOptions {
     }
 }
 
+/// A shared editing controller with optional application-owned span construction.
 ///
+/// Return the same controller throughout the adapter's lifetime. Incular
+/// continues to own input connections, selection and editing; the adapter can
+/// customize rendered spans using the editor's mounted, inherited context.
+pub trait EditableTextController {
+    /// The shared value, selection and composition state.
+    fn editing_controller(&self) -> &TextEditingController;
+
+    /// Builds literal spans for a snapshot of the current editing value.
+    /// Spans must preserve the text exactly; inline objects and altered text
+    /// fall back to normal editing so caret offsets remain valid.
+    /// Obscured editors do not call this method with their plaintext.
+    fn build_text_span(
+        &self,
+        _context: &crate::BuildContext<'_>,
+        value: &incular_text::TextEditingValue,
+        style: &TextStyle,
+        _with_composing: bool,
+    ) -> incular_text::TextSpan {
+        incular_text::TextSpan::new(&value.text).style(style.clone())
+    }
+}
+
+impl EditableTextController for TextEditingController {
+    fn editing_controller(&self) -> &TextEditingController {
+        self
+    }
+}
+
+fn editable_literal_spans(span: incular_text::TextSpan) -> Option<Arc<super::EditableLiteralSpans>> {
+    if !span.placeholders().is_empty() {
+        return None;
+    }
+    let plain = span.plain_text();
+    paragraph_hit_spans(span).map(|hits| Arc::new(super::EditableLiteralSpans::new(plain, hits)))
+}
+
 /// This is Incular's renderer-neutral counterpart to Flutter's
 /// `widgets/EditableText`.  Material `TextField` and multiline field chrome
 /// belong to a higher-level component library. Keep the controller outside a
@@ -1453,6 +1490,7 @@ impl ToolbarOptions {
 /// re-clamping.
 pub struct EditableText {
     controller: TextEditingController,
+    custom_controller: Option<Rc<dyn EditableTextController>>,
     undo_controller: Option<crate::UndoHistoryController>,
     literal_spans: Option<Arc<super::EditableLiteralSpans>>,
     inline: Option<Box<(InlinePlaceholders, Vec<Widget>)>>,
@@ -1557,6 +1595,7 @@ impl EditableText {
     pub fn new(controller: TextEditingController) -> Self {
         Self {
             controller,
+            custom_controller: None,
             undo_controller: None,
             literal_spans: None,
             inline: None,
@@ -1772,6 +1811,15 @@ impl EditableText {
         self
     }
 
+    /// Creates an editor whose controller supplies text spans at build time.
+    /// Normal editors can use [`Self::new`] without adding a build wrapper.
+    #[must_use]
+    pub fn with_controller(controller: impl EditableTextController + 'static) -> Self {
+        let mut field = Self::new(controller.editing_controller().clone());
+        field.custom_controller = Some(Rc::new(controller));
+        field
+    }
+
     /// Styles and hit tests literal text spans over the same committed
     /// text as this controller. A text edit, preedit, or obscured value
     /// uses the ordinary editable display rather than stale span ranges.
@@ -1779,13 +1827,7 @@ impl EditableText {
     #[must_use]
     pub fn literal_text_spans(mut self, span: incular_text::TextSpan) -> Self {
         self.inline = None;
-        let plain = span.plain_text();
-        self.literal_spans = if span.placeholders().is_empty() {
-            paragraph_hit_spans(span)
-                .map(|hits| Arc::new(super::EditableLiteralSpans::new(plain, hits)))
-        } else {
-            None
-        };
+        self.literal_spans = editable_literal_spans(span);
         self
     }
 
@@ -2709,6 +2751,12 @@ fn compose_edit_transform(
     }))
 }
 
+struct EditableControllerMount(crate::FocusNode);
+
+impl super::RetainedState for EditableControllerMount {
+    fn rebind_revision(&self, _: Rc<std::cell::Cell<u64>>) {}
+}
+
 impl From<EditableText> for Widget {
     fn from(value: EditableText) -> Self {
         // Numeric policy is already normalized by the setters above.
@@ -2874,30 +2922,56 @@ impl From<EditableText> for Widget {
                 spell_toolbar_builder.clone(),
             )
         };
-        if let Some(builder) = selection_handles_builder {
-            return crate::text_selection_handles::with_text_selection_handles(
+        let mount = move |spec: TextFieldSpec| {
+            if let Some(builder) = &selection_handles_builder {
+                let with_menu = with_menu.clone();
+                return crate::text_selection_handles::with_text_selection_handles(
+                    move |state| {
+                        let mut spec = spec.clone();
+                        spec.text_magnifier = state.magnifier();
+                        spec.selection_handles = Some(state);
+                        with_menu(spec)
+                    },
+                    builder.clone(),
+                    collapsed_selection_handle_layout,
+                    magnifier_configuration.clone(),
+                );
+            }
+            if !magnifier_configuration.has_builder() {
+                return with_menu(spec);
+            }
+            let with_menu = with_menu.clone();
+            crate::magnifier::with_text_magnifier(
                 move |state| {
                     let mut spec = spec.clone();
-                    spec.text_magnifier = state.magnifier();
-                    spec.selection_handles = Some(state);
+                    spec.text_magnifier = Some(state);
                     with_menu(spec)
                 },
-                builder,
-                collapsed_selection_handle_layout,
-                magnifier_configuration,
+                magnifier_configuration.clone(),
+            )
+        };
+
+        if let Some(controller) = value.custom_controller {
+            return Widget::mount_scoped_builder(
+                |_| EditableControllerMount(crate::FocusNode::new()),
+                move |state, context| {
+                    let mut spec = spec.clone();
+                    let focus = spec.focus_node.get_or_insert_with(|| state.0.clone());
+                    if !spec.obscure_text {
+                        let value = spec.controller.value();
+                        let with_composing =
+                            spec.enabled && !spec.read_only && focus.has_primary_focus();
+                        let span =
+                            controller.build_text_span(context, &value, &spec.style, with_composing);
+                        spec.literal_spans =
+                            editable_literal_spans(span).filter(|spans| spans.plain == value.text);
+                        spec.inline = None;
+                    }
+                    mount(spec)
+                },
             );
         }
-        if !magnifier_configuration.has_builder() {
-            return with_menu(spec);
-        }
-        crate::magnifier::with_text_magnifier(
-            move |state| {
-                let mut spec = spec.clone();
-                spec.text_magnifier = Some(state);
-                with_menu(spec)
-            },
-            magnifier_configuration,
-        )
+        mount(spec)
     }
 }
 

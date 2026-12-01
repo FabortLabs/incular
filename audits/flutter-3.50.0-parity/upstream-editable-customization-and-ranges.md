@@ -16,11 +16,22 @@ The focused native editing, composing, and keyboard-channel suites passed.
   diagnostic. A failed assignment preserves the current value.
   An absent range is expressed as `None` instead of negative indices.
   The inbound platform range validation remains tested separately.
-- **:11088 (partial):** An editor built from a mounted context reads
-  the inherited RGB (1, 2, 3) accent and emits that actual glyph
-  color, but there is no native controller-owned `buildTextSpan`
-  callback accepting the live context.
-- **:18492 (open):** Flutter accepts an application-defined
-  implementation of its controller interface. Incular takes a concrete
-  shared Rust controller; an application wrapper can hold it, but an
-  alternate implementation is not tested or claimed.
+- **:11088 (match):** An application-owned controller builds the
+  editor's literal span with its live mounted context. It reads the
+  inherited RGB (1, 2, 3) accent and the display list paints exactly that
+  glyph color. The native regression then changes both the inherited
+  accent and text and observes the new color on the same editor.
+- **:18492 (match for the delegating controller case):** An
+  application-defined adapter forwarding to shared editing state mounts
+  without error, autofocuses, and accepts actual input. Incular uses a
+  Rust controller adapter rather than exposing every internal editor
+  method as a virtual function.
+
+The span hook cannot substitute different plaintext or inline objects
+for the controller's current text. Obscured editors never send their
+plaintext through this hook. Toggling obscuring retains the same
+editor and focus and does not invoke the custom callback while concealed.
+A separate paint probe covers the uniform-style path where shaping
+omits per-range colors.
+
+Both pinned Flutter originals and 51 focused native checks passed.
