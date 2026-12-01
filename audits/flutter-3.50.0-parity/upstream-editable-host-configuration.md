@@ -29,12 +29,15 @@ still supports deliberately resending a configuration.
   produces one update, including when it is set to the previously rejected
   proposal. Once settled, another publication is silent. Incular's test
   samples the mounted host bridge synchronously after each edit.
-- **10423, 10584, 10625** are partial. First show follows geometry, style,
-  and the initial editing state. An accepted host edit sends no reply,
-  while a direct controller edit sends one state with its text and exact
-  selection. Flutter's fixture additionally observes an initial selection
-  adjustment and second show. Incular's initial state and caret are already
-  settled on its first show, so the complete startup trace is not identical.
+- **10423, 10584, 10625** are paired trace mismatches. The mounted native
+  fixtures assert the complete order, not just a subsequence. Initial state
+  precedes the first show in both frameworks. An accepted host edit sends no
+  reply, while a controller edit from the original startup state sends one
+  state containing exactly `flutter is the best!...`, with both selection
+  offsets at 23. The pinned Flutter startup additionally emits a second
+  `setEditingState` and `show` before the first caret geometry. Incular
+  finishes that selection and keyboard setup in one pass, so the exact call
+  sequences differ.
 
 The matching native checks reuse the actual focused editor, host controls,
 wire encoder and inbound editing handler in
@@ -53,7 +56,12 @@ editors mid-batch: the next attachment remains independent and receives
 only its own value.
 
 Pinned **10218** and **10238** check Dart debug assertions for unmatched
-begin/end calls. Incular intentionally uses a lexical Rust scope, not a
-public begin/end pair; retiring an attachment during the scope is safe
-and does not reproduce Dart's disposal assertion. Those two differences
-are not counted as paired.
+begin/end calls. The native compile-fail test verifies that there is no
+separate batch-ending operation; an unmatched end cannot be expressed.
+A focused native disposal test removes the only mounted editor during a
+batch, observes loss of focus and attachment, and captures exactly one
+`TextInput.clearClient` with no stale editing state. This completes the
+comparison as two intentional mismatches, not as matching Dart assertions.
+
+All five original Flutter registrations, one targeted compile-fail doctest,
+and 30 focused native text-input checks passed.

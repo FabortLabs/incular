@@ -481,6 +481,13 @@ impl FlutterTextInputControls {
     /// Runs a scoped batch on this attachment. A batch suppresses ordinary
     /// state publication, not local edits, incoming packets, or geometry.
     /// The caller can publish the final editor value after the scope closes.
+    /// There is no separate end operation that can underflow the batch.
+    ///
+    /// ```compile_fail,E0599
+    /// use incular_platform::FlutterTextInputControls;
+    /// let mut controls = FlutterTextInputControls::new(false);
+    /// controls.end_batch_edit();
+    /// ```
     pub fn with_editing_batch<T>(
         &mut self,
         id: TextInputClientId,

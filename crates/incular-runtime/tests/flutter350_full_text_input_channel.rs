@@ -1750,3 +1750,112 @@ fn malformed_utf16_packets_leave_an_obscured_and_focused_editor_usable() {
     assert!(node.has_primary_focus());
     assert_eq!(controller.text(), "👨‍👩‍👦");
 }
+
+#[test]
+fn explicitly_showing_a_focused_editor_then_assigning_locally_appends_one_wire_state() {
+    use incular_platform::{FlutterTextInputControls, TextInputType};
+
+    let initial = "flutter is the best!";
+    let controller = TextEditingController::with_text(initial);
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(
+        field(&controller, &focus, false)
+            .max_lines(Some(2))
+            .input_type(TextInputType::Text)
+            .size(Size::new(100., 75.))
+            .into(),
+    )
+    .unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    frame(&mut runtime);
+    assert!(runtime.flutter_text_input_configuration().is_none());
+    focus.request_focus();
+    frame(&mut runtime);
+    let (client, config) = runtime.flutter_text_input_configuration().unwrap();
+    let mut controls = FlutterTextInputControls::new(false);
+    assert!(controls.attach_existing(client, config, |_| {}));
+    assert!(
+        runtime
+            .show_flutter_text_input(client, &mut controls)
+            .unwrap()
+    );
+
+    let desired = format!("{initial}...");
+    controller.set_value(
+        TextEditingValue::new(desired.clone())
+            .with_selection(TextSelection::collapsed(desired.len())),
+    );
+    assert!(
+        runtime
+            .publish_flutter_text_input_snapshot(&mut controls)
+            .unwrap()
+    );
+    let calls = controls.take_platform_calls();
+    assert_eq!(
+        calls.iter().map(|call| call.method).collect::<Vec<_>>(),
+        [
+            "TextInput.setClient",
+            "TextInput.setEditableSizeAndTransform",
+            "TextInput.setMarkedTextRect",
+            "TextInput.setStyle",
+            "TextInput.setEditingState",
+            "TextInput.show",
+            "TextInput.requestAutofill",
+            "TextInput.setCaretRect",
+            "TextInput.setEditingState",
+        ]
+    );
+    assert_eq!(calls[4].arguments["text"], initial);
+    assert_eq!(calls[8].arguments["text"], desired);
+    assert_eq!(calls[8].arguments["selectionBase"], 23);
+    assert_eq!(calls[8].arguments["selectionExtent"], 23);
+    assert!(focus.has_primary_focus());
+    assert!(
+        !runtime
+            .publish_flutter_text_input_snapshot(&mut controls)
+            .unwrap()
+    );
+    assert!(controls.take_platform_calls().is_empty());
+}
+
+#[test]
+fn removing_the_only_mounted_editor_inside_a_batch_sends_no_stale_final_state() {
+    use incular_platform::FlutterTextInputControls;
+
+    let editor = TextEditingController::with_text("remote value");
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(Column::new([field(&editor, &focus, true)]).into()).unwrap();
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let (client, config) = runtime.flutter_text_input_configuration().unwrap();
+    let mut controls = FlutterTextInputControls::new(false);
+    assert!(controls.attach_existing(client, config, |_| {}));
+    assert!(
+        runtime
+            .show_flutter_text_input(client, &mut controls)
+            .unwrap()
+    );
+    let _ = controls.take_platform_calls();
+
+    runtime
+        .batch_flutter_text_input_updates(&mut controls, |runtime, controls| {
+            assert!(controls.is_editing_batched(client));
+            editor.set_text("an edit that must not be sent");
+            runtime
+                .tree_mut()
+                .update(root, Column::new(Vec::<Widget>::new()).into())
+                .unwrap();
+            frame(runtime);
+            assert!(!focus.has_primary_focus());
+            assert!(runtime.flutter_text_input_configuration().is_none());
+            assert!(controls.close(client));
+        })
+        .unwrap();
+    assert!(!controls.is_attached(client));
+    assert!(!controls.is_editing_batched(client));
+    let calls = controls.take_platform_calls();
+    assert_eq!(
+        calls.iter().map(|call| call.method).collect::<Vec<_>>(),
+        ["TextInput.clearClient"]
+    );
+}
