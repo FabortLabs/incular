@@ -1617,6 +1617,13 @@ impl WidgetTree {
             self.render_live_mut(render, "updated render must remain live")
                 .object
                 .layers = layers;
+            if let (RenderKind::TextField(previous), RenderKind::TextField(next)) = (&*old_kind, &new_kind)
+                && (previous.obscure_text != next.obscure_text || previous.controller != next.controller
+                    || !next.enabled || next.read_only)
+                && self.text_field_state_live_mut(render).retire_password_echo()
+            {
+                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+            }
             let invalidation = self
                 .render_live_mut(render, "updated render must remain live")
                 .object

@@ -475,6 +475,7 @@ pub struct Runtime {
     /// Which platform's `DefaultTextEditingShortcuts` table applies.
     pub(crate) text_shortcut_platform: TextShortcutPlatform,
     text_target_platform: TargetPlatform,
+    briefly_show_password: bool,
     browser_selection: Option<Box<dyn incular_platform::BrowserSelection>>,
     browser_selection_region: Option<ElementId>,
     text_history_keeps_composing_edits: bool,
@@ -603,6 +604,28 @@ fn flutter_lifecycle_allows_frames(state: Option<AppLifecycleState>) -> bool {
         state,
         None | Some(AppLifecycleState::Resumed | AppLifecycleState::Inactive)
     )
+}
+
+fn password_echo_insertion(
+    old: &incular_text::TextEditingValue,
+    new: &incular_text::TextEditingValue,
+) -> Option<usize> {
+    if old.composing.is_some() || new.composing.is_some() || !old.selection.is_collapsed() {
+        return None;
+    }
+    // Check that precisely one BMP scalar entered at the old caret. This
+    // never guesses which letter to reveal after replacement, paste,
+    // formatting, or composition, and never exposes half a surrogate.
+    let at = old.selection.base;
+    let prefix = old.text.get(..at)?;
+    let rest = new.text.strip_prefix(prefix)?;
+    let inserted = rest.chars().next()?;
+    if inserted.len_utf16() != 1 || inserted.is_control()
+        || rest.get(inserted.len_utf8()..)? != old.text.get(at..)?
+    {
+        return None;
+    }
+    Some(at)
 }
 
 impl Runtime {
@@ -831,6 +854,7 @@ impl Runtime {
             editing_diagnostics: EditingDiagnostics::default(),
             text_shortcut_platform: TextShortcutPlatform::current(),
             text_target_platform: TargetPlatform::current(),
+            briefly_show_password: false,
             browser_selection: None,
             browser_selection_region: None,
             text_history_keeps_composing_edits: TargetPlatform::current() == TargetPlatform::Android,
@@ -901,6 +925,11 @@ impl Runtime {
 
     pub(crate) fn set_host_view_lifecycle(&mut self, lifecycle: WindowLifecycle) {
         use incular_widgets::ViewLifecycle;
+        if matches!(lifecycle, WindowLifecycle::Unfocused | WindowLifecycle::Hidden
+            | WindowLifecycle::Closing | WindowLifecycle::Closed)
+        {
+            self.retire_focused_password_echo();
+        }
         if matches!(lifecycle, WindowLifecycle::Focused | WindowLifecycle::Unfocused) {
             self.pending_return_from_auxiliary = false;
         }
@@ -1625,6 +1654,9 @@ impl Runtime {
             current: lifecycle,
         };
         self.lifecycle = lifecycle;
+        if !matches!(lifecycle, ApplicationLifecycle::Starting | ApplicationLifecycle::Active) {
+            self.retire_focused_password_echo();
+        }
         self.frame_availability
             .set_enabled(lifecycle.allows_frames() && self.flutter_lifecycle_allows_frames());
         self.update_focus_for_lifecycle(lifecycle);
@@ -2449,12 +2481,43 @@ impl Runtime {
         );
     }
 
+    /// Reports the host's password-echo preference. The default is off
+    /// until a trusted host opts in. Even when enabled, only a focused
+    /// native mobile field can show a short, single-character paint echo.
+    pub fn set_briefly_show_password(&mut self, allowed: bool) {
+        if self.briefly_show_password == allowed {
+            return;
+        }
+        self.briefly_show_password = allowed;
+        if !allowed {
+            self.retire_focused_password_echo();
+        }
+    }
+
+    fn retire_focused_password_echo(&mut self) {
+        if let Some(editor) = self.focused {
+            self.frame_requested |= self.tree.set_text_field_password_echo(editor, None);
+        }
+    }
+
+    fn password_echo_allowed(&self) -> bool {
+        !cfg!(target_arch = "wasm32")
+            && !self.browser_text_input
+            && self.briefly_show_password
+            && matches!(self.lifecycle, ApplicationLifecycle::Starting | ApplicationLifecycle::Active)
+            && matches!(self.text_target_platform,
+                TargetPlatform::Android | TargetPlatform::Ios | TargetPlatform::Fuchsia)
+    }
+
     pub(crate) fn supports_native_handwriting_placeholder(&self) -> bool {
         !cfg!(target_arch = "wasm32") && self.text_target_platform == TargetPlatform::Ios
     }
 
     fn configure_text_platform(&mut self, shortcuts: TextShortcutPlatform, target: TargetPlatform) {
         use incular_platform::autofill::AutofillKeyboardPlatform;
+        if self.text_target_platform != target {
+            self.retire_focused_password_echo();
+        }
         self.text_shortcut_platform = shortcuts;
         self.text_target_platform = target;
         self.frame_requested |= self.tree.set_editable_target_platform(target);
@@ -2730,6 +2793,7 @@ impl Runtime {
             .filter_map(UndoHistoryController::next_deadline)
             .chain(self.touch_resampling.deadline)
             .chain(self.cursor_blink_deadline)
+            .chain(self.focused.and_then(|editor| self.tree.text_field_password_deadline(editor)))
             .chain(incular_animation::scheduler::next_scheduled_frame_deadline())
             .min()
     }
@@ -6567,6 +6631,9 @@ impl Runtime {
     /// The WASM host uses this automatically. Read-only clients remain
     /// attached for selection; text and composing edits are still blocked.
     pub fn set_browser_text_input(&mut self, browser: bool) {
+        if browser {
+            self.retire_focused_password_echo();
+        }
         if self.browser_text_input != browser {
             self.browser_text_input = browser;
             self.sync_text_input_client();
@@ -6728,6 +6795,12 @@ impl Runtime {
         let text_changed = controller.with_value(|current| {
             current.text != value.text || current.composing != value.composing
         });
+        let echo_insertion = (text_changed && !had_preedit && !scribble_in_progress
+            && self.password_echo_allowed()
+            && self.text_input_client.is_some_and(|client| client.target == owner.field)
+            && self.text_field_obscured(owner.field))
+            .then(|| controller.with_value(|current| password_echo_insertion(current, &value)))
+            .flatten();
         let previous_selection = self.observed_editor_selection(owner.field);
         let _notifications = previous_selection.is_some().then(|| controller.batch_user_edit_notifications());
         let refresh_caret = if let Some(metadata) = metadata {
@@ -6791,6 +6864,12 @@ impl Runtime {
             true
         };
         if text_changed {
+            let echo = echo_insertion.filter(|_| {
+                controller.with_value(|current| current.text == value.text && current.composing.is_none())
+            }).and_then(|at| self.input_now().checked_add(Duration::from_millis(1500)).map(|end| (at, end)));
+            if self.briefly_show_password {
+                self.frame_requested |= self.tree.set_text_field_password_echo(owner.field, echo);
+            }
             self.hide_text_field_overlays(owner.field);
         }
         if self
@@ -7080,6 +7159,14 @@ impl Runtime {
         let _layout_guard = tracing::info_span!("incular.layout").entered();
         let layout_span = profiling::PhaseSpan::start();
         let focus_attachments_before_layout = self.tree.pending_focus_attachment_revision();
+        let active_password_echo = self.focused.filter(|&editor| {
+            self.tree.text_field_password_deadline(editor).is_some()
+        });
+        if let Some(editor) = active_password_echo
+            && self.tree.text_field_password_deadline(editor).is_some_and(|deadline| deadline <= now)
+        {
+            self.retire_focused_password_echo();
+        }
         self.tree.layout(constraints)?;
         if let Some((sample, actual)) = selection_scroll_move {
             self.refresh_scrolled_selection(sample, actual);
@@ -7148,6 +7235,14 @@ impl Runtime {
         drop(_composite_guard);
         // Layout and the compositor's translations are final. Reuse this
         // hit route for the post-paint mouse tracker update.
+        // Late autofocus or a newly mounted focus scope can retire the echo
+        // after ordinary layout. Never paint the preceding field's revealed
+        // glyph on the frame where it loses focus.
+        if active_password_echo.is_some_and(|old| self.focused != Some(old)
+            && self.tree.element_exists(old))
+        {
+            self.tree.layout(constraints)?;
+        }
         let geometry = self.tree.diagnostics();
         let hit_revision = self.tree.hover_hit_revision();
         let stationary_hover_hits = if geometry.layouts != before.layouts

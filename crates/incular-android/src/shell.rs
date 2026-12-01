@@ -84,6 +84,7 @@ impl AndroidShell {
 thread_local! {
     static SHELL: RefCell<Option<AndroidShell>> = const { RefCell::new(None) };
     static FRAME_POSTED: Cell<bool> = const { Cell::new(false) };
+    static FRAME_WAKE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// Forwards Android 14+ predictive Back stages on the main thread.
@@ -182,15 +183,30 @@ impl HasDisplayHandle for AndroidSurface {
 }
 
 fn schedule_frame_if_needed() {
-    let wanted = SHELL.with(|shell| {
-        shell
-            .borrow()
-            .as_ref()
-            .is_some_and(|shell| shell.engine.wants_frame())
+    let (wanted, wake) = SHELL.with(|shell| {
+        shell.borrow().as_ref().map_or((false, None), |shell| {
+            let wanted = shell.engine.wants_frame();
+            (wanted, (!wanted).then(|| shell.engine.frame_deadline()).flatten())
+        })
     });
+    if FRAME_WAKE.replace(wake) != wake {
+        // A Handler can cancel the previous deadline when a preference,
+        // focus, or frame changes. Round up so a sub-ms remainder cannot
+        // reschedule itself repeatedly before the deadline.
+        let millis = wake.map_or(-1, |at| {
+            (at.saturating_duration_since(Instant::now()).as_millis() + 1)
+                .min(i32::MAX as u128) as i32
+        });
+        java::call_void(c"setFrameWakeDelay", c"(I)V", &[java::Arg::Int(millis)]);
+    }
     if wanted {
         post_frame();
     }
+}
+
+extern "system" fn native_wake_frame(_env: *mut JNIEnv, _class: jclass) {
+    FRAME_WAKE.set(None);
+    schedule_frame_if_needed();
 }
 
 fn post_frame() {
@@ -234,6 +250,8 @@ unsafe extern "C" fn on_frame(_frame_time_nanos: c_long, _data: *mut c_void) {
     requests.apply();
     if again {
         post_frame();
+    } else {
+        schedule_frame_if_needed();
     }
 }
 
@@ -594,6 +612,7 @@ extern "system" fn native_settings(
     text_scale: jfloat,
     bold_text: jboolean,
     reduced_motion: jboolean,
+    briefly_show_password: jboolean,
     locales: jstring,
 ) {
     // SAFETY: JNI passes this thread's environment and a valid String reference.
@@ -609,6 +628,7 @@ extern "system" fn native_settings(
         environment.text_scale = Some(text_scale);
         environment.bold_text = Some(bold_text != 0);
         environment.reduced_motion = Some(reduced_motion != 0);
+        environment.briefly_show_password = briefly_show_password != 0;
         environment.locales = (!locales.is_empty()).then_some(locales);
         shell.environment.clone_from(&environment);
         shell.engine.set_environment(environment);
@@ -678,9 +698,10 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
         method(c"nativeInsets", c"(IIIII)V", native_insets as *mut c_void),
         method(
             c"nativeSettings",
-            c"(ZFZZLjava/lang/String;)V",
+            c"(ZFZZZLjava/lang/String;)V",
             native_settings as *mut c_void,
         ),
+        method(c"nativeWakeFrame", c"()V", native_wake_frame as *mut c_void),
         method(c"nativeLifecycle", c"(I)V", native_lifecycle as *mut c_void),
         method(
             c"nativeEditingState",

@@ -144,11 +144,10 @@ paint glyphs through masked, plain, and masked-again frames. Every
 glyph is masked after restoring the option. The same field stays
 focused and the text and caret are unchanged.
 
-This is partial: Flutter briefly reveals the most recently inserted
-character on the tested mobile configurations until its timer expires,
-while Incular keeps every glyph masked during entry. The comparison
-does not introduce a temporary character reveal. All three focused
-native obscured-editor tests passed.
+The follow-up enables the host preference before inserting the text. It
+checks the genuinely revealed glyph, then restores obscuring on the
+retained editor without reviving the echo. See the
+[final password-masking comparison](upstream-editable-system-password-masking.md).
 
 ## Focus requested by an unchanged editor value
 

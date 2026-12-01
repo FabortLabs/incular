@@ -143,6 +143,7 @@ mod global_keys;
 mod interaction;
 mod scroll_contacts;
 mod pan_zoom;
+pub(crate) mod password_echo;
 mod invariants;
 mod layout;
 mod painting;

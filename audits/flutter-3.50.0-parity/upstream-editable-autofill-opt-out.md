@@ -10,12 +10,8 @@ test checks the real native client traits and resulting Flutter
 wire calls. Seven focused keyboard lifecycle and Autofill tests
 passed.
 
-## Separate open password-rendering case
+## Separate password-rendering comparison
 
-The three Android, Fuchsia and iOS variants of the pinned :5632 also
-passed: text changed from `AA` to `AAA` exposes one character, then
-masks it again after three 500 ms cursor ticks. Incular currently
-masks the input without that transient reveal. This is not a native
-match. Any later implementation must keep the platform preference
-and focus/expiry checks, and must never reveal plaintext to semantics,
-clipboard or spelling services.
+The three target variants of the pinned :5632 were compared separately
+against host-approved paint and expiration. See
+[Mobile password reveal, expiry and focus](upstream-editable-system-password-masking.md).

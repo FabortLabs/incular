@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import android.view.autofill.AutofillManager
 
@@ -20,6 +22,15 @@ internal object IncularNative {
     internal const val ICON_UNSET = -1
     internal const val ICON_DARK = 1
     private var context: Context? = null
+    private val frameWakeHandler = Handler(Looper.getMainLooper())
+    private val frameWake = Runnable { nativeWakeFrame() }
+
+    @JvmStatic private external fun nativeWakeFrame()
+
+    @JvmStatic fun setFrameWakeDelay(millis: Int) {
+        frameWakeHandler.removeCallbacks(frameWake)
+        if (millis >= 0) frameWakeHandler.postDelayed(frameWake, millis.toLong())
+    }
 
     /**
      * Starts the app. [context] is the application context, published to Rust through
@@ -70,7 +81,10 @@ internal object IncularNative {
      * The system settings Flutter reports: dark mode, font scale, bold text, reduced motion (animator
      * transition scale 0) and the locale tags in preference order, joined with commas.
      */
-    @JvmStatic external fun nativeSettings(dark: Boolean, textScale: Float, boldText: Boolean, reducedMotion: Boolean, locales: String)
+    @JvmStatic external fun nativeSettings(
+        dark: Boolean, textScale: Float, boldText: Boolean, reducedMotion: Boolean,
+        brieflyShowPassword: Boolean, locales: String,
+    )
 
     /** 0 resumed, 1 paused, 2 stopped. */
     @JvmStatic external fun nativeLifecycle(state: Int)

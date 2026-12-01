@@ -1733,6 +1733,14 @@ impl Application {
         true
     }
 
+    /// Delivers the host's password-echo preference to one native window.
+    #[doc(hidden)]
+    pub fn set_window_briefly_show_password(&mut self, window_id: WindowId, allowed: bool) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.set_briefly_show_password(allowed);
+        });
+    }
+
     /// Delivers the system back button to one window; see
     /// [`Runtime::handle_back_button`](crate::Runtime::handle_back_button).
     /// Returns `false` when nothing used it and the host should leave the

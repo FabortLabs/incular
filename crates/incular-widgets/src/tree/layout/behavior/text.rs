@@ -495,11 +495,18 @@ impl WidgetTree {
                 };
                 let width_plan = EditableWidthPlan::new(field, constraints);
                 let mask = obscure_text.then_some(obscuring_character);
+                let echo = self.password_projection_for_layout(id, controller, mask);
                 let shape = |tree: &mut Self, width: f32| {
                     // A multiline cap restricts the viewport, not the
                     // paragraph: later lines remain scrollable.
                     let text_width = width_plan.text_width(width);
                     let options = tree.editable_measurement_options(field, text_width);
+                    if let (Some(echo), Some(mask)) = (echo, mask) {
+                        return echo.with_display(controller, mask, |display| {
+                            let layout = tree.text_engine.get_mut().layout_ephemeral(display, style, options);
+                            (layout.metrics, Some(layout), None)
+                        });
+                    }
                     with_text_field_display(controller, placeholder, mask, |display| {
                         let _external_call = tree
                             .recursion_diagnostics
@@ -564,7 +571,7 @@ impl WidgetTree {
                     // measurement bound that was just discarded.
                     (metrics, layout, document) = shape(self, width);
                 }
-                let decorations = text_field_decorations(
+                let mut decorations = text_field_decorations(
                     controller,
                     placeholder,
                     mask,
@@ -572,6 +579,13 @@ impl WidgetTree {
                     spell_runs.as_ref(),
                     !read_only && self.text_field_state_live(id).focused,
                 );
+                if let Some(echo) = echo
+                    && !decorations.is_empty()
+                {
+                    for run in Arc::make_mut(&mut decorations) {
+                        run.range = echo.display_byte(run.range.start)..echo.display_byte(run.range.end);
+                    }
+                }
                 let size = editable_size_for_metrics(field, constraints, width, metrics);
                 if field.scroll_controller.is_some()
                     || self.element_for_render(id)

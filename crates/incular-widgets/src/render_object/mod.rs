@@ -132,16 +132,30 @@ pub(crate) struct RenderSelectableTextState {
 /// A text field's laid-out text, read through its line geometry.
 #[derive(Clone, Debug)]
 pub(crate) enum FieldLayout {
-    Whole(Arc<TextLayout>),
+    Whole(Arc<TextLayout>, Option<Rc<crate::tree::password_echo::PasswordProjection>>),
     Paragraphs(Arc<TextDocumentLayout>),
 }
 
 impl FieldLayout {
+    pub(crate) fn display_byte_for_masked(&self, masked: usize) -> usize {
+        match self {
+            Self::Whole(_, Some(echo)) => echo.display_byte(masked),
+            _ => masked,
+        }
+    }
+
+    pub(crate) fn masked_byte_for_display(&self, display: usize) -> usize {
+        match self {
+            Self::Whole(_, Some(echo)) => echo.masked_byte(display),
+            _ => display,
+        }
+    }
+
     /// Per-range glyph colors of a styled layout; empty for a single style
     /// or a paragraph layout.
     pub(crate) fn color_runs(&self) -> &[incular_text::TextColorRun] {
         match self {
-            Self::Whole(layout) => &layout.color_runs,
+            Self::Whole(layout, _) => &layout.color_runs,
             Self::Paragraphs(_) => &[],
         }
     }
@@ -153,7 +167,7 @@ impl FieldLayout {
         width_style: BoxWidthStyle,
     ) -> Vec<TextPainterBox> {
         match self {
-            Self::Whole(layout) => layout.boxes_for_selection(range, height_style, width_style),
+            Self::Whole(layout, _) => layout.boxes_for_selection(range, height_style, width_style),
             Self::Paragraphs(layout) => {
                 layout.boxes_for_selection(range, height_style, width_style)
             }
@@ -162,7 +176,7 @@ impl FieldLayout {
 
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Whole(left), Self::Whole(right)) => Arc::ptr_eq(left, right),
+            (Self::Whole(left, _), Self::Whole(right, _)) => Arc::ptr_eq(left, right),
             (Self::Paragraphs(left), Self::Paragraphs(right)) => Arc::ptr_eq(left, right),
             _ => false,
         }
@@ -170,7 +184,7 @@ impl FieldLayout {
 
     fn geometry(&self) -> &dyn TextGeometry {
         match self {
-            Self::Whole(layout) => &**layout,
+            Self::Whole(layout, _) => &**layout,
             Self::Paragraphs(layout) => &**layout,
         }
     }
@@ -250,6 +264,7 @@ pub(crate) struct RenderTextFieldState {
     /// The paragraph-by-paragraph layout of a field built with
     /// `EditableText::paragraph_layout`; `text.layout` is then empty.
     pub(crate) document: Option<Arc<TextDocumentLayout>>,
+    pub(crate) password_echo: Option<Box<crate::tree::password_echo::PasswordEchoState>>,
     pub(crate) content_revision: u64,
     pub(crate) visual_revision: u64,
     pub(crate) vertical_caret_run: Option<VerticalCaretRun>,
@@ -279,6 +294,12 @@ pub(crate) struct RenderTextFieldState {
     /// Styled runs of the laid-out text that carry a decoration, painted
     /// over the glyphs (misspelled words and a decorated field style).
     pub(crate) decorations: Arc<[incular_text::StyledTextRun]>,
+}
+
+impl RenderTextFieldState {
+    pub(crate) fn retire_password_echo(&mut self) -> bool {
+        self.password_echo.as_mut().is_some_and(|echo| echo.retire())
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -880,7 +901,9 @@ impl RenderNode {
         };
         match &state.document {
             Some(document) => Some(FieldLayout::Paragraphs(document.clone())),
-            None => state.text.layout.clone().map(FieldLayout::Whole),
+            None => state.text.layout.clone().map(|layout| {
+                FieldLayout::Whole(layout, state.password_echo.as_ref().and_then(|echo| echo.laid_out.clone()))
+            }),
         }
     }
 

@@ -2,9 +2,12 @@ package dev.incular
 
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.res.Configuration
 import android.provider.Settings
 import android.util.SparseIntArray
@@ -32,6 +35,19 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: IncularInputView
     private var surfaceAttached = false
     private var started = false
+    private var observingPasswordPreference = false
+    private val passwordPreferenceObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (started && observingPasswordPreference) sendSettings(resources.configuration)
+        }
+    }
+
+    private fun stopObservingPasswordPreference() {
+        if (observingPasswordPreference) {
+            observingPasswordPreference = false
+            contentResolver.unregisterContentObserver(passwordPreferenceObserver)
+        }
+    }
     private var backCallback: OnBackInvokedCallback? = null
     private val mouseButtons = SparseIntArray()
 
@@ -133,6 +149,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        stopObservingPasswordPreference()
         started = false
         setFrameworkHandlesBack(false)
         if (IncularNative.input === surfaceView) IncularNative.input = null
@@ -384,7 +401,15 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     override fun onResume() {
         super.onResume()
         if (started) {
-            // Settings.Global animation scale changes do not recreate the activity, so re-read on resume.
+            if (!observingPasswordPreference) {
+                observingPasswordPreference = runCatching {
+                    contentResolver.registerContentObserver(
+                        Settings.System.getUriFor(Settings.System.TEXT_SHOW_PASSWORD),
+                        false, passwordPreferenceObserver,
+                    )
+                }.isSuccess
+            }
+            // Settings changes do not necessarily recreate the activity.
             sendSettings(resources.configuration)
             IncularNative.nativeLifecycle(0)
         }
@@ -407,12 +432,17 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             config.fontWeightAdjustment != Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED &&
             config.fontWeightAdjustment >= BOLD_TEXT_WEIGHT_ADJUSTMENT
         val transitionScale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
+        val brieflyShowPassword = observingPasswordPreference && runCatching {
+            Settings.System.getInt(contentResolver, Settings.System.TEXT_SHOW_PASSWORD, 1) == 1
+        }.getOrDefault(false)
         IncularNative.nativeSettings(
-            dark, config.fontScale, boldText, transitionScale == 0f, config.locales.toLanguageTags(),
+            dark, config.fontScale, boldText, transitionScale == 0f,
+            brieflyShowPassword, config.locales.toLanguageTags(),
         )
     }
 
     override fun onPause() {
+        stopObservingPasswordPreference()
         if (started) IncularNative.nativeLifecycle(1)
         super.onPause()
     }

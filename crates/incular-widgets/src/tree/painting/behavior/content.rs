@@ -345,8 +345,8 @@ impl WidgetTree {
                         && !range.is_empty()
                     {
                         let range = TextRange::new(
-                            text_field_display_offset(controller, range.start, mask),
-                            text_field_display_offset(controller, range.end, mask),
+                            text_field_display_offset(controller, range.start, mask, &layout),
+                            text_field_display_offset(controller, range.end, mask, &layout),
                         );
                         for rect in selection_rects(
                             &layout,
@@ -366,8 +366,8 @@ impl WidgetTree {
                         && let Some(selection_color) = selection_color
                     {
                         let selection = TextRange::new(
-                            text_field_display_offset(controller, selection.start, mask),
-                            text_field_display_offset(controller, selection.end, mask),
+                            text_field_display_offset(controller, selection.start, mask, &layout),
+                            text_field_display_offset(controller, selection.end, mask, &layout),
                         );
                         let paint_offset = Offset::new(
                             content_padding.left - active_scroll_x,

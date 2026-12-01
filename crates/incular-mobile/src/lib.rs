@@ -399,6 +399,14 @@ impl MobileEngine {
         })
     }
 
+    /// Earliest delayed frame for the currently attached native surface.
+    #[must_use]
+    pub fn frame_deadline(&self) -> Option<Instant> {
+        let window = self.window.as_ref()?;
+        window.surface.as_ref()?;
+        self.application.frame_deadline(window.id)
+    }
+
     fn apply_window_commands(&mut self) {
         for command in self.application.take_native_window_commands() {
             match command {
@@ -527,6 +535,9 @@ impl MobileEngine {
 
     fn publish_environment(&mut self) {
         if let Some(window) = self.window.as_ref() {
+            self.application.set_window_briefly_show_password(
+                window.id, self.environment.briefly_show_password,
+            );
             let environment = self.environment.snapshot(self.metrics);
             self.application.handle_window_event(WindowEvent::platform(
                 window.id,

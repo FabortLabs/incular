@@ -628,6 +628,7 @@ impl WidgetTree {
             if !focused {
                 state.autocorrection_prompt = None;
                 editor_geometry_changed = state.handwriting_placeholder_from_end.take().is_some();
+                editor_geometry_changed |= state.retire_password_echo();
             }
             repaint = true;
             changed_editor_focus = true;
@@ -862,7 +863,7 @@ impl WidgetTree {
             (run.line, run.x)
         } else {
             let affinity = selection.extent_affinity(controller.caret_affinity());
-            let display = text_field_display_offset(&controller, selection.extent, mask);
+            let display = text_field_display_offset(&controller, selection.extent, mask, &layout);
             let line = line_for_caret(&layout, display, affinity);
             let x = line_caret_x_for_affinity(&layout, line, display, affinity);
             (line, editable_caret_x(field, node.size.width, x))
@@ -886,7 +887,7 @@ impl WidgetTree {
         } else {
             let (display, affinity) = caret_for_line_position(&layout, target_line, x);
             (
-                text_field_source_offset(&controller, display, affinity, mask),
+                text_field_source_offset(&controller, layout.masked_byte_for_display(display), affinity, mask),
                 affinity,
             )
         };
@@ -1497,6 +1498,7 @@ impl WidgetTree {
                             caret_for_line_position(layout, line_index, x)
                         })
                 });
+        let index = layout.as_ref().map_or(index, |layout| layout.masked_byte_for_display(index));
         Some((
             text_field_source_offset(&field.controller, index, affinity, mask),
             affinity,
@@ -4107,8 +4109,8 @@ impl WidgetTree {
         let local = Offset::new(padding.left - scroll.x, top - scroll.y);
         if !selection.is_collapsed() && field.controller.preedit().is_none() {
             let mask = field.obscure_text.then_some(field.obscuring_character);
-            let start = text_field_display_offset(&field.controller, selection.start(), mask);
-            let end = text_field_display_offset(&field.controller, selection.end(), mask);
+            let start = text_field_display_offset(&field.controller, selection.start(), mask, &layout);
+            let end = text_field_display_offset(&field.controller, selection.end(), mask, &layout);
             let width = layout
                 .metrics()
                 .size
@@ -4190,8 +4192,8 @@ impl WidgetTree {
         );
         let width = layout.metrics().size.width.max((node.size.width - padding.horizontal()).max(0.));
         let mask = field.obscure_text.then_some(field.obscuring_character);
-        let start = text_field_display_offset(&field.controller, selection.start(), mask);
-        let end = text_field_display_offset(&field.controller, selection.end(), mask);
+        let start = text_field_display_offset(&field.controller, selection.start(), mask, &layout);
+        let end = text_field_display_offset(&field.controller, selection.end(), mask, &layout);
         let world = self.render_world_transform(render);
         let has_preedit = field.controller.preedit().is_some();
         let geometry = |first| -> Option<TextSelectionHandle> {
@@ -4519,8 +4521,8 @@ impl WidgetTree {
         let state = self.text_field_state_live(render);
         let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
         let mask = field.obscure_text.then_some(field.obscuring_character);
-        let start = text_field_display_offset(&field.controller, selection.start(), mask);
-        let end = text_field_display_offset(&field.controller, selection.end(), mask);
+        let start = text_field_display_offset(&field.controller, selection.start(), mask, &layout);
+        let end = text_field_display_offset(&field.controller, selection.end(), mask, &layout);
         if start >= end {
             return None;
         }
@@ -5140,6 +5142,7 @@ pub(super) fn text_field_display_offset(
     controller: &TextEditingController,
     byte: usize,
     mask: Option<char>,
+    layout: &FieldLayout,
 ) -> usize {
     let Some(mask) = mask else {
         return byte;
@@ -5149,7 +5152,7 @@ pub(super) fn text_field_display_offset(
         && let Some((units, _)) = controller.interior_flutter_caret()
         && controller.selection().extent == byte
     {
-        return units * mask.len_utf8();
+        return layout.display_byte_for_masked(units * mask.len_utf8());
     }
     let units = controller.with_value(|value| {
         let text = value.text.as_str();
@@ -5166,7 +5169,7 @@ pub(super) fn text_field_display_offset(
         }
         utf16_units(&text[..byte])
     });
-    units * mask.len_utf8()
+    layout.display_byte_for_masked(units * mask.len_utf8())
 }
 
 fn source_byte_at_utf16(text: &str, unit: usize, affinity: incular_text::TextAffinity) -> usize {
@@ -5523,8 +5526,9 @@ pub(super) fn text_field_caret_geometry(
         &field.controller,
         byte,
         field.obscure_text.then_some(field.obscuring_character),
+        layout,
     );
-    let (mut x, y, height) = if let FieldLayout::Whole(whole) = layout
+    let (mut x, y, height) = if let FieldLayout::Whole(whole, _) = layout
         && let Some(slot) = whole
             .placeholders
             .iter()
