@@ -7708,7 +7708,7 @@ packages/flutter/test/widgets/constrained_box_test.dart	70	ConstrainedBox intrin
 packages/flutter/test/widgets/constrained_box_test.dart	100	ConstrainedBox intrinsics - maxHeight	paired-match	upstream-constrained-box-intrinsics.md#finite-bounds-and-the-placeholder
 packages/flutter/test/widgets/constrained_box_test.dart	133	ConstrainedBox intrinsics - maxWidth	paired-match	upstream-constrained-box-intrinsics.md#finite-bounds-and-the-placeholder
 packages/flutter/test/widgets/constrained_box_test.dart	163	ConstrainedBox intrinsics - tight	paired-match	upstream-constrained-box-intrinsics.md#finite-bounds-and-the-placeholder
-packages/flutter/test/widgets/constrained_box_test.dart	196	ConstrainedBox intrinsics - minHeight - with infinite width	partial-match	upstream-constrained-box-intrinsics.md#infinite-axes
-packages/flutter/test/widgets/constrained_box_test.dart	231	ConstrainedBox intrinsics - minWidth - with infinite height	partial-match	upstream-constrained-box-intrinsics.md#infinite-axes
-packages/flutter/test/widgets/constrained_box_test.dart	266	ConstrainedBox intrinsics - infinite	partial-match	upstream-constrained-box-intrinsics.md#infinite-axes
+packages/flutter/test/widgets/constrained_box_test.dart	196	ConstrainedBox intrinsics - minHeight - with infinite width	paired-match	upstream-constrained-box-intrinsics.md#infinite-axes
+packages/flutter/test/widgets/constrained_box_test.dart	231	ConstrainedBox intrinsics - minWidth - with infinite height	paired-match	upstream-constrained-box-intrinsics.md#infinite-axes
+packages/flutter/test/widgets/constrained_box_test.dart	266	ConstrainedBox intrinsics - infinite	paired-match	upstream-constrained-box-intrinsics.md#infinite-axes
 packages/flutter/test/widgets/constrained_box_test.dart	299	ConstrainedBox does not crash at zero area	paired-match	upstream-constrained-box-intrinsics.md#finite-bounds-and-the-placeholder

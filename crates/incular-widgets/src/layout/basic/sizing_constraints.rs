@@ -2,7 +2,7 @@
 
 use std::{fmt, rc::Rc};
 
-use incular_config::{Alignment, Axis, Clip, ConstraintError, Constraints, TextDirection};
+use incular_config::{Alignment, Axis, Clip, ConstraintError, Constraints, TextDirection, ViewConstraints};
 use incular_core::{Color, Size};
 use typed_builder::TypedBuilder;
 
@@ -185,6 +185,8 @@ impl From<SizedBox> for Widget {
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct ConstrainedBox {
     constraints: Constraints,
+    #[builder(default, setter(skip))]
+    fill_axes: (bool, bool),
     #[builder(default, setter(strip_option, into))]
     child: Option<Widget>,
 }
@@ -195,6 +197,7 @@ impl ConstrainedBox {
     pub fn new(constraints: Constraints, child: impl Into<Widget>) -> Self {
         Self {
             constraints,
+            fill_axes: (false, false),
             child: Some(child.into()),
         }
     }
@@ -204,11 +207,13 @@ impl ConstrainedBox {
     pub const fn empty(constraints: Constraints) -> Self {
         Self {
             constraints,
+            fill_axes: (false, false),
             child: None,
         }
     }
 
-    /// The constraints this proxy additionally applies to its child.
+    /// The finite-minimum layout constraints carried by this proxy.
+    /// [Self::raw_additional_constraints] also reports infinite fill requests.
     #[must_use]
     pub const fn additional_constraints(&self) -> Constraints {
         self.constraints
@@ -218,7 +223,42 @@ impl ConstrainedBox {
     #[must_use]
     pub fn with_additional_constraints(mut self, constraints: Constraints) -> Self {
         self.constraints = constraints;
+        self.fill_axes = (false, false);
         self
+    }
+
+    /// Preserves a tight positive-infinite bound as a parent-fill request,
+    /// without admitting an infinite minimum to ordinary layout constraints.
+    /// A filled axis takes the parent's maximum if that maximum is finite.
+    /// Without a finite parent maximum that axis is left unconstrained.
+    /// Intrinsic measurement still reports the child's natural extent there.
+    pub fn try_with_raw_additional_constraints(
+        mut self,
+        bounds: ViewConstraints,
+    ) -> Result<Self, ConstraintError> {
+        let fill_width = bounds.min_width == f32::INFINITY && bounds.max_width == f32::INFINITY;
+        let fill_height = bounds.min_height == f32::INFINITY && bounds.max_height == f32::INFINITY;
+        self.constraints = Constraints::try_new(
+            if fill_width { 0. } else { bounds.min_width },
+            bounds.max_width,
+            if fill_height { 0. } else { bounds.min_height },
+            bounds.max_height,
+        )?;
+        self.fill_axes = (fill_width, fill_height);
+        Ok(self)
+    }
+
+    /// Reads the declared bounds, including any tight positive-infinite axes.
+    #[must_use]
+    pub fn raw_additional_constraints(&self) -> ViewConstraints {
+        let mut bounds = ViewConstraints::from(self.constraints);
+        if self.fill_axes.0 {
+            bounds.min_width = f32::INFINITY;
+        }
+        if self.fill_axes.1 {
+            bounds.min_height = f32::INFINITY;
+        }
+        bounds
     }
 }
 
@@ -226,7 +266,7 @@ impl From<ConstrainedBox> for Widget {
     fn from(value: ConstrainedBox) -> Self {
         Widget::from_kind(WidgetKind::Constrained {
             constraints: value.constraints,
-            fill_axes: (false, false),
+            fill_axes: value.fill_axes,
             child: value.child,
         })
     }
