@@ -971,6 +971,7 @@ fn key_display(key: &Key) -> String {
         Key::String(text) => text.clone(),
         Key::PageStorage(key) => format!("{key:?}"),
         Key::Global(key) => format!("[GlobalKey#{}]", key.id()),
+        Key::GlobalObject(key) | Key::SliverDelegateGlobalObject(key) => format!("{key:?}"),
         Key::SliverDelegateGlobal(key) => format!("[delegate GlobalKey#{}]", key.id()),
     }
 }

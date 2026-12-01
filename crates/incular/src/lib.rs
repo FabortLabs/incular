@@ -307,7 +307,7 @@ pub mod prelude {
         lerp_font_variations,
     };
     pub use incular_config::MediaQueryEdges;
-    pub use incular_widgets::{StateSetter, StatefulBuilder, SystemSound, SystemSoundType};
+    pub use incular_widgets::{GlobalObjectKey, StateSetter, StatefulBuilder, SystemSound, SystemSoundType};
     pub use incular_widgets::UndoHistoryController as WidgetUndoHistoryController;
     pub use incular_widgets::{RedoTextIntent, UndoTextIntent};
     pub use incular_widgets::{

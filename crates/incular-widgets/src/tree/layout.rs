@@ -1349,7 +1349,7 @@ impl WidgetTree {
         let child = if add_boundary {
             // Retain Incular's keyed cell moves at the viewport level.
             // A GlobalKey must remain on the child alone.
-            let local_key = child.key().filter(|key| !matches!(key, Key::Global(_))).cloned();
+            let local_key = child.key().filter(|key| key.global_identity().is_none()).cloned();
             let boundary = Widget::from(crate::RepaintBoundary::new(child));
             match local_key {
                 Some(key) => boundary.with_key(key),

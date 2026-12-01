@@ -24,10 +24,7 @@ pub(super) struct GlobalKeyRegistry {
 }
 
 fn global_key(widget: &Widget) -> Option<GlobalKey> {
-    match widget.key() {
-        Some(Key::Global(key)) => Some(*key),
-        _ => None,
-    }
+    widget.key().and_then(Key::global_identity)
 }
 
 impl WidgetTree {
@@ -50,7 +47,7 @@ impl WidgetTree {
         };
         if self.global_keys.depth > 0 && !self.global_keys.claimed.insert(key) {
             return Err(TreeError::DuplicateGlobalKey {
-                key: Key::Global(key),
+                key: widget.key().expect("global widget key").clone(),
             });
         }
         Ok(())
@@ -166,7 +163,7 @@ impl WidgetTree {
         };
         if self.global_keys.claimed.contains(&key) {
             return Err(TreeError::DuplicateGlobalKey {
-                key: Key::Global(key),
+                key: widget.key().expect("global widget key").clone(),
             });
         }
         let compatible = self
@@ -265,7 +262,7 @@ impl WidgetTree {
             && !seen.insert(key)
         {
             return Err(TreeError::DuplicateGlobalKey {
-                key: Key::Global(key),
+                key: widget.key().expect("global widget key").clone(),
             });
         }
         Ok(())

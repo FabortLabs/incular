@@ -7,7 +7,9 @@ a version and date when publishing.
 
 ### Added
 
-- ObjectKey matches shared objects by identity rather than equal values.
+- ObjectKey and GlobalObjectKey match shared objects by identity rather
+  than equal values. Global object keys can distinguish class and state
+  types without losing retained identity when moving between parents.
 
 - Accessibility tools can submit Flutter-shaped tap-target and text
   contrast evaluation requests against a mounted Incular view.

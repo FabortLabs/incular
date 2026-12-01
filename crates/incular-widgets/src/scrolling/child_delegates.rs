@@ -96,6 +96,7 @@ impl ChildWrapping {
         match key {
             Some(key) if child.key() == Some(&key) => child,
             Some(Key::Global(key)) => child.with_key(Key::SliverDelegateGlobal(key)),
+            Some(Key::GlobalObject(key)) => child.with_key(Key::SliverDelegateGlobalObject(key)),
             Some(key) => child.with_key(key),
             None => child,
         }
@@ -107,6 +108,7 @@ impl ChildWrapping {
 pub(super) fn lookup_child_index(find: &super::FindChildIndex, key: &Key) -> Option<usize> {
     match key {
         Key::SliverDelegateGlobal(key) => find(&Key::Global(*key)),
+        Key::SliverDelegateGlobalObject(key) => find(&Key::GlobalObject(key.clone())),
         key => find(key),
     }
 }

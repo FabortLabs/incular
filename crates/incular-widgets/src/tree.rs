@@ -140,6 +140,8 @@ mod focus;
 mod focus_reading_order;
 pub use focus::{DirectionalFocusResolution, SequentialFocusResolution};
 mod global_keys;
+mod object_keys;
+pub use object_keys::GlobalObjectKey;
 mod interaction;
 mod scroll_contacts;
 mod pan_zoom;

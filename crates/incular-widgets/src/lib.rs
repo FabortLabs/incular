@@ -544,7 +544,7 @@ pub use tree::{FloatingCaretGeometry, StackParentData, TextEditingCallback, Text
 pub use tree::{
     AffineController, AffineParts, BoxFit, BuildContext, ColorFiltered, ConstraintOverflowDiagnostic,
     DEFAULT_DEBUG_IMAGE_OVERHEAD_ALLOWANCE, DebugOversizedImages, DecoratedBox, EditableText, EditableTextController,
-    FadeTransition, FlexOverflowDiagnostic, GlobalKey, Icon, Image, ImagePaintObserver,
+    FadeTransition, FlexOverflowDiagnostic, GlobalKey, GlobalObjectKey, Icon, Image, ImagePaintObserver,
     ImagePaintSizeInfo, ImageRepeat, Opacity, OpacityController, OversizedImageObserver,
     OversizedImageWarning, PathView,
     RichParagraph, RotationController, RotationTransition, ScaleController, ScaleTransition,

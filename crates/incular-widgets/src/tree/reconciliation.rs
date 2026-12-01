@@ -2021,7 +2021,7 @@ impl WidgetTree {
             // row. An earlier row may have already taken a GlobalKey out
             // of this table. Do not retire or reuse its stale old slot.
             for (&id, widget) in reconciled.iter().zip(row) {
-                if matches!(widget.key(), Some(Key::Global(_))) {
+                if widget.key().and_then(Key::global_identity).is_some() {
                     moved_globals.insert(id);
                 }
             }

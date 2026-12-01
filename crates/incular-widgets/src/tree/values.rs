@@ -173,9 +173,12 @@ pub enum Key {
     VisibilityRetention(u8),
     #[doc(hidden)]
     SliverDelegateGlobal(GlobalKey),
+    #[doc(hidden)]
+    SliverDelegateGlobalObject(super::GlobalObjectKey),
     String(String),
     PageStorage(crate::PageStorageKey),
     Global(GlobalKey),
+    GlobalObject(super::GlobalObjectKey),
 }
 
 /// A key unique across the whole tree (Flutter `GlobalKey`).
@@ -222,6 +225,22 @@ impl From<GlobalKey> for Key {
         Self::Global(value)
     }
 }
+impl From<super::GlobalObjectKey> for Key {
+    fn from(value: super::GlobalObjectKey) -> Self {
+        Self::GlobalObject(value)
+    }
+}
+
+impl Key {
+    pub(crate) fn global_identity(&self) -> Option<GlobalKey> {
+        match self {
+            Self::Global(key) => Some(*key),
+            Self::GlobalObject(key) => Some(key.identity()),
+            _ => None,
+        }
+    }
+}
+
 impl std::hash::Hash for Key {
     // Discriminant is folded into the hashed payload so cross-variant
     // collisions stay impossible while hashing becomes one `write_u64`
@@ -262,6 +281,14 @@ impl std::hash::Hash for Key {
             Key::SliverDelegateGlobal(key) => {
                 state.write_u64(key.0);
                 state.write_u8(0x4c);
+            }
+            Key::SliverDelegateGlobalObject(key) => {
+                state.write_u8(0x49);
+                key.hash(state);
+            }
+            Key::GlobalObject(key) => {
+                state.write_u8(0x48);
+                key.hash(state);
             }
             Key::Global(key) => {
                 state.write_u64(key.0);
