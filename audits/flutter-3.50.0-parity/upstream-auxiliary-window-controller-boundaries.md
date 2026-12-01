@@ -76,3 +76,36 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_auxiliary_window_scope --test flutter350_view_anchor_native_host \
   -- --test-threads=1
 ```
+
+
+## Auxiliary activation defaults
+
+All eight required/optional references passed unchanged. Flutter's
+stub dialog, popup and satellite controllers initially report true.
+Its tooltip controller reports false in both getters.
+
+Incular's four actual auxiliary-window scopes instead report present
+false until their native host confirms focus. A confirmation changes
+only the correct live scope. The focused runtime tests also check
+that a request alone does not set activation, that blur does not
+discard the independent retained focus of the parent, and that
+hide/minimize and restore respect the latest actual host state.
+Seventeen native tests passed. Both tooltip booleans match initially,
+but the generic native auxiliary window is not a dedicated
+non-activating TooltipWindowController, so these eight remain
+measured API/behavior mismatches, not full subtype matches.
+
+```sh
+r=audits/flutter-3.50.0-parity/run-reference-linux.sh
+prefix='Windowing isWindowingEnabled is true'
+for getter in isActivatedOf maybeIsActivatedOf; do
+  bash "$r" upstream widgets/windowing_test.dart \
+    "$prefix Can access WindowScope.$getter for dialog windows" \
+    "$prefix Can access WindowScope.$getter for tooltip windows" \
+    "$prefix Can access WindowScope.$getter for popup windows" \
+    "$prefix Can access WindowScope.$getter for satellite windows"
+done
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_auxiliary_window_scope --test flutter350_view_anchor_native_host \
+  --test flutter350_window_scope -- --test-threads=1
+```
