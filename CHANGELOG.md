@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Tap callback errors expose the gesture library and handling context
+  alongside the original panic payload and callback name.
+
 - Images, decoration images and Canvas image draws can opt in to WGPU
   edge antialiasing.
   Sampling is independent and the default remains hard-edged.

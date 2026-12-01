@@ -10,7 +10,8 @@ use incular_navigation::{Navigator, PageRouteBuilder, PopDecision, Route};
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{
     Align, Alignment, AnimatedModalBarrier, GestureDetector, HitTestBehavior, ModalBarrier,
-    Positioned, SizedBox, Stack, Widget,
+    Positioned, SizedBox, Stack, TapCallbackError, TapCallbackErrorHandler, TapCallbackKind,
+    Widget, set_tap_callback_error_handler,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -72,6 +73,74 @@ fn send_pointer(
             position,
         },
         at,
+    );
+}
+
+#[test]
+fn failing_modal_dismissal_is_reported_in_the_gesture_context() {
+    struct RestoreReporter(Option<TapCallbackErrorHandler>);
+    impl Drop for RestoreReporter {
+        fn drop(&mut self) {
+            drop(set_tap_callback_error_handler(self.0.take()));
+        }
+    }
+
+    let reports = Rc::new(RefCell::new(Vec::<TapCallbackError>::new()));
+    let captured = reports.clone();
+    let _reporter = RestoreReporter(set_tap_callback_error_handler(Some(Rc::new(
+        move |report| {
+            captured.borrow_mut().push(report);
+        },
+    ))));
+    let callbacks = Rc::new(Cell::new(0));
+    let count = callbacks.clone();
+    let mut runtime = Runtime::new(
+        ModalBarrier::new()
+            .on_dismiss(move || {
+                count.set(count.get() + 1);
+                if count.get() == 1 {
+                    std::panic::panic_any(String::from("deliberate"));
+                }
+            })
+            .into(),
+    )
+    .unwrap();
+    let now = Instant::now();
+    runtime.run_frame_at(bounds(), now).unwrap();
+    for (pointer, delay) in [(1, 10), (2, 100)] {
+        let down = now + Duration::from_millis(delay);
+        send_touch(
+            &mut runtime,
+            down,
+            pointer,
+            PointerPhase::Down,
+            BARRIER_CENTER,
+            PRIMARY_POINTER_BUTTON,
+        );
+        assert_eq!(callbacks.get(), pointer - 1);
+        let up = down + Duration::from_millis(10);
+        send_touch(
+            &mut runtime,
+            up,
+            pointer,
+            PointerPhase::Up,
+            BARRIER_CENTER,
+            PRIMARY_POINTER_BUTTON,
+        );
+        runtime.run_frame_at(bounds(), up).unwrap();
+        assert_eq!(callbacks.get(), pointer);
+    }
+    let reports = reports.borrow();
+    let [report] = &reports[..] else {
+        panic!("expected a single framework report")
+    };
+    assert_eq!(report.callback, TapCallbackKind::Tap);
+    assert_eq!(report.library(), "gesture");
+    assert_eq!(report.context(), "while handling a gesture");
+    assert_eq!(report.message(), Some("deliberate"));
+    assert_eq!(
+        report.panic.downcast_ref::<String>().map(String::as_str),
+        Some("deliberate")
     );
 }
 

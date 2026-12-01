@@ -185,7 +185,7 @@ actions, typed direction and full-screen bounds match, but native
 platform gating and a separate AccessKit Dismiss projection do not.
 
 Pinned :159 verifies the system-alert request; see the comparison below.
-:409 remains open for Flutter's gesture error-reporting context.
+:409 now pairs; see Dismissal errors in the gesture context below.
 
 ### Window-bound system sound requests
 
@@ -215,3 +215,13 @@ corresponding tight checks and quadratic containment are preserved.
 All 72 cases in the focused rendering target, the dedicated native
 curve case, and both pinned Flutter curve probes passed. No
 production code or upstream registration count changed.
+
+### Dismissal errors in the gesture context
+
+The pinned static :409 original passes. The native Runtime sends a
+real primary touch press and release to a mounted ModalBarrier with
+an onDismiss callback that fails. It reports exactly one tap failure
+in the gesture library, with context “while handling a gesture”,
+and keeps the original typed error payload. The next contact invokes
+the callback normally. Existing user-facing callback formatting is
+unchanged. The three focused gesture and 22 Runtime tests passed.

@@ -64,6 +64,18 @@ pub struct TapCallbackError {
 }
 
 impl TapCallbackError {
+    /// The framework subsystem that handled the failure.
+    #[must_use]
+    pub const fn library(&self) -> &'static str {
+        "gesture"
+    }
+
+    /// The phase in which the user callback failed.
+    #[must_use]
+    pub const fn context(&self) -> &'static str {
+        "while handling a gesture"
+    }
+
     #[must_use]
     pub fn message(&self) -> Option<&str> {
         self.panic
@@ -76,6 +88,8 @@ impl TapCallbackError {
 impl fmt::Debug for TapCallbackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TapCallbackError")
+            .field("library", &self.library())
+            .field("context", &self.context())
             .field("callback", &self.callback)
             .field("message", &self.message())
             .finish_non_exhaustive()
