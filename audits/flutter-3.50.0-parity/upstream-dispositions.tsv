@@ -7736,3 +7736,6 @@ packages/flutter/test/widgets/grid_view_layout_test.dart	9	Empty GridView	paired
 packages/flutter/test/widgets/list_view_viewporting_test.dart	454	ListView should not paint hidden children	paired-match	upstream-list-viewport-paint.md
 packages/flutter/test/widgets/list_view_viewporting_test.dart	486	ListView should paint with offset	paired-match	upstream-list-viewport-paint.md
 packages/flutter/test/widgets/list_view_viewporting_test.dart	517	ListView should paint with rtl	paired-match	upstream-list-viewport-paint.md
+packages/flutter/test/widgets/list_view_viewporting_test.dart	253	ListView reinvoke builders	paired-match	upstream-list-viewport-lifecycle.md
+packages/flutter/test/widgets/list_view_viewporting_test.dart	292	ListView padding	paired-match	upstream-list-viewport-lifecycle.md
+packages/flutter/test/widgets/list_view_viewporting_test.dart	319	ListView underflow extents	partial-match	upstream-list-viewport-lifecycle.md
