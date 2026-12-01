@@ -209,3 +209,128 @@ fn if_all_providers_decline_an_aspect_the_last_available_model_is_returned() {
         [Some(100), Some(101), None]
     );
 }
+
+#[derive(Clone)]
+struct GroupedModel {
+    values: [u32; 3],
+    calls: Rc<RefCell<Vec<HashSet<usize>>>>,
+    require_pair: bool,
+}
+
+impl InheritedModelData for GroupedModel {
+    type Aspect = usize;
+
+    fn update_should_notify(&self, old: &Self) -> bool {
+        self.values != old.values
+    }
+
+    fn update_should_notify_dependent(&self, old: &Self, aspects: &HashSet<usize>) -> bool {
+        self.calls.borrow_mut().push(aspects.clone());
+        if self.require_pair {
+            return aspects.contains(&0) && aspects.contains(&1) && self.values[0] != old.values[0];
+        }
+        aspects.iter().any(|&i| self.values[i] != old.values[i])
+    }
+}
+
+#[test]
+fn a_dependent_is_evaluated_once_with_all_aspects_it_reads() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let builds = Rc::new(RefCell::new([0_u32; 2]));
+    let children: [Widget; 2] = std::array::from_fn(|index| {
+        let builds = builds.clone();
+        Builder::new(move |context| {
+            builds.borrow_mut()[index] += 1;
+            InheritedModel::<GroupedModel>::inherit_from(context, Some(0)).unwrap();
+            if index == 0 {
+                InheritedModel::<GroupedModel>::inherit_from(context, Some(1)).unwrap();
+                // Repeated reads neither duplicate the aspect nor the subscriber.
+                InheritedModel::<GroupedModel>::inherit_from(context, Some(0)).unwrap();
+            }
+            SizedBox::shrink().into()
+        })
+        .into()
+    });
+    let child: Widget = Column::new(children).into();
+    let make = |values| {
+        InheritedModel::new(
+            GroupedModel {
+                values,
+                calls: calls.clone(),
+                require_pair: true,
+            },
+            child.clone(),
+        )
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(make([1, 10, 100])).unwrap();
+    layout(&mut tree);
+    assert_eq!(*builds.borrow(), [1, 1]);
+
+    tree.update(root, make([2, 10, 100])).unwrap();
+    layout(&mut tree);
+    assert_eq!(*builds.borrow(), [2, 1]);
+    let mut sets = calls.borrow_mut();
+    sets.sort_by_key(HashSet::len);
+    assert_eq!(*sets, [HashSet::from([0]), HashSet::from([0, 1])]);
+}
+
+#[test]
+fn upgrading_to_unconditional_ignores_later_aspect_registrations() {
+    use std::cell::Cell;
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let builds = Rc::new(Cell::new(0_u32));
+    let all = Rc::new(Cell::new(false));
+    let child: Widget = Builder::new({
+        let builds = builds.clone();
+        let all = all.clone();
+        move |context| {
+            builds.set(builds.get() + 1);
+            InheritedModel::<GroupedModel>::inherit_from(context, Some(0)).unwrap();
+            InheritedModel::<GroupedModel>::inherit_from(context, Some(1)).unwrap();
+            if all.get() {
+                InheritedModel::<GroupedModel>::inherit_from(context, None).unwrap();
+                InheritedModel::<GroupedModel>::inherit_from(context, Some(2)).unwrap();
+            }
+            SizedBox::shrink().into()
+        }
+    })
+    .into();
+    let make = |values| {
+        InheritedModel::new(
+            GroupedModel {
+                values,
+                calls: calls.clone(),
+                require_pair: false,
+            },
+            child.clone(),
+        )
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(make([1, 10, 100])).unwrap();
+    layout(&mut tree);
+    assert_eq!(builds.get(), 1);
+
+    for (values, subscribe_all, expected_builds, expected_calls) in [
+        ([2, 10, 100], false, 2, 1),
+        ([2, 10, 101], false, 2, 1),
+        ([3, 10, 101], true, 3, 1),
+        ([3, 10, 102], true, 4, 0),
+        // The next build reads only aspect A/B again; Flutter's all sentinel
+        // stays unconditional for this dependent until its scope is removed.
+        ([4, 10, 102], false, 5, 0),
+        ([4, 10, 103], false, 6, 0),
+    ] {
+        all.set(subscribe_all);
+        tree.update(root, make(values)).unwrap();
+        layout(&mut tree);
+        assert_eq!(builds.get(), expected_builds);
+        assert_eq!(
+            std::mem::take(&mut *calls.borrow_mut()),
+            vec![HashSet::from([0, 1]); expected_calls]
+        );
+    }
+}

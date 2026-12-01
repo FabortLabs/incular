@@ -665,6 +665,14 @@ impl<'a> BuildContext<'a> {
         self.inner.visit_inherited::<T>(visit);
     }
 
+    pub(crate) fn inherited_dependency_consumer(&self) -> incular_core::ConsumerId {
+        self.inner.inherited_dependency_consumer()
+    }
+
+    pub(crate) fn retain_inherited_source(&self, source: &incular_core::reactivity::DependencySource) {
+        self.inner.retain_inherited_source(source);
+    }
+
     pub(crate) fn consumer_id(&self) -> incular_core::ConsumerId {
         self.inner.consumer_id()
     }

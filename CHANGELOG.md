@@ -707,7 +707,9 @@ a version and date when publishing.
 ### Fixed
 
 - InheritedModel looks through nested providers for the requested aspect
-  and updates retained dependents when a nearer provider gains support.
+  and updates retained dependents when a nearer provider gains support. Each
+  dependent is evaluated with its complete aspect set, and an unconditional
+  read stays unconditional until the dependent leaves the scope.
 
 - Restore the DevTools build for the interactive SemanticsDebugger.
 

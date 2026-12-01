@@ -142,3 +142,26 @@ fn inherited_projection_ignores_gate_handoffs_and_clears_all_subscriptions() {
     inner.insert(Enabled(true));
     assert!(!reader.is_dirty());
 }
+
+#[test]
+fn retained_inherited_source_stays_subscribed_across_build_and_detaches_on_clear() {
+    let source = DependencySource::default();
+    let context = BuildContext::new();
+    context.build(|context| {
+        context.retain_inherited_source(&source);
+        context.retain_inherited_source(&source);
+    });
+    assert_eq!(source.subscriber_count(), 1);
+    assert_eq!(context.dependency_count(), 1);
+
+    context.build(|_| {});
+    assert_eq!(source.subscriber_count(), 1);
+    source.notify();
+    assert!(context.take_dirty());
+
+    context.clear_dependencies();
+    assert_eq!(source.subscriber_count(), 0);
+    assert_eq!(context.dependency_count(), 0);
+    source.notify();
+    assert!(!context.take_dirty());
+}

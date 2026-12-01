@@ -11,7 +11,7 @@ use std::{
     rc::Rc,
 };
 
-use incular_core::reactivity::DependencySource;
+use incular_core::{ConsumerId, reactivity::DependencySource};
 
 use crate::tree::RetainedState;
 use crate::{BuildContext, Widget};
@@ -180,20 +180,67 @@ pub trait InheritedModelData: 'static {
     /// the set of supported aspects when implementing this method.
     fn update_should_notify(&self, old: &Self) -> bool;
 
-    /// Whether a dependent on `aspects` rebuilds. Each aspect a dependent
-    /// reads is asked about on its own, so a dependent rebuilds when any of
-    /// its aspects needs it.
+    /// Whether this dependent rebuilds, given the complete set of aspects it
+    /// has read. Unconditional dependents bypass this predicate.
     fn update_should_notify_dependent(&self, old: &Self, aspects: &HashSet<Self::Aspect>) -> bool;
+}
+
+#[derive(Clone)]
+enum ModelInterest<A> {
+    Aspects(Rc<HashSet<A>>),
+    All,
+}
+
+struct ModelDependent<A> {
+    interest: ModelInterest<A>,
+    source: DependencySource,
 }
 
 struct ModelCell<M: InheritedModelData> {
     model: RefCell<Option<Rc<M>>>,
-    /// Dependents that read no aspect.
-    all: DependencySource,
-    aspects: RefCell<HashMap<M::Aspect, DependencySource>>,
+    dependents: RefCell<HashMap<ConsumerId, ModelDependent<M::Aspect>>>,
+    sweep_at: Cell<usize>,
 }
 
 impl<M: InheritedModelData> ModelCell<M> {
+    const MIN_SWEEP: usize = 64;
+
+    fn observe(&self, context: &BuildContext<'_>, aspect: Option<&M::Aspect>) {
+        let id = context.inherited_dependency_consumer();
+        let mut dependents = self.dependents.borrow_mut();
+        if let Some(dependent) = dependents.get_mut(&id)
+            && dependent.source.subscriber_count() != 0
+        {
+            match (&mut dependent.interest, aspect) {
+                (ModelInterest::All, _) => {}
+                (_, None) => dependent.interest = ModelInterest::All,
+                (ModelInterest::Aspects(aspects), Some(aspect)) if !aspects.contains(aspect) => {
+                    Rc::make_mut(aspects).insert(aspect.clone());
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // Models can outlive many replaced children without a value change.
+        // Reclaim disconnected records before the map grows unbounded.
+        if dependents.len() >= self.sweep_at.get() {
+            self.sweep(&mut dependents);
+        }
+        let source = DependencySource::default();
+        context.retain_inherited_source(&source);
+        let interest = aspect.map_or(ModelInterest::All, |aspect| {
+            ModelInterest::Aspects(Rc::new(HashSet::from([aspect.clone()])))
+        });
+        dependents.insert(id, ModelDependent { source, interest });
+    }
+
+    fn sweep(&self, dependents: &mut HashMap<ConsumerId, ModelDependent<M::Aspect>>) {
+        dependents.retain(|_, dependent| dependent.source.subscriber_count() != 0);
+        self.sweep_at
+            .set(Self::MIN_SWEEP.max(dependents.len().saturating_mul(2)));
+    }
+
     fn update(&self, model: Rc<M>) {
         let Some(old) = self.model.replace(Some(model.clone())) else {
             return;
@@ -201,15 +248,22 @@ impl<M: InheritedModelData> ModelCell<M> {
         if Rc::ptr_eq(&old, &model) || !model.update_should_notify(&old) {
             return;
         }
-        self.all.notify();
-        let aspects: Vec<_> = self
-            .aspects
-            .borrow()
-            .iter()
-            .map(|(aspect, source)| (aspect.clone(), source.clone()))
-            .collect();
-        for (aspect, source) in aspects {
-            if model.update_should_notify_dependent(&old, &HashSet::from([aspect])) {
+
+        let subscriptions: Vec<_> = {
+            let mut dependents = self.dependents.borrow_mut();
+            self.sweep(&mut dependents);
+            dependents
+                .values()
+                .map(|d| (d.interest.clone(), d.source.clone()))
+                .collect()
+        };
+        for (interest, source) in subscriptions {
+            if match interest {
+                ModelInterest::All => true,
+                ModelInterest::Aspects(aspects) => {
+                    model.update_should_notify_dependent(&old, &aspects)
+                }
+            } {
                 source.notify();
             }
         }
@@ -258,17 +312,10 @@ impl<M: InheritedModelData> InheritedModel<M> {
                 return true;
             };
             track();
-            let supported = if let Some(aspect) = aspect.as_ref() {
-                cell.aspects
-                    .borrow_mut()
-                    .entry(aspect.clone())
-                    .or_default()
-                    .track();
-                model.is_supported_aspect(aspect)
-            } else {
-                cell.all.track();
-                true
-            };
+            cell.observe(context, aspect.as_ref());
+            let supported = aspect
+                .as_ref()
+                .is_none_or(|aspect| model.is_supported_aspect(aspect));
             selected = Some(model);
             !supported
         });
@@ -286,8 +333,8 @@ impl<M: InheritedModelData> From<InheritedModel<M>> for Widget {
                 ModelState::<M>(Rc::new(ModelScope {
                     cell: ModelCell {
                         model: RefCell::new(None),
-                        all: DependencySource::default(),
-                        aspects: RefCell::new(HashMap::new()),
+                        dependents: RefCell::new(HashMap::new()),
+                        sweep_at: Cell::new(ModelCell::<M>::MIN_SWEEP),
                     },
                 }))
             },

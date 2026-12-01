@@ -8054,3 +8054,4 @@ packages/flutter/test/widgets/inherited_model_test.dart	71	InheritedModel basics
 packages/flutter/test/widgets/inherited_model_test.dart	191	Looking up an non existent InheritedModel ancestor returns null	paired-match	upstream-inherited-model-scopes.md
 packages/flutter/test/widgets/inherited_model_test.dart	209	Inner InheritedModel shadows the outer one	paired-match	upstream-inherited-model-scopes.md
 packages/flutter/test/widgets/inherited_model_test.dart	333	InheritedModel inner models supported aspect change	paired-match	upstream-inherited-model-scopes.md
+packages/flutter/test/widgets/inherited_model_test.dart	511	InheritedModel unconditional dependency sentinel handles aspect transitions	paired-match	upstream-inherited-model-scopes.md

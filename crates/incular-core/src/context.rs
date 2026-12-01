@@ -89,6 +89,7 @@ struct TrackerInner {
     // but are cleared on context rebind or unmount. Only opt-in readers pay
     // storage for these edges.
     retained_inherited: RefCell<FastHashMap<ConsumerId, smallvec::SmallVec<[DependencyKey; 1]>>>,
+    pinned_sources: RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
     inherited_projections: RefCell<FastHashMap<ConsumerId, Projections>>,
     sources: RefCell<FastHashMap<DependencyKey, DependencySource>>,
     /// Environment source keys by source id, so clearing a consumer prunes
@@ -169,8 +170,17 @@ impl TrackerInner {
     }
 
     fn record_source(self: &Rc<Self>, consumer: ConsumerId, source: DependencySource) {
-        let mut dependencies = self.dependencies.borrow_mut();
-        let subscriptions = dependencies.entry(consumer).or_insert_with(|| {
+        self.record_source_in(&self.dependencies, consumer, &source);
+    }
+
+    fn record_source_in(
+        self: &Rc<Self>,
+        subscriptions: &RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
+        consumer: ConsumerId,
+        source: &DependencySource,
+    ) {
+        let mut subscriptions = subscriptions.borrow_mut();
+        let subscriptions = subscriptions.entry(consumer).or_insert_with(|| {
             let weak = Rc::downgrade(self);
             ConsumerSubscriptions {
                 observer: SubscriptionObserver::new(consumer, move || {
@@ -183,7 +193,7 @@ impl TrackerInner {
         });
         subscriptions
             .sources
-            .record(&source, &subscriptions.observer);
+            .record(source, &subscriptions.observer);
     }
     fn retain_inherited(self: &Rc<Self>, consumer: ConsumerId, dependency: DependencyKey) {
         let mut retained = self.retained_inherited.borrow_mut();
@@ -210,6 +220,9 @@ impl TrackerInner {
     fn clear(&self, consumer: ConsumerId) {
         if !self.retained_inherited.borrow().is_empty() {
             self.retained_inherited.borrow_mut().remove(&consumer);
+        }
+        if let Some(subscriptions) = self.pinned_sources.borrow_mut().remove(&consumer) {
+            self.release_sources(subscriptions);
         }
         self.clear_sources(consumer);
     }
@@ -255,6 +268,11 @@ impl TrackerInner {
             .get(&consumer)
             .map_or(0, |group| group.sources.len());
         direct
+            + self
+                .pinned_sources
+                .borrow()
+                .get(&consumer)
+                .map_or(0, |group| group.sources.len())
             + self
                 .inherited_projections
                 .borrow()
@@ -731,6 +749,25 @@ impl BuildContext {
             }
             current = environment.parent.as_deref();
         }
+    }
+
+    /// Identifies the consumer receiving inherited dependencies.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn inherited_dependency_consumer(&self) -> ConsumerId {
+        with_active_scope(|scope| scope.consumer).unwrap_or(self.consumer)
+    }
+
+    /// Observes a provider-owned dependency until this consumer leaves its
+    /// inherited scope, not just until its next build.
+    #[doc(hidden)]
+    pub fn retain_inherited_source(&self, source: &DependencySource) {
+        with_active_scope(|scope| {
+            scope.tracker.record_source_in(&scope.tracker.pinned_sources, scope.consumer, source);
+        })
+        .unwrap_or_else(|| {
+            self.tracker.record_source_in(&self.tracker.pinned_sources, self.consumer, source);
+        });
     }
 
     /// Observes inherited values from nearest to farthest until the predicate

@@ -23,3 +23,23 @@ from structural scope changes.
 
 22 focused native tests passed (5 model fixtures, 13 inherited data and
 context checks, 4 deferred global-key ordering checks).
+
+## Unconditional dependency and complete aspect groups
+
+The fifth original (:511) also passed. The native fixture reproduces
+the build counts 1, 2, 2, 3, 4 through initial A/B reads, changing A,
+changing unrelated C, upgrading to all while changing A, and changing C
+again. The predicate sees exactly one set containing A and B before
+the upgrade; reads after the upgrade do not change the registration,
+and the predicate is bypassed. Native code uses a nonallocating enum
+variant for the unconditional sentinel instead of Dart element subclass
+hooks and a canonical empty set. The underlying retained source has one
+subscription across rebuilds and none once the context clears.
+
+The supplemental fixture requires both A and B in the same predicate.
+The dependent that read both rebuilds while the neighbor that only read
+A does not. Repeating a read does not add a second aspect or invoke
+the predicate twice. The seven model fixtures and 17 neighboring widget
+checks all passed after the change.
+
+All seven focused core reactivity checks also passed.
