@@ -137,6 +137,7 @@ fn route_navigation_mutes_a_covered_ticker_and_restarts_it_after_pop() {
 }
 
 struct DeferredTickers {
+    provider: incular_animation::TickerProvider,
     count_at_disposal: usize,
     controllers: OnceCell<Vec<AnimationController>>,
     created: Rc<Cell<usize>>,
@@ -149,33 +150,49 @@ impl Drop for DeferredTickers {
             for controller in self.controllers.get_or_init(|| {
                 self.created.set(self.count_at_disposal);
                 (0..self.count_at_disposal)
-                    .map(|_| AnimationController::new(Duration::from_secs(1)).with_vsync())
+                    .map(|_| {
+                        AnimationController::without_duration()
+                            .with_vsync_provider(&self.provider)
+                            .unwrap()
+                    })
                     .collect()
             }) {
                 controller.dispose();
             }
         }
+        self.provider.dispose().unwrap();
         self.dropped.set(self.dropped.get() + 1);
     }
 }
 
-fn verify_mount_lifetime_without_running_tickers(count_at_disposal: usize) {
+fn verify_mount_lifetime_without_running_tickers(single: bool, count_at_disposal: usize) {
+    use incular_animation::TickerProvider;
+
+    let provider = if single {
+        TickerProvider::single("DeferredTickers")
+    } else {
+        TickerProvider::multiple("DeferredTickers")
+    };
     let created = Rc::new(Cell::new(0));
     let dropped = Rc::new(Cell::new(0));
     let owner = Rc::new(DeferredTickers {
+        provider,
         count_at_disposal,
         controllers: OnceCell::new(),
         created: created.clone(),
         dropped: dropped.clone(),
     });
     let weak = Rc::downgrade(&owner);
-    let child = Builder::new(move |_| {
+    let child: Widget = Builder::new(move |context| {
+        TickerMode::apply_to_provider(context, &owner.provider);
         assert!(
             owner.controllers.get().is_none(),
             "must remain lazy in build"
         );
         SizedBox::shrink().into()
-    });
+    })
+    .into();
+    assert!(!format!("{child:?}").is_empty());
     let bounds = Constraints::tight(SIZE);
     let now = Instant::now();
     let mut runtime = Runtime::new(SizedBox::expand().child(child).into()).unwrap();
@@ -202,13 +219,13 @@ fn verify_mount_lifetime_without_running_tickers(count_at_disposal: usize) {
 
 #[test]
 fn an_unused_mounted_ticker_owner_releases_without_scheduling_any_frames() {
-    verify_mount_lifetime_without_running_tickers(0);
+    verify_mount_lifetime_without_running_tickers(true, 0);
 }
 
 #[test]
 fn lazy_single_and_multiple_controllers_can_first_be_created_and_disposed_at_unmount() {
-    for count in [1, 2] {
-        verify_mount_lifetime_without_running_tickers(count);
+    for (single, count) in [(true, 1), (false, 1), (false, 2)] {
+        verify_mount_lifetime_without_running_tickers(single, count);
     }
 }
 
@@ -308,4 +325,344 @@ fn wrapping_ticker_mode_mutes_a_real_route_then_delivers_one_tick_per_frame() {
         assert_eq!(ticks.get(), seconds - 4);
     }
     controller.dispose();
+}
+
+#[test]
+fn a_mounted_single_ticker_owner_reports_its_second_controller_creation() {
+    use incular_animation::{TickerProvider, TickerProviderErrorKind};
+    use incular_core::DiagnosticLevel;
+
+    let provider = TickerProvider::single("_SingleTickerCreateMultipleTickerState");
+    let controllers = Rc::new(OnceCell::new());
+    let error = Rc::new(OnceCell::new());
+    let widget = Builder::new({
+        let provider = provider.clone();
+        let controllers = controllers.clone();
+        let error = error.clone();
+        move |context| {
+            TickerMode::apply_to_provider(context, &provider);
+            controllers.get_or_init(|| {
+                let first = AnimationController::new(Duration::from_secs(1))
+                    .with_vsync_provider(&provider)
+                    .unwrap();
+                let second = AnimationController::new(Duration::from_secs(1))
+                    .with_vsync_provider(&provider)
+                    .err()
+                    .expect("the second allocation is rejected");
+                assert!(error.set(second).is_ok());
+                first
+            });
+            SizedBox::expand().into()
+        }
+    });
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    runtime.run_frame(Constraints::tight(SIZE)).unwrap();
+    let error = error.get().unwrap();
+    assert_eq!(error.kind(), TickerProviderErrorKind::SingleUse);
+    let parts = error.diagnostic().diagnostics();
+    assert_eq!(parts.len(), 3);
+    assert_eq!(
+        parts[0].as_str(),
+        "_SingleTickerCreateMultipleTickerState is a SingleTickerProviderStateMixin but multiple tickers were created."
+    );
+    assert_eq!(
+        parts[1].as_str(),
+        "A SingleTickerProviderStateMixin can only be used as a TickerProvider once."
+    );
+    assert_eq!(parts[2].level(), DiagnosticLevel::Hint);
+    assert_eq!(
+        parts[2].as_str(),
+        "If a State is used for multiple AnimationController objects, or if it is passed to other objects and those objects might use it more than one time in total, then instead of mixing in a SingleTickerProviderStateMixin, use a regular TickerProviderStateMixin."
+    );
+    #[cfg(debug_assertions)]
+    assert_eq!(
+        error.diagnostic().to_string_deep(),
+        concat!(
+            "FlutterError\n",
+            "   _SingleTickerCreateMultipleTickerState is a\n",
+            "   SingleTickerProviderStateMixin but multiple tickers were created.\n",
+            "   A SingleTickerProviderStateMixin can only be used as a\n",
+            "   TickerProvider once.\n",
+            "   If a State is used for multiple AnimationController objects, or\n",
+            "   if it is passed to other objects and those objects might use it\n",
+            "   more than one time in total, then instead of mixing in a\n",
+            "   SingleTickerProviderStateMixin, use a regular\n",
+            "   TickerProviderStateMixin.\n",
+        ),
+    );
+    assert_eq!(provider.live_ticker_count(), 1);
+    controllers.get().unwrap().dispose();
+    provider.dispose().unwrap();
+}
+
+#[cfg(debug_assertions)]
+fn diagnostic_prefix_with_stable_ticker_ids(text: &str, lines: usize) -> String {
+    let mut result = String::new();
+    for line in text.lines().take(lines) {
+        if let Some((prefix, suffix)) = line.split_once('#')
+            && suffix
+                .as_bytes()
+                .get(..5)
+                .is_some_and(|bytes| bytes.iter().all(u8::is_ascii_hexdigit))
+        {
+            result.push_str(prefix);
+            result.push_str("#00000");
+            result.push_str(&suffix[5..]);
+        } else {
+            result.push_str(line);
+        }
+        result.push('\n');
+    }
+    result
+}
+
+#[test]
+fn mounted_provider_disposal_reports_the_active_controller_without_stopping_it() {
+    use incular_animation::{TickerProvider, TickerProviderErrorKind};
+    use incular_core::DiagnosticLevel;
+
+    for (owner_name, single, count, owner_data, ticker_type) in [
+        ("_SingleTickerTestState", true, 1, "ticker active", "Ticker"),
+        (
+            "_MultipleTickerTestState",
+            false,
+            2,
+            "tickers: tracking 2 tickers",
+            "_WidgetTicker",
+        ),
+    ] {
+        let provider = if single {
+            TickerProvider::single(owner_name)
+        } else {
+            TickerProvider::multiple(owner_name)
+        };
+        let controllers = Rc::new(OnceCell::new());
+        let widget = Builder::new({
+            let provider = provider.clone();
+            let controllers = controllers.clone();
+            move |context| {
+                TickerMode::apply_to_provider(context, &provider);
+                controllers.get_or_init(|| {
+                    (0..count)
+                        .map(|_| {
+                            AnimationController::new(Duration::from_secs(1))
+                                .with_vsync_provider(&provider)
+                                .unwrap()
+                        })
+                        .collect::<Vec<_>>()
+                });
+                SizedBox::expand().into()
+            }
+        });
+        let mut runtime = Runtime::new(widget.into()).unwrap();
+        let now = Instant::now();
+        runtime.run_frame_at(Constraints::tight(SIZE), now).unwrap();
+        let controllers = controllers.get().unwrap();
+        let _run = controllers[0].repeat(now, false);
+        assert_eq!(transient_callback_count(), 1);
+        let error = provider.dispose().unwrap_err();
+        let parts = error.diagnostic().diagnostics();
+        assert_eq!(error.kind(), TickerProviderErrorKind::ActiveTicker);
+        assert_eq!(parts.len(), 4);
+        assert!(parts[0].as_str().starts_with(&format!("{owner_name}#")));
+        assert!(parts[0].as_str().ends_with(&format!(
+            "({owner_data}) was disposed with an active Ticker."
+        )));
+        let mixin = if single {
+            "SingleTickerProviderStateMixin"
+        } else {
+            "TickerProviderStateMixin"
+        };
+        let requirement = if single {
+            "The Ticker must be disposed"
+        } else {
+            "All Tickers must be disposed"
+        };
+        assert_eq!(
+            parts[1].as_str(),
+            format!(
+                "{owner_name} created a Ticker via its {mixin}, but at the time dispose() was called on the mixin, that Ticker was still active. {requirement} before calling super.dispose()."
+            )
+        );
+        assert_eq!(parts[2].level(), DiagnosticLevel::Hint);
+        assert_eq!(
+            parts[2].as_str(),
+            "Tickers used by AnimationControllers should be disposed by calling dispose() on the AnimationController itself. Otherwise, the ticker will leak."
+        );
+        assert!(parts[3].as_str().starts_with(&format!(
+            "The offending ticker was:\n{ticker_type}(created by {owner_name}#"
+        )));
+        assert_eq!(
+            parts[3].to_diagnostics_node().node_type(),
+            "DiagnosticsProperty<Ticker>"
+        );
+        #[cfg(debug_assertions)]
+        assert!(
+            parts[3]
+                .as_str()
+                .contains("The stack trace when the Ticker was actually created was:")
+        );
+
+        #[cfg(debug_assertions)]
+        {
+            let expected = if single {
+                concat!(
+                    "FlutterError\n",
+                    "   _SingleTickerTestState#00000(ticker active) was disposed with an\n",
+                    "   active Ticker.\n",
+                    "   _SingleTickerTestState created a Ticker via its\n",
+                    "   SingleTickerProviderStateMixin, but at the time dispose() was\n",
+                    "   called on the mixin, that Ticker was still active. The Ticker\n",
+                    "   must be disposed before calling super.dispose().\n",
+                    "   Tickers used by AnimationControllers should be disposed by\n",
+                    "   calling dispose() on the AnimationController itself. Otherwise,\n",
+                    "   the ticker will leak.\n",
+                    "   The offending ticker was:\n",
+                    "     Ticker(created by _SingleTickerTestState#00000)\n",
+                    "     The stack trace when the Ticker was actually created was:\n",
+                )
+            } else {
+                concat!(
+                    "FlutterError\n",
+                    "   _MultipleTickerTestState#00000(tickers: tracking 2 tickers) was\n",
+                    "   disposed with an active Ticker.\n",
+                    "   _MultipleTickerTestState created a Ticker via its\n",
+                    "   TickerProviderStateMixin, but at the time dispose() was called on\n",
+                    "   the mixin, that Ticker was still active. All Tickers must be\n",
+                    "   disposed before calling super.dispose().\n",
+                    "   Tickers used by AnimationControllers should be disposed by\n",
+                    "   calling dispose() on the AnimationController itself. Otherwise,\n",
+                    "   the ticker will leak.\n",
+                    "   The offending ticker was:\n",
+                    "     _WidgetTicker(created by _MultipleTickerTestState#00000)\n",
+                )
+            };
+            assert_eq!(
+                diagnostic_prefix_with_stable_ticker_ids(
+                    &error.diagnostic().to_string_deep(),
+                    expected.lines().count()
+                ),
+                expected
+            );
+        }
+        assert_eq!(transient_callback_count(), 1);
+        runtime
+            .run_frame_at(Constraints::tight(SIZE), now + Duration::from_millis(250))
+            .unwrap();
+        assert_eq!(controllers[0].value(), 0.25);
+        assert_eq!(provider.live_ticker_count(), count);
+        for controller in controllers {
+            controller.dispose();
+        }
+        provider.dispose().unwrap();
+        assert_eq!(transient_callback_count(), 0);
+    }
+}
+
+#[test]
+fn neither_provider_formats_the_mounted_owner_during_allocation() {
+    use incular_animation::TickerProvider;
+
+    #[derive(Default)]
+    struct OwnerState(Cell<usize>);
+    impl std::fmt::Display for OwnerState {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            self.0.set(self.0.get() + 1);
+            f.write_str("custom owner formatting")
+        }
+    }
+
+    for single in [true, false] {
+        let owner = Rc::new(OwnerState::default());
+        let controllers = Rc::new(OnceCell::new());
+        let widget = Builder::new({
+            let owner = owner.clone();
+            let controllers = controllers.clone();
+            move |context| {
+                controllers.get_or_init(|| {
+                    let provider = if single {
+                        TickerProvider::single_for(&*owner)
+                    } else {
+                        TickerProvider::multiple_for(&*owner)
+                    };
+                    TickerMode::apply_to_provider(context, &provider);
+                    let count = if single { 1 } else { 2 };
+                    let controllers = (0..count)
+                        .map(|_| {
+                            AnimationController::new(Duration::from_secs(1))
+                                .with_vsync_provider(&provider)
+                                .unwrap()
+                        })
+                        .collect::<Vec<_>>();
+                    (provider, controllers)
+                });
+                SizedBox::expand().into()
+            }
+        });
+        let mut runtime = Runtime::new(widget.into()).unwrap();
+        runtime.run_frame(Constraints::tight(SIZE)).unwrap();
+        assert_eq!(owner.0.get(), 0);
+        let (provider, controllers) = controllers.get().unwrap();
+        assert_eq!(provider.live_ticker_count(), controllers.len());
+        for controller in controllers {
+            controller.dispose();
+        }
+        provider.dispose().unwrap();
+    }
+}
+
+#[test]
+fn a_mounted_provider_follows_inherited_ticker_mode_without_recreating_its_controller() {
+    use incular_animation::TickerProvider;
+
+    let provider = TickerProvider::single("PolicyOwner");
+    let controller = Rc::new(OnceCell::new());
+    let owner: Widget = Builder::new({
+        let provider = provider.clone();
+        let controller = controller.clone();
+        move |context| {
+            TickerMode::apply_to_provider(context, &provider);
+            controller.get_or_init(|| {
+                AnimationController::new(Duration::from_secs(1))
+                    .with_vsync_provider(&provider)
+                    .unwrap()
+            });
+            SizedBox::expand().into()
+        }
+    })
+    .into();
+    let scene = |enabled| TickerMode::new(enabled, owner.clone()).into();
+    let now = Instant::now();
+    let bounds = Constraints::tight(SIZE);
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    runtime.run_frame_at(bounds, now).unwrap();
+    let controller = controller.get().unwrap();
+    let _run = controller.repeat(now, false);
+    assert_eq!(transient_callback_count(), 0);
+    assert_eq!(controller.value(), 0.);
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(true)).unwrap();
+    runtime
+        .run_frame_at(bounds, now + Duration::from_millis(100))
+        .unwrap();
+    assert_eq!(provider.live_ticker_count(), 1);
+    assert_eq!(transient_callback_count(), 1);
+    runtime
+        .run_frame_at(bounds, now + Duration::from_millis(300))
+        .unwrap();
+    assert!(controller.value() > 0.);
+
+    runtime.schedule_update(root, scene(false)).unwrap();
+    runtime
+        .run_frame_at(bounds, now + Duration::from_millis(400))
+        .unwrap();
+    assert_eq!(transient_callback_count(), 0);
+    let held = controller.value();
+    runtime
+        .run_frame_at(bounds, now + Duration::from_millis(500))
+        .unwrap();
+    assert_eq!(controller.value(), held);
+    assert_eq!(provider.live_ticker_count(), 1);
+    controller.dispose();
+    provider.dispose().unwrap();
 }

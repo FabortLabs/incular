@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- Single-use and multi-ticker providers for animation controllers,
+  with inherited TickerMode policy and structured errors for duplicate
+  allocation or disposal while a ticker is still active.
+
 - Flutter-compatible embedders can send custom accessibility events
   with typed data, optional node IDs, and deterministic diagnostics.
 

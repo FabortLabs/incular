@@ -13,7 +13,7 @@
 //! from the frame scheduler (Flutter's `vsync:`); others are ticked by the
 //! widget that owns them or by the caller.
 
-use crate::scheduler::{Ticker, TickerFuture};
+use crate::scheduler::{Ticker, TickerFuture, TickerProvider, TickerProviderError};
 use crate::{
     Curve,
     physics::{Simulation, SpringDescription, SpringSimulation, Tolerance},
@@ -813,17 +813,42 @@ impl AnimationController {
     /// Like `resync`, but configures the new ticker before it receives the
     /// existing run. For example, an owning scope can set its muted policy.
     pub fn resync_with(&self, configure: impl FnOnce(&Ticker)) {
+        let ticker = Ticker::with_frame_time(self.scheduler_callback());
+        configure(&ticker);
+        self.install_scheduler_ticker(ticker);
+    }
+
+    /// Uses a ticker supplied by the owner rather than an independent one.
+    /// The provider's policy applies even when the controller is not being
+    /// observed by a widget.
+    pub fn with_vsync_provider(self, provider: &TickerProvider) -> Result<Self, TickerProviderError> {
+        self.resync_with_provider(provider)?;
+        Ok(self)
+    }
+
+    /// Transfers the running timeline to a different provider. If the new
+    /// provider rejects allocation, the current ticker is left untouched.
+    pub fn resync_with_provider(&self, provider: &TickerProvider) -> Result<(), TickerProviderError> {
+        let ticker = provider.create_ticker_with_frame_time(self.scheduler_callback())?;
+        self.live_inner_mut().external_ticker_policy = true;
+        self.install_scheduler_ticker(ticker);
+        Ok(())
+    }
+
+    fn scheduler_callback(&self) -> impl FnMut(Instant, Duration) + 'static + use<> {
         self.assert_live();
         let weak = WeakController {
             changes: self.changes.clone(),
             inner: Rc::downgrade(&self.inner),
         };
-        let ticker = Ticker::with_frame_time(move |now, _| {
+        move |now, _| {
             if let Some(controller) = weak.upgrade() {
                 controller.tick(now);
             }
-        });
-        configure(&ticker);
+        }
+    }
+
+    fn install_scheduler_ticker(&self, ticker: Ticker) {
         assert!(!ticker.is_active(), "the replacement ticker must be inactive");
         {
             let mut owner = self.live_inner_mut();

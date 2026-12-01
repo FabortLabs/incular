@@ -1348,6 +1348,17 @@ impl TickerMode {
         }
     }
 
+    /// Applies the inherited policy in the provider owner's build.
+    /// Call again on dependency changes so retained tickers follow moves
+    /// between enabled and disabled scopes.
+    pub fn apply_to_provider(
+        context: &BuildContext<'_>,
+        provider: &incular_animation::TickerProvider,
+    ) {
+        let policy = Self::values_of(context);
+        provider.set_frame_policy(!policy.enabled, policy.force_frames);
+    }
+
     fn notifications(context: &BuildContext<'_>) -> Rc<TickerModeNotifications> {
         context.find::<Rc<TickerModeNotifications>>().unwrap_or_else(|| {
             FALLBACK_TICKER_NOTIFICATIONS.with(Rc::clone)

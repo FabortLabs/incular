@@ -7,6 +7,10 @@
 //! paint. While a ticker runs or a frame callback waits,
 //! [`has_scheduled_frame`] keeps the runtime producing frames.
 
+mod ticker_provider;
+
+pub use ticker_provider::{TickerProvider, TickerProviderError, TickerProviderErrorKind};
+
 pub use crate::scheduler_debug::{
     SchedulerDebugFlags, SchedulerDebugFlagsEnabled, clear_scheduler_debug_output,
     debug_assert_all_scheduler_vars_unset, scheduler_debug_flags, set_scheduler_debug_flags,
@@ -807,6 +811,8 @@ pub fn end_frame(raw: Instant) {
 
 struct TickerState {
     #[cfg(debug_assertions)]
+    creation_stack: std::backtrace::Backtrace,
+    #[cfg(debug_assertions)]
     registration: Cell<Option<&'static std::panic::Location<'static>>>,
     on_tick: RefCell<Box<dyn FnMut(Instant, Duration)>>,
     active: Cell<bool>,
@@ -822,6 +828,26 @@ struct TickerState {
 impl TickerState {
     fn is_ticking(&self) -> bool {
         self.active.get() && !self.muted.get()
+    }
+
+    fn set_muted(self: &Rc<Self>, muted: bool) {
+        if self.muted.replace(muted) != muted {
+            if muted {
+                self.unschedule();
+            } else {
+                self.schedule();
+            }
+        }
+    }
+
+    fn describe_with_stack(&self, name: &str) -> String {
+        #[cfg(debug_assertions)]
+        return format!(
+            "{name}\nThe stack trace when the Ticker was actually created was:\n{}",
+            self.creation_stack
+        );
+        #[cfg(not(debug_assertions))]
+        return name.to_owned();
     }
 
     fn schedule(self: &Rc<Self>) {
@@ -915,8 +941,6 @@ pub struct Ticker {
     state: Rc<TickerState>,
     #[cfg(debug_assertions)]
     allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
-    #[cfg(debug_assertions)]
-    creation_stack: std::backtrace::Backtrace,
 }
 
 impl std::fmt::Debug for Ticker {
@@ -941,6 +965,8 @@ impl Ticker {
     pub fn with_frame_time(on_tick: impl FnMut(Instant, Duration) + 'static) -> Self {
         let state = Rc::new(TickerState {
             #[cfg(debug_assertions)]
+            creation_stack: std::backtrace::Backtrace::force_capture(),
+            #[cfg(debug_assertions)]
             registration: Cell::new(None),
             on_tick: RefCell::new(Box::new(on_tick)),
             active: Cell::new(false),
@@ -957,8 +983,6 @@ impl Ticker {
                 "scheduler",
                 "Ticker",
             )),
-            #[cfg(debug_assertions)]
-            creation_stack: std::backtrace::Backtrace::force_capture(),
         }
     }
 
@@ -970,7 +994,7 @@ impl Ticker {
         if include_creation_stack {
             return format!(
                 "Ticker()\nThe stack trace when the Ticker was created:\n{}",
-                self.creation_stack
+                self.state.creation_stack
             );
         }
         let _ = include_creation_stack;
@@ -1060,14 +1084,7 @@ impl Ticker {
     /// Flutter `Ticker.muted`: a muted ticker keeps time but skips its
     /// callback.
     pub fn set_muted(&self, muted: bool) {
-        if self.state.muted.replace(muted) == muted {
-            return;
-        }
-        if muted {
-            self.state.unschedule();
-        } else {
-            self.state.schedule();
-        }
+        self.state.set_muted(muted);
     }
 
     /// Whether new tick requests bypass the scheduler's lifecycle pause.
