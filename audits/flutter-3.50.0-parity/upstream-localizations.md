@@ -49,3 +49,14 @@ no subscription. These controls do not cover asynchronous delegate
 loading or platform dispatcher notifications.
 
 Seventeen focused runtime and startup-title checks passed.
+
+## Effective locale observation
+
+Pinned `widgets/localizations_test.dart:109,131` both passed. The
+retained native resolver publishes a new effective locale before
+notifying, and a freshly constructed supported list with the same
+effective result is silent. A mounted reader additionally observes
+only en-US, ar-EG, and the en-US fallback as host preferences vary.
+Sixteen focused resolver and environment tests passed. Host adapters
+supply locale preferences explicitly; this does not compare the
+Dart binding's global observer registration or asynchronous delegates.

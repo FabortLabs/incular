@@ -131,6 +131,8 @@ mod util;
 mod utilities;
 mod widget_state;
 pub mod widget_previews;
+mod localizations_resolver;
+pub use localizations_resolver::LocalizationsResolver;
 mod widgets_localizations;
 pub use widgets_localizations::{DefaultWidgetsLocalizations, WidgetsLocalizations};
 pub use undo_history::{UndoHistory, UndoHistoryOptions};

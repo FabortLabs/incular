@@ -8260,3 +8260,5 @@ packages/flutter/test/widgets/inherited_theme_test.dart	31	InheritedTheme.captur
 packages/flutter/test/widgets/inherited_theme_test.dart	147	InheritedTheme.captureAll() multiple IconTheme ancestors	paired-match	upstream-inherited-theme-capture.md
 packages/flutter/test/widgets/inherited_theme_test.dart	207	InheritedTheme.captureAll() multiple DefaultTextStyle ancestors	paired-match	upstream-inherited-theme-capture.md
 packages/flutter/test/widgets/localizations_test.dart	14	English translations exist for all WidgetsLocalizations properties	paired-match	upstream-localizations.md#english-defaults-and-live-app-locale-selection
+packages/flutter/test/widgets/localizations_test.dart	109	LocalizationsResolver.update notifies listeners when supportedLocales changes	paired-match	upstream-localizations.md#effective-locale-observation
+packages/flutter/test/widgets/localizations_test.dart	131	LocalizationsResolver.update does not notify when resolved locale unchanged	paired-match	upstream-localizations.md#effective-locale-observation
