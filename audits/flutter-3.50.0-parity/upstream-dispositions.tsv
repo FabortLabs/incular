@@ -7584,3 +7584,17 @@ packages/flutter/test/widgets/banner_test.dart	249	Banner widget	paired-match	up
 packages/flutter/test/widgets/banner_test.dart	279	Banner widget in WidgetsApp	paired-match	upstream-banner.md#independent-shadow-mask-foreground-and-ownership
 packages/flutter/test/widgets/banner_test.dart	304	BannerPainter dispatches memory events	paired-mismatch	upstream-banner.md#independent-shadow-mask-foreground-and-ownership
 packages/flutter/test/widgets/banner_test.dart	319	Can configure shadow for Banner widget	paired-match	upstream-banner.md#independent-shadow-mask-foreground-and-ownership
+packages/flutter/test/widgets/implicit_animations_test.dart	27	BoxConstraintsTween control test	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	39	DecorationTween control test	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	48	EdgeInsetsTween control test	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	60	Matrix4Tween control test	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	587	Ensure CurvedAnimations are disposed on widget change	paired-mismatch	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	643	PhysicalModel default args	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	658	AnimatedSlide does not crash at zero area	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	673	AnimatedScale does not crash at zero area	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	688	AnimatedRotation does not crash at zero area	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	707	AnimatedOpacity does not crash at zero area	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	722	AnimatedDefaultTextStyle does not crash at zero area	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	741	AnimatedPhysicalModel does not crash at zero area	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	764	AnimatedFractionallySizedBox does not crash at zero area	paired-match	upstream-implicit-edge-cases.md
+packages/flutter/test/widgets/implicit_animations_test.dart	785	SlideTransition does not crash at zero area	paired-match	upstream-implicit-edge-cases.md
