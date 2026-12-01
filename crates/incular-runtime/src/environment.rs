@@ -807,6 +807,10 @@ impl<T: 'static> Signal<T> {
     {
         self.inner.value.borrow().clone()
     }
+    pub(crate) fn with_untracked<R>(&self, read: impl FnOnce(&T) -> R) -> R {
+        read(&self.inner.value.borrow())
+    }
+
     /// Mutates the value once and schedules only the Elements that read it.
     ///
     /// See [`Signal::set`] for the builder-side-effect rule.

@@ -26,9 +26,11 @@ use crate::{Signal, tasks};
 mod handoff;
 mod properties;
 mod relocation;
+mod text;
 pub use handoff::{PendingRestorationScope, RestorationHandoffError};
 pub use properties::{RestorationPropertyRegistry, RestorationRegistrationError};
 pub use relocation::RestorationRelocationError;
+pub use text::RestorableTextEditingController;
 
 /// The Incular-owned snapshot format. It is intentionally independent from
 /// the application's own restoration schema version.
@@ -1262,8 +1264,9 @@ pub type RestorableStringN = Restorable<Option<String>>;
 ///
 /// Any `Serialize + DeserializeOwned` type is restorable: the primitive
 /// aliases above, other numeric types, and enums or structs that derive serde.
-/// There is no `DateTime` or `Listenable` property; store a time as a number
-/// and observe state through [`Restorable::signal`].
+/// Store signed Unix timestamps as numbers. Use
+/// [`RestorableTextEditingController`] for Flutter's text-only editor property
+/// and [`Restorable::signal`] to observe ordinary value changes.
 #[derive(Clone)]
 pub struct Restorable<T> {
     signal: Signal<T>,
@@ -1339,6 +1342,13 @@ enum RestorableScopeChange {
     FollowMove,
 }
 
+#[derive(PartialEq, Eq)]
+enum RestorableScopeUpdate {
+    Unchanged,
+    Rebound,
+    Restored,
+}
+
 impl<T> Restorable<T>
 where
     T: Clone + PartialEq + Serialize + DeserializeOwned + 'static,
@@ -1359,6 +1369,10 @@ where
     #[must_use]
     pub fn from_scope(scope: RestorationScope, key: RestorationKey, default: T) -> Self {
         let initial = Self::read(&scope, &key).unwrap_or(default);
+        Self::from_scoped_value(scope, key, initial)
+    }
+
+    fn from_scoped_value(scope: RestorationScope, key: RestorationKey, initial: T) -> Self {
         Self {
             signal: Signal::new(initial),
             registration: Rc::new(RefCell::new(RestorableBinding::Active(RestorableRegistration { key, scope: Some(scope), enabled: true, registry: None }))),
@@ -1371,7 +1385,7 @@ where
     /// scope without erasing its previous checkpoint. Call from a mount or
     /// dependency effect, not during a pure widget build.
     pub fn rebind_scope(&self, next: Option<RestorationScope>) -> bool {
-        self.change_scope(next, RestorableScopeChange::Restore)
+        self.change_scope(next, RestorableScopeChange::Restore) != RestorableScopeUpdate::Unchanged
     }
 
     /// Attaches an already-initialized property to a new scope without
@@ -1380,7 +1394,7 @@ where
     /// retained owner gains a restoration ID, not when loading saved state.
     /// Passing None detaches without deleting data owned by a scope lease.
     pub fn rebind_live_scope(&self, next: Option<RestorationScope>) -> bool {
-        self.change_scope(next, RestorableScopeChange::SaveLive)
+        self.change_scope(next, RestorableScopeChange::SaveLive) != RestorableScopeUpdate::Unchanged
     }
 
     /// Retargets the binding after the owner has atomically moved its scope.
@@ -1388,21 +1402,30 @@ where
     /// checkpoint, which was already transferred by the scope owner.
     pub fn follow_relocated_scope(&self, next: RestorationScope) -> bool {
         self.change_scope(Some(next), RestorableScopeChange::FollowMove)
+            != RestorableScopeUpdate::Unchanged
     }
 
-    fn change_scope(&self, next: Option<RestorationScope>, mode: RestorableScopeChange) -> bool {
+    fn change_scope(
+        &self,
+        next: Option<RestorationScope>,
+        mode: RestorableScopeChange,
+    ) -> RestorableScopeUpdate {
         let (old, key, enabled) = {
             let mut registered = self.registration.borrow_mut();
-            let Some(registration) = registered.active_mut() else { return false };
+            let Some(registration) = registered.active_mut() else {
+                return RestorableScopeUpdate::Unchanged;
+            };
             if registration.registry.is_some() {
-                return false;
+                return RestorableScopeUpdate::Unchanged;
             }
             let same = match (&registration.scope, &next) {
                 (Some(current), Some(next)) => current.same_location(next),
                 (None, None) => true,
                 _ => false,
             };
-            if same { return false; }
+            if same {
+                return RestorableScopeUpdate::Unchanged;
+            }
             let old = std::mem::replace(&mut registration.scope, next.clone());
             (old, registration.key.clone(), registration.enabled)
         };
@@ -1414,11 +1437,12 @@ where
                 && let Some(value) = Self::read(&scope, &key)
             {
                 self.signal.set(value);
+                return RestorableScopeUpdate::Restored;
             } else if enabled && let Ok(value) = serde_json::to_value(self.get()) {
                 scope.set_json(&key, value);
             }
         }
-        true
+        RestorableScopeUpdate::Rebound
     }
 
     /// Keeps this mounted value attached to the nearest restoration scope.

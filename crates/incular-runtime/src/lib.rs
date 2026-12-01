@@ -134,6 +134,7 @@ pub use restoration::{
     MAX_RESTORATION_SAVE_RETRIES, PendingRestorationScope, RESTORATION_RETRY_BACKOFF, Restorable,
     RestorableBool, RestorableBoolN, RestorableDouble, RestorableDoubleN, RestorableInt,
     RestorableIntN, RestorablePropertyDisposed, RestorableString, RestorableStringN,
+        RestorableTextEditingController,
     RestorationConfig, RestorationDiagnostics,
     RestorationHandle, RestorationHandoffError, RestorationMigration, RestorationPropertyRegistry, RestorationRegistrationError,
     RestorationRelocationError,

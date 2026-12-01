@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- RestorableTextEditingController restores committed text without carrying
+  over a selection or composing range. The existing native editor binding
+  still supports saving selection explicitly.
+
 - RootRestorationScope can observe a pending or ready fallback store. An
   initially pending root mounts its child only when the store resolves;
   later changes update restoration without hiding the mounted child. Pending
