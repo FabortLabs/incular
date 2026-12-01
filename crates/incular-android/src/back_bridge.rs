@@ -1,20 +1,47 @@
 //! Android Back stage decoding and edge-triggered Activity registration.
 
-use incular_platform::{BackGestureEvent, PredictiveBackEvent};
+use incular_platform::{BackGestureEvent, PlatformLifecycle, PredictiveBackEvent};
 
 #[derive(Default)]
-pub(super) struct BackOwnership(Option<bool>);
+pub(super) struct BackOwnership {
+    activity_ready: bool,
+    registered: bool,
+}
 
 impl BackOwnership {
-    /// The Activity owns the callback registration; a replacement Activity
-    /// has not received anything even if its Rust navigator is retained.
-    pub(super) fn replace_activity(&mut self) {
-        self.0 = None;
+    /// A newly attached Activity has not reached a lifecycle notification
+    /// and owns no callback. Detached updates also reset to this state.
+    pub(super) fn await_activity_lifecycle(&mut self) {
+        *self = Self::default();
     }
 
-    /// Publish the initial choice even if false, then only changed choices.
+    /// Decodes the lifecycle sent by IncularActivity. A stopped Activity
+    /// is still attached. Detaching only resets the native Back bridge;
+    /// the application's retained runtime can outlive this Activity.
+    pub(super) fn on_activity_lifecycle(&mut self, state: i32) -> Option<PlatformLifecycle> {
+        let lifecycle = match state {
+            0 => PlatformLifecycle::Active,
+            1 => PlatformLifecycle::Inactive,
+            2 => PlatformLifecycle::Suspended,
+            3 => {
+                self.await_activity_lifecycle();
+                return None;
+            }
+            _ => return None,
+        };
+        self.activity_ready = true;
+        Some(lifecycle)
+    }
+
+    /// The native dispatcher is initially unclaimed. Do not send a
+    /// speculative update before the Activity can receive it, or another
+    /// removal while the callback is already absent.
     pub(super) fn update(&mut self, handles: bool) -> Option<bool> {
-        (self.0.replace(handles) != Some(handles)).then_some(handles)
+        if !self.activity_ready || self.registered == handles {
+            return None;
+        }
+        self.registered = handles;
+        Some(handles)
     }
 }
 
@@ -47,19 +74,69 @@ mod tests {
     fn root_releases_android_back_again_after_the_in_app_stack_empties() {
         let mut state = BackOwnership::default();
         assert_eq!(
+            state.on_activity_lifecycle(0),
+            Some(PlatformLifecycle::Active)
+        );
+        assert_eq!(
             [false, false, true, true, false, false].map(|value| state.update(value)),
-            [Some(false), None, Some(true), None, Some(false), None]
+            [None, None, Some(true), None, Some(false), None]
         );
     }
 
     #[test]
     fn recreated_activity_receives_the_unchanged_child_ownership_once() {
         let mut state = BackOwnership::default();
+        assert_eq!(
+            state.on_activity_lifecycle(0),
+            Some(PlatformLifecycle::Active)
+        );
         assert_eq!(state.update(true), Some(true));
-        state.replace_activity();
+        state.await_activity_lifecycle();
+        assert_eq!(state.update(true), None);
+        assert_eq!(
+            state.on_activity_lifecycle(0),
+            Some(PlatformLifecycle::Active)
+        );
         assert_eq!(state.update(true), Some(true));
         assert_eq!(state.update(true), None);
         assert_eq!(state.update(false), Some(false));
+    }
+
+    #[test]
+    fn lifecycle_readiness_suppresses_startup_and_detached_updates() {
+        let mut state = BackOwnership::default();
+        assert_eq!(state.on_activity_lifecycle(99), None);
+        assert_eq!(state.update(true), None);
+        assert_eq!(state.update(false), None);
+
+        // Resume accepts both transitions with no speculative initial release.
+        assert_eq!(
+            state.on_activity_lifecycle(0),
+            Some(PlatformLifecycle::Active)
+        );
+        assert_eq!(state.update(false), None);
+        assert_eq!(state.update(true), Some(true));
+        assert_eq!(state.update(false), Some(false));
+
+        // Inactive and stopped states do not detach the platform callback.
+        for (raw, lifecycle) in [
+            (1, PlatformLifecycle::Inactive),
+            (2, PlatformLifecycle::Suspended),
+        ] {
+            assert_eq!(state.on_activity_lifecycle(raw), Some(lifecycle));
+            assert_eq!(state.update(true), Some(true));
+            assert_eq!(state.update(false), Some(false));
+        }
+
+        // Destruction resets readiness before a queued frame can sample it.
+        assert_eq!(state.on_activity_lifecycle(3), None);
+        assert_eq!(state.update(true), None);
+        assert_eq!(state.update(false), None);
+        assert_eq!(
+            state.on_activity_lifecycle(0),
+            Some(PlatformLifecycle::Active)
+        );
+        assert_eq!(state.update(false), None, "do not replay detached choices");
     }
 
     #[test]

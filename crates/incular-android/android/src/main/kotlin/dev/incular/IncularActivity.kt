@@ -75,6 +75,11 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         private const val BACK_COMMIT = 2
         private const val BACK_CANCEL = 3
 
+        private const val LIFECYCLE_RESUMED = 0
+        private const val LIFECYCLE_PAUSED = 1
+        private const val LIFECYCLE_STOPPED = 2
+        private const val LIFECYCLE_DETACHED = 3
+
         /** Passed as a history index to mean the event's current sample rather than a historical one. */
         const val CURRENT_SAMPLE = -1
     }
@@ -150,10 +155,13 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         stopObservingPasswordPreference()
+        if (IncularNative.activity === this) {
+            if (started) IncularNative.nativeLifecycle(LIFECYCLE_DETACHED)
+            IncularNative.activity = null
+        }
         started = false
         setFrameworkHandlesBack(false)
         if (IncularNative.input === surfaceView) IncularNative.input = null
-        if (IncularNative.activity === this) IncularNative.activity = null
         super.onDestroy()
     }
 
@@ -400,7 +408,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
-        if (started) {
+        if (started && IncularNative.activity === this) {
             if (!observingPasswordPreference) {
                 observingPasswordPreference = runCatching {
                     contentResolver.registerContentObserver(
@@ -411,7 +419,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             }
             // Settings changes do not necessarily recreate the activity.
             sendSettings(resources.configuration)
-            IncularNative.nativeLifecycle(0)
+            IncularNative.nativeLifecycle(LIFECYCLE_RESUMED)
         }
     }
 
@@ -443,12 +451,12 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onPause() {
         stopObservingPasswordPreference()
-        if (started) IncularNative.nativeLifecycle(1)
+        if (started && IncularNative.activity === this) IncularNative.nativeLifecycle(LIFECYCLE_PAUSED)
         super.onPause()
     }
 
     override fun onStop() {
-        if (started) IncularNative.nativeLifecycle(2)
+        if (started && IncularNative.activity === this) IncularNative.nativeLifecycle(LIFECYCLE_STOPPED)
         super.onStop()
     }
 }

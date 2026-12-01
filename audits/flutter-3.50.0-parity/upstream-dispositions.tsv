@@ -8129,3 +8129,4 @@ packages/flutter/test/widgets/app_test.dart	208	push unknown route when onUnknow
 packages/flutter/test/widgets/app_test.dart	778	WidgetsApp reports an exception if the selected locale isn't supported	paired-match	upstream-widgets-app-context.md#locale-resolution-callbacks
 packages/flutter/test/widgets/app_test.dart	382	WidgetsApp.router throw if route configuration is provided along with other delegate	paired-match	upstream-widgets-app-context.md#router-input-exclusivity
 packages/flutter/test/widgets/app_test.dart	151	Title is not created if title is not passed and kIsWeb	paired-match	upstream-widgets-app-context.md#untitled-apps-preserve-the-browser-hosts-title
+packages/flutter/test/widgets/app_test.dart	946	WidgetsApp calls setFrameworkHandlesBack only when app is ready	partial-match	upstream-navigator-android-back-ownership.md#activity-readiness-and-predictive-back-publication

@@ -77,3 +77,29 @@ The device follow-up is to recreate an Activity over a retained child
 in the same process, verify the first real edge gesture pops only the
 child, and verify the next root gesture previews the operating system.
 This adds no new scored Flutter registration.
+
+## Activity readiness and predictive Back publication
+
+The unchanged `widgets/app_test.dart:946` passed under Flutter's Android
+target variant. Its mock platform channel receives no initial message,
+receives ownership changes when resumed or inactive, and receives none
+after detachment. Flutter treats paused and hidden as attached for this
+policy; neither is equivalent to detached.
+
+Incular's Android bridge now starts unclaimed and waits for the current
+Activity's first lifecycle notification before publishing route ownership.
+It does not issue a redundant release at startup. Resumed, paused and
+stopped notifications leave the Activity attached. Destruction clears
+the bridge before later frames can publish, and the Kotlin Activity
+still unregisters its own native callback. An obsolete Activity cannot
+clear the replacement's bridge. A replacement can claim a still-active
+retained route once it becomes ready, without replaying any detached
+choices.
+
+The four focused bridge tests exercise the actual lifecycle-code decoder,
+startup and detachment suppression, register/release edges, reattachment,
+and unchanged predictive gesture samples. The 12 adjacent mounted
+runtime tests also passed. This is a partial match: the native bridge samples committed route state and coalesces duplicate
+values, while Flutter's widget dispatches each navigation notification
+to the method channel. This does not certify real Android callback timing
+or a complete mounted `NavigationNotification` counterpart.

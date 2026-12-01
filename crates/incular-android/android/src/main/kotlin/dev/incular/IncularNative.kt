@@ -86,7 +86,7 @@ internal object IncularNative {
         brieflyShowPassword: Boolean, locales: String,
     )
 
-    /** 0 resumed, 1 paused, 2 stopped. */
+    /** 0 resumed, 1 paused, 2 stopped, 3 detached. */
     @JvmStatic external fun nativeLifecycle(state: Int)
 
     /** The keyboard's mirror after an edit; a composing start of -1 means none. */

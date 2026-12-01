@@ -13,7 +13,7 @@ use incular_core::{
 };
 use incular_mobile::{MobileEngine, MobileEnvironment, ScrollSample, TouchSample};
 use incular_platform::{
-    PhysicalSize, PlatformLifecycle, SystemUiOverlayStyle, TextInputCommand,
+    PhysicalSize, SystemUiOverlayStyle, TextInputCommand,
     canonicalize_system_locales,
 };
 use incular_runtime::RuntimeWake;
@@ -385,7 +385,7 @@ extern "system" fn native_create(
         if let Some(shell) = shell.as_mut() {
             // Keep the running engine, but replay ownership to the new
             // Activity: the old instance unregistered its callback.
-            shell.back_ownership.replace_activity();
+            shell.back_ownership.await_activity_lifecycle();
             true
         } else {
             false
@@ -635,16 +635,19 @@ extern "system" fn native_settings(
     });
 }
 
-/// `state`: 0 resumed, 1 paused, 2 stopped. Like Flutter, the app is active
-/// from `onResume` only; `onStart` sends nothing. Unknown values are ignored.
+/// `state`: 0 resumed, 1 paused, 2 stopped, 3 Activity detached. An
+/// inactive Activity can still claim Back. Detachment resets only native
+/// Back ownership so a retained engine can be attached to a new Activity.
 extern "system" fn native_lifecycle(_env: *mut JNIEnv, _class: jclass, state: jint) {
-    let lifecycle = match state {
-        0 => PlatformLifecycle::Active,
-        1 => PlatformLifecycle::Inactive,
-        2 => PlatformLifecycle::Suspended,
-        _ => return,
-    };
-    with_shell(|shell| shell.engine.lifecycle(lifecycle));
+    let lifecycle = SHELL.with(|shell| {
+        shell
+            .borrow_mut()
+            .as_mut()
+            .and_then(|shell| shell.back_ownership.on_activity_lifecycle(state))
+    });
+    if let Some(lifecycle) = lifecycle {
+        with_shell(|shell| shell.engine.lifecycle(lifecycle));
+    }
 }
 
 /// Registers the natives of `dev.incular.IncularNative` when the activity
