@@ -1412,6 +1412,7 @@ type InheritedUpdateCondition = Rc<dyn Fn(&dyn Any, &dyn Any) -> bool>;
 pub struct InheritedScopeValue {
     pub(crate) value: Rc<dyn Any>,
     pub(crate) drag_feedback: Option<crate::DragFeedbackHost>,
+    pub(crate) theme_capture: Option<Rc<crate::inherited_data::ThemeCapture>>,
     update_condition: Option<InheritedUpdateCondition>,
 }
 
@@ -1450,6 +1451,7 @@ impl InheritedScopeValue {
         Self {
             value,
             drag_feedback: None,
+            theme_capture: None,
             update_condition: None,
         }
     }

@@ -8256,3 +8256,6 @@ packages/flutter/test/widgets/pinned_header_sliver_test.dart	179	PinnedHeaderSli
 packages/flutter/test/widgets/sliver_floating_header_test.dart	9	SliverFloatingHeader basics	paired-match	upstream-floating-header-gestures.md
 packages/flutter/test/widgets/sliver_floating_header_test.dart	174	SliverFloatingHeader override default AnimationStyle	paired-match	upstream-floating-header-gestures.md
 packages/flutter/test/widgets/sliver_floating_header_test.dart	237	SliverFloatingHeader snapMode parameter	paired-match	upstream-floating-header-gestures.md
+packages/flutter/test/widgets/inherited_theme_test.dart	31	InheritedTheme.captureAll()	paired-match	upstream-inherited-theme-capture.md
+packages/flutter/test/widgets/inherited_theme_test.dart	147	InheritedTheme.captureAll() multiple IconTheme ancestors	paired-match	upstream-inherited-theme-capture.md
+packages/flutter/test/widgets/inherited_theme_test.dart	207	InheritedTheme.captureAll() multiple DefaultTextStyle ancestors	paired-match	upstream-inherited-theme-capture.md

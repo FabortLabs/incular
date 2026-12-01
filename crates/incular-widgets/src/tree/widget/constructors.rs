@@ -1381,6 +1381,28 @@ impl Widget {
         }
     }
 
+    pub(crate) fn with_theme_capture<T: Any>(
+        mut self,
+        wrap: impl Fn(Widget) -> Widget + 'static,
+    ) -> Self {
+        let WidgetKind::LayoutBuilder { environment: Some(scope), .. } = self.kind_mut() else {
+            panic!("theme capture requires an inherited scope");
+        };
+        scope.theme_capture = Some(Rc::new(crate::inherited_data::ThemeCapture {
+            theme_type: std::any::TypeId::of::<T>(),
+            wrap: Rc::new(wrap),
+        }));
+        self
+    }
+
+    pub(crate) fn theme_capture(&self) -> Option<&crate::inherited_data::ThemeCapture> {
+        if let WidgetKind::LayoutBuilder { environment: Some(scope), .. } = self.kind() {
+            scope.theme_capture.as_deref()
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn shared_environment_scope<T: Any>(value: Rc<T>, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,

@@ -408,6 +408,9 @@ impl IconThemeBuilder<Widget> {
 impl From<IconTheme> for Widget {
     fn from(value: IconTheme) -> Self {
         let child = value.child.clone();
-        Widget::environment_scope(value, child)
+        let snapshot = value.data.clone();
+        Widget::environment_scope(value, child).with_theme_capture::<IconTheme>(move |child| {
+            IconTheme::from_data(snapshot.clone(), child).into()
+        })
     }
 }

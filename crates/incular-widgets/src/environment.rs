@@ -716,7 +716,7 @@ impl From<DefaultSelectionStyle> for Widget {
             handle_color: value.handle_color,
             mouse_cursor: value.mouse_cursor,
         };
-        Widget::environment_scope(style, value.child)
+        crate::InheritedTheme::scope(style, value.child)
     }
 }
 
@@ -897,10 +897,18 @@ impl DefaultTextStyle {
 
 impl From<DefaultTextStyle> for Widget {
     fn from(value: DefaultTextStyle) -> Self {
+        let paragraph = value.paragraph;
+        let style = Rc::new(value.style);
+        let snapshot = style.clone();
         Widget::environment_scope(
-            value.paragraph,
-            Widget::environment_scope(value.style, value.child),
+            paragraph,
+            Widget::shared_environment_scope(style, value.child),
         )
+        .with_theme_capture::<DefaultTextStyle>(move |child| {
+            DefaultTextStyle::new((*snapshot).clone(), child)
+                .with_paragraph(paragraph)
+                .into()
+        })
     }
 }
 
@@ -931,7 +939,7 @@ impl DefaultTextHeightBehavior {
 
 impl From<DefaultTextHeightBehavior> for Widget {
     fn from(value: DefaultTextHeightBehavior) -> Self {
-        Widget::environment_scope(value.behavior, value.child)
+        crate::InheritedTheme::scope(value.behavior, value.child)
     }
 }
 

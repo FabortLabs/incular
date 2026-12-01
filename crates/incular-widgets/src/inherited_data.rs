@@ -3,7 +3,7 @@
 //! dependents rebuild only for the keys or aspects they read.
 
 use std::{
-    any::Any,
+    any::{Any, TypeId},
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     fmt,
@@ -526,12 +526,60 @@ impl<N: Clone + 'static> From<InheritedNotifier<N>> for Widget {
 
 type ThemeWrapper = Rc<dyn Fn(Widget) -> Widget>;
 
+#[derive(Clone)]
+pub(crate) struct ThemeCapture {
+    pub(crate) theme_type: TypeId,
+    pub(crate) wrap: ThemeWrapper,
+}
+
+/// Design-system-independent inherited themes. Capturing takes a snapshot
+/// from the source subtree; it does not move or subscribe to that subtree.
+pub struct InheritedTheme;
+
+impl InheritedTheme {
+    /// Publishes a custom theme value and makes it eligible for capture.
+    /// Unmarked inherited values are not captured.
+    #[must_use]
+    pub fn scope<T: Any + Clone>(value: T, child: impl Into<Widget>) -> Widget {
+        Self::shared_scope(Rc::new(value), child.into())
+    }
+
+    fn shared_scope<T: Any + Clone>(value: Rc<T>, child: Widget) -> Widget {
+        let captured = value.clone();
+        Widget::shared_environment_scope(value, child)
+            .with_theme_capture::<T>(move |child| Self::shared_scope(captured.clone(), child))
+    }
+
+    /// Captures only the nearest marked ancestor of each theme type.
+    #[must_use]
+    pub fn capture(context: &BuildContext<'_>) -> CapturedThemes {
+        let mut seen = HashSet::new();
+        let mut wrappers = Vec::new();
+        context.visit_ancestor_elements(|_, ancestor| {
+            if let Some(theme) = ancestor.theme_capture()
+                && seen.insert(theme.theme_type)
+            {
+                wrappers.push(theme.wrap.clone());
+            }
+            true
+        });
+        wrappers.reverse();
+        CapturedThemes { wrappers }
+    }
+
+    /// Captures the source themes and wraps content to be mounted elsewhere.
+    #[must_use]
+    pub fn capture_all(context: &BuildContext<'_>, child: impl Into<Widget>) -> Widget {
+        Self::capture(context).wrap(child)
+    }
+}
+
 /// Flutter's `CapturedThemes` (`InheritedTheme.capture`): inherited values
 /// read at one place in the tree and re-published around a widget built
 /// elsewhere, such as a dialog or menu shown in another overlay.
 ///
-/// Flutter discovers every `InheritedTheme` above the context; Incular names
-/// the captured types with [`Self::capture`].
+/// Use [`InheritedTheme::capture`] for marked scopes or [`Self::capture`]
+/// to add a selected inherited value to an explicit snapshot.
 #[derive(Clone, Default)]
 pub struct CapturedThemes {
     wrappers: Vec<ThemeWrapper>,

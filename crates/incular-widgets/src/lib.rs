@@ -384,7 +384,7 @@ pub use scrolling::SliverKeepAliveSource;
 pub use scrolling::SliverPaddingExtents;
 pub use scrolling::{ClipOverlapBehavior, SliverClipRRect, SliverClipRect};
 pub use inherited_data::{
-    CapturedThemes, InheritedModel, InheritedModelData, InheritedNotifier, SharedAppData,
+    CapturedThemes, InheritedModel, InheritedModelData, InheritedNotifier, InheritedTheme, SharedAppData,
     SharedAppDataKey, SharedAppDataStore,
 };
 pub use interactive_viewer::{InteractiveViewer, InteractiveViewerViewport, PanAxis, TransformationController};
