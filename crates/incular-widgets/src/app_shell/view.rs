@@ -7,8 +7,7 @@
 //! dependency cycle on `incular-runtime`.
 
 use super::Widget;
-use crate::BuildContext;
-use crate::Visibility;
+use crate::{BuildContext, GlobalObjectKey, Visibility};
 use incular_config::RuntimeEnvironment;
 use incular_core::{Rect, Size};
 use incular_platform::WindowFocusDirection;
@@ -214,6 +213,10 @@ struct ViewState {
     revision: Rc<Cell<u64>>,
     listeners: Vec<Weak<dyn Fn(ViewEvent)>>,
 }
+
+// Keep the framework-owned claim separate from an application's own
+// GlobalObjectKey for the same controller allocation.
+struct ExplicitViewKey;
 
 /// Retained metrics/lifecycle ownership for one view.
 #[derive(Clone)]
@@ -504,7 +507,8 @@ impl View {
         Self::new(ViewId::PRIMARY, child)
     }
 
-    /// Uses an existing metrics/lifecycle owner.
+    /// Uses an existing metrics/lifecycle owner. A widget tree can mount a
+    /// controller in at most one explicit view at a time.
     #[must_use]
     pub fn with_controller(controller: ViewController, child: impl Into<Widget>) -> Self {
         Self {
@@ -589,22 +593,25 @@ impl View {
         let child = self.child;
         let provide_media_query = self.provide_media_query;
         let revision = controller.revision_cell();
-        Widget::stateful_builder(revision, move |_| {
+        let owner = controller.clone();
+        let claim = GlobalObjectKey::for_class::<ExplicitViewKey>(owner.state.clone());
+        let view = Widget::stateful_builder(revision, move |_| {
             let data = controller.data();
             let child: Widget = Visibility::new(child.clone())
                 .visible(!data.is_closed())
                 .into();
             let media = provide_media_query.then(|| data.environment.clone());
-            let child = Widget::environment_scope(
-                controller.clone(),
-                Widget::environment_scope(data, child),
-            );
+            let child = Widget::environment_scope(data, child);
             if let Some(environment) = media {
                 Widget::environment_scope(environment, child)
             } else {
                 child
             }
         })
+        .with_key(claim);
+        // The external widget can have its own key without overriding the
+        // controller claim, just as View owns an internally keyed RawView.
+        Widget::environment_scope(owner, view)
     }
 
     /// Alias for [`Self::into_widget`].

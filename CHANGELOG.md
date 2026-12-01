@@ -711,6 +711,9 @@ a version and date when publishing.
   dependent is evaluated with its complete aspect set, and an unconditional
   read stays unconditional until the dependent leaves the scope.
 
+- Explicit views reject simultaneous mounts of the same retained controller,
+  even when the widgets have different outer keys.
+
 - Accessibility point dispatch in a sliver viewport now follows actual
   sliver paint order without reordering screen-reader traversal.
 

@@ -8062,3 +8062,4 @@ packages/flutter/test/widgets/sliver_semantics_test.dart	498	Slivers fully cover
 packages/flutter/test/widgets/sliver_semantics_test.dart	606	SemanticsNodes of a sliver fully covered by another overlapping sliver are excluded (reverse)	paired-match	upstream-sliver-semantics-visibility.md
 packages/flutter/test/widgets/sliver_semantics_test.dart	714	Slivers fully covered by another overlapping sliver are hidden (reverse)	paired-match	upstream-sliver-semantics-visibility.md
 packages/flutter/test/widgets/sliver_semantics_test.dart	823	Slivers fully covered by another overlapping sliver are hidden (with center sliver)	paired-match	upstream-sliver-semantics-visibility.md
+packages/flutter/test/widgets/view_test.dart	122	cannot have multiple views with same FlutterView	paired-match	upstream-explicit-view-identity.md
