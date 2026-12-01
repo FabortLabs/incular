@@ -13,7 +13,7 @@ use incular_widgets::{
 
 const GREEN: Color = Color::rgba(0, 255, 0, 255);
 const RED: Color = Color::rgba(255, 0, 0, 255);
-const FAMILY: &str = "Pinned text golden Ahem";
+const FAMILY: &str = "Pinned text golden FlutterTest";
 const BOUNDARY: &str = "text-golden-boundary";
 
 fn pane(text: impl Into<Widget>) -> Widget {
@@ -61,11 +61,10 @@ fn capture_original_centered_and_background_text() {
     let Some(directory) = std::env::var_os("INCULAR_TEXT_CAPTURE_DIR").map(PathBuf::from) else {
         return;
     };
-    let font = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf");
+    let font = directory.join("FlutterTest-embedded.ttf");
     register_application_font_as(
         FAMILY,
-        std::fs::read(font).expect("pinned Flutter test face"),
+        std::fs::read(font).expect("pinned embedded test face"),
     );
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
