@@ -397,6 +397,12 @@ jumping near row 900,000 of one million items does not construct the preceding
 rows. `SliverVariedExtentList` provides Flutter-shaped item extent builders
 when the application has a deterministic extent function.
 
+When a lazy source can reorder, supply
+`SliverChildBuilderDelegate::find_child_index_callback` to
+`SliverList::delegate`. Resolve a retained key to its new index, or return
+`None` when the row was removed. The callback avoids searching or building
+unrelated rows to identify a moved key.
+
 The sliver viewport owns an outer layout layer, local clip, and inner
 `-scroll_offset` content transform, just like `ScrollView`. A scroll inside the
 same materialized range updates only that retained transform. Crossing a cache

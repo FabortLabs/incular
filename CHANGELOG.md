@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `SliverChildBuilderDelegate::find_child_index_callback` lets
+  `SliverList::delegate` resolve a retained key after source reordering.
+
 - `DetachedSemantics` can inspect an ownerless accessibility tree, and
   `SemanticsConfiguration` shares plain and attributed text setters.
 
@@ -595,6 +598,10 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+
+- A counted variable-height sliver samples laid-out rows before clamping
+  a deep configured initial offset. Rebuilding the delegate no longer
+  discards the learned estimate for the retained position.
 
 - `ListView` preserves the mounted scroll offset when replacing the
   controller. Open-ended lists measure the first row before filling the

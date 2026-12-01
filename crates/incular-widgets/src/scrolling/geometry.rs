@@ -263,7 +263,11 @@ pub trait RenderSliver {
     #[doc(hidden)]
     fn use_group_placement_estimate(&mut self) {}
 
-    /// Lets natural rows seed unknown positions for a restored deep seek.
+    /// Whether a leading layout can improve the estimated scroll extent.
+    #[doc(hidden)]
+    fn can_sample_startup_extents(&self) -> bool { false }
+
+    /// Lets natural rows seed unknown positions for a startup seek.
     #[doc(hidden)]
     fn seed_uniform_scroll_positions(&mut self) {}
 
@@ -477,6 +481,7 @@ pub(crate) trait SliverViewportDelegate {
     ) -> Option<super::PersistentHeaderLayoutSettings> {
         None
     }
+    fn can_sample_startup_extents(&self) -> bool { false }
     fn seed_uniform_scroll_positions(&self) {}
     fn scroll_layout_dependency(&self) -> SliverScrollDependency;
     fn perform_layout(&self, constraints: SliverConstraints) -> SliverViewportLayout;

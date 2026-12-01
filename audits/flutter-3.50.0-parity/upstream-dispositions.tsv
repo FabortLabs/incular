@@ -7764,3 +7764,7 @@ packages/flutter/test/widgets/list_view_horizontal_test.dart	153	Drag horizontal
 packages/flutter/test/widgets/list_view_horizontal_test.dart	253	Drag horizontally with scroll anchor at start (RTL)	paired-match	upstream-list-view-horizontal.md
 packages/flutter/test/widgets/list_view_horizontal_test.dart	353	Drag horizontally with scroll anchor at end (LTR)	paired-match	upstream-list-view-horizontal.md
 packages/flutter/test/widgets/list_view_fling_test.dart	12	Flings don't stutter	paired-match	upstream-list-view-fling.md
+packages/flutter/test/widgets/sliver_list_test.dart	9	SliverList reverse children (with keys)	paired-match	upstream-sliver-list-keyed-relayout.md
+packages/flutter/test/widgets/sliver_list_test.dart	61	SliverList replace children (with keys)	paired-match	upstream-sliver-list-keyed-relayout.md
+packages/flutter/test/widgets/sliver_list_test.dart	118	SliverList replace with shorter children list (with keys)	paired-match	upstream-sliver-list-keyed-relayout.md
+packages/flutter/test/widgets/sliver_list_test.dart	165	SliverList should layout first child in case of child reordering	paired-match	upstream-sliver-list-keyed-relayout.md

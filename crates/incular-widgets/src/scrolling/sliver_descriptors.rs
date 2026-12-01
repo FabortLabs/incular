@@ -217,10 +217,16 @@ impl SliverList {
     /// Flutter's `SliverList(delegate:)`.
     #[must_use]
     pub fn delegate(delegate: impl SliverChildDelegate + 'static) -> Self {
+        let delegate: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
         let explicit_children = delegate.has_explicit_children();
-        let (count, builder) = delegate_builder(Rc::new(delegate));
+        let find_child_index = delegate.can_find_index_by_key().then(|| {
+            let delegate = delegate.clone();
+            Rc::new(move |key: &WidgetKey| delegate.find_index_by_key(key)) as FindChildIndex
+        });
+        let (count, builder) = delegate_builder(delegate);
         Self {
             explicit_children,
+            find_child_index,
             ..Self::builder(count, builder)
         }
     }

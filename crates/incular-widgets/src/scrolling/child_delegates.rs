@@ -31,6 +31,12 @@ pub trait SliverChildDelegate {
         None
     }
 
+    /// Whether this delegate can resolve keys without building children.
+    #[doc(hidden)]
+    fn can_find_index_by_key(&self) -> bool {
+        self.has_explicit_children()
+    }
+
     /// Whether children come from an already supplied ordered list.
     #[doc(hidden)]
     fn has_explicit_children(&self) -> bool {
@@ -137,6 +143,7 @@ macro_rules! wrapping_setters {
 pub struct SliverChildBuilderDelegate {
     builder: Rc<dyn Fn(usize) -> Option<Widget>>,
     child_count: Option<usize>,
+    find_child_index: Option<super::FindChildIndex>,
     wrapping: ChildWrapping,
 }
 
@@ -148,6 +155,7 @@ impl SliverChildBuilderDelegate {
         Self {
             builder: Rc::new(builder),
             child_count: None,
+            find_child_index: None,
             wrapping: ChildWrapping::default(),
         }
     }
@@ -155,6 +163,17 @@ impl SliverChildBuilderDelegate {
     #[must_use]
     pub fn child_count(mut self, count: usize) -> Self {
         self.child_count = Some(count);
+        self
+    }
+
+    /// Looks up a child's current index by key after the source is reordered.
+    /// Return `None` when the keyed child is no longer in the delegate.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&Key) -> Option<usize> + 'static,
+    ) -> Self {
+        self.find_child_index = Some(Rc::new(callback));
         self
     }
 
@@ -168,6 +187,14 @@ impl SliverChildDelegate for SliverChildBuilderDelegate {
         }
         super::lazy_builders::recover_child(index, false, || (self.builder)(index), Some)
             .map(|child| self.wrapping.wrap(child, index))
+    }
+
+    fn can_find_index_by_key(&self) -> bool {
+        self.find_child_index.is_some()
+    }
+
+    fn find_index_by_key(&self, key: &Key) -> Option<usize> {
+        self.find_child_index.as_ref().and_then(|find| find(key))
     }
 
     fn estimated_child_count(&self) -> usize {

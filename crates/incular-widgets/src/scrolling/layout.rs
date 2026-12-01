@@ -1001,6 +1001,7 @@ pub(super) struct VariableExtentRenderSliver {
     /// The measured leading sample can also seed coordinates for deep seeks
     /// when all currently measured rows share one extent.
     pub(super) seed_uniform_placement: bool,
+    seeded_for_startup_seek: bool,
     /// Physical slots alternate items and separators, but accessibility
     /// collection positions enumerate only items.
     pub(super) separated: bool,
@@ -1065,6 +1066,7 @@ impl VariableExtentRenderSliver {
             tight_main_extent: false,
             sample_scroll_extent: false,
             seed_uniform_placement: false,
+            seeded_for_startup_seek: false,
             separated: false,
             alternating_slots: false,
             required_cache_window: None,
@@ -1183,8 +1185,13 @@ impl RenderSliver for VariableExtentRenderSliver {
         self.seed_uniform_placement = true;
     }
 
+    fn can_sample_startup_extents(&self) -> bool {
+        self.sample_scroll_extent && self.known_static_bias.is_none()
+    }
+
     fn seed_uniform_scroll_positions(&mut self) {
         self.seed_uniform_placement |= self.sample_scroll_extent;
+        self.seeded_for_startup_seek |= self.sample_scroll_extent;
     }
 
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {
@@ -3521,6 +3528,10 @@ impl RenderSliver for PaddingRenderSliver {
             .update_child_retention(child, grid_tile, source, keep_alive)
     }
 
+    fn can_sample_startup_extents(&self) -> bool {
+        self.inner.borrow().can_sample_startup_extents()
+    }
+
     fn seed_uniform_scroll_positions(&mut self) {
         self.inner.borrow_mut().seed_uniform_scroll_positions();
     }
@@ -4605,6 +4616,10 @@ impl RenderSliver for SequenceRenderSliver {
         })
     }
 
+    fn can_sample_startup_extents(&self) -> bool {
+        self.children.iter().any(|child| child.borrow().can_sample_startup_extents())
+    }
+
     fn seed_uniform_scroll_positions(&mut self) {
         for child in &self.children {
             child.borrow_mut().seed_uniform_scroll_positions();
@@ -5069,6 +5084,13 @@ fn adopt_variable_extent_measurements(
     if preserve_anchor && fresh.sample_scroll_extent && retained.sample_scroll_extent {
         fresh.last_sampled_extent = retained.last_sampled_extent;
         fresh.last_sampled_scroll_extent = retained.last_sampled_scroll_extent;
+        // A sampled startup position belongs to the retained viewport,
+        // not to one generation of its child delegate. Keep the learned
+        // fallback scale when the new delegate also has natural extents.
+        if retained.seeded_for_startup_seek {
+            fresh.seeded_for_startup_seek = true;
+            fresh.seed_uniform_placement = true;
+        }
         if fresh.seed_uniform_placement && retained.seed_uniform_placement {
             // Reported and physical child extents share this provisional
             // scale. Dropping it between a descriptor update and a jump
@@ -5622,6 +5644,10 @@ impl SliverViewportDelegate for SequenceViewportDelegate {
         self.sequence
             .borrow_mut()
             .update_child_retention(child, grid_tile, source, keep_alive)
+    }
+
+    fn can_sample_startup_extents(&self) -> bool {
+        self.sequence.borrow().can_sample_startup_extents()
     }
 
     fn seed_uniform_scroll_positions(&self) {

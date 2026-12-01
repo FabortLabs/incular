@@ -389,6 +389,16 @@ impl ScrollController {
         }
     }
 
+    /// The explicit initial pixels, before the first viewport metrics apply them.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pending_initial_pixel_offset(&self) -> Option<f32> {
+        match self.state.borrow().pending_initial_offset {
+            Some(InitialOffset::Pixels(pixels)) => Some(pixels),
+            _ => None,
+        }
+    }
+
     /// Configures a starting item for each newly attached fixed-extent view.
     /// The actual viewport extent per item takes precedence over a fallback.
     #[doc(hidden)]
