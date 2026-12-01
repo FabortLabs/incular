@@ -321,6 +321,12 @@ pub enum TreeError {
         child_index = .child.0.index()
     )]
     InvalidSemanticTraversalParent { parent: ElementId, child: ElementId },
+    /// A published expandable node is inconsistent with its offered actions.
+    #[error("{reason}")]
+    InvalidExpandableSemantics {
+        element: ElementId,
+        reason: &'static str,
+    },
     #[error(transparent)]
     DuplicateChildSemanticsConfiguration(
         #[from] incular_semantics::DuplicateChildSemanticsConfiguration,

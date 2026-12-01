@@ -8173,3 +8173,9 @@ packages/flutter/test/widgets/scrollable_of_test.dart	127	Scrollable.of() depend
 packages/flutter/test/widgets/scrollable_of_test.dart	172	Scrollable.of() is possible using ScrollNotification context	reference-ran-incular-open	upstream-scrollable-axis-lookup.md
 packages/flutter/test/widgets/scrollable_of_test.dart	198	Static Scrollable methods can target a specific axis	paired-match	upstream-scrollable-axis-lookup.md
 packages/flutter/test/widgets/scrollable_of_test.dart	234	Axis targeting scrollables establishes the correct dependencies	paired-match	upstream-scrollable-axis-lookup.md
+packages/flutter/test/widgets/semantics_checks_test.dart	10	success case, no actions	paired-match	upstream-expandable-semantics.md
+packages/flutter/test/widgets/semantics_checks_test.dart	15	success case, collapsed with expand action	paired-match	upstream-expandable-semantics.md
+packages/flutter/test/widgets/semantics_checks_test.dart	20	success case, expanded with collapse action	paired-match	upstream-expandable-semantics.md
+packages/flutter/test/widgets/semantics_checks_test.dart	27	failure case, both expand and collapse actions are set	paired-match	upstream-expandable-semantics.md
+packages/flutter/test/widgets/semantics_checks_test.dart	42	failure case, expanded with expand action	paired-match	upstream-expandable-semantics.md
+packages/flutter/test/widgets/semantics_checks_test.dart	50	failure case, collapsed with collapse action	paired-match	upstream-expandable-semantics.md

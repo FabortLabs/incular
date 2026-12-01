@@ -316,6 +316,25 @@ impl Collected {
     }
 }
 
+#[cfg(debug_assertions)]
+fn check_expandable_semantics(build: &Collected) -> Option<TreeError> {
+    let Collected::Full(build) = build else {
+        return None;
+    };
+    let expanded = build.state.expanded?;
+    let expand = build.actions.contains(&SemanticActionKind::Expand);
+    let collapse = build.actions.contains(&SemanticActionKind::Collapse);
+    let reason = match (expanded, expand, collapse) {
+        (_, true, true) => {
+            "An expandable node cannot have both expand and collapse actions set at the same time."
+        }
+        (true, true, false) => "An expanded node cannot have an expand action.",
+        (false, false, true) => "A collapsed node cannot have a collapse action.",
+        _ => return None,
+    };
+    Some(TreeError::InvalidExpandableSemantics { element: build.element, reason })
+}
+
 /// Parent index of a top-level semantic node.
 const TOP_LEVEL: u32 = u32::MAX;
 
@@ -495,8 +514,8 @@ impl WidgetTree {
         let _ = self.try_update_semantics();
     }
 
-    /// Collects semantics, reporting an invalid native traversal graft.
-    /// The malformed branch is never published as a cycle.
+    /// Collects semantics and reports invalid node configuration or
+    /// traversal grafts. Malformed nodes are not sent to the host.
     pub fn try_update_semantics(&mut self) -> Result<(), TreeError> {
         if !self.semantics_enabled && self.tracked.semantics_debuggers.is_empty() {
             return Ok(());
@@ -591,6 +610,16 @@ impl WidgetTree {
                 || assemble_child_owners,
             &mut scratch,
         );
+        #[cfg(debug_assertions)]
+        if let Some(error) = scratch.builds.iter().find_map(check_expandable_semantics) {
+            // Collection consumed the dirty bits. Retry from a clean full
+            // pass without replacing the previous valid publication.
+            self.semantics_full_pass = true;
+            self.semantics_scratch = scratch;
+            #[cfg(feature = "devtools")]
+            self.devtools_trace_end(trace);
+            return Err(error);
+        }
         self.child_configuration_routes.promote_siblings(&scratch.builds, &mut scratch.edges);
         let hit_orders = self.graft_semantic_traversal(
             &mut scratch.builds,
