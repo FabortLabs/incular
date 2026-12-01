@@ -255,6 +255,9 @@ pub(crate) fn display_list_composition_bounds(
             PaintCommand::HardEdgeRect { rect, .. }
             | PaintCommand::Image {
                 destination: rect, ..
+            }
+            | PaintCommand::LayerImage {
+                destination: rect, ..
             } => add_composition_bounds(&mut bounds, transform.transform_rect_bbox(*rect)),
             PaintCommand::RRect { rrect, .. } | PaintCommand::Border { rrect, .. } => {
                 // The analytic quad extends one pixel along each transformed

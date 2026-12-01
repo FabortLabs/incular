@@ -362,6 +362,8 @@ pub enum RendererError {
     UnsupportedBackdropFilter,
     #[error("opacity group target {width}x{height} exceeds GPU texture limit {limit}")]
     OffscreenTargetTooLarge { width: u32, height: u32, limit: u32 },
+    #[error("could not rasterize a retained layer image: {0}")]
+    RetainedLayerImage(String),
     #[error("GPU surface ran out of memory")]
     OutOfMemory,
     #[error("GPU profiler initialization failed: {0}")]

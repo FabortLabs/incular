@@ -41,3 +41,21 @@ by a controller notification or detachment, not by repaint alone.
 
 Both focused Rust controller checks and the no-default-features Incular
 facade check passed.
+
+### Retained WGPU image primitive
+
+A recorded layer can now be placed in another display list as an image.
+The WGPU backend renders it to a texture once at its captured DPR,
+reuses the texture regardless of destination position or size, and
+releases it when there are no recordings holding the source. The
+normal draw path requires no CPU readback. The native GPU test observed
+a 21×17 allocation for a 10.25×8.5 logical source at DPR 2, exact
+interior color and transparent exterior at two destinations, and only
+one live raster resource through repeated draws. Eight focused WGPU
+tests passed with the GL backend. This validates the backend primitive,
+not yet the mounted widget behavior.
+
+Flutter's painter replacement, normal/forced/permissive platform view
+behavior, and painter allocation event originals (:173, :217, :244,
+:265, :334) also passed on the pinned Linux target. Their Incular
+comparisons are still open.

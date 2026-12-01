@@ -307,6 +307,14 @@ impl WgpuRenderer {
                     .hash(hasher);
                 hasher.write(bytemuck::bytes_of(instance));
             }
+            DrawBatch::RetainedLayerImage { clip, key, instance }
+                if visible(*clip) && composite_touches(instance, source) =>
+            {
+                Header::new(11, *clip).write(hasher);
+                key.hash(hasher);
+                self.retained_layer_images.get(key).map(|entry| entry.revision).hash(hasher);
+                hasher.write(bytemuck::bytes_of(instance));
+            }
             DrawBatch::Filtered {
                 clip,
                 layer,

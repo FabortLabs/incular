@@ -638,11 +638,21 @@ fn next_generation(counter: &mut u64) -> u64 {
 
 /// A retained layer recording sized for a renderer-independent image request.
 /// Pixel rasterization and readback are owned by the renderer.
+#[derive(Debug)]
 pub struct LayerImageScene {
     display_list: DisplayList,
     width: u32,
     height: u32,
     pixel_ratio: f64,
+    logical_size: Size,
+}
+
+impl PartialEq for LayerImageScene {
+    fn eq(&self, other: &Self) -> bool {
+        // A capture is an immutable recording. Do not compare its entire
+        // command list when a paint descriptor reuses the same capture.
+        std::ptr::eq(self, other)
+    }
 }
 
 impl LayerImageScene {
@@ -659,6 +669,12 @@ impl LayerImageScene {
     #[must_use]
     pub const fn pixel_ratio(&self) -> f64 {
         self.pixel_ratio
+    }
+
+    /// Unrounded source geometry, before allocation rounds to full pixels.
+    #[must_use]
+    pub const fn logical_size(&self) -> Size {
+        self.logical_size
     }
 }
 
@@ -2514,7 +2530,13 @@ impl LayerTree {
         self.matrix_stages = old_matrix_stages;
         self.diagnostics = diagnostics;
         self.notify_composition_subtree(id, false);
-        Some(LayerImageScene { display_list, width, height, pixel_ratio })
+        Some(LayerImageScene {
+            display_list,
+            width,
+            height,
+            pixel_ratio,
+            logical_size: bounds.size,
+        })
     }
 
     #[must_use]

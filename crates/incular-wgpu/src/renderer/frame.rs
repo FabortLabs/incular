@@ -58,6 +58,7 @@ impl FrameTally {
             }
             DrawBatch::Path { clip, .. } if *clip != ClipState::Empty => self.paths += 1,
             DrawBatch::Offscreen { clip, .. }
+            | DrawBatch::RetainedLayerImage { clip, .. }
             | DrawBatch::Filtered { clip, .. }
             | DrawBatch::Shadow { clip, .. }
             | DrawBatch::Blend { clip, .. }
@@ -668,6 +669,9 @@ impl WgpuRenderer {
         // Includes source retirement for this scene in the frame's counters.
         let before = self.counters;
         self.release_opacity_sources(list.retired_opacity_sources());
+        if !self.retained_layer_images.is_empty() {
+            self.retained_layer_images.retain(|_, image| image.is_live());
+        }
         if !self.window_gpu.presentation.configured {
             // Still driven but presenting nothing (zero-size surface): no
             // frame advances, so age eviction cannot run — but stale shared
@@ -692,6 +696,9 @@ impl WgpuRenderer {
         );
         self.begin_backdrop_frame();
         let prepare_started = incular_core::time::Instant::now();
+        if list.has_layer_images() {
+            self.prepare_retained_layer_images(list.commands())?;
+        }
         let batches = self.lower_commands(
             list.commands(),
             scale,

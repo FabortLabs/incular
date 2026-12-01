@@ -6,6 +6,7 @@ mod backdrop_cache;
 mod capture;
 mod effects;
 mod frame;
+mod layer_images;
 mod lowering;
 mod matrix_filter;
 mod memory;

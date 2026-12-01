@@ -8068,3 +8068,8 @@ packages/flutter/test/widgets/snapshot_widget_test.dart	64	Changing devicePixelR
 packages/flutter/test/widgets/snapshot_widget_test.dart	103	Changing devicePixelRatio forces raster regeneration	reference-ran-incular-open	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	144	SnapshotWidget paints its child as a single picture layer	reference-ran-incular-open	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	200	RenderSnapshotWidget does not error on rasterization of child with empty size	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	173	SnapshotWidget can update the painter type	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	217	RenderSnapshotWidget throws assertion if platform view is encountered	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	244	RenderSnapshotWidget does not assert if SnapshotMode.forced	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	265	RenderSnapshotWidget does not take a snapshot if a platform view is encountered with SnapshotMode.permissive	reference-ran-incular-open	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	334	SnapshotPainter dispatches memory events	reference-ran-incular-open	upstream-snapshot-widget.md

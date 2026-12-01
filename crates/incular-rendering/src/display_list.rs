@@ -143,6 +143,12 @@ pub enum PaintCommand {
         destination: Rect,
         sampling: ImageSampling,
     },
+    /// Draws an immutable layer recording through a retained GPU raster.
+    /// The backend caches its texture independently of destination geometry.
+    LayerImage {
+        image: Arc<crate::LayerImageScene>,
+        destination: Rect,
+    },
     GlyphRun {
         run: Arc<GlyphRun>,
         color: Color,
@@ -321,6 +327,7 @@ pub enum ImageSampling {
 pub struct DisplayList {
     commands: Option<Arc<Vec<PaintCommand>>>,
     retired_opacity_sources: Option<Arc<Vec<LayerId>>>,
+    has_layer_images: bool,
 }
 impl PartialEq for DisplayList {
     fn eq(&self, other: &Self) -> bool {
@@ -399,6 +406,7 @@ impl DisplayList {
         Self {
             commands: None,
             retired_opacity_sources: None,
+            has_layer_images: false,
         }
     }
 
@@ -444,6 +452,7 @@ impl DisplayList {
         Self {
             commands: (!commands.is_empty()).then(|| Arc::new(commands.to_vec())),
             retired_opacity_sources: self.retired_opacity_sources.clone(),
+            has_layer_images: self.has_layer_images,
         }
     }
     /// Makes room for `total` commands in one allocation, for a recording
@@ -453,6 +462,7 @@ impl DisplayList {
         commands.reserve_exact(total.saturating_sub(commands.len()));
     }
     pub fn push(&mut self, command: PaintCommand) {
+        self.has_layer_images |= matches!(command, PaintCommand::LayerImage { .. });
         let commands = self.commands_mut();
         if commands.len() == commands.capacity() {
             // Retained pictures usually hold one or two commands. Doubling
@@ -465,7 +475,19 @@ impl DisplayList {
         if other.is_empty() {
             return;
         }
+        self.has_layer_images |= other.has_layer_images;
         self.commands_mut().extend(other.commands().iter().cloned());
+    }
+
+    /// Whether this recording directly draws retained GPU layer images.
+    #[must_use]
+    pub fn has_layer_images(&self) -> bool {
+        self.has_layer_images
+    }
+
+    fn append_commands(&mut self, other: &mut Self) {
+        self.has_layer_images |= std::mem::take(&mut other.has_layer_images);
+        self.commands_mut().append(other.commands_mut());
     }
 
     /// Splits selected retained surface partitions out of this display list.
@@ -646,7 +668,7 @@ impl DisplayList {
                             (order, child.with_partition_transforms(&transforms))
                         }));
                     } else {
-                        lifted.commands_mut().append(entry.commands_mut());
+                        lifted.append_commands(&mut entry);
                     }
                 }
                 command => {
@@ -673,11 +695,11 @@ impl DisplayList {
                 if order.is_some() {
                     entry = raised.next().expect("one overlay per controlled slot").1;
                 }
-                base.commands_mut().append(entry.commands_mut());
+                base.append_commands(&mut entry);
             }
         }
         if !lifted.is_empty() {
-            base.commands_mut().append(lifted.commands_mut());
+            base.append_commands(&mut lifted);
         }
         base
     }
@@ -790,6 +812,7 @@ impl DisplayList {
     /// Removes every command, keeping the allocation for the next recording.
     pub fn clear(&mut self) {
         self.retired_opacity_sources = None;
+        self.has_layer_images = false;
         if let Some(commands) = self.commands.as_mut() {
             match std::sync::Arc::get_mut(commands) {
                 Some(unique) => unique.clear(),

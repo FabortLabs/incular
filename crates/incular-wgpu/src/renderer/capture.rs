@@ -8,7 +8,7 @@ use crate::d3d11 as wgpu;
 /// are available immediately; transferring pixels to the CPU waits for
 /// the submitted work. Dropping the image releases its texture.
 pub struct LayerGpuImage {
-    target: OffscreenTarget,
+    pub(super) target: OffscreenTarget,
     ownership: Arc<AtomicUsize>,
     #[cfg(debug_assertions)]
     _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
@@ -166,6 +166,10 @@ impl WgpuRenderer {
                 | wgpu::TextureFormat::Bgra8UnormSrgb
         ) {
             return Err("layer image capture requires an RGBA8-compatible target".into());
+        }
+        if scene.display_list().has_layer_images() {
+            self.prepare_retained_layer_images(scene.display_list().commands())
+                .map_err(|error| error.to_string())?;
         }
         let saved_target = (self.target_width, self.target_height, self.target_origin);
         let saved_scope = self.backdrop_scope;

@@ -54,6 +54,7 @@ impl BatchPlan {
                     }
                 }
                 PaintCommand::Image { .. }
+                | PaintCommand::LayerImage { .. }
                 | PaintCommand::PushSurfacePartition { .. }
                 | PaintCommand::PopSurfacePartition
                 | PaintCommand::RRect { .. }

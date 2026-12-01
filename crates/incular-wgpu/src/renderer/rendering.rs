@@ -107,6 +107,7 @@ impl WgpuRenderer {
                     streams[4].extend_from_slice(bytemuck::bytes_of(instance));
                 }
                 DrawBatch::Offscreen { clip, instance, .. }
+                | DrawBatch::RetainedLayerImage { clip, instance, .. }
                 | DrawBatch::Filtered { clip, instance, .. }
                 | DrawBatch::Shadow { clip, instance, .. }
                 | DrawBatch::Blend { clip, instance, .. }
@@ -198,7 +199,7 @@ impl WgpuRenderer {
                     increment: true, ..
                 } => &self.stencil_path_increment_pipeline,
                 DrawBatch::StencilPath { .. } => &self.stencil_path_decrement_pipeline,
-                DrawBatch::Offscreen { .. }
+                DrawBatch::Offscreen { .. } | DrawBatch::RetainedLayerImage { .. }
                 | DrawBatch::Filtered { .. }
                 | DrawBatch::Shadow { .. } => &self.composite_pipeline,
                 DrawBatch::Blend { mode, .. } if mode.requires_destination_read() => {
@@ -295,6 +296,7 @@ impl WgpuRenderer {
                 | DrawBatch::StencilRRect { clip, .. }
                 | DrawBatch::StencilPath { clip, .. }
                 | DrawBatch::Offscreen { clip, .. }
+                | DrawBatch::RetainedLayerImage { clip, .. }
                 | DrawBatch::Filtered { clip, .. }
                 | DrawBatch::Shadow { clip, .. }
                 | DrawBatch::Blend { clip, .. } => *clip,
@@ -313,6 +315,7 @@ impl WgpuRenderer {
                     | DrawBatch::RoundedRects { .. }
                     | DrawBatch::Path { .. }
                     | DrawBatch::Offscreen { .. }
+                    | DrawBatch::RetainedLayerImage { .. }
                     | DrawBatch::Filtered { .. }
                     | DrawBatch::Shadow { .. }
             ) {
@@ -346,7 +349,7 @@ impl WgpuRenderer {
                     DrawBatch::StencilRRect { .. } => {
                         rounded_offset += std::mem::size_of::<GpuRRectInstance>() as u64;
                     }
-                    DrawBatch::Offscreen { .. } => {
+                    DrawBatch::Offscreen { .. } | DrawBatch::RetainedLayerImage { .. } => {
                         composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
                     }
                     DrawBatch::Filtered { .. } | DrawBatch::Shadow { .. } => {
@@ -532,19 +535,28 @@ impl WgpuRenderer {
                     draw_calls += 1;
                     self.counters.stencil_mask_draws += 1;
                 }
-                DrawBatch::Offscreen { layer, .. } => {
+                DrawBatch::Offscreen { .. } | DrawBatch::RetainedLayerImage { .. } => {
                     let start = composite_offset;
                     composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
-                    if let Some(entry) = self.offscreen_cache.get_mut(layer) {
-                        entry.last_used_frame = self.counters.frames;
-                    } else {
-                        continue;
-                    }
-                    let Some(entry) = self.offscreen_cache.get(layer) else {
+                    let bind_group = match batch {
+                        DrawBatch::RetainedLayerImage { key, .. } => {
+                            self.retained_layer_images
+                                .get(key)
+                                .map(|entry| &entry.bind_group)
+                        }
+                        DrawBatch::Offscreen { layer, .. } => {
+                            self.offscreen_cache.get_mut(layer).map(|entry| {
+                                entry.last_used_frame = self.counters.frames;
+                                &entry.bind_group
+                            })
+                        }
+                        _ => unreachable!(),
+                    };
+                    let Some(bind_group) = bind_group else {
                         continue;
                     };
                     pass.set_pipeline(self.composite_pipeline.get_for(stenciled)?);
-                    pass.set_bind_group(0, &entry.bind_group, &[]);
+                    pass.set_bind_group(0, bind_group, &[]);
                     if !quad_bound {
                         quad_bound = true;
                         pass.set_vertex_buffer(0, self.mesh.slice(..));

@@ -103,6 +103,8 @@ pub struct WgpuRenderer {
     /// Full-surface retained scene target used only when the native compositor
     /// requires straight/postmultiplied RGB.
     pub(super) presentation_target: Option<OffscreenTarget>,
+    pub(super) retained_layer_images:
+        crate::fast_hash::FastHashMap<usize, super::layer_images::RetainedLayerImage>,
     pub(super) offscreen_cache:
         crate::fast_hash::FastHashMap<incular_painting::LayerId, OffscreenCacheEntry>,
     pub(super) effect_cache:
@@ -439,6 +441,7 @@ impl WgpuRenderer {
             blend_sampler: pipelines.blend_sampler.clone(),
             destination_targets: None,
             presentation_target: None,
+            retained_layer_images: Default::default(),
             offscreen_cache: Default::default(),
             effect_cache: Default::default(),
             offscreen_target_pool: OffscreenTargetPool::default(),

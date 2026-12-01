@@ -430,6 +430,13 @@ impl WgpuRenderer {
                         self.ensure_atlas_page(page, generation);
                     }
                 }
+                PaintCommand::LayerImage { image, destination } => {
+                    if let Some(batch) =
+                        self.lower_retained_layer_image(image, *destination, transform, scale, clip)
+                    {
+                        batches.push(batch);
+                    }
+                }
                 PaintCommand::Image {
                     image,
                     source,

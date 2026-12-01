@@ -104,6 +104,11 @@ pub(crate) enum DrawBatch {
         layer: incular_painting::LayerId,
         instance: GpuCompositeInstance,
     },
+    RetainedLayerImage {
+        clip: ClipState,
+        key: usize,
+        instance: GpuCompositeInstance,
+    },
     Filtered {
         clip: ClipState,
         layer: incular_painting::LayerId,
@@ -443,6 +448,7 @@ pub(crate) fn batches_have_content(batches: &[DrawBatch]) -> bool {
         } if *clip != ClipState::Empty => !instances.is_empty(),
         DrawBatch::Path { clip, .. }
         | DrawBatch::Offscreen { clip, .. }
+        | DrawBatch::RetainedLayerImage { clip, .. }
         | DrawBatch::Filtered { clip, .. }
         | DrawBatch::Shadow { clip, .. }
         | DrawBatch::Blend { clip, .. }
@@ -519,7 +525,8 @@ pub(crate) fn count_composites(batches: &[DrawBatch]) -> usize {
             matches!(
                 batch,
                     DrawBatch::Offscreen { clip, .. }
-                        | DrawBatch::Filtered { clip, .. }
+                    | DrawBatch::RetainedLayerImage { clip, .. }
+                    | DrawBatch::Filtered { clip, .. }
                     | DrawBatch::Shadow { clip, .. }
                     | DrawBatch::Blend { clip, .. }
                     if *clip != ClipState::Empty
