@@ -304,6 +304,7 @@ impl Sliver for SliverList {
 #[derive(Clone)]
 pub struct SliverGrid {
     item_count: usize,
+    unbounded: bool,
     layout: GridLayoutPolicy,
     builder: LazyBoxBuilder,
     find_child_index: Option<FindChildIndex>,
@@ -327,6 +328,7 @@ impl SliverGrid {
     {
         Self {
             item_count,
+            unbounded: false,
             layout: GridLayoutPolicy::Regular(delegate),
             builder: LazyBoxBuilder::from_items(builder),
             find_child_index: None,
@@ -335,6 +337,22 @@ impl SliverGrid {
 }
 
 impl SliverGrid {
+    /// Builds a lazy grid whose count is not supplied in advance.
+    /// Returning `None` resolves the trailing edge during layout.
+    #[must_use]
+    pub fn builder_unbounded<W>(
+        delegate: SliverGridDelegate,
+        builder: impl Fn(usize) -> W + 'static,
+    ) -> Self
+    where
+        W: ScrollItemBuilderResult + 'static,
+    {
+        Self {
+            unbounded: true,
+            ..Self::builder(SliverChildId::MAX_LAZY_SLOTS, delegate, builder)
+        }
+    }
+
     /// Resolves arbitrary tile geometry from the live sliver constraints.
     /// The child delegate supplies the count and child-building policy;
     /// only the layout's cache candidates are materialized.
@@ -346,6 +364,7 @@ impl SliverGrid {
         let (item_count, builder) = delegate_builder(Rc::new(children));
         Self {
             item_count,
+            unbounded: false,
             layout: GridLayoutPolicy::Custom(Rc::new(move |constraints| {
                 Box::new(layout(constraints))
             })),
@@ -382,8 +401,16 @@ impl SliverGrid {
         delegate: impl SliverChildDelegate + 'static,
         grid_delegate: SliverGridDelegate,
     ) -> Self {
-        let (count, builder) = delegate_builder(Rc::new(delegate));
-        Self::builder(count, grid_delegate, builder)
+        let children: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
+        let find_child_index = lazy_grid_key_lookup(&children);
+        let (count, builder) = lazy_delegate_builder(children);
+        Self {
+            item_count: count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS),
+            unbounded: count.is_none(),
+            layout: GridLayoutPolicy::Regular(grid_delegate),
+            builder,
+            find_child_index,
+        }
     }
 }
 
@@ -418,6 +445,8 @@ impl Sliver for SliverGrid {
                     self.builder.clone(),
                     axis,
                 );
+                grid.open_end_lower_bound = self.unbounded.then_some(0);
+                grid.layout_keyed_tiles = find_child_index.is_some();
                 grid.find_child_index = find_child_index;
                 Box::new(grid)
             }

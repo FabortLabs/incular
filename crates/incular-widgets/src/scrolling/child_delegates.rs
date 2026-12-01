@@ -261,6 +261,16 @@ impl SliverChildDelegate for SliverChildListDelegate {
     }
 }
 
+/// An explicitly supplied lookup for lazy grid tiles.
+pub(super) fn lazy_grid_key_lookup(
+    delegate: &Rc<dyn SliverChildDelegate>,
+) -> Option<super::FindChildIndex> {
+    (!delegate.has_explicit_children() && delegate.can_find_index_by_key()).then(|| {
+        let delegate = delegate.clone();
+        Rc::new(move |key: &Key| delegate.find_index_by_key(key)) as super::FindChildIndex
+    })
+}
+
 /// Keeps an unknown count or missing child visible to the render sliver.
 pub(super) fn lazy_delegate_builder(
     delegate: Rc<dyn SliverChildDelegate>,

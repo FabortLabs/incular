@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `SliverGrid::builder_unbounded` discovers a regular grid's end from
+  its item builder instead of requiring a declared count.
+
 - `SliverList::builder_unbounded` accepts a lazy source without an
   item count, with optional children to terminate the list.
 
@@ -604,6 +607,10 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+
+- `GridView::custom` and regular `SliverGrid` child delegates stay
+  lazy, honor an early missing tile, and retain keys across rows when
+  the application provides an index lookup.
 
 - `SliverFixedExtentList` accepts lazy nullable child delegates without
   pre-counting them or overriding the sliver's fixed item extent.

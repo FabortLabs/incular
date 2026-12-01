@@ -1430,8 +1430,17 @@ impl GridView {
         grid_delegate: SliverGridDelegate,
         children_delegate: impl SliverChildDelegate + 'static,
     ) -> Self {
-        let (count, builder) = delegate_builder(Rc::new(children_delegate));
-        Self::builder(count, grid_delegate, builder).add_automatic_keep_alives(false)
+        let children: Rc<dyn SliverChildDelegate> = Rc::new(children_delegate);
+        let lookup = lazy_grid_key_lookup(&children);
+        let (count, builder) = lazy_delegate_builder(children);
+        let build = move |index| builder.build(index);
+        let mut view = match count {
+            Some(count) => Self::builder(count, grid_delegate, build),
+            None => Self::builder_unbounded(grid_delegate, build),
+        }
+        .add_automatic_keep_alives(false);
+        view.find_child_index = lookup;
+        view
     }
 
     /// Creates a grid whose column count is derived from the available
