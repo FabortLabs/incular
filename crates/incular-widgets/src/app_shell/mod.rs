@@ -27,7 +27,7 @@ pub use router::{
     RootBackButtonDispatcher, RouteInformation, RouteInformationListener, RouteInformationParser,
     RouteInformationProvider, RouteInformationReportingType, RouteInformationSubscription, RouteWork, Router,
     RouterConfig, RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
-    RouterError, StringRouteInformationParser, normalize_route_location,
+    RouterError, RouterHistory, StringRouteInformationParser, normalize_route_location,
 };
 pub use title::{
     NoopWindowChromeSink, Title, TitleController, TitleData, TitleError, WindowChromeSink,

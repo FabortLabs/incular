@@ -183,7 +183,7 @@ pub use app_shell::{
     PlatformRouteInformationProvider, RootBackButtonDispatcher, RouteHistoryTask, RouteInformation, RouteInformationListener, RouteInformationParser,
     RouteInformationProvider, RouteInformationReportingType, RouteInformationSubscription, RouteWork, Router,
     RouterConfig, RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
-    RouterError, StringRouteInformationParser, Title, TitleController, TitleData, TitleError, View,
+    RouterError, RouterHistory, StringRouteInformationParser, Title, TitleController, TitleData, TitleError, View,
     ViewAnchor, ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewController,
     ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription, WidgetsApp,
     WidgetsAppController, WidgetsAppData, WindowChromeSink, WindowDragRegion, WindowResizeRegion,

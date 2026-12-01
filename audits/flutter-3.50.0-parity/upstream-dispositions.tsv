@@ -7626,3 +7626,8 @@ packages/flutter/test/widgets/router_test.dart	1710	can produce correct location
 packages/flutter/test/widgets/router_test.dart	924	PlatformRouteInformationProvider updates route information	paired-match	upstream-platform-route-history.md
 packages/flutter/test/widgets/router_test.dart	988	PlatformRouteInformationProvider does not push new entry if query parameters are semantically the same	paired-match	upstream-platform-route-history.md
 packages/flutter/test/widgets/router_test.dart	1721	'$PlatformRouteInformationProvider dispatches object creation in constructor'	paired-match	upstream-platform-route-history.md
+packages/flutter/test/widgets/router_test.dart	601	router does report URL change correctly	paired-match	upstream-router-reporting.md
+packages/flutter/test/widgets/router_test.dart	672	router can be forced to recognize or ignore navigating events	paired-match	upstream-router-reporting.md
+packages/flutter/test/widgets/router_test.dart	757	router ignore navigating events updates RouteInformationProvider	paired-match	upstream-router-reporting.md
+packages/flutter/test/widgets/router_test.dart	814	state change without location changes updates RouteInformationProvider	paired-match	upstream-router-reporting.md
+packages/flutter/test/widgets/router_test.dart	1463	Router reports location if it is different from location given by OS	paired-match	upstream-router-reporting.md

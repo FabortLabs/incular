@@ -419,7 +419,7 @@ pub mod prelude {
         RouteInformationListener, RouteInformationParser, RouteInformationProvider,
         RouteInformationReportingType, RouteInformationSubscription, RouteWork, Router, RouterConfig,
         RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
-        RouterError, Row, SafeArea, ScaleTransition, ScrollAwareContext, ScrollAwareImageProvider,
+        RouterError, RouterHistory, Row, SafeArea, ScaleTransition, ScrollAwareContext, ScrollAwareImageProvider,
         ScopedActionDispatcher, ScrollAxisModifier, ScrollBehavior, ScrollCacheExtent, ScrollConfiguration, ScrollController, ScrollMetrics,
         ScrollNotification,
         ScrollNotificationObserver, ScrollNotificationSubscription, ScrollNotificationType,

@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Incular Router browser history</title>
+<pre id="results">running</pre>
+<script type="module">
+  const out = document.getElementById("results");
+  const eq = (actual, expected, label) => {
+    if (actual !== expected) throw Error(`${label}: expected ${expected}, got ${actual}`);
+  };
+  try {
+    const {default: init, setup, route_report, current} = await import("./browser_router_history.js");
+    await init();
+    history.replaceState(0, "", "#/seed");
+    setup();
+    const start = history.length;
+    eq(current(), '["/seed",0]', "start at current browser entry");
+
+    route_report("/next?a=1&a=2&b=3", 1, "implicit");
+    eq(history.length, start + 1, "implicit URI change pushes");
+    eq(location.hash, "#/next?a=1&a=2&b=3", "pushed URL");
+    eq(history.state, 1, "pushed state");
+
+    route_report("/next?b=3&a=2&a=1", 2, "implicit");
+    eq(history.length, start + 1, "semantically identical URI replaces");
+    eq(location.hash, "#/next?b=3&a=2&a=1", "replacement keeps exact query order");
+    eq(history.state, 2, "replacement state");
+
+    route_report("/other", 3, "neglect");
+    eq(history.length, start + 1, "neglect with a different URL replaces");
+    eq(location.hash, "#/other", "neglected URL");
+    eq(history.state, 3, "neglected state");
+
+    route_report("/other", 4, "navigate");
+    eq(history.length, start + 2, "explicit navigation to the same URL pushes");
+    eq(location.hash, "#/other", "explicit navigation URL");
+    eq(history.state, 4, "explicit navigation state");
+    eq(current(), '["/other",4]', "provider's current value");
+
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error("missing popstate")), 2500);
+      window.addEventListener("popstate", () => {
+        clearTimeout(timeout);
+        resolve();
+      }, {once: true});
+      history.back();
+    });
+    eq(location.hash, "#/other", "back restores the earlier same-URL entry");
+    eq(history.state, 3, "back restores previous state");
+    eq(current(), '["/other",3]', "provider receives traversed history state");
+    out.textContent = "PASS\nImplicit push, equivalent-query replace, neglect replace, same-URL push, and Back traversal.";
+  } catch (error) {
+    out.textContent = `FAIL: ${error}`;
+  } finally {
+    await fetch("/result", {method: "POST", body: out.textContent});
+  }
+</script>

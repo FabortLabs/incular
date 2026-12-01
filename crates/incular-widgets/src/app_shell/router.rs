@@ -11,6 +11,9 @@ use crate::{BuildContext, UiFuture};
 use crate::back_gesture::{
     BackGestureObserver, BackGestureObserverRegistration, add_shared_back_gesture_observer,
 };
+use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
+#[cfg(debug_assertions)]
+use incular_core::FlutterErrorDetails;
 use incular_core::{FlutterError, RestorationKey, RestorationScope};
 use serde_json::{Value, json};
 use std::{
@@ -121,6 +124,13 @@ impl RouteInformation {
     #[must_use]
     pub fn uri(&self) -> &str {
         self.platform_uri.as_deref().unwrap_or(&self.location)
+    }
+
+    /// Whether these routes address the same history location, ignoring
+    /// state, authority, scheme, and query ordering but not duplicates.
+    #[must_use]
+    pub fn same_history_location(&self, other: &Self) -> bool {
+        super::route_uri::same_history_location(self.uri(), other.uri())
     }
 
     /// Returns the optional platform state payload.
@@ -384,11 +394,9 @@ impl RouteInformationProvider for MemoryRouteInformationProvider {
         information: RouteInformation,
         reporting: RouteInformationReportingType,
     ) -> Result<(), RouterError> {
-        if reporting != RouteInformationReportingType::None {
-            let mut state = self.state.borrow_mut();
-            state.value = information.clone();
-            state.reports.push((information, reporting));
-        }
+        let mut state = self.state.borrow_mut();
+        state.value = information.clone();
+        state.reports.push((information, reporting));
         Ok(())
     }
 }
@@ -1370,7 +1378,12 @@ impl<T: 'static> Router<T> {
     /// different from `T`.
     #[must_use]
     pub fn maybe_of(context: &BuildContext<'_>) -> Option<Rc<Self>> {
-        context.depend_on_shared::<RouterScope>()?.descriptor.clone().downcast().ok()
+        context
+            .depend_on_shared::<RouterScope>()?
+            .descriptor
+            .clone()
+            .downcast()
+            .ok()
     }
 
     /// Returns the nearest router of the requested route type.
@@ -1386,6 +1399,36 @@ impl<T: 'static> Router<T> {
                 "Router operation requested with a context that does not include a Router of the requested route type.\nUse a descendant BuildContext from that Router's subtree.",
             ))
         })
+    }
+
+    /// Captures the nearest router's history handle for event callbacks.
+    #[must_use]
+    pub fn maybe_history_of(context: &BuildContext<'_>) -> Option<RouterHistory> {
+        Some(context.find_shared::<RouterScope>()?.history.clone())
+    }
+
+    /// Captures the nearest router's history handle.
+    ///
+    /// # Panics
+    /// Panics if the context has no router ancestor.
+    #[track_caller]
+    #[must_use]
+    pub fn history_of(context: &BuildContext<'_>) -> RouterHistory {
+        Self::maybe_history_of(context).unwrap_or_else(|| {
+            std::panic::panic_any(FlutterError::new(
+                "Router history requested with a context that does not include a Router.",
+            ))
+        })
+    }
+
+    /// Forces a history push even if the URI does not change.
+    pub fn navigate<R>(context: &BuildContext<'_>, action: impl FnOnce() -> R) -> R {
+        Self::history_of(context).navigate(action)
+    }
+
+    /// Updates the current history entry without pushing a new one.
+    pub fn neglect<R>(context: &BuildContext<'_>, action: impl FnOnce() -> R) -> R {
+        Self::history_of(context).neglect(action)
     }
 
     /// Returns this router's configuration without replacing its components.
@@ -1423,7 +1466,15 @@ impl<T: 'static> Router<T> {
         let runtime = RouterRuntime::new(self);
         let revision = runtime.borrow().revision.clone();
         let retained = runtime.clone();
-        Widget::stateful_builder(revision, move |_| RouterRuntime::build_widget(&retained))
+        let content =
+            Widget::stateful_builder(revision, move |_| RouterRuntime::build_widget(&retained));
+        Widget::mount_scoped_builder(
+            |_| RouterReportMount(RefCell::new(Weak::<RefCell<RouterRuntime<T>>>::new())),
+            move |mount, _| {
+                mount.bind(&runtime);
+                content.clone()
+            },
+        )
     }
 
     /// Alias for [`Self::into_widget`] useful in an application root builder.
@@ -1436,6 +1487,57 @@ impl<T: 'static> Router<T> {
 impl<T: 'static> From<Router<T>> for Widget {
     fn from(value: Router<T>) -> Self {
         value.into_widget()
+    }
+}
+
+/// A mounted router's history controls, safe to keep in UI event handlers.
+#[derive(Clone)]
+pub struct RouterHistory {
+    set_mode: Rc<dyn Fn(RouteInformationReportingType)>,
+}
+
+impl RouterHistory {
+    /// Routes resulting from this callback push an entry, including runs
+    /// where only state changes or the route information stays identical.
+    pub fn navigate<R>(&self, action: impl FnOnce() -> R) -> R {
+        (self.set_mode)(RouteInformationReportingType::Navigate);
+        action()
+    }
+
+    /// Routes resulting from this callback replace the current history
+    /// entry, including runs that change the location.
+    pub fn neglect<R>(&self, action: impl FnOnce() -> R) -> R {
+        (self.set_mode)(RouteInformationReportingType::Neglect);
+        action()
+    }
+}
+
+struct RouterReportMount<T: 'static>(RefCell<Weak<RefCell<RouterRuntime<T>>>>);
+
+impl<T: 'static> crate::tree::RetainedState for RouterReportMount<T> {
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
+impl<T: 'static> RouterReportMount<T> {
+    fn bind(&self, runtime: &Rc<RefCell<RouterRuntime<T>>>) {
+        let target = Rc::downgrade(runtime);
+        if self.0.borrow().ptr_eq(&target) {
+            return;
+        }
+        let old = self.0.replace(target);
+        if let Some(old) = old.upgrade() {
+            old.borrow_mut().release_report_mount();
+        }
+        runtime.borrow_mut().report_mounts += 1;
+        RouterRuntime::schedule_route_report(runtime);
+    }
+}
+
+impl<T: 'static> Drop for RouterReportMount<T> {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.get_mut().upgrade() {
+            runtime.borrow_mut().release_report_mount();
+        }
     }
 }
 
@@ -1473,6 +1575,10 @@ struct RouterRuntime<T: 'static> {
     /// even if it has not yet committed a new route.
     generation: u64,
     pending_work: Option<(u64, RouteWorkLease)>,
+    report_mounts: usize,
+    report_epoch: u64,
+    report_queued: bool,
+    report_intent: RouteInformationReportingType,
     /// Allocates operation numbers, one per route application, at that
     /// application's entry.  Numbers are never compared for commit rights
     /// (only `transaction` grants those); they attribute delegate reactions
@@ -1533,27 +1639,43 @@ impl<T: 'static> RouterRuntime<T> {
     fn new(router: Router<T>) -> Rc<RefCell<Self>> {
         let descriptor = Rc::new(router);
         let config = descriptor.config.clone();
-        let scope = Rc::new(RouterScope {
-            descriptor: descriptor.clone(),
-            back_dispatcher: config.back_button_dispatcher,
+        let runtime = Rc::new_cyclic(|weak: &Weak<RefCell<Self>>| {
+            let history = RouterHistory {
+                set_mode: Rc::new({
+                    let weak = weak.clone();
+                    move |mode| {
+                        if let Some(runtime) = weak.upgrade() {
+                            Self::set_report_intent(&runtime, mode);
+                        }
+                    }
+                }),
+            };
+            RefCell::new(Self {
+                provider: config.route_information_provider,
+                parser: config.route_information_parser,
+                delegate: config.router_delegate,
+                scope: Rc::new(RouterScope {
+                    descriptor: descriptor.clone(),
+                    back_dispatcher: config.back_button_dispatcher,
+                    history,
+                }),
+                restoration: descriptor.restoration.clone(),
+                listeners: descriptor.listeners.clone(),
+                current: None,
+                revision: Rc::new(Cell::new(0)),
+                transaction: 0,
+                generation: 0,
+                pending_work: None,
+                report_mounts: 0,
+                report_epoch: 0,
+                report_queued: false,
+                report_intent: RouteInformationReportingType::None,
+                next_operation: 0,
+                open_operation: None,
+                pending_delegate: None,
+                subscriptions: Vec::new(),
+            })
         });
-        let runtime = Rc::new(RefCell::new(Self {
-            provider: config.route_information_provider,
-            parser: config.route_information_parser,
-            delegate: config.router_delegate,
-            scope,
-            restoration: descriptor.restoration.clone(),
-            listeners: descriptor.listeners.clone(),
-            current: None,
-            revision: Rc::new(Cell::new(0)),
-            transaction: 0,
-            generation: 0,
-            pending_work: None,
-            next_operation: 0,
-            open_operation: None,
-            pending_delegate: None,
-            subscriptions: Vec::new(),
-        }));
 
         let weak_runtime = Rc::downgrade(&runtime);
         // Release the borrow before `subscribe`: the provider is application
@@ -1579,13 +1701,18 @@ impl<T: 'static> RouterRuntime<T> {
         };
 
         let weak_runtime = Rc::downgrade(&runtime);
-        let back_subscription = runtime.borrow().scope.back_dispatcher.as_ref().map(|dispatcher| {
-            dispatcher.add_callback(move || {
-                weak_runtime
-                    .upgrade()
-                    .is_some_and(|runtime| Self::handle_back(&runtime))
-            })
-        });
+        let back_subscription = runtime
+            .borrow()
+            .scope
+            .back_dispatcher
+            .as_ref()
+            .map(|dispatcher| {
+                dispatcher.add_callback(move || {
+                    weak_runtime
+                        .upgrade()
+                        .is_some_and(|runtime| Self::handle_back(&runtime))
+                })
+            });
 
         {
             let mut state = runtime.borrow_mut();
@@ -1605,6 +1732,83 @@ impl<T: 'static> RouterRuntime<T> {
         }
         Self::initialize(&runtime);
         runtime
+    }
+
+    fn release_report_mount(&mut self) {
+        self.report_mounts -= 1;
+        if self.report_mounts == 0 {
+            self.report_epoch = self.report_epoch.wrapping_add(1);
+            self.report_queued = false;
+            self.report_intent = RouteInformationReportingType::None;
+        }
+    }
+
+    fn set_report_intent(runtime: &Rc<RefCell<Self>>, intent: RouteInformationReportingType) {
+        let previous = {
+            let mut state = runtime.borrow_mut();
+            if state.report_mounts == 0 {
+                return;
+            }
+            std::mem::replace(&mut state.report_intent, intent)
+        };
+        #[cfg(debug_assertions)]
+        if previous != intent && previous != RouteInformationReportingType::None {
+            FlutterError::report_error(&FlutterErrorDetails::new(
+                "Both Router.navigate and Router.neglect were called in the same frame. Use only one history mode per frame.",
+            ));
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = previous;
+        Self::schedule_route_report(runtime);
+        schedule_frame();
+    }
+
+    fn schedule_route_report(runtime: &Rc<RefCell<Self>>) {
+        let epoch = {
+            let mut state = runtime.borrow_mut();
+            if state.report_mounts == 0 || state.provider.is_none() || state.report_queued {
+                return;
+            }
+            state.report_queued = true;
+            state.report_epoch
+        };
+        let runtime = Rc::downgrade(runtime);
+        add_post_frame_callback(move |_| {
+            if let Some(runtime) = runtime.upgrade() {
+                Self::report_route_information(&runtime, epoch);
+            }
+        });
+    }
+
+    fn report_route_information(runtime: &Rc<RefCell<Self>>, epoch: u64) {
+        let (delegate, parser, provider, intent, revision) = {
+            let mut state = runtime.borrow_mut();
+            if state.report_epoch != epoch || state.report_mounts == 0 {
+                return;
+            }
+            state.report_queued = false;
+            (
+                state.delegate.clone(),
+                state.parser.clone(),
+                state.provider.clone(),
+                std::mem::take(&mut state.report_intent),
+                state.revision.get(),
+            )
+        };
+        if let (Some(parser), Some(provider), Some(config)) =
+            (parser, provider, delegate.current_configuration())
+            && let Ok(info) = parser.restore_route_information(&config)
+        {
+            // Configuration and restoration are application calls. A newer
+            // route or mount may have taken over while restoring this one.
+            let current = {
+                let state = runtime.borrow();
+                state.revision.get() == revision && state.report_epoch == epoch
+            };
+            if current {
+                let _ = provider.router_reports_new_route_information(info, intent);
+            }
+        }
     }
 
     fn initialize(runtime: &Rc<RefCell<Self>>) {
@@ -1976,6 +2180,7 @@ impl<T: 'static> RouterRuntime<T> {
                 .set_json(&restoration.key, information.to_json());
         }
         revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+        Self::schedule_route_report(runtime);
     }
 
     /// Reports whether a newer transaction committed since `transaction` was
@@ -2016,6 +2221,7 @@ impl<T: 'static> RouterRuntime<T> {
                 .set_json(&restoration.key, information.to_json());
         }
         revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+        Self::schedule_route_report(runtime);
         Self::notify(
             runtime,
             NavigationNotification {
@@ -2043,17 +2249,17 @@ impl<T: 'static> RouterRuntime<T> {
         if Self::is_superseded(runtime, transaction) {
             return;
         }
-        let (parser, provider, restoration, revision) = {
+        let (parser, restoration, revision) = {
             let state = runtime.borrow();
             (
                 state.parser.clone(),
-                state.provider.clone(),
                 state.restoration.clone(),
                 state.revision.clone(),
             )
         };
         let Some(configuration) = configuration else {
             revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+            Self::schedule_route_report(runtime);
             return;
         };
         let Some(parser) = parser else {
@@ -2073,17 +2279,6 @@ impl<T: 'static> RouterRuntime<T> {
             Ok(information) => {
                 // The restorer is application code: a nested commit meanwhile
                 // owns the route state and this reaction commits nothing.
-                if Self::is_superseded(runtime, transaction) {
-                    return;
-                }
-                if let Some(provider) = provider {
-                    let _ = provider.router_reports_new_route_information(
-                        information.clone(),
-                        RouteInformationReportingType::Navigate,
-                    );
-                }
-                // A custom provider report may also reenter the router, so
-                // the commit right is rechecked before writing.
                 if Self::is_superseded(runtime, transaction) {
                     return;
                 }
@@ -2124,6 +2319,7 @@ impl<T: 'static> RouterRuntime<T> {
                     state.current = Some(information.clone());
                 }
                 revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+                Self::schedule_route_report(runtime);
                 Self::notify(
                     runtime,
                     NavigationNotification {
@@ -2168,6 +2364,7 @@ impl<T: 'static> RouterRuntime<T> {
         let information = runtime.borrow().current.clone();
         let revision = runtime.borrow().revision.clone();
         revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+        Self::schedule_route_report(runtime);
         Self::notify(
             runtime,
             NavigationNotification {
@@ -2218,10 +2415,7 @@ impl<T: 'static> RouterRuntime<T> {
             can_pop: delegate.current_configuration().is_some(),
             revision,
         };
-        Widget::shared_environment_scope(
-            scope,
-            Widget::environment_scope(data, delegate.build()),
-        )
+        Widget::shared_environment_scope(scope, Widget::environment_scope(data, delegate.build()))
     }
 }
 
@@ -2229,6 +2423,7 @@ impl<T: 'static> RouterRuntime<T> {
 pub(crate) struct RouterScope {
     descriptor: Rc<dyn Any>,
     pub(crate) back_dispatcher: Option<BackButtonDispatcher>,
+    history: RouterHistory,
 }
 
 /// Ambient router state installed above a delegate's current route subtree.

@@ -197,9 +197,6 @@ mod page {
         reporting: RouteInformationReportingType,
         strategy: UrlStrategy,
     ) -> Result<(), RouterError> {
-        if reporting == RouteInformationReportingType::None {
-            return Ok(());
-        }
         let window = web_sys::window().ok_or_else(|| RouterError::Provider("no window".into()))?;
         let history = window
             .history()
@@ -215,12 +212,15 @@ mod page {
         // The router also reports the route it was just given, after a
         // traversal or at startup; that must not add an entry.
         let current = RouteInformation::new(location(&window, strategy));
-        let result = if reporting == RouteInformationReportingType::Navigate
-            && current.location() != information.location()
-        {
-            history.push_state_with_url(&state, "", Some(&url))
-        } else {
+        let replace = match reporting {
+            RouteInformationReportingType::None => current.same_history_location(information),
+            RouteInformationReportingType::Neglect => true,
+            RouteInformationReportingType::Navigate => false,
+        };
+        let result = if replace {
             history.replace_state_with_url(&state, "", Some(&url))
+        } else {
+            history.push_state_with_url(&state, "", Some(&url))
         };
         result.map_err(|error| RouterError::Provider(format!("{error:?}")))
     }
