@@ -1842,6 +1842,20 @@ impl Application {
             .map(|record| record.runtime.system_sound())
     }
 
+    /// Binds the Android shell's handwriting backend to the owning window.
+    #[doc(hidden)]
+    pub fn set_window_android_stylus_handwriting_handler(
+        &mut self,
+        window_id: WindowId,
+        query: impl Fn() -> bool + 'static,
+        start: impl Fn() + 'static,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.set_text_target_platform(incular_config::TargetPlatform::Android);
+            record.runtime.set_android_stylus_handwriting_handler(query, start);
+        });
+    }
+
     /// Binds the owning window's haptic requests to a native host.
     #[doc(hidden)]
     pub fn set_window_haptic_feedback_handler(

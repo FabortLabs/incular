@@ -109,6 +109,11 @@ struct BoundWindow {
     surface: Option<HostSurface>,
 }
 
+struct AndroidHandwritingHost {
+    query: Rc<dyn Fn() -> bool>,
+    requested: Rc<std::cell::Cell<bool>>,
+}
+
 /// The mobile engine: one application, its shared GPU device and the native
 /// view its first window is bound to.
 pub struct MobileEngine {
@@ -126,6 +131,7 @@ pub struct MobileEngine {
     /// The platform clipboard, installed on the window when it arrives.
     clipboard: Option<Box<dyn Clipboard>>,
     feedback: Rc<RefCell<Vec<MobileFeedback>>>,
+    android_handwriting: Option<AndroidHandwritingHost>,
 }
 
 impl MobileEngine {
@@ -148,6 +154,7 @@ impl MobileEngine {
             force_frame: false,
             clipboard: None,
             feedback: Rc::default(),
+            android_handwriting: None,
         };
         engine.apply_window_commands();
         engine
@@ -169,6 +176,42 @@ impl MobileEngine {
     pub fn process_runtime_work(&mut self) {
         self.application.process_runtime_work();
         self.apply_window_commands();
+    }
+
+    /// Supplies the host's non-reentrant Android capability query. The
+    /// separate start request is drained after text input configuration.
+    pub fn set_android_stylus_handwriting_query(
+        &mut self,
+        query: impl Fn() -> bool + 'static,
+    ) {
+        self.android_handwriting = Some(AndroidHandwritingHost {
+            query: Rc::new(query),
+            requested: Rc::default(),
+        });
+        if let Some(id) = self.window_id() {
+            self.bind_android_handwriting(id);
+        }
+    }
+
+    /// Whether the current window asked for Android stylus handwriting.
+    pub fn take_android_stylus_handwriting_start(&mut self) -> bool {
+        self.android_handwriting.as_ref().is_some_and(|host| host.requested.replace(false))
+    }
+
+    fn bind_android_handwriting(&mut self, id: WindowId) {
+        if let Some(host) = &self.android_handwriting {
+            let query = host.query.clone();
+            let requested = Rc::downgrade(&host.requested);
+            self.application.set_window_android_stylus_handwriting_handler(
+                id,
+                move || query(),
+                move || {
+                    if let Some(requested) = requested.upgrade() {
+                        requested.set(true);
+                    }
+                },
+            );
+        }
     }
 
     /// Drains platform sound and haptic requests in their original order.
@@ -463,6 +506,7 @@ impl MobileEngine {
                     pending.borrow_mut().push(MobileFeedback::Haptic(effect));
                 }
             });
+        self.bind_android_handwriting(id);
         if let Some(clipboard) = self.clipboard.take() {
             self.application.set_window_clipboard(id, clipboard);
         }

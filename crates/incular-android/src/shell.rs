@@ -113,6 +113,7 @@ extern "system" fn native_back_gesture(
 struct PlatformRequests {
     text_input: Vec<TextInputCommand>,
     feedback: Vec<MobileFeedback>,
+    start_stylus_handwriting: bool,
     system_ui_overlay_style: Option<SystemUiOverlayStyle>,
     back_ownership: Option<bool>,
 }
@@ -122,6 +123,7 @@ impl PlatformRequests {
         Self {
             text_input: shell.engine.take_text_input_commands(),
             feedback: shell.engine.take_feedback(),
+            start_stylus_handwriting: shell.engine.take_android_stylus_handwriting_start(),
             system_ui_overlay_style: shell.engine.take_system_ui_overlay_style(),
             back_ownership: None,
         }
@@ -130,6 +132,9 @@ impl PlatformRequests {
     /// Applies them outside the engine borrow: Kotlin may call back in.
     fn apply(self) {
         text_input::apply(self.text_input);
+        if self.start_stylus_handwriting {
+            java::call_void(c"startScribe", c"()V", &[]);
+        }
         feedback::apply(self.feedback);
         if let Some(style) = self.system_ui_overlay_style {
             system_chrome::apply(style);
@@ -433,6 +438,7 @@ extern "system" fn native_create(
     }
     let mut engine = MobileEngine::new(application, Arc::new(LooperWake(wake_writer)));
     engine.set_clipboard(Box::new(text_input::AndroidClipboard));
+    engine.set_android_stylus_handwriting_query(|| java::call_bool(c"isScribeAvailable", c"()Z", &[]));
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(AndroidShell {
             engine,

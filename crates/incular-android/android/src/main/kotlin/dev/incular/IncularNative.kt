@@ -10,6 +10,7 @@ import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
 import android.view.Surface
 import android.view.autofill.AutofillManager
+import android.view.inputmethod.InputMethodManager
 
 /**
  * JNI entry points implemented by `incular-android` (`src/shell.rs`), and the static methods
@@ -114,6 +115,21 @@ internal object IncularNative {
     /** Updates the Activity's native Back registration after Rust commits a frame. */
     @JvmStatic fun setFrameworkHandlesBack(handles: Boolean) {
         activity?.setFrameworkHandlesBack(handles)
+    }
+
+    /** Scribe's safe capability query exists on Android 14 and later. */
+    @JvmStatic fun isScribeAvailable(): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return false
+        val view = input ?: return false
+        val manager = view.context.getSystemService(InputMethodManager::class.java)
+        return manager?.isStylusHandwritingAvailable == true
+    }
+
+    /** Run only after Rust has sent the editor's current input commands. */
+    @JvmStatic fun startScribe() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val view = input ?: return
+        view.context.getSystemService(InputMethodManager::class.java)?.startStylusHandwriting(view)
     }
 
     @JvmStatic fun playSystemClick() {
