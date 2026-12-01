@@ -183,3 +183,23 @@ Flutter preserves the minimum on both unbounded axes, with or without a
 child. Incular originally attempted to build inverted constraints and
 panicked; now the minimum takes precedence and both variants lay out
 at (325,175) with size 150×250.
+
+## WGPU readback of Container clipping and shadows
+
+An authored pinned Flutter probe now compares all 6,000 pixels of a
+100×60 undecorated green child over white. The unclipped child fills
+the full box; hard clipping exposes the inscribed circle and adds no
+border. WGPU's analytic rounded clip and an explicit tessellated ClipPath
+produce the same pixels. Both include eight boundary samples that
+Flutter's software hard mask excludes, at x=31 and 68 on rows 6 and 53
+and x=26 and 73 on rows 11 and 48. Every other pixel is exact, and the
+regression admits no other discrepancy or third color.
+
+A second 110×110 fixture compares every pixel with child clipping on
+and off. Both Flutter and native WGPU preserve all exterior shadow
+and fill pixels. This holds with the sharp shadow used by the Flutter
+golden binding and with production blur enabled. The center red and
+the sharp exterior blue are exact on both renderers; the sampled
+blurred exterior remains translucent and blue. This compares the
+shadow isolation behavior, not full binary identity between different
+blur implementations. The original golden registration remains partial.
