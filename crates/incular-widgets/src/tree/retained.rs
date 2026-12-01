@@ -2611,7 +2611,7 @@ impl WidgetTree {
             return None;
         }
         let size = self.renders.get(render.0)?.size;
-        Some((self.render_world_transform(render), size))
+        Some((self.element_transform_to(id, None).ok()?, size))
     }
 
     /// The full paint matrix and last measured size, including perspective

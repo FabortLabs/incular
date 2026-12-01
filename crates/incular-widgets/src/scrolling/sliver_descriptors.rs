@@ -1985,10 +1985,13 @@ impl Sliver for SliverVariedExtentList {
 pub struct SliverPrototypeExtentList {
     item_count: usize,
     prototype_item: Widget,
-    builder: Rc<dyn Fn(usize) -> Widget>,
+    builder: LazyBoxBuilder,
+    unbounded: bool,
+    find_child_index: Option<ListIndexLookup>,
 }
 
 impl SliverPrototypeExtentList {
+    /// A counted list using a required row builder, without delegate wrappers.
     #[must_use]
     pub fn new<W>(
         item_count: usize,
@@ -2001,7 +2004,59 @@ impl SliverPrototypeExtentList {
         Self {
             item_count,
             prototype_item: prototype_item.into(),
-            builder: Rc::new(move |i| builder(i).into()),
+            builder: LazyBoxBuilder::Required(Rc::new(move |i| builder(i).into())),
+            unbounded: false,
+            find_child_index: None,
+        }
+    }
+
+    /// Flutter-style lazy builder with an optional child count and standard
+    /// repaint, keep-alive and semantic-index wrappers.
+    #[must_use]
+    pub fn builder<W>(
+        prototype_item: impl Into<Widget>,
+        item_count: Option<usize>,
+        build: impl Fn(usize) -> W + 'static,
+    ) -> Self
+    where
+        W: ScrollItemBuilderResult + 'static,
+    {
+        let delegate = SliverChildBuilderDelegate::new(move |i| build(i).into_scroll_item());
+        let delegate = match item_count {
+            Some(count) => delegate.child_count(count),
+            None => delegate,
+        };
+        Self::delegate(prototype_item, delegate)
+    }
+
+    /// Lays out an explicit sequence with the prototype's measured extent.
+    #[must_use]
+    pub fn list(
+        prototype_item: impl Into<Widget>,
+        children: impl IntoIterator<Item = impl Into<Widget>>,
+    ) -> Self {
+        Self::delegate(prototype_item, SliverChildListDelegate::new(children.into_iter().map(Into::into)))
+    }
+
+    /// Delegates child creation, retention and wrapping.
+    #[must_use]
+    pub fn delegate(prototype_item: impl Into<Widget>, delegate: impl SliverChildDelegate + 'static) -> Self {
+        let delegate: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
+        let find_child_index = delegate.can_find_index_by_key().then(|| {
+            let include_active = !delegate.has_explicit_children();
+            let delegate = delegate.clone();
+            ListIndexLookup {
+                index: Rc::new(move |key| delegate.find_index_by_key(key)),
+                include_active,
+            }
+        });
+        let (count, builder) = lazy_delegate_builder(delegate);
+        Self {
+            item_count: count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS),
+            prototype_item: prototype_item.into(),
+            builder,
+            unbounded: count.is_none(),
+            find_child_index,
         }
     }
 
@@ -2030,11 +2085,14 @@ impl Sliver for SliverPrototypeExtentList {
         _axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        Box::new(FixedExtentRenderSliver::with_prototype(
+        let mut sliver = FixedExtentRenderSliver::from_prototype_builder(
             self.item_count,
             self.prototype_item.clone(),
             self.builder.clone(),
-        ))
+        );
+        sliver.open_end_lower_bound = self.unbounded.then_some(0);
+        sliver.find_child_index = self.find_child_index.clone();
+        Box::new(sliver)
     }
 }
 

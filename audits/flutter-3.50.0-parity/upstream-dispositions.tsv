@@ -8082,3 +8082,10 @@ packages/flutter/test/widgets/fade_in_image_test.dart	1090	memoryNetwork asserts
 packages/flutter/test/widgets/fade_in_image_test.dart	1102	memoryNetwork asserts when fadeOutDuration is set	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
 packages/flutter/test/widgets/fade_in_image_test.dart	1114	assetNetwork asserts when fadeOutDuration is set	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
 packages/flutter/test/widgets/fade_in_image_test.dart	1126	assetNetwork asserts when fadeOutCurve is set	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
+packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	49	SliverPrototypeExtentList.builder test	paired-match	upstream-sliver-prototype-extent.md
+packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	76	SliverPrototypeExtentList.builder test	paired-match	upstream-sliver-prototype-extent.md
+packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	101	SliverPrototypeExtentList vertical scrolling basics	paired-match	upstream-sliver-prototype-extent.md
+packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	127	SliverPrototypeExtentList horizontal scrolling basics	paired-match	upstream-sliver-prototype-extent.md
+packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	153	SliverPrototypeExtentList change the prototype item	paired-match	upstream-sliver-prototype-extent.md
+packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	179	SliverPrototypeExtentList first item is also the prototype	paired-match	upstream-sliver-prototype-extent.md
+packages/flutter/test/widgets/sliver_prototype_item_extent_test.dart	211	SliverPrototypeExtentList prototypeItem paint transform is zero.	paired-match	upstream-sliver-prototype-extent.md

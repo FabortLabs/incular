@@ -1645,6 +1645,37 @@ impl WidgetTree {
         }
         world
     }
+    // A sliver prototype or a kept-alive child in its bucket has no
+    // paint placement. A cached row still has a valid sliver paint offset.
+    fn sliver_child_has_zero_paint_transform(
+        &self,
+        child: &RenderNode,
+        parent: RenderObjectId,
+    ) -> bool {
+        child.parked
+            && matches!(
+                self.render_live(parent, "sliver paint transform parent").object.kind(),
+                RenderKind::SliverViewport { .. }
+            )
+    }
+
+    fn sliver_paint_path_is_zero(&self, mut render: RenderObjectId) -> bool {
+        if self.tracked.sliver_viewports.is_empty() {
+            return false;
+        }
+        while !self.view_space_overlay_roots.contains(&render) {
+            let child = self.render_live(render, "sliver paint transform child");
+            let Some(parent) = child.parent else {
+                break;
+            };
+            if self.sliver_child_has_zero_paint_transform(child, parent) {
+                return true;
+            }
+            render = parent;
+        }
+        false
+    }
+
     /// Full paint placement of a render relative to its owning view. Walk
     /// from the leaf so opt-in geometry observers need no temporary path.
     pub(super) fn render_world_paint_matrix(&self, id: RenderObjectId) -> incular_core::Matrix4 {
@@ -1663,6 +1694,9 @@ impl WidgetTree {
             let Some(parent) = node.parent else {
                 return matrix;
             };
+            if self.sliver_child_has_zero_paint_transform(node, parent) {
+                return Matrix4::ZERO;
+            }
             matrix = self.child_content_paint_matrix(parent).multiply(matrix);
             current = parent;
         }
@@ -1681,6 +1715,9 @@ impl WidgetTree {
             }
             let node = self.renders.get(id.0)?;
             let parent = node.parent?;
+            if self.sliver_child_has_zero_paint_transform(node, parent) {
+                return Some(Matrix4::ZERO);
+            }
             let offset = Matrix4::translation(f64::from(node.offset.x), f64::from(node.offset.y), 0.);
             matrix = self.child_content_paint_matrix(parent).multiply(offset).multiply(matrix);
             id = parent;
@@ -1719,8 +1756,8 @@ impl WidgetTree {
     /// Appends the painted placement of a direct render child to a matrix
     /// (Flutter `RenderObject.applyPaintTransform`). The ordinary retained
     /// scene projects onto XY, but the query preserves a source Matrix4's
-    /// depth. When a FittedBox suppresses an empty child, the entire matrix is
-    /// zeroed, including its Z and homogeneous coordinates.
+    /// depth. A suppressed FittedBox child or a sliver child without a
+    /// paint placement sets the entire matrix to zero.
     ///
     /// Returns false and leaves the matrix unchanged if the render IDs
     /// do not describe a laid-out parent and its live direct child.
@@ -1735,16 +1772,18 @@ impl WidgetTree {
         else {
             return false;
         };
+        let sliver_zero = self.sliver_child_has_zero_paint_transform(child_node, parent);
         if child_node.parent != Some(parent)
             || parent_node.parked
-            || child_node.parked
+            || (child_node.parked && !sliver_zero)
             || parent_node.geometry.constraints.is_none()
             || child_node.geometry.constraints.is_none()
         {
             return false;
         }
-        if matches!(parent_node.object.kind(), RenderKind::FittedBox { .. })
-            && !self.fitted_content_is_visible(parent)
+        if sliver_zero
+            || matches!(parent_node.object.kind(), RenderKind::FittedBox { .. })
+                && !self.fitted_content_is_visible(parent)
         {
             *matrix = incular_core::Matrix4::ZERO;
         } else {
@@ -1839,7 +1878,8 @@ impl WidgetTree {
     ) -> Result<Option<CoreTransform>, TreeError> {
         let mut from = self.render_id(source).ok_or(TreeError::MissingElement(source))?;
         let Some(destination) = destination else {
-            return Ok(Some(self.render_world_transform(from)));
+            return Ok((!self.sliver_paint_path_is_zero(from))
+                .then(|| self.render_world_transform(from)));
         };
         if destination.tree != self.tree_id() {
             return Err(TreeError::UnrelatedRenderTrees);
@@ -1859,6 +1899,9 @@ impl WidgetTree {
                 }
             };
             if coordinate_root(from) != coordinate_root(to) {
+                if self.sliver_paint_path_is_zero(from) || self.sliver_paint_path_is_zero(to) {
+                    return Ok(None);
+                }
                 return Ok(self.render_world_transform(to).inverse().map(|inverse| {
                     inverse.then(self.render_world_transform(from))
                 }));
@@ -1876,8 +1919,9 @@ impl WidgetTree {
         let edge = |child| -> Result<_, TreeError> {
             let node = self.render_live(child, "live render path");
             let parent = node.parent.ok_or(TreeError::UnrelatedRenderTrees)?;
-            let transform = self.child_content_transform(parent)
-                .then(CoreTransform::translation(node.offset));
+            let transform = (!self.sliver_child_has_zero_paint_transform(node, parent)).then(|| {
+                self.child_content_transform(parent).then(CoreTransform::translation(node.offset))
+            });
             Ok((parent, transform))
         };
         let mut from_depth = depth(from);
@@ -1892,12 +1936,18 @@ impl WidgetTree {
                 let (parent, hop) = edge(from)?;
                 from = parent;
                 from_depth -= 1;
+                let Some(hop): Option<CoreTransform> = hop else {
+                    return Ok(None);
+                };
                 from_transform = hop.then(from_transform);
             }
             if move_to {
                 let (parent, hop) = edge(to)?;
                 to = parent;
                 to_depth -= 1;
+                let Some(hop) = hop else {
+                    return Ok(None);
+                };
                 to_transform = hop.then(to_transform);
             }
         }

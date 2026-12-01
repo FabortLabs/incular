@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- SliverPrototypeExtentList supports counted and nullable lazy builders,
+  explicit child lists, and typed delegates.
+
 - Runtime debug checks catch rendering switches left on in a view.
   Layout profiling can emit nested per-object traces, including cached calls.
 
@@ -760,6 +763,9 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+
+- A sliver list prototype can share a local key with its first row.
+  A measured prototype still has size but has no paint transform.
 
 - Decoration images apply opacity before color filtering and paint
   inversion, without coloring pixels outside the drawn image.

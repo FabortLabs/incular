@@ -241,6 +241,14 @@ impl PrototypeExtent {
     pub(super) const ID: SliverChildId = SliverChildId(0);
 
     pub(super) fn new(widget: Widget) -> Self {
+        // The prototype is not a sibling in the row delegate's key scope.
+        // Keep its real key inside a static, constraint-transparent box so
+        // local row keys do not conflict and global keys still get validated.
+        let widget = if widget.key().is_some() {
+            crate::ConstrainedBox::new(Constraints::unbounded(), widget).into()
+        } else {
+            widget
+        };
         Self {
             widget,
             measured: None,
@@ -333,14 +341,6 @@ impl FixedExtentRenderSliver {
             find_child_index: None,
             required_cache_window: None,
         }
-    }
-
-    pub(super) fn with_prototype(
-        item_count: usize,
-        prototype: Widget,
-        builder: Rc<dyn Fn(usize) -> Widget>,
-    ) -> Self {
-        Self::from_prototype_builder(item_count, prototype, LazyBoxBuilder::Required(builder))
     }
 
     pub(super) fn from_prototype_builder(
