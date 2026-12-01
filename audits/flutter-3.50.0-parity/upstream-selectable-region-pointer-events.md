@@ -28,3 +28,16 @@ accessories now share a retained owner and ordered sibling slots:
 the handles build first and remain below the toolbar. The exact
 three-callback order passes again, along with 36 neighboring native
 selection, overlay, and layout checks.
+
+## Hit order where the toolbar and handle overlap
+
+The authored `selectable_toolbar_overlap_test.dart` probe taps at
+the mounted handle's center with an interactive toolbar above it.
+Flutter invokes the toolbar callback once and leaves the selected
+range unchanged. Incular initially found the correct retained hit
+target but its independent handle geometry captured the same touch,
+so the callback never fired. The native pointer route now reuses
+its frontmost hit: an actual toolbar hit wins, while empty toolbar
+space still lets handles drag. The authored comparison adds no
+registration to the denominator. Thirty-two focused native
+selection and overlay tests passed.

@@ -1206,3 +1206,61 @@ fn both_handles_mount_at_the_texts_outer_selection_edges() {
     assert!((handles.end.unwrap().anchor.x - x_end).abs() < 0.01);
     assert!(scene.visible("start") && scene.visible("end"));
 }
+
+#[test]
+fn an_interactive_toolbar_wins_a_tap_where_it_overlaps_a_selection_handle() {
+    use incular_widgets::{GestureDetector, HitTestBehavior};
+    use std::cell::Cell;
+
+    let hits = Rc::new(Cell::new(0));
+    let label = Widget::from(Text::new("How are you?")).with_key("overlap text");
+    let mut scene = Scene::mount_configured(
+        TargetPlatform::Android,
+        Align::new(Alignment::CENTER, label).into(),
+        "overlap text",
+        |region| region,
+        |region| {
+            region.context_menu_builder({
+                let hits = hits.clone();
+                move |_, _| {
+                    let hits = hits.clone();
+                    Widget::from(
+                        GestureDetector::new(SizedBox::expand())
+                            .behavior(HitTestBehavior::Opaque)
+                            .on_tap(move || hits.set(hits.get() + 1)),
+                    )
+                    .with_key("overlap toolbar")
+                }
+            })
+        },
+    );
+    scene.pointer(PointerPhase::Down, 5);
+    scene.frame(500);
+    scene.pointer(PointerPhase::Up, 5);
+    scene.settle();
+    let selected = scene.selection();
+    assert_eq!(selected, TextSelection::new(4, 7));
+    let handle = scene.handles().handles().unwrap().start.rect();
+    let where_they_overlap =
+        handle.origin + Offset::new(handle.size.width * 0.5, handle.size.height * 0.5);
+    assert!(
+        scene.handles().hit_test_endpoint(where_they_overlap).is_some(),
+        "the tap must actually overlap the handle"
+    );
+    let tree = scene.runtime.tree();
+    let toolbar = tree.element_with_key(&"overlap toolbar".into()).unwrap();
+    let hit = tree.pointer_hit_test(where_they_overlap);
+    let mut target = hit.target().and_then(|id| tree.element_for_render(id));
+    let before = target;
+    while target.is_some() && target != Some(toolbar) {
+        target = target.and_then(|id| tree.parent(id));
+    }
+    assert_eq!(target, Some(toolbar), "top retained hit {before:?}; {hit:?}");
+    assert_eq!(hits.get(), 0);
+    scene.pointer_at(PointerPhase::Down, where_they_overlap);
+    scene.frame(20);
+    scene.pointer_at(PointerPhase::Up, where_they_overlap);
+    scene.settle();
+    assert_eq!(hits.get(), 1);
+    assert_eq!(scene.selection(), selected);
+}

@@ -1147,6 +1147,26 @@ impl WidgetTree {
         }
     }
 
+    /// Whether the frontmost real hit lies in a mounted text toolbar.
+    /// Transparent padding in its overlay does not claim an input target.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn hits_text_toolbar(&self, hit: &PointerHitTest) -> bool {
+        let mut element = hit.target().and_then(|target| self.element_for_render(target));
+        while let Some(id) = element {
+            let Some(node) = self.elements.get(id.0) else {
+                break;
+            };
+            if node.environment_override.as_ref().is_some_and(|scope| {
+                scope.value.is::<crate::context_menu::TextToolbarSurface>()
+            }) {
+                return true;
+            }
+            element = node.parent;
+        }
+        false
+    }
+
     /// Reports layout-only padding slivers on a real pointer hit, from
     /// the deepest through the outermost padding. A padding gap gets no
     /// entry. This is opt-in so ordinary pointer routing adds no work.

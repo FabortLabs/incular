@@ -3568,14 +3568,19 @@ impl Runtime {
                 && kind == PointerDeviceKind::Mouse
                 && button == Some(PRIMARY_POINTER_BUTTON)
                 && self.text_menu_open_at(position));
-        // A press on the focused field's handle is part of that field, so it
-        // does not dismiss the field's toolbar.
-        let on_text_handle = phase == PointerPhase::Down
-            && (self.text_handle_under(position, kind).is_some()
-                || self.selectable_region_handle_hit(position, kind).is_some());
         // Reuse the actual hit path, including nested route outlets, to
         // absorb only input over stale mounted navigation.
         let hit = self.hit_for_pointer_event(gesture_window, raw_event, hover_capable);
+        let selectable_handle = if phase == PointerPhase::Down {
+            self.selectable_region_handle_hit(position, kind)
+                .filter(|_| !self.tree.hits_text_toolbar(&hit))
+        } else {
+            None
+        };
+        // A press on the focused field's handle is part of that field, so it
+        // does not dismiss the field's toolbar.
+        let on_text_handle = phase == PointerPhase::Down
+            && (self.text_handle_under(position, kind).is_some() || selectable_handle.is_some());
         if phase == PointerPhase::Down {
             self.begin_navigation_press(raw_event, &hit);
         }
@@ -3682,7 +3687,7 @@ impl Runtime {
             }
         }
         if legacy_pointer
-            && let Some(element) = self.route_selectable_region_handle(phase, kind, position)
+            && let Some(element) = self.route_selectable_region_handle(phase, position, selectable_handle)
         {
             self.release_legacy_pointer(device, pointer, phase, primary_changed);
             return Some(EventTarget { element, action: None });

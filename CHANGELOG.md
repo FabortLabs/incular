@@ -637,7 +637,8 @@ a version and date when publishing.
 ### Fixed
 
 - Selectable regions build both selection handles before their toolbar
-  when the same release opens all three.
+  when the same release opens all three. A tap on an overlapping,
+  interactive toolbar goes to its control rather than the handle beneath.
 
 - A supported iOS editor now includes the Live Text action in its native
   system menu when its caret and text-input state allow it.

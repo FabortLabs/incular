@@ -1155,12 +1155,12 @@ impl Runtime {
     pub(super) fn route_selectable_region_handle(
         &mut self,
         phase: PointerPhase,
-        kind: PointerDeviceKind,
         point: Offset,
+        down_hit: Option<(ElementId, TextSelectionHandleEndpoint)>,
     ) -> Option<ElementId> {
         match phase {
             PointerPhase::Down => {
-                let (region, endpoint) = self.selectable_region_handle_hit(point, kind)?;
+                let (region, endpoint) = down_hit?;
                 let handles = self.tree.selectable_region_handles_state(region)?.handles()?;
                 let start_moves_anchor = self.tree.selectable_region_start_handle_moves_anchor(region)?;
                 self.cancel_text_long_press();

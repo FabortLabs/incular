@@ -774,6 +774,9 @@ pub(crate) fn with_editable_toolbars(
 }
 
 
+/// Identifies a hit inside the toolbar itself, not the full overlay host.
+pub(crate) struct TextToolbarSurface;
+
 pub(crate) fn editable_toolbar_portal(
     state: &Rc<TextContextMenuState>,
     context_builder: Option<&EditableTextContextMenuBuilder>,
@@ -808,7 +811,10 @@ pub(crate) fn editable_toolbar_portal(
         // inside the field's tap region. Retain one actual Builder
         // so portal placement does not rebuild unaltered artwork.
         let content = Widget::from(crate::Builder::new(move |context| {
-            crate::TextFieldTapRegion::new(builder(context, &menu)).into()
+            Widget::environment_scope(
+                TextToolbarSurface,
+                crate::TextFieldTapRegion::new(builder(context, &menu)).into(),
+            )
         }));
         portal = portal.overlay_child_bounds_builder(move |_, _| content.clone());
     }
