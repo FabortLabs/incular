@@ -157,6 +157,14 @@ impl fmt::Debug for RestorationScope {
     }
 }
 
+impl PartialEq for RestorationScope {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_location(other)
+    }
+}
+
+impl Eq for RestorationScope {}
+
 impl RestorationScope {
     /// Creates the application-root restoration scope for a backend.
     #[must_use]

@@ -11,6 +11,7 @@ impl WidgetTree {
         Ok(match *kind {
             RenderKind::Scroll {
                 ref controller,
+                ref restoration_bucket,
                 axis,
                 reverse,
                 physics,
@@ -30,6 +31,7 @@ impl WidgetTree {
                     let viewport_element = self.element_for_render(id);
                     if let Some(viewport) = viewport_element {
                         self.claim_scroll_viewport(viewport, controller, None)?;
+                        self.sync_viewport_restoration(viewport, controller, restoration_bucket.as_deref());
                     }
                     self.publish_scroll_extents(
                         viewport_element,

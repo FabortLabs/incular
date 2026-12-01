@@ -197,6 +197,38 @@ enum ConstraintMeasurement {
 }
 
 impl WidgetTree {
+    pub(super) fn sync_viewport_restoration(
+        &mut self,
+        viewport: ElementId,
+        controller: &ScrollController,
+        bucket: Option<&incular_core::RestorationScope>,
+    ) {
+        let Some(element) = self.elements.get_mut(viewport.0) else {
+            return;
+        };
+        if bucket.is_none() && element.scrolling_state.is_none() {
+            return;
+        }
+        let binding = &mut element.scrolling_state_mut().restoration;
+        match (&*binding, bucket) {
+            (None, None) => return,
+            (Some(binding), Some(scope))
+                if binding.scope.same_location(scope) && &binding.controller == controller => return,
+            _ => {}
+        }
+        drop(binding.take());
+        *binding = bucket.map(|scope| {
+            let key = incular_core::RestorationKey::new("offset").expect("fixed viewport offset key");
+            controller.bind_restoration(scope.clone(), key.clone());
+            Box::new(ViewportRestorationBinding {
+                scope: scope.clone(),
+                controller: controller.clone(),
+                key,
+            })
+        });
+    }
+
+
     /// A constraint transformer is a function of its input bounds. Share the
     /// successful mapping between dry measurement and real layout, but
     /// invalidate it whenever the corresponding render object is dirtied.

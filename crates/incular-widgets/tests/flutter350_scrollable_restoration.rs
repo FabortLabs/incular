@@ -279,3 +279,59 @@ fn an_uncounted_grid_finds_its_nullable_end_after_a_distant_jump() {
         calls.get() - initial
     );
 }
+
+#[test]
+fn a_single_child_restores_its_full_layout_and_negative_painted_origin() {
+    use incular_core::Offset;
+    use incular_widgets::{Column, SingleChildScrollView};
+    let view = |position: &ScrollController| -> Widget {
+        // The reference test's Ahem text is constrained to the full
+        // 50px column. Keep the cross extent independent of native fonts.
+        let rows = (0..50).map(|index| {
+            SizedBox::new().width(50.).height(50.).child(
+                Widget::from(Text::new(format!("Tile {index}")))
+                    .with_key(Key::Value(FIRST_TILE + index as u64)),
+            )
+        });
+        SingleChildScrollView::new(Column::new(rows))
+            .controller(position.clone())
+            .restoration_id("single")
+            .into()
+    };
+    let check = |tree: &WidgetTree, position: &ScrollController, offset| {
+        assert_eq!(position.offset(), offset);
+        for index in [0, 1] {
+            let element = tree
+                .element_with_key(&Key::Value(FIRST_TILE + index))
+                .unwrap();
+            assert_eq!(
+                tree.element_bounds(element).unwrap().origin,
+                Offset::new(0., 50. * index as f32 - offset)
+            );
+        }
+    };
+    let store = Rc::new(Store::default());
+    let controller = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(store.clone(), view(&controller))).unwrap();
+    frame(&mut tree);
+    check(&tree, &controller, 0.);
+    assert!(controller.jump_to(525.));
+    frame(&mut tree);
+    check(&tree, &controller, 525.);
+    assert_eq!(store.offset("single"), Some(525.));
+    let saved = store.checkpoint();
+    let fresh = ScrollController::new();
+    {
+        let mut restarted = WidgetTree::new();
+        restarted.mount(scene(saved.clone(), view(&fresh))).unwrap();
+        frame(&mut restarted);
+        check(&restarted, &fresh, 525.);
+    }
+    assert!(controller.jump_to(0.));
+    frame(&mut tree);
+    check(&tree, &controller, 0.);
+    tree.update(root, scene(saved, view(&controller))).unwrap();
+    frame(&mut tree);
+    check(&tree, &controller, 525.);
+}

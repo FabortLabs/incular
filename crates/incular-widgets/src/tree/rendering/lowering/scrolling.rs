@@ -19,6 +19,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
     match widget.kind() {
         WidgetKind::Scroll {
             controller,
+            restoration_id,
             primary_selection,
             axis,
             reverse,
@@ -48,6 +49,10 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             RenderKind::Scroll {
                 uses_primary_scope,
                 controller,
+                restoration_bucket: restoration_id.as_ref().and_then(|id| {
+                    crate::navigation::render_restoration_scope(context)
+                        .map(|scope| Rc::new(scope.child((**id).clone())))
+                }),
                 axis: *axis,
                 reverse: *reverse ^ rtl,
                 physics,

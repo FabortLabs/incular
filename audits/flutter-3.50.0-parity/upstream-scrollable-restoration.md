@@ -58,3 +58,15 @@ builder discovered its actual 50-tile end after a 100-million-pixel
 jump and corrected to 2,400 px with fewer than 40 callback calls.
 That fence does not change anything asserted in the pinned
 restoration case. The 20 focused native cases all passed.
+
+## SingleChildScrollView
+
+Pinned :189 passed. A native single-child viewport keeps the full
+50-row Column mounted. Tiles 0 and 1 report origins (0, 0) and (0, 50)
+at zero, and (0, -525) and (0, -475) at the saved offset. The same
+origins and pixels are verified after a fresh mount and after
+resetting the live viewport and restoring its saved snapshot.
+
+The mount uses the public single-child restoration ID without
+changing box layout or forcing sliver adapter behavior. The
+restoration and driven-scroll focused targets passed (10 tests).

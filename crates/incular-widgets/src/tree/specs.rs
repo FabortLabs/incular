@@ -1171,6 +1171,7 @@ pub(crate) enum WidgetKind {
     },
     Scroll {
         controller: ScrollController,
+        restoration_id: Option<Rc<incular_core::RestorationKey>>,
         primary_selection: crate::scrolling::PrimaryScrollSelection,
         axis: Axis,
         reverse: bool,

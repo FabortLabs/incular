@@ -40,6 +40,8 @@ pub struct SingleChildScrollView {
     /// Flutter scroll view keyed with a `PageStorageKey` does.
     #[builder(default, setter(strip_option))]
     page_storage_key: Option<crate::PageStorageKey>,
+    #[builder(default, setter(transform = |id: impl Into<String>| incular_core::RestorationKey::new(id).ok()))]
+    restoration_id: Option<incular_core::RestorationKey>,
 }
 
 impl SingleChildScrollView {
@@ -59,6 +61,7 @@ impl SingleChildScrollView {
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             increment_calculator: None,
         }
     }
@@ -171,6 +174,13 @@ impl SingleChildScrollView {
         self.page_storage_key = Some(key);
         self
     }
+
+    /// Saves the scroll position in the nearest restoration scope.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = incular_core::RestorationKey::new(id).ok();
+        self
+    }
 }
 
 /// The physics a view without its own inherits from the ambient `ScrollBehavior`.
@@ -257,8 +267,9 @@ fn single_child_scroll_view_widget(value: SingleChildScrollView) -> Widget {
         value.drag_start_behavior,
         value.hit_test_behavior,
     );
-    if let WidgetKind::Scroll { keyboard_dismiss, .. } = viewport.kind_mut() {
+    if let WidgetKind::Scroll { keyboard_dismiss, restoration_id, .. } = viewport.kind_mut() {
         *keyboard_dismiss = value.keyboard_dismiss_behavior;
+        *restoration_id = value.restoration_id.map(Rc::new);
     }
     viewport
 }

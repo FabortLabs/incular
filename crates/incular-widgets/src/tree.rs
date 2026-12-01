@@ -1084,6 +1084,7 @@ pub enum RenderKind {
     TextField(Box<TextFieldRender>),
     Scroll {
         controller: ScrollController,
+        restoration_bucket: Option<Rc<incular_core::RestorationScope>>,
         uses_primary_scope: bool,
         axis: Axis,
         reverse: bool,

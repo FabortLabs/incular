@@ -75,37 +75,6 @@ impl WidgetTree {
         config.delegate.persistent_header_settings(sliver_index)
     }
 
-    fn sync_sliver_restoration(
-        &mut self,
-        viewport: ElementId,
-        controller: &ScrollController,
-        bucket: Option<&incular_core::RestorationScope>,
-    ) {
-        let Some(element) = self.elements.get_mut(viewport.0) else {
-            return;
-        };
-        if bucket.is_none() && element.scrolling_state.is_none() {
-            return;
-        }
-        let binding = &mut element.scrolling_state_mut().restoration;
-        match (&*binding, bucket) {
-            (None, None) => return,
-            (Some(binding), Some(scope))
-                if binding.scope.same_location(scope) && &binding.controller == controller => return,
-            _ => {}
-        }
-        drop(binding.take());
-        *binding = bucket.map(|scope| {
-            let key = incular_core::RestorationKey::new("offset").expect("fixed viewport offset key");
-            controller.bind_restoration(scope.clone(), key.clone());
-            Box::new(ViewportRestorationBinding {
-                scope: scope.clone(),
-                controller: controller.clone(),
-                key,
-            })
-        });
-    }
-
     /// Publishes one sliver-viewport attempt — geometry plus axis context
     /// committed together — through the viewport's lease, or the checked
     /// context-free write when the render has no element, then records
@@ -372,7 +341,7 @@ impl WidgetTree {
                         &config.controller,
                         uses_page_geometry.then_some(handoff.is_none()),
                     )?;
-                    self.sync_sliver_restoration(
+                    self.sync_viewport_restoration(
                         viewport,
                         &config.controller,
                         config.restoration_bucket.as_ref(),
