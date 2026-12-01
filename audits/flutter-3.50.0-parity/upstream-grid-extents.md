@@ -31,3 +31,14 @@ The authored Flutter geometry check also pins the strict end-of-row
 boundary, mirrored cross-axis position, tight box constraints, and the
 total extent without trailing spacing. All nineteen focused native
 geometry, viewport, cache and keep-alive tests passed.
+
+## Shrink-wrapped grid on tile extent change
+
+The unchanged `grid_view_layout_test.dart:9` passes on the pinned
+Flutter revision. A 200-pixel-wide shrink-wrapped grid containing
+four children initially has two rows of 100×100 tiles. Lowering
+the maximum tile width from 100 to 60 produces one row of four
+50×50 tiles and reduces the grid height from 200 to 50. The mounted
+native regression checks precise final origins, that layout is
+clean after each frame, and that the same grid render object is
+reused. All seven focused `flutter350_grid_extents` tests passed.

@@ -7732,3 +7732,4 @@ packages/flutter/test/widgets/grid_view_test.dart	15	GridView.builder respects f
 packages/flutter/test/widgets/grid_view_test.dart	58	GridView.count control test	paired-match	upstream-grid-view-geometry-and-laziness.md
 packages/flutter/test/widgets/grid_view_test.dart	128	GridView.extent control test	paired-match	upstream-grid-view-geometry-and-laziness.md
 packages/flutter/test/widgets/grid_view_test.dart	172	GridView large scroll jump	paired-match	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_layout_test.dart	9	Empty GridView	paired-match	upstream-grid-extents.md#shrink-wrapped-grid-on-tile-extent-change
