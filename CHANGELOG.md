@@ -636,6 +636,11 @@ a version and date when publishing.
 
 ### Fixed
 
+- A text paragraph uses 1× when neither MediaQuery nor a visible View
+  supplies a device pixel ratio. A LookupBoundary hides the View but
+  does not discard inherited MediaQuery data. Use `View::without_media_query`
+  when embedding a raw view without its own MediaQuery.
+
 - Selectable regions build both selection handles before their toolbar
   when the same release opens all three. A tap on an overlapping,
   interactive toolbar goes to its control rather than the handle beneath.

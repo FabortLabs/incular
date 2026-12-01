@@ -7928,3 +7928,6 @@ packages/flutter/test/widgets/selectable_region_test.dart	891	touch long press c
 packages/flutter/test/widgets/selectable_region_test.dart	919	scrolling after the selection does not send ClearSelectionEvent	paired-match	upstream-selectable-region-pointer-events.md
 packages/flutter/test/widgets/selectable_region_test.dart	960	mouse long press does not send select-word event	partial-match	upstream-selectable-region-pointer-events.md
 packages/flutter/test/widgets/selectable_region_test.dart	989	SelectableRegion does not crash at zero area	paired-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/rich_text_test.dart	240	RichText propagates devicePixelRatio	paired-match	upstream-rich-text-defaults.md#device-pixel-ratio
+packages/flutter/test/widgets/rich_text_test.dart	268	RichText propagates devicePixelRatio from View	paired-match	upstream-rich-text-defaults.md#device-pixel-ratio
+packages/flutter/test/widgets/rich_text_test.dart	293	RichText defaults to 1.0 devicePixelRatio when no View or MediaQuery is present	paired-match	upstream-rich-text-defaults.md#device-pixel-ratio

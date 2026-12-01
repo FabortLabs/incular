@@ -475,6 +475,7 @@ impl ViewController {
 pub struct View {
     controller: ViewController,
     child: Widget,
+    provide_media_query: bool,
 }
 
 impl fmt::Debug for View {
@@ -509,7 +510,17 @@ impl View {
         Self {
             controller,
             child: child.into(),
+            provide_media_query: true,
         }
+    }
+
+    /// Installs view identity and metrics without synthesizing MediaQuery
+    /// data, as Flutter's RawView does. An existing ancestor MediaQuery
+    /// remains available. An ordinary View provides its own by default.
+    #[must_use]
+    pub fn without_media_query(mut self) -> Self {
+        self.provide_media_query = false;
+        self
     }
 
     #[must_use]
@@ -576,20 +587,23 @@ impl View {
     pub fn into_widget(self) -> Widget {
         let controller = self.controller;
         let child = self.child;
+        let provide_media_query = self.provide_media_query;
         let revision = controller.revision_cell();
-        let retained_controller = controller.clone();
         Widget::stateful_builder(revision, move |_| {
-            let data = retained_controller.data();
+            let data = controller.data();
             let child: Widget = Visibility::new(child.clone())
                 .visible(!data.is_closed())
                 .into();
-            Widget::environment_scope(
-                data.environment.clone(),
-                Widget::environment_scope(
-                    retained_controller.clone(),
-                    Widget::environment_scope(data, child),
-                ),
-            )
+            let media = provide_media_query.then(|| data.environment.clone());
+            let child = Widget::environment_scope(
+                controller.clone(),
+                Widget::environment_scope(data, child),
+            );
+            if let Some(environment) = media {
+                Widget::environment_scope(environment, child)
+            } else {
+                child
+            }
         })
     }
 

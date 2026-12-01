@@ -184,7 +184,9 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 overflow: resolved_overflow,
                 device_pixel_ratio: device_pixel_ratio.unwrap_or_else(|| {
                     let context = crate::BuildContext::new(context);
-                    context.media_query_device_pixel_ratio().unwrap_or_else(|| context.scale_factor())
+                    context.media_query_device_pixel_ratio().unwrap_or_else(|| {
+                        crate::View::maybe_of(&context).map_or(1.0, |view| view.metrics.scale_factor())
+                    })
                 }),
                 selection_color: selection_color.or_else(|| {
                     context.depend::<crate::environment::DefaultSelectionData>()
