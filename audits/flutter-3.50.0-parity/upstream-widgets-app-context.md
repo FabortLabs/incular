@@ -34,3 +34,20 @@ and leaves the mounted route stack unchanged. Successful fallbacks
 and the initial/deep-link route behavior still pass. Rust’s ordinary
 fallback callback still requires a widget; a separate optional
 callback models nullable results from hosts or adapters.
+
+## Locale-resolution callbacks
+
+Pinned `widgets/app_test.dart:778` and an additional Flutter probe
+passed. The app list callback sees the real ordered view preferences
+and the declared supported locales (en-US by default). If the
+callback forces a locale absent from the application resource
+catalog, the primary diagnostic matches Flutter exactly, and the
+application still mounts using the selected locale. The original
+uses a permissive POSIX spelling; the authored paired test uses the
+valid but unsupported `fr-FR` in both frameworks.
+
+Native tests also verify the list-to-single callback fallback and
+recompute the generated title on a real view locale change without
+rerunning the callbacks on an unrelated text scale change. The
+default widget resources themselves can serve the English fallback
+regardless of the selected locale. Six focused native checks passed.

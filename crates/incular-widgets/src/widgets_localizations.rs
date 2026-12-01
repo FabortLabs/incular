@@ -78,7 +78,9 @@ impl WidgetsLocalizations {
     /// Reading direction for this locale.
     #[must_use]
     pub fn text_direction(&self) -> TextDirection {
-        LocaleResolver::text_direction(&self.locale)
+        self.catalog.as_ref().map_or(TextDirection::Ltr, |_| {
+            LocaleResolver::text_direction(&self.locale)
+        })
     }
 
     widget_labels!(

@@ -36,6 +36,8 @@ type GenerateRoute = Rc<dyn Fn(&RouteInformation) -> Option<Widget>>;
 type GenerateInitialRoutes = Rc<dyn Fn(&str) -> Vec<AppRouteEntry>>;
 type UnknownRoute = Rc<dyn Fn(&RouteInformation) -> Option<Widget>>;
 type GeneratedTitle = Rc<dyn Fn(&Locale) -> String>;
+type LocaleListResolver = Rc<dyn Fn(&[Locale], &[Locale]) -> Option<Locale>>;
+type PreferredLocaleResolver = Rc<dyn Fn(Option<&Locale>, &[Locale]) -> Option<Locale>>;
 
 /// The destination of an absolute startup path was not generated. The
 /// root is used instead of any successfully generated partial paths.
@@ -951,6 +953,8 @@ pub struct WidgetsApp {
     title_sink: Option<Rc<dyn WindowChromeSink>>,
     color: Color,
     supported_locales: Vec<Locale>,
+    locale_list_resolver: Option<LocaleListResolver>,
+    preferred_locale_resolver: Option<PreferredLocaleResolver>,
     catalog: Option<Rc<dyn LocalizationCatalog>>,
     builder: Option<Rc<dyn Fn(Widget) -> Widget>>,
     router_root: Option<Widget>,
@@ -989,6 +993,8 @@ impl WidgetsApp {
             title_sink: None,
             color: Color::BLACK,
             supported_locales: default_supported_locales(),
+            locale_list_resolver: None,
+            preferred_locale_resolver: None,
             catalog: None,
             builder: None,
             router_root: None,
@@ -1129,6 +1135,29 @@ impl WidgetsApp {
         self
     }
 
+    /// Lets the app choose from the ordered view locale preferences.
+    /// Returning None falls back to the single-locale callback and then
+    /// the default locale matching rules.
+    #[must_use]
+    pub fn locale_list_resolution_callback(
+        mut self,
+        callback: impl Fn(&[Locale], &[Locale]) -> Option<Locale> + 'static,
+    ) -> Self {
+        self.locale_list_resolver = Some(Rc::new(callback));
+        self
+    }
+
+    /// Resolves the view's first preferred locale when the list callback
+    /// did not select an application locale.
+    #[must_use]
+    pub fn locale_resolution_callback(
+        mut self,
+        callback: impl Fn(Option<&Locale>, &[Locale]) -> Option<Locale> + 'static,
+    ) -> Self {
+        self.preferred_locale_resolver = Some(Rc::new(callback));
+        self
+    }
+
     #[must_use]
     pub fn localization_catalog(mut self, catalog: impl LocalizationCatalog + 'static) -> Self {
         self.catalog = Some(Rc::new(catalog));
@@ -1196,7 +1225,18 @@ impl WidgetsApp {
         follow_runtime: bool,
     ) -> Widget {
         let environment = environment.normalized();
-        let locale = resolve_app_locale(&environment, &self.supported_locales);
+        let chosen = self.locale_list_resolver.as_ref()
+            .and_then(|callback| callback(&environment.locales, &self.supported_locales))
+            .or_else(|| self.preferred_locale_resolver.as_ref().and_then(|callback| {
+                callback(environment.primary_locale(), &self.supported_locales)
+            }));
+        if let Some(locale) = chosen.as_ref()
+            && cfg!(debug_assertions)
+            && !self.supports_resolved_locale(locale)
+        {
+            self.report_unsupported_locale(locale);
+        }
+        let locale = chosen.or_else(|| resolve_app_locale(&environment, &self.supported_locales));
         let title = locale
             .as_ref()
             .and_then(|locale| self.generated_title.as_ref().map(|builder| builder(locale)))
@@ -1263,11 +1303,62 @@ impl WidgetsApp {
         child
     }
 
+    fn supports_resolved_locale(&self, locale: &Locale) -> bool {
+        let supports = |locales: &[Locale]| {
+            locales.iter().any(|supported| {
+                supported.id.language == locale.id.language
+                    && supported.id.script.is_none_or(|script| Some(script) == locale.id.script)
+            })
+        };
+        self.catalog.as_ref().is_none_or(|catalog| supports(catalog.supported_locales()))
+    }
+
+    fn report_unsupported_locale(&self, locale: &Locale) {
+        use incular_core::{DiagnosticLevel, ErrorDiagnostic};
+
+        let display = |locale: &Locale| locale.id.to_string().replace('-', "_");
+        let locale = display(locale);
+        let supported = self.supported_locales.iter().map(display).collect::<Vec<_>>().join(", ");
+        FlutterError::report_error(
+            &FlutterErrorDetails::new(format!(
+                "Warning: This application's locale, {locale}, is not supported by all of its localization delegates."
+            ))
+            .library("widgets")
+            .information_collector(move || vec![
+                ErrorDiagnostic::new(
+                    format!("An application localization catalog that supports the {locale} locale was not found."),
+                    DiagnosticLevel::Info,
+                ),
+                ErrorDiagnostic::new(
+                    format!("The declared supported locales for this app are: {supported}"),
+                    DiagnosticLevel::Hint,
+                ),
+            ]),
+        );
+    }
+
+    fn build_view_root(&self, initial: RuntimeEnvironment, follow_runtime: bool) -> Widget {
+        if follow_runtime
+            && (self.locale_list_resolver.is_some() || self.preferred_locale_resolver.is_some())
+        {
+            let app = self.clone();
+            return crate::Builder::new(move |context| {
+                let mut environment = initial.clone();
+                // Only locale prefs invalidate this shell. A surrounding
+                // MediaQuery or host text scale is not a locale change.
+                environment.locales = context.locales();
+                app.build_with_media_query(environment, true)
+            })
+            .into();
+        }
+        self.build_with_media_query(initial, follow_runtime)
+    }
+
     /// Builds with the retained view's live media data, or with the explicit
     /// snapshot supplied through [`Self::environment`].
     #[must_use]
     pub fn into_widget(self) -> Widget {
-        self.build_with_media_query(
+        self.build_view_root(
             self.environment.clone().unwrap_or_default(),
             self.environment.is_none(),
         )
@@ -1288,7 +1379,7 @@ impl WidgetsApp {
             environment.viewport = options.initial_size;
         }
         let root =
-            self.build_with_media_query(environment.clone(), self.environment.is_none());
+            self.build_view_root(environment.clone(), self.environment.is_none());
         let options = ApplicationBootstrapOptions {
             title: self.title_controller.title(),
             ..options

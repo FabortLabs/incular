@@ -8126,3 +8126,4 @@ packages/flutter/test/widgets/app_test.dart	808	WidgetsApp doesn't have dependen
 packages/flutter/test/widgets/app_test.dart	842	WidgetsApp provides meta based shortcuts for iOS and macOS	paired-match	upstream-widgets-app-context.md#default-editing-actions
 packages/flutter/test/widgets/app_test.dart	184	push unknown route when onUnknownRoute is null	paired-match	upstream-widgets-app-context.md#named-navigation-failures
 packages/flutter/test/widgets/app_test.dart	208	push unknown route when onUnknownRoute returns null	paired-match	upstream-widgets-app-context.md#named-navigation-failures
+packages/flutter/test/widgets/app_test.dart	778	WidgetsApp reports an exception if the selected locale isn't supported	paired-match	upstream-widgets-app-context.md#locale-resolution-callbacks
