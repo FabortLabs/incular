@@ -8235,3 +8235,6 @@ packages/flutter/test/widgets/widget_states_controller_test.dart	10	WidgetStates
 packages/flutter/test/widgets/widget_states_controller_test.dart	18	WidgetStatesController dispatches memory events	paired-match	upstream-widget-state-property.md#widgetstatescontroller
 packages/flutter/test/widgets/widget_states_controller_test.dart	25	WidgetStatesController update, listener	paired-match	upstream-widget-state-property.md#widgetstatescontroller
 packages/flutter/test/widgets/widget_states_controller_test.dart	83	WidgetStatesController const initial value	paired-match	upstream-widget-state-property.md#widgetstatescontroller
+packages/flutter/test/widgets/app_title_test.dart	35	Specified title and color are used to build a Title	paired-match	upstream-mounted-title.md#widgetsapp-title-and-live-locales
+packages/flutter/test/widgets/app_title_test.dart	41	Specified color is made opaque for Title	paired-match	upstream-mounted-title.md#widgetsapp-title-and-live-locales
+packages/flutter/test/widgets/app_title_test.dart	50	onGenerateTitle handles changing locales	paired-match	upstream-mounted-title.md#widgetsapp-title-and-live-locales

@@ -1282,7 +1282,13 @@ impl WidgetsApp {
     /// Builds the complete root with an explicit runtime environment.
     #[must_use]
     pub fn build_with_environment(&self, environment: RuntimeEnvironment) -> Widget {
-        self.build_with_media_query(environment, false, cfg!(target_arch = "wasm32"))
+        self.build_with_media_query(environment, false, cfg!(target_arch = "wasm32"), None)
+    }
+
+    fn resolve_title(&self, locale: Option<&Locale>) -> String {
+        locale
+            .and_then(|locale| self.generated_title.as_ref().map(|builder| builder(locale)))
+            .unwrap_or_else(|| self.title.clone().unwrap_or_default())
     }
 
     fn build_with_media_query(
@@ -1290,6 +1296,7 @@ impl WidgetsApp {
         environment: RuntimeEnvironment,
         follow_runtime: bool,
         is_web: bool,
+        prepared_title: Option<(Option<Locale>, String)>,
     ) -> Widget {
         let environment = environment.normalized();
         let chosen = self.locale_list_resolver.as_ref()
@@ -1307,10 +1314,10 @@ impl WidgetsApp {
         // An omitted title belongs to the browser host. A caller's explicit
         // title (including an empty string) or generated title still mounts.
         let title = (!is_web || self.has_authored_title()).then(|| {
-            let title = locale
-                .as_ref()
-                .and_then(|locale| self.generated_title.as_ref().map(|builder| builder(locale)))
-                .unwrap_or_else(|| self.title.clone().unwrap_or_default());
+            let title = match prepared_title {
+                Some((prepared_locale, title)) if locale == prepared_locale => title,
+                _ => self.resolve_title(locale.as_ref()),
+            };
             let _ = self
                 .title_controller
                 .set(&title, opaque_title_color(self.color));
@@ -1420,21 +1427,34 @@ impl WidgetsApp {
         initial: RuntimeEnvironment,
         follow_runtime: bool,
         is_web: bool,
+        bootstrap: bool,
     ) -> Widget {
-        if follow_runtime
-            && (self.locale_list_resolver.is_some() || self.preferred_locale_resolver.is_some())
-        {
+        let custom_resolver =
+            self.locale_list_resolver.is_some() || self.preferred_locale_resolver.is_some();
+        if follow_runtime && (custom_resolver || self.generated_title.is_some()) {
             let app = self.clone();
-            return crate::Builder::new(move |context| {
-                let mut environment = initial.clone();
-                // Only locale prefs invalidate this shell. A surrounding
-                // MediaQuery or host text scale is not a locale change.
-                environment.locales = context.locales();
-                app.build_with_media_query(environment, true, is_web)
-            })
-            .into();
+            // The window needs an initial title before mounting. Use that
+            // generated value once if the first view resolves the same locale.
+            // Custom locale resolvers have always run only on the live view.
+            let prepared = (bootstrap && !custom_resolver).then(|| {
+                let locale = resolve_app_locale(&initial, &self.supported_locales);
+                let title = self.resolve_title(locale.as_ref());
+                let _ = self.title_controller.set(&title, opaque_title_color(self.color));
+                (locale, title)
+            });
+            return Widget::mount_scoped_builder(
+                move |_| PreparedAppTitle(RefCell::new(prepared.clone())),
+                move |state, context| {
+                    let mut environment = initial.clone();
+                    // Only locale prefs invalidate this shell. A surrounding
+                    // MediaQuery or host text scale is not a locale change.
+                    environment.locales = context.locales();
+                    let prepared = state.0.borrow_mut().take();
+                    app.build_with_media_query(environment, true, is_web, prepared)
+                },
+            );
         }
-        self.build_with_media_query(initial, follow_runtime, is_web)
+        self.build_with_media_query(initial, follow_runtime, is_web, None)
     }
 
     /// Builds with the retained view's live media data, or with the explicit
@@ -1445,6 +1465,7 @@ impl WidgetsApp {
             self.environment.clone().unwrap_or_default(),
             self.environment.is_none(),
             cfg!(target_arch = "wasm32"),
+            false,
         )
     }
 
@@ -1466,7 +1487,7 @@ impl WidgetsApp {
         if environment.viewport == Size::ZERO {
             environment.viewport = options.initial_size;
         }
-        let root = self.build_view_root(environment.clone(), self.environment.is_none(), is_web);
+        let root = self.build_view_root(environment.clone(), self.environment.is_none(), is_web, true);
         let title = if self.has_authored_title() {
             self.title_controller.title()
         } else if is_web {
@@ -1488,6 +1509,14 @@ impl WidgetsApp {
     /// Hands the root and real bootstrap defaults to a runtime-owned host.
     pub fn bootstrap<H: ApplicationBootstrapHost>(&self, host: &H) -> Result<H::Handle, H::Error> {
         host.create_application(self.bootstrap_spec())
+    }
+}
+
+struct PreparedAppTitle(RefCell<Option<(Option<Locale>, String)>>);
+
+impl crate::tree::RetainedState for PreparedAppTitle {
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {
+        self.0.borrow_mut().take();
     }
 }
 
