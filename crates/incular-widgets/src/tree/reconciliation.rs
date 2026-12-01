@@ -3079,6 +3079,14 @@ impl WidgetTree {
             .kind();
         if keyboard_dismiss_controller(previous) != keyboard_dismiss_controller(next)
             || wheel_notification_controller(previous) != wheel_notification_controller(next)
+            || (cfg!(debug_assertions)
+                && match (previous, next) {
+                    (
+                        RenderKind::RawScrollbar { notification_snapshot: old, .. },
+                        RenderKind::RawScrollbar { notification_snapshot: new, .. },
+                    ) => old != new,
+                    _ => false,
+                })
         {
             self.tracked.notification_subscriptions_dirty = true;
         }
@@ -3141,6 +3149,29 @@ impl WidgetTree {
                 false
             });
             listeners.push((owner, listen, depth));
+        }
+
+        #[cfg(debug_assertions)]
+        for &owner in &self.tracked.raw_scrollbars {
+            let Some(WidgetKind::RawScrollbar {
+                controller,
+                notification_snapshot: Some(snapshot),
+                ..
+            }) = self.elements.get(owner.0).map(|element| element.widget.kind()) else {
+                continue;
+            };
+            // A custom predicate already uses a NotificationListener wrapper.
+            // The default path watches real depth-zero movement without adding
+            // a wrapper or changing how geometry reads the bound position.
+            if snapshot.uses_default_predicate() {
+                let snapshot = snapshot.clone();
+                let controller = controller.clone();
+                let check: Rc<dyn Fn(ScrollNotification) -> bool> = Rc::new(move |notification| {
+                    snapshot.accept_default(&controller, notification);
+                    false
+                });
+                listeners.push((owner, check, self.element_depth(owner)));
+            }
         }
 
         // Drop old registrations first. This also removes listeners for

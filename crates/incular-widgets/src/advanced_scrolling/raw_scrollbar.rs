@@ -469,23 +469,73 @@ impl fmt::Debug for ScrollbarPredicate {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ScrollbarControllerSource {
+    #[default]
+    Explicit,
+    Primary,
+    MissingPrimary,
+}
+
+#[derive(Default, Debug)]
+struct ScrollbarNotificationState {
+    metrics: Cell<Option<ScrollMetrics>>,
+    unbacked_motion: Cell<bool>,
+}
+
 #[doc(hidden)]
 #[derive(Clone, Debug)]
-pub struct ScrollbarNotificationSnapshot(Rc<Cell<Option<ScrollMetrics>>>);
-
-impl Default for ScrollbarNotificationSnapshot {
-    fn default() -> Self {
-        Self(Rc::new(Cell::new(None)))
-    }
+pub struct ScrollbarNotificationSnapshot {
+    state: Rc<ScrollbarNotificationState>,
+    paint_from_notifications: bool,
+    source: ScrollbarControllerSource,
 }
 
 impl PartialEq for ScrollbarNotificationSnapshot {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.state, &other.state)
     }
 }
 
 impl ScrollbarNotificationSnapshot {
+    pub(crate) fn new(paint_from_notifications: bool, source: ScrollbarControllerSource) -> Self {
+        Self {
+            state: Rc::default(),
+            paint_from_notifications,
+            source,
+        }
+    }
+
+    pub(crate) fn uses_default_predicate(&self) -> bool {
+        !self.paint_from_notifications
+    }
+
+    fn mark_unbacked_motion(
+        &self,
+        controller: &ScrollController,
+        kind: ScrollNotificationType,
+        metrics: ScrollMetrics,
+    ) {
+        if cfg!(debug_assertions)
+            && self.source != ScrollbarControllerSource::MissingPrimary
+            && matches!(kind, ScrollNotificationType::Update | ScrollNotificationType::Overscroll)
+            && metrics.max_scroll_extent > metrics.min_scroll_extent
+            && !controller.has_scrollbar_position()
+        {
+            self.state.unbacked_motion.set(true);
+        }
+    }
+
+    pub(crate) fn accept_default(
+        &self,
+        controller: &ScrollController,
+        notification: ScrollNotification,
+    ) {
+        if notification.depth == 0 {
+            self.mark_unbacked_motion(controller, notification.kind, notification.metrics);
+        }
+    }
+
     pub(crate) fn accept(
         &self,
         controller: &ScrollController,
@@ -508,12 +558,13 @@ impl ScrollbarNotificationSnapshot {
             && (!controller.has_scrollbar_position()
                 || controller.metrics().axis == notification.metrics.axis)
         {
-            self.0.set(Some(notification.metrics));
+            self.mark_unbacked_motion(controller, kind, notification.metrics);
+            self.state.metrics.set(Some(notification.metrics));
         }
     }
 
     fn current(&self) -> Option<ScrollMetrics> {
-        self.0.get()
+        self.state.metrics.get()
     }
 }
 
@@ -618,16 +669,26 @@ impl RawScrollbar {
             && previous != next
             && next.current().is_none()
         {
-            next.0.set(previous.current());
+            next.state.metrics.set(previous.current());
         }
         self.notification_snapshot = snapshot;
     }
 
     fn painter_metrics(&self) -> Option<ScrollMetrics> {
         match &self.notification_snapshot {
-            Some(snapshot) => snapshot.current(),
-            None => Some(self.controller.metrics()),
+            Some(snapshot) if snapshot.paint_from_notifications => snapshot.current(),
+            _ => Some(self.controller.metrics()),
         }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn take_unbacked_motion(&self) -> bool {
+        self.notification_snapshot.as_ref().is_some_and(|snapshot| snapshot.state.unbacked_motion.take())
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn controller_source(&self) -> ScrollbarControllerSource {
+        self.notification_snapshot.as_ref().map_or(ScrollbarControllerSource::Explicit, |snapshot| snapshot.source)
     }
 
     /// Overrides the mouse cursor over this bar or during its thumb drag.
@@ -968,7 +1029,7 @@ impl RawScrollbar {
                 viewport_extent: 0.,
             };
         };
-        let content_extent = if self.notification_snapshot.is_some() {
+        let content_extent = if self.notification_snapshot.as_ref().is_some_and(|snapshot| snapshot.paint_from_notifications) {
             metrics.extent_total().max(0.)
         } else {
             self.controller.content_extent().max(0.)

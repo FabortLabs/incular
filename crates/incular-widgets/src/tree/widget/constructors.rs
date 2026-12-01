@@ -2560,10 +2560,43 @@ impl RawScrollbar {
     /// Lowers this stateful scrollbar model into a retained widget overlay.
     #[must_use]
     pub fn into_widget(self, child: impl Into<Widget>) -> Widget {
+        self.into_widget_with_source(
+            child.into(),
+            crate::advanced_scrolling::raw_scrollbar::ScrollbarControllerSource::Explicit,
+        )
+    }
+
+    /// Creates a retained bar that looks up its viewport's primary
+    /// controller instead of taking an explicit controller.
+    #[must_use]
+    pub fn using_primary_controller(style: RawScrollbarStyle, child: impl Into<Widget>) -> Widget {
+        use crate::advanced_scrolling::raw_scrollbar::ScrollbarControllerSource;
+
+        let child = child.into();
+        let fallback = ScrollController::new();
+        crate::Builder::new(move |context| {
+            let (controller, source) = match crate::PrimaryScrollController::maybe_of(context) {
+                Some(controller) => (controller, ScrollbarControllerSource::Primary),
+                None => (fallback.clone(), ScrollbarControllerSource::MissingPrimary),
+            };
+            let mut bar = Self::new(controller);
+            bar.set_style(style);
+            bar.into_widget_with_source(child.clone(), source)
+        })
+        .into()
+    }
+
+    fn into_widget_with_source(
+        self,
+        child: Widget,
+        source: crate::advanced_scrolling::raw_scrollbar::ScrollbarControllerSource,
+    ) -> Widget {
         let controller = self.controller();
         let predicate = self.notification_predicate_callback();
-        let snapshot = predicate.as_ref().map(|_| {
-            crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot::default()
+        let snapshot = (predicate.is_some() || cfg!(debug_assertions)).then(|| {
+            crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot::new(
+                predicate.is_some(), source,
+            )
         });
         let scrollbar = Widget::raw_scrollbar_with_style(
             controller.clone(),

@@ -8113,3 +8113,5 @@ packages/flutter/test/widgets/debug_test.dart	89	debugCheckHasMediaQuery control
 packages/flutter/test/widgets/scrollbar_test.dart	601	ScrollbarPainter asserts if no TextDirection has been provided	paired-match	upstream-scrollbar-track-paint.md#standalone-scrollbarpainter
 packages/flutter/test/widgets/scrollbar_test.dart	1662	ScrollbarPainter asserts if scrollbarOrientation is used with wrong axisDirection	paired-match	upstream-scrollbar-track-paint.md#standalone-scrollbarpainter
 packages/flutter/test/widgets/scrollbar_test.dart	2358	ScrollbarPainter.shouldRepaint returns true when any of the properties changes	paired-match	upstream-scrollbar-track-paint.md#standalone-scrollbarpainter
+packages/flutter/test/widgets/scrollbar_test.dart	1361	Interactive scrollbars should have a valid scroll controller	paired-match	upstream-raw-scrollbar-attachment.md#interaction-when-a-hidden-thumb-is-revealed
+packages/flutter/test/widgets/scrollbar_test.dart	1410	Scrollbars assert on multiple scroll positions	paired-mismatch	upstream-raw-scrollbar-attachment.md#interaction-when-a-hidden-thumb-is-revealed

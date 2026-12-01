@@ -2436,9 +2436,14 @@ impl TrackedElements {
     fn track(&mut self, id: ElementId, element: &Element, render: &RenderKind) -> u16 {
         let kind = element.widget.kind();
         if matches!(render, RenderKind::RawScrollbar { .. }) {
-            self.raw_scrollbars.insert(id);
-        } else if !self.raw_scrollbars.is_empty() {
-            self.raw_scrollbars.remove(&id);
+            if self.raw_scrollbars.insert(id) && cfg!(debug_assertions) {
+                self.notification_subscriptions_dirty = true;
+            }
+        } else if !self.raw_scrollbars.is_empty()
+            && self.raw_scrollbars.remove(&id)
+            && cfg!(debug_assertions)
+        {
+            self.notification_subscriptions_dirty = true;
         }
         let semantics = element.widget.semantic_properties();
         if semantics.traversal_parent.is_some() || semantics.traversal_child.is_some() {
@@ -2605,8 +2610,11 @@ impl TrackedElements {
     /// Drops `id` from every index; `tracked` is its recorded membership.
     /// An element filed nowhere, as most are, costs nothing.
     fn untrack(&mut self, id: ElementId, tracked: u16) {
-        if !self.raw_scrollbars.is_empty() {
-            self.raw_scrollbars.remove(&id);
+        if !self.raw_scrollbars.is_empty()
+            && self.raw_scrollbars.remove(&id)
+            && cfg!(debug_assertions)
+        {
+            self.notification_subscriptions_dirty = true;
         }
         if !self.semantic_traversal_links.is_empty() {
             self.semantic_traversal_links.remove(&id);

@@ -29,11 +29,13 @@ fn movement_squared(start: Offset, point: Offset) -> f32 {
 }
 
 impl WidgetTree {
-    /// Check after layout has attached scroll positions, including deferred
-    /// builders and later siblings. This check is for an explicitly
-    /// always-visible thumb, not a scrollbar hidden at rest.
+    /// After layout, controllers have had a chance to attach. Also check a
+    /// hidden interactive bar when eligible descendant movement first reveals
+    /// it. A mere metrics update, or a noninteractive hidden bar, stays valid.
     #[cfg(debug_assertions)]
     pub(super) fn validate_visible_scrollbar_positions(&self) -> Result<(), super::TreeError> {
+        use crate::advanced_scrolling::raw_scrollbar::ScrollbarControllerSource;
+
         for element in &self.tracked.raw_scrollbars {
             let Some(render) = self.render_id(*element) else {
                 continue;
@@ -47,14 +49,33 @@ impl WidgetTree {
             else {
                 continue;
             };
-            if bar.style().thumb_visibility == Some(true)
-                && !bar.controller().has_scrollbar_position()
+            let movement = bar.take_unbacked_motion();
+            if !(bar.style().thumb_visibility == Some(true)
+                || bar.style().interactive && movement)
+                || bar.controller().has_scrollbar_position()
             {
-                return Err(super::TreeError::InvalidWidgetConfiguration {
-                    widget: "RawScrollbar",
-                    reason: "The Scrollbar's ScrollController has no ScrollPosition attached. Use the same ScrollController for the scrollbar and its scroll view.".into(),
-                });
+                continue;
             }
+            let reason = match bar.controller_source() {
+                ScrollbarControllerSource::Primary => concat!(
+                    "The Scrollbar's ScrollController has no ScrollPosition attached.\n",
+                    "A Scrollbar cannot be painted without a ScrollPosition.\n",
+                    "The Scrollbar attempted to use the PrimaryScrollController. This ScrollController should be associated with the ScrollView that the Scrollbar is being applied to.\n",
+                    "If a ScrollController has not been provided, the PrimaryScrollController is used by default on mobile platforms for ScrollViews with an Axis.vertical scroll direction.\n",
+                    "To use the PrimaryScrollController explicitly, set ScrollView.primary to true on the Scrollable widget.",
+                ),
+                ScrollbarControllerSource::MissingPrimary => concat!(
+                    "A ScrollController is required when Scrollbar.thumbVisibility is true. ",
+                    "The Scrollbar was not provided a ScrollController, and attempted to use ",
+                    "the PrimaryScrollController, but none was found.",
+                ),
+                ScrollbarControllerSource::Explicit =>
+                    "The Scrollbar's ScrollController has no ScrollPosition attached. Use the same ScrollController for the scrollbar and its scroll view.",
+            };
+            return Err(super::TreeError::InvalidWidgetConfiguration {
+                widget: "RawScrollbar",
+                reason: reason.into(),
+            });
         }
         Ok(())
     }
