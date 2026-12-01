@@ -357,3 +357,142 @@ fn synchronous_and_async_interior_captures_leave_the_parent_scene_renderable() {
     assert_eq!(pixel(&parent_after_edit, 6, 4), [0, 0, 255, 255]);
     assert_eq!(pixel(&from_async, 0, 0), [255, 0, 0, 128]);
 }
+
+#[test]
+fn renderer_neutral_layer_families_produce_actual_capture_pixels() {
+    use incular_image::ImageHandle;
+    use incular_rendering::{
+        BlendMode, Brush, ColorFilter, CornerRadii, GaussianBlur, ImageSampling, LayerId, RRect,
+    };
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for composited layer capture: {error}");
+            return;
+        }
+        Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let scene_bounds = rect(0., 0., 16., 16.);
+    let area = rect(3., 3., 10., 10.);
+    let red = Color::rgba(255, 0, 0, 255);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let clear = [0_u8; 4];
+
+    let mut capture = |setup: &dyn Fn(&mut LayerTree, LayerId)| {
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        tree.set_root(root);
+        setup(&mut tree, root);
+        let scene = tree
+            .record_offset_layer_for_image(root, scene_bounds, 1.)
+            .unwrap();
+        renderer.capture_layer_image(&scene).unwrap()
+    };
+    let picture = |tree: &mut LayerTree, area, color| {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect { rect: area, color });
+        tree.create_picture(list, area)
+    };
+    // Offsets and isolated opacity survive native raster capture.
+    let image = capture(&|tree, root| {
+        let shifted = tree.create_transform(Transform::translation(Offset::new(4., 3.)));
+        let layer = tree.create_opacity(128. / 255.);
+        let src = picture(tree, rect(0., 0., 5., 5.), red);
+        tree.set_children(root, vec![shifted]);
+        tree.set_children(shifted, vec![layer]);
+        tree.set_children(layer, vec![src]);
+    });
+    assert_eq!(pixel(&image, 4, 3), [255, 0, 0, 128]);
+    assert_eq!(pixel(&image, 3, 3), clear);
+    assert_eq!(pixel(&image, 4, 8), clear);
+
+    for clip_kind in 0..3 {
+        let image = capture(&|tree, root| {
+            let clip = match clip_kind {
+                0 => tree.create_clip_rect(area),
+                1 => tree.create_clip_rrect(RRect::uniform(area, 4.)),
+                _ => tree.create_clip_rsuperellipse(area, CornerRadii::uniform(4.)),
+            };
+            let src = picture(tree, scene_bounds, Color::WHITE);
+            tree.set_children(root, vec![clip]);
+            tree.set_children(clip, vec![src]);
+        });
+        assert_eq!(pixel(&image, 8, 8), [255; 4]);
+        assert_eq!(pixel(&image, 2, 2), clear);
+        let corner = pixel(&image, 3, 3)[3];
+        if clip_kind == 0 {
+            assert_eq!(corner, 255);
+        } else {
+            assert!(corner < 255, "kind {clip_kind} did not clip its corner");
+        }
+    }
+
+    // Image filtering produces coverage outside the original source.
+    let blur = capture(&|tree, root| {
+        let effect = tree.create_blur(GaussianBlur::uniform(1.5));
+        let src = picture(tree, area, Color::WHITE);
+        tree.set_children(root, vec![effect]);
+        tree.set_children(effect, vec![src]);
+    });
+    assert!(pixel(&blur, 8, 8)[3] > 240);
+    assert!((1..255).contains(&pixel(&blur, 2, 8)[3]));
+
+    // Backdrop filtering samples the already-painted siblings.
+    let backdrop = capture(&|tree, root| {
+        let left = picture(tree, rect(0., 0., 8., 16.), Color::WHITE);
+        let right = picture(tree, rect(8., 0., 8., 16.), Color::BLACK);
+        let effect =
+            tree.create_backdrop_filter(GaussianBlur::uniform(1.5), BlendMode::SrcOver, true);
+        let bounds = picture(tree, area, Color::TRANSPARENT);
+        tree.set_children(root, vec![left, right, effect]);
+        tree.set_children(effect, vec![bounds]);
+    });
+    let adjacent = [pixel(&backdrop, 7, 8), pixel(&backdrop, 8, 8)];
+    assert!(
+        adjacent
+            .iter()
+            .all(|p| p[3] == 255 && (1..255).contains(&p[0]))
+    );
+    assert!(adjacent[0][0] > adjacent[1][0]);
+
+    let filtered = capture(&|tree, root| {
+        let effect = tree.create_color_filter(ColorFilter::mode(blue, BlendMode::SrcIn).unwrap());
+        let src = picture(tree, area, red);
+        tree.set_children(root, vec![effect]);
+        tree.set_children(effect, vec![src]);
+    });
+    assert_eq!(pixel(&filtered, 8, 8), [0, 0, 255, 255]);
+    assert_eq!(pixel(&filtered, 2, 2), clear);
+
+    let masked = capture(&|tree, root| {
+        let effect = tree.create_shader_mask(
+            Brush::Solid(Color::rgba(255, 255, 255, 128)),
+            BlendMode::DstIn,
+            scene_bounds.size,
+            Transform::IDENTITY,
+        );
+        let src = picture(tree, area, red);
+        tree.set_children(root, vec![effect]);
+        tree.set_children(effect, vec![src]);
+    });
+    assert_eq!(pixel(&masked, 8, 8), [255, 0, 0, 128]);
+    assert_eq!(pixel(&masked, 2, 2), clear);
+
+    let texture = capture(&|tree, root| {
+        let texture = ImageHandle::from_rgba8(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]).unwrap();
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Image {
+            image: texture,
+            source: rect(0., 0., 2., 1.),
+            destination: area,
+            sampling: ImageSampling::Nearest,
+        });
+        let layer = tree.create_picture(list, area);
+        tree.set_children(root, vec![layer]);
+    });
+    assert_eq!(pixel(&texture, 5, 8), [255, 0, 0, 255]);
+    assert_eq!(pixel(&texture, 10, 8), [0, 0, 255, 255]);
+    assert_eq!(pixel(&texture, 2, 2), clear);
+}

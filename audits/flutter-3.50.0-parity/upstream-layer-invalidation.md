@@ -28,10 +28,7 @@ cache. This was tested on software Vulkan, not used as a hardware
 performance claim. All 22 focused native compositor tests also passed.
 
 Picture mutation (:408) is a paired difference: paint changes republish, but the
-GPU raster cache hints do not have native equivalents. The exact
-supported-layer list (:993) remains open after its reference run:
-the native layer representation does not yet expose the same
-rasterization eligibility decision, especially for platform views.
+GPU raster cache hints do not have native equivalents. For the remaining interfaces, the [rasterization comparison](upstream-render-layer-resource-lifetimes.md#rasterization-and-native-host-surfaces) covers the actual capture boundary.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
@@ -53,5 +50,4 @@ INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular-wgpu \
 A fresh required Vulkan check confirmed one source-cache miss after
 moving the follower and no extra miss at unchanged positions. The native
 picture and ancestry tests plus eight exact pinned Layer registrations
-were rechecked in the retained-layer audit. The broad raster classifier
-case :993 still needs separate coverage.
+were rechecked in the retained-layer audit. The broad raster classifier case :993 is compared separately.

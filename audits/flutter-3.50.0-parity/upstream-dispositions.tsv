@@ -6059,7 +6059,7 @@ packages/flutter/test/rendering/layers_test.dart	47	updateSubtreeNeedsAddToScene
 packages/flutter/test/rendering/layers_test.dart	93	updateSubtreeNeedsAddToScene propagates Layer._needsAddToScene up the tree	paired-mismatch	upstream-layer-invalidation.md
 packages/flutter/test/rendering/layers_test.dart	156	follower layers are always dirty	paired-mismatch	upstream-layer-invalidation.md
 packages/flutter/test/rendering/layers_test.dart	408	mutating PictureLayer fields triggers needsAddToScene	paired-mismatch	upstream-layer-invalidation.md
-packages/flutter/test/rendering/layers_test.dart	993	Layer types that support rasterization	partial-match	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	993	Layer types that support rasterization	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/widgets/navigator_and_layers_test.dart	28	Do we paint when coming back from a navigation	paired-match	upstream-navigator-return-paint.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	11	Back during pushReplacement	paired-match	upstream-navigator-replacement-paint.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	47	notifies appropriately	partial-match	upstream-navigator-bulk-replacement.md
