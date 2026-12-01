@@ -7961,3 +7961,11 @@ packages/flutter/test/widgets/restoration_scope_test.dart	191	no bucket for desc
 packages/flutter/test/widgets/restoration_scope_test.dart	228	no bucket for descendants when scope is null	partial-match	upstream-restoration-scope-widgets.md
 packages/flutter/test/widgets/restoration_scope_test.dart	261	no bucket for descendants when scope and id are null	partial-match	upstream-restoration-scope-widgets.md
 packages/flutter/test/widgets/restoration_scope_test.dart	269	moving scope moves its data	partial-match	upstream-restoration-scope-widgets.md
+packages/flutter/test/widgets/root_restoration_scope_test.dart	24	does not inject root bucket if inside scope	partial-match	upstream-root-restoration-scope.md
+packages/flutter/test/widgets/root_restoration_scope_test.dart	54	waits for root bucket	partial-match	upstream-root-restoration-scope.md
+packages/flutter/test/widgets/root_restoration_scope_test.dart	89	no delay when root is available synchronously	partial-match	upstream-root-restoration-scope.md
+packages/flutter/test/widgets/root_restoration_scope_test.dart	114	does not insert root when restoration id is null	paired-match	upstream-root-restoration-scope.md
+packages/flutter/test/widgets/root_restoration_scope_test.dart	172	injects root bucket when moved out of scope	partial-match	upstream-root-restoration-scope.md
+packages/flutter/test/widgets/root_restoration_scope_test.dart	263	injects new root when old one is decommissioned	paired-match	upstream-root-restoration-scope.md
+packages/flutter/test/widgets/root_restoration_scope_test.dart	314	injects null when rootBucket is null	partial-match	upstream-root-restoration-scope.md
+packages/flutter/test/widgets/root_restoration_scope_test.dart	350	can switch to null	paired-match	upstream-root-restoration-scope.md

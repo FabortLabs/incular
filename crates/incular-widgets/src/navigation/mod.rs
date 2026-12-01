@@ -25,7 +25,7 @@ pub use pop_scopes::{
     PopScopeController,
 };
 pub use restoration::{
-    RestorationScopeUnavailable, RootRestorationScope, UnmanagedRestorationScope,
+    RestorationScopeUnavailable, RootRestorationScope, RootRestorationState, UnmanagedRestorationScope,
     current_restoration_scope, require_restoration_scope,
 };
 pub(crate) use restoration::{RestorationEnvironment, render_restoration_scope};

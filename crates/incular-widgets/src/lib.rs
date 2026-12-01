@@ -407,7 +407,7 @@ pub use navigation::{
     BackRegistration, ModalBarrier, NavigatorPopHandler, NavigatorPopHandlerController,
     OptionalColorAnimation,
     PageStorage, PageStorageBucket, PageStorageIdentifier, PageStorageKey, PopAttempt, PopScope,
-    PopScopeController, RestorationScopeUnavailable, RootRestorationScope,
+    PopScopeController, RestorationScopeUnavailable, RootRestorationScope, RootRestorationState,
     UnmanagedRestorationScope, current_page_storage_bucket, current_restoration_scope,
     require_restoration_scope,
 };
