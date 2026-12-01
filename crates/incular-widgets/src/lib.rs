@@ -524,7 +524,7 @@ pub use spell_check::{
     DefaultSpellCheckProvider, SpellCheckConfiguration, SpellCheckConfigurationError,
     build_text_span_with_spell_check_suggestions,
 };
-pub use stateful_builder::{DependencyEffect, MountedState, StateSetter, StatefulBuilder};
+pub use stateful_builder::{DependencyEffect, MountedState, StateSetter, StateSetterUnmounted, StatefulBuilder};
 pub use text_selection_gestures::{
     TextSelectionGestureCallbacks, TextSelectionGestureDetector, TextSelectionGestureDetectorBuilder,
 };

@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- StateSetter exposes a mounted check and a typed error for updates that
+  arrive after a StatefulBuilder has been disposed.
+
 - ObjectKey and GlobalObjectKey match shared objects by identity rather
   than equal values. Global object keys can distinguish class and state
   types without losing retained identity when moving between parents.

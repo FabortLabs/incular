@@ -32,19 +32,37 @@ impl RetainedState for StatefulBuilderState {
 #[derive(Clone)]
 pub struct StateSetter(Weak<StatefulBuilderState>);
 
+/// An update was attempted after the StatefulBuilder instance was disposed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error(
+    "StateSetter called after its StatefulBuilder was disposed. An asynchronous task may finish after unmount; after an await, check is_mounted() before updating or cancel the task."
+)]
+pub struct StateSetterUnmounted;
+
 impl StateSetter {
+    /// Whether this handle still refers to its original mounted builder.
+    #[must_use]
+    pub fn is_mounted(&self) -> bool {
+        self.0.upgrade().is_some_and(|state| state.mounted.get())
+    }
+
     /// Runs an update synchronously and requests a rebuild of this builder.
     ///
     /// Returns false without running the update when the builder is no
     /// longer mounted. Store mutable values outside the build callback so
     /// they survive the rebuild.
     pub fn set_state(&self, update: impl FnOnce()) -> bool {
-        let Some(state) = self.0.upgrade().filter(|state| state.mounted.get()) else {
-            return false;
-        };
+        self.try_set_state(update).is_ok()
+    }
+
+    /// Runs an update if the original builder is live. Otherwise returns a
+    /// lifecycle error without executing the closure or scheduling a rebuild.
+    pub fn try_set_state(&self, update: impl FnOnce()) -> Result<(), StateSetterUnmounted> {
+        let state = self.0.upgrade().filter(|state| state.mounted.get())
+            .ok_or(StateSetterUnmounted)?;
         update();
         state.changes.notify();
-        true
+        Ok(())
     }
 }
 
