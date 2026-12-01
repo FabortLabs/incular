@@ -1063,6 +1063,7 @@ impl Widget {
                 repeat: options.repeat,
                 alignment: options.alignment,
                 sampling: options.sampling,
+                is_anti_alias: options.is_anti_alias,
                 blend_mode: options.destination_blend_mode,
                 center_slice: options.center_slice,
                 match_text_direction: options.match_text_direction,

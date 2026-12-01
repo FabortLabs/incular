@@ -108,6 +108,8 @@ pub struct RawImage {
     /// Flutter `filterQuality`; `None` keeps the default sampling.
     #[builder(default, setter(strip_option))]
     pub(super) filter_quality: Option<FilterQuality>,
+    #[builder(default)]
+    is_anti_alias: bool,
     /// Flutter `opacity`, clamped to `0..=1`.
     #[builder(
         default = 1.0,
@@ -152,6 +154,7 @@ impl RawImage {
             repeat: ImageRepeat::NoRepeat,
             alignment: Alignment::CENTER.into(),
             filter_quality: None,
+            is_anti_alias: false,
             opacity: 1.0,
             invert_colors: false,
             color_blend_mode: None,
@@ -214,6 +217,12 @@ impl RawImage {
     #[must_use]
     pub fn alignment(mut self, alignment: impl Into<AlignmentGeometry>) -> Self {
         self.alignment = alignment.into();
+        self
+    }
+
+    #[must_use]
+    pub fn is_anti_alias(mut self, value: bool) -> Self {
+        self.is_anti_alias = value;
         self
     }
 
@@ -289,6 +298,7 @@ impl From<RawImage> for Widget {
                     FilterQuality::sampling,
                 ),
                 center_slice: value.center_slice,
+                is_anti_alias: value.is_anti_alias,
                 match_text_direction: value.match_text_direction,
                 destination_blend_mode: value.blend_mode,
                 color: value.color,

@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Images and Canvas image draws can opt in to WGPU edge antialiasing.
+  Sampling is independent and the default remains hard-edged.
+
 - Retained PaintingContext lazily creates its picture on the first
   canvas access or cache hint and isolates incomplete recordings.
 

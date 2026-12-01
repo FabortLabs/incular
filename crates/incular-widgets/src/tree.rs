@@ -1090,6 +1090,7 @@ pub enum RenderKind {
         repeat: ImageRepeat,
         alignment: Alignment,
         sampling: ImageSampling,
+        is_anti_alias: bool,
         blend_mode: BlendMode,
         center_slice: Option<Rect>,
         flip_horizontally: bool,

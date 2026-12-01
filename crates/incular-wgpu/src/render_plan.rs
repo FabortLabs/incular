@@ -1215,7 +1215,23 @@ impl GpuImageInstance {
     }
 
     pub(crate) fn with_source_clamp(mut self, clamp: bool) -> Self {
-        self.surface[3] = if clamp { 1. } else { 0. };
+        let flags = self.surface[3] as u32;
+        self.surface[3] = ((flags & !1) | u32::from(clamp)) as f32;
+        self
+    }
+
+    pub(crate) fn with_antialiased_edge(mut self, enabled: bool) -> Self {
+        if enabled {
+            let [a, b, c, d] = self.affine;
+            let determinant = a * d - b * c;
+            let x = determinant * self.rect[2];
+            let y = determinant * self.rect[3];
+            if x.is_finite() && y.is_finite() && x != 0. && y != 0.
+                && [d / x, -c / x, -b / y, a / y].into_iter().all(f32::is_finite)
+            {
+                self.surface[3] = ((self.surface[3] as u32) | 2) as f32;
+            }
+        }
         self
     }
 

@@ -14,6 +14,7 @@ fn identical_thumbnail_layers_share_one_recording_and_repaint_independently() {
             source: Rect::from_origin_size(Offset::ZERO, Size::new(1., 1.)),
             destination,
             sampling: ImageSampling::Linear,
+            is_anti_alias: false,
         });
         list
     };

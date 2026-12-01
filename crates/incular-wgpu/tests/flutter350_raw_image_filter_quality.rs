@@ -15,6 +15,7 @@ fn row(renderer: &mut WgpuRenderer, quality: FilterQuality, image: &ImageHandle)
         source,
         destination,
         sampling: quality.sampling(),
+        is_anti_alias: false,
     });
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);
@@ -122,6 +123,7 @@ fn minified(
         source,
         destination,
         sampling: quality.sampling(),
+        is_anti_alias: false,
     });
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);

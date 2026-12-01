@@ -672,6 +672,7 @@ fn paint_decoration_bitmap(
                 repeat: image.repeat,
                 flip_horizontally: flip,
                 sampling: image.filter_quality.sampling(),
+                is_anti_alias: false,
             },
         )
     } else {
@@ -1295,6 +1296,7 @@ pub(crate) struct ImagePaint {
     pub(crate) repeat: crate::ImageRepeat,
     pub(crate) flip_horizontally: bool,
     pub(crate) sampling: incular_rendering::ImageSampling,
+    pub(crate) is_anti_alias: bool,
 }
 
 /// Flutter `_generateImageTileRects`.
@@ -1519,7 +1521,9 @@ pub(crate) fn paint_image(paint: &ImagePaint, rect: Rect) -> DisplayList {
     );
     let mut paint_tile = |tile: Rect| match paint.center_slice {
         None => {
-            canvas.image_with_sampling(paint.image.clone(), source_rect, tile, paint.sampling);
+            canvas.image_with_edge_antialiasing(
+                paint.image.clone(), source_rect, tile, paint.sampling, paint.is_anti_alias,
+            );
         }
         Some(center) => paint_nine(&mut canvas, paint, center, tile, pixels),
     };

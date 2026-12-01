@@ -89,6 +89,7 @@ impl WidgetTree {
                 repeat,
                 alignment,
                 sampling,
+                is_anti_alias,
                 center_slice,
                 flip_horizontally,
                 ..
@@ -108,6 +109,7 @@ impl WidgetTree {
                             repeat,
                             flip_horizontally,
                             sampling,
+                            is_anti_alias,
                         },
                         bounds,
                     ));
@@ -126,6 +128,7 @@ impl WidgetTree {
                         source,
                         destination,
                         sampling,
+                        is_anti_alias,
                     });
                 } else {
                     cache.push(PaintCommand::PushClip { rect: bounds });
@@ -135,6 +138,7 @@ impl WidgetTree {
                             source,
                             destination,
                             sampling,
+                            is_anti_alias,
                         });
                     }
                     cache.push(PaintCommand::PopClip);

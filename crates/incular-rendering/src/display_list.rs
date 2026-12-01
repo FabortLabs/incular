@@ -142,6 +142,8 @@ pub enum PaintCommand {
         source: Rect,
         destination: Rect,
         sampling: ImageSampling,
+        /// Geometric edge coverage, independent of filtering inside the draw.
+        is_anti_alias: bool,
     },
     /// Draws an immutable layer recording through a retained GPU raster.
     /// The backend caches its texture independently of destination geometry.
@@ -942,11 +944,24 @@ impl Canvas {
         destination: Rect,
         sampling: ImageSampling,
     ) {
+        self.image_with_edge_antialiasing(image, source, destination, sampling, false);
+    }
+
+    /// Draws a sampled image with optional antialiasing of the destination edge.
+    pub fn image_with_edge_antialiasing(
+        &mut self,
+        image: ImageHandle,
+        source: Rect,
+        destination: Rect,
+        sampling: ImageSampling,
+        is_anti_alias: bool,
+    ) {
         self.list.push(PaintCommand::Image {
             image,
             source,
             destination,
             sampling,
+            is_anti_alias,
         });
     }
     pub fn glyph_run(&mut self, run: Arc<GlyphRun>, color: Color) {

@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -44,10 +46,12 @@ void main() {
       ))!;
       var opaque = 0;
       var mixed = 0;
+      final alphaCrop = Uint8List(120 * 120);
       for (var y = 240; y < 360; y++) {
         for (var x = 340; x < 460; x++) {
           final pixel = (y * 800 + x) * 4;
           final alpha = raw.getUint8(pixel + 3);
+          alphaCrop[(y - 240) * 120 + x - 340] = alpha;
           if (alpha == 255) {
             opaque++;
           } else if (alpha != 0) {
@@ -58,13 +62,71 @@ void main() {
       debugPrint('aa=$aa opaque=$opaque partial=$mixed');
       final center = (300 * 800 + 400) * 4;
       expect(raw.getUint32(center), 0x0000ffff);
-      expect(opaque, greaterThan(9500));
       if (aa) {
-        expect(mixed, greaterThan(100));
+        expect((opaque, mixed), (9792, 388));
+        final output = Platform.environment['INCULAR_ROTATED_EDGE_ALPHA_FILE'];
+        if (output != null) {
+          File(output).writeAsBytesSync(alphaCrop);
+        }
       } else {
-        expect(mixed, 0);
+        expect((opaque, mixed), (9999, 0));
       }
       image.dispose();
     }
+  });
+
+  testWidgets('Rotated nine-slice does not shade patch boundaries', (
+    WidgetTester tester,
+  ) async {
+    final result = await tester.runAsync(() async {
+      final source = ui.PictureRecorder();
+      ui.Canvas(source).drawColor(const ui.Color(0xff0000ff), ui.BlendMode.src);
+      final sourcePicture = source.endRecording();
+      final image = await sourcePicture.toImage(30, 30);
+      sourcePicture.dispose();
+      final results = <({int opaque, int partial, int center})>[];
+      try {
+        for (final aa in [false, true]) {
+          final recorder = ui.PictureRecorder();
+          final canvas = ui.Canvas(recorder)
+            ..translate(100, 100)
+            ..rotate(math.pi / 180);
+          canvas.drawImageNine(
+            image,
+            const ui.Rect.fromLTWH(10, 10, 10, 10),
+            const ui.Rect.fromLTWH(-50, -50, 100, 100),
+            ui.Paint()..isAntiAlias = aa,
+          );
+          final picture = recorder.endRecording();
+          final raster = await picture.toImage(200, 200);
+          picture.dispose();
+          final rgba = (await raster.toByteData(
+            format: ui.ImageByteFormat.rawStraightRgba,
+          ))!;
+          raster.dispose();
+          var partial = 0;
+          var opaque = 0;
+          for (var i = 3; i < rgba.lengthInBytes; i += 4) {
+            final a = rgba.getUint8(i);
+            if (a == 255) {
+              opaque++;
+            } else if (a != 0) {
+              partial++;
+            }
+          }
+          results.add((
+            opaque: opaque,
+            partial: partial,
+            center: rgba.getUint32((100 * 200 + 100) * 4),
+          ));
+        }
+      } finally {
+        image.dispose();
+      }
+      return results;
+    });
+    expect(result, isNotNull);
+    expect(result!.map((r) => r.center), [0x0000ffff, 0x0000ffff]);
+    expect(result.map((r) => (r.opaque, r.partial)), [(9999, 0), (9999, 0)]);
   });
 }

@@ -3,27 +3,37 @@
 use incular_config::Constraints;
 use incular_core::Size;
 use incular_wgpu::WgpuRenderer;
-use incular_widgets::{Image, RepaintBoundary, Transform, internal::WidgetTree};
+use incular_widgets::{
+    Image, RepaintBoundary, Transform, Widget,
+    internal::{ElementId, WidgetTree},
+};
 
 const BLUE_PNG: &[u8] = include_bytes!(
     "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_image_blue_rect.png"
 );
 
-#[test]
-fn the_default_rotated_provider_image_uses_a_hard_geometric_edge() {
-    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
-        Ok(renderer) => renderer,
+// Straight-alpha crop x=340..460, y=240..360 of the pinned reference.
+const FLUTTER_AA: &[u8; 120 * 120] = include_bytes!(
+    "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_rotated_image_aa_120x120.alpha8"
+);
+
+fn renderer() -> Option<WgpuRenderer> {
+    match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => Some(renderer),
         Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
             eprintln!("No renderer for rotated image: {error}");
-            return;
+            None
         }
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
-    };
+    }
+}
+
+fn rotated_widget(image: impl Into<Widget>) -> Widget {
     let angle = std::f32::consts::PI / 180.;
-    let mut tree = WidgetTree::new();
-    let boundary = tree
-        .mount(RepaintBoundary::new(Transform::rotation(angle, Image::memory(BLUE_PNG))).into())
-        .unwrap();
+    RepaintBoundary::new(Transform::rotation(angle, image)).into()
+}
+
+fn capture(renderer: &mut WgpuRenderer, tree: &mut WidgetTree, boundary: ElementId) -> Vec<u8> {
     tree.layout(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
     let _ = tree.paint();
@@ -32,13 +42,28 @@ fn the_default_rotated_provider_image_uses_a_hard_geometric_edge() {
         .unwrap();
     let image = renderer.capture_layer_image(&record).unwrap();
     assert_eq!((image.width, image.height), (800, 600));
+    image.rgba8
+}
 
+fn rotated(renderer: &mut WgpuRenderer, image: impl Into<Widget>) -> Vec<u8> {
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(rotated_widget(image)).unwrap();
+    capture(renderer, &mut tree, boundary)
+}
+
+#[test]
+fn the_default_rotated_provider_image_uses_a_hard_geometric_edge() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let image = rotated(&mut renderer, Image::memory(BLUE_PNG));
+    let angle = std::f32::consts::PI / 180.;
     let (sin, cos) = f64::from(angle).sin_cos();
     let mut opaque = 0;
     for y in 0..600 {
         for x in 0..800 {
             let at = ((800 * y + x) * 4) as usize;
-            let got: [u8; 4] = image.rgba8[at..at + 4].try_into().unwrap();
+            let got: [u8; 4] = image[at..at + 4].try_into().unwrap();
             assert!(
                 got == [0, 0, 255, 255] || got == [0, 0, 0, 0],
                 "pixel ({x},{y}): {got:?}"
@@ -54,4 +79,107 @@ fn the_default_rotated_provider_image_uses_a_hard_geometric_edge() {
         }
     }
     assert!((9900..10_100).contains(&opaque));
+}
+
+#[test]
+fn opting_in_covers_only_pixels_touching_the_rotated_edge() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(rotated_widget(Image::memory(BLUE_PNG))).unwrap();
+    let default = capture(&mut renderer, &mut tree, boundary);
+    tree.update(
+        boundary,
+        rotated_widget(Image::memory(BLUE_PNG).is_anti_alias(true)),
+    )
+    .unwrap();
+    let image = capture(&mut renderer, &mut tree, boundary);
+    tree.update(
+        boundary,
+        rotated_widget(Image::memory(BLUE_PNG).is_anti_alias(false)),
+    )
+    .unwrap();
+    let hard_again = capture(&mut renderer, &mut tree, boundary);
+    assert_eq!(default, hard_again);
+    assert_ne!(default, image);
+    let (sin, cos) = f64::from(std::f32::consts::PI / 180.).sin_cos();
+    let radius = (sin + cos) * 0.5;
+    let mut partial = 0;
+    let mut opaque = 0;
+    let mut alpha_sum = 0;
+    for y in 0..600 {
+        for x in 0..800 {
+            let at = ((800 * y + x) * 4) as usize;
+            let got: [u8; 4] = image[at..at + 4].try_into().unwrap();
+            if got[3] != 0 {
+                assert_eq!(got[..3], [0, 0, 255], "straight color at ({x},{y})");
+            } else {
+                assert_eq!(got, [0, 0, 0, 0]);
+            }
+            alpha_sum += u64::from(got[3]);
+            partial += usize::from(got[3] != 0 && got[3] != 255);
+            opaque += usize::from(got[3] == 255);
+            let (x0, y0) = (f64::from(x) + 0.5 - 400., f64::from(y) + 0.5 - 300.);
+            let edge = (x0 * cos + y0 * sin).abs().max((y0 * cos - x0 * sin).abs());
+            if edge < 50. - radius - 0.001 {
+                assert_eq!(got[3], 255, "inside rotated footprint ({x},{y})");
+            } else if edge > 50. + radius + 0.001 {
+                assert_eq!(got[3], 0, "outside rotated footprint ({x},{y})");
+            }
+        }
+    }
+    // The rotated square still covers 10,000 square device pixels. These
+    // bounds allow quantization of the fringe, not a new shaded border.
+    assert!((alpha_sum as f64 / 255. - 10_000.).abs() < 1.0);
+    assert_eq!((opaque, partial), (9800, 400));
+    let mut differing = 0usize;
+    let mut max_error = 0u8;
+    let mut total_error = 0u32;
+    for (index, &reference) in FLUTTER_AA.iter().enumerate() {
+        let x = index % 120 + 340;
+        let y = index / 120 + 240;
+        let alpha = image[(y * 800 + x) * 4 + 3];
+        let error = reference.abs_diff(alpha);
+        if error > 0 {
+            differing += 1;
+            assert!(
+                reference != 0 && reference != 255 || alpha != 0 && alpha != 255,
+                "fully covered and clear pixels must not flip at ({x},{y})",
+            );
+        }
+        max_error = max_error.max(error);
+        total_error += u32::from(error);
+    }
+    eprintln!("Flutter vs WGPU fringe: different={differing}, max={max_error}, sum={total_error}");
+    assert!(differing <= 400 && max_error <= 36 && total_error <= 6_600);
+}
+
+#[test]
+fn nine_slice_does_not_enable_geometric_antialiasing_at_its_patch_edges() {
+    use incular_core::{Offset, Rect};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let draw = |renderer: &mut WgpuRenderer, is_anti_alias| {
+        rotated(
+            renderer,
+            Image::memory(BLUE_PNG)
+                .center_slice(Rect::from_origin_size(
+                    Offset::new(20., 20.),
+                    Size::new(60., 60.),
+                ))
+                .is_anti_alias(is_anti_alias),
+        )
+    };
+    let hard = draw(&mut renderer, false);
+    let requested = draw(&mut renderer, true);
+    assert_eq!(hard, requested);
+    assert!(
+        requested
+            .chunks_exact(4)
+            .all(|px| px[3] == 0 || px[3] == 255)
+    );
+    assert_eq!(requested[(300 * 800 + 400) * 4 + 3], 255);
 }

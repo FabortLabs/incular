@@ -906,6 +906,7 @@ pub(crate) enum WidgetKind {
         repeat: ImageRepeat,
         alignment: crate::AlignmentGeometry,
         sampling: ImageSampling,
+        is_anti_alias: bool,
         blend_mode: BlendMode,
         center_slice: Option<Rect>,
         match_text_direction: bool,

@@ -129,6 +129,7 @@ impl std::fmt::Debug for WidgetKind {
                 repeat,
                 alignment,
                 sampling: _,
+                is_anti_alias,
                 blend_mode,
                 center_slice,
                 match_text_direction,
@@ -146,6 +147,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("alignment", alignment)
                 .field("blend_mode", blend_mode)
                 .field("center_slice", center_slice)
+                .field("is_anti_alias", is_anti_alias)
                 .field("match_text_direction", match_text_direction)
                 .field("source_effects", source_effects)
                 .field("opacity_animation", opacity_animation)
@@ -1363,6 +1365,7 @@ impl PartialEq for WidgetKind {
                     repeat: e,
                     alignment: k,
                     sampling: m,
+                    is_anti_alias: aa,
                     blend_mode: o,
                     center_slice: q,
                     match_text_direction: u,
@@ -1379,6 +1382,7 @@ impl PartialEq for WidgetKind {
                     repeat: j,
                     alignment: l,
                     sampling: n,
+                    is_anti_alias: aa_next,
                     blend_mode: p,
                     center_slice: r,
                     match_text_direction: v,
@@ -1395,6 +1399,7 @@ impl PartialEq for WidgetKind {
                     && k == l
                     && m == n
                     && o == p
+                    && aa == aa_next
                     && q == r
                     && u == v
                     && a_label == f_label

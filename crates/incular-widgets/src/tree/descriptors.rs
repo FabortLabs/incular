@@ -47,6 +47,7 @@ pub(crate) struct ImageOptions {
     pub(crate) repeat: ImageRepeat,
     pub(crate) alignment: crate::AlignmentGeometry,
     pub(crate) sampling: ImageSampling,
+    pub(crate) is_anti_alias: bool,
     pub(crate) center_slice: Option<Rect>,
     pub(crate) match_text_direction: bool,
     /// Flutter `color`: a tint blended over the image.
@@ -70,6 +71,7 @@ impl Default for ImageOptions {
             repeat: ImageRepeat::NoRepeat,
             alignment: Alignment::CENTER.into(),
             sampling: ImageSampling::Linear,
+            is_anti_alias: false,
             center_slice: None,
             match_text_direction: false,
             color: None,
@@ -144,6 +146,13 @@ macro_rules! image_option_setters {
         #[must_use]
         pub fn filter_quality(self, quality: incular_rendering::FilterQuality) -> Self {
             self.sampling(quality.into())
+        }
+        /// Antialiases the image's geometric edge independently of sampling.
+        /// Flutter's default is a hard edge.
+        #[must_use]
+        pub fn is_anti_alias(mut self, value: bool) -> Self {
+            self.options.is_anti_alias = value;
+            self
         }
         /// Flutter `Image.centerSlice`, in logical image pixels: the image
         /// paints as a nine-slice (`Canvas.drawImageNine`), corners unscaled
