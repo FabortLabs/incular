@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Accessibility tools can submit Flutter-shaped tap-target and text
+  contrast evaluation requests against a mounted Incular view.
+
 - Accessibility tooling can sample a captured frame to evaluate the
   contrast of visible non-text controls and mounted plain text.
 

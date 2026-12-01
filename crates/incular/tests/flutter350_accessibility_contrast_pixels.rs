@@ -246,3 +246,59 @@ fn equally_rendered_scaled_text_uses_the_unscaled_style_threshold() {
         "the native glyph geometry is identical"
     );
 }
+
+#[test]
+fn flutter_shaped_request_reports_text_contrast_from_a_captured_runtime_frame() {
+    use incular_config::{RuntimeEnvironment, TextDirection};
+    use incular_runtime::Runtime;
+    use incular_text::TextStyle;
+    use incular_widgets::Text;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io
+        .block_on(WgpuRenderer::new_headless())
+        .expect("runtime contrast capture");
+    let label = Text::new("low contrast")
+        .text_direction(TextDirection::Ltr)
+        .style(TextStyle::default().font_size(14.).color(LIGHT_GREY));
+    let root = RepaintBoundary::new(ColoredBox::new(Color::WHITE, Center::new(label)));
+    let size = Size::new(160., 100.);
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    runtime.set_environment(RuntimeEnvironment {
+        viewport: size,
+        ..Default::default()
+    });
+    runtime.set_platform_semantics_enabled(true);
+    runtime
+        .run_frame_at(Constraints::tight(size), Instant::now())
+        .unwrap();
+    let boundary = runtime.tree().root().unwrap();
+    let scene = runtime
+        .tree_mut()
+        .record_repaint_boundary_for_image(boundary, 1.)
+        .unwrap();
+    let frame = renderer.capture_layer_image(&scene).unwrap();
+    let capture = ContrastImage::from_rgba8(frame.width, frame.height, &frame.rgba8).unwrap();
+    let arguments = [
+        ("type", "minimumTextContrast"),
+        ("minNormalTextContrastRatio", "4.5"),
+        ("minLargeTextContrastRatio", "3.0"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    .collect();
+    let response = runtime
+        .flutter_accessibility_evaluations(&arguments, Some(capture))
+        .unwrap();
+    let [finding] = response.result.as_slice() else {
+        panic!("{response:?}")
+    };
+    assert!(
+        finding
+            .message
+            .contains("Expected contrast ratio of at least 4.5")
+    );
+    assert!(finding.node_id.parse::<u64>().is_ok());
+}

@@ -16,6 +16,7 @@ pub use debug_view_paint::DebugViewPaintSubscription;
 mod executor;
 pub use executor::sleep;
 mod file_dialogs;
+mod flutter_accessibility_evaluation;
 mod flutter_app_exit;
 mod flutter_key_transit;
 mod flutter_navigation;
@@ -87,6 +88,10 @@ pub use environment::{EditableSignalKind, Signal, SignalRegistration};
 pub use file_dialogs::{
     FileDialogCompletionStatus, FileDialogRequest, FileDialogService, MemoryFileDialogAdapter,
     NativeFileDialogCompletion, NativeFileDialogRequest,
+};
+pub use flutter_accessibility_evaluation::{
+    FlutterAccessibilityEvaluationError, FlutterAccessibilityEvaluationResult,
+    FlutterAccessibilityFinding,
 };
 pub use flutter_restoration_binding::FlutterRestorationBinding;
 pub use flutter_text_input::{
