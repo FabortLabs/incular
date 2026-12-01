@@ -1,0 +1,176 @@
+//! Mounted restorable-property initialization against Flutter's
+//! widgets/restoration_mixin_test.dart.
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+
+use incular_config::Constraints;
+use incular_core::{RestorationBackend, RestorationKey, RestorationScope, Size};
+use incular_platform::WindowOptions;
+use incular_runtime::{
+    Application, InMemoryRestorationStore, Restorable, RestorationConfig, Runtime,
+};
+use incular_widgets::{Builder, SizedBox, UnmanagedRestorationScope, Widget, internal::Key};
+use serde_json::{Value, json};
+
+fn key(name: &str) -> RestorationKey {
+    RestorationKey::new(name).unwrap()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BucketCall {
+    Read(Vec<RestorationKey>),
+    Write(Vec<RestorationKey>, Value),
+    Remove(Vec<RestorationKey>),
+}
+
+#[derive(Default)]
+struct Bucket {
+    values: RefCell<HashMap<Vec<RestorationKey>, Value>>,
+    calls: RefCell<Vec<BucketCall>>,
+}
+
+impl RestorationBackend for Bucket {
+    fn read_value(&self, path: &[RestorationKey]) -> Option<Value> {
+        self.calls
+            .borrow_mut()
+            .push(BucketCall::Read(path.to_vec()));
+        self.values.borrow().get(path).cloned()
+    }
+
+    fn write_value(&self, path: &[RestorationKey], value: Value) {
+        self.calls
+            .borrow_mut()
+            .push(BucketCall::Write(path.to_vec(), value.clone()));
+        self.values.borrow_mut().insert(path.to_vec(), value);
+    }
+
+    fn remove_value(&self, path: &[RestorationKey]) {
+        self.calls
+            .borrow_mut()
+            .push(BucketCall::Remove(path.to_vec()));
+        self.values.borrow_mut().remove(path);
+    }
+}
+
+fn observing(value: Restorable<i32>, builds: Rc<RefCell<Vec<i32>>>) -> Widget {
+    Builder::new(move |_| {
+        let val = value.get();
+        builds.borrow_mut().push(val);
+        Widget::from(SizedBox::square(val as f32)).with_key("restored-output")
+    })
+    .into()
+}
+
+fn run_frame(runtime: &mut Runtime) -> Size {
+    runtime
+        .run_frame(Constraints::loose(Size::new(100., 100.)))
+        .unwrap();
+    let tree = runtime.tree();
+    let output = tree
+        .element_with_key(&Key::from("restored-output"))
+        .unwrap();
+    tree.render_size(tree.render_id(output).unwrap()).unwrap()
+}
+
+#[test]
+fn mount_with_an_empty_scope_seeds_the_default_under_the_child_id_once() {
+    let backing = Rc::new(Bucket::default());
+    let root = RestorationScope::root(backing.clone());
+    let id = key("hello world 1234");
+    let path = vec![id.clone(), key("foo")];
+    assert!(backing.values.borrow().is_empty());
+    let property = Restorable::detached(key("foo"), 10);
+    let builds = Rc::new(RefCell::new(Vec::new()));
+    let child = observing(property.clone(), builds.clone());
+    let mut runtime = Runtime::new(
+        UnmanagedRestorationScope::with_scope(
+            root.child(id),
+            property.bind_to_ambient_scope(child),
+        )
+        .into(),
+    )
+    .unwrap();
+
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    assert_eq!(*builds.borrow(), [10]);
+    assert_eq!(
+        *backing.calls.borrow(),
+        [
+            BucketCall::Read(path.clone()),
+            BucketCall::Write(path.clone(), json!(10))
+        ]
+    );
+    assert_eq!(backing.values.borrow().get(&path), Some(&json!(10)));
+}
+
+#[test]
+fn mounting_a_preclaimed_scope_restores_existing_data_without_writing_again() {
+    let backing = Rc::new(Bucket::default());
+    let root = RestorationScope::root(backing.clone());
+    let scope = root.child(key("child1"));
+    let path = vec![key("child1"), key("foo")];
+    backing.values.borrow_mut().insert(path.clone(), json!(22));
+
+    let property = Restorable::from_scope(scope.clone(), key("foo"), 10);
+    let builds = Rc::new(RefCell::new(Vec::new()));
+    let child = observing(property.clone(), builds.clone());
+    let mut runtime = Runtime::new(
+        UnmanagedRestorationScope::with_scope(scope, property.bind_to_ambient_scope(child)).into(),
+    )
+    .unwrap();
+
+    assert_eq!(run_frame(&mut runtime), Size::new(22., 22.));
+    assert_eq!(run_frame(&mut runtime), Size::new(22., 22.));
+    assert_eq!(*builds.borrow(), [22]);
+    assert_eq!(*backing.calls.borrow(), [BucketCall::Read(path)]);
+}
+
+#[test]
+fn a_live_mounted_scope_can_be_claimed_and_checkpoints_the_seeded_property() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let runtime_owner = Rc::new(RefCell::new(None));
+    let mut app = Application::new_with_restoration(
+        WindowOptions::default(),
+        RestorationConfig::new("org.incular.flutter350.restoration-mixin", 1, store.clone()),
+        {
+            let runtime_owner = runtime_owner.clone();
+            move |context| {
+                runtime_owner.replace(Some((
+                    context.restoration().unwrap(),
+                    context.restoration_scope().unwrap(),
+                )));
+                SizedBox::shrink().into()
+            }
+        },
+    )
+    .unwrap();
+    let (handle, root) = runtime_owner.borrow_mut().take().unwrap();
+    let scope = root.child(key("hello world 1234"));
+    let claim = handle.claim_scope(&scope).unwrap();
+    assert!(handle.claim_scope(&scope).is_err());
+    assert_eq!(scope.get_json(&key("foo")), None);
+
+    let property = Restorable::detached(key("foo"), 10);
+    let builds = Rc::new(RefCell::new(Vec::new()));
+    let child = observing(property.clone(), builds);
+    let mut runtime = Runtime::new(
+        UnmanagedRestorationScope::with_scope(scope.clone(), property.bind_to_ambient_scope(child))
+            .into(),
+    )
+    .unwrap();
+    assert_eq!(run_frame(&mut runtime), Size::new(10., 10.));
+    assert_eq!(scope.get_json(&key("foo")), Some(json!(10)));
+    drop(runtime);
+    drop(claim);
+    app.shutdown();
+
+    let checkpoint: Value = serde_json::from_slice(&store.bytes().unwrap()).unwrap();
+    let complete_path = scope
+        .path()
+        .iter()
+        .map(RestorationKey::as_str)
+        .chain(["foo"])
+        .collect::<Vec<_>>()
+        .join("/");
+    assert_eq!(checkpoint["state"][complete_path], json!(10));
+}

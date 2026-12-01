@@ -7655,3 +7655,5 @@ packages/flutter/test/widgets/inherited_test.dart	376	Update inherited when remo
 packages/flutter/test/widgets/inherited_test.dart	544	InheritedNotifier	paired-match	upstream-inherited-branch-notifier.md
 packages/flutter/test/widgets/inherited_test.dart	530	initState() dependency on Inherited asserts	paired-mismatch	upstream-inherited-lifecycle-render.md
 packages/flutter/test/widgets/inherited_test.dart	578	InheritedWidgets can trigger RenderObject updates	paired-match	upstream-inherited-lifecycle-render.md
+packages/flutter/test/widgets/restoration_mixin_test.dart	11	claims bucket	paired-match	upstream-restoration-mixin.md
+packages/flutter/test/widgets/restoration_mixin_test.dart	43	claimed bucket with data	paired-match	upstream-restoration-mixin.md
