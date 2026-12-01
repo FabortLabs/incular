@@ -7772,3 +7772,11 @@ packages/flutter/test/widgets/sliver_list_test.dart	367	SliverList.builder respe
 packages/flutter/test/widgets/sliver_list_test.dart	188	SliverList should recalculate inaccurate layout offset case 1	paired-match	upstream-sliver-list-stale-offsets.md
 packages/flutter/test/widgets/sliver_list_test.dart	251	SliverList should recalculate inaccurate layout offset case 2	paired-match	upstream-sliver-list-stale-offsets.md
 packages/flutter/test/widgets/sliver_list_test.dart	307	SliverList should start to perform layout from the initial child when there is no valid offset	paired-match	upstream-sliver-list-stale-offsets.md
+packages/flutter/test/widgets/repeating_animation_builder_test.dart	10	Repeats animation continuously	paired-match	upstream-repeating-animation-builder.md
+packages/flutter/test/widgets/repeating_animation_builder_test.dart	37	Reverses animation when repeatMode is reverse	paired-match	upstream-repeating-animation-builder.md
+packages/flutter/test/widgets/repeating_animation_builder_test.dart	69	Handles pause and unpause correctly	paired-match	upstream-repeating-animation-builder.md
+packages/flutter/test/widgets/repeating_animation_builder_test.dart	97	Animates even when begin equals end	paired-match	upstream-repeating-animation-builder.md
+packages/flutter/test/widgets/repeating_animation_builder_test.dart	116	Animates when endpoints match but intermediate values change	paired-match	upstream-repeating-animation-builder.md
+packages/flutter/test/widgets/repeating_animation_builder_test.dart	145	Passes child to builder correctly	paired-match	upstream-repeating-animation-builder.md
+packages/flutter/test/widgets/repeating_animation_builder_test.dart	168	Supports animatables without explicit begin/end	paired-match	upstream-repeating-animation-builder.md
+packages/flutter/test/widgets/repeating_animation_builder_test.dart	195	RepeatingAnimationBuilder does not crash at zero area	paired-match	upstream-repeating-animation-builder.md
