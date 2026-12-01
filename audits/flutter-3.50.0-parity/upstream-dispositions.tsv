@@ -8259,3 +8259,4 @@ packages/flutter/test/widgets/sliver_floating_header_test.dart	237	SliverFloatin
 packages/flutter/test/widgets/inherited_theme_test.dart	31	InheritedTheme.captureAll()	paired-match	upstream-inherited-theme-capture.md
 packages/flutter/test/widgets/inherited_theme_test.dart	147	InheritedTheme.captureAll() multiple IconTheme ancestors	paired-match	upstream-inherited-theme-capture.md
 packages/flutter/test/widgets/inherited_theme_test.dart	207	InheritedTheme.captureAll() multiple DefaultTextStyle ancestors	paired-match	upstream-inherited-theme-capture.md
+packages/flutter/test/widgets/localizations_test.dart	14	English translations exist for all WidgetsLocalizations properties	paired-match	upstream-localizations.md#english-defaults-and-live-app-locale-selection

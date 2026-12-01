@@ -27,3 +27,25 @@ The AccessKit test additionally verifies that a native node keeps its
 identity when its pronunciation language changes or clears. The
 application-wide engine/dispatcher notification and mobile native
 pronunciation injection are not part of this comparison.
+
+## English defaults and live app locale selection
+
+Pinned `widgets/localizations_test.dart:14` passes. The native fixture
+compares all fifteen exact strings, including directional reorder labels,
+search announcements, and selection menu labels.
+
+A supplemental pinned app fixture changes host preferences from en-US to
+ar-EG and then to an unsupported locale. The same keyed child switches
+x from 0 to 70 and back in a 110 px view while the resolved locale and
+localized label switch together. A second unsupported preference keeps
+the same resolved fallback and does not rebuild its readers.
+
+Previously, only a generated title or a custom resolver subscribed to
+host locale changes, so the ordinary app left both its label and
+direction stale. The shell now follows the host also when the default
+resolution can change and reuses the existing locale scope when the
+effective locale is unchanged. The single-locale default still needs
+no subscription. These controls do not cover asynchronous delegate
+loading or platform dispatcher notifications.
+
+Seventeen focused runtime and startup-title checks passed.

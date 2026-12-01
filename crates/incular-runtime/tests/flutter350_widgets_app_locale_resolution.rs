@@ -279,3 +279,130 @@ fn bootstrapping_reuses_a_prepared_title_once_for_the_same_mounted_locale() {
         [locale("en-US"), locale("en-GB"), locale("en-US")]
     );
 }
+
+#[test]
+fn ordinary_host_locale_changes_move_directional_layout_and_update_labels() {
+    use incular_config::AlignmentDirectional;
+    use incular_core::Offset;
+    use incular_widgets::{Align, Widget, WidgetsLocalizations};
+
+    struct Catalog([Locale; 2]);
+    impl LocalizationCatalog for Catalog {
+        fn supported_locales(&self) -> &[Locale] {
+            &self.0
+        }
+
+        fn message(&self, locale: &Locale, key: &str) -> Option<&str> {
+            if key != "copyButtonLabel" {
+                return None;
+            }
+            self.0
+                .iter()
+                .position(|entry| entry == locale)
+                .map(|index| ["Copy EN", "Copy AR"][index])
+        }
+    }
+
+    let seen = Rc::new(RefCell::new(None));
+    let reads = Rc::new(Cell::new(0));
+    let home = Builder::new({
+        let seen = seen.clone();
+        let reads = reads.clone();
+        move |context| {
+            reads.set(reads.get() + 1);
+            *seen.borrow_mut() = Some((
+                Localizations::locale_of(context),
+                WidgetsLocalizations::of(context)
+                    .unwrap()
+                    .copy_button_label()
+                    .into_owned(),
+            ));
+            Align::new(
+                AlignmentDirectional::CENTER_START,
+                Widget::from(SizedBox::new().width(40.).height(20.)).with_key("anchored"),
+            )
+            .into()
+        }
+    });
+    let app = WidgetsApp::new(home)
+        .supported_locales([locale("en-US"), locale("ar-EG")])
+        .localization_catalog(Catalog([locale("en-US"), locale("ar-EG")]))
+        .checked_mode_banner(false);
+    let mut runtime = Runtime::new(app.into()).unwrap();
+    let key = "anchored".into();
+    let mut element = None;
+    for (host, effective, x, label) in [
+        ("en-US", "en-US", 0., "Copy EN"),
+        ("ar-EG", "ar-EG", 70., "Copy AR"),
+        ("fr-CA", "en-US", 0., "Copy EN"),
+    ] {
+        runtime.set_environment(RuntimeEnvironment {
+            locales: vec![locale(host)],
+            ..Default::default()
+        });
+        frame(&mut runtime);
+        assert_eq!(*seen.borrow(), Some((locale(effective), label.to_owned())));
+        let found = runtime.tree().element_with_key(&key).unwrap();
+        assert_eq!(*element.get_or_insert(found), found);
+        assert_eq!(
+            runtime
+                .tree()
+                .element_local_to_global(found, Offset::ZERO, None)
+                .unwrap(),
+            Offset::new(x, 45.)
+        );
+    }
+    let unchanged = reads.get();
+    runtime.set_environment(RuntimeEnvironment {
+        locales: vec![locale("de-DE")],
+        ..Default::default()
+    });
+    frame(&mut runtime);
+    assert_eq!(
+        reads.get(),
+        unchanged,
+        "the same fallback must not rebuild locale readers"
+    );
+}
+
+/// localizations_test.dart:14
+#[test]
+fn neutral_english_labels_match_the_pinned_strings() {
+    let labels = incular_widgets::DefaultWidgetsLocalizations::load();
+    assert_eq!(
+        [
+            labels.reorder_item_up(),
+            labels.reorder_item_down(),
+            labels.reorder_item_left(),
+            labels.reorder_item_right(),
+            labels.reorder_item_to_end(),
+            labels.reorder_item_to_start(),
+            labels.search_results_found(),
+            labels.no_results_found(),
+            labels.copy_button_label(),
+            labels.cut_button_label(),
+            labels.paste_button_label(),
+            labels.select_all_button_label(),
+            labels.look_up_button_label(),
+            labels.search_web_button_label(),
+            labels.share_button_label(),
+        ],
+        [
+            "Move up",
+            "Move down",
+            "Move left",
+            "Move right",
+            "Move to the end",
+            "Move to the start",
+            "Search results found",
+            "No results found",
+            "Copy",
+            "Cut",
+            "Paste",
+            "Select all",
+            "Look Up",
+            "Search Web",
+            "Share",
+        ]
+    );
+}

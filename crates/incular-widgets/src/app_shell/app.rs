@@ -1431,26 +1431,48 @@ impl WidgetsApp {
     ) -> Widget {
         let custom_resolver =
             self.locale_list_resolver.is_some() || self.preferred_locale_resolver.is_some();
-        if follow_runtime && (custom_resolver || self.generated_title.is_some()) {
+        // A single supported locale cannot change through the basic
+        // resolver, so ordinary single-locale applications stay static.
+        let changes_default_locale = self.supported_locales.len() != 1;
+        if follow_runtime
+            && (custom_resolver || self.generated_title.is_some() || changes_default_locale)
+        {
             let app = self.clone();
+            let cache_by_locale = !custom_resolver && self.generated_title.is_none();
             // The window needs an initial title before mounting. Use that
             // generated value once if the first view resolves the same locale.
             // Custom locale resolvers have always run only on the live view.
-            let prepared = (bootstrap && !custom_resolver).then(|| {
+            let prerender_title = bootstrap && !custom_resolver && (!is_web || self.has_authored_title());
+            let prepared = prerender_title.then(|| {
                 let locale = resolve_app_locale(&initial, &self.supported_locales);
                 let title = self.resolve_title(locale.as_ref());
                 let _ = self.title_controller.set(&title, opaque_title_color(self.color));
                 (locale, title)
             });
             return Widget::mount_scoped_builder(
-                move |_| PreparedAppTitle(RefCell::new(prepared.clone())),
+                move |_| LiveAppView {
+                    prepared_title: RefCell::new(prepared.clone()),
+                    ordinary_view: RefCell::new(None),
+                },
                 move |state, context| {
                     let mut environment = initial.clone();
                     // Only locale prefs invalidate this shell. A surrounding
                     // MediaQuery or host text scale is not a locale change.
                     environment.locales = context.locales();
-                    let prepared = state.0.borrow_mut().take();
-                    app.build_with_media_query(environment, true, is_web, prepared)
+                    let prepared = state.prepared_title.borrow_mut().take();
+                    if cache_by_locale {
+                        let resolved = resolve_app_locale(&environment, &app.supported_locales);
+                        if let Some((previous, widget)) = state.ordinary_view.borrow().as_ref()
+                            && *previous == resolved
+                        {
+                            return widget.clone();
+                        }
+                        let widget = app.build_with_media_query(environment, true, is_web, prepared);
+                        state.ordinary_view.replace(Some((resolved, widget.clone())));
+                        widget
+                    } else {
+                        app.build_with_media_query(environment, true, is_web, prepared)
+                    }
                 },
             );
         }
@@ -1512,11 +1534,15 @@ impl WidgetsApp {
     }
 }
 
-struct PreparedAppTitle(RefCell<Option<(Option<Locale>, String)>>);
+struct LiveAppView {
+    prepared_title: RefCell<Option<(Option<Locale>, String)>>,
+    ordinary_view: RefCell<Option<(Option<Locale>, Widget)>>,
+}
 
-impl crate::tree::RetainedState for PreparedAppTitle {
+impl crate::tree::RetainedState for LiveAppView {
     fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {
-        self.0.borrow_mut().take();
+        self.prepared_title.borrow_mut().take();
+        self.ordinary_view.borrow_mut().take();
     }
 }
 
