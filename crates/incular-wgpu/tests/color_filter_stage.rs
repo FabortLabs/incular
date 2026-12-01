@@ -257,3 +257,20 @@ fn color_filter_stages_match_the_reference() {
         }
     }
 }
+
+#[test]
+fn affine_src_blend_provenance_is_invisible_to_production_shader() {
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let pixels = [
+        128, 128, 128, 255, 40, 0, 0, 255, 128, 128, 128, 128, 0, 0, 0, 0,
+    ];
+    let source = Color::rgba(0, 255, 0, 255);
+    let named = ColorFilter::mode(source, BlendMode::Src).unwrap();
+    assert_eq!(named.blend_parameters(), Some((source, BlendMode::Src)));
+    let raw = ColorFilter::matrix(named.to_matrix());
+    let gpu_output = filter(&device, &queue, named, &pixels);
+    assert_eq!(gpu_output, filter(&device, &queue, raw, &pixels));
+    assert_eq!(gpu_output, [0, 255, 0, 255].repeat(WIDTH as usize));
+}

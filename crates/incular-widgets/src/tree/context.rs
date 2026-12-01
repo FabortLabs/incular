@@ -354,9 +354,21 @@ impl WidgetTree {
 #[derive(Clone)]
 pub(crate) struct InheritedFocusNode(pub incular_gestures::FocusNode);
 
-pub(crate) struct LayoutConfigurationFailure {
-    pub(crate) widget: &'static str,
-    pub(crate) reason: &'static str,
+pub(crate) enum LayoutConfigurationFailure {
+    Message { widget: &'static str, reason: &'static str },
+    Diagnostic(incular_core::FlutterError),
+}
+
+impl LayoutConfigurationFailure {
+    pub(super) fn to_tree_error(&self) -> TreeError {
+        match self {
+            Self::Message { widget, reason } => TreeError::InvalidWidgetConfiguration {
+                widget,
+                reason: (*reason).to_owned(),
+            },
+            Self::Diagnostic(error) => TreeError::LayoutDiagnostics(error.clone()),
+        }
+    }
 }
 
 /// A borrowed view of the retained inherited environment for one live build

@@ -134,10 +134,28 @@ pub struct DropShadowEffect {
 /// matrix: Flutter's `ColorFilter.linearToSrgbGamma`,
 /// `ColorFilter.srgbToLinearGamma`, and the `ColorFilter.mode` blends no
 /// matrix can express. Matrix-only filters keep their exact meaning.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct ColorFilter {
     matrix: [f32; 20],
-    stage: ColorFilterStage,
+    stage: StoredColorFilterStage,
+}
+
+// An affine mode can preserve its public constructor without increasing
+// the space occupied by the existing color/mode stage payload.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StoredColorFilterStage {
+    None,
+    LinearToSrgbGamma,
+    SrgbToLinearGamma,
+    Blend { color: Color, mode: BlendMode },
+    AffineBlend { color: Color, mode: BlendMode },
+}
+
+impl PartialEq for ColorFilter {
+    fn eq(&self, other: &Self) -> bool {
+        // The execution identity remains unchanged for caches and hashes.
+        self.matrix == other.matrix && self.stage() == other.stage()
+    }
 }
 
 /// A non-affine per-pixel stage of a [`ColorFilter`], applied before the
@@ -242,7 +260,7 @@ impl ColorFilter {
     pub fn matrix(matrix: [f32; 20]) -> Self {
         Self {
             matrix: matrix.map(finite_or_zero),
-            stage: ColorFilterStage::None,
+            stage: StoredColorFilterStage::None,
         }
     }
     /// Builds a filter from Flutter's `ColorFilter.matrix` convention: the
@@ -290,7 +308,7 @@ impl ColorFilter {
             [0., 1., 0., 0., 0.],
             [0., 0., 1., 0., 0.],
         ];
-        Some(match mode {
+        let mut filter = match mode {
             BlendMode::Clear => Self::matrix([0.; 20]),
             BlendMode::Dst => Self::identity(),
             BlendMode::Src => rows(source_rgb, [0., 0., 0., 0., a]),
@@ -316,7 +334,9 @@ impl ColorFilter {
                 [0., 0., 0., a, 0.],
             ),
             _ => return None,
-        })
+        };
+        filter.stage = StoredColorFilterStage::AffineBlend { color, mode };
+        Some(filter)
     }
     /// Flutter's `ColorFilter.mode(color, mode)` for every mode: the exact
     /// matrix of [`Self::mode`] where one exists, otherwise a
@@ -324,7 +344,7 @@ impl ColorFilter {
     #[must_use]
     pub fn blend(color: Color, mode: BlendMode) -> Self {
         Self::mode(color, mode).unwrap_or(Self {
-            stage: ColorFilterStage::Blend { color, mode },
+            stage: StoredColorFilterStage::Blend { color, mode },
             ..Self::identity()
         })
     }
@@ -332,7 +352,7 @@ impl ColorFilter {
     #[must_use]
     pub fn linear_to_srgb_gamma() -> Self {
         Self {
-            stage: ColorFilterStage::LinearToSrgbGamma,
+            stage: StoredColorFilterStage::LinearToSrgbGamma,
             ..Self::identity()
         }
     }
@@ -340,14 +360,30 @@ impl ColorFilter {
     #[must_use]
     pub fn srgb_to_linear_gamma() -> Self {
         Self {
-            stage: ColorFilterStage::SrgbToLinearGamma,
+            stage: StoredColorFilterStage::SrgbToLinearGamma,
             ..Self::identity()
         }
     }
     /// The stage applied before the matrix.
     #[must_use]
     pub const fn stage(self) -> ColorFilterStage {
-        self.stage
+        match self.stage {
+            StoredColorFilterStage::None | StoredColorFilterStage::AffineBlend { .. } => ColorFilterStage::None,
+            StoredColorFilterStage::LinearToSrgbGamma => ColorFilterStage::LinearToSrgbGamma,
+            StoredColorFilterStage::SrgbToLinearGamma => ColorFilterStage::SrgbToLinearGamma,
+            StoredColorFilterStage::Blend { color, mode } => ColorFilterStage::Blend { color, mode },
+        }
+    }
+
+    /// Original color and blend mode, if this filter still has an
+    /// uncomposed blend constructor. Affine modes still execute a matrix.
+    #[must_use]
+    pub fn blend_parameters(self) -> Option<(Color, BlendMode)> {
+        match self.stage {
+            StoredColorFilterStage::AffineBlend { color, mode } => Some((color, mode)),
+            StoredColorFilterStage::Blend { color, mode } if self.matrix == Self::identity().matrix => Some((color, mode)),
+            _ => None,
+        }
     }
     #[must_use]
     pub fn identity() -> Self {
@@ -370,7 +406,7 @@ impl ColorFilter {
     #[must_use]
     pub fn apply(self, rgba: [f32; 4]) -> [f32; 4] {
         let alpha = finite_unit(rgba[3]);
-        let rgba = self.stage.apply(if alpha > f32::EPSILON {
+        let rgba = self.stage().apply(if alpha > f32::EPSILON {
             [
                 finite_unit(rgba[0]),
                 finite_unit(rgba[1]),
@@ -421,13 +457,18 @@ impl ColorFilter {
     /// stage would have to run between two matrices.
     #[must_use]
     pub fn try_then(self, next: Self) -> Option<Self> {
-        if next.stage == ColorFilterStage::None {
-            Some(Self {
-                stage: self.stage,
-                ..self.then_matrix(next)
-            })
+        if next.is_identity() {
+            Some(self)
         } else if self.is_identity() {
             Some(next)
+        } else if next.stage() == ColorFilterStage::None {
+            Some(Self {
+                stage: match self.stage {
+                    StoredColorFilterStage::AffineBlend { .. } => StoredColorFilterStage::None,
+                    stage => stage,
+                },
+                ..self.then_matrix(next)
+            })
         } else {
             None
         }

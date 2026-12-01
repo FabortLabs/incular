@@ -328,9 +328,79 @@ fn decoration_image_description_keeps_provider_alignment_and_scaled_fields() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+fn mirror_without_direction_preserves_the_exact_flutter_paint_diagnostics() {
+    use incular_core::{Color, DiagnosticLevel};
+    use incular_rendering::{BlendMode, ColorFilter};
+    use incular_widgets::ImageConfiguration;
+
+    let mut image = DecorationImage::from_provider(SynchronousTestImageProvider(Ready(
+        incular_widgets::ImageStream::ready(pixels(100, 100)),
+    )));
+    image.color_filter = ColorFilter::mode(Color::rgba(0, 255, 0, 255), BlendMode::Src);
+    image.match_text_direction = true;
+    image.center_slice = Some(rect(10., 20., 30., 40.));
+    image.fit = Some(BoxFit::Contain);
+    image.scale = 0.5;
+    image.opacity = 0.5;
+    image.repeat = incular_widgets::ImageRepeat::RepeatY;
+    image.invert_colors = true;
+    image.is_anti_alias = true;
+    let configuration = ImageConfiguration::empty().size(Size::new(100., 100.));
+    let error = image
+        .validate_paint_configuration(&configuration)
+        .unwrap_err();
+    let diagnostics = error.diagnostics();
+    assert_eq!(diagnostics.len(), 4);
+    assert_eq!(
+        diagnostics[2].to_diagnostics_node().node_type(),
+        "DiagnosticsProperty<DecorationImage>"
+    );
+    assert_eq!(
+        diagnostics[3].to_diagnostics_node().node_type(),
+        "DiagnosticsProperty<ImageConfiguration>"
+    );
+    assert_eq!(
+        error
+            .to_diagnostics_node()
+            .to_string_deep_with_widths(DiagnosticLevel::Info, 640, 640),
+        concat!(
+            "FlutterError\n",
+            "   DecorationImage.matchTextDirection can only be used when a TextDirection is available.\n",
+            "   When DecorationImagePainter.paint() was called, there was no text direction provided in the ImageConfiguration object to match.\n",
+            "   The DecorationImage was:\n",
+            "     DecorationImage(SynchronousTestImageProvider(), ColorFilter.mode(Color(alpha: 1.0000, red: 0.0000, green: 1.0000, blue: 0.0000, colorSpace: ColorSpace.sRGB), BlendMode.src), BoxFit.contain, Alignment.center, centerSlice: Rect.fromLTRB(10.0, 20.0, 40.0, 60.0), ImageRepeat.repeatY, match text direction, scale 0.5, opacity 0.5, FilterQuality.medium, invert colors, use anti-aliasing)\n",
+            "   The ImageConfiguration was:\n",
+            "     ImageConfiguration(size: Size(100.0, 100.0))\n",
+        )
+    );
+    for direction in [
+        incular_config::TextDirection::Ltr,
+        incular_config::TextDirection::Rtl,
+    ] {
+        assert!(
+            image
+                .validate_paint_configuration(&configuration.clone().text_direction(direction))
+                .is_ok()
+        );
+    }
+}
+
+#[test]
+#[cfg(debug_assertions)]
 fn explicit_image_direction_settings_report_a_missing_scope_before_paint() {
     use incular_widgets::internal::TreeError;
-    let mut image = DecorationImage::new(pixels(100, 100));
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct MustNotResolve;
+    impl incular_widgets::ImageProvider for MustNotResolve {
+        fn load(&self) -> Result<ImageHandle, incular_image::ImageError> {
+            panic!("a missing direction must be reported before loading");
+        }
+        fn resolve(&self, _: &incular_widgets::ImageConfiguration) -> incular_widgets::ImageStream {
+            panic!("a missing direction must be reported before resolving");
+        }
+    }
+    let mut image = DecorationImage::from_provider(MustNotResolve);
     image.match_text_direction = true;
     image.center_slice = Some(rect(10., 20., 30., 40.));
     image.fit = Some(BoxFit::Contain);
@@ -349,10 +419,15 @@ fn explicit_image_direction_settings_report_a_missing_scope_before_paint() {
     });
     fn missing_direction(failure: &TreeError) -> bool {
         match failure {
-            TreeError::MissingDirectionality {
-                widget: "DecorationImage",
-                ..
-            } => true,
+            TreeError::LayoutDiagnostics(error) => {
+                error.diagnostics().len() == 4
+                    && error.diagnostics()[0]
+                        .as_str()
+                        .starts_with("DecorationImage.matchTextDirection")
+                    && error.diagnostics()[3]
+                        .as_str()
+                        .contains("size: Size(100.0, 100.0)")
+            }
             TreeError::InvalidGeneratedChild { source, .. } => missing_direction(source),
             _ => false,
         }

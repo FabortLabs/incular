@@ -407,12 +407,28 @@ fn leaf_decoration_image(image: &DecorationImage) -> Widget {
     if !has_logical_alignment && !image.match_text_direction {
         return resolved_decoration_image(image, None);
     }
-    let required = has_logical_alignment || cfg!(debug_assertions) && image.match_text_direction;
     let image = image.clone();
+    if cfg!(debug_assertions) && image.match_text_direction {
+        return crate::LayoutBuilder::new(move |context, constraints| {
+            let direction = context.text_direction();
+            if direction.is_none() {
+                let size = constraints.biggest();
+                let configuration = crate::provider_image::local_image_configuration(
+                    context,
+                    (size.width.is_finite() && size.height.is_finite()).then_some(size),
+                );
+                if let Err(error) = image.validate_paint_configuration(&configuration) {
+                    return Widget::layout_diagnostic_failure(error);
+                }
+            }
+            resolved_decoration_image(&image, direction)
+        })
+        .into();
+    }
     let builder = Builder::new(move |context| {
         resolved_decoration_image(&image, context.text_direction())
     });
-    if required {
+    if has_logical_alignment {
         builder
             .require_directionality(&DirectionRequirement {
                 widget: "DecorationImage",

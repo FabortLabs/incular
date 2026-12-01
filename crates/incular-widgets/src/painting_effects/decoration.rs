@@ -964,6 +964,47 @@ impl DecorationImage {
     }
 }
 
+impl DecorationImage {
+    /// Validates the paint-time configuration before resolving the image.
+    /// The mirror flag requires direction in debug builds even while the
+    /// image is still loading.
+    pub fn validate_paint_configuration(
+        &self,
+        configuration: &incular_image::ImageConfiguration,
+    ) -> Result<(), incular_core::FlutterError> {
+        use incular_core::{
+            DiagnosticLevel, DiagnosticsNode, DiagnosticsProperty, DiagnosticsTreeStyle,
+            ErrorDiagnostic, FlutterError,
+        };
+
+        if !cfg!(debug_assertions) || !self.match_text_direction || configuration.text_direction.is_some() {
+            return Ok(());
+        }
+        let property = |label: &str, value: String, node_type| {
+            let text = format!("{label}: {value}");
+            let node = DiagnosticsNode::property(
+                &DiagnosticsProperty::message_property(label, value)
+                    .style(DiagnosticsTreeStyle::ErrorProperty),
+            )
+            .with_runtime_type(node_type);
+            ErrorDiagnostic::new(text, DiagnosticLevel::Info).with_node(node)
+        };
+        Err(FlutterError::try_from_parts([
+            ErrorDiagnostic::new(
+                "DecorationImage.matchTextDirection can only be used when a TextDirection is available.",
+                DiagnosticLevel::Summary,
+            ),
+            ErrorDiagnostic::new(
+                "When DecorationImagePainter.paint() was called, there was no text direction provided in the ImageConfiguration object to match.",
+                DiagnosticLevel::Info,
+            ),
+            property("The DecorationImage was", self.to_string(), "DiagnosticsProperty<DecorationImage>"),
+            property("The ImageConfiguration was", configuration.to_string(), "DiagnosticsProperty<ImageConfiguration>"),
+        ])
+        .expect("the image diagnostic has exactly one leading summary"))
+    }
+}
+
 impl std::fmt::Display for DecorationImage {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         fn source(
@@ -984,7 +1025,18 @@ impl std::fmt::Display for DecorationImage {
             source(placeholder, formatter)?;
         }
         if let Some(filter) = self.color_filter {
-            write!(formatter, ", {filter:?}")?;
+            if let Some((color, mode)) = filter.blend_parameters() {
+                let mode = format!("{mode:?}");
+                let (first, tail) = mode.split_at(1);
+                write!(
+                    formatter,
+                    ", ColorFilter.mode({}, BlendMode.{}{tail})",
+                    color.diagnostic_text(),
+                    first.to_ascii_lowercase(),
+                )?;
+            } else {
+                write!(formatter, ", {filter:?}")?;
+            }
         }
         if let Some(fit) = self.fit
             && !matches!(

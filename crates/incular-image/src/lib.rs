@@ -136,6 +136,32 @@ pub struct ImageConfiguration {
     pub locale: Option<Locale>,
 }
 
+impl fmt::Display for ImageConfiguration {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut fields = Vec::new();
+        if let Some(bundle) = &self.bundle {
+            fields.push(format!("bundle: {bundle:?}"));
+        }
+        if let Some(scale) = self.target_device_pixel_ratio() {
+            fields.push(format!("devicePixelRatio: {scale:.1}"));
+        }
+        if let Some(locale) = &self.locale {
+            fields.push(format!("locale: {}", locale.id.to_string().replace('-', "_")));
+        }
+        if let Some(direction) = self.text_direction {
+            let direction = match direction {
+                TextDirection::Ltr => "ltr",
+                TextDirection::Rtl => "rtl",
+            };
+            fields.push(format!("textDirection: TextDirection.{direction}"));
+        }
+        if let Some(size) = self.size {
+            fields.push(format!("size: Size({:.1}, {:.1})", size.width, size.height));
+        }
+        write!(formatter, "ImageConfiguration({})", fields.join(", "))
+    }
+}
+
 impl ImageConfiguration {
     #[must_use]
     pub fn new() -> Self {

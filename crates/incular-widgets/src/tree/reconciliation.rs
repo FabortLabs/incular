@@ -2811,10 +2811,7 @@ impl WidgetTree {
         super::builder_diagnostics::validate_layout_builder_child(owner, &child)?;
         if let Some(error) = child.environment_value::<super::context::LayoutConfigurationFailure>()
         {
-            return Err(TreeError::InvalidWidgetConfiguration {
-                widget: error.widget,
-                reason: error.reason.to_owned(),
-            });
+            return Err(error.to_tree_error());
         }
         self.replace_layout_builder_child(element_id, child, previous_child_count)?;
         if flush_dependencies {

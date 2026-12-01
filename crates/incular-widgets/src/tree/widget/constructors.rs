@@ -2371,7 +2371,12 @@ impl Widget {
     #[doc(hidden)]
     #[must_use]
     pub fn layout_configuration_failure(widget: &'static str, reason: &'static str) -> Self {
-        let failure = crate::tree::context::LayoutConfigurationFailure { widget, reason };
+        let failure = crate::tree::context::LayoutConfigurationFailure::Message { widget, reason };
+        Self::environment_scope(failure, crate::SizedBox::shrink().into())
+    }
+
+    pub(crate) fn layout_diagnostic_failure(error: incular_core::FlutterError) -> Self {
+        let failure = crate::tree::context::LayoutConfigurationFailure::Diagnostic(error);
         Self::environment_scope(failure, crate::SizedBox::shrink().into())
     }
 

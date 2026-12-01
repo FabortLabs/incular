@@ -133,9 +133,21 @@ ordinary image footprint or into the rest of its allocated box. Later
 confirmed that the filter must run before geometric coverage, not
 through a hard clip around an isolated image layer.
 
-The directionality error at `:357` is still partial: Incular reports
-a typed image-direction error before painting, but does not reproduce
-Flutter's four ordered diagnostic nodes.
+### Missing direction for a mirroring image
+
+The pinned original at `:357` passed. The checked painter configuration
+reproduces all four ordered diagnostic nodes verbatim, including the
+typed DecorationImage and ImageConfiguration properties and their
+wide wrapped text. A mounted provider verifies the error is delivered
+before loading or resolving its image. Valid LTR and RTL inputs are
+accepted; independent directional alignment still uses its mount-time
+scope check.
+
+Affine color filters retain their supplied mode and color without
+changing their execution stage, equality, or storage size. An actual
+wgpu GL shader readback returns identical RGBA for the named source
+filter and raw matrix, including transparent input. All 35 selected
+native painting, clipping, filter-value, and GPU checks passed.
 
 ## Paint equality and pending error handlers
 
