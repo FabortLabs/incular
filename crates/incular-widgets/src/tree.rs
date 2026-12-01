@@ -321,6 +321,12 @@ pub enum TreeError {
         child_index = .child.0.index()
     )]
     InvalidSemanticTraversalParent { parent: ElementId, child: ElementId },
+    #[error(transparent)]
+    DuplicateChildSemanticsConfiguration(
+        #[from] incular_semantics::DuplicateChildSemanticsConfiguration,
+    ),
+    #[error("the child semantics delegate returned a configuration that was not supplied to it")]
+    ForeignChildSemanticsConfiguration,
     #[error("the source and destination are not in the same render tree")]
     UnrelatedRenderTrees,
     #[error("the element transform includes perspective; use the paint matrix or point conversion")]
@@ -2141,6 +2147,7 @@ pub struct WidgetTree {
     follower_link_geometry_stamp: Option<(u64, u64, u64)>,
     /// Buffers reused by every semantics pass.
     semantics_scratch: semantics::SemanticsScratch,
+    child_configuration_routes: semantics::child_configurations::ChildConfigurationRoutes,
     /// Whether the semantics pass runs; see [`WidgetTree::set_semantics_enabled`].
     semantics_enabled: bool,
     /// The focused editor whose host clipboard permits semantic Paste.
@@ -2406,6 +2413,7 @@ struct TrackedElements {
     transient_portals: BTreeSet<ElementId>,
     semantics_debuggers: BTreeSet<ElementId>,
     semantic_traversal_links: BTreeSet<ElementId>,
+    child_semantics_delegates: BTreeSet<ElementId>,
     /// Elements whose semantics hide the siblings before them. Nearly every
     /// tree has none, which spares the semantics pass a look at each child
     /// of every node it enters.
@@ -2451,6 +2459,11 @@ impl TrackedElements {
             self.semantic_traversal_links.insert(id);
         } else if !self.semantic_traversal_links.is_empty() {
             self.semantic_traversal_links.remove(&id);
+        }
+        if semantics.child_configurations_delegate.is_some() {
+            self.child_semantics_delegates.insert(id);
+        } else if !self.child_semantics_delegates.is_empty() {
+            self.child_semantics_delegates.remove(&id);
         }
         let membership = [
             (
@@ -2619,6 +2632,9 @@ impl TrackedElements {
         }
         if !self.semantic_traversal_links.is_empty() {
             self.semantic_traversal_links.remove(&id);
+        }
+        if !self.child_semantics_delegates.is_empty() {
+            self.child_semantics_delegates.remove(&id);
         }
         if tracked != 0 {
             // Includes both sources and listeners. Conservatively invalidate

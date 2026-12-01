@@ -140,6 +140,7 @@ impl WidgetTree {
             semantics_geometry_stamp: (0, 0, 0),
             follower_link_geometry_stamp: None,
             semantics_scratch: Default::default(),
+            child_configuration_routes: Default::default(),
             semantics_enabled: true,
             semantic_pasteable_editor: None,
             paint_scratch: DisplayList::new(),

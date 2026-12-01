@@ -112,6 +112,7 @@ mod selection;
 mod selection_container;
 mod selection_listener;
 mod semantics;
+mod semantic_child_configurations;
 mod semantics_announcement_host;
 mod semantics_debugger;
 mod shortcut_registry;
@@ -518,6 +519,7 @@ pub use selection::{
 };
 pub use selection_container::{SelectionContainer, SelectionRegistrar, SelectionRegistrarScope};
 pub use selection_listener::SelectionListener;
+pub use semantic_child_configurations::ChildSemanticsConfigurationsDelegate;
 pub use semantics::{BlockSemantics, ExcludeSemantics, MergeSemantics, Semantics};
 pub use semantics_announcement_host::{SemanticsAnnouncementError, SemanticsAnnouncementHost};
 pub use semantics_debugger::{DEFAULT_SEMANTICS_DEBUGGER_NODE_LIMIT, SemanticsDebugger};

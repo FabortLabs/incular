@@ -290,6 +290,7 @@ pub(crate) struct SemanticProperties {
     pub(super) bounds_insets: Option<SemanticBoundsInsets>,
     pub(super) merge_descendants: bool,
     pub(super) tag_for_children: Option<incular_semantics::SemanticsTag>,
+    pub(super) child_configurations_delegate: Option<crate::ChildSemanticsConfigurationsDelegate>,
     pub(super) locale_for_subtree: Option<std::sync::Arc<str>>,
     pub(crate) traversal_parent: Option<std::sync::Arc<str>>,
     pub(crate) traversal_child: Option<std::sync::Arc<str>>,

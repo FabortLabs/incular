@@ -18,6 +18,7 @@ use incular_semantics::{
 };
 use std::{borrow::Cow, rc::Rc};
 
+pub(super) mod child_configurations;
 mod graft;
 pub(super) mod paragraph;
 pub(super) mod table;
@@ -558,6 +559,20 @@ impl WidgetTree {
         {
             return self.semantic_traversal_result();
         }
+        let was_routed = !self.child_configuration_routes.is_empty();
+        if !self.tracked.child_semantics_delegates.is_empty() {
+            match self.prepare_child_configuration_routes() {
+                Ok(routes) => self.child_configuration_routes = routes,
+                Err(error) => {
+                    // Do not publish a partially processed arrangement.
+                    self.semantics_full_pass = true;
+                    return Err(error);
+                }
+            }
+        } else if was_routed {
+            self.child_configuration_routes = Default::default();
+        }
+        let has_child_configurations = !self.child_configuration_routes.is_empty();
         self.refresh_semantics_block_reach();
         let _phase_guard = self.guard_phase_root(FramePhase::Semantics);
         #[cfg(feature = "devtools")]
@@ -569,9 +584,11 @@ impl WidgetTree {
         // subtree. Ordinary semantic updates retain their incremental path.
         self.collect_semantics(
             root,
-            full || has_traversal_links || scratch.traversal_links_last_pass,
+            full || has_traversal_links || scratch.traversal_links_last_pass
+                || has_child_configurations || was_routed,
             &mut scratch,
         );
+        self.child_configuration_routes.promote_siblings(&scratch.builds, &mut scratch.edges);
         let hit_orders = self.graft_semantic_traversal(
             &mut scratch.builds,
             &mut scratch.edges,
@@ -1968,13 +1985,26 @@ impl WidgetTree {
                     }
                 }
             }
-            for &child in self.visible_semantic_children(element, entry).iter() {
-                if explicitly_merges {
-                    self.push_merged_semantics(child, &mut merged);
-                } else if own_text_merge == SemanticTextMerge::NestedLabelAndHint {
-                    self.push_nested_semantic_text(child, &mut merged, &mut merged_hints);
+            let used_delegate =
+                explicitly_merges && self.append_configured_merged_children(element, &mut merged);
+            if !used_delegate {
+                let visible;
+                let children = if own_text_merge == SemanticTextMerge::NestedLabelAndHint
+                    && let Some((merge_up, _, _)) = self.child_configuration_routes.delegate(element)
+                {
+                    merge_up
                 } else {
-                    self.push_compatible_labels(child, &mut merged);
+                    visible = self.visible_semantic_children(element, entry);
+                    &visible
+                };
+                for &child in children {
+                    if explicitly_merges {
+                        self.push_merged_semantics(child, &mut merged);
+                    } else if own_text_merge == SemanticTextMerge::NestedLabelAndHint {
+                        self.push_nested_semantic_text(child, &mut merged, &mut merged_hints);
+                    } else {
+                        self.push_compatible_labels(child, &mut merged);
+                    }
                 }
             }
         }
@@ -2013,7 +2043,7 @@ impl WidgetTree {
                 }
             }
         }
-        let merged_label = (!merged.label.is_empty()).then_some(merged.label);
+        let mut merged_label = (!merged.label.is_empty()).then_some(merged.label);
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
             if explicit.role == SemanticRole::GenericContainer && role.is_some() {
                 // A role-less Semantics wrapper over a widget that has its
@@ -2301,7 +2331,16 @@ impl WidgetTree {
                 actions.push(SemanticActionKind::Custom);
             }
         }
-        if joins_text_merge || outside_semantic_scope {
+        if let Some(members) = self.child_configuration_routes.group(element) {
+            let mut group = MergedSemanticSummary::default();
+            self.append_child_configuration_labels(members, &mut group);
+            merged_label = (!group.label.is_empty()).then_some(group.label);
+            state.text_direction = group.direction.or(state.text_direction);
+            if !group.label_attributes.is_empty() || state.text_attributes.is_some() {
+                Arc::make_mut(state.text_attributes.get_or_insert_with(Arc::default)).label = group.label_attributes;
+            }
+        }
+        if joins_text_merge || outside_semantic_scope || self.child_configuration_routes.omitted(element) {
             role = None;
         }
         if semantic_parent == RETAINED_LIST && role.is_some() != retained {
@@ -3136,6 +3175,10 @@ impl WidgetTree {
         entry: &Element,
         policy: SemanticTextMerge,
     ) -> bool {
+        if self.child_configuration_routes.sibling(element) || self.child_configuration_routes.omitted(element) {
+            return false;
+        }
+        let routed_up = self.child_configuration_routes.merges_up(element);
         if policy == SemanticTextMerge::CompatibleActions {
             return self.compatible_action_fragment_mask(element, entry).is_some();
         }
@@ -3163,7 +3206,7 @@ impl WidgetTree {
         if (properties.merge_inline_paragraph && policy != SemanticTextMerge::CompatibleLabels)
             || !self.can_contribute_merged_semantics(entry)
             || properties.merge_descendants
-            || properties.tag_for_children.is_some()
+            || (!routed_up && properties.tag_for_children.is_some())
             || properties.locale_for_subtree.is_some()
             || properties.description.is_some()
             || properties.callbacks != SemanticCallbacks::default()
@@ -3175,7 +3218,7 @@ impl WidgetTree {
         match properties.explicit.as_deref() {
             Some(explicit) => {
                 if policy == SemanticTextMerge::NestedLabelAndHint {
-                    return is_simple_semantic_text(entry);
+                    return is_simple_semantic_text_with_child_tags(entry, routed_up);
                 }
                 // Incompatible annotations keep their independent node.
                 let state = &explicit.state;
@@ -3316,6 +3359,12 @@ impl WidgetTree {
             return;
         };
         if !self.can_merge_text_fragment(element, entry, SemanticTextMerge::NestedLabelAndHint) {
+            return;
+        }
+        if let Some((merge_up, _, _)) = self.child_configuration_routes.delegate(element) {
+            for &child in merge_up {
+                self.push_nested_semantic_text(child, labels, hints);
+            }
             return;
         }
         let direction = self.semantic_label_direction(element, entry);
@@ -3483,11 +3532,47 @@ impl WidgetTree {
         });
     }
 
+    fn append_child_configuration_labels(&self, members: &[ElementId], merged: &mut MergedSemanticSummary) {
+        for &id in members {
+            let entry = self.element_live(id, "selected child semantics configuration");
+            if let Some(label) = element_own_label(entry) {
+                merged.add_label(
+                    &label,
+                    self.semantic_label_direction(id, entry),
+                    element_label_attributes(entry),
+                );
+            }
+        }
+    }
+
+    fn append_configured_merged_children(
+        &self,
+        element: ElementId,
+        merged: &mut MergedSemanticSummary,
+    ) -> bool {
+        let Some((merge_up, siblings, independent)) = self.child_configuration_routes.delegate(element) else {
+            return false;
+        };
+        self.append_child_configuration_labels(merge_up, merged);
+        for &anchor in siblings {
+            if let Some(group) = self.child_configuration_routes.group(anchor) {
+                self.append_child_configuration_labels(group, merged);
+            }
+        }
+        for &child in independent {
+            self.push_merged_semantics(child, merged);
+        }
+        true
+    }
+
     fn push_merged_semantics(&self, element: ElementId, merged: &mut MergedSemanticSummary) {
         let Some(entry) = self.elements.get(element.0) else {
             return;
         };
         if !self.can_contribute_merged_semantics(entry) {
+            return;
+        }
+        if self.child_configuration_routes.omitted(element) {
             return;
         }
         if entry.widget.semantic_properties().merge_inline_paragraph {
@@ -3567,6 +3652,9 @@ impl WidgetTree {
                 .explicit
                 .as_ref()
                 .and_then(|properties| properties.state.heading_level);
+        }
+        if self.append_configured_merged_children(element, merged) {
+            return;
         }
         for &child in self.visible_semantic_children(element, entry).iter() {
             self.push_merged_semantics(child, merged);
@@ -4721,6 +4809,10 @@ fn can_own_control_relations(entry: &Element) -> bool {
 /// Ordinary unbounded semantics annotations with only a label and/or hint
 /// contribute text without introducing a structural or interactive boundary.
 fn is_simple_semantic_text(entry: &Element) -> bool {
+    is_simple_semantic_text_with_child_tags(entry, false)
+}
+
+fn is_simple_semantic_text_with_child_tags(entry: &Element, allow_child_tags: bool) -> bool {
     let properties = entry.widget.semantic_properties();
     !properties.merge_descendants
         && !properties.block_user_actions
@@ -4739,7 +4831,7 @@ fn is_simple_semantic_text(entry: &Element) -> bool {
                 | WidgetKind::Table { .. }
                 | WidgetKind::IndexedSemantics { .. }
         )
-        && properties.tag_for_children.is_none()
+        && (allow_child_tags || properties.tag_for_children.is_none())
         && properties.locale_for_subtree.is_none()
         && properties.description.is_none()
         && properties.label.is_none()

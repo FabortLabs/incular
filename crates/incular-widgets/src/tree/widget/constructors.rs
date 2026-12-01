@@ -229,6 +229,16 @@ impl Widget {
             .unwrap_or_else(|| DEFAULT.with(|default| *default))
     }
 
+    /// Arranges mergeable child semantics without rebuilding their visuals.
+    #[must_use]
+    pub fn with_child_semantics_configurations_delegate(
+        mut self,
+        delegate: crate::ChildSemanticsConfigurationsDelegate,
+    ) -> Self {
+        self.semantic_properties_mut().child_configurations_delegate = Some(delegate);
+        self
+    }
+
     #[must_use]
     pub(crate) fn with_semantic_child_tag(mut self, tag: incular_semantics::SemanticsTag) -> Self {
         self.semantic_properties_mut().tag_for_children = Some(tag);

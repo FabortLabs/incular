@@ -1,0 +1,160 @@
+//! Mounted counterparts for child semantic configuration routing and rejection.
+use incular_config::{Constraints, TextDirection};
+use incular_core::{Size, time::Instant};
+use incular_semantics::{
+    ChildSemanticsConfigurationsResultBuilder, DuplicateChildSemanticsConfiguration, SemanticsTag,
+};
+use incular_widgets::{
+    ChildSemanticsConfigurationsDelegate, Column, Directionality, MergeSemantics, Semantics,
+    SizedBox, Widget,
+    internal::{TreeError, WidgetTree},
+};
+
+#[derive(Clone, Copy)]
+enum Choice {
+    Siblings,
+    Omit,
+    RepeatedUp,
+    RepeatedAcross,
+}
+
+fn scene(choice: Choice, first_label: &str, merge: bool) -> Widget {
+    let first = SemanticsTag::new("1");
+    let second = SemanticsTag::new("2");
+    let third = SemanticsTag::new("3");
+    let selected = [first.clone(), third.clone()];
+    let annotated = |key: &str, label: &str, tag: SemanticsTag| -> Widget {
+        let widget: Widget = Semantics::new(SizedBox::new().width(100.).height(100.))
+            .label(label)
+            .tag_for_children(tag)
+            .into();
+        widget.with_key(key)
+    };
+    let rows: Widget = Column::new([
+        annotated("first", first_label, first),
+        annotated("second", "2", second),
+        annotated("third", "3", third),
+    ])
+    .into();
+    let rows = rows.with_child_semantics_configurations_delegate(
+        ChildSemanticsConfigurationsDelegate::new(move |configurations| {
+            assert_eq!(configurations.len(), 3);
+            let mut builder = ChildSemanticsConfigurationsResultBuilder::new();
+            if matches!(choice, Choice::RepeatedUp | Choice::RepeatedAcross) {
+                let first = configurations[0].clone();
+                builder.mark_as_merge_up(first.clone());
+                match choice {
+                    Choice::RepeatedUp => builder.mark_as_merge_up(first),
+                    Choice::RepeatedAcross => builder.mark_as_sibling_merge_group([first]),
+                    _ => unreachable!(),
+                }
+            } else {
+                let mut siblings = Vec::new();
+                for config in configurations {
+                    if selected.iter().any(|tag| config.tags_children_with(tag)) {
+                        if matches!(choice, Choice::Siblings) {
+                            siblings.push(config.clone());
+                        }
+                    } else {
+                        builder.mark_as_merge_up(config.clone());
+                    }
+                }
+                if matches!(choice, Choice::Siblings) {
+                    builder.mark_as_sibling_merge_group(siblings);
+                }
+            }
+            builder.build()
+        }),
+    );
+    let parent: Widget = Semantics::new(rows).label("parent").into();
+    if merge {
+        Directionality::new(TextDirection::Ltr, MergeSemantics::new(parent)).into()
+    } else {
+        Directionality::new(TextDirection::Ltr, parent).into()
+    }
+}
+
+fn frame(tree: &mut WidgetTree) -> Result<(), TreeError> {
+    tree.layout(Constraints::tight(Size::new(800., 600.)))?;
+    let _ = tree.update_compositor(Instant::now())?;
+    tree.try_update_semantics()
+}
+
+fn root_labels(tree: &WidgetTree) -> Vec<&str> {
+    tree.semantics()
+        .roots()
+        .iter()
+        .map(|id| {
+            let node = tree.semantics().node(*id).unwrap();
+            assert!(
+                node.children.is_empty(),
+                "expected flat sibling publications"
+            );
+            assert!(node.actions.is_empty());
+            assert_eq!(node.state.text_direction, Some(TextDirection::Ltr));
+            node.label.as_deref().expect("label")
+        })
+        .collect()
+}
+
+#[test]
+fn chosen_merge_up_and_sibling_group_create_two_actual_roots() {
+    let mut tree = WidgetTree::new();
+    tree.mount(scene(Choice::Siblings, "1", false)).unwrap();
+    frame(&mut tree).unwrap();
+    assert_eq!(root_labels(&tree), ["parent\n2", "1\n3"]);
+}
+
+#[test]
+fn unpublished_configurations_disappear_without_removing_the_visual_children() {
+    let mut tree = WidgetTree::new();
+    tree.mount(scene(Choice::Omit, "1", false)).unwrap();
+    frame(&mut tree).unwrap();
+    assert_eq!(root_labels(&tree), ["parent\n2"]);
+    for key in ["first", "second", "third"] {
+        let id = tree
+            .element_with_key(&key.into())
+            .expect("retained visual child");
+        assert_eq!(tree.element_bounds(id).unwrap().size, Size::new(100., 100.));
+    }
+}
+
+#[test]
+fn duplicate_merge_up_fails_before_replacing_the_live_semantic_tree() {
+    rejection(Choice::RepeatedUp);
+}
+
+#[test]
+fn duplicate_across_two_destinations_fails_before_replacing_the_live_semantic_tree() {
+    rejection(Choice::RepeatedAcross);
+}
+
+fn rejection(choice: Choice) {
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(Choice::Omit, "1", false)).unwrap();
+    frame(&mut tree).unwrap();
+    let roots = tree.semantics().roots().to_vec();
+    tree.update(root, scene(choice, "updated", false)).unwrap();
+    assert_eq!(
+        frame(&mut tree),
+        Err(TreeError::DuplicateChildSemanticsConfiguration(
+            DuplicateChildSemanticsConfiguration
+        ))
+    );
+    assert_eq!(tree.semantics().roots(), roots);
+    assert_eq!(root_labels(&tree), ["parent\n2"]);
+}
+
+#[test]
+fn merged_descendants_keep_the_group_in_the_delegate_order_on_update() {
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(Choice::Siblings, "1", true)).unwrap();
+    frame(&mut tree).unwrap();
+    assert_eq!(root_labels(&tree), ["parent\n2\n1\n3"]);
+    let retained = tree.semantics().roots()[0];
+    tree.update(root, scene(Choice::Siblings, "1 updated", true))
+        .unwrap();
+    frame(&mut tree).unwrap();
+    assert_eq!(root_labels(&tree), ["parent\n2\n1 updated\n3"]);
+    assert_eq!(tree.semantics().roots(), [retained]);
+}
