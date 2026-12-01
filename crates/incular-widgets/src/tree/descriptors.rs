@@ -225,20 +225,21 @@ impl Image {
 
     /// Loads a local image on a native host.
     ///
-    /// On the web use an asset or a network image instead; an application
-    /// cannot resolve a local path in the browser's image provider.
+    /// On the web use an asset or a browser-compatible provider instead;
+    /// an application cannot resolve a local path in the browser.
     #[must_use]
     #[track_caller]
     pub fn file(path: impl Into<std::path::PathBuf>) -> crate::ProviderImage {
         assert!(
             !cfg!(target_arch = "wasm32"),
-            "Image.file is not supported on the web. Use Image::asset or Image::network instead."
+            "Image.file is not supported on the web. Use Image::asset or a browser-compatible Image::provider instead."
         );
         Self::provider(crate::FileImage::new(path))
     }
 
-    /// Loads a URL using the application's shared HTTP transport and cache.
+    /// Loads a URL using the native application's shared HTTP transport and cache.
     /// The request can specify extra headers or an intrinsic image scale.
+    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn network(
         loader: &crate::NetworkImageLoader,

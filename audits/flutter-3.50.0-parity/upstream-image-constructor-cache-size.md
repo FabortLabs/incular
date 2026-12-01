@@ -23,3 +23,8 @@ the reference Linux runner. The native file constructor is also shown
 to mount and decode in Incular. The constructor rejects browser file
 paths with guidance toward asset or network images, but this batch did
 not run the browser branch of the upstream case or its native equivalent.
+
+The native HTTP-loader convenience constructor is target gated to match its
+native-only argument types. The web library now builds, and the linked
+WebAssembly browser-history probe runs in Chromium. This does not claim
+that native HTTP loading provides Flutter's web image transport.
