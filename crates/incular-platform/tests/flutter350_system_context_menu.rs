@@ -524,3 +524,75 @@ fn assert_item_title(item: Item) {
     assert_eq!(properties[0]["name"], "title");
     assert_eq!(properties[0]["value"], "my title");
 }
+
+#[test]
+fn every_builtin_system_item_has_the_reference_wire_type_and_title_policy() {
+    let (mut menus, mut wire) = (Menus::default(), Wire::default());
+    let controller = Controller::new();
+    let target = rect(10., 20.);
+    wire.send(
+        menus
+            .show_with_items(
+                &controller,
+                CLIENT,
+                target,
+                vec![
+                    Item::Copy,
+                    Item::Cut,
+                    Item::Paste,
+                    Item::SelectAll,
+                    Item::LookUp("Look Up".into()),
+                    Item::SearchWeb("Search Web".into()),
+                    Item::Share("Share".into()),
+                    Item::LiveText,
+                ],
+            )
+            .unwrap(),
+    );
+    wire.expect(
+        "ContextMenu.showSystemContextMenu",
+        show_args(
+            10.,
+            20.,
+            json!([
+                item("copy"), item("cut"), item("paste"), item("selectAll"),
+                {"type": "lookUp", "callbackId": 0, "title": "Look Up"},
+                {"type": "searchWeb", "callbackId": 0, "title": "Search Web"},
+                {"type": "share", "callbackId": 0, "title": "Share"},
+                item("captureTextFromCamera"),
+            ]),
+        ),
+    );
+}
+
+#[test]
+fn platform_reader_roundtrips_the_live_text_menu_item_without_a_title() {
+    // Flutter's system_context_menu_utils.dart also parses this type in a
+    // test utility. The decoder models the platform reader, not a second
+    // public API for outgoing menu items.
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    #[serde(tag = "type")]
+    enum NativeSelection {
+        #[serde(rename = "captureTextFromCamera")]
+        LiveText,
+    }
+
+    let (mut menus, mut wire) = (Menus::default(), Wire::default());
+    wire.send(
+        menus
+            .show_with_items(
+                &Controller::new(),
+                CLIENT,
+                rect(0., 10.),
+                vec![Item::LiveText],
+            )
+            .unwrap(),
+    );
+    let call = wire.0.pop().unwrap();
+    let payload = call.arguments;
+    let item = payload["items"][0].clone();
+    assert_eq!(
+        serde_json::from_value::<NativeSelection>(item).unwrap(),
+        NativeSelection::LiveText
+    );
+}

@@ -93,3 +93,24 @@ Look Up, Search Web and Share each expose just their supplied title
 as a diagnostic property. No custom callback or platform action is
 invoked by collecting diagnostics. Fourteen focused native context-menu
 tests passed.
+
+## iOS item data and capability query
+
+The twelve item representation, parser, and diagnostics registrations
+at `widgets/system_context_menu_test.dart:558`–`:658` passed. The
+native check sends all eight built-ins through the real system menu
+controller and decodes its outbound method bytes. Copy, Cut, Paste,
+Select All, and Live Text carry no title. Look Up, Search Web, and
+Share preserve their title; the mounted-editor checks above supply the
+default and translated titles through the actual localization path.
+Live Text uses `captureTextFromCamera`, not a custom callback ID.
+A typed test decoder recognizes that tag from the emitted data,
+matching Flutter's test-only reader. The three diagnostic checks read
+the title only; neither showing a menu nor invoking an action is
+required to read its diagnostics.
+
+The iOS variants at :667 and :695 also passed. On a writable mounted
+editor, the native query reports false by default and true only when
+the iOS target and inherited media capability are both present. That
+query and the iOS-platform replay do not require focus or claim to
+show UIKit on Linux.
