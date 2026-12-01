@@ -972,7 +972,7 @@ impl<T> Default for WidgetsAppRouterOptions<T> {
 pub struct WidgetsApp {
     controller: WidgetsAppController,
     environment: Option<RuntimeEnvironment>,
-    title: String,
+    title: Option<String>,
     generated_title: Option<GeneratedTitle>,
     title_controller: TitleController,
     title_sink: Option<Rc<dyn WindowChromeSink>>,
@@ -1006,15 +1006,14 @@ impl WidgetsApp {
     /// defaults and a home widget at `/`.
     #[must_use]
     pub fn new(home: impl Into<Widget>) -> Self {
-        let defaults = ApplicationDefaults::DEFAULT;
         let controller = WidgetsAppController::new();
         controller.set_home_widget(home.into());
         Self {
             controller,
             environment: None,
-            title: defaults.window_title.to_owned(),
+            title: None,
             generated_title: None,
-            title_controller: TitleController::new(defaults.window_title, Color::BLACK),
+            title_controller: TitleController::new("", Color::BLACK),
             title_sink: None,
             color: Color::BLACK,
             supported_locales: default_supported_locales(),
@@ -1157,8 +1156,9 @@ impl WidgetsApp {
     /// Sets the app title used unless `on_generate_title` is supplied.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
-        self.title = title.into();
-        let _ = self.title_controller.set_title(self.title.clone());
+        let title = title.into();
+        let _ = self.title_controller.set_title(title.clone());
+        self.title = Some(title);
         self
     }
 
@@ -1282,13 +1282,14 @@ impl WidgetsApp {
     /// Builds the complete root with an explicit runtime environment.
     #[must_use]
     pub fn build_with_environment(&self, environment: RuntimeEnvironment) -> Widget {
-        self.build_with_media_query(environment, false)
+        self.build_with_media_query(environment, false, cfg!(target_arch = "wasm32"))
     }
 
     fn build_with_media_query(
         &self,
         environment: RuntimeEnvironment,
         follow_runtime: bool,
+        is_web: bool,
     ) -> Widget {
         let environment = environment.normalized();
         let chosen = self.locale_list_resolver.as_ref()
@@ -1303,13 +1304,18 @@ impl WidgetsApp {
             self.report_unsupported_locale(locale);
         }
         let locale = chosen.or_else(|| resolve_app_locale(&environment, &self.supported_locales));
-        let title = locale
-            .as_ref()
-            .and_then(|locale| self.generated_title.as_ref().map(|builder| builder(locale)))
-            .unwrap_or_else(|| self.title.clone());
-        let _ = self
-            .title_controller
-            .set(&title, opaque_title_color(self.color));
+        // An omitted title belongs to the browser host. A caller's explicit
+        // title (including an empty string) or generated title still mounts.
+        let title = (!is_web || self.has_authored_title()).then(|| {
+            let title = locale
+                .as_ref()
+                .and_then(|locale| self.generated_title.as_ref().map(|builder| builder(locale)))
+                .unwrap_or_else(|| self.title.clone().unwrap_or_default());
+            let _ = self
+                .title_controller
+                .set(&title, opaque_title_color(self.color));
+            title
+        });
         let routing = self
             .router_root
             .clone()
@@ -1356,13 +1362,15 @@ impl WidgetsApp {
         } else {
             MediaQuery::new(environment, child).into()
         };
-        let title = Title::simple(title, child).with_controller(self.title_controller.clone());
-        child = if let Some(sink) = self.title_sink.clone() {
-            title.with_sink(sink)
-        } else {
-            title
+        if let Some(title) = title {
+            let title = Title::simple(title, child).with_controller(self.title_controller.clone());
+            child = if let Some(sink) = self.title_sink.clone() {
+                title.with_sink(sink)
+            } else {
+                title
+            }
+            .into_widget();
         }
-        .into_widget();
         if self.show_checked_mode_banner {
             child = CheckedModeBanner::new(child).into();
         }
@@ -1403,7 +1411,16 @@ impl WidgetsApp {
         );
     }
 
-    fn build_view_root(&self, initial: RuntimeEnvironment, follow_runtime: bool) -> Widget {
+    fn has_authored_title(&self) -> bool {
+        self.title.is_some() || self.generated_title.is_some()
+    }
+
+    fn build_view_root(
+        &self,
+        initial: RuntimeEnvironment,
+        follow_runtime: bool,
+        is_web: bool,
+    ) -> Widget {
         if follow_runtime
             && (self.locale_list_resolver.is_some() || self.preferred_locale_resolver.is_some())
         {
@@ -1413,11 +1430,11 @@ impl WidgetsApp {
                 // Only locale prefs invalidate this shell. A surrounding
                 // MediaQuery or host text scale is not a locale change.
                 environment.locales = context.locales();
-                app.build_with_media_query(environment, true)
+                app.build_with_media_query(environment, true, is_web)
             })
             .into();
         }
-        self.build_with_media_query(initial, follow_runtime)
+        self.build_with_media_query(initial, follow_runtime, is_web)
     }
 
     /// Builds with the retained view's live media data, or with the explicit
@@ -1427,6 +1444,7 @@ impl WidgetsApp {
         self.build_view_root(
             self.environment.clone().unwrap_or_default(),
             self.environment.is_none(),
+            cfg!(target_arch = "wasm32"),
         )
     }
 
@@ -1439,17 +1457,26 @@ impl WidgetsApp {
     /// Produces the spec consumed by a runtime bootstrap adapter.
     #[must_use]
     pub fn bootstrap_spec(&self) -> ApplicationBootstrapSpec {
+        self.bootstrap_spec_for_platform(cfg!(target_arch = "wasm32"))
+    }
+
+    fn bootstrap_spec_for_platform(&self, is_web: bool) -> ApplicationBootstrapSpec {
         let mut environment = self.environment.clone().unwrap_or_default().normalized();
         let options = ApplicationBootstrapOptions::default();
         if environment.viewport == Size::ZERO {
             environment.viewport = options.initial_size;
         }
-        let root =
-            self.build_view_root(environment.clone(), self.environment.is_none());
-        let options = ApplicationBootstrapOptions {
-            title: self.title_controller.title(),
-            ..options
+        let root = self.build_view_root(environment.clone(), self.environment.is_none(), is_web);
+        let title = if self.has_authored_title() {
+            self.title_controller.title()
+        } else if is_web {
+            // The web bootstrap leaves an existing document title alone when
+            // given an empty window title. Native windows keep their default.
+            String::new()
+        } else {
+            options.title
         };
+        let options = ApplicationBootstrapOptions { title, ..options };
         ApplicationBootstrapSpec {
             options,
             environment: environment.normalized(),
@@ -1537,4 +1564,99 @@ fn resolve_app_locale(environment: &RuntimeEnvironment, supported: &[Locale]) ->
         return environment.primary_locale().cloned();
     }
     LocaleResolver::resolve_basic(&environment.locales, supported)
+}
+
+#[cfg(test)]
+mod app_title_presence {
+    use super::*;
+    use crate::{TitleData, internal::WidgetTree};
+    use incular_config::Constraints;
+
+    #[derive(Default)]
+    struct Sink(RefCell<Vec<TitleData>>);
+
+    impl WindowChromeSink for Sink {
+        fn set_title(&self, _title: &str) -> bool {
+            unreachable!("the test sink receives complete metadata")
+        }
+
+        fn set_application_switcher_description(
+            &self,
+            current: &TitleData,
+            _previous: Option<&TitleData>,
+        ) {
+            self.0.borrow_mut().push(current.clone());
+        }
+    }
+
+    fn mount(root: Widget) -> WidgetTree {
+        let mut tree = WidgetTree::new();
+        tree.mount(root).unwrap();
+        tree.layout(Constraints::tight(Size::new(100., 60.)))
+            .unwrap();
+        tree
+    }
+
+    #[test]
+    fn an_omitted_title_mounts_natively_but_never_publishes_on_web() {
+        let color = Color::rgba(18, 52, 86, 128);
+        let opaque = Color::rgba(18, 52, 86, 255);
+        let native = Rc::new(Sink::default());
+        let native_spec = WidgetsApp::empty()
+            .builder(|_| crate::Placeholder::new().into())
+            .color(color)
+            .title_sink(native.clone())
+            .bootstrap_spec_for_platform(false);
+        assert_eq!(
+            native_spec.options.title,
+            ApplicationDefaults::DEFAULT.window_title
+        );
+        assert!(mount(native_spec.root).evaluate_application_title().is_none());
+        assert_eq!(
+            *native.0.borrow(),
+            [TitleData {
+                title: String::new(),
+                color: opaque,
+            }]
+        );
+
+        let web = Rc::new(Sink::default());
+        let host = TitleController::new("Host owns this title", Color::WHITE);
+        let original_revision = host.revision();
+        let web_spec = WidgetsApp::empty()
+            .builder(|_| crate::Placeholder::new().into())
+            .color(color)
+            .title_controller(host.clone())
+            .title_sink(web.clone())
+            .bootstrap_spec_for_platform(true);
+        assert!(
+            web_spec.options.title.is_empty(),
+            "do not seed the browser title"
+        );
+        assert!(mount(web_spec.root).evaluate_application_title().is_some());
+        assert!(web.0.borrow().is_empty());
+        assert_eq!(host.revision(), original_revision);
+        assert_eq!(host.title(), "Host owns this title");
+    }
+
+    #[test]
+    fn explicit_empty_and_generated_titles_still_mount_on_web() {
+        for (app, expected) in [
+            (WidgetsApp::empty().title(""), ""),
+            (WidgetsApp::empty().title("Explicit"), "Explicit"),
+            (
+                WidgetsApp::empty()
+                    .title("Fallback")
+                    .on_generate_title(|locale| format!("Locale {locale}")),
+                "Locale en-US",
+            ),
+        ] {
+            let sink = Rc::new(Sink::default());
+            let spec = app.title_sink(sink.clone()).bootstrap_spec_for_platform(true);
+            assert_eq!(spec.options.title, expected);
+            assert!(mount(spec.root).evaluate_application_title().is_none());
+            assert_eq!(sink.0.borrow().len(), 1);
+            assert_eq!(sink.0.borrow()[0].title, expected);
+        }
+    }
 }

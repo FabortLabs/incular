@@ -64,3 +64,34 @@ is invalid, and that a parser without an explicit provider receives
 the default root path. Rust reports a typed configuration error
 instead of throwing during construction. All 19 selected native
 router options, defaults, dispatch, and context checks passed.
+
+## Untitled apps preserve the browser host's title
+
+The unchanged `widgets/app_test.dart:151` passed on both the pinned
+Flutter VM and Chrome headless shell. The same app without a title
+mounts one `Title` natively and none in the browser.
+
+Incular now distinguishes omission from an explicit empty label.
+A native `WidgetsApp` mounts an empty title with an opaque app color
+without giving up Incular's native window bootstrap default. An
+untitled web app mounts no title, does not touch the retained title
+controller or its sink, and does not seed a host title at bootstrap.
+Explicit and generated labels still create the wrapper.
+
+Two focused retained tests and 56 neighboring shell, environment and
+title tests passed. The Incular browser fixture also builds and
+executes actual wasm32 in Chrome. It mounts the public `WidgetsApp`
+and checks that no title is found and an existing document title
+stays unchanged. A small DOM-backed title sink verifies the labels
+sent for explicit empty, nonempty, and generated titles. This checks
+the widget's behavior, not all window-management paths.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
+  upstream widgets/app_test.dart 'Title is not created if title is not passed and kIsWeb'
+CHROME_EXECUTABLE=/path/to/chrome-headless-shell \
+  bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
+  web-app widgets/app_test.dart 'Title is not created if title is not passed and kIsWeb'
+CHROME_EXECUTABLE=/path/to/chrome-headless-shell WASM_BINDGEN=/path/to/wasm-bindgen \
+  bash audits/flutter-3.50.0-parity/run-incular-browser-title.sh
+```
