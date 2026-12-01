@@ -1,0 +1,252 @@
+//! Behavior probes against the pinned widgets/grid_view_test.dart.
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use incular_config::{Constraints, TextDirection};
+use incular_core::{
+    Color, InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
+    PointerSampleMetadata, Rect, Size, time::Instant,
+};
+use incular_rendering::{DisplayList, PaintCommand};
+use incular_runtime::Runtime;
+use incular_widgets::{
+    Builder, Center, Directionality, GridView, ScrollController, SizedBox, SliverGridDelegate,
+    Widget,
+};
+
+const MARK: Color = Color::rgba(0, 255, 0, 255);
+const VIEW: Size = Size {
+    width: 800.,
+    height: 600.,
+};
+
+fn scene(child: impl Into<Widget>) -> Widget {
+    Directionality::new(TextDirection::Ltr, child).into()
+}
+
+fn tile(index: usize) -> Widget {
+    Widget::box_(Size::new(100., 100.), MARK).with_key(index as u64)
+}
+
+struct Probe {
+    runtime: Runtime,
+    now: Instant,
+}
+
+impl Probe {
+    fn new(child: impl Into<Widget>) -> Self {
+        Self {
+            runtime: Runtime::new(scene(child)).unwrap(),
+            now: Instant::now(),
+        }
+    }
+
+    fn frame(&mut self) -> DisplayList {
+        self.runtime
+            .run_frame_at(Constraints::tight(VIEW), self.now)
+            .unwrap()
+            .0
+    }
+
+    fn bounds(&self, id: usize) -> Option<Rect> {
+        let tree = self.runtime.tree();
+        tree.element_bounds(tree.element_with_key(&(id as u64).into())?)
+    }
+
+    fn visible(&self, id: usize) -> bool {
+        self.bounds(id)
+            .is_some_and(|rect| rect.intersects(Rect::from_origin_size(Offset::ZERO, VIEW)))
+    }
+
+    fn drag_y(&mut self, distance: f32, duration: Duration) {
+        let start = Offset::new(400., 300.);
+        let event = |p: &mut Self, phase, fraction| {
+            let _ = p.runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer: 1,
+                    device: 0,
+                    kind: PointerDeviceKind::Touch,
+                    buttons: if phase == PointerPhase::Up {
+                        0
+                    } else {
+                        PRIMARY_POINTER_BUTTON
+                    },
+                    button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                    sample: PointerSampleMetadata::EMPTY,
+                    phase,
+                    position: start + Offset::new(0., distance * fraction),
+                },
+                p.now,
+            );
+        };
+        event(self, PointerPhase::Down, 0.);
+        for index in 1..=50 {
+            self.now += duration / 50;
+            event(self, PointerPhase::Move, index as f32 / 50.);
+            if index % 5 == 0 {
+                self.frame();
+            }
+        }
+        event(self, PointerPhase::Up, 1.);
+        self.frame();
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..300 {
+            self.now += Duration::from_millis(16);
+            self.frame();
+            if !self.runtime.frame_requested() {
+                return;
+            }
+        }
+        panic!("grid did not settle");
+    }
+}
+
+#[test]
+fn an_empty_grid_mounts_without_painting_or_scroll_extent() {
+    let controller = ScrollController::new();
+    let grid = GridView::count(4, [] as [Widget; 0])
+        .drag_start_behavior(incular_core::DragStartBehavior::Down)
+        .controller(controller.clone());
+    let mut p = Probe::new(grid);
+    let list = p.frame();
+    assert!(
+        list.commands()
+            .iter()
+            .all(|c| !matches!(c, PaintCommand::Rect { color, .. } if *color == MARK))
+    );
+    assert_eq!(controller.max_offset(), 0.);
+}
+
+#[test]
+fn one_line_grid_paints_only_two_children_with_no_cache() {
+    let grid = GridView::count(2, (0..4).map(tile)).cache_extent(0.);
+    let mut p = Probe::new(Center::new(SizedBox::new().height(200.).child(grid)));
+    let list = p.frame();
+    let commands = list
+        .commands()
+        .iter()
+        .filter(|c| {
+            matches!(c,
+                PaintCommand::Rect { color, .. } if *color == MARK
+            )
+        })
+        .count();
+    assert_eq!(commands, 2);
+}
+
+#[test]
+fn shrink_wrapped_builder_only_shows_the_first_three_rows() {
+    let grid = GridView::builder(20, SliverGridDelegate::fixed_cross_axis_count(4), tile)
+        .shrink_wrap(true);
+    let mut p = Probe::new(grid);
+    p.frame();
+    assert!(p.visible(0) && p.visible(11));
+    assert!(!p.visible(12));
+}
+
+#[test]
+fn shrink_wrapped_builder_with_no_count_continues_after_a_touch_drag() {
+    let controller = ScrollController::new();
+    let grid = GridView::builder_unbounded(SliverGridDelegate::fixed_cross_axis_count(4), tile)
+        .shrink_wrap(true)
+        .controller(controller.clone());
+    let mut p = Probe::new(grid);
+    p.frame();
+    assert!(p.visible(0) && p.visible(11));
+    p.drag_y(-300., Duration::from_millis(300));
+    p.now += Duration::from_millis(200);
+    p.frame();
+    assert!(controller.offset() > 0.);
+    assert!(p.visible(13));
+}
+
+#[test]
+fn a_null_returning_grid_builder_replaces_unknown_extent_with_the_last_row() {
+    let controller = ScrollController::new();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let grid = GridView::builder_unbounded(
+        SliverGridDelegate::fixed_cross_axis_count(3)
+            .cross_axis_spacing(16.)
+            .main_axis_spacing(16.),
+        {
+            let seen = seen.clone();
+            move |index| {
+                seen.borrow_mut().push(index);
+                (index < 12).then(|| tile(index))
+            }
+        },
+    )
+    .controller(controller.clone());
+    let mut p = Probe::new(grid);
+    p.settle();
+    let unknown_bound = controller.max_offset();
+    // Flutter publishes positive infinity here; the native lazy-slot
+    // representation still exposes a very large finite provisional bound.
+    assert!(unknown_bound.is_finite() && unknown_bound > 1_000_000.);
+    assert_eq!(controller.offset(), 0.);
+    assert!(!seen.borrow().contains(&12));
+    p.drag_y(-1300., Duration::from_secs(13));
+    p.settle();
+    assert!(seen.borrow().contains(&12));
+    assert_eq!(controller.max_offset(), 472.);
+    assert_eq!(controller.offset(), 472.);
+}
+
+fn changing_grid_delegate(before: SliverGridDelegate, after: SliverGridDelegate) {
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let build_grid = |delegate| -> Widget {
+        GridView::new(
+            delegate,
+            (0..40).map(|index| {
+                let built = built.clone();
+                Builder::new(move |_| {
+                    built.borrow_mut().push(index);
+                    tile(index)
+                })
+            }),
+        )
+        .into()
+    };
+    let mut p = Probe::new(build_grid(before));
+    p.frame();
+    assert_eq!(p.bounds(4).unwrap().size, Size::new(200., 200.));
+    assert_eq!(
+        *built.borrow(),
+        (0..20).collect::<Vec<_>>(),
+        "initial cache sequence"
+    );
+    assert_eq!(
+        (0..40).filter(|i| p.visible(*i)).collect::<Vec<_>>(),
+        (0..12).collect::<Vec<_>>()
+    );
+    built.borrow_mut().clear();
+    let root = p.runtime.tree().root().unwrap();
+    p.runtime
+        .schedule_update(root, scene(build_grid(after)))
+        .unwrap();
+    p.frame();
+    assert_eq!(p.bounds(3).unwrap().size, Size::new(400., 400.));
+    assert!(!p.visible(4));
+    assert_eq!(
+        *built.borrow(),
+        (0..6).collect::<Vec<_>>(),
+        "native rebuild skips the old, newly excluded cache entries"
+    );
+}
+
+#[test]
+fn fixed_cross_axis_count_relayout_updates_visible_and_cached_tiles() {
+    changing_grid_delegate(
+        SliverGridDelegate::fixed_cross_axis_count(4),
+        SliverGridDelegate::fixed_cross_axis_count(2),
+    );
+}
+
+#[test]
+fn maximum_cross_axis_extent_relayout_updates_visible_and_cached_tiles() {
+    changing_grid_delegate(
+        SliverGridDelegate::max_cross_axis_extent(200.),
+        SliverGridDelegate::max_cross_axis_extent(400.),
+    );
+}

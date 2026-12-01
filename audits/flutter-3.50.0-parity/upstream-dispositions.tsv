@@ -7721,3 +7721,10 @@ packages/flutter/test/widgets/ensure_visible_test.dart	772	ListView ensureVisibl
 packages/flutter/test/widgets/ensure_visible_test.dart	808	ListView ensureVisible Axis.vertical reverse	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
 packages/flutter/test/widgets/ensure_visible_test.dart	884	ListView ensureVisible Axis.horizontal reverse	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
 packages/flutter/test/widgets/ensure_visible_test.dart	967	ensureVisible	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
+packages/flutter/test/widgets/grid_view_test.dart	49	Empty GridView	paired-match	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	273	GridView - change crossAxisCount	paired-mismatch	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	372	GridView - change maxChildCrossAxisExtent	paired-mismatch	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	445	One-line GridView paints	paired-match	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	525	GridView.builder control test	paired-match	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	544	GridView.builder with undefined itemCount	paired-match	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	918	SliverGrid sets correct extent for null returning builder delegate	paired-mismatch	upstream-grid-view-geometry-and-laziness.md
