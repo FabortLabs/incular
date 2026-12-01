@@ -3523,6 +3523,8 @@ pub(super) struct PaddingRenderSliver {
     pub(super) padding: crate::EdgeInsetsGeometry,
     pub(super) safe_padding: Option<SliverSafePadding>,
     pub(super) resolved_main_axis: Option<SliverPaddingExtents>,
+    #[cfg(debug_assertions)]
+    pub(super) debug_padding: Option<(Rect, Option<Rect>)>,
 }
 
 impl RenderSliver for PaddingRenderSliver {
@@ -3584,7 +3586,16 @@ impl RenderSliver for PaddingRenderSliver {
         self.inner.borrow().child_count()
     }
 
+    #[cfg(debug_assertions)]
+    fn debug_padding_region(&self) -> Option<(Rect, Option<Rect>)> {
+        self.debug_padding
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+        #[cfg(debug_assertions)]
+        {
+            self.debug_padding = None;
+        }
         let padding = if let Some(SliverSafePadding { minimum, edges, .. }) = self.safe_padding {
             let safe = constraints.safe_insets.normalized();
             EdgeInsets::only(
@@ -3729,6 +3740,26 @@ impl RenderSliver for PaddingRenderSliver {
             has_visual_overflow: inner_geometry.has_visual_overflow,
             scroll_offset_correction: None,
         };
+        #[cfg(debug_assertions)]
+        {
+            let axis = constraints.axis;
+            let outer = Rect::from_origin_size(
+                incular_core::Offset::ZERO,
+                axis.size(paint_extent, constraints.cross_axis_extent),
+            );
+            let inner = (inner_geometry.paint_extent > 0. && reduced_cross > 0.).then(|| {
+                let before_physical = if super::sliver_paint_geometry::is_reversed(constraints) {
+                    after_paint_extent
+                } else {
+                    before_paint_extent
+                };
+                Rect::from_origin_size(
+                    axis.offset(before_physical, cross_before(axis, padding)),
+                    axis.size(inner_geometry.paint_extent, reduced_cross),
+                )
+            });
+            self.debug_padding = Some((outer, inner));
+        }
         layout
     }
 
@@ -4345,6 +4376,10 @@ impl RenderSliver for WidgetWrapRenderSliver {
 pub(super) struct SequenceRenderSliver {
     pub(super) children: Vec<RefCell<Box<dyn RenderSliver>>>,
     reveal_geometry: RefCell<Vec<SliverRevealGeometry>>,
+    #[cfg(debug_assertions)]
+    debug_padding_sources: Cell<bool>,
+    #[cfg(debug_assertions)]
+    debug_padding_regions: RefCell<Vec<(Rect, Option<Rect>)>>,
     main_axis_group: bool,
 }
 
@@ -4354,6 +4389,10 @@ impl SequenceRenderSliver {
         Self {
             children: children.into_iter().map(RefCell::new).collect(),
             reveal_geometry,
+            #[cfg(debug_assertions)]
+            debug_padding_sources: Cell::new(false),
+            #[cfg(debug_assertions)]
+            debug_padding_regions: RefCell::new(Vec::new()),
             main_axis_group: false,
         }
     }
@@ -4423,6 +4462,11 @@ impl SequenceRenderSliver {
         // `layout_offset` is the paint/layout cursor. They intentionally
         // diverge when a sliver is pinned, overlaps content, or has already
         // moved past the trailing edge of the viewport.
+        #[cfg(debug_assertions)]
+        {
+            self.debug_padding_sources.set(false);
+            self.debug_padding_regions.borrow_mut().clear();
+        }
         let initial_layout_offset = 0.;
         let mut layout_offset = initial_layout_offset;
         let mut remaining_cache_extent = constraints.remaining_cache_extent;
@@ -4525,6 +4569,25 @@ impl SequenceRenderSliver {
             } else {
                 -scroll_offset + initial_layout_offset + parked
             };
+            #[cfg(debug_assertions)]
+            if let Some((outer, inner)) = sliver.borrow().debug_padding_region() {
+                self.debug_padding_sources.set(true);
+                if geometry.visible {
+                    let axis = constraints.axis;
+                    let main = if super::sliver_paint_geometry::is_reversed(sliver_constraints) {
+                        constraints.viewport_main_axis_extent
+                            - sliver_paint_offset
+                            - geometry.paint_extent
+                    } else {
+                        sliver_paint_offset
+                    };
+                    if main.is_finite() {
+                        let offset = axis.offset(main, 0.);
+                        let place = |rect: Rect| Rect::from_origin_size(rect.origin + offset, rect.size);
+                        self.debug_padding_regions.borrow_mut().push((place(outer), inner.map(place)));
+                    }
+                }
+            }
             children.reserve(layout.children.len());
             for mut child in layout.children {
                 child.id = SliverChildId::scoped(sliver_index, child.id);
@@ -5643,6 +5706,21 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
+    #[cfg(debug_assertions)]
+    fn has_debug_padding_sources(&self) -> bool {
+        self.center.is_leading() && self.sequence.borrow().debug_padding_sources.get()
+    }
+
+    #[cfg(debug_assertions)]
+    fn visit_debug_padding(&self, visit: &mut dyn FnMut(Rect, Option<Rect>)) {
+        if self.center.is_leading() {
+            let sequence = self.sequence.borrow();
+            for &(outer, inner) in sequence.debug_padding_regions.borrow().iter() {
+                visit(outer, inner);
+            }
+        }
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         let sequence = self.sequence.borrow();
         self.center.is_leading() && matches!(sequence.children.as_slice(), [child]

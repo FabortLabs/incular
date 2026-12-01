@@ -277,6 +277,13 @@ pub trait RenderSliver {
         None
     }
 
+    /// Local outside and child rectangles from the most recent layout.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    fn debug_padding_region(&self) -> Option<(Rect, Option<Rect>)> {
+        None
+    }
+
     /// Flutter RenderSliverPadding.beforePadding, when applicable.
     fn before_padding(&self) -> Option<f32> {
         self.padding_extents().map(|padding| padding.before)
@@ -496,6 +503,13 @@ pub(crate) trait SliverViewportDelegate {
         options: &ShowOnScreen,
     ) -> Option<Rect>;
     fn revision(&self) -> u64;
+    #[cfg(debug_assertions)]
+    fn has_debug_padding_sources(&self) -> bool {
+        false
+    }
+    #[cfg(debug_assertions)]
+    fn visit_debug_padding(&self, _visit: &mut dyn FnMut(Rect, Option<Rect>)) {}
+
     fn sliver_count(&self) -> usize;
     fn sliver_pads_ends(&self, _index: usize) -> Option<bool> {
         None

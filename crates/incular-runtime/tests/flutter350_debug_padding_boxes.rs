@@ -114,3 +114,170 @@ fn mounted_padding_debug_paint_distinguishes_an_empty_box_from_an_occupied_one()
         Some(Size::new(30., 25.))
     );
 }
+
+#[test]
+fn reversed_padding_slivers_paint_their_physical_debug_ring_without_a_normal_border() {
+    use incular_config::{Axis, TextDirection};
+    use incular_widgets::{
+        CustomScrollView, Directionality, Sliver, SliverPadding, SliverToBoxAdapter,
+    };
+
+    let frame = Constraints::tight(Size::new(800., 600.));
+    for (axis, in_padding, in_child, outside) in [
+        (
+            Axis::Vertical,
+            Offset::new(3., 540.),
+            Offset::new(22., 540.),
+            Offset::new(3., 510.),
+        ),
+        (
+            Axis::Horizontal,
+            Offset::new(738., 3.),
+            Offset::new(745., 20.),
+            Offset::new(710., 20.),
+        ),
+    ] {
+        let body = SliverToBoxAdapter::new(ColoredBox::new(Color::BLACK, SizedBox::square(40.)));
+        let padding = SliverPadding::new(EdgeInsets::from_ltrb(12., 10., 24., 30.), body);
+        let view = CustomScrollView::new([Box::new(padding) as Box<dyn Sliver>])
+            .scroll_direction(axis)
+            .reverse(true);
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+        let (normal, _) = runtime.run_frame(frame).unwrap();
+        assert!(overlay_colors(&normal).is_empty());
+        let before = runtime.tree().diagnostics().layouts;
+
+        runtime.set_debug_paint_padding(true);
+        let (diagnostic, _) = runtime.run_frame(frame).unwrap();
+        assert_eq!(runtime.tree().diagnostics().layouts, before);
+        assert_eq!(overlay_colors(&diagnostic), [FILL_INK, OUTLINE_INK]);
+        let fills: Vec<_> = diagnostic
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::FillPath {
+                    path,
+                    brush: Brush::Solid(FILL_INK),
+                    fill_rule,
+                } => Some((path, *fill_rule)),
+                _ => None,
+            })
+            .collect();
+        let [(ring, rule)] = fills.as_slice() else {
+            panic!("one laid out sliver ring expected")
+        };
+        assert_eq!(*rule, FillRule::EvenOdd);
+        assert!(ring.contains(in_padding, *rule));
+        assert!(!ring.contains(in_child, *rule));
+        assert!(!ring.contains(outside, *rule));
+
+        runtime.set_debug_paint_padding(false);
+        let (normal, _) = runtime.run_frame(frame).unwrap();
+        assert!(overlay_colors(&normal).is_empty());
+        assert_eq!(runtime.tree().diagnostics().layouts, before);
+    }
+}
+
+#[test]
+fn sliver_padding_ring_follows_a_partial_scroll_and_never_leaks_into_normal_paint() {
+    use incular_config::TextDirection;
+    use incular_widgets::{
+        CustomScrollView, Directionality, ScrollController, Sliver, SliverPadding,
+        SliverToBoxAdapter,
+    };
+
+    let controller = ScrollController::new();
+    let body =
+        SliverToBoxAdapter::new(ColoredBox::new(Color::BLACK, SizedBox::new().height(1000.)));
+    let padding = SliverPadding::new(EdgeInsets::from_ltrb(12., 10., 24., 30.), body);
+    let view = CustomScrollView::new([Box::new(padding) as Box<dyn Sliver>])
+        .controller(controller.clone());
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+    let frame = Constraints::tight(Size::new(800., 600.));
+    runtime.run_frame(frame).unwrap();
+    assert!(controller.jump_to(6.));
+    let (normal, _) = runtime.run_frame(frame).unwrap();
+    assert!(overlay_colors(&normal).is_empty());
+
+    let in_fill = |picture: &DisplayList, point| {
+        picture.commands().iter().any(|command| {
+            matches!(command,
+            PaintCommand::FillPath { path, brush: Brush::Solid(FILL_INK), fill_rule }
+                if path.contains(point, *fill_rule))
+        })
+    };
+    runtime.set_debug_paint_padding(true);
+    let (partly_visible, _) = runtime.run_frame(frame).unwrap();
+    assert!(in_fill(&partly_visible, Offset::new(40., 2.)));
+    assert!(!in_fill(&partly_visible, Offset::new(40., 6.)));
+    assert!(in_fill(&partly_visible, Offset::new(4., 40.)));
+
+    assert!(controller.jump_to(11.));
+    let (past_the_top_padding, _) = runtime.run_frame(frame).unwrap();
+    assert!(!in_fill(&past_the_top_padding, Offset::new(40., 2.)));
+    assert!(in_fill(&past_the_top_padding, Offset::new(4., 40.)));
+
+    runtime.set_debug_paint_padding(false);
+    let (normal, _) = runtime.run_frame(frame).unwrap();
+    assert!(overlay_colors(&normal).is_empty());
+}
+
+#[test]
+fn a_reversed_sliver_debug_ring_tracks_child_resize_inside_the_same_viewport() {
+    use incular_config::TextDirection;
+    use incular_widgets::{
+        CustomScrollView, Directionality, ScrollController, Sliver, SliverPadding,
+        SliverToBoxAdapter,
+    };
+    let controller = ScrollController::new();
+    let scene = |height| {
+        let body = SliverToBoxAdapter::new(ColoredBox::new(
+            Color::BLACK,
+            SizedBox::new().height(height),
+        ));
+        let padding = SliverPadding::new(EdgeInsets::from_ltrb(12., 10., 24., 30.), body);
+        let view = CustomScrollView::new([Box::new(padding) as Box<dyn Sliver>])
+            .controller(controller.clone())
+            .reverse(true);
+        Directionality::new(TextDirection::Ltr, view).into()
+    };
+    let frame = Constraints::tight(Size::new(800., 600.));
+    let mut runtime = Runtime::new(scene(40.)).unwrap();
+    runtime.set_debug_paint_padding(true);
+    let (before, _) = runtime.run_frame(frame).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let lease = controller.attachment_id();
+    let point = Offset::new(3., 510.);
+    let covered = |picture: &DisplayList| {
+        picture.commands().iter().any(|command| {
+            matches!(command,
+            PaintCommand::FillPath { path, brush: Brush::Solid(FILL_INK), fill_rule }
+                if path.contains(point, *fill_rule))
+        })
+    };
+    assert!(!covered(&before));
+    runtime.schedule_update(root, scene(60.)).unwrap();
+    let (after, _) = runtime.run_frame(frame).unwrap();
+    assert_eq!(controller.attachment_id(), lease);
+    assert_eq!(controller.offset(), 0.);
+    assert!(covered(&after));
+}
+
+#[test]
+fn a_childless_padding_sliver_paints_only_its_gray_debug_extent() {
+    use incular_widgets::{CustomScrollView, Sliver, SliverPadding};
+
+    let padding = SliverPadding::empty(EdgeInsets::all(10.));
+    let scene = CustomScrollView::new([Box::new(padding) as Box<dyn Sliver>]);
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    let frame = Constraints::tight(Size::new(800., 600.));
+    let (normal, _) = runtime.run_frame(frame).unwrap();
+    assert!(overlay_colors(&normal).is_empty());
+    runtime.set_debug_paint_padding(true);
+    let (diagnostic, _) = runtime.run_frame(frame).unwrap();
+    assert_eq!(overlay_colors(&diagnostic), [SPACING_INK]);
+    assert!(diagnostic.commands().iter().any(|command| matches!(command,
+        PaintCommand::Rect { rect, color } if *color == SPACING_INK
+            && *rect == Rect::from_origin_size(Offset::ZERO, Size::new(800., 20.)))));
+}

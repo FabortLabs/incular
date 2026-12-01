@@ -579,6 +579,8 @@ impl From<ReorderableList> for Widget {
                 padding: padding.into(),
                 safe_padding: None,
                 resolved_main_axis: None,
+                #[cfg(debug_assertions)]
+                debug_padding: None,
             });
         }
         let inherit = value

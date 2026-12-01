@@ -556,7 +556,7 @@ impl WidgetTree {
         }
     }
 
-    /// Toggles debug bounds and padding rings for mounted padding boxes.
+    /// Toggles debug padding rings for mounted boxes and padding slivers.
     /// This does not invalidate layout or apply to release painting.
     pub fn set_debug_paint_padding(&mut self, enabled: bool) -> bool {
         #[cfg(debug_assertions)]
@@ -568,18 +568,61 @@ impl WidgetTree {
                 .renders
                 .iter()
                 .filter_map(|(id, node)| {
-                    matches!(node.object.kind(), RenderKind::Padding { .. })
-                        .then_some(RenderObjectId(id))
+                    match node.object.kind() {
+                        RenderKind::Padding { .. } => true,
+                        RenderKind::SliverViewport { config } => {
+                            config.delegate.has_debug_padding_sources()
+                                || node.object.layers.has_debug_foreground_picture()
+                        }
+                        _ => false,
+                    }
+                    .then_some(RenderObjectId(id))
                 })
                 .collect();
             for id in targets {
-                self.mark_render_paint(id);
+                self.refresh_debug_padding_target(id);
             }
             true
         }
         #[cfg(not(debug_assertions))]
         {
             let _ = enabled;
+            false
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn refresh_debug_padding_target(&mut self, id: RenderObjectId) {
+        let stale_sliver = self.renders.get(id.0).is_some_and(|node| {
+            let RenderKind::SliverViewport { config } = node.object.kind() else {
+                return false;
+            };
+            self.viewport_needs_debug_padding(config)
+                && self.element_for_render(id).and_then(|element| {
+                    self.elements.get(element.0)?.scrolling_state.as_ref()?.sliver_layout_offset
+                }).is_some_and(|offset| offset != config.controller.offset())
+        });
+        if stale_sliver {
+            // While the overlay was off, the cache could have scrolled
+            // by compositor translation without updating visible insets.
+            self.mark_render_dirty(id, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+        } else {
+            self.mark_render_paint(id);
+        }
+    }
+
+    pub(super) fn viewport_needs_debug_padding(
+        &self,
+        config: &crate::scrolling::SliverViewportConfig,
+    ) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            (self.debug_paint_padding || self.debug_paint_size)
+                && config.delegate.has_debug_padding_sources()
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = config;
             false
         }
     }
@@ -605,7 +648,7 @@ impl WidgetTree {
                     .then_some(RenderObjectId(id))
             }).collect::<Vec<_>>();
             for id in changed {
-                self.mark_render_paint(id);
+                self.refresh_debug_padding_target(id);
             }
             true
         }
@@ -2202,6 +2245,10 @@ impl WidgetTree {
                 RenderKind::Padding { padding } if self.debug_paint_padding => Some(*padding),
                 _ => None,
             };
+            let debug_sliver_padding = matches!(
+                kind.as_ref(),
+                RenderKind::SliverViewport { config } if self.viewport_needs_debug_padding(config)
+            );
             let debug_size = self.debug_paint_size && size.width > 1. && size.height > 1.;
             let debug_baselines = self.debug_paint_baselines
                 && size.width > 0.
@@ -2211,6 +2258,7 @@ impl WidgetTree {
                 || existing
                 || clip_outline.is_some()
                 || debug_padding.is_some()
+                || debug_sliver_padding
                 || debug_size
                 || debug_baselines
             {
@@ -2221,6 +2269,13 @@ impl WidgetTree {
                 }
                 if let Some(padding) = debug_padding {
                     self.paint_debug_padding_box(id, bounds, padding, &mut picture);
+                }
+                if debug_sliver_padding && let RenderKind::SliverViewport { config } = kind.as_ref() {
+                    let mut canvas = incular_rendering::Canvas::default();
+                    config.delegate.visit_debug_padding(&mut |outer, inner| {
+                        incular_rendering::debug_paint_padding(&mut canvas, outer, inner);
+                    });
+                    picture.extend_from(&canvas.finish());
                 }
                 if overflow {
                     self.paint_debug_overflow_indicator(id, &kind, size, &mut picture);

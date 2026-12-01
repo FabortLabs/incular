@@ -1193,6 +1193,8 @@ fn list_view_widget(value: ListView) -> Widget {
             geometry_only: true,
         }),
         resolved_main_axis: None,
+        #[cfg(debug_assertions)]
+        debug_padding: None,
     });
     let semantic_child_count = value.semantic_child_count.or_else(|| {
         if unbounded {
@@ -1806,6 +1808,8 @@ fn grid_view_widget(value: GridView) -> Widget {
             padding: padding.into(),
             safe_padding: None,
             resolved_main_axis: None,
+            #[cfg(debug_assertions)]
+            debug_padding: None,
         });
     }
     let semantic_child_count = sliver.child_count();

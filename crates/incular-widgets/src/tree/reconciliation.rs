@@ -2986,6 +2986,7 @@ impl WidgetTree {
                 (delegate_changed
                     || (scroll_changed
                         && (may_change_fit_clip
+                            || self.viewport_needs_debug_padding(config)
                             || config.delegate.scroll_layout_dependency()
                                 == crate::scrolling::SliverScrollDependency::ScrollOffset
                             || !self.sliver_cache_window_is_covered(

@@ -546,6 +546,8 @@ impl Sliver for SliverPadding {
             padding: self.padding,
             safe_padding: None,
             resolved_main_axis: None,
+            #[cfg(debug_assertions)]
+            debug_padding: None,
         })
     }
 }
@@ -3185,6 +3187,8 @@ impl Sliver for SliverSafeArea {
                 geometry_only: false,
             }),
             resolved_main_axis: None,
+            #[cfg(debug_assertions)]
+            debug_padding: None,
         })
     }
 }

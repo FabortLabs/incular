@@ -4955,6 +4955,7 @@ impl WidgetTree {
                                     .is_some_and(|ids| !ids.is_empty())
                             });
                         if has_overlay_children
+                            || self.viewport_needs_debug_padding(&config)
                             || config.delegate.scroll_layout_dependency()
                                 == crate::scrolling::SliverScrollDependency::ScrollOffset
                         {

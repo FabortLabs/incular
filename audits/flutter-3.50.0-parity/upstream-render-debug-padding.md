@@ -28,7 +28,7 @@ cargo test --locked --offline -j1 -p incular-rendering \
   --test flutter350_debug_padding -- --test-threads=1
 ```
 
-## Mounted boxes and slivers
+## Mounted boxes and slivers before the reversed-sliver follow-up
 
 `Padding` can now omit its child without a dummy render object. The same
 mounted box reserves 30×25 for asymmetric insets alone, becomes 60×47
@@ -58,3 +58,30 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_debug_padding_boxes --test flutter350_rendering_pipeline \
   --test flutter350_sliver_layoutbuilder_parity -- --test-threads=1
 ```
+
+
+## Reversed sliver physical padding
+
+The pinned :159 and :181 originals passed. An authored Flutter probe
+also checks the physical UP and LEFT origins (0, 520) and (724, 0)
+in an 800 × 600 viewport. Asymmetric insets put the child at (12, 10)
+inside either sliver, rather than swapping the physical edges.
+
+The native viewport originally emitted no sliver ring at all. It now
+records laid-out sliver and child paint rectangles and feeds them to
+the existing even-odd padding helper. Runtime display-list checks
+cover opaque-blue outline and translucent fill, the untouched child
+hole, and points outside the sliver. Normal paint contains neither
+diagnostic path. Rebuilding at a new child height changes the bounds
+without replacing the viewport, and a childless sliver emits only its
+gray padding rectangle. The forward-scroll control checks that the
+top strip shrinks from 10 to 4 pixels and then disappears while the
+side stays visible. Toggling the overlay does not request a layout
+when the saved geometry is already current.
+
+This pairs the two reversed-padding registrations for ordinary
+viewport slivers. The blurred green axis guides used in :85/:123
+remain separate; those registrations are still partial. Centered
+and nested virtual wrapper placement is not claimed by these tests.
+
+Both originals, the two authored Flutter controls, and 24 focused native tests passed.

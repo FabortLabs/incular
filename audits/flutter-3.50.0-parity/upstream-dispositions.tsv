@@ -5957,8 +5957,8 @@ packages/flutter/test/rendering/debug_test.dart	242	debugAssertAllRenderVarsUnse
 packages/flutter/test/rendering/debug_test.dart	56	debugPaintPadding	paired-match	upstream-render-debug-padding.md
 packages/flutter/test/rendering/debug_test.dart	85	debugPaintPadding from render objects	partial-match	upstream-render-debug-padding.md#mounted-boxes-and-slivers
 packages/flutter/test/rendering/debug_test.dart	123	debugPaintPadding from render objects	partial-match	upstream-render-debug-padding.md#mounted-boxes-and-slivers
-packages/flutter/test/rendering/debug_test.dart	159	debugPaintPadding from render objects with inverted direction vertical	reference-ran-incular-open	upstream-render-debug-padding.md#mounted-boxes-and-slivers
-packages/flutter/test/rendering/debug_test.dart	181	debugPaintPadding from render objects with inverted direction horizontal	reference-ran-incular-open	upstream-render-debug-padding.md#mounted-boxes-and-slivers
+packages/flutter/test/rendering/debug_test.dart	159	debugPaintPadding from render objects with inverted direction vertical	paired-match	upstream-render-debug-padding.md#reversed-sliver-physical-padding
+packages/flutter/test/rendering/debug_test.dart	181	debugPaintPadding from render objects with inverted direction horizontal	paired-match	upstream-render-debug-padding.md#reversed-sliver-physical-padding
 packages/flutter/test/painting/image_provider_network_image_test.dart	51	Expect thrown exception with statusCode - evicts from cache and drains	paired-match	upstream-network-image.md
 packages/flutter/test/painting/image_provider_network_image_test.dart	96	Expect thrown exception with statusCode - evicts from cache and drains, when using ResizeImage	paired-match	upstream-network-image.md
 packages/flutter/test/painting/image_provider_network_image_test.dart	145	Uses the HttpClient provided by debugNetworkImageHttpClientProvider if set	partial-match	upstream-network-image.md

@@ -740,6 +740,17 @@ impl WidgetTree {
                     });
                     observer.did_finish_layout(first, last);
                 }
+                #[cfg(debug_assertions)]
+                if self.viewport_needs_debug_padding(config)
+                    || ((self.debug_paint_padding || self.debug_paint_size)
+                        && self.render_live(id, "debug sliver viewport remains live")
+                            .object.layers.has_debug_foreground_picture())
+                {
+                    // Extents can change without changing the viewport size
+                    // or scroll transform. Replace its retained debug picture
+                    // after the final sliver layout, not during a trial pass.
+                    self.mark_render_paint(id);
+                }
                 self.diagnostics.lazy_layouts += 1;
                 (size, ChildOffsets::default())
             }

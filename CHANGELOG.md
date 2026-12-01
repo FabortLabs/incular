@@ -755,6 +755,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Opt-in debug padding draws the physical padding of reversed slivers
+  without adding a border to normal painting.
+
 - A zero-height ListView no longer leaks its pending PageStorage offset
   to a different view that later attaches to the same controller.
 
