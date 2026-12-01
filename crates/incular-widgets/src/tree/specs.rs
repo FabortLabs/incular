@@ -893,6 +893,7 @@ pub(crate) enum WidgetKind {
     SemanticsDebugger {
         label_style: Box<TextStyle>,
         max_nodes: usize,
+        input: Rc<crate::semantics_debugger::SemanticsDebuggerInput>,
         child: Widget,
     },
     Image {

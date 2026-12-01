@@ -7847,5 +7847,10 @@ packages/flutter/test/widgets/semantics_debugger_test.dart	24	SemanticsDebugger 
 packages/flutter/test/widgets/semantics_debugger_test.dart	57	SemanticsDebugger draw persistent color based on structure	paired-mismatch	upstream-semantics-debugger-basics.md
 packages/flutter/test/widgets/semantics_debugger_test.dart	79	SemanticsDebugger reparents subtree	paired-match	upstream-semantics-debugger-basics.md
 packages/flutter/test/widgets/semantics_debugger_test.dart	513	SemanticsDebugger label style is used in the painter.	paired-match	upstream-semantics-debugger-basics.md
-packages/flutter/test/widgets/semantics_debugger_test.dart	554	SemanticsDebugger turns on semantics.	partial-match	upstream-semantics-debugger-basics.md
+packages/flutter/test/widgets/semantics_debugger_test.dart	554	SemanticsDebugger turns on semantics.	paired-match	upstream-semantics-debugger-basics.md
 packages/flutter/test/widgets/semantics_debugger_test.dart	566	SemanticsDebugger does not crash at zero area	paired-match	upstream-semantics-debugger-basics.md
+packages/flutter/test/widgets/semantics_debugger_test.dart	165	SemanticsDebugger interaction test	paired-match	upstream-semantics-debugger-basics.md#accessibility-action-routing
+packages/flutter/test/widgets/semantics_debugger_test.dart	201	SemanticsDebugger interaction test - negative	paired-match	upstream-semantics-debugger-basics.md#accessibility-action-routing
+packages/flutter/test/widgets/semantics_debugger_test.dart	239	SemanticsDebugger scroll test	paired-match	upstream-semantics-debugger-basics.md#accessibility-action-routing
+packages/flutter/test/widgets/semantics_debugger_test.dart	296	SemanticsDebugger long press	paired-match	upstream-semantics-debugger-basics.md#accessibility-action-routing
+packages/flutter/test/widgets/semantics_debugger_test.dart	318	SemanticsDebugger slider	paired-match	upstream-semantics-debugger-basics.md#accessibility-action-routing

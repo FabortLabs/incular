@@ -489,6 +489,7 @@ pub struct Runtime {
     #[cfg(not(target_arch = "wasm32"))]
     file_image_worker: incular_image::FileImageWorker,
     semantics_activation: Option<Rc<crate::semantics_activation::SemanticsActivation>>,
+    debugger_semantics_handle: Option<crate::SemanticsHandle>,
     semantic_owners_retired: u64,
     pub(crate) environment: Rc<RefCell<RuntimeEnvironment>>,
     lifecycle: ApplicationLifecycle,
@@ -862,6 +863,7 @@ impl Runtime {
             #[cfg(debug_assertions)]
             debug_disable_physical_shape_layers: false,
             semantics_activation: None,
+            debugger_semantics_handle: None,
             semantic_owners_retired: 0,
             warm_up_frame: None,
             first_frame,
@@ -1249,6 +1251,24 @@ impl Runtime {
         if let Some(activation) = &self.semantics_activation {
             scope.unregister(activation);
             self.sync_semantics_activation();
+        }
+    }
+
+    fn sync_semantics_debugger_handle(&mut self) {
+        if self.tree.has_semantics_debugger() {
+            if self.debugger_semantics_handle.is_none() {
+                self.debugger_semantics_handle = Some(self.semantics_activation().acquire());
+            }
+        } else {
+            self.debugger_semantics_handle = None;
+        }
+    }
+
+    fn dispatch_semantics_debugger_actions(&mut self) {
+        if self.tree.has_semantics_debugger() {
+            for (position, action) in self.tree.take_semantics_debugger_actions() {
+                self.dispatch_semantic_action_at(position, action);
+            }
         }
     }
 
@@ -3120,6 +3140,7 @@ impl Runtime {
         );
         let previous_clock = self.input_clock.replace(event.time);
         let result = self.handle_pointer_input(event, true, measured_delta);
+        self.dispatch_semantics_debugger_actions();
         self.settle_drag_keyboard_dismissal();
         self.input_clock = previous_clock;
         self.pending_event_processing_us = self
@@ -3145,6 +3166,7 @@ impl Runtime {
         let started = incular_core::time::Instant::now();
         self.advance_text_history_clock(self.input_now());
         let target = self.handle_input_inner(event);
+        self.dispatch_semantics_debugger_actions();
         self.settle_drag_keyboard_dismissal();
         self.pending_event_processing_us = self
             .pending_event_processing_us
@@ -7093,6 +7115,7 @@ impl Runtime {
         // Deadline callbacks can invalidate widgets. Deliver them before
         // rebuilding so a stationary press shows a tooltip on the due frame.
         let gesture_timers_live = self.tree.pump_gesture_timers(now);
+        self.dispatch_semantics_debugger_actions();
         let tooltip_timers_live = self.tree.pump_tooltip_timers(now);
         self.flush_text_editing_callback_errors();
         let runtime_messages = message_span.elapsed_us();
@@ -7281,6 +7304,7 @@ impl Runtime {
         });
         let _semantics_guard = tracing::info_span!("incular.semantics").entered();
         let semantics_span = profiling::PhaseSpan::start();
+        self.sync_semantics_debugger_handle();
         self.sync_semantics_activation();
         self.sync_semantic_clipboard();
         self.sync_platform_view_semantics();

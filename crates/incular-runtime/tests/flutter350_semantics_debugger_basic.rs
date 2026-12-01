@@ -162,8 +162,21 @@ fn custom_label_style_reaches_painted_debugger_glyphs() {
 fn a_debugger_keeps_the_graph_available_without_a_platform_listener() {
     let mut runtime = Runtime::new(debugger(label("Hello World"))).unwrap();
     runtime.set_platform_semantics_enabled(false);
+    assert!(!runtime.semantics_enabled());
     frame(&mut runtime);
+    assert!(runtime.semantics_enabled());
+    assert!(runtime.semantics_owner().is_some());
     assert!(labels(&runtime).iter().any(|label| label == "Hello World"));
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(
+            root,
+            Directionality::new(TextDirection::Ltr, SizedBox::shrink()).into(),
+        )
+        .unwrap();
+    frame(&mut runtime);
+    assert!(!runtime.semantics_enabled());
+    assert!(runtime.semantics_owner().is_none());
 }
 
 #[test]

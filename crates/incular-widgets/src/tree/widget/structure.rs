@@ -1022,13 +1022,15 @@ impl PartialEq for WidgetKind {
                     label_style: a,
                     max_nodes: b,
                     child: c,
+                    input,
                 },
                 Self::SemanticsDebugger {
                     label_style: d,
                     max_nodes: e,
                     child: f,
+                    input: newer,
                 },
-            ) => a == d && b == e && c == f,
+            ) => a == d && b == e && c == f && Rc::ptr_eq(input, newer),
             (
                 Self::Overflow {
                     min_width: a,

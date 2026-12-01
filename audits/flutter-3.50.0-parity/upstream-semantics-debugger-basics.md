@@ -19,8 +19,25 @@ semantic tree and flattened paint commands:
   frameworks but differ. Incular still uses its translucent depth
   palette over the retained child rather than Flutter's opaque seeded
   white-fill visualization. This is a paired appearance difference.
-- **:554:** Native collection already keeps the live graph available
-  with the platform listener disabled. Exposing activation through
-  the public semantics owner is tracked separately (partial).
+- **:554:** Mounting the debugger keeps the live graph and public
+  semantics owner available with the platform listener disabled.
+  Unmounting releases that owner when nothing else is using it.
 
 All eight focused native checks pass.
+
+## Accessibility action routing
+
+The unchanged upstream interaction, negative interaction, scroll,
+long-press, and slider registrations (:165, :201, :239, :296, :318)
+pass. Mounted native tests prove that a debugger tap invokes the
+semantic callback at the point instead of its background raw tap.
+An excluded child receives neither callback. An isolated 650ms press
+invokes only the long-press semantic action.
+
+A 200px vertical pan at 200px/s advances or returns one 480px semantic
+page in the 600px viewport; the same horizontal movement does not
+change a vertical list's offset. A horizontal fling on an adjustable
+node decreases its value from 0.5 to 0.4 once. All pointers use the
+existing retained gesture recognizers rather than a separate debugger
+gesture timer. Thirteen debugger checks and 28 neighboring acquisition,
+tap-region, and custom semantics action tests pass.

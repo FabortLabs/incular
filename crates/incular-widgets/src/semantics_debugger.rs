@@ -1,7 +1,35 @@
 //! Retained semantic-tree visualization widget.
 
-use crate::Widget;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use incular_core::Offset;
+use incular_semantics::SemanticAction;
+
+use crate::{GestureDetector, HitTestBehavior, Listener, Widget};
 use incular_text::TextStyle;
+
+#[derive(Default)]
+pub(crate) struct SemanticsDebuggerInput {
+    current: Cell<Option<Offset>>,
+    pending: RefCell<Vec<(Offset, SemanticAction)>>,
+}
+
+impl SemanticsDebuggerInput {
+    fn actions(&self, actions: impl IntoIterator<Item = SemanticAction>) {
+        if let Some(position) = self.current.take() {
+            self.pending
+                .borrow_mut()
+                .extend(actions.into_iter().map(|action| (position, action)));
+        }
+    }
+
+    pub(crate) fn drain_into(&self, actions: &mut Vec<(Offset, SemanticAction)>) {
+        actions.append(&mut self.pending.borrow_mut());
+    }
+}
 
 /// Maximum number of semantic nodes a debugger overlay will draw by default.
 pub const DEFAULT_SEMANTICS_DEBUGGER_NODE_LIMIT: usize = 10_000;
@@ -11,7 +39,8 @@ pub const DEFAULT_SEMANTICS_DEBUGGER_NODE_LIMIT: usize = 10_000;
 /// The debugger is transparent to the semantic tree it visualizes. Its
 /// overlay is emitted after the child display list, so labels and nested
 /// outlines remain visible even when the child is cached in a compositor
-/// picture layer.
+/// picture layer. Pointer gestures inside the debugger are translated
+/// into accessibility actions instead of reaching the underlying controls.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticsDebugger {
     child: Widget,
@@ -61,6 +90,57 @@ impl SemanticsDebugger {
 
 impl From<SemanticsDebugger> for Widget {
     fn from(value: SemanticsDebugger) -> Self {
-        Widget::semantics_debugger(value.label_style, value.max_nodes, value.child)
+        Widget::with_mounted_value(
+            || Rc::new(SemanticsDebuggerInput::default()),
+            move |input, _| {
+                let observed = Widget::semantics_debugger(
+                    value.label_style.clone(),
+                    value.max_nodes,
+                    value.child.clone(),
+                    input.clone(),
+                );
+                let down = input.clone();
+                let cancel = input.clone();
+                let listener = Listener::new(observed)
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_pointer_down(move |event| down.current.set(Some(event.position)))
+                    .on_pointer_cancel(move |_| cancel.current.set(None));
+                let tap = input.clone();
+                let long_press = input.clone();
+                let pan = input.clone();
+                GestureDetector::new(listener)
+                    .exclude_from_semantics(true)
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap(move || tap.actions([SemanticAction::Activate]))
+                    .on_long_press(move || long_press.actions([SemanticAction::LongPress]))
+                    .on_pan_end(move |details| {
+                        let speed = details.velocity.pixels_per_second;
+                        match speed.x.abs().partial_cmp(&speed.y.abs()) {
+                            Some(std::cmp::Ordering::Greater) => {
+                                if speed.x < 0. {
+                                    pan.actions([
+                                        SemanticAction::Decrement,
+                                        SemanticAction::ScrollLeft,
+                                    ]);
+                                } else {
+                                    pan.actions([
+                                        SemanticAction::Increment,
+                                        SemanticAction::ScrollRight,
+                                    ]);
+                                }
+                            }
+                            Some(std::cmp::Ordering::Less) => {
+                                pan.actions([if speed.y < 0. {
+                                    SemanticAction::ScrollUp
+                                } else {
+                                    SemanticAction::ScrollDown
+                                }]);
+                            }
+                            _ => {}
+                        }
+                    })
+                    .into()
+            },
+        )
     }
 }

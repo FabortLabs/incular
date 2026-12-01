@@ -1,5 +1,6 @@
 //! Display-list painting, compositing, hit testing, and scrollbar geometry.
 
+use incular_semantics::SemanticAction;
 use super::*;
 use std::fmt::Write as _;
 
@@ -1033,6 +1034,7 @@ impl WidgetTree {
                 kind,
                 WidgetKind::IgnorePointer { ignoring: true, .. }
                     | WidgetKind::AbsorbPointer { absorbing: true, .. }
+                    | WidgetKind::SemanticsDebugger { .. }
             ) {
                 return false;
             }
@@ -1374,7 +1376,7 @@ impl WidgetTree {
                 Some(WidgetKind::AbsorbPointer {
                     absorbing: true,
                     ..
-                })
+                } | WidgetKind::SemanticsDebugger { .. })
             )
         {
             if !half_open_hit(node.size, point - self.hit_origin(id, node, origin)) {
@@ -2281,6 +2283,29 @@ impl WidgetTree {
         }
     }
 
+    /// Whether a debugger is mounted and needs an accessibility owner.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_semantics_debugger(&self) -> bool {
+        !self.tracked.semantics_debuggers.is_empty()
+    }
+
+    /// Returns actions from recognised debugger gestures, without holding
+    /// references into the widget arena while callbacks are dispatched.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn take_semantics_debugger_actions(&self) -> Vec<(Offset, SemanticAction)> {
+        let mut actions = Vec::new();
+        for &id in &self.tracked.semantics_debuggers {
+            if let Some(element) = self.elements.get(id.0)
+                && let WidgetKind::SemanticsDebugger { input, .. } = element.widget.kind()
+            {
+                input.drain_into(&mut actions);
+            }
+        }
+        actions
+    }
+
     pub(super) fn semantics_debugger_config(&self) -> Option<(TextStyle, usize)> {
         self.tracked.semantics_debuggers.iter().find_map(|id| {
             let element = self.elements.get(id.0)?;
@@ -2510,7 +2535,7 @@ impl WidgetTree {
             Some(WidgetKind::IgnorePointer { ignoring: true, .. }) => return None,
             Some(WidgetKind::AbsorbPointer {
                 absorbing: true, ..
-            }) => {
+            } | WidgetKind::SemanticsDebugger { .. }) => {
                 return half_open_hit(node.size, point - self.hit_origin(id, node, origin))
                     .then_some(id);
             }

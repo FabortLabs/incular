@@ -1013,12 +1013,14 @@ impl Widget {
         label_style: TextStyle,
         max_nodes: usize,
         child: Self,
+        input: Rc<crate::semantics_debugger::SemanticsDebuggerInput>,
     ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::SemanticsDebugger {
                 label_style: Box::new(label_style),
                 max_nodes,
+                input,
                 child,
             },
             semantics: None,
