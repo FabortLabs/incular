@@ -106,6 +106,15 @@ struct ViewportLifecycle {
     on_detach: Option<ViewportLifecycleCallback>,
 }
 
+/// Failure to perform an operation that requires a live scroll viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ScrollControllerError {
+    /// No scroll view owns this controller, even if headless metrics exist.
+    #[error("ScrollController not attached to any scroll views.")]
+    NoAttachedPosition,
+}
+
 /// Cloneable state for a logical vertical scroll position.
 #[derive(Clone)]
 pub struct ScrollController {
@@ -752,6 +761,20 @@ impl ScrollController {
         self.state.borrow().metric_attachment.is_some()
     }
 
+    /// Verifies that this controller has a live position. In Incular the
+    /// controller is also the position handle; headless metrics do not make
+    /// it an attached position.
+    pub fn try_position(&self) -> Result<&Self, ScrollControllerError> {
+        self.has_clients()
+            .then_some(self)
+            .ok_or(ScrollControllerError::NoAttachedPosition)
+    }
+
+    /// Reads the current offset only while a viewport is attached.
+    pub fn try_offset(&self) -> Result<f32, ScrollControllerError> {
+        Ok(self.try_position()?.offset())
+    }
+
     /// Whether the current position exposes its measured content dimensions.
     ///
     /// A fresh attachment is not ready until it publishes geometry. A
@@ -926,6 +949,12 @@ impl ScrollController {
         }
         self.interrupt_active_activity_for_jump();
         self.jump_to_position(offset)
+    }
+
+    /// Jumps like [`Self::jump_to`], but rejects an unattached controller
+    /// before changing its position, activity, or pending work.
+    pub fn try_jump_to(&self, offset: f32) -> Result<bool, ScrollControllerError> {
+        Ok(self.try_position()?.jump_to(offset))
     }
 
     fn nested_command_targets(&self, offset: f32) -> Option<Vec<(Self, f32)>> {
@@ -1213,6 +1242,17 @@ impl ScrollController {
         let (completion, signal) = ScrollAnimationCompletion::pending();
         self.queue_animation(offset, duration, curve, Some(signal));
         completion
+    }
+
+    /// Animates an attached position, returning its completion handle.
+    /// An unattached controller neither starts nor queues an animation.
+    pub fn try_animate_to(
+        &self,
+        offset: f32,
+        duration: std::time::Duration,
+        curve: incular_animation::Curve,
+    ) -> Result<ScrollAnimationCompletion, ScrollControllerError> {
+        Ok(self.try_position()?.animate_to_completion(offset, duration, curve))
     }
 
     /// Runs an absolute position simulation on this mounted scroll position.

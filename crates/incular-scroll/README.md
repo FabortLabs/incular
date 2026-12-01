@@ -15,6 +15,14 @@ deterministic scrollbar geometry. `incular-widgets` owns `ScrollView`, lazy
 viewports, and sliver descriptions, adapting them to these values without a
 reverse dependency.
 
+## Attachment-aware commands
+
+`try_position`, `try_offset`, `try_jump_to`, and `try_animate_to`
+require a live viewport. They return
+`ScrollControllerError::NoAttachedPosition` before attachment and after
+detachment. A controller with headless metrics still has no viewport.
+The position-level methods remain available for headless use.
+
 ## Opt-in restoration
 
 `ScrollController::restored(scope, key)` and

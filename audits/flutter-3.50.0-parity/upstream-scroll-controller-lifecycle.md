@@ -12,11 +12,20 @@ checks that the retired driver completes and cannot publish into the
 next frame. It does not reinterpret a valid transient tick preceding
 disposal as a stale callback.
 
-The pinned no-position read/write and multi-position write tests also
-ran, but are not paired here. Incular's current controller stores one
-position and its viewport lease, while Flutter also exposes a controller
-that can fan writes out to multiple positions. Keep the existing lease
-safety separate from a future multi-position controller surface.
+## Rejecting commands without a position
+
+The pinned :195 and :242 originals pass. Incular's checked controller
+operations return `NoAttachedPosition` with the same diagnostic rather
+than relying on a debug-only assertion. The mounted native control
+rejects a jump and a driven scroll before the first frame, attaches
+at offset zero (neither rejected request leaked), performs both motions
+successfully, then rejects the same operations again after removal.
+The existing lower-level offset and motion methods still support
+headless position state.
+
+This does not establish multi-position parity. Incular's current
+controller holds one viewport lease. Flutter distinguishes ambiguous
+reads from valid fan-out writes on a controller with multiple positions.
 
 ## Updating a mounted grid's column count
 

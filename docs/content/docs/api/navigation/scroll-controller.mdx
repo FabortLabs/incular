@@ -11,12 +11,19 @@ Keep the controller outside rebuilds to preserve position.
 | `ScrollController::new()` | Constructor | Holds pixel position |
 | `jump_to(px)` | Command | Immediate jump |
 | `animate_to(px, dur, curve)` | Command | Animated scroll |
-| `position()` | Query | [`ScrollMetrics`](/docs/api/navigation/scroll-controller): pixels, viewport, range |
+| `metrics()` | Query | [`ScrollMetrics`](/docs/api/navigation/scroll-controller): pixels, viewport, range |
+| `try_position()`, `try_offset()` | Query | Require an attached viewport |
+| `try_jump_to(px)`, `try_animate_to(px, dur, curve)` | Command | Require an attached viewport; animation returns a completion handle |
 | [`ClampingScrollPhysics`](/docs/api/navigation/scroll-controller) | Policy | Hard stop at edges |
 | [`BoundaryPhysics`](/docs/api/navigation/scroll-controller) | Policy | Custom boundary behavior |
 | [`SnapPhysics`](/docs/api/navigation/scroll-controller) | Policy | Snap to item/page boundaries |
 
 ## ScrollController
+
+Use the `try_*` methods when a command or read should fail with
+`ScrollControllerError::NoAttachedPosition` if the view has not mounted or
+has already been removed. Use `with_initial_scroll_offset` to set the startup
+position before a viewport attaches, not a checked jump.
 
 ```rust
 use incular::prelude::*;

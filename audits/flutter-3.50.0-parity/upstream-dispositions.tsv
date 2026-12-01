@@ -4820,8 +4820,8 @@ packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	823	updat
 packages/flutter/test/widgets/editable_text_test.dart	7186	text selection handle visibility RTL	paired-match	upstream-right-aligned-selection-handles.md
 packages/flutter/test/widgets/editable_text_test.dart	6979	text selection handle visibility	paired-match	upstream-selection-handle-viewport.md
 packages/flutter/test/widgets/scroll_controller_test.dart	176	DrivenScrollActivity ending after dispose	paired-match	upstream-scroll-controller-lifecycle.md
-packages/flutter/test/widgets/scroll_controller_test.dart	195	Read operations on ScrollControllers with no positions fail	reference-ran-incular-open	upstream-scroll-controller-lifecycle.md
-packages/flutter/test/widgets/scroll_controller_test.dart	242	Write operations on ScrollControllers with no positions fail	reference-ran-incular-open	upstream-scroll-controller-lifecycle.md
+packages/flutter/test/widgets/scroll_controller_test.dart	195	Read operations on ScrollControllers with no positions fail	paired-match	upstream-scroll-controller-lifecycle.md#rejecting-commands-without-a-position
+packages/flutter/test/widgets/scroll_controller_test.dart	242	Write operations on ScrollControllers with no positions fail	paired-match	upstream-scroll-controller-lifecycle.md#rejecting-commands-without-a-position
 packages/flutter/test/widgets/scroll_controller_test.dart	254	Write operations on ScrollControllers with more than one position do not throw	reference-ran-incular-open	upstream-scroll-controller-lifecycle.md
 packages/flutter/test/widgets/scroll_controller_test.dart	327	keepScrollOffset	paired-match	upstream-scroll-page-storage.md
 packages/flutter/test/widgets/scroll_controller_test.dart	14	ScrollController control test	reference-ran-incular-open	upstream-scroll-controller-lifecycle.md#updating-a-mounted-grids-column-count

@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- ScrollController offers checked position reads and commands that
+  return a typed error when no viewport is attached.
+
 - Reusable mouse tracker annotations carry live enter/exit callbacks,
   cursor selection, and a stable diagnostic identity.
 
