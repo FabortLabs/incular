@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- RawMenuAnchor and RawMenuAnchorGroup expose typed diagnostics for
+  their focus, overlay and controller choices.
+
 - Single-use and multi-ticker providers for animation controllers,
   with inherited TickerMode policy and structured errors for duplicate
   allocation or disposal while a ticker is still active.

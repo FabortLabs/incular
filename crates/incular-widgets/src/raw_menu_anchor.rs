@@ -4,12 +4,14 @@
 
 use std::{
     cell::{Cell, RefCell},
+    marker::PhantomData,
     rc::{Rc, Weak},
 };
 
 use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
 use incular_core::{
-    ChangeNotifierSubscription, IdGenerator, Offset, Rect, Size, reactivity::DependencySource,
+    ChangeNotifierSubscription, DiagnosticValue, DiagnosticsNode, DiagnosticsProperty, IdGenerator,
+    Offset, Rect, Size, reactivity::DependencySource,
 };
 use incular_gestures::{Action, ActionResult, CommandId, Intent};
 use incular_scroll::ScrollController;
@@ -565,6 +567,44 @@ pub type RawMenuAnchorChildBuilder =
 pub type RawMenuAnchorOverlayBuilder =
     Rc<dyn for<'a> Fn(&BuildContext<'a>, &RawMenuOverlayInfo) -> Widget>;
 
+trait MenuDiagnosticObject: PartialEq {
+    const NAME: &'static str;
+}
+
+impl MenuDiagnosticObject for FocusNode {
+    const NAME: &'static str = "FocusNode";
+}
+
+impl MenuDiagnosticObject for MenuController {
+    const NAME: &'static str = "MenuController";
+}
+
+#[derive(PartialEq)]
+struct ObjectPresent<T>(PhantomData<fn() -> T>);
+
+impl<T: MenuDiagnosticObject> DiagnosticValue for ObjectPresent<T> {
+    const TYPE_NAME: &'static str = T::NAME;
+
+    fn to_diagnostic_json(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+
+    fn has_json_value(&self) -> bool {
+        false
+    }
+
+    fn diagnostic_text(&self) -> String {
+        T::NAME.to_owned()
+    }
+}
+
+fn object_flag<T: MenuDiagnosticObject>(name: &str, object: Option<&T>) -> DiagnosticsNode {
+    DiagnosticsNode::property(&DiagnosticsProperty::has(
+        name,
+        object.map(|_| ObjectPresent::<T>(PhantomData)),
+    ))
+}
+
 /// Flutter's `RawMenuAnchor`: an anchor whose menu overlay the application
 /// builds and positions from a [`RawMenuOverlayInfo`]. Anchors built inside
 /// an open menu are its submenus: they close with it, and opening one
@@ -607,6 +647,21 @@ impl RawMenuAnchor {
             child_focus_node: None,
             callbacks: Rc::new(CallbackSet::default()),
         }
+    }
+
+    /// Describes the focus-node and overlay choices without retaining
+    /// or exposing the focus node itself.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        DiagnosticsNode::new("RawMenuAnchor", "RawMenuAnchor").with_properties(vec![
+            object_flag("focusNode", self.child_focus_node.as_ref()),
+            DiagnosticsNode::property(&DiagnosticsProperty::flag(
+                "useRootOverlay",
+                Some(self.use_root_overlay),
+                Some("use root overlay"),
+                Some("use nearest overlay"),
+            )),
+        ])
     }
 
     /// Builds the anchor; without it the anchor is [`Self::child`].
@@ -791,6 +846,14 @@ impl RawMenuAnchorGroup {
             child: child.into(),
         }
     }
+
+    /// Describes the controller binding without retaining the controller.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        DiagnosticsNode::new("RawMenuAnchorGroup", "RawMenuAnchorGroup")
+            .with_properties(vec![object_flag("controller", Some(&self.controller))])
+    }
+
 }
 
 impl From<RawMenuAnchorGroup> for Widget {

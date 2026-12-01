@@ -567,3 +567,149 @@ fn a_group_panel_is_a_transparent_host_for_its_padded_content_geometry() {
         Rect::from_origin_size(Offset::ZERO, Size::new(216., 116.)),
     );
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn mounted_raw_menu_anchor_and_group_report_their_public_diagnostics() {
+    use incular_core::DiagnosticLevel;
+    use incular_widgets::FocusNode;
+
+    let controller = MenuController::new();
+    let builds = Rc::new(std::cell::Cell::new(0));
+    let anchor = RawMenuAnchor::new(controller.clone(), {
+        let builds = builds.clone();
+        move |_, _| {
+            builds.set(builds.get() + 1);
+            SizedBox::shrink().into()
+        }
+    })
+    .child(SizedBox::square(30.))
+    .child_focus_node(FocusNode::new());
+    let diagnostic = anchor.diagnostics();
+    let mut runtime = Runtime::new(anchor.into()).unwrap();
+    frame(&mut runtime);
+    assert_eq!(builds.get(), 0);
+    controller.open(None);
+    frame(&mut runtime);
+    assert!(controller.is_open());
+    assert!(builds.get() > 0);
+    assert_eq!(
+        diagnostic
+            .properties()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["has focusNode", "use nearest overlay"],
+    );
+    assert_eq!(
+        diagnostic.properties()[0].node_type(),
+        "ObjectFlagProperty<FocusNode>"
+    );
+    assert_eq!(diagnostic.properties()[1].node_type(), "FlagProperty");
+
+    let group = RawMenuAnchorGroup::new(MenuController::new(), SizedBox::square(30.));
+    let diagnostic = group.diagnostics();
+    let mut runtime = Runtime::new(group.into()).unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        diagnostic
+            .properties()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["has controller"],
+    );
+    assert_eq!(
+        diagnostic.properties()[0].node_type(),
+        "ObjectFlagProperty<MenuController>"
+    );
+
+    let control = RawMenuAnchor::new(MenuController::new(), |_, _| SizedBox::shrink().into())
+        .use_root_overlay(true);
+    assert_eq!(
+        control
+            .diagnostics()
+            .to_string_shallow(DiagnosticLevel::Info),
+        "RawMenuAnchor(use root overlay)",
+    );
+}
+
+#[test]
+fn the_open_raw_menu_panel_keeps_its_caller_supplied_clip_during_update() {
+    use incular_config::Clip;
+    use incular_rendering::{ClipCoverage, PaintCommand};
+    use incular_widgets::{BorderRadius, BoxDecoration, Container, internal::RenderKind};
+
+    let controller = MenuController::new();
+    // The helper's default is not a property of RawMenuAnchor.
+    let scene = |clip: Option<Clip>| -> Widget {
+        RawMenuAnchor::new(controller.clone(), move |_, info| {
+            let panel = Container::new()
+                .width(120.)
+                .height(40.)
+                .decoration(
+                    BoxDecoration::new()
+                        .color(PANEL)
+                        .border_radius(BorderRadius::circular(7.)),
+                )
+                .clip_behavior(clip.unwrap_or(Clip::AntiAlias))
+                .child(Widget::box_(Size::new(120., 40.), Color::WHITE));
+            Stack::new([
+                Positioned::new(Widget::from(panel).with_key("live clip panel"))
+                    .left(info.anchor_rect.origin.x)
+                    .top(info.anchor_rect.origin.y + 25.),
+            ])
+            .into()
+        })
+        .child(SizedBox::square(25.))
+        .into()
+    };
+    let mut runtime = Runtime::new(scene(None)).unwrap();
+    frame(&mut runtime);
+    controller.open(None);
+    let (paint, _) = runtime.run_frame(Constraints::tight(VIEW)).unwrap();
+    assert!(controller.is_open());
+    let panel = runtime
+        .tree()
+        .element_with_key(&Key::from("live clip panel"))
+        .unwrap();
+    let check = |runtime: &Runtime, paint: &incular_rendering::DisplayList, expected, coverage| {
+        let tree = runtime.tree();
+        assert_eq!(
+            tree.element_with_key(&Key::from("live clip panel")),
+            Some(panel)
+        );
+        let mut stack = vec![panel];
+        let mut observed = Vec::new();
+        while let Some(id) = stack.pop() {
+            if let Some(render) = tree.render_id(id)
+                && let Some(RenderKind::ClipPath { clip_behavior, .. }) =
+                    tree.render_object_kind(render)
+            {
+                observed.push(*clip_behavior);
+            }
+            stack.extend(tree.children(id).unwrap_or_default().iter().copied());
+        }
+        assert_eq!(observed, [expected]);
+        assert!(paint.commands().iter().any(|command| matches!(
+            command,
+            PaintCommand::PushClipRRect { rrect, coverage: actual, .. }
+                if *actual == coverage && rrect.radii.top_left == 7.
+        )));
+        assert!(
+            !paint
+                .commands()
+                .iter()
+                .any(|command| matches!(command, PaintCommand::Border { .. }))
+        );
+    };
+    check(&runtime, &paint, Clip::AntiAlias, ClipCoverage::AntiAlias);
+
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, scene(Some(Clip::HardEdge)))
+        .unwrap();
+    let (paint, _) = runtime.run_frame(Constraints::tight(VIEW)).unwrap();
+    assert!(controller.is_open());
+    check(&runtime, &paint, Clip::HardEdge, ClipCoverage::HardEdge);
+}

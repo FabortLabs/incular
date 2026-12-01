@@ -372,20 +372,25 @@ Each callback executes once, and neither invocation closes the menu.
 The Rust typed command selects the registry entry by identity and
 preserves each invocation's callback through type erasure.
 
-### Remaining raw menu registration gaps
+### Anchor and group diagnostics and panel clipping
 
-All registrations in the pinned raw_menu_anchor_test.dart now have
-an explicit disposition. Three separate buckets are still open:
+Pinned :1805 and :1830 compare exact visible diagnostics. The anchor
+opens a mounted overlay and reports has focusNode and use nearest
+overlay in order. The group reports has controller. The Rust
+diagnostics carry the types of those properties, but do not retain or
+expose the controller or node. A separate control omits the focus
+property when absent and reports use root overlay when opted in.
 
-- `:1805`/`:1830` pass on Flutter and assert its exact
-  DiagnosticPropertiesBuilder output. The native anchor/group
-  descriptors do not expose that property listing.
-- `:1847` verifies the test helper Panel's default AntiAlias and an
-  explicit HardEdge override, not a default owned by RawMenuAnchor.
-  Incular accepts caller-built panels, but this fixture's explicit
-  clip behavior has not been paired here. No default menu border or
-  extra clip was added to match a test helper.
-- `:3138` overrides Dart's non-final MenuController methods through
-  subclassing. The native concrete, cloneable handle supports app
-  wrappers and request callbacks, but has no drop-in subclass
-  equivalent; this exact case remains reference-only.
+Pinned :1847 compares the caller-owned panel, not a RawMenuAnchor
+default. The same open native panel mounts with the helper's default
+anti-alias ClipPath, then updates to hard edge without losing its
+element or closing. The mounted Container updates both the clip node
+and retained paint coverage; no border draw is added. Nineteen
+focused native geometry, inherited-state and traversal checks passed.
+
+### Remaining raw menu registration gap
+
+Pinned :3138 overrides Dart's non-final MenuController methods.
+Incular's concrete, cloneable handle supports app wrappers and request
+callbacks, but does not yet accept operation overrides on the same
+handle given to the anchor.
