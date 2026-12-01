@@ -132,7 +132,7 @@ targets passed two, eleven and four native tests, respectively.
 | Original line | Native result and remaining gap |
 | --- | --- |
 | 241, debugAllowBanner | A bare mounted application paints only its content. Explicitly mounting the checked-mode banner paints one diagnostic-colored ribbon alongside the same content in a debug build. Incular has no shared opt-out switch or process-wide banner default like Flutter's WidgetsApp. Partial. |
-| 796, profilePlatformChannels | The Flutter switch passed the reference. Incular has typed platform messaging but no matching channel profiling option; frame capture is not evidence of channel trace coverage. Reference only. |
+| 796, profilePlatformChannels | The native profiler can be enabled and disabled without changing the actual transport. See [platform channel profiling](#platform-channel-profiling). | Compared; typed transport opt-in instead of the Dart VM extension. |
 | 884, exit | The native services channel handles the exit request and cancellation response without running a real process exit in the test harness. This is not Flutter's native-only Dart VM exit callback registration. Partial. |
 | 892, platformOverride | Focused editor tests drive the expected per-platform keyboard undo on Android, Fuchsia, iOS, Linux, macOS and Windows using real mounted editors and platform configurations. This exercises the per-runtime editor override, not a process-wide override with Flutter's exact reassembly and state-change events. Partial. |
 | 1423, brightnessOverride | A mounted brightness consumer renders light by default, renders dark on a typed window environment change, stays idle when the same value is reported again, then renders light again. The Flutter VM response `Brightness.light` is not part of the native typed API. Partial. |
@@ -180,4 +180,35 @@ cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-rel
 cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-reload \
   --doc 'environment::Signal' -- --test-threads=1
 cargo test --locked --offline -j1 -p incular-devtools --test discovery -- --test-threads=1
+```
+
+## Platform channel profiling
+
+The exact Flutter callback at line 796 defaulted to disabled, reported its
+enabled state without toggling on a read, and returned to disabled. The
+focused runner passed after adjusting only the suite-wide selected count;
+the unchanged original also passed the case body before its separate
+31-extension bookkeeping assertion failed.
+
+Incular's opt-in, per-messenger profiler passed the same state sequence with
+real JSON method encoding and an in-process host. It counted two requests on
+the command channel (one encoded request and one zero-byte send), the encoded
+success reply, and one transport error. A successful absent payload was
+preserved and counted as a zero-byte completion, not a transport error.
+The snapshot stores only channel names and aggregates, not message contents.
+Other focused tests verified that late completions cannot contaminate the
+next interval and that all 132 requests still reach the host when stats are
+bounded to 128 distinct channel entries. The three profiler tests and twelve
+JSON method and basic message channel regression tests passed.
+
+This is a paired mismatch: Incular exposes a typed outbound transport
+wrapper and explicit snapshots, not Flutter's process-wide VM-service
+extension or its automatic console reporting.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
+  'Service extensions - profilePlatformChannels'
+cargo test --locked --offline -j1 -p incular-platform \
+  --test flutter350_channel_profiler --test flutter350_json_method_channel \
+  --test flutter350_basic_message_channel -- --test-threads=1
 ```

@@ -42,6 +42,7 @@ mod channel_buffer_control;
 mod flutter_inbound_messenger;
 mod flutter_event_channel;
 mod flutter_floating_cursor;
+mod flutter_channel_profile;
 mod flutter_platform_channel;
 mod flutter_restoration;
 mod flutter_restoration_session;
@@ -164,6 +165,9 @@ pub use flutter_event_channel::{
     FlutterJsonEventChannel, FlutterJsonStreamEvent,
 };
 pub use flutter_mock_messenger::{FlutterMockHandler, FlutterMockMessenger, FlutterMockNullTransport};
+pub use flutter_channel_profile::{
+    PlatformChannelProfile, PlatformChannelProfiler, PlatformChannelStats, ProfiledFlutterPlatformMessenger,
+};
 pub use flutter_platform_channel::{
     FlutterJsonMethodChannel, FlutterJsonMethodReply, FlutterJsonMethodResult,
     FlutterPlatformChannelError, FlutterPlatformMessenger,
