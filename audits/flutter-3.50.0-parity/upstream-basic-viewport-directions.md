@@ -40,3 +40,26 @@ are unchanged. Native tests covered all 11 cases in the viewport target.
 The Dart render diagnostic strings and the fixed-position offset object
 are distinct from native controller replacement and remain unpaired;
 the two originals are partial.
+
+## Adapter paint origins and diagnostic geometry
+
+The four selected originals (:15, :56, :274 and :416) were rerun
+unchanged and passed. The native `flutter350_render_viewport_geometry`
+target observes each production SliverToBoxAdapter in a mounted raw
+viewport. It calculates the actual adapter origin separately from the
+box origin using the recorded local layout coordinate and local scroll.
+
+- :274 is paired. Both sets of horizontal origins match at pixels 0,
+  200, 600 and 900, and the exact hit at (150, 450) reaches box C.
+- :56 stays partial. The native layout inputs, geometry, overflow,
+  nonzero and empty remaining cache, exact child sizes and positions,
+  and hit target match the values printed by the original Dart test.
+  Dart class names, dirty and compositing flags, depth text and ordinary
+  RenderObject output are a separate diagnostic contract.
+- :15 and :416 stay partial. The existing empty raw viewport test
+  verifies size policy, controller replacement and input pass-through;
+  the Dart detached-tree description and fixed offset object have no
+  direct native comparator.
+
+Both new native viewport tests and the 13 shared-fixture persistent
+header tests passed.
