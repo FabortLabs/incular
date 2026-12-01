@@ -60,3 +60,21 @@ only en-US, ar-EG, and the en-US fallback as host preferences vary.
 Sixteen focused resolver and environment tests passed. Host adapters
 supply locale preferences explicitly; this does not compare the
 Dart binding's global observer registration or asynchronous delegates.
+
+## Deferred catalogs and the first frame
+
+Pinned `widgets/localizations_test.dart:36,64` both ran successfully.
+The native :36 comparison mounts a real Application with a pending
+UI-thread catalog future. The localized child is not built and its
+first native frame is withheld. Completion publishes the Faroese
+locale while the hold is still active, then releases it. The first
+submitted frame reads both the resolved locale and its loaded label.
+
+Incular also verifies that replacing a pending catalog cancels the
+old delivery without weakening the hold, removing the scope releases
+the hold, and a catalog error frees the hold and reports once. Four
+locale startup tests and three adjacent native first-frame tests
+passed.
+
+The explicit locale-ready callback is not the application engine's
+locale property. The :64 host dispatcher assertion remains open.

@@ -131,6 +131,8 @@ mod util;
 mod utilities;
 mod widget_state;
 pub mod widget_previews;
+mod deferred_localizations;
+pub use deferred_localizations::{DeferredLocalizations, LocalizationCatalogFuture};
 mod localizations_resolver;
 pub use localizations_resolver::LocalizationsResolver;
 mod widgets_localizations;
