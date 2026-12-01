@@ -147,6 +147,7 @@ pub struct SliverList {
     builder: Rc<dyn Fn(usize) -> Widget>,
     explicit_children: bool,
     separated: bool,
+    semantic_index_offset: usize,
     find_child_index: Option<FindChildIndex>,
 }
 
@@ -161,6 +162,7 @@ impl SliverList {
             builder: Rc::new(move |i| builder(i).into()),
             explicit_children: false,
             separated: false,
+            semantic_index_offset: 0,
             find_child_index: None,
         }
     }
@@ -190,8 +192,17 @@ impl SliverList {
             builder: super::scroll_views::automatic_keep_alive_builder(builder, true),
             explicit_children: false,
             separated: true,
+            semantic_index_offset: 0,
             find_child_index: None,
         }
+    }
+
+    /// Adds an offset to the accessibility index of each logical item.
+    /// Separator slots remain unindexed.
+    #[must_use]
+    pub fn semantic_index_offset(mut self, offset: usize) -> Self {
+        self.semantic_index_offset = offset;
+        self
     }
 
     /// Resolves the new logical position of an existing keyed item, without
@@ -258,6 +269,7 @@ impl Sliver for SliverList {
         sliver.sample_scroll_extent = true;
         sliver.seed_uniform_placement = self.explicit_children;
         sliver.separated = self.separated;
+        sliver.semantic_index_offset = self.semantic_index_offset;
         sliver.find_child_index = self.find_child_index.clone().map(|index| ListIndexLookup {
             index,
             include_active: true,

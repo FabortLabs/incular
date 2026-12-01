@@ -10,6 +10,9 @@ a version and date when publishing.
 - `SliverChildBuilderDelegate::find_child_index_callback` lets
   `SliverList::delegate` resolve a retained key after source reordering.
 
+- `SliverList::semantic_index_offset` shifts logical accessibility
+  indexes without changing physical row order or indexing separators.
+
 - `DetachedSemantics` can inspect an ownerless accessibility tree, and
   `SemanticsConfiguration` shares plain and attributed text setters.
 

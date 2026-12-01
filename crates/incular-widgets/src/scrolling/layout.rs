@@ -1005,6 +1005,7 @@ pub(super) struct VariableExtentRenderSliver {
     /// Physical slots alternate items and separators, but accessibility
     /// collection positions enumerate only items.
     pub(super) separated: bool,
+    pub(super) semantic_index_offset: usize,
     /// ListView owns semantic indexing separately, but its physical slots
     /// still alternate between item and separator.
     pub(super) alternating_slots: bool,
@@ -1068,6 +1069,7 @@ impl VariableExtentRenderSliver {
             seed_uniform_placement: false,
             seeded_for_startup_seek: false,
             separated: false,
+            semantic_index_offset: 0,
             alternating_slots: false,
             required_cache_window: None,
             group_placement_estimate: false,
@@ -1113,7 +1115,8 @@ impl VariableExtentRenderSliver {
                 index.is_multiple_of(2).then_some(index / 2)
             } else {
                 Some(index)
-            },
+            }
+            .and_then(|logical| logical.checked_add(self.semantic_index_offset)),
             offset: start,
             cross_offset: 0.,
             // Varied-extent rows take their indexed extent on the main axis;

@@ -402,6 +402,8 @@ When a lazy source can reorder, supply
 `SliverList::delegate`. Resolve a retained key to its new index, or return
 `None` when the row was removed. The callback avoids searching or building
 unrelated rows to identify a moved key.
+Use `SliverList::semantic_index_offset` when an earlier sliver has
+already contributed items to the same accessibility collection.
 
 The sliver viewport owns an outer layout layer, local clip, and inner
 `-scroll_offset` content transform, just like `ScrollView`. A scroll inside the

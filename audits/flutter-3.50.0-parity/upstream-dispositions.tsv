@@ -7768,3 +7768,4 @@ packages/flutter/test/widgets/sliver_list_test.dart	9	SliverList reverse childre
 packages/flutter/test/widgets/sliver_list_test.dart	61	SliverList replace children (with keys)	paired-match	upstream-sliver-list-keyed-relayout.md
 packages/flutter/test/widgets/sliver_list_test.dart	118	SliverList replace with shorter children list (with keys)	paired-match	upstream-sliver-list-keyed-relayout.md
 packages/flutter/test/widgets/sliver_list_test.dart	165	SliverList should layout first child in case of child reordering	paired-match	upstream-sliver-list-keyed-relayout.md
+packages/flutter/test/widgets/sliver_list_test.dart	367	SliverList.builder respects semanticIndexOffset	paired-match	upstream-sliver-list-semantic-index.md
