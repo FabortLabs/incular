@@ -361,15 +361,17 @@ impl SliverGrid {
         children: impl SliverChildDelegate + 'static,
         layout: impl Fn(SliverConstraints) -> L + 'static,
     ) -> Self {
-        let (item_count, builder) = delegate_builder(Rc::new(children));
+        let children: Rc<dyn SliverChildDelegate> = Rc::new(children);
+        let find_child_index = lazy_grid_key_lookup(&children);
+        let (count, builder) = lazy_delegate_builder(children);
         Self {
-            item_count,
-            unbounded: false,
+            item_count: count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS),
+            unbounded: count.is_none(),
             layout: GridLayoutPolicy::Custom(Rc::new(move |constraints| {
                 Box::new(layout(constraints))
             })),
-            builder: LazyBoxBuilder::Required(Rc::new(builder)),
-            find_child_index: None,
+            builder,
+            find_child_index,
         }
     }
 
@@ -452,6 +454,7 @@ impl Sliver for SliverGrid {
             }
             GridLayoutPolicy::Custom(layout) => Box::new(super::layout::CustomGridRenderSliver {
                 item_count: self.item_count,
+                open_end_lower_bound: self.unbounded.then_some(0),
                 layout: layout.clone(),
                 builder: self.builder.clone(),
                 widgets: HashMap::new(),

@@ -280,15 +280,3 @@ pub(super) fn lazy_delegate_builder(
         .recover_child_errors(false);
     (count, builder)
 }
-
-/// A delegate as the count and index builder the lazy slivers take.
-pub(super) fn delegate_builder(
-    delegate: Rc<dyn SliverChildDelegate>,
-) -> (usize, impl Fn(usize) -> Widget + 'static) {
-    let count = delegate.estimated_child_count();
-    (count, move |index| {
-        delegate.build(index).unwrap_or_else(|| {
-            unreachable!("lazy slivers build only indexes below the delegate's child count")
-        })
-    })
-}

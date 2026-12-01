@@ -912,6 +912,7 @@ impl RenderSliver for GridRenderSliver {
 /// path still packs equal tiles into rows and pays no per-tile dispatch.
 pub(super) struct CustomGridRenderSliver {
     pub(super) item_count: usize,
+    pub(super) open_end_lower_bound: Option<usize>,
     pub(super) layout: SliverGridLayoutFactory,
     pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: HashMap<usize, Widget>,
@@ -929,8 +930,16 @@ impl RenderSliver for CustomGridRenderSliver {
                 .saturating_add(1).min(self.item_count).max(first);
             let range = first..last;
             if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
-                self.item_count = end;
+                self.item_count = match self.open_end_lower_bound.take() {
+                    Some(known) if end == range.start => {
+                        self.builder.resolve_contiguous_end(known.min(end), end, &mut self.widgets)
+                    }
+                    _ => end,
+                };
             } else {
+                if let Some(known) = self.open_end_lower_bound.as_mut() && !range.is_empty() {
+                    *known = (*known).max(range.end);
+                }
                 break range;
             }
         };
@@ -973,8 +982,12 @@ impl RenderSliver for CustomGridRenderSliver {
         })
     }
 
+    fn has_open_trailing_extent(&self) -> bool {
+        self.open_end_lower_bound.is_some()
+    }
+
     fn child_count(&self) -> Option<usize> {
-        Some(self.item_count)
+        self.open_end_lower_bound.is_none().then_some(self.item_count)
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn Any> {

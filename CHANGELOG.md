@@ -608,6 +608,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Arbitrary `SliverGrid` layouts no longer pre-count unbounded
+  child delegates, and keep the real tile geometry when the end resolves.
+
 - `PageView::custom` discovers an uncounted delegate's end during
   layout and can stop at a missing child before a declared count.
 
