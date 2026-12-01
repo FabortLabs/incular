@@ -258,3 +258,103 @@ fn flutter350_debug_overlay_reads_and_toggles_do_not_wake_an_idle_window() {
         }
     }
 }
+
+#[test]
+fn leaving_a_hit_clears_the_old_hover_without_ending_inspection() {
+    let (mut application, window) = application();
+    frame(&mut application, window);
+    let mut state = DevToolsState::new(None);
+    let size = Size::new(200., 120.);
+    let overlay = |state: &DevToolsState| {
+        let mut list = DisplayList::new();
+        state.paint_overlay(window, size, &mut list);
+        list
+    };
+
+    state.begin_inspection(window);
+    let frame_only = overlay(&state);
+    let hit = Offset::new(20., 20.);
+    assert!(state.inspect_pointer(&application, window, hit, MOVE));
+    assert!(overlay(&state).len() > frame_only.len());
+
+    let empty = Offset::new(9_000., 9_000.);
+    assert!(state.inspect_pointer(&application, window, empty, MOVE));
+    assert_eq!(
+        overlay(&state).commands(),
+        frame_only.commands(),
+        "the previous highlight and label have to disappear"
+    );
+    assert!(state.is_selecting(window));
+    assert!(state.inspect_pointer(&application, window, hit, MOVE));
+    assert!(overlay(&state).len() > frame_only.len());
+    assert!(state.leave_inspection_hover(window));
+    assert_eq!(overlay(&state).commands(), frame_only.commands());
+    assert!(state.is_selecting(window));
+    assert!(!state.leave_inspection_hover(window));
+    assert!(state.inspect_pointer(&application, window, hit, MOVE));
+    assert!(overlay(&state).len() > frame_only.len());
+    state.begin_inspection(window);
+    assert_eq!(overlay(&state).commands(), frame_only.commands());
+}
+
+#[test]
+fn a_singular_paint_transform_is_safe_to_inspect_and_excludes_its_text() {
+    use incular_core::Transform as Affine;
+    use incular_config::TextDirection;
+    use incular_widgets::{Directionality, Stack, Text, Transform};
+
+    let mut app = Application::new(|_| {
+        Directionality::new(
+            TextDirection::Ltr,
+            Transform::new(
+                Affine::scale(0.),
+                Stack::new([Text::new("a"), Text::new("b"), Text::new("c")]),
+            ),
+        )
+        .into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let _ = app
+        .run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(800., 600.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .expect("singular subtree finished layout");
+    let mut state = DevToolsState::new(None);
+    state.begin_inspection(window);
+    let center = Offset::new(400., 300.);
+    if let Some((id, _)) = app.devtools_hit_test(window, center) {
+        let details = app.devtools_node_details(id).unwrap();
+        assert_ne!(details.type_name, "Text", "collapsed text is not a hit");
+    }
+    assert!(state.inspect_pointer(&app, window, center, MOVE));
+    assert!(state.inspect_pointer(&app, window, center, PRESS));
+    assert!(state.inspect_pointer(&app, window, center, RELEASE));
+}
+
+#[test]
+fn a_zero_area_window_has_no_inspector_pixels_and_does_not_crash() {
+    let mut app = Application::new(|_| {
+        incular_widgets::WidgetsApp::empty()
+            .builder(|_| incular_widgets::Placeholder::new().into())
+            .into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let _ = app
+        .run_window_frame_at(window, Constraints::tight(Size::ZERO), Instant::now())
+        .unwrap()
+        .expect("zero-area app finished layout");
+    assert!(app.devtools_hit_test(window, Offset::ZERO).is_none());
+
+    let mut state = DevToolsState::new(None);
+    state.begin_inspection(window);
+    let mut overlay = DisplayList::new();
+    state.paint_overlay(window, Size::ZERO, &mut overlay);
+    assert!(overlay.is_empty());
+    assert!(state.inspect_pointer(&app, window, Offset::ZERO, PRESS));
+    assert!(state.inspect_pointer(&app, window, Offset::ZERO, RELEASE));
+}

@@ -1641,6 +1641,12 @@ impl DesktopHost {
         if let Some(modifiers) = key_modifiers {
             state.input.modifiers = modifiers;
         }
+        #[cfg(feature = "devtools")]
+        if matches!(event, WindowEvent::CursorLeft { .. })
+            && self.devtools_state.leave_inspection_hover(id)
+        {
+            state.window.request_redraw();
+        }
         let Some(input) = state.input.translate(
             event,
             state.surface.metrics(),

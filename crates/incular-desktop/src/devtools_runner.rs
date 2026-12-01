@@ -134,6 +134,20 @@ impl DevToolsState {
     pub fn begin_inspection(&mut self, window: incular_platform::WindowId) {
         self.select_window = Some(window);
         self.pick_capture = None;
+        self.clear_inspection_hover();
+    }
+
+    fn clear_inspection_hover(&mut self) -> bool {
+        let had_hover = self.hover.take().is_some();
+        self.hover_content = None;
+        self.hover_label = None;
+        had_hover
+    }
+
+    /// Drops the mouse highlight when the pointer leaves this window,
+    /// without ending Select Widget mode or releasing a consumed press.
+    pub fn leave_inspection_hover(&mut self, window: incular_platform::WindowId) -> bool {
+        self.is_selecting(window) && self.clear_inspection_hover()
     }
 
     /// Cancels the picker without dispatching the gesture to application widgets.
@@ -145,9 +159,7 @@ impl DevToolsState {
             return false;
         }
         self.select_window = None;
-        self.hover = None;
-        self.hover_content = None;
-        self.hover_label = None;
+        self.clear_inspection_hover();
         if let Some(window) = self
             .window_map
             .iter()
@@ -1037,10 +1049,12 @@ impl DevToolsState {
             // A consumed pick: swallow the remaining drag/move events.
             return true;
         }
-        if (input.pressed || input.moved)
-            && let Some((id, bounds)) = application.devtools_hit_test(window, point)
-        {
-            if self.hover.map(|(hovered, _)| hovered) != Some(id) {
+        if input.pressed || input.moved {
+            let Some((id, bounds)) = application.devtools_hit_test(window, point) else {
+                self.clear_inspection_hover();
+                return true;
+            };
+            if self.hover != Some((id, bounds)) {
                 self.hover_label = application
                     .devtools_node_details(id)
                     .ok()
