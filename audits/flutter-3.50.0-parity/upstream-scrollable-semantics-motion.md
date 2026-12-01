@@ -24,10 +24,18 @@ instead of assigning its lookup seed to every unmeasured row. Explicit
 item extent descriptors still specify their own range. This changes the
 same range consumed by touch physics and the accessibility graph.
 
-:450 is not paired. It supplies no item count and requires an infinite
-maximum, including after 394.3 and 788.6 px touch flings. The available
-Incular ListView constructors require a finite count, so a large finite
-stand-in would not satisfy the configuration or the reported range.
+:450 now pairs. The native ListView uses the open builder with no
+item count and fixed 20-pixel children, plus Flutter's drag-start policy.
+Before the repair, the semantic tree leaked the viewport driver's internal
+finite slot limit (85,898,035,200 px) while the controller's public metrics
+were already infinite. The semantic node and its advertised actions now
+share one public metrics snapshot. The same node reports an infinite
+maximum and offsets 0, 394.3, and 788.6 after the two original touch
+flings, without eagerly constructing the list. In a separate native
+control, a builder returning None discovers its real 600-pixel end,
+retains the same node, and withdraws the forward action at that end.
+The exact Flutter test and 11 focused native scrolling and tooltip
+semantics checks passed.
 
 :183 also passed in Flutter and remains open. It substitutes a custom
 scroll position that hides its dimensions specifically during semantic

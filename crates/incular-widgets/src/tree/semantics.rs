@@ -1818,20 +1818,10 @@ impl WidgetTree {
                     actions,
                 )
             }
-            WidgetKind::Scroll { controller, .. } => (
-                Some(SemanticRole::ScrollView),
-                None,
-                None,
-                semantic_scroll_state(render.object.kind()),
-                scroll_edge_actions(controller, render.object.kind()),
-            ),
-            WidgetKind::SliverViewport { config } => (
-                Some(SemanticRole::ScrollView),
-                None,
-                None,
-                semantic_scroll_state(render.object.kind()),
-                scroll_edge_actions(&config.controller, render.object.kind()),
-            ),
+            WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. } => {
+                let (state, actions) = semantic_scroll_state_and_actions(render.object.kind());
+                (Some(SemanticRole::ScrollView), None, None, state, actions)
+            }
             kind @ (WidgetKind::Gesture { .. } | WidgetKind::RawInput { .. }) => {
                 let policy = entry.widget.semantic_properties().callbacks.gesture_policy;
                 let actions: Vec<_> = GestureSemanticPolicy::ACTIONS
@@ -3974,47 +3964,47 @@ fn actions_with_room(actions: &[SemanticActionKind]) -> Vec<SemanticActionKind> 
     list
 }
 
-fn semantic_scroll_state(kind: &RenderKind) -> SemanticState {
+fn semantic_scroll_state_and_actions(
+    kind: &RenderKind,
+) -> (SemanticState, Vec<SemanticActionKind>) {
     use incular_semantics::{SemanticScrollAxis, SemanticScrollMetrics};
-    let (controller, axis, reverse, child_count) = match kind {
+    let (controller, axis, reverse, child_count, physics) = match kind {
         RenderKind::Scroll {
             controller,
             axis,
             reverse,
+            physics,
             ..
-        } => (controller, *axis, *reverse, None),
+        } => (controller, *axis, *reverse, None, *physics),
         RenderKind::SliverViewport { config } => (
             &config.controller,
             config.axis,
             config.reverse,
             config.semantic_child_count,
+            config.physics,
         ),
-        _ => return SemanticState::default(),
+        _ => return (SemanticState::default(), Vec::new()),
     };
-    SemanticState {
-        has_implicit_scrolling: semantic_scroll_allows_implicit(kind),
+    // The layout driver keeps a finite operational bound for addressing
+    // lazy slots. The public metrics preserve an unknown trailing extent.
+    let metrics = controller.metrics();
+    let state = SemanticState {
+        has_implicit_scrolling: physics.allows_implicit_scrolling(),
         scroll_metrics: Some(SemanticScrollMetrics {
             axis: match axis {
                 Axis::Horizontal => SemanticScrollAxis::Horizontal,
                 Axis::Vertical => SemanticScrollAxis::Vertical,
             },
             reverse,
-            offset: f64::from(controller.offset()),
-            minimum: f64::from(controller.min_offset()),
-            maximum: f64::from(controller.max_offset()),
+            offset: f64::from(metrics.pixels),
+            minimum: f64::from(metrics.min_scroll_extent),
+            maximum: f64::from(metrics.max_scroll_extent),
             child_count,
             first_visible_index: None,
         }),
         ..SemanticState::default()
-    }
-}
-
-fn semantic_scroll_allows_implicit(kind: &RenderKind) -> bool {
-    match kind {
-        RenderKind::Scroll { physics, .. } => physics.allows_implicit_scrolling(),
-        RenderKind::SliverViewport { config } => config.physics.allows_implicit_scrolling(),
-        _ => false,
-    }
+    };
+    (state, scroll_edge_actions(metrics, axis, reverse, physics))
 }
 
 /// Flutter names its semantics actions for the swipe direction. A normal
@@ -4033,21 +4023,13 @@ pub(super) fn semantic_scroll_directions(
 }
 
 fn scroll_edge_actions(
-    controller: &ScrollController,
-    kind: &RenderKind,
+    metrics: incular_scroll::ScrollMetrics,
+    axis: Axis,
+    reverse: bool,
+    physics: ScrollPhysics,
 ) -> Vec<SemanticActionKind> {
-    let (axis, reverse, physics) = match kind {
-        RenderKind::Scroll {
-            axis,
-            reverse,
-            physics,
-            ..
-        } => (*axis, *reverse, *physics),
-        RenderKind::SliverViewport { config } => (config.axis, config.reverse, config.physics),
-        _ => return Vec::new(),
-    };
-    let offset = controller.offset();
-    let (min, max) = (controller.min_offset(), controller.max_offset());
+    let offset = metrics.pixels;
+    let (min, max) = (metrics.min_scroll_extent, metrics.max_scroll_extent);
     let mut actions = Vec::with_capacity(5);
     if physics.allows_implicit_scrolling() && max > min {
         actions.push(SemanticActionKind::ScrollToOffset);

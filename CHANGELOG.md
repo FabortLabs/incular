@@ -713,6 +713,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- Open-ended lists report an infinite accessibility scroll extent until
+  layout discovers their actual end, then advertise the finite range and
+  matching actions.
+
 - An explicitly clipped Container decoration mounts a ClipPath, while
   preserving WGPU's fast rectangle and rounded geometry. With no clip
   requested, it mounts no clip and emits no clip command.

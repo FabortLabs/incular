@@ -243,3 +243,75 @@ fn a_list_recreates_the_same_semantics_after_disable_and_reenable() {
         previous = Some(pane.children.clone());
     }
 }
+
+#[test]
+fn open_list_keeps_infinite_semantic_extent_through_two_touch_flings() {
+    use std::{cell::Cell, rc::Rc};
+
+    use incular_core::DragStartBehavior;
+    use incular_scroll::ScrollController;
+
+    let highest_built = Rc::new(Cell::new(0));
+    let controller = ScrollController::new();
+    let mut runtime = scene(
+        ListView::builder_unbounded({
+            let highest_built = highest_built.clone();
+            move |index| {
+                highest_built.set(highest_built.get().max(index));
+                Text::new(format!("entry {index}"))
+            }
+        })
+        .item_extent(20.)
+        .drag_start_behavior(DragStartBehavior::Down)
+        .controller(controller.clone()),
+    );
+    let time = Instant::now();
+    frame(&mut runtime, time);
+    let id = scroll_node(&runtime).id;
+    let assert_progress = |runtime: &Runtime, position, down| {
+        actions(runtime, true, down);
+        let node = scroll_node(runtime);
+        assert_eq!(node.id, id);
+        let metric = node.state.scroll_metrics.unwrap();
+        assert_eq!(metric.minimum, 0.);
+        assert_eq!(metric.maximum, f64::INFINITY);
+        assert_eq!((metric.offset * 10.).round() / 10., position);
+        assert_eq!(controller.metrics().max_scroll_extent, f32::INFINITY);
+    };
+    assert_progress(&runtime, 0., false);
+    let time = fling(&mut runtime, time + Duration::from_millis(20), -200.);
+    assert_progress(&runtime, 394.3, true);
+    fling(&mut runtime, time + Duration::from_millis(20), -200.);
+    assert_progress(&runtime, 788.6, true);
+    assert!(highest_built.get() < 100, "open extent eagerly built rows");
+}
+
+#[test]
+fn an_open_list_publishes_a_finite_semantic_extent_once_its_end_is_found() {
+    use incular_scroll::ScrollController;
+
+    let controller = ScrollController::new();
+    let mut runtime = scene(
+        ListView::builder_unbounded(|index| {
+            (index < 60).then(|| Text::new(format!("entry {index}")))
+        })
+        .item_extent(20.)
+        .controller(controller.clone()),
+    );
+    let time = Instant::now();
+    frame(&mut runtime, time);
+    let first = scroll_node(&runtime);
+    assert_eq!(first.state.scroll_metrics.unwrap().maximum, f64::INFINITY);
+    let id = first.id;
+
+    assert!(controller.jump_to(600.));
+    frame(&mut runtime, time + Duration::from_millis(16));
+    let end = scroll_node(&runtime);
+    assert_eq!(end.id, id);
+    let metrics = end.state.scroll_metrics.unwrap();
+    assert_eq!(
+        (metrics.minimum, metrics.maximum, metrics.offset),
+        (0., 600., 600.)
+    );
+    actions(&runtime, false, true);
+}
