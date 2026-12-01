@@ -2798,17 +2798,29 @@ impl ViewportExtentRenderSliver {
     }
 
     fn adopt_keyed_keep_alives(&mut self, previous: &Self, probes: &mut u64) {
-        let Some(find_index) = self.find_child_index.clone() else {
-            return;
-        };
-        // Only children materialized by the outgoing delegate are queried,
-        // in original index order. A scroll in the same delegate never
-        // makes the reverse lookup, even when it materializes fresh pages.
-        let mut indices: Vec<_> = previous.widgets.keys().copied().collect();
+        let find_index = self.find_child_index.clone();
+        let children = self.children.clone();
+        let static_indices = std::cell::OnceCell::<HashMap<WidgetKey, usize>>::new();
+        // An app callback observes the previous cache in original index
+        // order. For static children only parked-state candidates need a
+        // lookup; construct the key map once, and only if one has a key.
+        let mut indices: Vec<_> = previous.widgets.iter().filter_map(|(&index, widget)| {
+            (find_index.is_some() || widget.keep_alive_request()).then_some(index)
+        }).collect();
         indices.sort_unstable();
         for index in indices {
             let old = &previous.widgets[&index];
-            let destination = old.key().and_then(&*find_index).unwrap_or(index);
+            let destination = old.key().and_then(|key| {
+                if let Some(find) = &find_index {
+                    return find(key);
+                }
+                let children = children.as_ref()?;
+                static_indices.get_or_init(|| {
+                    children.iter().enumerate().filter_map(|(i, child)| {
+                        Some((child.key()?.clone(), i))
+                    }).collect()
+                }).get(key).copied()
+            }).unwrap_or(index);
             if !old.keep_alive_request()
                 || destination >= self.item_count
                 || self.widgets.contains_key(&destination)
@@ -5016,22 +5028,16 @@ fn adopt_indexed_keep_alives(
             .as_any_mut()
             .and_then(|any| any.downcast_mut::<ViewportExtentRenderSliver>()),
     ) {
-        if fresh.find_child_index.is_some() {
+        if fresh.find_child_index.is_some() || fresh.children.is_some() {
             fresh.adopt_keyed_keep_alives(retained, probes);
             return true;
         }
-        let children = fresh.children.as_ref();
         let builder = fresh.builder.as_ref();
         transfer_keep_alives(
             &retained.widgets,
             &mut fresh.widgets,
             fresh.item_count,
-            |index| {
-                children
-                    .and_then(|children| children.get(index))
-                    .cloned()
-                    .or_else(|| builder.and_then(|builder| builder.build(index)))
-            },
+            |index| builder.and_then(|builder| builder.build(index)),
             None,
             probes,
         );

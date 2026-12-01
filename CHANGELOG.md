@@ -608,6 +608,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A viewport-filling sliver retains keyed child state when a kept
+  child moves outside the visible range after a static reorder.
+
 - `PageView::custom` delivers the delegate's layout completion callback
   with the final retained page range, including for an empty view.
 
