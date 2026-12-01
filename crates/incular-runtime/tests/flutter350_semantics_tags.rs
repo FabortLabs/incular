@@ -276,17 +276,21 @@ fn viewport_pane_lifetime_keeps_the_outer_id_and_rejects_stale_scroll_requests()
 
 #[test]
 fn nested_shrink_wrapped_viewport_panes_stay_aligned_during_semantic_reveals() {
+    use incular_core::Offset;
     use incular_semantics::SemanticAction;
     use incular_widgets::{
         Directionality, ListView, ScrollController, SingleChildScrollView, TextDirection,
     };
 
     let controller = ScrollController::new();
-    let list = ListView::builder(50, |i| {
-        Semantics::new(SizedBox::new().height(16.)).label(i.to_string())
-    })
-    .item_extent(16.)
-    .shrink_wrap(true);
+    let list = Widget::from(
+        ListView::builder(50, |i| {
+            Semantics::new(SizedBox::new().height(16.)).label(i.to_string())
+        })
+        .item_extent(16.)
+        .shrink_wrap(true),
+    )
+    .with_key("nested semantic list");
     let mut runtime = Runtime::new(
         Directionality::new(
             TextDirection::Ltr,
@@ -330,23 +334,42 @@ fn nested_shrink_wrapped_viewport_panes_stay_aligned_during_semantic_reveals() {
         (boundary.id, pane.id, [last, first_hidden, start, middle])
     };
 
-    let mut former = controller.offset();
-    for (index, target) in targets.into_iter().enumerate() {
+    let view = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
+    let list = runtime
+        .tree()
+        .element_with_key(&"nested semantic list".into())
+        .unwrap();
+    let reference = [(49, 200.), (38, 200.), (0, 0.), (44, 120.)];
+    for (target, (row, offset)) in targets.into_iter().zip(reference) {
         assert!(runtime.dispatch_semantic_action(target, SemanticAction::ShowOnScreen));
         runtime.run_frame(bounds).unwrap();
         let tree = runtime.tree().semantics();
         let boundary = tree.node(boundary).unwrap();
         let pane = tree.node(pane).unwrap();
         assert_eq!(boundary.children, [pane.id]);
-        assert_eq!(boundary.bounds, pane.bounds);
-        assert_eq!(pane.bounds.origin.y, -controller.offset());
-        assert!(!tree.node(target).unwrap().state.hidden);
-        match index {
-            0 | 3 => assert!(controller.offset() > former),
-            2 => assert!(controller.offset() < former),
-            _ => assert_eq!(controller.offset(), former),
-        }
-        former = controller.offset();
+        assert_eq!(controller.offset(), offset);
+        assert_eq!(boundary.bounds, view);
+        assert_eq!(pane.bounds, view);
+        assert_eq!(
+            runtime.tree().element_bounds(list),
+            Some(Rect::from_origin_size(
+                Offset::new(0., -offset),
+                Size::new(800., 800.),
+            ))
+        );
+        let revealed = tree.node(target).unwrap();
+        assert_eq!(
+            revealed.label.as_deref().unwrap().parse::<usize>().unwrap(),
+            row
+        );
+        assert_eq!(
+            revealed.bounds,
+            Rect::from_origin_size(
+                Offset::new(0., row as f32 * 16. - offset),
+                Size::new(800., 16.),
+            )
+        );
+        assert!(!revealed.state.hidden);
     }
 }
 

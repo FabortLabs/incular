@@ -250,18 +250,23 @@ This tests portable requests, not actual screen-reader event delivery.
 
 ### Nested viewport pane transforms
 
-The pinned `scrollable_semantics_test.dart:814` original and
-`nested_shrink_wrapped_viewport_panes_stay_aligned_during_semantic_reveals`
-both compare the inner and outer pane's world rectangles through a
-series of accessibility reveals inside a shrink-wrapped list. Incular
-had failed to mark rows clipped by the outer box scroller as hidden,
-and sent reveal requests to the zero-range inner list. The outer clip
-now propagates to the nested semantic nodes, and a zero-range
-viewport passes implicit reveal to an eligible scrolling ancestor.
-The retained check exercises moving to the end, leaving an already
-visible row stationary, moving back to the start, and moving forward
-again; the requested row is not hidden after any reveal. All 25
-focused runtime regressions passed.
+The pinned `scrollable_semantics_test.dart:814` original compares the
+inner pane and its boundary through accessibility reveals. A newer
+[pinned geometry probe](reference-probes/test/nested_semantic_pane_world_rect_test.dart)
+fixes a 1× 800×600 view and fifty 16-pixel rows to check actual coordinates.
+Revealing rows 49, 38, 0 and 44 leaves the outer offset at 200, 200, 0
+and 120. Both accessibility pane rectangles stay clipped to
+(0, 0, 800, 600), while the layout box is 800×800 and translates by
+the negative outer offset. Every revealed row has its exact viewport
+position and is no longer hidden.
+
+The old native assertion equated the published accessibility pane
+origin with the layout origin. It reproduced a failure on the unchanged
+base commit, but pinned Flutter also clips the pane to y=0. The native
+test now verifies the fixed pane rect, moving layout box, reveal offsets,
+and row rectangles separately. No renderer or accessibility behavior
+changed and the paired registration count is unchanged. The original,
+authored probe, and all 35 selected native checks passed.
 
 ### PinnedHeaderSliver pane migration
 

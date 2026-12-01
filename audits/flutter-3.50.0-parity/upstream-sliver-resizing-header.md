@@ -48,9 +48,9 @@ stay available.
 
 All 125 selected native checks passed.
 
-The skipped nested viewport pane check reproduces independently on
-the unchanged base commit; it tests accessibility reveal rectangles,
-not resizing-header measurement. It remains a separate correction.
+The originally excluded nested viewport pane check was subsequently
+[corrected against pinned Flutter](upstream-sliver-semantics.md#nested-viewport-pane-transforms).
+It can now run with the rest of the semantics target.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/sliver_resizing_header_test.dart \
@@ -67,7 +67,7 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe resizing_header_m
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_sliver_resizing_header --test flutter350_sliver_prototype_extent_list \
   --test flutter350_nested_scroll_view --test flutter350_semantics_tags \
-  -- --test-threads=1 --skip nested_shrink_wrapped_viewport_panes_stay_aligned_during_semantic_reveals
+  -- --test-threads=1
 cargo test --locked --offline -j1 -p incular-widgets \
   --test resizing_headers --test snap_headers -- --test-threads=1
 ```
