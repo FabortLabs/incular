@@ -28,3 +28,30 @@ is not a parity pass.
 The first comparison used the tool's similarly monospaced static Ahem face
 and is superseded by these exact-face captures. Ahem has different vertical
 metrics and cannot establish raster parity with FlutterTest.
+
+## Original strut goldens
+
+The same harness replays all six original strut registrations with the same
+embedded face, left-to-right direction, and 200 px text width. Flutter's
+test-font manager resolves unknown family names to its first family, including
+the lowercase `ahem` at the end of the sample's fallback list. The local
+fixture retains the missing family names and supplies the equivalent
+registered face when resolving the strut.
+
+| Original capture | Exact pixels | Pixels differing by more than 1 byte | Maximum channel error | Sum per-pixel maximum channel error |
+| --- | ---: | ---: | ---: | ---: |
+| StrutDefault | 19,706 / 20,000 | 294 | 188 | 23,688 |
+| Strut.1 | 19,580 / 20,000 | 420 | 188 | 53,550 |
+| Strut.2 | 19,580 / 20,000 | 420 | 188 | 53,550 |
+| Strut.3 | 23,550 / 30,000 | 6,450 | 255 | 1,518,625 |
+| Strut.4 | 19,706 / 20,000 | 294 | 188 | 23,688 |
+| StrutForce.1 | 19,481 / 20,000 | 519 | 224 | 71,760 |
+
+Default, explicit/omitted size at 1.5× height, family fallback, and forced
+strut reproduce the intended body regions, but differ at text line boundaries
+and remain paired pixel mismatches. The rich, unforced 14 px strut with
+extra leading has a larger positioning discrepancy: Flutter's 5 px blue line
+covers rows 38–42, while Incular's blue line paints at 49–54. Flutter's 25 px
+white glyphs cover rows 47–96 in two tightly spaced lines, whereas Incular
+places them around rows 64–89 and 94–119. These are not explainable by
+one-pixel mask coverage; the rich text line metrics need their own check.

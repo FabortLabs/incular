@@ -20,7 +20,7 @@ if [[ ${INCULAR_TEXT_REUSE_REFERENCE:-0} != 1 ]]; then
     cd "$capture"
     "$flutter/bin/flutter" pub get --offline >pub.log 2>&1
     nice -n 12 "$flutter/bin/flutter" test --no-pub --update-goldens --concurrency=1 \
-      --reporter expanded --name '^(Centered text|Text Background)$' test/text_golden_test.dart
+      --reporter expanded --name '^(Centered text|Text Background|Default Strut text|Strut text (1|2|rich|font fallback|rich forceStrutHeight))$' test/text_golden_test.dart
   )
 fi
 cd "$root"
@@ -37,9 +37,10 @@ import sys
 from PIL import Image
 
 root = Path(sys.argv[1])
-for scene in ('Centered', 'Centered.wrap', 'Background'):
+for scene in ('Centered', 'Centered.wrap', 'Background', 'StrutDefault', 'Strut.1',
+              'Strut.2', 'Strut.3', 'Strut.4', 'StrutForce.1'):
     expected = Image.open(root / 'test' / f'text_golden.{scene}.png').convert('RGBA')
-    assert expected.size == (200, 100), (scene, expected.size)
+    assert expected.size == (200, 150 if scene == "Strut.3" else 100), (scene, expected.size)
     actual = (root / f'incular.{scene}.rgba').read_bytes()
     expected_bytes = expected.tobytes()
     assert len(actual) == len(expected_bytes)

@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use incular_config::{Alignment, Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};
-use incular_text::{TextAlign, TextSpan, TextStyle, register_application_font_as};
+use incular_text::{
+    FontFamily, StrutStyle, TextAlign, TextSpan, TextStyle, register_application_font_as,
+};
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
     Align, Center, ColoredBox, RepaintBoundary, SizedBox, Text, Widget, internal::WidgetTree,
@@ -16,10 +18,10 @@ const RED: Color = Color::rgba(255, 0, 0, 255);
 const FAMILY: &str = "Pinned text golden FlutterTest";
 const BOUNDARY: &str = "text-golden-boundary";
 
-fn pane(text: impl Into<Widget>) -> Widget {
+fn pane(text: impl Into<Widget>, height: f32) -> Widget {
     let sized = SizedBox::new()
         .width(200.)
-        .height(100.)
+        .height(height)
         .child(ColoredBox::new(GREEN, text));
     Widget::from(RepaintBoundary::new(sized)).with_key(BOUNDARY)
 }
@@ -34,6 +36,7 @@ fn centered(label: &str) -> Widget {
             .text_direction(TextDirection::Ltr)
             .style(style().color(RED))
             .align(TextAlign::Center),
+        100.,
     ))
     .into()
 }
@@ -51,13 +54,58 @@ fn background() -> Widget {
     );
     Align::new(
         Alignment::TOP_LEFT,
-        pane(Text::rich(first.child(second)).text_direction(TextDirection::Ltr)),
+        pane(
+            Text::rich(first.child(second)).text_direction(TextDirection::Ltr),
+            100.,
+        ),
     )
     .into()
 }
 
+fn strut_text(label: &str, strut: StrutStyle) -> Widget {
+    Center::new(pane(
+        Text::new(label)
+            .style(style().color(Color::WHITE))
+            .text_direction(TextDirection::Ltr)
+            .strut_style(strut),
+        100.,
+    ))
+    .into()
+}
+
+fn strut_rich(force: bool) -> Widget {
+    let (second_size, third_size, height) = if force {
+        (9., 27., 100.)
+    } else {
+        (5., 25., 150.)
+    };
+    let blue = Color::rgba(0, 0, 255, 255);
+    let span = TextSpan::new("Hello\n")
+        .style(style().font_size(30.).color(RED))
+        .child(TextSpan::new("Second line!\n").style(style().font_size(second_size).color(blue)))
+        .child(
+            TextSpan::new("Third line!\n").style(style().font_size(third_size).color(Color::WHITE)),
+        );
+    let strut = StrutStyle::new()
+        .font_family(FAMILY)
+        .font_size(14.)
+        .height(1.1);
+    let strut = if force {
+        strut.force_strut_height(true)
+    } else {
+        strut.leading(0.1)
+    };
+    Center::new(pane(
+        Text::rich(span)
+            .text_direction(TextDirection::Ltr)
+            .strut_style(strut),
+        height,
+    ))
+    .into()
+}
+
 #[test]
-fn capture_original_centered_and_background_text() {
+fn capture_original_text_goldens() {
     let Some(directory) = std::env::var_os("INCULAR_TEXT_CAPTURE_DIR").map(PathBuf::from) else {
         return;
     };
@@ -70,10 +118,48 @@ fn capture_original_centered_and_background_text() {
         .build()
         .unwrap();
     let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
-    for (name, scene) in [
-        ("Centered", centered("Hello")),
-        ("Centered.wrap", centered("Hello world how are you today")),
-        ("Background", background()),
+    // flutter_tester substitutes its first test family (FlutterTest) for
+    // unknown family names, including lowercase "ahem". Put the equivalent
+    // locally registered fixture at the end of the original fallback list.
+    let fallback_strut = StrutStyle {
+        font_family_fallback: ["FakeFont 2", "EvilFont 3", "Nice Font 4", FAMILY]
+            .map(FontFamily::named)
+            .into(),
+        ..StrutStyle::new().font_family("FakeFont 1").font_size(14.)
+    };
+    for (name, scene, height) in [
+        ("Centered", centered("Hello"), 100),
+        (
+            "Centered.wrap",
+            centered("Hello world how are you today"),
+            100,
+        ),
+        ("Background", background(), 100),
+        (
+            "StrutDefault",
+            strut_text("Hello\nLine 2\nLine 3", StrutStyle::new()),
+            100,
+        ),
+        (
+            "Strut.1",
+            strut_text("Hello\nLine2\nLine3", StrutStyle::new().height(1.5)),
+            100,
+        ),
+        (
+            "Strut.2",
+            strut_text(
+                "Hello\nLine 2\nLine 3",
+                StrutStyle::new().height(1.5).font_size(14.),
+            ),
+            100,
+        ),
+        ("Strut.3", strut_rich(false), 150),
+        (
+            "Strut.4",
+            strut_text("Hello\nLine 2\nLine 3", fallback_strut),
+            100,
+        ),
+        ("StrutForce.1", strut_rich(true), 100),
     ] {
         let mut tree = WidgetTree::new();
         tree.mount(scene).unwrap();
@@ -86,7 +172,7 @@ fn capture_original_centered_and_background_text() {
             .record_repaint_boundary_for_image(boundary, 1.)
             .unwrap();
         let pixels = renderer.capture_layer_image(&capture).unwrap();
-        assert_eq!((pixels.width, pixels.height), (200, 100));
+        assert_eq!((pixels.width, pixels.height), (200, height));
         assert_eq!(&pixels.rgba8[pixels.rgba8.len() - 4..], &[0, 255, 0, 255]);
         assert!(
             pixels
