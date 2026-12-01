@@ -254,3 +254,49 @@ fn moving_one_global_viewport_rekeys_saves_without_restoring_or_reattaching() {
     assert_eq!(b.read_state(&right_address), Some(serde_json::json!(500.0)));
     assert!(b.read_state(&left_address).is_none());
 }
+
+#[test]
+fn a_zero_height_list_cannot_donate_its_saved_offset_to_another_key() {
+    use incular_config::Alignment;
+    use incular_widgets::Align;
+
+    let bucket = PageStorageBucket::default();
+    let controller = ScrollController::new().with_initial_scroll_offset(91.);
+    let frame = Constraints::tight(Size::new(800., 600.));
+    let scene = |address: Option<&str>, height| {
+        let child = match address {
+            Some(address) => Widget::from(KeyedSubtree::new(
+                PageStorageKey::new(address),
+                SizedBox::new().width(200.).height(height).child(
+                    ListView::new([SizedBox::new().height(2_000.)]).controller(controller.clone()),
+                ),
+            )),
+            None => SizedBox::shrink().into(),
+        };
+        PageStorage::with_bucket(bucket.clone(), Align::new(Alignment::TOP_LEFT, child)).into()
+    };
+    let mut runtime = Runtime::new(scene(Some("saved"), 200.)).unwrap();
+    runtime.run_frame(frame).unwrap();
+    assert_eq!(controller.try_offset(), Ok(91.));
+    assert_eq!(controller.try_jump_to(420.), Ok(true));
+    runtime.run_frame(frame).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let pump = |runtime: &mut Runtime, address, height| {
+        runtime
+            .schedule_update(root, scene(address, height))
+            .unwrap();
+        runtime.run_frame(frame).unwrap();
+    };
+    pump(&mut runtime, None, 0.);
+    assert!(!controller.has_clients());
+    pump(&mut runtime, Some("saved"), 0.);
+    assert!(controller.has_clients());
+    assert_eq!(controller.viewport_extent(), 0.);
+    pump(&mut runtime, Some("fresh"), 200.);
+    assert_eq!(controller.try_offset(), Ok(91.));
+    pump(&mut runtime, Some("saved"), 0.);
+    let retained = controller.attachment_id().unwrap();
+    pump(&mut runtime, Some("saved"), 200.);
+    assert_eq!(controller.attachment_id(), Some(retained));
+    assert_eq!(controller.try_offset(), Ok(420.));
+}

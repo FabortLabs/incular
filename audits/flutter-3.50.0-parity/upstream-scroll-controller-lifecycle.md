@@ -97,3 +97,20 @@ does not cover changed physics, nested drive delegates, independent
 ballistics, or a restored position. It adds no upstream registration.
 
 The authored Flutter probe and all 64 focused native checks passed.
+
+## Zero-height list and saved startup pixels
+
+The authored reference saves 420 px under one PageStorage key, mounts
+that list at zero height, then mounts a different keyed list using
+the same controller. The new list must start at its configured 91 px.
+Incular previously carried the first list's unmeasured 420 px into the
+new key. The pending startup value now retires with its viewport lease,
+rather than replacing the controller's configured initial position.
+
+Mounting the saved key at zero height again and expanding it retains
+the same lease and still restores 420 px. The storage entry was not
+lost or overwritten. A low-level control rejects stale lease cleanup
+while a newer viewport has its own pending startup. This authored
+comparison adds no original registration.
+
+The authored pinned probe and 53 focused native checks passed.

@@ -220,6 +220,9 @@ pub(crate) struct ScrollState {
     /// The controller's configured startup pixels, independent of a view's
     /// restoration, a one-shot override, or pixels from a previous lease.
     configured_initial_scroll_offset: Option<f32>,
+    /// A mounted list owns its staged startup pixels while waiting for
+    /// usable dimensions. A different viewport must not inherit them.
+    startup_pixel_owner: Option<u64>,
     /// A mounted PageView preserves its logical page when no pixel mapping
     /// exists because the viewport extent is zero.
     pub(crate) cached_zero_page: Option<f32>,
@@ -300,6 +303,17 @@ pub(crate) struct ScrollState {
 }
 
 impl ScrollState {
+    pub(crate) fn retire_startup_pixels(&mut self, attachment: u64) {
+        if self.startup_pixel_owner != Some(attachment) {
+            return;
+        }
+        self.startup_pixel_owner = None;
+        if matches!(self.pending_initial_offset, Some(InitialOffset::Pixels(_))) {
+            self.pending_initial_offset =
+                self.configured_initial_scroll_offset.map(InitialOffset::Pixels);
+        }
+    }
+
     /// A mounted Flutter-style viewport persists a drag or drive only at
     /// its End edge. Ordinary explicit controller bindings still write
     /// each in-range position, as before.
@@ -920,6 +934,7 @@ impl ScrollController {
         }
         state.mounted_position_before = true;
         let stored = StoredAttachment::mint(owner.tree(), page_position);
+        state.startup_pixel_owner = fresh_scroll_position.then_some(stored.id);
         state.metric_attachment = Some(stored);
         state.externally_published_metrics = false;
         Ok(MetricAttachment::new(self.clone(), stored))

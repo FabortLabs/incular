@@ -789,3 +789,21 @@ fn an_open_trailing_report_changes_metrics_without_removing_the_pixel_bound() {
     assert_eq!(controller.metrics().max_scroll_extent, 900.);
     assert!(log.borrow().is_empty());
 }
+
+#[test]
+fn a_released_list_retires_only_its_own_unmeasured_start_pixels() {
+    let controller = ScrollController::new().with_initial_scroll_offset(91.);
+    let first = controller.try_attach_fresh_scroll_position(owner(1)).unwrap();
+    controller.configure_initial_scroll_offset(420.);
+    first.update_extents(extents(2_000., 0.)).unwrap();
+    assert_eq!(controller.pending_initial_pixel_offset(), Some(420.));
+    assert!(first.release());
+    assert_eq!(controller.pending_initial_pixel_offset(), Some(91.));
+
+    let next = controller.try_attach_fresh_scroll_position(owner(1)).unwrap();
+    controller.configure_initial_scroll_offset(600.);
+    assert!(!first.release());
+    assert_eq!(controller.pending_initial_pixel_offset(), Some(600.));
+    next.update_extents(extents(2_000., 200.)).unwrap();
+    assert_eq!(controller.offset(), 600.);
+}

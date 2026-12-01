@@ -752,6 +752,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A zero-height ListView no longer leaks its pending PageStorage offset
+  to a different view that later attaches to the same controller.
+
 - A running programmatic ListView scroll continues through a controller
   swap when the viewport’s direction and physics stay the same.
 

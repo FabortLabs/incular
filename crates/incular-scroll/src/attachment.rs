@@ -338,6 +338,7 @@ impl MetricAttachment {
             let mut state = self.controller.state.borrow_mut();
             match state.metric_attachment {
                 Some(live) if live.id == self.id => {
+                    state.retire_startup_pixels(self.id);
                     state.metric_attachment = None;
                     if let Some(scope) = state.nested_body.take()
                         && state.drive_delegate.as_ref()
