@@ -21,7 +21,7 @@ use incular_core::{
 
 use crate::tree::RetainedState;
 use crate::{
-    BuildContext, FadeTransition, FractionalTranslation, OpacityController, RotationController,
+    BuildContext, FadeTransition, FractionalTranslation, MatrixTransition, OpacityController, RotationController,
     RotationTransition, ScaleController, ScaleTransition, SlideTransition, Widget,
 };
 
@@ -466,6 +466,19 @@ impl ScaleTransition {
             child.into(),
         )
     }
+
+    /// Uses the requested image sampling while the animation has an
+    /// active status, and removes the filter at its endpoints.
+    #[must_use]
+    pub fn from_animation_with_filter_quality(
+        scale: impl Into<DoubleAnimation>,
+        quality: incular_rendering::FilterQuality,
+        child: impl Into<Widget>,
+    ) -> Widget {
+        MatrixTransition::new(scale, incular_core::Transform::scale, child)
+            .filter_quality(quality)
+            .into()
+    }
 }
 
 impl RotationTransition {
@@ -494,6 +507,25 @@ impl RotationTransition {
                 .into(),
             child.into(),
         )
+    }
+
+    /// Uses the requested image sampling while the rotation animation has
+    /// an active status, about the supplied pivot.
+    #[must_use]
+    pub fn from_animation_with_filter_quality(
+        turns: impl Into<DoubleAnimation>,
+        alignment: Alignment,
+        quality: incular_rendering::FilterQuality,
+        child: impl Into<Widget>,
+    ) -> Widget {
+        MatrixTransition::new(
+            turns,
+            |value| incular_core::Transform::rotation(value * std::f32::consts::TAU),
+            child,
+        )
+        .alignment(alignment)
+        .filter_quality(quality)
+        .into()
     }
 }
 

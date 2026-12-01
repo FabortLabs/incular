@@ -43,3 +43,24 @@ keeping the original top-right point fixed. An elastic curve also
 lays out and paints at zero area. Both paths use the existing wgpu
 XY projection and retained scene; a matrix outside that projection
 is not silently approximated. All 22 focused native tests passed.
+
+## Fade stages, transient matrix filters, and empty layouts
+
+Pinned :756/:795 sample both fades at 0, .25, .5, .75 and 1.
+The box fade retains its child and reads those exact controller
+values. The sliver fade keeps one layer and emits alpha bytes
+0, 64, 128, 191 and 255. Previously a direct value change only
+invalidated the sliver during compositing, one frame too late
+for standalone layout. Its observed opacity now invalidates the
+current frame; complementary fades cannot cancel each other out.
+
+Pinned :841/:939/:1030 use an image filter even when the requested
+quality is `none` and the matrix is identity, but only during the
+active samples. Native checks the presence and exact matrix of the
+nearest-sampling pass at .25, .5 and .75, the retained child and
+layer identity, and no capture at either endpoint.
+
+Pinned :911/:1008/:1281 also pass the mounted zero-area layout and
+paint checks for matrix, scale, and text-style transitions. All
+33 focused native transition, transform, and sliver opacity tests
+passed.

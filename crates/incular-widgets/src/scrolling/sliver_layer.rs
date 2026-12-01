@@ -2,11 +2,11 @@
 
 use std::{
     any::Any,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use incular_animation::DoubleAnimation;
+use incular_animation::{AnimationController, DoubleAnimation};
 use incular_core::{Offset, Rect};
 use incular_rendering::flutter_layer_opacity;
 
@@ -119,10 +119,27 @@ impl SliverLayerPlacement {
     }
 }
 
+struct LiveSliverOpacity {
+    animation: DoubleAnimation,
+    last_observed_alpha: Cell<f32>,
+    revision: Cell<u64>,
+    _wake: incular_core::reactivity::Subscription,
+}
+
+impl LiveSliverOpacity {
+    fn revision(&self) -> u64 {
+        let alpha = flutter_layer_opacity(self.animation.value());
+        if self.last_observed_alpha.replace(alpha) != alpha {
+            self.revision.set(self.revision.get().wrapping_add(1));
+        }
+        self.revision.get()
+    }
+}
+
 pub(super) struct OpacityRenderSliver {
     inner: RefCell<Box<dyn RenderSliver>>,
     placement: SliverOpacityPlacement,
-    animation: Option<DoubleAnimation>,
+    animation: Option<LiveSliverOpacity>,
 }
 
 impl OpacityRenderSliver {
@@ -144,7 +161,13 @@ impl OpacityRenderSliver {
         always_include_semantics: bool,
     ) -> Self {
         let mut sliver = Self::new(inner, animation.value(), always_include_semantics);
-        sliver.animation = Some(animation);
+        let wake = animation.observe(|_| incular_animation::schedule_frame());
+        sliver.animation = Some(LiveSliverOpacity {
+            last_observed_alpha: Cell::new(sliver.placement.alpha),
+            animation,
+            revision: Cell::new(0),
+            _wake: wake,
+        });
         sliver
     }
 }
@@ -163,7 +186,7 @@ impl RenderSliver for OpacityRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let mut layout = self.inner.get_mut().perform_layout(constraints);
         if let Some(animation) = &self.animation {
-            self.placement = self.placement.with_opacity(animation.value());
+            self.placement = self.placement.with_opacity(animation.animation.value());
         }
         self.placement.apply(&mut layout);
         layout
@@ -217,7 +240,12 @@ impl RenderSliver for OpacityRenderSliver {
     }
 
     fn revision(&self) -> u64 {
-        self.inner.borrow().revision()
+        // External setValue calls and custom animations can change without
+        // ticking the viewport before layout. A monotonic local revision
+        // also lets siblings move in opposite directions without canceling.
+        self.inner.borrow().revision().wrapping_add(
+            self.animation.as_ref().map_or(0, LiveSliverOpacity::revision),
+        )
     }
 
     fn tick(&mut self, now: incular_core::time::Instant) -> bool {
@@ -225,10 +253,10 @@ impl RenderSliver for OpacityRenderSliver {
         let Some(animation) = &self.animation else {
             return inner;
         };
-        for controller in animation.controllers() {
+        for controller in animation.animation.controllers() {
             controller.tick(now);
         }
-        let next = self.placement.with_opacity(animation.value());
+        let next = self.placement.with_opacity(animation.animation.value());
         let changed = next.alpha != self.placement.alpha;
         self.placement = next;
         inner || changed
@@ -239,7 +267,9 @@ impl RenderSliver for OpacityRenderSliver {
             || self
                 .animation
                 .as_ref()
-                .is_some_and(DoubleAnimation::is_animating)
+                .is_some_and(|live| {
+                    live.animation.controllers().iter().any(AnimationController::is_active)
+                })
     }
 
     fn set_reduced_motion(&mut self, reduced: bool) {

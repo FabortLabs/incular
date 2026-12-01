@@ -7526,3 +7526,11 @@ packages/flutter/test/widgets/transitions_test.dart	608	MatrixTransition maintai
 packages/flutter/test/widgets/transitions_test.dart	633	animates	paired-match	upstream-explicit-transition-geometry.md#matrix-and-rotation-transitions
 packages/flutter/test/widgets/transitions_test.dart	704	maintains chosen alignment during animation	paired-match	upstream-explicit-transition-geometry.md#matrix-and-rotation-transitions
 packages/flutter/test/widgets/transitions_test.dart	725	does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md#matrix-and-rotation-transitions
+packages/flutter/test/widgets/transitions_test.dart	756	animates	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
+packages/flutter/test/widgets/transitions_test.dart	795	animates	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
+packages/flutter/test/widgets/transitions_test.dart	841	uses ImageFilter when provided with FilterQuality argument	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
+packages/flutter/test/widgets/transitions_test.dart	911	does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
+packages/flutter/test/widgets/transitions_test.dart	939	uses ImageFilter when provided with FilterQuality argument	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
+packages/flutter/test/widgets/transitions_test.dart	1008	does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
+packages/flutter/test/widgets/transitions_test.dart	1030	uses ImageFilter when provided with FilterQuality argument	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
+packages/flutter/test/widgets/transitions_test.dart	1281	DefaultTextStyleTransition does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md#fade-stages-transient-matrix-filters-and-empty-layouts
