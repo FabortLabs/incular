@@ -1,0 +1,37 @@
+# Retained scroll and pointer edge cases
+
+## Scroll position behind an opaque overlay
+
+Both pinned `widgets/scrollable_in_overlay_test.dart` originals passed.
+At :21 Incular mounts a maintained opaque entry with a horizontal scroll
+view, underneath a second opaque entry. The first frame keeps the lower
+entry mounted but out of layout and semantics; its controller has no
+viewport attachment. Removing the upper entry gives the lower viewport
+its first layout at 800×600, publishes the expected label and zero
+offset, and attaches the original controller. Removing the lower entry
+detaches that controller. The actual retained-tree invariants hold
+through all three frames.
+
+:9 destroys a standalone Flutter ScrollPosition whose pixels are unset.
+Incular does not expose that independent nullable-pixels position.
+Revealing and detaching the mounted viewport is a different case and
+does not count as a comparison for the standalone object.
+
+## Cancelled sibling contact
+
+Pinned `widgets/gesture_disambiguation_test.dart:9` and the mounted
+native sequence both deliver one tap to each of two sibling detectors.
+The first pointer goes down in the first detector, the second goes down
+in its sibling, then the first releases and the second is cancelled.
+Only a third fresh pointer can tap the second detector. The native
+regression checks intermediate counts after each release. It also adds
+a real ancestor drag recognizer as a control, since the pinned fixture
+does not install one despite the test name.
+
+## Widgets-only scroll cache constructors
+
+Pinned `widgets/scroll_cache_extent_export_test.dart:11` passed. The
+native fixture imports only the widgets library's ScrollCacheExtent
+and creates both policies as constants. It also verifies that changing
+the viewport from 400 to 600 changes the relative cache length while
+leaving a 100-pixel cache unchanged.

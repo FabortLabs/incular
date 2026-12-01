@@ -127,3 +127,66 @@ fn canceling_the_primary_does_not_promote_a_held_secondary_contact() {
     send(4, Up, 100., 7);
     assert_eq!(ups.borrow().as_slice(), [Offset::new(100., 50.)]);
 }
+
+#[test]
+fn a_canceled_sibling_contact_neither_taps_nor_poison_its_next_pointer() {
+    use std::cell::Cell;
+
+    use incular_widgets::{Column, Directionality, SizedBox};
+
+    // The pinned widget has no drag callback despite its case name. Test
+    // that exact tree first, then also give its ancestor a drag recognizer.
+    for has_drag_listener in [false, true] {
+        let counts = Rc::new([Cell::new(0), Cell::new(0)]);
+        let drag_count = Rc::new(Cell::new(0));
+        let children = Column::new((0..2).map(|index| {
+            let counts = counts.clone();
+            GestureDetector::new(SizedBox::new().width(200.).height(200.))
+                .behavior(HitTestBehavior::Opaque)
+                .on_tap(move || counts[index].set(counts[index].get() + 1))
+        }));
+        let mut ancestor = GestureDetector::new(children);
+        if has_drag_listener {
+            let drag_count = drag_count.clone();
+            ancestor =
+                ancestor.on_vertical_drag_update(move |_| drag_count.set(drag_count.get() + 1));
+        }
+        let root = Directionality::new(TextDirection::Ltr, ancestor);
+        let mut runtime = Runtime::new(root.into()).unwrap();
+        let now = Instant::now();
+        runtime
+            .run_frame_at(Constraints::tight(Size::new(800., 600.)), now)
+            .unwrap();
+        let mut send = |id, phase, y, at| {
+            runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer: id,
+                    device: 1,
+                    kind: PointerDeviceKind::Touch,
+                    button: Some(PRIMARY_POINTER_BUTTON),
+                    phase,
+                    buttons: if phase == PointerPhase::Down {
+                        PRIMARY_POINTER_BUTTON
+                    } else {
+                        0
+                    },
+                    position: Offset::new(400., y),
+                    sample: PointerSampleMetadata::EMPTY,
+                },
+                now + Duration::from_millis(at),
+            );
+        };
+        let count = || (counts[0].get(), counts[1].get());
+        send(1, PointerPhase::Down, 10., 1);
+        send(2, PointerPhase::Down, 210., 2);
+        assert_eq!(count(), (0, 0));
+        send(1, PointerPhase::Up, 10., 3);
+        assert_eq!(count(), (1, 0));
+        send(2, PointerPhase::Cancel, 210., 4);
+        assert_eq!(count(), (1, 0));
+        send(3, PointerPhase::Down, 250., 5);
+        send(3, PointerPhase::Up, 250., 6);
+        assert_eq!(count(), (1, 1));
+        assert_eq!(drag_count.get(), 0);
+    }
+}
