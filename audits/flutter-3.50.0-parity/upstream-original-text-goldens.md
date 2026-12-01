@@ -165,3 +165,31 @@ ink gaps and spans that cross fallback faces are not established by these
 combined-decoration goldens.
 
 Reference: [pinned calculation and paint order](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/modules/skparagraph/src/Decorations.cpp).
+
+## Foreground brushes and strokes
+
+The remaining original registration, `Text Foreground`, exercises a
+red-to-blue linear gradient, a solid two-pixel stroke, and that stroke
+filled by the gradient. All three outputs are 70×14 RGBA captures.
+`TextStyle::try_foreground_paint` takes the renderer's Paint. Existing
+plain colors and solid fills still use the cached glyph atlas. Explicit
+brush fills and strokes use the shaped font's outlines, with the brush
+in paragraph coordinates rather than restarting inside every glyph.
+Unsupported color filters or blend modes are rejected explicitly;
+solid clear paint continues to use the existing glyph-clear route.
+Bitmap-only glyph outlines and those other effects remain open.
+
+| Original capture | Exact pixels | Pixels differing by more than 1 byte | Maximum channel error | Sum per-pixel maximum channel error |
+| --- | ---: | ---: | ---: | ---: |
+| Foreground.gradient | 633 / 980 | 0 | 1 | 347 |
+| Foreground.stroke | 896 / 980 | 84 | 250 | 10,708 |
+| Foreground.stroke_and_gradient | 781 / 980 | 126 | 255 | 13,653 |
+
+Gradient fill agrees within one channel byte over the entire capture.
+Both strokes paint the glyph boundaries and leave the centers clear;
+the solid stroke discrepancies are entirely at y=1 and y=13. The
+gradient stroke also differs by several bytes along some seams.
+The registration therefore remains a paired mismatch. Ten focused
+foreground/decoration controls and the original Flutter test passed.
+Every registration in the original `widgets/text_golden_test.dart`
+now has an actual renderer comparison.

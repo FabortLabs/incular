@@ -169,3 +169,63 @@ fn a_uniform_inline_span_foreground_overrides_the_inherited_widget_style() {
         );
     }
 }
+
+#[test]
+fn brush_foreground_preserves_paint_precedence_and_uses_one_paragraph_coordinate_space() {
+    use incular_core::Offset;
+    use incular_rendering::{BlendMode, Brush, GradientStops, LinearGradient, Paint};
+    use incular_text::{TextForegroundPaintError, TextSpan};
+
+    let gradient = LinearGradient::new(
+        Offset::ZERO,
+        Offset::new(50., 0.),
+        GradientStops::from_colors(&[RED, BLUE], None).unwrap(),
+    );
+    let paint = Paint::new()
+        .brush(gradient.clone())
+        .stroke()
+        .stroke_width(2.);
+    let outline = TextStyle::new()
+        .try_foreground_paint(paint.clone())
+        .unwrap();
+    assert_eq!(outline.get_text_style().foreground_paint, Some(&paint));
+    assert_eq!(
+        outline
+            .merge(&TextStyle::new().color(BLUE))
+            .foreground_paint
+            .as_deref(),
+        Some(&paint),
+    );
+    assert!(outline.clone().color(BLUE).foreground_paint.is_none());
+    assert!(
+        outline
+            .lerp(&TextStyle::new().color(BLUE), 0.5)
+            .foreground_paint
+            .is_none()
+    );
+    assert_eq!(
+        TextStyle::new()
+            .try_foreground_paint(Paint::new().blend_mode(BlendMode::Multiply))
+            .err(),
+        Some(TextForegroundPaintError::UnsupportedBlendMode),
+    );
+
+    let label = Text::rich(
+        TextSpan::new("Outlines")
+            .style(outline)
+            .child(TextSpan::new(" solid").style(TextStyle::new().foreground(BLUE))),
+    )
+    .text_direction(TextDirection::Ltr);
+    let mut tree = WidgetTree::new();
+    tree.mount(label.into()).unwrap();
+    tree.layout(Constraints::loose(Size::new(600., 80.)))
+        .unwrap();
+    let display = tree.try_paint().unwrap();
+    assert!(display.commands().iter().any(|cmd| matches!(cmd,
+        PaintCommand::StrokePath { path, brush: Brush::LinearGradient(actual), stroke }
+            if *actual == gradient && stroke.width == 2. && path.bounds().unwrap().size.width > 20.
+    )));
+    assert!(display.commands().iter().any(|cmd| matches!(cmd,
+        PaintCommand::GlyphRun { color, .. } if *color == BLUE
+    )));
+}

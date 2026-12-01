@@ -34,6 +34,7 @@ pub struct TextRunStyle<'a> {
     pub background: Option<Color>,
     /// Solid foreground paint; takes precedence over `color`.
     pub foreground: Option<Color>,
+    pub foreground_paint: Option<&'a incular_rendering::Paint>,
     pub shadows: Option<&'a [TextShadow]>,
     /// Font engine settings retain the native OpenType settings syntax.
     pub font_features: Option<&'a str>,
@@ -86,6 +87,7 @@ impl TextStyle {
             locale: self.locale.as_deref(),
             background: self.effective_background_color(),
             foreground: self.foreground,
+            foreground_paint: self.foreground_paint.as_deref(),
             shadows: (self.has_explicit_shadows || !self.shadows.is_empty())
                 .then_some(self.shadows.as_ref()),
             font_features: self.font_features.as_deref(),

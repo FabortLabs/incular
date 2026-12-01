@@ -111,7 +111,9 @@ impl TextStyle {
         if let Some(value) = &self.locale {
             fields.push(message("locale", value.clone()));
         }
-        if let Some(value) = self.foreground {
+        if let Some(paint) = &self.foreground_paint {
+            fields.push(message("foreground", format!("{paint:?}")));
+        } else if let Some(value) = self.foreground {
             fields.push(color("foreground", value));
         }
         if let Some(value) = self.background {

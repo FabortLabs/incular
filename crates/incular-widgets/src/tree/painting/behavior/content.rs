@@ -706,6 +706,16 @@ fn push_styled_layout_runs(
     style: &TextStyle,
     spans: Option<&[incular_text::StyledTextRun]>,
 ) {
+    if style.foreground_paint.is_some()
+        || spans.is_some_and(|spans| {
+            spans
+                .iter()
+                .any(|span| span.style.foreground_paint.is_some())
+        })
+    {
+        push_outline_foregrounds(cache, layout, style, spans.unwrap_or_default());
+        return;
+    }
     if layout.color_runs.is_empty() {
         // Shaping omits the run table when every span uses the same
         // foreground. That uniform foreground can still override the
@@ -721,7 +731,10 @@ fn push_styled_layout_runs(
         );
         return;
     }
-    let foreground = (style.effective_foreground_color(), style.effective_foreground_blend());
+    let foreground = (
+        style.effective_foreground_color(),
+        style.effective_foreground_blend(),
+    );
     let paint_at = |byte: u32| {
         let byte = byte as usize;
         let index = layout
@@ -736,6 +749,102 @@ fn push_styled_layout_runs(
     for line in layout.lines.iter() {
         for run in line.runs.iter() {
             push_glyph_segments(cache, run, foreground, paint_at);
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum GlyphForeground<'a> {
+    Atlas(Color, TextForegroundBlend),
+    Outline(&'a incular_rendering::Paint),
+}
+
+impl<'a> GlyphForeground<'a> {
+    fn from_style(style: &'a TextStyle) -> Self {
+        style.foreground_paint.as_deref().map_or_else(
+            || {
+                Self::Atlas(
+                    style.effective_foreground_color(),
+                    style.effective_foreground_blend(),
+                )
+            },
+            Self::Outline,
+        )
+    }
+}
+
+/// Paint explicit outlines in the paragraph's coordinates. A shader therefore
+/// continues through adjacent glyphs without restarting in each glyph's box.
+fn push_outline_foregrounds(
+    cache: &mut DisplayList,
+    layout: &TextLayout,
+    style: &TextStyle,
+    spans: &[incular_text::StyledTextRun],
+) {
+    use incular_rendering::{FillRule, PaintStyle};
+
+    let fallback = GlyphForeground::from_style(style);
+    // Uniform paragraphs may use retained hard-line composition whose glyph
+    // clusters are local to each subparagraph. They require no range lookup.
+    let uniform = spans
+        .first()
+        .map(|span| GlyphForeground::from_style(&span.style))
+        .filter(|first| {
+            spans
+                .iter()
+                .all(|span| GlyphForeground::from_style(&span.style) == *first)
+        });
+    let foreground_at = |offset: u32| {
+        uniform.unwrap_or_else(|| {
+            let offset = offset as usize;
+            let i = spans.partition_point(|span| span.range.start <= offset);
+            i.checked_sub(1)
+                .and_then(|i| spans.get(i))
+                .filter(|span| offset < span.range.end)
+                .map_or(fallback, |span| GlyphForeground::from_style(&span.style))
+        })
+    };
+    let push =
+        |cache: &mut DisplayList, run: &Arc<incular_rendering::GlyphRun>, range, paint| match paint
+        {
+            GlyphForeground::Atlas(color, blend) => {
+                push_glyph_segment(cache, run, range, (color, blend));
+            }
+            GlyphForeground::Outline(paint) => {
+                let Some(path) = incular_text::glyph_outline(run, range) else {
+                    return;
+                };
+                let path = Arc::new(path);
+                cache.push(match paint.style_value() {
+                    PaintStyle::Fill => PaintCommand::FillPath {
+                        path,
+                        brush: paint.brush_value().clone(),
+                        fill_rule: FillRule::NonZero,
+                    },
+                    PaintStyle::Stroke => PaintCommand::StrokePath {
+                        path,
+                        brush: paint.brush_value().clone(),
+                        stroke: paint.stroke_value(),
+                    },
+                });
+            }
+        };
+    for line in layout.lines.iter() {
+        for run in line.runs.iter() {
+            let Some(first) = run.glyphs.first() else {
+                continue;
+            };
+            let mut current = foreground_at(first.cluster);
+            let mut start = 0;
+            for (index, glyph) in run.glyphs.iter().enumerate().skip(1) {
+                let next = foreground_at(glyph.cluster);
+                if current != next {
+                    push(cache, run, start..index, current);
+                    start = index;
+                    current = next;
+                }
+            }
+            push(cache, run, start..run.glyphs.len(), current);
         }
     }
 }

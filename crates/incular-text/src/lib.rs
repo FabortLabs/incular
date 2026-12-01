@@ -11,6 +11,9 @@ pub use decoration_metrics::TextDecorationFontMetrics;
 mod editing;
 mod flutter_editing_delta;
 mod font_loader;
+mod glyph_outline;
+#[doc(hidden)]
+pub use glyph_outline::glyph_outline;
 mod spans;
 mod style;
 mod text_painter;
@@ -44,7 +47,7 @@ pub use spans::{
 };
 pub use style::{
     FontFamily, FontFeature, FontStyle, FontVariation, FontWeight, IconData, IconDataProperty, LineHeight, ParagraphStyle, ParagraphStyleOptions,
-    StrutStyle, TextAlign, TextBaseline, TextDecoration, TextDecorationStyle, TextForegroundBlend, TextHeightBehavior,
+    StrutStyle, TextAlign, TextBaseline, TextDecoration, TextDecorationStyle, TextForegroundBlend, TextForegroundPaintError, TextHeightBehavior,
     TextLeadingDistribution, TextMetricAdjustment, TextOverflow, TextRunStyle, TextScaleBoundsError, TextScaler,
     TextScalerKind, TextShadow, TextStyle, TextStyleApply, TextWidthBasis, lerp_font_variations,
 };

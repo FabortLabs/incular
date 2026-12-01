@@ -417,6 +417,8 @@ fn text_runs_change_only_foreground(
             baseline.color = after.style.color;
             baseline.has_explicit_color = after.style.has_explicit_color;
             baseline.foreground = after.style.foreground;
+            baseline.foreground_blend = after.style.foreground_blend;
+            baseline.foreground_paint = after.style.foreground_paint.clone();
             baseline == after.style
         })
 }

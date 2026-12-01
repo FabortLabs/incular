@@ -20,7 +20,7 @@ if [[ ${INCULAR_TEXT_REUSE_REFERENCE:-0} != 1 ]]; then
     cd "$capture"
     "$flutter/bin/flutter" pub get --offline >pub.log 2>&1
     nice -n 12 "$flutter/bin/flutter" test --no-pub --update-goldens --concurrency=1 \
-      --reporter expanded --name '^(Centered text|Text Background|Text Fade|Text TextHeightBehavior|Decoration thickness|Default Strut text|Strut text (1|2|rich|font fallback|rich forceStrutHeight))$' test/text_golden_test.dart
+      --reporter expanded --name '^(Centered text|Text Background|Text Foreground|Text Fade|Text TextHeightBehavior|Decoration thickness|Default Strut text|Strut text (1|2|rich|font fallback|rich forceStrutHeight))$' test/text_golden_test.dart
   )
 fi
 cd "$root"
@@ -39,7 +39,8 @@ from PIL import Image
 root = Path(sys.argv[1])
 for scene in ('Centered', 'Centered.wrap', 'Background', 'StrutDefault', 'Strut.1',
               'Strut.2', 'Strut.3', 'Strut.4', 'StrutForce.1', 'Fade', 'TextHeightBehavior.1',
-              'Decoration.1', 'DecorationThickness.1'):
+              'Decoration.1', 'DecorationThickness.1',
+              'Foreground.gradient', 'Foreground.stroke', 'Foreground.stroke_and_gradient'):
     expected = Image.open(root / 'test' / f'text_golden.{scene}.png').convert('RGBA')
     expected_size = {
         'Strut.3': (200, 150),
@@ -48,6 +49,8 @@ for scene in ('Centered', 'Centered.wrap', 'Background', 'StrutDefault', 'Strut.
         'Decoration.1': (300, 100),
         'DecorationThickness.1': (300, 100),
     }.get(scene, (200, 100))
+    if scene.startswith('Foreground'):
+        expected_size = (70, 14)
     assert expected.size == expected_size, (scene, expected.size)
     actual = (root / f'incular.{scene}.rgba').read_bytes()
     expected_bytes = expected.tobytes()
@@ -56,6 +59,8 @@ for scene in ('Centered', 'Centered.wrap', 'Background', 'StrutDefault', 'Strut.
     diffs = []
     for p in range(0, len(actual), 4):
         diffs.append(max(abs(x - y) for x, y in zip(expected_bytes[p:p+4], actual[p:p+4])))
+    if scene == 'Foreground.gradient':
+        assert max(diffs) <= 1, 'gradient fill must stay within one channel byte'
     print(f'{scene}: {diffs.count(0)}/{len(diffs)} exact; '
           f'{sum(d > 1 for d in diffs)} over one byte; '
           f'peak error {max(diffs)}; total error {sum(diffs)}')

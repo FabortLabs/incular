@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use incular_config::{Alignment, Constraints, TextDirection};
-use incular_core::{Color, Size, time::Instant};
+use incular_core::{Color, Offset, Size, time::Instant};
+use incular_rendering::{GradientStops, LinearGradient, Paint};
 use incular_text::{
     FontFamily, StrutStyle, TextAlign, TextDecoration, TextDecorationStyle, TextHeightBehavior,
     TextLeadingDistribution, TextOverflow, TextSpan, TextStyle, register_application_font_as,
@@ -180,6 +181,29 @@ fn decorated(wavy: bool) -> Widget {
     .into()
 }
 
+fn foreground(gradient: bool, stroke: bool) -> Widget {
+    let mut paint = Paint::new();
+    if gradient {
+        let stops = GradientStops::from_colors(&[RED, Color::rgba(0, 0, 255, 255)], None).unwrap();
+        paint = paint.brush(LinearGradient::new(
+            Offset::ZERO,
+            Offset::new(50., 0.),
+            stops,
+        ));
+    }
+    if stroke {
+        paint = paint.stroke().stroke_width(2.);
+    }
+    let text = Text::new("Hello")
+        .text_direction(TextDirection::Ltr)
+        .style(style().try_foreground_paint(paint).unwrap());
+    Align::new(
+        Alignment::TOP_LEFT,
+        Widget::from(RepaintBoundary::new(text)).with_key(BOUNDARY),
+    )
+    .into()
+}
+
 #[test]
 fn capture_original_text_goldens() {
     let Some(directory) = std::env::var_os("INCULAR_TEXT_CAPTURE_DIR").map(PathBuf::from) else {
@@ -211,6 +235,9 @@ fn capture_original_text_goldens() {
             100,
         ),
         ("Background", background(), 100),
+        ("Foreground.gradient", foreground(true, false), 14),
+        ("Foreground.stroke", foreground(false, true), 14),
+        ("Foreground.stroke_and_gradient", foreground(true, true), 14),
         (
             "StrutDefault",
             strut_text("Hello\nLine 2\nLine 3", StrutStyle::new()),
@@ -273,7 +300,24 @@ fn capture_original_text_goldens() {
             .record_repaint_boundary_for_image(boundary, 1.)
             .unwrap();
         let pixels = renderer.capture_layer_image(&capture).unwrap();
-        if name == "Fade" {
+        if name.starts_with("Foreground") {
+            assert_eq!((pixels.width, pixels.height), (70, 14));
+            let sample = |x: usize, y: usize| &pixels.rgba8[(y * 70 + x) * 4..][..4];
+            if name.contains("stroke") {
+                assert_eq!(
+                    sample(7, 7)[3],
+                    0,
+                    "the stroke leaves the glyph interior clear"
+                );
+                assert!(sample(14, 7)[3] > 200, "the glyph edge is stroked");
+            } else {
+                assert!(sample(7, 7)[0] > sample(7, 7)[2], "gradient start is red");
+                assert!(
+                    sample(51, 7)[2] > sample(51, 7)[0],
+                    "gradient crosses glyph bounds"
+                );
+            }
+        } else if name == "Fade" {
             assert_eq!((pixels.width, pixels.height), (800, height));
             let center = (300 * 800 + 449) * 4;
             assert_eq!(&pixels.rgba8[center..center + 4], &[0, 0, 255, 255]);

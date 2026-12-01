@@ -8,6 +8,7 @@ use super::text::{
 };
 use incular_config::WidgetDefaults;
 use incular_core::{ChangeImpact, Color, Lerp};
+use incular_rendering::{BlendMode, Brush, Paint, PaintStyle};
 use std::borrow::Cow;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -44,6 +45,28 @@ impl Default for TextMetricAdjustment {
         Self::new(1.0, 0.0)
     }
 }
+
+/// Foreground effects that cannot yet be projected to painted glyph paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextForegroundPaintError {
+    UnsupportedBlendMode,
+    UnsupportedColorFilter,
+}
+
+impl fmt::Display for TextForegroundPaintError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedBlendMode => {
+                f.write_str("unsupported blend mode for text foreground paint")
+            }
+            Self::UnsupportedColorFilter => {
+                f.write_str("text foreground paint does not support color filters")
+            }
+        }
+    }
+}
+
+impl std::error::Error for TextForegroundPaintError {}
 
 /// Replacements and relative metric changes for [TextStyle::apply_options].
 /// Absent options keep the source value. An explicit empty slice replaces a
@@ -123,6 +146,8 @@ pub struct TextStyle {
     pub locale: Option<String>,
     pub foreground: Option<Color>,
     pub foreground_blend: TextForegroundBlend,
+    /// Explicit non-atlas foreground paint, for brush-filled or stroked outlines.
+    pub foreground_paint: Option<Arc<Paint>>,
     pub background: Option<Color>,
     pub shadows: Arc<[TextShadow]>,
     pub font_variations: Option<Arc<str>>,
@@ -162,6 +187,7 @@ impl PartialEq for TextStyle {
             && self.locale == other.locale
             && self.foreground == other.foreground
             && self.foreground_blend == other.foreground_blend
+            && self.foreground_paint == other.foreground_paint
             && self.background == other.background
             && self.shadows == other.shadows
             && self.font_variations == other.font_variations
@@ -209,6 +235,7 @@ impl Hash for TextStyle {
         self.locale.hash(state);
         self.foreground.hash(state);
         self.foreground_blend.hash(state);
+        self.foreground_paint.is_some().hash(state);
         self.background.hash(state);
         self.shadows.len().hash(state);
         for shadow in self.shadows.iter() {
@@ -360,6 +387,7 @@ impl TextStyle {
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self.foreground = None;
+        self.foreground_paint = None;
         self.foreground_blend = TextForegroundBlend::SrcOver;
         self.has_explicit_color = true;
         self
@@ -454,9 +482,40 @@ impl TextStyle {
     #[must_use]
     pub fn foreground_with_blend(mut self, color: Color, mode: TextForegroundBlend) -> Self {
         self.foreground = Some(color);
+        self.foreground_paint = None;
         self.foreground_blend = mode;
         self.has_explicit_color = false;
         self
+    }
+
+    /// Sets a Flutter-style paint as the glyph foreground. Solid fills
+    /// retain the existing atlas path; other brushes or strokes use glyph
+    /// outlines. Unsupported effects are rejected rather than ignored.
+    pub fn try_foreground_paint(self, paint: Paint) -> Result<Self, TextForegroundPaintError> {
+        if paint.color_filter_value().is_some() {
+            return Err(TextForegroundPaintError::UnsupportedColorFilter);
+        }
+        if paint.style_value() == PaintStyle::Fill
+            && let Brush::Solid(color) = paint.brush_value()
+        {
+            return match paint.blend_mode_value() {
+                BlendMode::SrcOver => Ok(self.foreground(*color)),
+                BlendMode::Clear => {
+                    Ok(self.foreground_with_blend(*color, TextForegroundBlend::Clear))
+                }
+                _ => Err(TextForegroundPaintError::UnsupportedBlendMode),
+            };
+        }
+        if paint.blend_mode_value() != BlendMode::SrcOver {
+            return Err(TextForegroundPaintError::UnsupportedBlendMode);
+        }
+        let fallback = match paint.brush_value() {
+            Brush::Solid(color) => *color,
+            _ => Color::BLACK,
+        };
+        let mut style = self.foreground(fallback);
+        style.foreground_paint = Some(Arc::new(paint));
+        Ok(style)
     }
 
     /// Returns the foreground operation; an ordinary color always draws over.
@@ -661,6 +720,7 @@ impl TextStyle {
         if let Some(foreground) = other.foreground {
             merged.foreground = Some(foreground);
             merged.foreground_blend = other.foreground_blend;
+            merged.foreground_paint = other.foreground_paint.clone();
             merged.has_explicit_color = false;
         } else if merged.foreground.is_none() && other.has_explicit_color {
             merged.color = other.color;
@@ -1155,6 +1215,7 @@ impl Lerp for TextStyle {
             },
             foreground,
             foreground_blend: endpoint.effective_foreground_blend(),
+            foreground_paint: endpoint.foreground_paint.clone(),
             background,
             shadows: if self.shadows == other.shadows {
                 self.shadows.clone()
@@ -1271,7 +1332,9 @@ impl fmt::Display for TextStyle {
         if let Some(locale) = &self.locale {
             properties.push(format!("locale: {locale}"));
         }
-        if let Some(foreground) = self.foreground {
+        if let Some(paint) = &self.foreground_paint {
+            properties.push(format!("foreground: {paint:?}"));
+        } else if let Some(foreground) = self.foreground {
             properties.push(format!("foreground: {foreground:?}"));
         }
         if let Some(background) = self.background {
@@ -1332,6 +1395,7 @@ impl Default for TextStyle {
             locale: None,
             foreground: None,
             foreground_blend: TextForegroundBlend::SrcOver,
+            foreground_paint: None,
             background: None,
             shadows: EMPTY_SHADOWS.clone(),
             font_variations: None,
