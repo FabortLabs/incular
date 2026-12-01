@@ -86,3 +86,71 @@ fn a_retired_layer_id_cannot_mutate_a_replacement_picture() {
     assert_eq!(tree.root(), Some(replacement));
     assert_eq!(colors(&tree.flatten()), [Color::BLACK]);
 }
+
+#[test]
+fn a_severed_parent_edge_excludes_paint_but_explicit_removal_retires_the_picture() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let layer = tree.create_picture(picture(Color::WHITE), bounds());
+    let payload = Arc::downgrade(retained_picture(&tree, layer));
+    tree.set_root(root);
+    assert_eq!(payload.strong_count(), 1);
+    assert!(colors(&tree.flatten()).is_empty());
+
+    tree.set_children(root, vec![layer]);
+    assert_eq!(colors(&tree.flatten()), [Color::WHITE]);
+    assert_eq!(payload.strong_count(), 1);
+    tree.set_children(root, vec![]);
+    assert!(colors(&tree.flatten()).is_empty());
+    assert_eq!(payload.strong_count(), 1);
+    assert!(tree.layer(layer).is_some());
+
+    tree.set_children(root, vec![layer]);
+    assert_eq!(colors(&tree.flatten()), [Color::WHITE]);
+    assert!(Arc::ptr_eq(
+        retained_picture(&tree, layer),
+        &payload.upgrade().unwrap()
+    ));
+    tree.remove(layer);
+    assert!(payload.upgrade().is_none());
+    assert!(tree.layer(layer).is_none());
+    assert!(colors(&tree.flatten()).is_empty());
+}
+
+#[test]
+fn picture_debug_output_reports_retained_commands_and_generation_not_an_engine_shell() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let layer = tree.create_picture(picture(Color::WHITE), bounds());
+    tree.set_children(root, vec![layer]);
+    tree.set_root(root);
+    let read = |tree: &LayerTree| {
+        let debug = tree.debug_tree();
+        assert!(!debug.contains("engine layer:"));
+        let line = debug
+            .lines()
+            .find(|line| line.contains("Picture("))
+            .unwrap();
+        let generation = line.split("generation=").nth(1).unwrap();
+        let generation: u64 = generation.split(')').next().unwrap().parse().unwrap();
+        let commands = line.split("commands=").nth(1).unwrap();
+        let commands: usize = commands.split(',').next().unwrap().parse().unwrap();
+        (commands, generation)
+    };
+    let before = read(&tree);
+    assert_eq!(before.0, 1);
+    let mut next = picture(Color::BLACK);
+    next.push(PaintCommand::Rect {
+        rect: bounds(),
+        color: Color::WHITE,
+    });
+    assert!(tree.update_picture_if_changed(layer, &next, bounds()));
+    let after = read(&tree);
+    assert_eq!(after.0, 2);
+    assert_ne!(after.1, before.1);
+    assert!(!tree.update_picture_if_changed(layer, &next, bounds()));
+    assert_eq!(read(&tree), after);
+    assert_eq!(colors(&tree.flatten()), [Color::BLACK, Color::WHITE]);
+    tree.remove(layer);
+    assert!(!tree.debug_tree().contains("Picture("));
+}

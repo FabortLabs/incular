@@ -4147,8 +4147,8 @@ packages/flutter/test/rendering/layers_test.dart	199	leader layers not dirty whe
 packages/flutter/test/rendering/layers_test.dart	216	leader layers are not dirty when all followers disconnects	partial-match	upstream-layer-topology.md
 packages/flutter/test/rendering/layers_test.dart	253	LeaderLayer.applyTransform can be called after retained rendering	paired-match	upstream-layer-topology.md
 packages/flutter/test/rendering/layers_test.dart	16	non-painted layers are detached	partial-match	upstream-layer-topology.md
-packages/flutter/test/rendering/layers_test.dart	562	PictureLayer does not let you call dispose unless refcount is 0	partial-match	upstream-layer-topology.md
-packages/flutter/test/rendering/layers_test.dart	578	Layer append/remove increases/decreases handle count	partial-match	upstream-layer-topology.md
+packages/flutter/test/rendering/layers_test.dart	562	PictureLayer does not let you call dispose unless refcount is 0	paired-mismatch	upstream-layer-topology.md
+packages/flutter/test/rendering/layers_test.dart	578	Layer append/remove increases/decreases handle count	paired-mismatch	upstream-layer-topology.md
 packages/flutter/test/rendering/layers_test.dart	612	PictureLayer.picture (set) disposes the picture	paired-match	upstream-layer-topology.md
 packages/flutter/test/rendering/layers_test.dart	621	PictureLayer disposes the picture	paired-match	upstream-layer-topology.md
 packages/flutter/test/semantics/semantics_test.dart	322	mutate existing semantic node list errors	paired-mismatch	upstream-semantic-boundary-updates.md
@@ -6810,12 +6810,12 @@ packages/flutter/test/rendering/localized_fonts_test.dart	108	Material2 - Text w
 packages/flutter/test/rendering/localized_fonts_test.dart	155	Material3 - Text with locale-specific glyphs, ambient locale	scope-excluded	upstream-render-localized-glyphs.md
 packages/flutter/test/rendering/localized_fonts_test.dart	201	Material2 - Text with locale-specific glyphs, explicit locale	scope-excluded	upstream-render-localized-glyphs.md
 packages/flutter/test/rendering/localized_fonts_test.dart	240	Material3 - Text with locale-specific glyphs, explicit locale	scope-excluded	upstream-render-localized-glyphs.md
-packages/flutter/test/rendering/layers_test.dart	383	PictureLayer prints picture, raster cache hints in debug info	partial-match	upstream-render-layer-resource-lifetimes.md
-packages/flutter/test/rendering/layers_test.dart	398	Layer prints engineLayer if it is not null in debug info	reference-ran-incular-open	upstream-render-layer-resource-lifetimes.md
-packages/flutter/test/rendering/layers_test.dart	429	mutating PerformanceOverlayLayer fields triggers needsAddToScene	reference-ran-incular-open	upstream-render-layer-resource-lifetimes.md
-packages/flutter/test/rendering/layers_test.dart	593	Layer.dispose disposes the engineLayer	partial-match	upstream-render-layer-resource-lifetimes.md
-packages/flutter/test/rendering/layers_test.dart	603	Layer.engineLayer (set) disposes the engineLayer	partial-match	upstream-render-layer-resource-lifetimes.md
-packages/flutter/test/rendering/layers_test.dart	630	LayerHandle disposes the layer	partial-match	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	383	PictureLayer prints picture, raster cache hints in debug info	paired-mismatch	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	398	Layer prints engineLayer if it is not null in debug info	paired-mismatch	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	429	mutating PerformanceOverlayLayer fields triggers needsAddToScene	paired-mismatch	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	593	Layer.dispose disposes the engineLayer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	603	Layer.engineLayer (set) disposes the engineLayer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	630	LayerHandle disposes the layer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/rendering/paint_error_test.dart	17	reentrant paint error	partial-match	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/paint_error_test.dart	67	needsCompositingBitsUpdate paint error	partial-mismatch	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	40	moving children	partial-match	upstream-render-mutation-and-paint-guards.md

@@ -140,3 +140,15 @@ A separate authored fixture on each side applies all five target and
 five follower anchors. Each 2×2 target projects to the exact expected
 position and receives one routed tap at its center. This is 25 expanded
 checks but only one original registration in the coverage inventory.
+
+### A parent edge is not ownership in the retained arena
+
+The pinned :562 and :578 tests passed. Flutter does not allow
+manual disposal while a LayerHandle owns the picture, and removing the
+sole parenting handle disposes it. Rust's fixture reads the actual weak
+DisplayList reference: attaching paints one copy; removing the parent edge
+stops painting but does not drop the arena's picture; reattaching paints
+the exact same payload. Actual removal retires the ID and releases the
+payload. A separately retained picture or already-published frame
+remains usable only for its own lifetime. Both cases are documented
+ownership differences, not leaks or claims of equivalent Dart handles.

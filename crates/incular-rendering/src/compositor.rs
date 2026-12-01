@@ -4145,11 +4145,13 @@ impl LayerTree {
             return;
         }
         let kind = match &layer.kind {
-            LayerKind::Picture { bounds, .. } => {
+            LayerKind::Picture { bounds, display_list } => {
+                let commands = display_list.commands().len();
+                let generation = layer.generation;
                 if let Some(world) = world_transform.try_transform_rect_bbox(*bounds) {
-                    format!("Picture(local_bounds={bounds:?}, world_bounds={world:?}, clip={clip:?})")
+                    format!("Picture(local_bounds={bounds:?}, world_bounds={world:?}, clip={clip:?}, commands={commands}, generation={generation})")
                 } else {
-                    format!("Picture(local_bounds={bounds:?}, non-drawable transform: unrepresentable bounds)")
+                    format!("Picture(local_bounds={bounds:?}, non-drawable transform: unrepresentable bounds, commands={commands}, generation={generation})")
                 }
             }
             LayerKind::Transform { transform, .. } => {
