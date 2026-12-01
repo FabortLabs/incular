@@ -24,9 +24,8 @@ a ValueNotifier is observed immediately and ends when its final Rust
 owner drops; a plain ChangeNotifier is observed on its first
 listener and ends once on explicit disposal. Cloning the handle,
 adding later listeners, or disposing a never-observed notifier
-does not add events. The original stays partial because its
-additional Dart UI Image/Picture publishers are not paired. The
-separate :155 SDK hook unsubscription case ran on Flutter only.
+does not add events. The native image publisher is verified below
+against the same observer lifecycle.
 
 ## Render-object and layer publishers
 
@@ -71,3 +70,24 @@ object, and a scope's internal manager and lazy focus handle do not
 duplicate the public scope's lifecycle. Release structures omit these
 debug-only fields. All three focused tests and the 12 focus-highlight
 controls passed.
+
+## Native decoded and GPU image ownership
+
+The exact pinned :155 and :176 registrations passed. Real decoded images
+now publish one identity on allocation and release it when the final
+same-thread clone drops, while an observer is installed. Removing the
+first of two listeners keeps the second working. Removing the last
+listener prevents new images from allocating an event identity; installing
+a new listener later does not generate a stale disposal. Release builds
+carry neither the event record nor this image field.
+
+For an actual Vulkan-rendered capture, a debug listener gets one
+LayerGpuImage creation and one disposal with the same ID. Synchronous
+pixel readback does not create another handle event. The renderer's
+separate ownership counter also returns to zero. The event subscriber is
+thread-local; these checks do not assert per-observer delivery across
+worker-thread drops or driver memory retirement.
+
+Incular does not register mutable Dart Image/Picture SDK callbacks or
+produce Dart's picture lifecycle event count. The two cases record
+interface differences. Nine focused native allocation tests passed.

@@ -496,3 +496,54 @@ fn renderer_neutral_layer_families_produce_actual_capture_pixels() {
     assert_eq!(pixel(&texture, 10, 8), [0, 0, 255, 255]);
     assert_eq!(pixel(&texture, 2, 2), clear);
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn completed_capture_publishes_one_balanced_debug_image_lifetime() {
+    use incular_core::memory::allocations::{MemoryAllocations, ObjectEventKind};
+    use std::{cell::RefCell, rc::Rc};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for allocation observer fixture: {error}");
+            return;
+        }
+        Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
+    };
+    let scene = {
+        let rect = Rect::from_origin_size(Offset::ZERO, Size::new(4., 4.));
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let mut commands = DisplayList::new();
+        commands.push(PaintCommand::Rect {
+            rect,
+            color: Color::WHITE,
+        });
+        let picture = tree.create_picture(commands, rect);
+        tree.set_root(root);
+        tree.set_children(root, vec![picture]);
+        tree.record_offset_layer_for_image(root, rect, 1.).unwrap()
+    };
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _observe = MemoryAllocations::current().add_listener({
+        let events = events.clone();
+        move |event| {
+            if event.class_name == "LayerGpuImage" {
+                events.borrow_mut().push(event);
+            }
+        }
+    });
+
+    let capture = renderer.submit_layer_image(&scene).unwrap();
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(events.borrow()[0].kind, ObjectEventKind::Created);
+    assert_eq!(pixel(&capture.read_rgba8().unwrap(), 0, 0), [255; 4]);
+    assert_eq!(events.borrow().len(), 1);
+    drop(capture);
+    let events = events.borrow();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].kind, ObjectEventKind::Disposed);
+    assert_eq!(events[0].id, events[1].id);
+    assert_eq!(renderer.owned_layer_image_count(), 0);
+}

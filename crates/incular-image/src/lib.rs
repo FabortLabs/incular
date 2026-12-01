@@ -660,6 +660,8 @@ struct ImageResource {
     id: ImageId,
     source: ImageSource,
     image: DecodedImage,
+    #[cfg(debug_assertions)]
+    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
 }
 impl Drop for ImageResource {
     fn drop(&mut self) {
@@ -863,6 +865,10 @@ impl ImageHandle {
                 id: next_image_id(),
                 source,
                 image,
+                #[cfg(debug_assertions)]
+                _allocation: incular_core::memory::allocations::ObjectLifetime::new_if_observed(
+                    "ui", "Image",
+                ),
             }),
             1.0,
         ))

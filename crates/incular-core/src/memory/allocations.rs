@@ -226,6 +226,20 @@ impl ObjectAllocation {
 pub struct ObjectLifetime(ObjectAllocation);
 
 impl ObjectLifetime {
+    /// Starts a tracked lifetime only when the calling thread currently
+    /// has allocation observers. No identity allocation is needed for
+    /// unobserved debug objects or release builds.
+    #[must_use]
+    pub fn new_if_observed(library: &'static str, class_name: &'static str) -> Option<Self> {
+        if !MEMORY_ALLOCATIONS_ENABLED {
+            return None;
+        }
+        ALLOCATIONS
+            .try_with(MemoryAllocations::has_listeners)
+            .unwrap_or(false)
+            .then(|| Self::new(library, class_name))
+    }
+
     #[must_use]
     pub fn new(library: &'static str, class_name: &'static str) -> Self {
         let allocation = ObjectAllocation::new(library, class_name);

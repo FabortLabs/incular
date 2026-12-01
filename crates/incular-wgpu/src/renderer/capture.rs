@@ -10,6 +10,8 @@ use crate::d3d11 as wgpu;
 pub struct LayerGpuImage {
     target: OffscreenTarget,
     ownership: Arc<AtomicUsize>,
+    #[cfg(debug_assertions)]
+    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
     device: wgpu::Device,
     #[cfg(not(incular_d3d11))]
     queue: wgpu::Queue,
@@ -229,6 +231,10 @@ impl WgpuRenderer {
         LayerGpuImage {
             target,
             ownership: self.owned_layer_images.clone(),
+            #[cfg(debug_assertions)]
+            _allocation: incular_core::memory::allocations::ObjectLifetime::new_if_observed(
+                "rendering", "LayerGpuImage",
+            ),
             device: self.device.clone(),
             #[cfg(not(incular_d3d11))]
             queue: self.queue.clone(),
