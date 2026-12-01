@@ -627,6 +627,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- An unconstrained InteractiveViewer anchors its child at the viewport’s
+  top-left, so oversized content starts at the same visible origin as Flutter.
+
 - Always- and never-scrollable policies keep an explicitly supplied
   clamping parent on platforms where the ambient policy bounces.
 

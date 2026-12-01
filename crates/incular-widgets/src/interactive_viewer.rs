@@ -966,6 +966,8 @@ impl ViewerState {
             transformed
         } else {
             OverflowBox::builder()
+                // Scene origin and clamp geometry use the viewport's top-left.
+                .alignment(Alignment::TOP_LEFT)
                 .min_width(0.0)
                 .min_height(0.0)
                 .max_width(f32::INFINITY)

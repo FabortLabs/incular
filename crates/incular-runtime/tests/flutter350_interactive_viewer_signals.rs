@@ -1,12 +1,17 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use incular_config::{Constraints, EdgeInsets};
-use incular_core::{Offset, PointerDeviceKind as Device, Size, time::Instant};
+use incular_core::{
+    Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind as Device, Size, time::Instant,
+};
 use incular_runtime::Runtime;
 use incular_widgets::internal::{
     PointerData, PointerDataChange as Change, PointerDataSignal as Signal,
 };
-use incular_widgets::{Center, InteractiveViewer, Listener, SizedBox, TransformationController};
+use incular_widgets::{
+    Center, GestureDetector, InteractiveViewer, Listener, SizedBox, TransformationController,
+    Widget,
+};
 
 const DPR: f64 = 2.;
 const VIEW: u64 = 4;
@@ -304,6 +309,10 @@ fn callbacks_and_scene_mapping_agree_for_off_center_mouse_zoom() {
 
 impl Scene {
     fn contact(&mut self, pointer: u64, at: Offset, change: Change) {
+        self.contact_kind(pointer, at, change, Device::Touch);
+    }
+
+    fn contact_kind(&mut self, pointer: u64, at: Offset, change: Change, kind: Device) {
         self.runtime.handle_pointer_data_packet(
             VIEW,
             DPR,
@@ -311,11 +320,34 @@ impl Scene {
                 view_id: VIEW,
                 device: 15,
                 pointer,
+                kind,
+                buttons: if kind == Device::Mouse && matches!(change, Change::Down | Change::Move) {
+                    PRIMARY_POINTER_BUTTON
+                } else {
+                    0
+                },
                 physical_position: physical(at),
                 ..PointerData::new(change, self.time)
             }],
         );
         self.frame();
+    }
+
+    fn drag(&mut self, kind: Device, from: Offset, to: Offset) {
+        self.contact_kind(1, from, Change::Down, kind);
+        self.contact_kind(1, to, Change::Move, kind);
+        self.time += Duration::from_millis(300);
+        self.contact_kind(1, to, Change::Up, kind);
+    }
+
+    fn pinch_or_rotate(&mut self, start: [Offset; 2], end: [Offset; 2]) {
+        self.contact(1, start[0], Change::Down);
+        self.contact(2, start[1], Change::Down);
+        self.contact(1, end[0], Change::Move);
+        self.contact(2, end[1], Change::Move);
+        self.time += Duration::from_millis(300);
+        self.contact(1, end[0], Change::Up);
+        self.contact(2, end[1], Change::Up);
     }
 }
 
@@ -468,4 +500,170 @@ fn wheel_scale_factor_is_updated_for_a_reused_viewer_controller() {
     };
     assert!(low < normal && normal < high);
     assert!(low_delta > normal_delta && normal_delta > high_delta);
+}
+
+#[test]
+fn oversized_unconstrained_child_starts_at_the_viewport_corner_and_pans_inward() {
+    let controller = TransformationController::new();
+    let child = Widget::from(SizedBox::square(2000.)).with_key(120_u64);
+    let widget = InteractiveViewer::new(child)
+        .constrained(false)
+        .scale_enabled(false)
+        .transformation_controller(controller.clone());
+    let mut scene = Scene::new(controller, widget);
+    let tree = scene.runtime.tree();
+    let child = tree.element_with_key(&120_u64.into()).unwrap();
+    let bounds = tree.element_bounds(child).unwrap();
+    assert_eq!(bounds.origin, Offset::ZERO);
+    assert_eq!(bounds.size, Size::new(2000., 2000.));
+
+    let corner = Offset::ZERO;
+    let inside = Offset::new(20., 20.);
+    let initial = (1., Offset::ZERO);
+    assert_eq!(scene.state(), initial);
+    scene.drag(Device::Touch, corner, inside);
+    assert_eq!(scene.state(), initial);
+    scene.pinch_or_rotate(
+        [inside, inside + Offset::new(10., 0.)],
+        [inside - Offset::new(10., 0.), inside + Offset::new(20., 0.)],
+    );
+    assert_eq!(scene.state(), initial);
+    scene.pinch_or_rotate(
+        [inside, inside + Offset::new(10., 0.)],
+        [inside + Offset::new(5., 5.), inside - Offset::new(5., 5.)],
+    );
+    assert_eq!(scene.state(), initial);
+    scene.drag(Device::Touch, inside, corner);
+    assert_eq!(scene.state(), (1., Offset::new(-20., -20.)));
+}
+
+#[test]
+fn a_drag_on_a_zero_size_unconstrained_child_remains_a_safe_noop() {
+    let controller = TransformationController::new();
+    let widget = InteractiveViewer::new(SizedBox::shrink())
+        .constrained(false)
+        .scale_enabled(false)
+        .transformation_controller(controller.clone());
+    let mut scene = Scene::new(controller, widget);
+    scene.drag(Device::Touch, Offset::ZERO, Offset::new(20., 20.));
+    assert_eq!(scene.state(), (1., Offset::ZERO));
+}
+
+#[test]
+fn a_small_unconstrained_child_stays_at_unit_scale_with_the_viewport_larger_than_its_bounds() {
+    let controller = TransformationController::new();
+    let child = Widget::from(SizedBox::square(200.)).with_key(1174_u64);
+    let widget = InteractiveViewer::new(child)
+        .constrained(false)
+        .min_scale(1.)
+        .max_scale(1.)
+        .transformation_controller(controller.clone());
+    let mut scene = Scene::new(controller, widget);
+    let tree = scene.runtime.tree();
+    let id = tree.element_with_key(&1174_u64.into()).unwrap();
+    let bounds = tree.element_bounds(id).unwrap();
+    let child_center = bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
+    scene.pinch_or_rotate(
+        [
+            child_center - Offset::new(10., 10.),
+            child_center + Offset::new(10., 10.),
+        ],
+        [
+            child_center - Offset::new(20., 20.),
+            child_center + Offset::new(20., 20.),
+        ],
+    );
+    assert_eq!(scene.state(), (1., Offset::ZERO));
+}
+
+#[test]
+fn touch_and_mouse_still_get_all_callbacks_when_the_transform_does_not_change() {
+    let controller = TransformationController::new();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let widget = viewer(&controller)
+        .boundary_margin(EdgeInsets::ZERO)
+        .scale_enabled(false)
+        .on_interaction_start({
+            let trace = trace.clone();
+            move |_| trace.borrow_mut().push("start")
+        })
+        .on_interaction_update({
+            let trace = trace.clone();
+            move |_| trace.borrow_mut().push("update")
+        })
+        .on_interaction_end({
+            let trace = trace.clone();
+            move |_| trace.borrow_mut().push("end")
+        });
+    let mut scene = Scene::new(controller, widget);
+    let edge = CENTER - Offset::new(100., 100.);
+    let inside = edge + Offset::new(20., 20.);
+    let verify = |scene: &Scene| {
+        assert_eq!(scene.state(), (1., Offset::ZERO));
+        let mut trace = trace.borrow_mut();
+        assert_eq!(trace.first(), Some(&"start"));
+        assert_eq!(trace.last(), Some(&"end"));
+        assert!(trace.contains(&"update"));
+        trace.clear();
+    };
+    scene.drag(Device::Touch, edge, inside);
+    verify(&scene);
+    scene.pinch_or_rotate(
+        [inside, inside + Offset::new(10., 0.)],
+        [inside - Offset::new(10., 0.), inside + Offset::new(20., 0.)],
+    );
+    verify(&scene);
+    scene.drag(Device::Mouse, edge, inside);
+    verify(&scene);
+    scene.send_at(
+        inside,
+        Device::Mouse,
+        Change::Hover,
+        Signal::Scroll(physical(Offset::new(0., -20.))),
+    );
+    verify(&scene);
+}
+
+#[test]
+fn a_started_pan_can_become_a_pinch_with_a_second_finger() {
+    let controller = TransformationController::new();
+    let mut scene = Scene::new(controller.clone(), viewer(&controller));
+    scene.contact(1, CENTER, Change::Down);
+    scene.contact(1, CENTER + Offset::new(5., 5.), Change::Move);
+    assert!(scene.state().1.x > 0. && scene.state().1.y > 0.);
+    scene.contact(2, CENTER - Offset::new(5., 5.), Change::Down);
+    scene.contact(1, CENTER + Offset::new(25., 25.), Change::Move);
+    scene.contact(2, CENTER - Offset::new(25., 25.), Change::Move);
+    scene.time += Duration::from_millis(300);
+    scene.contact(1, CENTER + Offset::new(25., 25.), Change::Up);
+    scene.contact(2, CENTER - Offset::new(25., 25.), Change::Up);
+    assert!(scene.state().0 > 1.);
+}
+
+#[test]
+fn enclosing_tap_recognizer_defers_a_small_pinch_and_a_large_pinch_starts_at_one() {
+    let controller = TransformationController::new();
+    let updates = Rc::new(RefCell::new(Vec::new()));
+    let child = InteractiveViewer::new(SizedBox::square(200.))
+        .transformation_controller(controller.clone())
+        .on_interaction_update({
+            let updates = updates.clone();
+            move |details| updates.borrow_mut().push(details.scale)
+        });
+    let mut scene = Scene::new(controller, GestureDetector::new(child).on_tap_up(|_| {}));
+    let inside = CENTER - Offset::new(80., 80.);
+    let start = [inside, inside + Offset::new(10., 0.)];
+    scene.pinch_or_rotate(
+        start,
+        [inside - Offset::new(10., 0.), inside + Offset::new(20., 0.)],
+    );
+    assert_eq!(scene.state(), (1., Offset::ZERO));
+    assert!(updates.borrow().is_empty(), "{:?}", updates.borrow());
+    scene.pinch_or_rotate(
+        start,
+        [inside - Offset::new(38., 0.), inside + Offset::new(48., 0.)],
+    );
+    assert_eq!(updates.borrow().first(), Some(&1.));
+    assert!(updates.borrow().last().is_some_and(|&scale| scale > 1.));
+    assert!(scene.state().0 > 1.);
 }

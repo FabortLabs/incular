@@ -102,3 +102,27 @@ correctly on the first frame and again after the viewport shrinks.
 The native wheel check reuses the controller across scale factors
 200, 100 and 400. The same ±30px wheel input changes zoom
 most at 100 and least at 400, preserving Flutter's scale cap.
+
+## Overflow origin, disabled gestures, and arena transitions
+
+All seven targeted registrations passed on pinned Flutter, including
+both touch and all three mouse platform variants. An unconstrained
+2000×2000 child in the 800×600 viewport previously began at
+(-600,-700) even at identity. Flutter puts the overflow box at
+top-left. The mounted native reproduction now starts at (0,0), refuses
+pan past the starting edges, ignores disabled zoom and rotation
+gestures, and accepts the inward (-20,-20) pan (:120).
+
+A zero-area unconstrained child stays at identity after a drag. Dart
+reports a debug assertion for that drag; native treats it as a safe
+no-op (:188, paired mismatch). When the child instead has a 200×200
+size and both zoom limits are 1, a pinch has no effect even though
+the viewport is larger than the scene boundary (:1174).
+
+The same no-transform scenario still delivers start/update/end
+callbacks for a bounded touch or mouse drag, disabled pinch, and
+disabled wheel zoom (:955/:1027). A single contact first pans 5px
+diagonally then zooms when a second finger joins (:1133). A parent tap
+recognizer prevents a small pinch from claiming the gesture; a larger
+pinch's first update is at 1× and subsequent updates grow the scene
+instead of jumping at recognition (:1211).
