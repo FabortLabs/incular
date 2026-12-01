@@ -7606,3 +7606,7 @@ packages/flutter/test/widgets/animated_cross_fade_test.dart	159	AnimatedCrossFad
 packages/flutter/test/widgets/animated_cross_fade_test.dart	213	AnimatedCrossFade preserves widget state	paired-match	upstream-cross-fade-geometry.md
 packages/flutter/test/widgets/animated_cross_fade_test.dart	260	AnimatedCrossFade.layoutBuilder	paired-match	upstream-cross-fade-geometry.md
 packages/flutter/test/widgets/animated_cross_fade_test.dart	405	AnimatedCrossFade does not crash at zero area	paired-match	upstream-cross-fade-geometry.md
+packages/flutter/test/widgets/router_test.dart	19	Simple router basic functionality - synchronized	paired-match	upstream-router-synchronous.md
+packages/flutter/test/widgets/router_test.dart	193	Simple router can handle pop route	paired-match	upstream-router-synchronous.md
+packages/flutter/test/widgets/router_test.dart	234	Router throw when passing routeInformationProvider without routeInformationParser	paired-mismatch	upstream-router-synchronous.md
+packages/flutter/test/widgets/router_test.dart	1662	Router can initialize with RouterConfig	paired-match	upstream-router-synchronous.md

@@ -1248,6 +1248,12 @@ impl<T: 'static> Router<T> {
         }
     }
 
+    /// Returns this router's configuration without replacing its components.
+    #[must_use]
+    pub fn config(&self) -> &RouterConfig<T> {
+        &self.config
+    }
+
     /// Returns the configured route provider, if one is installed.
     #[must_use]
     pub fn route_information_provider(&self) -> Option<Rc<dyn RouteInformationProvider>> {
