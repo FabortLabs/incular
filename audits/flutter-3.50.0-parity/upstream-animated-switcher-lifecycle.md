@@ -18,3 +18,15 @@ passed on pinned Flutter 3.50.0, and all four mounted Rust cases pass.
 - **Isomorphic update:** replacing unkeyed text "1" with text "2" changes
   the actual published labels without starting a fade. There is one
   mounted transition at opacity 1 before and after the replacement.
+
+## Custom layout and builder replacement
+
+Two originals previously compared only partially now have mounted evidence.
+The custom layout callback receives an empty outgoing list and mounts
+exactly one child in a vertical Flex (Column). Replacing the transition
+builder after adding three uniquely keyed children replaces all three
+live fades. The mounted children remain independently keyed; every entry
+now contains exactly one transform driven by its live transition animation.
+This uses an animation-valued builder, not a scalar snapshot of the opacity.
+Both unchanged Flutter originals and the six native lifecycle controls
+passed.

@@ -439,13 +439,13 @@ packages/flutter/test/widgets/animated_switcher_test.dart	9	AnimatedSwitcher fad
 packages/flutter/test/widgets/animated_switcher_test.dart	53	AnimatedSwitcher can handle back-to-back changes.	paired-match	upstream-animated-switcher-retained-lifetime.md#current-retained-transitions
 packages/flutter/test/widgets/animated_switcher_test.dart	88	AnimatedSwitcher doesn't transition in a new child of the same type.	paired-match	upstream-animated-switcher-retained-lifetime.md
 packages/flutter/test/widgets/animated_switcher_test.dart	116	AnimatedSwitcher handles null children.	paired-match	upstream-animated-switcher-retained-lifetime.md
-packages/flutter/test/widgets/animated_switcher_test.dart	175	AnimatedSwitcher uses custom layout.	partial-match	upstream-animated-switcher-retained-lifetime.md
+packages/flutter/test/widgets/animated_switcher_test.dart	175	AnimatedSwitcher uses custom layout.	paired-match	upstream-animated-switcher-lifecycle.md#custom-layout-and-builder-replacement
 packages/flutter/test/widgets/animated_cross_fade_test.dart	226	AnimatedCrossFade switches off TickerMode and semantics on faded out widget	paired-match	upstream-cross-fade-geometry.md
 packages/flutter/test/widgets/animated_cross_fade_test.dart	304	AnimatedCrossFade test focus	paired-match	upstream-cross-fade-focus-and-input.md#current-completion-and-clipping
 packages/flutter/test/widgets/animated_cross_fade_test.dart	328	AnimatedCrossFade bottom child can have focus	paired-match	upstream-cross-fade-focus-and-input.md
 packages/flutter/test/widgets/animated_cross_fade_test.dart	353	AnimatedCrossFade second child do not receive touch events	paired-match	upstream-cross-fade-focus-and-input.md
 packages/flutter/test/widgets/animated_cross_fade_test.dart	518	AnimatedCrossFade onEnd callback is called for each animation cycle	paired-match	upstream-cross-fade-focus-and-input.md#current-completion-and-clipping
-packages/flutter/test/widgets/animated_switcher_test.dart	319	AnimatedSwitcher updates previous child transitions if the transitionBuilder changes.	partial-match	upstream-animated-switcher-builder-and-key-reentry.md
+packages/flutter/test/widgets/animated_switcher_test.dart	319	AnimatedSwitcher updates previous child transitions if the transitionBuilder changes.	paired-match	upstream-animated-switcher-lifecycle.md#custom-layout-and-builder-replacement
 packages/flutter/test/widgets/animated_switcher_test.dart	400	AnimatedSwitcher does not duplicate animations if the same child is entered twice.	paired-match	upstream-animated-switcher-retained-lifetime.md#current-retained-transitions
 packages/flutter/test/widgets/animated_switcher_test.dart	420	AnimatedSwitcher does not crash at zero area	paired-match	upstream-animated-switcher-builder-and-key-reentry.md
 packages/flutter/test/widgets/implicit_animations_test.dart	69	AnimatedContainer onEnd callback test	paired-match	upstream-implicit-animation-completion.md

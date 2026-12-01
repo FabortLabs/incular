@@ -190,3 +190,99 @@ fn replacing_unkeyed_text_with_text_updates_content_without_a_fade() {
     assert_eq!(rig.alphas(), [1.]);
     assert!(!has(&rig, "1") && has(&rig, "2"));
 }
+
+#[test]
+fn the_custom_layout_builder_controls_real_column_child_placement() {
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let seen = observed.clone();
+    let view = AnimatedSwitcher::new(DURATION, Some(SizedBox::square(50.).into())).layout_builder(
+        move |current, mut previous| {
+            seen.borrow_mut().push((current.is_some(), previous.len()));
+            previous.extend(current);
+            Widget::from(Column::new(previous)).with_key("returned-custom-column")
+        },
+    );
+    let rig = Rig::new(view.into());
+    assert!(observed.borrow().iter().all(|sample| *sample == (true, 0)));
+    let root = rig.find("returned-custom-column").unwrap();
+    let tree = rig.runtime.tree();
+    assert_eq!(tree.children(root).unwrap().len(), 1);
+    let render = tree.render_id(root).unwrap();
+    assert!(matches!(
+        tree.render_object_kind(render),
+        Some(RenderKind::Flex { flex, .. }) if flex.direction == incular_config::Axis::Vertical
+    ));
+    assert_eq!(rig.alphas(), [1.]);
+}
+
+#[test]
+fn replacing_an_animation_valued_builder_changes_every_live_transition() {
+    use incular_widgets::{AnimatedBuilder, Transform, internal::Key};
+
+    let seen = Rc::new(RefCell::new(Vec::<Option<Key>>::new()));
+    let descriptor = |key: Option<&str>, color, scaled| {
+        let body = Widget::box_(Size::new(100., 100.), color);
+        let body = key.map_or_else(|| body.clone(), |key| body.clone().with_key(key));
+        let seen = seen.clone();
+        let view =
+            AnimatedSwitcher::new(DURATION, Some(body)).layout_builder(move |current, previous| {
+                let children: Vec<_> = current.into_iter().chain(previous).collect();
+                *seen.borrow_mut() = children.iter().map(|child| child.key().cloned()).collect();
+                Widget::from(Column::new(children)).with_key("replacement-column")
+            });
+        if scaled {
+            view.animated_transition_builder(|child, progress| {
+                AnimatedBuilder::new(progress.clone(), move |_, child| {
+                    Transform::scale(progress.value(), child.unwrap()).into()
+                })
+                .child(child)
+                .into()
+            })
+            .into()
+        } else {
+            view.into()
+        }
+    };
+    let mut rig = Rig::new(descriptor(Some("A"), Color::rgba(255, 0, 0, 255), false));
+    rig.frame(10);
+    rig.replace(
+        descriptor(Some("B"), Color::rgba(0, 255, 0, 255), false),
+        10,
+    );
+    rig.frame(20);
+    rig.replace(
+        descriptor(Some("C"), Color::rgba(0, 0, 255, 255), false),
+        20,
+    );
+    rig.frame(30);
+    let before = seen.borrow().clone();
+    assert_eq!(before.len(), 3);
+    assert!(before.iter().all(Option::is_some));
+    assert_eq!(rig.alphas().len(), 3);
+
+    rig.replace(descriptor(None, Color::TRANSPARENT, true), 30);
+    rig.frame(40);
+    let after = seen.borrow().clone();
+    assert!(after.iter().all(Option::is_some));
+    assert_eq!(after.len(), 3);
+    assert!(rig.alphas().is_empty());
+    let tree = rig.runtime.tree();
+    let column = rig.find("replacement-column").unwrap();
+    for &entry in tree.children(column).unwrap() {
+        let mut pending = vec![entry];
+        let mut scales = 0;
+        while let Some(element) = pending.pop() {
+            if matches!(
+                tree.render_id(element)
+                    .and_then(|id| tree.render_object_kind(id)),
+                Some(RenderKind::Transform { .. })
+            ) {
+                scales += 1;
+            }
+            if let Some(children) = tree.children(element) {
+                pending.extend(children.iter().copied());
+            }
+        }
+        assert_eq!(scales, 1, "every keyed wrapper has its own live scale");
+    }
+}
