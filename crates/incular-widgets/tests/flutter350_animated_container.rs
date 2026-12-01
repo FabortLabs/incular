@@ -377,3 +377,50 @@ fn repeated_equal_targets_do_not_schedule_extra_animation_ticks() {
     scene.replace(build(blue), 3_000);
     assert_eq!(active_tickers(&scene), 0);
 }
+
+/// animated_container_test.dart:27 (mounted behavior, not Dart-private diagnostics).
+#[test]
+fn childless_container_updates_the_same_render_object_and_paints_the_final_color() {
+    use incular_core::{Color, Rect};
+    use incular_rendering::{Brush, PaintCommand};
+    use incular_widgets::BoxDecoration;
+
+    let key = Key::from("animated decoration");
+    let build = |color| {
+        Widget::from(AnimatedContainer::new(DURATION).decoration(BoxDecoration::new().color(color)))
+            .with_key(key.clone())
+    };
+    let green = Color::rgba(0, 255, 0, 255);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
+    let fills = |scene: &mut Scene| {
+        scene
+            .tree
+            .paint()
+            .commands()
+            .iter()
+            .filter_map(|cmd| match cmd {
+                PaintCommand::Rect { rect, color } => Some((*rect, *color)),
+                PaintCommand::RRect {
+                    rrect,
+                    brush: Brush::Solid(color),
+                } => Some((rrect.rect, *color)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let mut scene = Scene::new(build(green));
+    let render = scene.tree.render_id(scene.target(&key)).unwrap();
+    assert_eq!(scene.tree.render_size(render), Some(Size::new(800., 600.)));
+    assert_eq!(fills(&mut scene), [(bounds, green)]);
+
+    scene.replace(build(blue), 0);
+    assert_eq!(scene.tree.render_id(scene.target(&key)), Some(render));
+    assert_eq!(fills(&mut scene), [(bounds, green)]);
+
+    scene.at(1000);
+    assert_eq!(scene.tree.render_id(scene.target(&key)), Some(render));
+    assert_eq!(scene.tree.render_size(render), Some(Size::new(800., 600.)));
+    assert_eq!(fills(&mut scene), [(bounds, blue)]);
+}

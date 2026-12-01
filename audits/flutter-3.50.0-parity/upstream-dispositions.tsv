@@ -8230,3 +8230,4 @@ packages/flutter/test/widgets/animated_positioned_test.dart	23	AnimatedPositione
 packages/flutter/test/widgets/animated_positioned_test.dart	111	AnimatedPositionedDirectional - basics (LTR)	partial-match	upstream-animated-positioned.md
 packages/flutter/test/widgets/animated_positioned_test.dart	203	AnimatedPositionedDirectional - basics (RTL)	partial-match	upstream-animated-positioned.md
 packages/flutter/test/widgets/obscured_animated_image_test.dart	20	Obscured image does not animate	paired-match	upstream-image-playback.md#obscured-named-route
+packages/flutter/test/widgets/animated_container_test.dart	27	AnimatedContainer control test	partial-match	upstream-animated-container.md
