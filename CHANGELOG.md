@@ -711,6 +711,10 @@ a version and date when publishing.
   dependent is evaluated with its complete aspect set, and an unconditional
   read stays unconditional until the dependent leaves the scope.
 
+- FadeInImage supports memory and bundled-asset placeholders with the
+  shared network loader. Separate decoded cache sizes can use physical
+  pixels or inherit the mounted device-pixel ratio.
+
 - SnapshotWidget can freeze child paint into one retained WGPU image.
   SnapshotController controls live painting and recapture; the widget
   respects device-pixel ratio, autoresize, and platform-view policies. Custom

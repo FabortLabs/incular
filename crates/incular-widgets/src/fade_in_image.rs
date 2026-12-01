@@ -44,6 +44,8 @@ struct Look {
     color: Option<Color>,
     color_blend_mode: Option<BlendMode>,
     error_builder: Option<ImageErrorBuilder>,
+    cache_width: Option<u32>,
+    cache_height: Option<u32>,
 }
 
 /// Flutter's `FadeInImage`: a placeholder shows while the target image
@@ -72,6 +74,7 @@ pub struct FadeInImage {
     placeholder_look: Look,
     image_semantic_label: Option<String>,
     exclude_from_semantics: bool,
+    use_logical_cache_size: bool,
 }
 
 impl FadeInImage {
@@ -95,6 +98,32 @@ impl FadeInImage {
         )
     }
 
+    /// Uses an encoded memory placeholder while a shared loader fetches
+    /// the target. Explicit provider scales can also be supplied through
+    /// [Self::from_providers]; the request carries the target scale.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn memory_network(
+        loader: &crate::NetworkImageLoader,
+        request: crate::NetworkImageRequest,
+        placeholder: impl Into<std::sync::Arc<[u8]>>,
+    ) -> Self {
+        Self::from_providers(crate::MemoryImage::new(placeholder), loader.image(request))
+    }
+
+    /// Uses a resolution-aware asset placeholder and the shared network
+    /// loader. Use [Self::from_providers] with ExactAssetImage when the
+    /// placeholder should not select a density variant.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn asset_network(
+        loader: &crate::NetworkImageLoader,
+        request: crate::NetworkImageRequest,
+        placeholder: impl Into<std::path::PathBuf>,
+    ) -> Self {
+        Self::from_providers(crate::AssetImage::new(placeholder), loader.image(request))
+    }
+
     fn with_sources(placeholder: Source, image: Source) -> Self {
         Self {
             placeholder,
@@ -113,7 +142,34 @@ impl FadeInImage {
             placeholder_look: Look::default(),
             image_semantic_label: None,
             exclude_from_semantics: false,
+            use_logical_cache_size: false,
         }
+    }
+
+    /// Limits the decoded placeholder cache dimensions for a provider
+    /// without changing the widget's layout constraints.
+    #[must_use]
+    pub fn placeholder_cache_size(mut self, width: Option<u32>, height: Option<u32>) -> Self {
+        self.placeholder_look.cache_width = width;
+        self.placeholder_look.cache_height = height;
+        self
+    }
+
+    /// Limits the decoded target cache dimensions for a provider.
+    #[must_use]
+    pub fn image_cache_size(mut self, width: Option<u32>, height: Option<u32>) -> Self {
+        self.image_look.cache_width = width;
+        self.image_look.cache_height = height;
+        self
+    }
+
+    /// Interprets both provider cache sizes as logical pixels. With the
+    /// default false they are physical pixels. No requested dimensions
+    /// means no resize for that provider.
+    #[must_use]
+    pub fn use_logical_cache_size(mut self, logical: bool) -> Self {
+        self.use_logical_cache_size = logical;
+        self
     }
 
     /// Defaults to 300 ms.
@@ -240,7 +296,8 @@ impl FadeInImage {
     }
 
     /// Flutter `imageErrorBuilder`: replaces the whole fade when the target
-    /// provider fails. Without one, the placeholder stays.
+    /// provider fails. Without one, debug builds show the image error and
+    /// release builds retain the placeholder or previously loaded image.
     #[must_use]
     pub fn image_error_builder<W: Into<Widget>>(
         mut self,
@@ -309,6 +366,28 @@ impl FadeInImage {
         self.options(&self.image_look, self.image_look.fit)
     }
 
+    fn provider_widget(
+        &self,
+        provider: &AnyImageProvider,
+        look: &Look,
+        options: ImageOptions,
+    ) -> ProviderImage {
+        let mut image = ProviderImage::from_erased(provider.clone(), options)
+            .gapless_playback(true)
+            .exclude_from_semantics(true)
+            .use_logical_cache_size(self.use_logical_cache_size);
+        if let Some(width) = look.cache_width {
+            image = image.cache_width(width);
+        }
+        if let Some(height) = look.cache_height {
+            image = image.cache_height(height);
+        }
+        if let Some(builder) = &look.error_builder {
+            image = image.with_error_builder(builder.clone());
+        }
+        image
+    }
+
     /// Flutter `_image(placeholder, placeholderErrorBuilder, ..)`.
     fn placeholder(&self) -> Widget {
         match &self.placeholder {
@@ -319,14 +398,7 @@ impl FadeInImage {
                 None => crate::SizedBox::new().into(),
             },
             Source::Provider(provider) => {
-                let mut image =
-                    ProviderImage::from_erased(provider.clone(), self.placeholder_options())
-                        .gapless_playback(true)
-                        .exclude_from_semantics(true);
-                if let Some(builder) = &self.placeholder_look.error_builder {
-                    image = image.with_error_builder(builder.clone());
-                }
-                image.into()
+                self.provider_widget(provider, &self.placeholder_look, self.placeholder_options()).into()
             }
         }
     }
@@ -524,15 +596,8 @@ impl From<FadeInImage> for Widget {
             // builder: the first frame (or a synchronous load) marks the
             // target loaded.
             Source::Provider(provider) => {
-                let mut image =
-                    ProviderImage::from_erased(provider.clone(), config.image_options())
-                        .gapless_playback(true)
-                        .exclude_from_semantics(true);
-                if let Some(builder) = &config.image_look.error_builder {
-                    image = image.with_error_builder(builder.clone());
-                }
                 let fade_config = config.clone();
-                image
+                config.provider_widget(provider, &config.image_look, config.image_options())
                     .frame_builder(move |_, child, frame, synchronous| {
                         fade(
                             fade_config.clone(),

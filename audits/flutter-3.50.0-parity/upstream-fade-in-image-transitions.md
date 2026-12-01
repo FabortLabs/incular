@@ -62,3 +62,33 @@ centered cover crop from stretching the whole source with fill. The
 target keeps its own cover fit, color, and blend even when the
 placeholder has different values. Seven additional pinned registrations
 and all 21 focused native widget tests passed.
+
+## Memory/network and asset/network constructors
+
+Eight additional originals passed on pinned Flutter. Native construction
+uses the same provider path as Image, and the paired fixtures hold a
+queued network completion while decoding an actual 50×50 placeholder.
+They then allow only the test transport to return the target image;
+no external request is made.
+
+- :452: placeholder requests 20×30 physical pixels and the target
+  independently requests 40×50. Each real decoded texture is observed
+  as that image becomes visible, while presentation remains 75×60.
+- :502: missing cache dimensions leave both real source decodes at
+  50×50 even with logical cache sizing enabled. Different retained
+  image identities distinguish the final target from the placeholder.
+- :545 and :568: both constructors use the same logical-size flag for
+  both providers. At DPR 2 the requested placeholder and target decode
+  sizes double without changing the destination. The asset path uses
+  its mounted bundle; the memory path decodes the supplied bytes.
+- :1090, :1102, :1114, :1126: both convenience paths reject explicit
+  fade-out time or curve in FadeInOver without resolving a provider.
+  Rust's builder applies the diagnostic when converted into a widget.
+
+A supplemental test also rechecks the unhandled target-error path.
+In debug, pinned Flutter reports the provider error and renders its
+diagnostic Placeholder instead of the fade branch on the next frame.
+The Rust regression now checks the same actual diagnostic paint. The
+previous test expected the release behavior even in debug.
+
+Twenty-nine focused native fade and image-constructor checks passed.

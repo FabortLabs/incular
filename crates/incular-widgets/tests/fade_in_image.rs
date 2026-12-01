@@ -188,11 +188,22 @@ fn the_image_error_builder_replaces_the_fade_when_the_target_fails() {
 }
 
 #[test]
-fn without_an_image_error_builder_a_failed_target_keeps_the_placeholder() {
+fn unhandled_target_failure_uses_the_debug_error_widget_or_retains_live_placeholder() {
     let (target, completer) = deferred(2);
     let mut harness = Harness::new(FadeInImage::from_providers(ready(1, 0), target).into());
     completer.fail(incular_image::ImageError::InvalidDimensions);
     harness.frame(16);
+    #[cfg(debug_assertions)]
+    {
+        assert_eq!(harness.scan(), (0, vec![]));
+        // Flutter's debug Image error bypasses frameBuilder and paints the
+        // diagnostic Placeholder, rather than preserving the fade branch.
+        assert!(harness.tree.paint().commands().iter().any(|command| {
+            matches!(command, PaintCommand::StrokePath { brush: incular_rendering::Brush::Solid(color), .. }
+                if *color == incular_core::Color::rgba(141, 2, 31, 207))
+        }));
+    }
+    #[cfg(not(debug_assertions))]
     assert_eq!(harness.scan(), (1, vec![0.0, 1.0]));
 }
 

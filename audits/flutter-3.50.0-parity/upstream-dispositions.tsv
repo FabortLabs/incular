@@ -8074,3 +8074,11 @@ packages/flutter/test/widgets/snapshot_widget_test.dart	244	RenderSnapshotWidget
 packages/flutter/test/widgets/snapshot_widget_test.dart	265	RenderSnapshotWidget does not take a snapshot if a platform view is encountered with SnapshotMode.permissive	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	334	SnapshotPainter dispatches memory events	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	288	SnapshotWidget should have same result when enabled	paired-match	upstream-snapshot-widget.md
+packages/flutter/test/widgets/fade_in_image_test.dart	452	memory placeholder cacheWidth and cacheHeight is passed through	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
+packages/flutter/test/widgets/fade_in_image_test.dart	502	do not resize when null cache dimensions	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
+packages/flutter/test/widgets/fade_in_image_test.dart	545	memoryNetwork forwards useLogicalCacheSize to placeholder and image	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
+packages/flutter/test/widgets/fade_in_image_test.dart	568	assetNetwork forwards useLogicalCacheSize to placeholder and image	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
+packages/flutter/test/widgets/fade_in_image_test.dart	1090	memoryNetwork asserts when fadeOutCurve is set	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
+packages/flutter/test/widgets/fade_in_image_test.dart	1102	memoryNetwork asserts when fadeOutDuration is set	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
+packages/flutter/test/widgets/fade_in_image_test.dart	1114	assetNetwork asserts when fadeOutDuration is set	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
+packages/flutter/test/widgets/fade_in_image_test.dart	1126	assetNetwork asserts when fadeOutCurve is set	paired-match	upstream-fade-in-image-transitions.md#memorynetwork-and-assetnetwork-constructors
