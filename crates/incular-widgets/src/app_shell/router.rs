@@ -215,6 +215,9 @@ pub enum RouterError {
     /// A parser rejected route information.
     #[error("route parser: {0}")]
     Parse(String),
+    /// A named route could not be built by the route table or its fallback.
+    #[error(transparent)]
+    RouteGeneration(incular_core::FlutterError),
     /// A delegate rejected a parsed route configuration.
     #[error("router delegate: {0}")]
     Delegate(String),

@@ -21,3 +21,16 @@ than installing a second keyboard scope. Unhandled commands still
 fall through to normal editor behavior.
 
 All 12 selected native context, activation, clipboard, and focus checks passed.
+
+## Named navigation failures
+
+The two pinned `widgets/app_test.dart:184,208` registrations and
+all ten selected native checks passed. An unknown named push now
+returns a structured error that distinguishes a missing fallback
+from one that returns no route. The complete wrapped text matches
+the pinned diagnostics, including the route settings and search
+order. Each fixture invokes its failing callback exactly once
+and leaves the mounted route stack unchanged. Successful fallbacks
+and the initial/deep-link route behavior still pass. Rust’s ordinary
+fallback callback still requires a widget; a separate optional
+callback models nullable results from hosts or adapters.

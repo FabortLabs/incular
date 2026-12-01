@@ -34,7 +34,7 @@ type HomeBuilder = Rc<dyn Fn() -> Widget>;
 type RouteBuilder = Rc<dyn Fn() -> Widget>;
 type GenerateRoute = Rc<dyn Fn(&RouteInformation) -> Option<Widget>>;
 type GenerateInitialRoutes = Rc<dyn Fn(&str) -> Vec<AppRouteEntry>>;
-type UnknownRoute = Rc<dyn Fn(&RouteInformation) -> Widget>;
+type UnknownRoute = Rc<dyn Fn(&RouteInformation) -> Option<Widget>>;
 type GeneratedTitle = Rc<dyn Fn(&Locale) -> String>;
 
 /// The destination of an absolute startup path was not generated. The
@@ -332,6 +332,15 @@ impl WidgetsAppController {
 
     /// Installs the final unknown-route fallback.
     pub fn on_unknown_route(&self, builder: impl Fn(&RouteInformation) -> Widget + 'static) {
+        self.on_unknown_route_optional(move |route| Some(builder(route)));
+    }
+
+    /// A nullable fallback supplied by a host or adapter. Declining a named
+    /// route here yields a diagnostic instead of silently changing the stack.
+    pub fn on_unknown_route_optional(
+        &self,
+        builder: impl Fn(&RouteInformation) -> Option<Widget> + 'static,
+    ) {
         self.inner.borrow_mut().unknown_route = Some(Rc::new(builder));
         self.invalidate_named_widgets(None);
     }
@@ -521,7 +530,7 @@ impl WidgetsAppController {
         }
         generator
             .and_then(|generator| generator(information))
-            .or_else(|| unknown.map(|unknown| unknown(information)))
+            .or_else(|| unknown.and_then(|unknown| unknown(information)))
     }
 
     /// Resolves a route once at admission. Named table builders remain
@@ -544,7 +553,7 @@ impl WidgetsAppController {
         };
         let widget = generator
             .and_then(|generator| generator(&information))
-            .or_else(|| unknown.map(|unknown| unknown(&information)))?;
+            .or_else(|| unknown.and_then(|unknown| unknown(&information)))?;
         Some(AppRouteEntry::new(information, Some(widget)))
     }
 
@@ -676,14 +685,21 @@ impl WidgetsAppController {
         let _ = Self::replace_stack(inner, information, true);
     }
 
+    fn resolve_named_navigation(
+        inner: &Rc<RefCell<WidgetsAppState>>,
+        information: &RouteInformation,
+    ) -> Result<AppRouteEntry, RouterError> {
+        let had_fallback = inner.borrow().unknown_route.is_some();
+        Self::resolve_entry(inner, information.clone(), true)
+            .ok_or_else(|| named_route_diagnostic(information, had_fallback))
+    }
+
     fn push_inner(
         inner: &Rc<RefCell<WidgetsAppState>>,
         information: RouteInformation,
         platform: bool,
     ) -> Result<(), RouterError> {
-        let entry = Self::resolve_entry(inner, information.clone(), true).ok_or_else(|| {
-            RouterError::Delegate(format!("no route found for {}", information.location()))
-        })?;
+        let entry = Self::resolve_named_navigation(inner, &information)?;
         {
             let mut state = inner.borrow_mut();
             state.stack.push(entry);
@@ -712,9 +728,7 @@ impl WidgetsAppController {
         information: RouteInformation,
         platform: bool,
     ) -> Result<(), RouterError> {
-        let entry = Self::resolve_entry(inner, information.clone(), true).ok_or_else(|| {
-            RouterError::Delegate(format!("no route found for {}", information.location()))
-        })?;
+        let entry = Self::resolve_named_navigation(inner, &information)?;
         {
             let mut state = inner.borrow_mut();
             if let Some(last) = state.stack.last_mut() {
@@ -1057,6 +1071,17 @@ impl WidgetsApp {
         self
     }
 
+    /// Registers a final named-route callback that can return no widget.
+    /// A failed admission reports why the fallback could not build a route.
+    #[must_use]
+    pub fn on_unknown_route_optional(
+        self,
+        builder: impl Fn(&RouteInformation) -> Option<Widget> + 'static,
+    ) -> Self {
+        self.controller.on_unknown_route_optional(builder);
+        self
+    }
+
     /// Sets the app title used unless `on_generate_title` is supplied.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
@@ -1286,6 +1311,30 @@ impl From<WidgetsApp> for Widget {
     fn from(value: WidgetsApp) -> Self {
         value.into_widget()
     }
+}
+
+fn named_route_diagnostic(information: &RouteInformation, had_fallback: bool) -> RouterError {
+    let arguments = information.state().map_or_else(|| "null".to_owned(), ToString::to_string);
+    let settings = format!("RouteSettings({:?}, {arguments})", information.location());
+    let message = if had_fallback {
+        format!(
+            "The onUnknownRoute callback returned null.\nWhen the _WidgetsAppState requested the route {settings} from its onUnknownRoute callback, the callback returned null. Such callbacks must never return null."
+        )
+    } else {
+        format!(
+            "Could not find a generator for route {settings} in the _WidgetsAppState.\n{}",
+            concat!(
+                "Make sure your root app widget has provided a way to generate this route.\n",
+                "Generators for routes are searched for in the following order:\n",
+                " 1. For the \"/\" route, the \"home\" property, if non-null, is used.\n",
+                " 2. Otherwise, the \"routes\" table is used, if it has an entry for the route.\n",
+                " 3. Otherwise, onGenerateRoute is called. It should return a non-null value for any valid route not handled by \"home\" and \"routes\".\n",
+                " 4. Finally if all else fails onUnknownRoute is called.\n",
+                "Unfortunately, onUnknownRoute was not set.",
+            )
+        )
+    };
+    RouterError::RouteGeneration(FlutterError::new(message))
 }
 
 fn route_path(location: &str) -> String {
