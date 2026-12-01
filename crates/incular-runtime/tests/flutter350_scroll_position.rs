@@ -267,3 +267,80 @@ fn a_scrolling_observer_can_take_over_before_the_wheel_commits_pixels() {
     scroll.end_activity();
     assert!(!scroll.is_scrolling());
 }
+
+#[test]
+fn disposing_the_controller_stops_position_listeners_but_not_the_mounted_list() {
+    use incular_core::{
+        InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
+        PointerSampleMetadata,
+    };
+    use std::time::{Duration, Instant};
+
+    let scroll = ScrollController::new();
+    let updates = Rc::new(RefCell::new(Vec::new()));
+    let listener_capture = Rc::new(());
+    let released = Rc::downgrade(&listener_capture);
+    let _subscription = scroll.add_position_listener({
+        let updates = updates.clone();
+        let scroll = scroll.clone();
+        move || {
+            let _keep_alive = &listener_capture;
+            updates.borrow_mut().push(scroll.offset());
+        }
+    });
+    let mut runtime = mount(
+        ListView::new((0..50).map(|index| {
+            SizedBox::new()
+                .height(200.)
+                .child(Text::new(index.to_string()))
+        }))
+        .controller(scroll.clone()),
+    );
+    assert!(updates.borrow().is_empty());
+    let start = Instant::now();
+    let drag = |runtime: &mut Runtime, pointer: u64, t0: u64, end_y: f32| {
+        for (phase, y, relative) in [
+            (PointerPhase::Down, 300., 0),
+            (PointerPhase::Move, 280., 10),
+            (PointerPhase::Move, end_y, 20),
+            (PointerPhase::Up, end_y, 420),
+        ] {
+            let contact = phase != PointerPhase::Up;
+            let _ = runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer,
+                    device: 2,
+                    kind: PointerDeviceKind::Touch,
+                    position: Offset::new(400., y),
+                    phase,
+                    buttons: if contact { PRIMARY_POINTER_BUTTON } else { 0 },
+                    button: matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                        .then_some(PRIMARY_POINTER_BUTTON),
+                    sample: PointerSampleMetadata::default(),
+                },
+                start + Duration::from_millis(t0 + relative),
+            );
+        }
+    };
+    drag(&mut runtime, 1, 0, 50.);
+    assert_eq!(*updates.borrow(), [20., 250.]);
+    updates.borrow_mut().clear();
+
+    scroll.clone().dispose();
+    assert!(released.upgrade().is_none());
+    assert!(scroll.has_clients());
+    let bubbled = Rc::new(Cell::new(0));
+    let _bubbling = scroll.add_notification_listener({
+        let bubbled = bubbled.clone();
+        move |event| {
+            if event.kind == ScrollNotificationType::Update {
+                bubbled.set(bubbled.get() + 1);
+            }
+            false
+        }
+    });
+    drag(&mut runtime, 2, 1_000, 170.);
+    assert!(updates.borrow().is_empty());
+    assert_eq!(scroll.offset(), 380.);
+    assert_eq!(bubbled.get(), 2);
+}

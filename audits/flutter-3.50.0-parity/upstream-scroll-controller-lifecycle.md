@@ -27,8 +27,7 @@ grid from four columns to two. The same viewport lease stays attached
 and actual cell positions show the 105-pixel translation before and
 after relayout. This is distinct from the list remount at **14**, which
 also asserts that calls to the obsolete controller fail. The pinned
-multi-position read and full controller-disposal listener cases are
-also still open on the native side.
+multi-position read case is still open on the native side.
 
 ## Transient tick ordering does not depend on a layout builder
 
@@ -40,3 +39,18 @@ the final notification still sees the attached client and listeners
 can invalidate the current build. The targeted scroll activity,
 scheduler phase and warm-up controls all pass. This strengthens the
 already paired disposal case rather than adding another count.
+
+
+## Position listeners after controller disposal
+
+Pinned :293 passed. The mounted Incular ListView uses real touch events.
+Mounting alone dispatches nothing; a 250-pixel drag publishes the same
+two listener offsets, 20 and 250. Disposing any controller clone
+releases the listener even if its subscription token is still held.
+A second 130-pixel drag leaves the listener silent while the mounted
+list moves to 380 and independent scroll notifications still bubble.
+Nine selected runtime position and reentrant jump tests passed.
+
+The explicit disposal closes the position-listener facade rather than
+detaching the viewport or mutating its metrics. Adding a position
+listener after disposal is rejected by the underlying ChangeNotifier.

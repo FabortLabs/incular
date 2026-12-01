@@ -706,6 +706,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- Disposing a ScrollController releases its position listeners across
+  all clones without interrupting the mounted viewport or its scroll
+  notifications.
+
 - Duplicate GlobalKeys report both known parents in declaration order.
   Use GlobalKey::with_debug_label for a diagnostic label, and add
   a parents binding or a '..' field pattern when matching

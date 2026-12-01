@@ -281,7 +281,7 @@ pub(crate) struct ScrollState {
     /// by the owning viewport on its next frame.
     pub(crate) pending_ballistic: Option<(f32, crate::physics::ScrollPhysics)>,
     #[cfg(debug_assertions)]
-    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+    pub(crate) _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
 }
 
 impl ScrollState {

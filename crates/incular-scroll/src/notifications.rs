@@ -126,13 +126,31 @@ impl ScrollController {
         &self,
         listener: impl Fn() + 'static,
     ) -> incular_core::ChangeNotifierSubscription {
-        let notifier = self
-            .state
+        self.position_notifier().add_listener(listener)
+    }
+
+    fn position_notifier(&self) -> incular_core::ChangeNotifier {
+        self.state
             .borrow_mut()
             .position_changes
             .get_or_insert_with(incular_core::ChangeNotifier::new)
-            .clone();
-        notifier.add_listener(listener)
+            .clone()
+    }
+
+    /// Disposes the controller's position listeners across all clones.
+    ///
+    /// Its mounted viewport still owns and scrolls its position. The
+    /// viewport's separate scroll notifications still bubble normally.
+    ///
+    /// # Panics
+    /// Panics if already disposed or called from a position listener.
+    pub fn dispose(&self) {
+        self.position_notifier().dispose();
+        #[cfg(debug_assertions)]
+        {
+            let allocation = self.state.borrow_mut()._allocation.take();
+            drop(allocation);
+        }
     }
 
     /// Subscribes to normalized scroll notifications. The returned handle
@@ -253,7 +271,9 @@ impl ScrollController {
 
     pub(crate) fn notify_position_changed(&self) {
         let notifier = self.state.borrow().position_changes.clone();
-        if let Some(notifier) = notifier {
+        if let Some(notifier) = notifier
+            && notifier.has_listeners()
+        {
             notifier.notify_listeners();
         }
     }
