@@ -26,10 +26,7 @@ the pinned Flutter reference.
   remains reference-only. There is no native implicit binding
   singleton getter, so its exact debug assertion and message do
   not transfer.
-- `mouse_tracking_test.dart:11` remains reference-only. Existing
-  MouseRegion diagnostics do not implement the separate Flutter
-  MouseTrackerAnnotation instance, callback list and cursor identity
-  format.
+- `mouse_tracking_test.dart:11` now pairs; see Live mouse tracker annotations below.
 
 All 36 focused native cases passed, and only the exact browser code
 regression adds an original registration to the paired count.
@@ -41,3 +38,13 @@ cargo test --locked --offline -j1 -p incular-platform \
   --test flutter350_inbound_messenger --test flutter350_restoration_writable_buckets \
   -- --test-threads=1
 ```
+
+## Live mouse tracker annotations
+
+The pinned :11 comparison passes all three exact descriptions after
+normalizing each engine's own short identity. Native descriptions
+reflect actual enter/exit closures and the Grab cursor, keep an ID on
+clone, and formatting never invokes a callback. Mounting the reusable
+annotation on a mouse region routes one enter and one exit on actual
+pointer moves. The cursor is Basic outside, Grab inside, and Basic
+again after exit. All 32 focused mouse and cursor tests passed.

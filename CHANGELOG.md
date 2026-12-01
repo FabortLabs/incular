@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Reusable mouse tracker annotations carry live enter/exit callbacks,
+  cursor selection, and a stable diagnostic identity.
+
 - LayoutBuilder can reuse built content for unchanged build inputs
   while accepting the latest callback and independent paint changes.
 

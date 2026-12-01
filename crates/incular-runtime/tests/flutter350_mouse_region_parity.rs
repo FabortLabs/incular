@@ -12,7 +12,8 @@ use incular_platform::{HoverDeviceChange, HoverDeviceEvent, PlatformEvent};
 use incular_rendering::DisplayList;
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Align, CustomPaint, CustomPainter, MouseCursor, MouseRegion, SizedBox, Stack, Widget,
+    Align, CustomPaint, CustomPainter, MouseCursor, MouseRegion, MouseTrackerAnnotation, SizedBox,
+    Stack, Widget,
 };
 
 fn frame(runtime: &mut Runtime) {
@@ -36,6 +37,55 @@ fn move_mouse(runtime: &mut Runtime, x: f32, y: f32) {
 
 fn top_left(child: impl Into<Widget>) -> Widget {
     Align::new(Alignment::TOP_LEFT, child).into()
+}
+
+#[test]
+fn tracker_annotation_diagnostics_describe_the_callbacks_and_cursor_that_route() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let annotation = MouseTrackerAnnotation::new()
+        .on_enter({
+            let log = log.clone();
+            move |event| log.borrow_mut().push(event.phase)
+        })
+        .on_exit({
+            let log = log.clone();
+            move |event| log.borrow_mut().push(event.phase)
+        });
+    let description = |annotation: &MouseTrackerAnnotation, details: &str| {
+        assert_eq!(
+            annotation.to_string(),
+            format!(
+                "MouseTrackerAnnotation#{:05x}({details})",
+                annotation.short_id()
+            )
+        );
+    };
+    description(&annotation, "callbacks: [enter, exit]");
+    description(&MouseTrackerAnnotation::new(), "callbacks: <none>");
+    let grab = MouseTrackerAnnotation::new()
+        .on_enter(|_| {})
+        .cursor(MouseCursor::Grab);
+    description(&grab, "callbacks: [enter], cursor: SystemMouseCursor(grab)");
+    assert_eq!(grab.clone().to_string(), grab.to_string());
+    assert_ne!(grab.short_id(), annotation.short_id());
+    assert!(
+        log.borrow().is_empty(),
+        "diagnostics must not invoke callbacks"
+    );
+
+    let annotation = annotation.cursor(MouseCursor::Grab);
+    let region = MouseRegion::new(SizedBox::square(40.)).with_annotation(&annotation);
+    let mut runtime = Runtime::new(top_left(region)).unwrap();
+    frame(&mut runtime);
+    move_mouse(&mut runtime, 100., 100.);
+    assert_eq!(runtime.effective_mouse_cursor(), MouseCursor::Basic);
+    move_mouse(&mut runtime, 20., 20.);
+    assert_eq!(runtime.effective_mouse_cursor(), MouseCursor::Grab);
+    move_mouse(&mut runtime, 30., 30.);
+    assert_eq!(*log.borrow(), [PointerPhase::Enter]);
+    move_mouse(&mut runtime, 100., 100.);
+    assert_eq!(runtime.effective_mouse_cursor(), MouseCursor::Basic);
+    assert_eq!(*log.borrow(), [PointerPhase::Enter, PointerPhase::Exit]);
 }
 
 fn update(runtime: &mut Runtime, widget: Widget) {

@@ -62,6 +62,76 @@ pub struct MouseRegionCallbacks {
     pub on_hover: Option<Rc<dyn Fn(RawPointerEvent)>>,
 }
 
+/// A mouse tracker's enter/exit callbacks and cursor, independent of box
+/// layout and hover callbacks. Clones keep the annotation's diagnostic ID.
+#[derive(Clone)]
+pub struct MouseTrackerAnnotation {
+    id: u64,
+    enter: Option<Rc<dyn Fn(RawPointerEvent)>>,
+    exit: Option<Rc<dyn Fn(RawPointerEvent)>>,
+    cursor: MouseCursor,
+}
+
+impl Default for MouseTrackerAnnotation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MouseTrackerAnnotation {
+    #[must_use]
+    pub fn new() -> Self {
+        static IDS: incular_core::IdGenerator = incular_core::IdGenerator::new();
+        Self { id: IDS.next(), enter: None, exit: None, cursor: MouseCursor::Defer }
+    }
+
+    #[must_use]
+    pub fn on_enter(mut self, callback: impl Fn(RawPointerEvent) + 'static) -> Self {
+        self.enter = Some(Rc::new(callback));
+        self
+    }
+
+    #[must_use]
+    pub fn on_exit(mut self, callback: impl Fn(RawPointerEvent) + 'static) -> Self {
+        self.exit = Some(Rc::new(callback));
+        self
+    }
+
+    #[must_use]
+    pub fn cursor(mut self, cursor: MouseCursor) -> Self {
+        self.cursor = cursor;
+        self
+    }
+
+    /// Five-hex-digit identity code used by the diagnostic description.
+    #[must_use]
+    pub const fn short_id(&self) -> u64 {
+        self.id & 0xfffff
+    }
+}
+
+impl fmt::Display for MouseTrackerAnnotation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let callbacks = match (self.enter.is_some(), self.exit.is_some()) {
+            (true, true) => "[enter, exit]",
+            (true, false) => "[enter]",
+            (false, true) => "[exit]",
+            (false, false) => "<none>",
+        };
+        write!(f, "MouseTrackerAnnotation#{:05x}(callbacks: {callbacks}", self.short_id())?;
+        if let Some(cursor) = mouse_cursor_diagnostic(self.cursor) {
+            write!(f, ", {cursor}")?;
+        }
+        f.write_str(")")
+    }
+}
+
+impl fmt::Debug for MouseTrackerAnnotation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
 /// Callback set used by [`TapRegion`] and [`TextFieldTapRegion`].
 #[derive(Clone, Default)]
 pub struct TapRegionCallbacks {
@@ -975,30 +1045,33 @@ impl MouseRegionDiagnostics {
             self.behavior,
             &self.listeners,
         ).to_vec();
-        let name = match self.cursor {
-            MouseCursor::Defer | MouseCursor::Uncontrolled => None,
-            MouseCursor::Basic => Some("basic"),
-            MouseCursor::Click => Some("click"),
-            MouseCursor::Text => Some("text"),
-            MouseCursor::Crosshair => Some("precise"),
-            MouseCursor::Grab => Some("grab"),
-            MouseCursor::Grabbing => Some("grabbing"),
-            MouseCursor::NotAllowed => Some("forbidden"),
-            MouseCursor::ResizeHorizontal => Some("resizeLeftRight"),
-            MouseCursor::ResizeVertical => Some("resizeUpDown"),
-            MouseCursor::ResizeUpLeftDownRight => Some("resizeUpLeftDownRight"),
-            MouseCursor::ResizeUpRightDownLeft => Some("resizeUpRightDownLeft"),
-        };
-        if let Some(name) = name {
-            properties.push(format!("cursor: SystemMouseCursor({name})"));
-        } else if self.cursor == MouseCursor::Uncontrolled {
-            properties.push("cursor: uncontrolled".to_owned());
+        if let Some(cursor) = mouse_cursor_diagnostic(self.cursor) {
+            properties.push(cursor);
         }
         if !self.opaque {
             properties.push("opaque: false".to_owned());
         }
         properties
     }
+}
+
+fn mouse_cursor_diagnostic(cursor: MouseCursor) -> Option<String> {
+    let name = match cursor {
+        MouseCursor::Defer | MouseCursor::Uncontrolled => None,
+        MouseCursor::Basic => Some("basic"),
+        MouseCursor::Click => Some("click"),
+        MouseCursor::Text => Some("text"),
+        MouseCursor::Crosshair => Some("precise"),
+        MouseCursor::Grab => Some("grab"),
+        MouseCursor::Grabbing => Some("grabbing"),
+        MouseCursor::NotAllowed => Some("forbidden"),
+        MouseCursor::ResizeHorizontal => Some("resizeLeftRight"),
+        MouseCursor::ResizeVertical => Some("resizeUpDown"),
+        MouseCursor::ResizeUpLeftDownRight => Some("resizeUpLeftDownRight"),
+        MouseCursor::ResizeUpRightDownLeft => Some("resizeUpRightDownLeft"),
+    };
+    name.map(|name| format!("cursor: SystemMouseCursor({name})"))
+        .or_else(|| (cursor == MouseCursor::Uncontrolled).then(|| "cursor: uncontrolled".into()))
 }
 
 /// Tracks pointer entry, hover, exit, cursor preference, and opaque hit-test
@@ -1031,6 +1104,16 @@ impl MouseRegion {
     #[must_use]
     pub fn render_diagnostics(&self) -> MouseRegionDiagnostics {
         MouseRegionDiagnostics::for_region(&self.callbacks, self.behavior, self.cursor, self.opaque)
+    }
+
+    /// Uses the annotation's enter/exit callbacks and cursor without
+    /// changing this region's hit-test policy or existing hover callback.
+    #[must_use]
+    pub fn with_annotation(mut self, annotation: &MouseTrackerAnnotation) -> Self {
+        self.callbacks.on_enter = annotation.enter.clone();
+        self.callbacks.on_exit = annotation.exit.clone();
+        self.cursor = annotation.cursor;
+        self
     }
 
     #[must_use]
