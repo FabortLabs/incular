@@ -43,15 +43,17 @@ impl Trial {
     fn new(physics: ScrollPhysics) -> Self {
         let controller = ScrollController::new();
         let trace = Rc::new(RefCell::new(Vec::new()));
-        let list = ListView::builder(300, {
+        // The Flutter fixture does not set itemCount and never returns
+        // null. Exercise the matching optional, uncounted delegate.
+        let list = ListView::builder_unbounded({
             let trace = trace.clone();
             move |index| {
                 let trace = trace.clone();
-                Builder::new(move |context| {
+                Some(Builder::new(move |context| {
                     let defer = Scrollable::recommend_deferred_loading_for_context(context);
                     trace.borrow_mut().push((index, defer));
                     Widget::from(SizedBox::new().height(50.)).with_key(Self::key(index, defer))
-                })
+                }))
             }
         })
         .controller(controller.clone())
@@ -112,7 +114,7 @@ impl Trial {
 fn driven_fast_scroll_uses_cheap_content_then_returns_to_expensive_content_at_rest() {
     let mut trial = Trial::new(ScrollPhysics::CLAMPING);
     let initial = trial.counts();
-    assert_eq!(initial, (18, 0));
+    assert_eq!(initial, (17, 0));
     assert!(
         trial
             .controller
@@ -122,32 +124,54 @@ fn driven_fast_scroll_uses_cheap_content_then_returns_to_expensive_content_at_re
     trial.frame(500);
     let underway = trial.counts();
     assert_eq!(trial.controller.offset(), 1250.);
-    assert_eq!(underway, (18, 23));
+    assert_eq!(underway, (17, 23));
+    let cheap_before_settle = trial
+        .trace
+        .borrow()
+        .iter()
+        .skip(17)
+        .copied()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        cheap_before_settle,
+        (19..42).map(|index| (index, true)).collect::<Vec<_>>(),
+        "the extent index seeks directly to the first cache row"
+    );
     trial.finish(600);
     let final_counts = trial.counts();
     assert_eq!(trial.controller.offset(), 5000.);
-    assert_eq!(final_counts, (23, 93));
+    assert_eq!(final_counts, (22, 93));
+    let trace = trial.trace.borrow();
+    assert_eq!(
+        *trace,
+        (0..17)
+            .map(|index| (index, false))
+            .chain((19..112).map(|index| (index, true)))
+            .chain((112..117).map(|index| (index, false)))
+            .collect::<Vec<_>>(),
+        "no intervening rows outside the first driven cache are built"
+    );
     assert!(trial.has(116, false));
 }
 
 #[test]
 fn ballistic_can_use_default_and_custom_deferred_loading_heuristics() {
     let cases = [
-        (ScrollPhysics::CLAMPING, false, false, (18, 0), (43, 21), 0),
+        (ScrollPhysics::CLAMPING, false, false, (17, 0), (40, 21), 0),
         (
             ScrollPhysics::CLAMPING.with_deferred_loading_heuristic(low_cutoff),
             false,
             true,
-            (18, 0),
-            (18, 46),
-            64,
+            (17, 0),
+            (17, 44),
+            61,
         ),
         (
             ScrollPhysics::CLAMPING.with_deferred_loading_heuristic(always_defer),
             true,
             true,
-            (0, 18),
-            (0, 64),
+            (0, 17),
+            (0, 61),
             0,
         ),
     ];
