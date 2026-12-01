@@ -86,3 +86,31 @@ fn renderer_initialization_runs_the_custom_async_warm_up_and_captures_real_pixel
     pollster::block_on(renderer.execute_shader_warm_up(fractional)).unwrap();
     assert_eq!(dimensions.get(), Some((22, 10)));
 }
+
+#[test]
+fn bare_renderer_runs_no_warm_up_until_one_is_explicitly_requested() {
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let cold = renderer.counters();
+    assert_eq!(cold.frames, 0);
+    assert_eq!(cold.draw_calls, 0);
+    assert_eq!(cold.offscreen_render_passes, 0);
+    assert_eq!(cold.total_pipeline_creations(), 0);
+
+    let captured = Rc::new(Cell::new(None));
+    let warm = ShaderWarmUp::new(|canvas| {
+        canvas.push(PaintCommand::Rect {
+            rect: Rect::from_origin_size(Offset::new(1., 1.), Size::new(3., 3.)),
+            color: Color::rgba(245, 101, 23, 255),
+        });
+    })
+    .size(Size::new(8., 8.))
+    .on_capture({
+        let captured = captured.clone();
+        move |capture| captured.set(Some((pixel(capture, 2, 2), pixel(capture, 0, 0))))
+    });
+    pollster::block_on(renderer.execute_shader_warm_up(warm)).unwrap();
+    assert_eq!(captured.get(), Some(([245, 101, 23, 255], [0, 0, 0, 0])));
+    let warmed = renderer.counters();
+    assert!(warmed.rectangle_pipeline_creations > cold.rectangle_pipeline_creations);
+    assert_eq!(warmed.frames, 0, "warm-up must not present a window frame");
+}
