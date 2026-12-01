@@ -236,6 +236,8 @@ pub(crate) struct ScrollState {
     pub(crate) notification_context: Option<(incular_config::Axis, bool)>,
     pub(crate) activity_active: bool,
     pub(crate) activity_has_drag_contact: bool,
+    #[cfg(debug_assertions)]
+    pub(crate) drag_allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
     pub(crate) activity_is_driven: bool,
     pub(crate) activity_end_depth: usize,
     /// Irreversibly cleared for this drag once pixels leave the range.
@@ -690,7 +692,7 @@ impl ScrollController {
 }
 
 impl ScrollController {
-    /// Silently clears an open activity without notifying, for tree
+    /// Clears an open activity without notifying scroll listeners, for tree
     /// disposal: listeners belong to torn-down context by then, and
     /// notifying from `Drop` would risk panics during unwinding. The next
     /// `begin_activity` starts fresh instead of bricking on a stuck flag.
@@ -698,13 +700,17 @@ impl ScrollController {
     #[doc(hidden)]
     pub fn abort_activity(&self) -> bool {
         let mut state = self.state.borrow_mut();
-        if state.activity_active {
-            state.activity_active = false;
-            state.activity_user_direction = 0;
-            true
-        } else {
-            false
+        if !state.activity_active {
+            return false;
         }
+        state.activity_active = false;
+        state.activity_user_direction = 0;
+        #[cfg(debug_assertions)]
+        let drag = state.drag_allocation.take();
+        drop(state);
+        #[cfg(debug_assertions)]
+        drop(drag);
+        true
     }
 
     /// Creates a position-only coordination handle, without mount callbacks.

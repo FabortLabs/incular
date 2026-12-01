@@ -296,8 +296,14 @@ impl ScrollController {
         // stranding an open flag no token owns. A reentrant takeover
         // bumps past this generation, making this token stale — its
         // eventual drop then cannot cancel the newer activity.
+        #[cfg(debug_assertions)]
+        let displaced_drag;
         let (started, notify, generation) = {
             let mut state = self.state.borrow_mut();
+            #[cfg(debug_assertions)]
+            {
+                displaced_drag = state.drag_allocation.take();
+            }
             let started = !state.activity_active;
             let notify = !state.reports_scrolling();
             state.activity_active = true;
@@ -311,11 +317,37 @@ impl ScrollController {
             let generation = next_activity_generation(&mut state);
             (started, notify, generation)
         };
+        #[cfg(debug_assertions)]
+        let allocation = {
+            use incular_core::memory::allocations::ObjectLifetime;
+            // Observers may read or mutate the position. Never emit a
+            // diagnostic while its state is mutably borrowed.
+            drop(displaced_drag);
+            if details.is_some() {
+                let mut drag = ObjectLifetime::new_if_observed("widgets", "ScrollDragController");
+                {
+                    let mut state = self.state.borrow_mut();
+                    if state.activity_active && state.activity_generation == generation
+                        && state.activity_has_drag_contact
+                    {
+                        state.drag_allocation = drag.take();
+                    }
+                }
+                drop(drag);
+            }
+            ObjectLifetime::new_if_observed("widgets", "ScrollActivity")
+        };
         let token = OwnedActivity {
             controller: self.clone(),
             generation,
             origin,
+            #[cfg(debug_assertions)]
+            allocation,
         };
+        #[cfg(debug_assertions)]
+        if token.allocation.is_some() && !token.is_current() {
+            return token;
+        }
         if started {
             if notify {
                 self.notify_scrolling_changed(true);
@@ -414,6 +446,8 @@ impl ScrollController {
         generation: Option<u64>,
         details: Option<ScrollDragDetails>,
     ) -> bool {
+        #[cfg(debug_assertions)]
+        let drag;
         let (closed, had_direction, save) = {
             let mut state = self.state.borrow_mut();
             if !state.activity_active
@@ -426,6 +460,10 @@ impl ScrollController {
                 .checked_add(1)
                 .expect("scroll activity End notification nesting exhausted");
             state.activity_active = false;
+            #[cfg(debug_assertions)]
+            {
+                drag = state.drag_allocation.take();
+            }
             let had_direction = std::mem::take(&mut state.activity_user_direction) != 0;
             let (pixels, revision) = (state.offset, state.revision);
             let in_range = (state.min_offset..=state.max_offset).contains(&pixels);
@@ -468,6 +506,8 @@ impl ScrollController {
                 self.dispatch_notification(ScrollNotificationType::UserScroll, 0., 0.);
             }
         }
+        #[cfg(debug_assertions)]
+        drop(drag);
         true
     }
 
@@ -667,11 +707,21 @@ pub struct OwnedDrive {
 /// Non-cloneable proof of activity ownership: exactly one driver owns
 /// the cleanup authority. Cloning is refused structurally so a copy can
 /// never become a second cleanup owner; observers use [`ActivityId`].
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct OwnedActivity {
     controller: ScrollController,
     generation: u64,
     origin: ActivityOrigin,
+    #[cfg(debug_assertions)]
+    allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+}
+
+impl PartialEq for OwnedActivity {
+    fn eq(&self, other: &Self) -> bool {
+        self.controller == other.controller
+            && self.generation == other.generation
+            && self.origin == other.origin
+    }
 }
 
 impl OwnedActivity {
@@ -722,9 +772,15 @@ impl OwnedActivity {
     #[doc(hidden)]
     pub fn release_drag_contact(&self) {
         let mut state = self.controller.state.borrow_mut();
-        if state.activity_active && state.activity_generation == self.generation {
-            state.activity_has_drag_contact = false;
+        if !state.activity_active || state.activity_generation != self.generation {
+            return;
         }
+        state.activity_has_drag_contact = false;
+        #[cfg(debug_assertions)]
+        let drag = state.drag_allocation.take();
+        drop(state);
+        #[cfg(debug_assertions)]
+        drop(drag);
     }
 
     /// Records this activity's current velocity in logical pixels per
@@ -913,13 +969,19 @@ impl Drop for OwnedActivity {
     /// a stale drop can never cancel a newer activity.
     fn drop(&mut self) {
         let mut state = self.controller.state.borrow_mut();
-        if state.activity_active && state.activity_generation == self.generation {
-            state.activity_active = false;
-            state.activity_user_direction = 0;
-            if let Some(restoration) = &mut state.restoration {
-                restoration.dirty = false;
-            }
+        if !state.activity_active || state.activity_generation != self.generation {
+            return;
         }
+        state.activity_active = false;
+        state.activity_user_direction = 0;
+        if let Some(restoration) = &mut state.restoration {
+            restoration.dirty = false;
+        }
+        #[cfg(debug_assertions)]
+        let drag = state.drag_allocation.take();
+        drop(state);
+        #[cfg(debug_assertions)]
+        drop(drag);
     }
 }
 

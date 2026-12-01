@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Debug allocation observers report separate widget scroll activity and
+  drag-contact lifetimes, including disposal on interruption or teardown.
+
 - `ScrollController::animate_with_simulation` drives a mounted position
   from a custom time-based simulation and returns its completion. A
   movement callback can clamp or stop a sample before an overscroll
