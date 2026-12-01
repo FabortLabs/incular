@@ -5,6 +5,7 @@ use crate::{
 };
 
 mod app;
+mod route_uri;
 mod router;
 mod title;
 mod view;

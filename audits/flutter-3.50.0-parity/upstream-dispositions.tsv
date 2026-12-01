@@ -7621,3 +7621,5 @@ packages/flutter/test/widgets/router_test.dart	1352	Nested backButtonListener th
 packages/flutter/test/widgets/router_test.dart	176	Router.maybeOf can be null	paired-match	upstream-router-scope-and-platform.md
 packages/flutter/test/widgets/router_test.dart	867	PlatformRouteInformationProvider works	paired-match	upstream-router-scope-and-platform.md
 packages/flutter/test/widgets/router_test.dart	1069	RootBackButtonDispatcher works	paired-match	upstream-router-scope-and-platform.md
+packages/flutter/test/widgets/router_test.dart	1687	can produce correct uri from location	paired-match	upstream-route-information-uri.md
+packages/flutter/test/widgets/router_test.dart	1710	can produce correct location from uri	paired-match	upstream-route-information-uri.md

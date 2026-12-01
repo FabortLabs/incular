@@ -82,6 +82,21 @@ impl RouteInformation {
         }
     }
 
+    /// Parses a URI instead of normalizing it as a named route.
+    ///
+    /// Unlike [`Self::new`], this preserves a relative path as relative and
+    /// keeps any scheme or authority in [`Self::uri`].
+    #[must_use]
+    pub fn from_uri(uri: impl AsRef<str>) -> Self {
+        Self::with_uri_state(uri, None)
+    }
+
+    /// Parses a URI and associates a serializable platform state payload.
+    #[must_use]
+    pub fn with_uri_state(uri: impl AsRef<str>, state: Option<Value>) -> Self {
+        super::route_uri::parse(uri.as_ref(), state)
+    }
+
     /// Creates route information from an embedder's parsed URI. The legacy
     /// location omits the scheme and authority and may be a relative route.
     #[doc(hidden)]
@@ -101,7 +116,8 @@ impl RouteInformation {
         &self.location
     }
 
-    /// Returns the full URI for platform-originated routes when available.
+    /// Returns the full URI when constructed from a URI; otherwise the
+    /// normalized named location.
     #[must_use]
     pub fn uri(&self) -> &str {
         self.platform_uri.as_deref().unwrap_or(&self.location)

@@ -2579,7 +2579,6 @@ dependencies = [
  "incular-text",
  "incular-widgets",
  "js-sys",
- "percent-encoding",
  "pollster",
  "serde",
  "serde_json",
@@ -2587,7 +2586,6 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tracing",
- "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -2706,6 +2704,7 @@ dependencies = [
  "incular-scroll",
  "incular-semantics",
  "incular-text",
+ "percent-encoding",
  "proptest",
  "regex",
  "serde_json",
@@ -2714,6 +2713,7 @@ dependencies = [
  "thiserror 2.0.20",
  "tracing",
  "typed-builder",
+ "url",
 ]
 
 [[package]]
