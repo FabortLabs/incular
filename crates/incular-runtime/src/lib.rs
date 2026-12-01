@@ -6,6 +6,7 @@ mod application_activations;
 mod application_shell;
 mod application_types;
 mod auxiliary_view_host;
+pub use auxiliary_view_host::NativeAuxiliaryPlacement;
 mod context;
 #[cfg(feature = "devtools")]
 mod devtools_inspection;

@@ -838,6 +838,7 @@ fn view_controller_and_anchor_own_metrics_lifecycle_and_auxiliary_disposal() {
         metrics: controller.data().metrics,
         environment: controller.data().environment,
         anchor: Rect::from_origin_size(incular_core::Offset::ZERO, Size::new(40.0, 20.0)),
+        positioner: None,
         title: Some("Auxiliary".to_owned()),
     };
     assert!(matches!(

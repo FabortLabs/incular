@@ -112,6 +112,7 @@ fn repeating_a_host_rejection_does_not_emit_a_change_or_requeue_work() {
         metrics: ViewMetrics::new(40, 20, 1.),
         environment: RuntimeEnvironment::default(),
         anchor: Rect::default(),
+        positioner: None,
         title: None,
     };
     for _ in 0..3 {

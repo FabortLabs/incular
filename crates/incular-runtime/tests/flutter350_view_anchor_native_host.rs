@@ -360,3 +360,86 @@ fn a_detached_anchor_can_acquire_the_default_host_when_its_root_is_adopted() {
     assert!(controller.data().attached);
     assert!(controller.data().last_error.is_none());
 }
+
+#[test]
+fn changing_an_opted_in_anchor_repositions_the_same_native_window() {
+    use incular_core::{Offset, Rect};
+    use incular_widgets::{WindowPositioner, WindowPositionerAnchor};
+
+    let initial = Rect::from_origin_size(Offset::new(20., 30.), Size::new(12., 8.));
+    let moved = Rect::from_origin_size(Offset::new(42., 19.), initial.size);
+    let anchor = Signal::new(initial);
+    let enable = Signal::new(true);
+    let policy = WindowPositioner::default()
+        .parent_anchor(WindowPositionerAnchor::BottomLeft)
+        .child_anchor(WindowPositionerAnchor::TopLeft);
+    let parent_size = Size::new(240., 160.);
+    let child_size = Size::new(60., 40.);
+    let mut app = Application::new({
+        let anchor = anchor.clone();
+        let enable = enable.clone();
+        let associated = ViewController::new(
+            ViewId::new(793),
+            ViewMetrics::new(60, 40, 1.),
+            RuntimeEnvironment::default(),
+        );
+        let retained_host = Rc::new(RefCell::new(None::<ViewAnchorController>));
+        move |context| {
+            let host = retained_host
+                .borrow_mut()
+                .get_or_insert_with(|| {
+                    ViewAnchorController::with_host(
+                        context
+                            .auxiliary_view_host(WindowOptions::new("positioned side window"))
+                            .unwrap(),
+                    )
+                })
+                .clone();
+            let view =
+                View::with_controller(associated.clone(), Widget::box_(child_size, Color::WHITE));
+            let anchored = ViewAnchor::with_view(view, Widget::box_(parent_size, Color::BLACK))
+                .with_controller(host)
+                .anchor(anchor.get());
+            if enable.get() {
+                anchored.positioner(policy).into()
+            } else {
+                anchored.into()
+            }
+        }
+    })
+    .unwrap();
+    let parent = app.primary_window();
+    let _ = app.take_native_window_commands();
+    frame(&mut app, parent, parent_size);
+    let [child] = app.auxiliary_window_ids(parent).try_into().unwrap();
+    let record = app.native_auxiliary_placement(child).unwrap();
+    assert_eq!(
+        (record.owner, record.anchor, record.positioner),
+        (parent, initial, policy)
+    );
+    assert!(app.native_auxiliary_placement(parent).is_none());
+    let _ = app.take_native_window_commands();
+    frame(&mut app, child, child_size);
+
+    assert!(anchor.set(moved));
+    frame(&mut app, parent, parent_size);
+    assert_eq!(app.auxiliary_window_ids(parent), [child]);
+    assert_eq!(app.native_auxiliary_placement(child).unwrap().anchor, moved);
+    let commands = app.take_native_window_commands();
+    assert!(
+        !commands
+            .iter()
+            .any(|command| matches!(command, NativeWindowCommand::Create { .. }))
+    );
+    assert!(commands.iter().any(|command| matches!(command,
+        NativeWindowCommand::Operate(command)
+            if command.window_id == child && matches!(command.operation, WindowOperation::RequestRedraw)
+    )));
+
+    assert!(enable.set(false));
+    frame(&mut app, parent, parent_size);
+    assert_eq!(app.auxiliary_window_ids(parent), [child]);
+    assert!(app.native_auxiliary_placement(child).is_none());
+    assert!(app.close_window(child));
+    assert!(app.native_auxiliary_placement(child).is_none());
+}

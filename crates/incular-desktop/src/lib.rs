@@ -1,5 +1,6 @@
 //! Shared desktop event-loop bridge for Incular.
 mod application_shell;
+mod auxiliary_positioning;
 #[cfg_attr(target_arch = "wasm32", path = "browser/clipboard.rs")]
 mod clipboard;
 mod display;
@@ -672,11 +673,12 @@ impl DesktopHost {
         }
         self.application
             .publish_displays(sync.snapshots, sync.primary);
-        // Current-monitor association can change when an output is removed even
-        // if no window movement event is delivered for the surviving windows.
+        // Current-monitor association and the available work area can both
+        // change without a movement event for the window.
         let ids = self.application.active_window_ids();
         for id in ids {
             self.publish_window_state(id);
+            self.reposition_native_auxiliary(id);
         }
     }
 
@@ -742,6 +744,8 @@ impl DesktopHost {
             }
         };
         debug_assert_eq!(self.window_system, Some(native_window_system(&window)));
+        // Position an opted-in side view while its native surface is hidden.
+        let _ = self.place_native_auxiliary(id, &window);
         let metrics = WindowMetrics::new(
             PhysicalSize::new(window.inner_size().width, window.inner_size().height),
             window.scale_factor(),
@@ -949,6 +953,9 @@ impl DesktopHost {
     fn operate_window(&mut self, command: WindowCommand) {
         let window_id = command.window_id;
         let request_id = command.request_id;
+        if matches!(command.operation, WindowOperation::RequestRedraw) {
+            self.reposition_native_auxiliary(window_id);
+        }
         let Some(native_id) = self.native_ids.get(&command.window_id).copied() else {
             if let Some(request_id) = request_id {
                 let error = if self.application.contains_window(window_id) {
@@ -2291,10 +2298,13 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     .scale_factor;
                 self.resize_window(id, PhysicalSize::new(size.width, size.height), scale);
                 self.publish_window_state(id);
+                self.reposition_native_auxiliary(id);
+                self.reposition_native_auxiliary_children(id);
             }
             WindowEvent::Moved(_) => {
                 self.refresh_displays(target);
                 self.publish_window_state(id);
+                self.reposition_native_auxiliary_children(id);
                 self.transient_context().reposition_transient_hosts(id);
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -2308,6 +2318,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 self.refresh_displays(target);
                 self.publish_window_state(id);
                 self.transient_context().reposition_transient_hosts(id);
+                self.reposition_native_auxiliary(id);
+                self.reposition_native_auxiliary_children(id);
             }
             WindowEvent::Focused(focused) => {
                 let environment_changed = self

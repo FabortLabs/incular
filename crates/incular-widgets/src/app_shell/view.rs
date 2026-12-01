@@ -614,6 +614,9 @@ pub struct AuxiliaryViewRequest {
     pub metrics: ViewMetrics,
     pub environment: RuntimeEnvironment,
     pub anchor: Rect,
+    /// Optional work-area geometry policy for hosts that can place native
+    /// top-level windows. The anchor is in the owner's logical coordinates.
+    pub positioner: Option<crate::WindowPositioner>,
     pub title: Option<String>,
 }
 
@@ -1067,6 +1070,7 @@ pub struct ViewAnchor {
     controller: ViewAnchorController,
     use_inherited_host: bool,
     anchor: Rect,
+    positioner: Option<crate::WindowPositioner>,
     title: Option<String>,
 }
 
@@ -1077,6 +1081,7 @@ impl fmt::Debug for ViewAnchor {
             .field("view", &self.view)
             .field("controller", &self.controller)
             .field("anchor", &self.anchor)
+            .field("positioner", &self.positioner)
             .field("title", &self.title)
             .finish()
     }
@@ -1093,6 +1098,7 @@ impl ViewAnchor {
             controller: ViewAnchorController::default(),
             use_inherited_host: true,
             anchor: Rect::default(),
+            positioner: None,
             title: None,
         }
     }
@@ -1106,6 +1112,7 @@ impl ViewAnchor {
             controller: ViewAnchorController::default(),
             use_inherited_host: true,
             anchor: Rect::default(),
+            positioner: None,
             title: None,
         }
     }
@@ -1128,6 +1135,14 @@ impl ViewAnchor {
     #[must_use]
     pub fn anchor(mut self, anchor: Rect) -> Self {
         self.anchor = anchor;
+        self
+    }
+
+    /// Opts the side view into parent-relative placement on native hosts
+    /// that expose top-level positioning and monitor work areas.
+    #[must_use]
+    pub fn positioner(mut self, positioner: crate::WindowPositioner) -> Self {
+        self.positioner = Some(positioner);
         self
     }
 
@@ -1157,6 +1172,7 @@ impl ViewAnchor {
         let controller = self.controller;
         let use_inherited_host = self.use_inherited_host;
         let anchor = self.anchor;
+        let positioner = self.positioner;
         let title = self.title;
         Widget::mount_scoped_builder(ViewAnchorMount::new, move |mounted, context| {
             let retained_controller;
@@ -1195,6 +1211,7 @@ impl ViewAnchor {
                     metrics: data.metrics,
                     environment: data.environment.clone(),
                     anchor,
+                    positioner,
                     title: title.clone(),
                 };
                 let _ = controller.sync_with_view(request, Some(&view.controller));

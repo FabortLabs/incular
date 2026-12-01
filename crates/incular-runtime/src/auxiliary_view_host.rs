@@ -6,14 +6,23 @@ use std::{
     rc::Rc,
 };
 
-use incular_core::Size;
+use incular_core::{Rect, Size};
 use incular_platform::{WindowId, WindowOptions};
 use incular_widgets::{
     AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost, AuxiliaryViewRequest, View,
-    ViewController, ViewEvent, ViewId, ViewSubscription, Widget,
+    ViewController, ViewEvent, ViewId, ViewSubscription, Widget, WindowPositioner,
 };
 
 use crate::{WindowHandle, window_state::WindowManager};
+
+/// A retained placement request consumed at the native window boundary.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeAuxiliaryPlacement {
+    pub owner: WindowId,
+    pub anchor: Rect,
+    pub positioner: WindowPositioner,
+}
 
 pub(crate) fn default_auxiliary_view_host(
     manager: Option<&WindowManager>,
@@ -163,6 +172,11 @@ impl ApplicationAuxiliaryViewHost {
             let record = registry.borrow_mut().take(native.id());
             if let Some(mut record) = record {
                 record.auxiliary_parent = Some(self.parent);
+                record.auxiliary_placement = request.positioner.map(|positioner| NativeAuxiliaryPlacement {
+                    owner: self.parent,
+                    anchor: request.anchor,
+                    positioner,
+                });
                 record.runtime.bind_auxiliary_view(view.clone());
                 record.runtime.set_host_view_lifecycle(record.lifecycle);
                 registry.borrow_mut().restore(native.id(), record);
@@ -230,8 +244,31 @@ impl ApplicationAuxiliaryViewHost {
                 .map_err(rejected)?;
             window.title = request.title;
         }
+        let placement = request.positioner.map(|positioner| NativeAuxiliaryPlacement {
+            owner: self.parent,
+            anchor: request.anchor,
+            positioner,
+        });
+        let placement_changed = self.manager.registry.upgrade().is_some_and(|registry| {
+            let mut registry = registry.borrow_mut();
+            let Some(slot) = registry.slots.get_mut(window.native.id().index() as usize) else {
+                return false;
+            };
+            if slot.generation != window.native.id().generation() {
+                return false;
+            }
+            let Some(record) = &mut slot.record else {
+                return false;
+            };
+            if record.auxiliary_placement == placement {
+                return false;
+            }
+            record.auxiliary_placement = placement;
+            true
+        });
         let mut child = window.child.borrow_mut();
-        if *child != request.child {
+        let content_changed = *child != request.child;
+        if content_changed {
             *child = request.child;
             window.revision.set(
                 window
@@ -240,6 +277,8 @@ impl ApplicationAuxiliaryViewHost {
                     .checked_add(1)
                     .expect("view revision exhausted"),
             );
+        }
+        if content_changed || placement_changed {
             window.native.request_redraw().map_err(rejected)?;
         }
         Ok(())

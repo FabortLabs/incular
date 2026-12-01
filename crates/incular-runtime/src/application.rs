@@ -524,6 +524,13 @@ impl Application {
             .collect()
     }
 
+    /// The host placement policy for this exact live auxiliary window.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn native_auxiliary_placement(&self, id: WindowId) -> Option<crate::NativeAuxiliaryPlacement> {
+        self.registry.borrow().get(id)?.auxiliary_placement
+    }
+
     /// Returns a thread-safe command handle for one live Incular window.
     #[must_use]
     pub fn window_handle(&self, window_id: WindowId) -> Option<WindowHandle> {
