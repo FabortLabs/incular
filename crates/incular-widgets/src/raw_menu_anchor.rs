@@ -16,7 +16,7 @@ use incular_scroll::ScrollController;
 
 use crate::{
     BuildContext, Builder, FocusNode, MediaQuery, OverlayChildLayoutInfo, OverlayPortal, TapRegion,
-    TapRegionGroupId, TransientDismissPolicy, TransientRole, Widget,
+    TapRegionGroupId, TransientDismissPolicy, TransientPresentation, TransientRole, Widget,
 };
 use crate::{scroll_aware_image_provider::ScrollableScope, tree::RetainedState};
 
@@ -633,7 +633,10 @@ impl RawMenuAnchor {
         self
     }
 
-    /// Shows the overlay above every enclosing transient. Defaults to false.
+    /// Targets the outermost manual overlay in this view instead of the
+    /// nearest one. Without a manual overlay it also lets a menu escape
+    /// its enclosing transient. Submenus use their root menu's choice.
+    /// Defaults to false.
     #[must_use]
     pub fn use_root_overlay(mut self, root: bool) -> Self {
         self.use_root_overlay = root;
@@ -731,9 +734,15 @@ impl RawMenuAnchor {
         let overlay_builder = self.overlay_builder.clone();
         let position = node.position.get();
         let overlay_group = group.clone();
+        let presentation = if crate::navigation_scopes::has_measured_overlay(context) {
+            TransientPresentation::Overlay
+        } else {
+            TransientPresentation::Auto
+        };
         let portal = OverlayPortal::new(anchor)
             .show(node.open.get())
             .role(TransientRole::Menu)
+            .presentation(presentation)
             .root_overlay(node.resolve_overlay(self.use_root_overlay))
             .dismiss_policy(TransientDismissPolicy {
                 outside_pointer: false,

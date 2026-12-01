@@ -105,6 +105,11 @@ fn overlay_layout_info_can_place_content_at_the_real_anchor_corner() {
     open_with_tap(&mut runtime);
     assert!(menu.is_open());
     let anchor = bounds(&runtime, "anchor-button");
+    assert_eq!(
+        runtime.tree().transient_surfaces()[0].presentation,
+        incular_config::TransientPresentation::Auto,
+        "menus without a measured overlay remain eligible for native presentation",
+    );
     let log = log.borrow();
     let info = log.last().unwrap();
     assert_eq!(info.anchor_rect, anchor);
@@ -237,6 +242,164 @@ fn nested_menu_surface_uses_the_roots_overlay_choice_instead_of_its_own() {
             (!root_uses_root_overlay).then_some(first),
             "root uses root overlay: {root_uses_root_overlay}"
         );
+    }
+}
+
+#[test]
+fn menu_and_submenu_render_and_hit_in_the_same_selected_overlay() {
+    use incular_config::TransientPresentation;
+    use incular_navigation::Overlay;
+    use incular_rendering::PaintCommand;
+    use incular_widgets::TapRegion;
+    use std::cell::Cell;
+
+    let inner_origin = Offset::new(40., 50.);
+    let inner_size = Size::new(160., 110.);
+    let anchor_origin = inner_origin + Offset::new(20., 25.);
+    let submenu_origin = anchor_origin + Offset::new(15., 30.);
+    let item_offset = Offset::new(120., 15.);
+    let item_origin = submenu_origin + item_offset;
+    let inside = item_origin + Offset::new(4., 5.);
+    let outside = item_origin + Offset::new(6., 5.);
+
+    for use_root_overlay in [false, true] {
+        let menu = MenuController::new();
+        let submenu = MenuController::new();
+        let main_info = Rc::new(Cell::new(None));
+        let submenu_info = Rc::new(Cell::new(None));
+        let item_taps = Rc::new(Cell::new(0));
+        let child = RawMenuAnchor::new(submenu.clone(), {
+            let log = submenu_info.clone();
+            let item_taps = item_taps.clone();
+            move |_, info| {
+                log.set(Some((info.overlay_size, info.anchor_rect)));
+                let local = info.anchor_rect.origin + item_offset;
+                let hits = item_taps.clone();
+                let item = GestureDetector::new(Widget::box_(Size::new(20., 15.), PANEL))
+                    .on_tap(move || hits.set(hits.get() + 1));
+                let item = TapRegion::new(item).group_id(info.tap_region_group_id.clone());
+                let item = Widget::from(item).with_key(Key::from("submenu-item"));
+                Stack::new([Positioned::new(item).left(local.x).top(local.y)]).into()
+            }
+        })
+        .use_root_overlay(!use_root_overlay)
+        .child(Widget::from(
+            GestureDetector::new(Widget::box_(Size::new(45., 20.), Color::WHITE)).on_tap({
+                let submenu = submenu.clone();
+                move || submenu.open(None)
+            }),
+        ));
+        let child = Widget::from(child);
+        let anchor = RawMenuAnchor::new(menu.clone(), {
+            let log = main_info.clone();
+            move |_, info| {
+                log.set(Some((info.overlay_size, info.anchor_rect)));
+                let local = info.anchor_rect.origin + Offset::new(15., 30.);
+                Stack::new([Positioned::new(child.clone()).left(local.x).top(local.y)]).into()
+            }
+        })
+        .use_root_overlay(use_root_overlay)
+        .child(Widget::box_(ANCHOR_SIZE, Color::WHITE));
+        let inner = SizedBox::new()
+            .width(inner_size.width)
+            .height(inner_size.height)
+            .child(Overlay::wrap(Stack::new([Positioned::new(anchor)
+                .left(20.)
+                .top(25.)])));
+        let scene = Overlay::wrap(Stack::new([Positioned::new(inner)
+            .left(inner_origin.x)
+            .top(inner_origin.y)]));
+        let mut runtime = Runtime::new(scene).unwrap();
+        frame(&mut runtime);
+        assert!(main_info.get().is_none() && submenu_info.get().is_none());
+        menu.open(None);
+        frame(&mut runtime);
+        let tap = |runtime: &mut Runtime, position, pointer| {
+            for (phase, buttons) in [
+                (PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+                (PointerPhase::Up, 0),
+            ] {
+                let _ = runtime.handle_input_at(
+                    InputEvent::PointerWithMetadata {
+                        pointer,
+                        device: 0,
+                        kind: PointerDeviceKind::Touch,
+                        buttons,
+                        button: Some(PRIMARY_POINTER_BUTTON),
+                        sample: PointerSampleMetadata::default(),
+                        phase,
+                        position,
+                    },
+                    Instant::now(),
+                );
+            }
+            frame(runtime);
+        };
+        tap(&mut runtime, submenu_origin + Offset::new(5., 5.), 1);
+        assert!(menu.is_open() && submenu.is_open());
+        let (overlay_size, overlay_origin) = if use_root_overlay {
+            (VIEW, Offset::ZERO)
+        } else {
+            (inner_size, inner_origin)
+        };
+        assert_eq!(
+            main_info.get(),
+            Some((
+                overlay_size,
+                Rect::from_origin_size(anchor_origin - overlay_origin, ANCHOR_SIZE)
+            ))
+        );
+        assert_eq!(
+            submenu_info.get(),
+            Some((
+                overlay_size,
+                Rect::from_origin_size(submenu_origin - overlay_origin, Size::new(45., 20.))
+            ))
+        );
+        let surfaces = runtime.tree().transient_surfaces();
+        assert_eq!(surfaces.len(), 2);
+        assert!(
+            surfaces
+                .iter()
+                .all(|s| s.presentation == TransientPresentation::Overlay)
+        );
+        assert_eq!(bounds(&runtime, "submenu-item").origin, item_origin);
+        // The item crosses the inner overlay's right edge at x = 200.
+        // Compare actual paint clips and pointer delivery on either side.
+        let list = runtime.run_frame(Constraints::tight(VIEW)).unwrap().0;
+        let mut transforms = vec![Affine::IDENTITY];
+        let mut clips = Vec::new();
+        let mut painted = Vec::new();
+        for command in list.commands() {
+            match command {
+                PaintCommand::PushTransform { transform } => {
+                    transforms.push(transforms.last().unwrap().then(*transform));
+                }
+                PaintCommand::PopTransform => {
+                    transforms.pop();
+                }
+                PaintCommand::PushClip { rect } => {
+                    clips.push(transforms.last().unwrap().transform_rect_bbox(*rect));
+                }
+                PaintCommand::PopClip => {
+                    clips.pop();
+                }
+                PaintCommand::Rect { rect, color } if *color == PANEL => {
+                    let world = transforms.last().unwrap().transform_rect_bbox(*rect);
+                    painted.push(
+                        [inside, outside].map(|p| {
+                            world.contains(p) && clips.iter().all(|clip| clip.contains(p))
+                        }),
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(painted, [[true, use_root_overlay]]);
+        tap(&mut runtime, inside, 2);
+        assert_eq!(item_taps.get(), 1);
+        tap(&mut runtime, outside, 3);
+        assert_eq!(item_taps.get(), 1 + u32::from(use_root_overlay));
     }
 }
 

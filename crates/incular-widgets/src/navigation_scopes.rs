@@ -168,6 +168,7 @@ pub(crate) struct OverlayHosts {
     nearest: OverlayInsets,
     root: OverlayInsets,
     pub(crate) uses_rendered_bounds: bool,
+    has_measured_overlay: bool,
 }
 
 fn overlay_view(context: &crate::BuildContext<'_>) -> Option<crate::ViewId> {
@@ -176,6 +177,12 @@ fn overlay_view(context: &crate::BuildContext<'_>) -> Option<crate::ViewId> {
 
 fn overlay_hosts(context: &crate::BuildContext<'_>, view: Option<crate::ViewId>) -> Option<OverlayHosts> {
     crate::LookupBoundary::depend_on::<OverlayHosts>(context).filter(|hosts| hosts.view == view)
+}
+
+/// An explicit manual Overlay presents menus in the view instead of
+/// asking the desktop backend to create a separate popup surface.
+pub(crate) fn has_measured_overlay(context: &crate::BuildContext<'_>) -> bool {
+    overlay_hosts(context, overlay_view(context)).is_some_and(|hosts| hosts.has_measured_overlay)
 }
 
 /// Declares a contextual overlay host for descendant portals.
@@ -227,9 +234,17 @@ impl From<OverlayHost> for Widget {
                 }
             };
             let view = overlay_view(context);
-            let root = overlay_hosts(context, view).map_or(nearest, |hosts| hosts.root);
+            let parent = overlay_hosts(context, view);
+            let root = parent.map_or(nearest, |hosts| hosts.root);
             Widget::environment_scope(
-                OverlayHosts { view, nearest, root, uses_rendered_bounds: value.uses_rendered_bounds },
+                OverlayHosts {
+                    view,
+                    nearest,
+                    root,
+                    uses_rendered_bounds: value.uses_rendered_bounds,
+                    has_measured_overlay: value.uses_rendered_bounds
+                        || parent.is_some_and(|hosts| hosts.has_measured_overlay),
+                },
                 value.child.clone(),
             )
         })

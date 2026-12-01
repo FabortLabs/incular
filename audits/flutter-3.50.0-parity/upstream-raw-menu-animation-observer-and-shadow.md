@@ -257,11 +257,29 @@ retargeting an already open submenu when the root choice changes.
 The retained surface tests verify both opposite settings and the
 live update.
 
-These remain partial. The Flutter originals inspect the actual
-nearest versus outer Overlay theater when two Overlay hosts are
-present. Incular's layout portal still uses the owning view as its
-layout coordinate space, and the retained parent-surface observation
-does not prove separate Overlay hosts, clipping, or relative bounds.
+The original cases now pair the actual selected Overlay. A mounted
+regression nests a translated 160 × 110 overlay inside an 800 × 600
+root. The former baseline gave the nearest-overlay menu 800 × 600
+bounds and a view-space anchor at (60,75), instead of 160 × 110 and
+the overlay-local (20,25). Both builders now receive the selected
+host's size and local geometry even when their settings disagree. A
+real pointer tap opens the submenu, and its item straddles the inner
+host's right edge. Paint commands and delivered taps agree one
+logical pixel on each side of that edge: both sides under root mode,
+only the inside under nearest mode. Without a measured Overlay, a
+menu remains eligible for automatic desktop popup presentation.
+
+Both pinned originals and 23 focused native tests passed:
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/raw_menu_anchor_test.dart \
+  'Content is shown in the root overlay when useRootOverlay is true' \
+  'Content is shown in the nearest ancestor overlay when useRootOverlay is false'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_overlay_portal_sizing --test flutter350_raw_menu_geometry \
+  --test flutter350_raw_menu_inherited_state --test flutter350_raw_menu_outside_consumption \
+  -- --test-threads=1
+```
 
 ### Group state and focus after closeChildren
 
@@ -371,5 +389,3 @@ an explicit disposition. Three separate buckets are still open:
   subclassing. The native concrete, cloneable handle supports app
   wrappers and request callbacks, but has no drop-in subclass
   equivalent; this exact case remains reference-only.
-
-The separate-overlay theater cases remain partial, as noted above.
