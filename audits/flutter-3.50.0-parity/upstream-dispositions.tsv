@@ -7521,3 +7521,8 @@ packages/flutter/test/widgets/transitions_test.dart	359	with fixedCrossAxisSizeF
 packages/flutter/test/widgets/transitions_test.dart	421	with fixedCrossAxisSizeFactor should size its cross axis from its children - horizontal axis	paired-match	upstream-explicit-transition-geometry.md#sizetransition-alignment-and-clipping
 packages/flutter/test/widgets/transitions_test.dart	484	maintains chosen alignment during animation	paired-match	upstream-explicit-transition-geometry.md#sizetransition-alignment-and-clipping
 packages/flutter/test/widgets/transitions_test.dart	512	does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md#sizetransition-alignment-and-clipping
+packages/flutter/test/widgets/transitions_test.dart	540	MatrixTransition animates	paired-match	upstream-explicit-transition-geometry.md#matrix-and-rotation-transitions
+packages/flutter/test/widgets/transitions_test.dart	608	MatrixTransition maintains chosen alignment during animation	paired-match	upstream-explicit-transition-geometry.md#matrix-and-rotation-transitions
+packages/flutter/test/widgets/transitions_test.dart	633	animates	paired-match	upstream-explicit-transition-geometry.md#matrix-and-rotation-transitions
+packages/flutter/test/widgets/transitions_test.dart	704	maintains chosen alignment during animation	paired-match	upstream-explicit-transition-geometry.md#matrix-and-rotation-transitions
+packages/flutter/test/widgets/transitions_test.dart	725	does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md#matrix-and-rotation-transitions

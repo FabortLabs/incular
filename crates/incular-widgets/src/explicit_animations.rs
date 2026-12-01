@@ -13,7 +13,7 @@ use std::{
 };
 
 use incular_animation::{AnimationController, AnimationSource, DoubleAnimation, DrivenAnimation};
-use incular_config::TextDirection;
+use incular_config::{Alignment, TextDirection};
 use incular_core::{
     Offset,
     reactivity::{Subscription, TrackingGuard},
@@ -473,13 +473,25 @@ impl RotationTransition {
     /// revolution about the child's center.
     #[must_use]
     pub fn from_animation(turns: impl Into<DoubleAnimation>, child: impl Into<Widget>) -> Widget {
+        Self::from_animation_aligned(turns, Alignment::CENTER, child)
+    }
+
+    /// Flutter's turns animation with an explicit physical pivot.
+    #[must_use]
+    pub fn from_animation_aligned(
+        turns: impl Into<DoubleAnimation>,
+        alignment: Alignment,
+        child: impl Into<Widget>,
+    ) -> Widget {
         compositor_transition(
             turns.into(),
             RotationController::new,
             |controller, value| {
                 controller.set_turns(value);
             },
-            |controller, child| RotationTransition::new(controller, child).into(),
+            move |controller, child| RotationTransition::new(controller, child)
+                .alignment(alignment)
+                .into(),
             child.into(),
         )
     }

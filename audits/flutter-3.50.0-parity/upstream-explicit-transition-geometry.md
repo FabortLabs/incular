@@ -29,3 +29,17 @@ places it at x=100 with y=-50, -25 and 0. The authored
 results in Flutter. An animation driven by a typed f32 tween
 can now feed the transition without copying values to a second
 controller. All 17 focused native transition tests passed.
+
+## Matrix and rotation transitions
+
+Pinned :540, :608, :633, :704 and :725 passed. The matrix transition
+samples full 4 × 4 translations at 0, 0.5 and 0.75; the mounted
+child paint matrix retains its Z component as well as X and Y.
+The chosen top-right pivot remains installed.
+
+A live rotation animation moves the mounted child to the exact
+basis coordinates at zero, one-half and three-quarters of a turn,
+keeping the original top-right point fixed. An elastic curve also
+lays out and paints at zero area. Both paths use the existing wgpu
+XY projection and retained scene; a matrix outside that projection
+is not silently approximated. All 22 focused native tests passed.

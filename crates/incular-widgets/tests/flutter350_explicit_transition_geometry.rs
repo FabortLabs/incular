@@ -253,3 +253,87 @@ fn an_explicitly_aligned_size_transition_paints_at_zero_area_without_panicking()
     frame(&mut tree, Constraints::tight(Size::ZERO));
     assert_eq!(bounds(&tree, &TRANSITION).size, Size::ZERO);
 }
+
+#[test]
+fn matrix_transition_preserves_the_full_translation_and_chosen_pivot() {
+    use incular_core::Matrix4;
+    use incular_widgets::{MatrixTransition, internal::RenderKind};
+    let drive = controller();
+    let transition = MatrixTransition::from_matrix4(
+        drive.clone(),
+        |sample| {
+            let value = f64::from(sample);
+            Matrix4::translation(value, value, value)
+        },
+        Widget::box_(Size::new(100., 100.), Color::WHITE).with_key(LEAF),
+    )
+    .alignment(Alignment::TOP_RIGHT);
+    let mut tree = mount(transition);
+    for sample in [0., 0.5, 0.75] {
+        drive.set_value(sample);
+        frame(&mut tree, Constraints::loose(VIEW));
+        let leaf = tree.element_with_key(&LEAF).unwrap();
+        let parent = tree.render_id(tree.parent(leaf).unwrap()).unwrap();
+        let render = tree.render_id(leaf).unwrap();
+        assert!(matches!(
+            tree.render_object_kind(parent),
+            Some(RenderKind::Transform {
+                alignment: Some(Alignment::TOP_RIGHT),
+                ..
+            })
+        ));
+        let mut matrix = Matrix4::IDENTITY;
+        assert!(tree.apply_child_paint_transform(parent, render, &mut matrix));
+        let t = f64::from(sample);
+        assert_eq!(matrix, Matrix4::translation(t, t, t));
+    }
+}
+
+#[test]
+fn turns_keep_the_top_right_pivot_and_animate_the_actual_child_coordinates() {
+    use incular_widgets::RotationTransition;
+    let drive = controller();
+    let mut tree = mount(RotationTransition::from_animation_aligned(
+        drive.clone(),
+        Alignment::TOP_RIGHT,
+        Widget::box_(Size::new(100., 80.), Color::WHITE).with_key(LEAF),
+    ));
+    frame(&mut tree, Constraints::loose(VIEW));
+    let leaf = tree.element_with_key(&LEAF).unwrap();
+    for (sample, origin, baseline) in [
+        (0., Offset::new(0., 0.), Offset::new(0., 80.)),
+        (0.5, Offset::new(200., 0.), Offset::new(200., -80.)),
+        (0.75, Offset::new(100., 100.), Offset::new(180., 100.)),
+    ] {
+        drive.set_value(sample);
+        frame(&mut tree, Constraints::loose(VIEW));
+        for (local, expect) in [
+            (Offset::ZERO, origin),
+            (Offset::new(0., 80.), baseline),
+            (Offset::new(100., 0.), Offset::new(100., 0.)),
+        ] {
+            let actual = tree.element_local_to_global(leaf, local, None).unwrap();
+            assert!(
+                (actual.x - expect.x).abs() < 0.0001 && (actual.y - expect.y).abs() < 0.0001,
+                "sample {sample}, point {local:?}: got {actual:?}, expected {expect:?}"
+            );
+        }
+        assert_eq!(tree.element_with_key(&LEAF), Some(leaf));
+    }
+}
+
+#[test]
+fn curved_rotation_can_paint_a_zero_area_viewport() {
+    use incular_animation::DoubleAnimation;
+    use incular_widgets::RotationTransition;
+    let drive = controller();
+    drive.set_value(1.);
+    let turn = RotationTransition::from_animation(
+        DoubleAnimation::from(drive).curved(Curve::EaseOutElastic),
+        Widget::box_(Size::new(100., 80.), Color::WHITE),
+    )
+    .with_key(TRANSITION);
+    let mut tree = mount(Center::new(turn));
+    frame(&mut tree, Constraints::tight(Size::ZERO));
+    assert_eq!(bounds(&tree, &TRANSITION).size, Size::ZERO);
+}

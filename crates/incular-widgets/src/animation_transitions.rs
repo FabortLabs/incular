@@ -11,7 +11,7 @@ use incular_animation::{
     AlwaysStoppedAnimation, AnimationController, AnimationStatus, Curve, DoubleAnimation,
 };
 use incular_config::{Alignment, AlignmentDirectional, AlignmentGeometry, Axis, TextDirection};
-use incular_core::{Lerp, Offset, Rect, Size, Transform as CoreTransform};
+use incular_core::{Lerp, Matrix4, Offset, Rect, Size, Transform as CoreTransform};
 use incular_text::TextStyle;
 
 use crate::explicit_animations::animated_widget_for;
@@ -689,7 +689,7 @@ impl From<DefaultTextStyleTransition> for Widget {
 #[derive(Clone)]
 pub struct MatrixTransition {
     animation: DoubleAnimation,
-    on_transform: Rc<dyn Fn(f32) -> CoreTransform>,
+    on_transform: Rc<dyn Fn(f32, Widget) -> Transform>,
     alignment: Alignment,
     filter_quality: Option<incular_rendering::FilterQuality>,
     child: Widget,
@@ -700,6 +700,32 @@ impl MatrixTransition {
     pub fn new(
         animation: impl Into<DoubleAnimation>,
         on_transform: impl Fn(f32) -> CoreTransform + 'static,
+        child: impl Into<Widget>,
+    ) -> Self {
+        Self::from_sampler(animation, move |value, child| {
+            Transform::new(on_transform(value), child)
+        }, child)
+    }
+
+    /// Samples a full matrix while retaining its depth in paint transform
+    /// queries. An unsupported variable perspective on the local XY plane
+    /// produces an empty projection rather than painting a wrongly flattened
+    /// child, consistent with the renderer's matrix support.
+    #[must_use]
+    pub fn from_matrix4(
+        animation: impl Into<DoubleAnimation>,
+        on_transform: impl Fn(f32) -> Matrix4 + 'static,
+        child: impl Into<Widget>,
+    ) -> Self {
+        Self::from_sampler(animation, move |value, child| {
+            Transform::from_matrix4(on_transform(value), child.clone())
+                .unwrap_or_else(|| Transform::new(CoreTransform::scale(0.), child))
+        }, child)
+    }
+
+    fn from_sampler(
+        animation: impl Into<DoubleAnimation>,
+        on_transform: impl Fn(f32, Widget) -> Transform + 'static,
         child: impl Into<Widget>,
     ) -> Self {
         Self {
@@ -738,11 +764,8 @@ impl From<MatrixTransition> for Widget {
     fn from(value: MatrixTransition) -> Self {
         let parent = value.animation.clone();
         animated_widget_for(parent, move |_| {
-            let transform = Transform::new(
-                (value.on_transform)(value.animation.value()),
-                value.child.clone(),
-            )
-            .alignment(value.alignment);
+            let transform = (value.on_transform)(value.animation.value(), value.child.clone())
+                .alignment(value.alignment);
             // Flutter `MatrixTransition.build`: `animation.isAnimating ?
             // filterQuality : null`.
             match value.filter_quality {
