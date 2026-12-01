@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- Custom image providers can resolve source keys before starting the
+  load and send an unchanged provider-defined error message to an
+  image error builder or debug framework reporter.
+
 - Retained tree inspection can count live global keys and rejects render
   lookup on parked or unmounted elements with a typed error.
 

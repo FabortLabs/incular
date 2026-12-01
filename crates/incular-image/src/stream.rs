@@ -302,9 +302,15 @@ impl ImageStream {
     }
 
     /// Resolves a source key on a worker or inline, then attaches the
-    /// canonical stream on the UI thread. Actual loading still begins
-    /// after key resolution when the original view has been dropped.
-    pub(crate) fn from_source_key_callback<K: Send + 'static>(
+    /// canonical stream on the UI thread.
+    ///
+    /// A custom provider can use this to keep key lookup separate from
+    /// cache lookup or loading. If the key lookup fails, the returned
+    /// stream fails without calling the loader. When key lookup succeeds,
+    /// the loader runs even if the original consumer has been dropped,
+    /// so cached work can still be shared by another consumer.
+    #[must_use]
+    pub fn from_source_key_callback<K: Send + 'static>(
         start: impl FnOnce(Box<dyn FnOnce(Result<K, ImageError>) + Send>),
         resolve: impl FnOnce(K) -> ImageStream + 'static,
     ) -> Self {

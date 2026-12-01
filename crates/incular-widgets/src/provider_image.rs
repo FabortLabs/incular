@@ -49,8 +49,9 @@ pub type ImageErrorBuilder = Rc<dyn for<'a> Fn(&BuildContext<'a>, &ImageError) -
 ///   `createLocalImageConfiguration`). It resolves again when the provider
 ///   or that configuration changes; an equal provider keeps its stream.
 /// - While the image loads, the widget is an empty box of the explicit size.
-/// - A failure shows the error builder's widget, or the empty box without
-///   one.
+/// - A failure shows the error builder's widget. Without a builder,
+///   debug builds report the failure and show a diagnostic; release
+///   preserves the last gapless image or the empty box.
 /// - With [`Self::gapless_playback`], a new provider keeps showing the
 ///   previous image until the new one is ready; otherwise the box empties at
 ///   once.

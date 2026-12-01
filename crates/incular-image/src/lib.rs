@@ -613,6 +613,10 @@ pub const MAX_DECODE_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
 /// Image loading and decoding failure.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ImageError {
+    /// An application-defined provider failure. The message is delivered
+    /// unchanged to a widget's error builder or framework reporter.
+    #[error("{0}")]
+    Provider(String),
     #[error("image I/O error: {0}")]
     Io(String),
     #[error(transparent)]

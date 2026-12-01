@@ -437,3 +437,130 @@ fn updating_the_frame_builder_keeps_image_state_and_uses_the_new_wrapper() {
     complete(&completer);
     assert!(has_image(&frame(&mut runtime)));
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FailurePhase {
+    SourceKey,
+    Load,
+}
+
+#[derive(Clone, Debug)]
+struct FailingProvider {
+    phase: FailurePhase,
+    calls: Rc<Cell<[u32; 2]>>,
+}
+
+impl PartialEq for FailingProvider {
+    fn eq(&self, other: &Self) -> bool {
+        self.phase == other.phase && Rc::ptr_eq(&self.calls, &other.calls)
+    }
+}
+
+impl Eq for FailingProvider {}
+
+impl ImageProvider for FailingProvider {
+    fn load(&self) -> Result<ImageHandle, ImageError> {
+        let [keys, loads] = self.calls.get();
+        self.calls.set([keys, loads + 1]);
+        Err(ImageError::Provider("threw".to_owned()))
+    }
+
+    fn resolve(&self, _: &ImageConfiguration) -> ImageStream {
+        let provider = self.clone();
+        ImageStream::from_source_key_callback(
+            |finish| {
+                let [keys, loads] = self.calls.get();
+                self.calls.set([keys + 1, loads]);
+                finish(match self.phase {
+                    FailurePhase::SourceKey => Err(ImageError::Provider("threw".to_owned())),
+                    FailurePhase::Load => Ok(7u32),
+                });
+            },
+            move |key| {
+                assert_eq!(key, 7);
+                ImageStream::from_result(provider.load())
+            },
+        )
+    }
+}
+
+#[test]
+fn key_and_load_failures_reach_the_mounted_error_builder_without_a_framework_report() {
+    use incular_core::FlutterError;
+
+    for (phase, expected_calls) in [
+        (FailurePhase::SourceKey, [1, 0]),
+        (FailurePhase::Load, [1, 1]),
+    ] {
+        let calls = Rc::new(Cell::new([0, 0]));
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let reported = Rc::new(RefCell::new(Vec::new()));
+        let fallback = GlobalKey::new();
+        FlutterError::with_error_handler(
+            {
+                let reported = reported.clone();
+                move |details| reported.borrow_mut().push(details.summary().to_string())
+            },
+            || {
+                let widget = Image::provider(FailingProvider {
+                    phase,
+                    calls: calls.clone(),
+                })
+                .error_builder({
+                    let observed = observed.clone();
+                    move |_, error| {
+                        observed
+                            .borrow_mut()
+                            .push((error.clone(), error.to_string()));
+                        Widget::from(incular_widgets::SizedBox::expand()).with_key(fallback)
+                    }
+                });
+                let mut runtime = Runtime::new(widget.into()).unwrap();
+                for _ in 0..2 {
+                    assert!(!has_image(&frame(&mut runtime)));
+                }
+                let element = runtime
+                    .tree()
+                    .element_with_key(&Key::Global(fallback))
+                    .expect("error builder's widget is mounted");
+                assert_eq!(
+                    runtime.tree().element_layout_size(element),
+                    Some(Size::new(240., 160.))
+                );
+            },
+        );
+        assert_eq!(
+            *observed.borrow(),
+            [(ImageError::Provider("threw".to_owned()), "threw".to_owned())]
+        );
+        assert!(reported.borrow().is_empty());
+        assert_eq!(calls.get(), expected_calls, "{phase:?}");
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_unhandled_load_error_reaches_the_framework_reporter_once() {
+    use incular_core::FlutterError;
+
+    let calls = Rc::new(Cell::new([0, 0]));
+    let reported = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reported = reported.clone();
+            move |details| reported.borrow_mut().push(details.summary().to_string())
+        },
+        || {
+            let widget = Image::provider(FailingProvider {
+                phase: FailurePhase::Load,
+                calls: calls.clone(),
+            });
+            let mut runtime = Runtime::new(widget.into()).unwrap();
+            for _ in 0..3 {
+                assert!(!has_image(&frame(&mut runtime)));
+            }
+        },
+    );
+    assert_eq!(*reported.borrow(), ["threw"]);
+    assert_eq!(calls.get(), [1, 1]);
+}

@@ -26,8 +26,24 @@ no redraw without a loading builder. This upgrades the previously
 partial comparison, which only exercised a one-shot publisher that
 rejected the late packet.
 
-Thirty-one focused native runtime, decoration and stream tests passed.
-The selected Flutter failure-on-key, failure-on-load and unhandled
-failure cases (:2579, :2599, :2619) passed but were not included in
-this native comparison; key acquisition and framework error reporting
-remain separate from stream recovery.
+Thirty-one focused native runtime, decoration and stream tests passed
+for frame recovery and late chunks.
+
+## Key acquisition, load failures, and the framework reporter
+
+The exact pinned :2579, :2599, and :2619 registrations also pass.
+Incular's equivalent mounted custom provider runs distinct key and
+load stages. A failed key never calls the loader; a valid key lets
+the loader fail exactly once. Both errors deliver the original
+provider message to the mounted replacement builder. That builder
+fills the allotted box, no image is drawn, and no exception reaches
+the framework reporter. Without a builder, the debug test instead
+observes exactly one framework report of the same message across
+three frames, and no successfully decoded image.
+
+The Rust public callback bridge uses typed key results rather than
+Dart exceptions, and can resolve keys on a worker or inline.
+Application-defined ImageError::Provider messages are not rewritten.
+The unhandled case here is the pinned debug test, not a claim about
+release-mode default reporting. Fifteen selected native widget-runtime
+and decoration tests passed.
