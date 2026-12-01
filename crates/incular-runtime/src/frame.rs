@@ -69,6 +69,11 @@ mod text_actions;
 pub use text_actions::{EditorClipboardError, EditorClipboardOperation};
 mod autofill;
 mod text_gestures;
+
+struct AndroidStylusHandwritingHost {
+    is_available: Box<dyn Fn() -> bool>,
+    start: Box<dyn Fn()>,
+}
 mod touch_resampling;
 mod navigation_pointer;
 mod predictive_navigation;
@@ -436,6 +441,7 @@ pub struct Runtime {
     text_history_time: Option<Instant>,
     text_history_epoch: Option<(u64, u64)>,
     pub(crate) text_input_commands: VecDeque<TextInputCommand>,
+    android_stylus_handwriting: Option<AndroidStylusHandwritingHost>,
     pub(crate) text_selection_actions: Vec<incular_platform::TextSelectionActionRequest>,
     live_text_start: Option<Rc<LiveTextStart>>,
     process_text_actions: Vec<incular_platform::ProcessTextAction>,
@@ -834,6 +840,7 @@ impl Runtime {
             text_history_time: None,
             text_history_epoch: None,
             text_input_commands: VecDeque::new(),
+            android_stylus_handwriting: None,
             text_selection_actions: Vec::new(),
             live_text_start: None,
             process_text_actions: Vec::new(),
@@ -1375,6 +1382,21 @@ impl Runtime {
         {
             self.hide_selectable_region_toolbar(region);
         }
+    }
+
+    /// Installs the Android handwriting backend for this window.
+    /// The availability check is synchronous and must not re-enter the
+    /// runtime. The start callback should enqueue work for the native shell.
+    #[doc(hidden)]
+    pub fn set_android_stylus_handwriting_handler(
+        &mut self,
+        is_available: impl Fn() -> bool + 'static,
+        start: impl Fn() + 'static,
+    ) {
+        self.android_stylus_handwriting = Some(AndroidStylusHandwritingHost {
+            is_available: Box::new(is_available),
+            start: Box::new(start),
+        });
     }
 
     /// Installs a window-local host sink for framework haptic requests.

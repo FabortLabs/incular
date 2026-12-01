@@ -1931,6 +1931,16 @@ impl Runtime {
         }
         self.hide_text_field_overlays(field);
         let previous = self.observed_editor_selection(field);
+        // Handle drags have already taken their own path. Only the
+        // standard Android selection gesture asks the handwriting host
+        // about a first pen tap; the browser owns pen input on the web.
+        let start_handwriting = !cfg!(target_arch = "wasm32")
+            && self.text_target_platform == TargetPlatform::Android
+            && effective_count == 1
+            && matches!(kind, PointerDeviceKind::Stylus | PointerDeviceKind::InvertedStylus)
+            && self.tree.text_field_has_selection_gesture_builder(field)
+            && self.tree.flutter_handwriting_eligible(field)
+            && self.android_stylus_handwriting.as_ref().is_some_and(|host| (host.is_available)());
         match effective_count {
             2 => {
                 self.text_field_select_word_at(field, position, now);
@@ -1952,6 +1962,7 @@ impl Runtime {
                     // Flutter `_shouldShowSelectionHandles`: an Android touch tap that
                     // places the caret in a focused field shows the caret handle.
                     if touch
+                        && !start_handwriting
                         && was_focused
                         && self.text_shortcut_platform == TextShortcutPlatform::Android
                     {
@@ -1960,12 +1971,17 @@ impl Runtime {
                 }
             }
         }
-        let cause = if effective_count == 2 {
+        let cause = if start_handwriting {
+            SelectionChangedCause::StylusHandwriting
+        } else if effective_count == 2 {
             SelectionChangedCause::DoubleTap
         } else {
             SelectionChangedCause::Tap
         };
         self.report_editor_selection_delta(field, previous, cause);
+        if start_handwriting && let Some(host) = &self.android_stylus_handwriting {
+            (host.start)();
+        }
     }
 
     /// `_extendSelection` (Android, Linux, Windows) or

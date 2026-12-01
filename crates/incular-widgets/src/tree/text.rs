@@ -4656,7 +4656,10 @@ impl WidgetTree {
         Some(&layout.placeholders)
     }
 
-    pub(super) fn flutter_handwriting_eligible(&self, id: ElementId) -> bool {
+    /// Whether the mounted editor can start a platform handwriting session.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn flutter_handwriting_eligible(&self, id: ElementId) -> bool {
         self.elements.get(id.0).is_some_and(|element| {
             matches!(element.widget.kind(), WidgetKind::TextField(spec)
                 if spec.enabled && !spec.read_only && spec.stylus_handwriting_enabled)

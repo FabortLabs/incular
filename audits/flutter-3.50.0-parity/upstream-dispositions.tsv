@@ -8179,3 +8179,8 @@ packages/flutter/test/widgets/semantics_checks_test.dart	20	success case, expand
 packages/flutter/test/widgets/semantics_checks_test.dart	27	failure case, both expand and collapse actions are set	paired-match	upstream-expandable-semantics.md
 packages/flutter/test/widgets/semantics_checks_test.dart	42	failure case, expanded with expand action	paired-match	upstream-expandable-semantics.md
 packages/flutter/test/widgets/semantics_checks_test.dart	50	failure case, collapsed with collapse action	paired-match	upstream-expandable-semantics.md
+packages/flutter/test/widgets/editable_text_scribe_test.dart	81	when Scribe is available, starts handwriting on tap down	paired-match	upstream-editable-scribe-routing.md
+packages/flutter/test/widgets/editable_text_scribe_test.dart	112	when Scribe is unavailable, does not start handwriting on tap down	paired-match	upstream-editable-scribe-routing.md
+packages/flutter/test/widgets/editable_text_scribe_test.dart	139	tap down event must be from a stylus in order to start handwriting	paired-match	upstream-editable-scribe-routing.md
+packages/flutter/test/widgets/editable_text_scribe_test.dart	162	tap down event on a collapsed selection handle is handled by the handle and does not start handwriting	paired-match	upstream-editable-scribe-routing.md
+packages/flutter/test/widgets/editable_text_scribe_test.dart	207	tap down event on the end selection handle is handled by the handle and does not start handwriting	paired-match	upstream-editable-scribe-routing.md
