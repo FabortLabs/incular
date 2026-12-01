@@ -100,7 +100,14 @@ impl Drop for ScrollAnimationSignal {
     }
 }
 
+/// A mounted viewport's next programmatic drive.
+#[doc(hidden)]
+pub enum ScrollDriveRequest {
+    Offset(ScrollAnimation),
+    Simulation(Box<dyn incular_animation::Simulation>),
+}
+
 pub(crate) struct PendingScrollAnimation {
-    pub(crate) motion: ScrollAnimation,
+    pub(crate) motion: ScrollDriveRequest,
     pub(crate) completion: Option<ScrollAnimationSignal>,
 }

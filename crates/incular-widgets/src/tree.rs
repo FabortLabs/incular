@@ -1332,6 +1332,40 @@ enum ScrollFlingGeometry {
     Rebound((f32, f32, f32)),
 }
 
+enum ScrollTickerMotion {
+    BuiltIn(FlingSimulation),
+    Custom(Box<dyn incular_animation::Simulation>),
+}
+
+impl From<FlingSimulation> for ScrollTickerMotion {
+    fn from(simulation: FlingSimulation) -> Self {
+        Self::BuiltIn(simulation)
+    }
+}
+
+impl ScrollTickerMotion {
+    fn x(&self, seconds: f32) -> f32 {
+        match self {
+            Self::BuiltIn(value) => value.x(seconds),
+            Self::Custom(value) => value.position(std::time::Duration::from_secs_f32(seconds)),
+        }
+    }
+
+    fn dx(&self, seconds: f32) -> f32 {
+        match self {
+            Self::BuiltIn(value) => value.dx(seconds),
+            Self::Custom(value) => value.velocity(std::time::Duration::from_secs_f32(seconds)),
+        }
+    }
+
+    fn is_done(&self, seconds: f32) -> bool {
+        match self {
+            Self::BuiltIn(value) => value.is_done(seconds),
+            Self::Custom(value) => value.is_done(std::time::Duration::from_secs_f32(seconds)),
+        }
+    }
+}
+
 /// Retained ballistic tenure transferred from a drag release: the same
 /// activity token continues (no `End`/`Start` churn at handoff), pumped
 /// by the runtime clock until settle, takeover, or teardown.
@@ -1342,7 +1376,7 @@ struct ScrollFlingDriver {
     _completion: Option<incular_scroll::ScrollAnimationSignal>,
     /// The ballistic simulation (`createBallisticSimulation`), evaluated at
     /// the time elapsed since [`Self::started`].
-    simulation: FlingSimulation,
+    simulation: ScrollTickerMotion,
     /// Whether the simulation may carry the offset beyond the content
     /// (bouncing physics); clamping physics clamp every step.
     overscroll: bool,

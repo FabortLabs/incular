@@ -1340,7 +1340,7 @@ impl DraggableScrollableState {
         };
         // Flutter goes idle on the inner ScrollPosition without changing
         // its pixels before starting a programmatic sheet move.
-        let _ = inner.take_pending_animation();
+        let _ = inner.take_tracked_drive();
         inner.end_activity();
     }
 

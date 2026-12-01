@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `ScrollController::animate_with_simulation` drives a mounted position
+  from a custom time-based simulation and returns its completion.
+
 - `SliverFillViewport::delegate` accepts a lazy child delegate, including
   automatic keep-alive and key lookup across reorders.
 

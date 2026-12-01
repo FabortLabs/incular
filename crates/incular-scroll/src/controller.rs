@@ -4,7 +4,7 @@ use incular_core::{RestorationKey, RestorationScope};
 
 use crate::{
     animation_completion::{
-        PendingScrollAnimation, ScrollAnimationCompletion, ScrollAnimationSignal,
+        PendingScrollAnimation, ScrollAnimationCompletion, ScrollAnimationSignal, ScrollDriveRequest,
     },
     attachment::{AttachmentConflict, MetricAttachment, MetricOwner, StoredAttachment},
     ballistic::FlingSimulation,
@@ -1189,6 +1189,27 @@ impl ScrollController {
         completion
     }
 
+    /// Runs an absolute position simulation on this mounted scroll position.
+    /// The returned future completes when the simulation settles, reaches
+    /// an edge, or is interrupted. A detached position does not start a drive.
+    /// Reduced motion completes without advancing an arbitrary simulation
+    /// whose destination is not known in advance.
+    pub fn animate_with_simulation(
+        &self,
+        simulation: impl incular_animation::Simulation + 'static,
+    ) -> ScrollAnimationCompletion {
+        if self.state.borrow().metric_attachment.is_none() {
+            return ScrollAnimationCompletion::ready();
+        }
+        let (completion, signal) = ScrollAnimationCompletion::pending();
+        self.replace_pending_drive(
+            ScrollDriveRequest::Simulation(Box::new(simulation)),
+            Some(signal),
+            false,
+        );
+        completion
+    }
+
     pub(crate) fn queue_animation(
         &self,
         offset: f32,
@@ -1247,19 +1268,33 @@ impl ScrollController {
             self.jump_to_position(offset);
             return true;
         }
+        self.replace_pending_drive(
+            ScrollDriveRequest::Offset(ScrollAnimation {
+                target: offset,
+                duration,
+                curve,
+            }),
+            completion,
+            exact_target,
+        );
+        true
+    }
+
+    fn replace_pending_drive(
+        &self,
+        motion: ScrollDriveRequest,
+        completion: Option<ScrollAnimationSignal>,
+        exact_target: bool,
+    ) {
         let (replaced, publish_start) = {
             let mut state = self.state.borrow_mut();
             state.pending_page_snap = false;
-            if exact_target {
+            if exact_target || matches!(motion, ScrollDriveRequest::Simulation(_)) {
                 state.pending_settle = false;
                 state.pending_ballistic = None;
             }
             let replaced = state.pending_animation.replace(PendingScrollAnimation {
-                motion: ScrollAnimation {
-                    target: offset,
-                    duration,
-                    curve,
-                },
+                motion,
                 completion,
             });
             let publish_start = !exact_target
@@ -1276,7 +1311,6 @@ impl ScrollController {
         }
         self.changes.notify();
         drop(replaced);
-        true
     }
 
     /// Whether an [`animate_to`](Self::animate_to) request is waiting for
@@ -1298,6 +1332,16 @@ impl ScrollController {
     pub fn take_tracked_animation(
         &self,
     ) -> Option<(ScrollAnimation, Option<ScrollAnimationSignal>)> {
+        let pending = self.state.borrow_mut().pending_animation.take_if(|pending| {
+            matches!(pending.motion, ScrollDriveRequest::Offset(_))
+        })?;
+        let ScrollDriveRequest::Offset(motion) = pending.motion else { unreachable!() };
+        Some((motion, pending.completion))
+    }
+
+    /// Transfers either animation source to the owning viewport.
+    #[doc(hidden)]
+    pub fn take_tracked_drive(&self) -> Option<(ScrollDriveRequest, Option<ScrollAnimationSignal>)> {
         let pending = self.state.borrow_mut().pending_animation.take()?;
         Some((pending.motion, pending.completion))
     }

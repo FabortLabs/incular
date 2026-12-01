@@ -276,7 +276,7 @@ impl WidgetTree {
                                     sample_initial_origin: controller.attached_physics().has_ballistic_factory(),
                                     ignores_child_pointers: !controller.metrics().out_of_range(),
                                     overscroll: simulation.may_overscroll(),
-                                    simulation,
+                                    simulation: simulation.into(),
                                     started: None,
                                     simulated: from,
                                     expected_offset: from,

@@ -20,7 +20,7 @@ pub use activity::{
     ActivityId, ActivityOrigin, DragStartBehavior, OwnedActivity, OwnedDrive,
     ScrollViewKeyboardDismissBehavior,
 };
-pub use animation_completion::{ScrollAnimationCompletion, ScrollAnimationSignal};
+pub use animation_completion::{ScrollAnimationCompletion, ScrollAnimationSignal, ScrollDriveRequest};
 pub use attachment::{
     AttachmentConflict, MetricAttachment, MetricOwner, MetricWriteError, ScrollBounds, ViewportMetricsUpdate,
     ViewportPositionHandoff,

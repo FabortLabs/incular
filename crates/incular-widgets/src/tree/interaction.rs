@@ -2399,7 +2399,7 @@ impl WidgetTree {
                         sample_initial_origin: bracket.physics.has_ballistic_factory(),
                         overscroll: simulation.may_overscroll(),
                         ignores_child_pointers: false,
-                        simulation,
+                        simulation: simulation.into(),
                         started: None,
                         simulated: from,
                         expected_offset: from,
@@ -2428,7 +2428,7 @@ impl WidgetTree {
         // interval and letting release physics replace the request.
         if !cancelled
             && !self.environment.reduced_motion
-            && let Some((request, completion)) = bracket.controller.take_tracked_animation()
+            && let Some((request, completion)) = bracket.controller.take_tracked_drive()
         {
             finish_header(&mut header);
             self.start_driven_scroll(bracket.controller, request, completion);
@@ -2477,7 +2477,7 @@ impl WidgetTree {
                     overscroll: simulation.may_overscroll(),
                     ignores_child_pointers: ignores_child_pointers
                         && !controller.metrics().out_of_range(),
-                    simulation,
+                    simulation: simulation.into(),
                     started: None,
                     simulated: from,
                     expected_offset: from,
@@ -2513,7 +2513,7 @@ impl WidgetTree {
                 && !bracket.controller.metrics().out_of_range(),
             controller: bracket.controller,
             activity,
-            simulation,
+            simulation: simulation.into(),
             // Only bouncing physics let the position leave the content; the
             // clamping ones keep every ballistic step inside it.
             overscroll: matches!(
@@ -2546,7 +2546,7 @@ impl WidgetTree {
         }
         activity.release_drag_contact();
         if !cancelled && !self.environment.reduced_motion
-            && let Some((request, completion)) = controller.take_tracked_animation()
+            && let Some((request, completion)) = controller.take_tracked_drive()
         {
             self.start_driven_scroll(controller, request, completion);
             return;
@@ -2571,7 +2571,7 @@ impl WidgetTree {
             sample_initial_origin: physics.has_ballistic_factory(),
             overscroll: simulation.may_overscroll(),
             ignores_child_pointers: ignores_child_pointers && !controller.metrics().out_of_range(),
-            simulation,
+            simulation: simulation.into(),
             started: None,
             simulated: from,
             expected_offset: from,
@@ -2663,7 +2663,7 @@ impl WidgetTree {
         driver.geometry = Some(ScrollFlingGeometry::Nested(geometry));
         driver.overscroll = simulation.may_overscroll();
         driver.simulated = if driver.sample_initial_origin { offset } else { simulation.x(0.) };
-        driver.simulation = simulation;
+        driver.simulation = simulation.into();
         driver.started = Some(now);
         driver.elapsed = 0.;
         driver.expected_offset = offset;
@@ -2705,7 +2705,7 @@ impl WidgetTree {
                 driver.geometry = Some(ScrollFlingGeometry::Rebound(geometry));
                 driver.overscroll = simulation.may_overscroll();
                 driver.simulated = simulation.x(0.);
-                driver.simulation = simulation;
+                driver.simulation = simulation.into();
                 driver.started = Some(now);
                 driver.elapsed = 0.;
                 driver.activity.set_velocity(velocity);
@@ -2785,11 +2785,15 @@ impl WidgetTree {
             let elapsed = now.saturating_duration_since(started).as_secs_f32();
             driver.elapsed = elapsed;
             let position = driver.simulation.x(elapsed);
+            if !position.is_finite() {
+                driver.activity.finish();
+                continue;
+            }
             let settled = driver.simulation.is_done(elapsed);
             // Land on the simulation's end even after an unclamped bounce.
             // Rounded per-frame increments can leave a spring a fraction of
             // a pixel from its exact extent after the last frame.
-            let offset_delta = if settled {
+            let offset_delta = if settled || matches!(driver.simulation, ScrollTickerMotion::Custom(_)) {
                 position - driver.expected_offset
             } else {
                 position - driver.simulated
@@ -2900,7 +2904,7 @@ impl WidgetTree {
                 sample_initial_origin: false,
                 overscroll: simulation.may_overscroll(),
                 ignores_child_pointers: true,
-                simulation,
+                simulation: simulation.into(),
                 started: Some(now),
                 simulated: from,
                 expected_offset: from,
@@ -2971,7 +2975,7 @@ impl WidgetTree {
                     _completion: None,
                     geometry,
                     sample_initial_origin: false,
-                    simulation,
+                    simulation: simulation.into(),
                     overscroll: true,
                     // A programmatic jump begins this settle from idle.
                     ignores_child_pointers: false,
@@ -2985,14 +2989,16 @@ impl WidgetTree {
                 });
                 continue;
             }
-            let Some((request, completion)) = controller.take_tracked_animation() else {
+            let Some((request, completion)) = controller.take_tracked_drive() else {
                 continue;
             };
             if reduced_motion {
                 // Keep the existing Start, but land and close without a ticker.
                 self.hold_scroll_flings(&controller);
                 let activity = controller.start_owned_driven_activity();
-                controller.jump_to_position(request.target);
+                if let incular_scroll::ScrollDriveRequest::Offset(request) = request {
+                    controller.jump_to_position(request.target);
+                }
                 activity.finish();
                 continue;
             }
@@ -3003,7 +3009,7 @@ impl WidgetTree {
     fn start_driven_scroll(
         &mut self,
         controller: ScrollController,
-        mut request: incular_scroll::ScrollAnimation,
+        mut request: incular_scroll::ScrollDriveRequest,
         mut completion: Option<incular_scroll::ScrollAnimationSignal>,
     ) {
         let mut from = controller.offset();
@@ -3014,21 +3020,27 @@ impl WidgetTree {
         // A Start listener can replace this request while its position
         // is beginning to scroll. Its replacement shares the current
         // frame's clock rather than restarting it on the next frame.
-        if let Some((next, next_completion)) = controller.take_tracked_animation() {
+        if let Some((next, next_completion)) = controller.take_tracked_drive() {
             from = controller.offset();
             request = next;
             completion = next_completion;
         }
+        let (simulation, sample_initial_origin) = match request {
+            incular_scroll::ScrollDriveRequest::Offset(request) => (
+                FlingSimulation::curved(
+                    from, request.target, request.duration.as_secs_f32(), request.curve,
+                ).into(),
+                false,
+            ),
+            incular_scroll::ScrollDriveRequest::Simulation(simulation) => {
+                (ScrollTickerMotion::Custom(simulation), true)
+            }
+        };
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: completion,
             geometry: None,
-            sample_initial_origin: false,
-            simulation: FlingSimulation::curved(
-                from,
-                request.target,
-                request.duration.as_secs_f32(),
-                request.curve,
-            ),
+            sample_initial_origin,
+            simulation,
             overscroll: false,
             ignores_child_pointers: true,
             started: None,
