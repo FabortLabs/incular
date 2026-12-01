@@ -760,3 +760,47 @@ fn the_local_caret_remains_finite_under_a_singular_affine_transform() {
     assert!(caret.origin.x.is_finite() && caret.origin.y.is_finite());
     assert!(caret.size.width.is_finite() && caret.size.height.is_finite());
 }
+
+#[test]
+fn a_zero_homogeneous_transform_preserves_finite_local_caret_geometry_before_paint() {
+    use incular_core::Matrix4;
+    use incular_text::TextAffinity;
+    use incular_widgets::{GlobalKey, Transform};
+
+    let key = GlobalKey::new();
+    let field = Widget::from(
+        EditableText::new(TextEditingController::new())
+            .text_direction(incular_widgets::TextDirection::Ltr),
+    )
+    .with_key(key);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            Transform::from_matrix4(Matrix4::ZERO, field)
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+
+    let id = tree.element_with_key(&key.into()).unwrap();
+    let caret = tree
+        .editable_local_caret_rect(id, 0, TextAffinity::Downstream)
+        .unwrap();
+    assert!(caret.origin.x.is_finite() && caret.origin.y.is_finite());
+    assert!(caret.size.width.is_finite() && caret.size.height.is_finite());
+    let parent = tree.render_id(root).unwrap();
+    let child = tree.render_id(id).unwrap();
+    let mut transform = Matrix4::IDENTITY;
+    assert!(tree.apply_child_paint_transform(parent, child, &mut transform));
+    assert_eq!(
+        transform,
+        Matrix4::ZERO,
+        "the zero plane must not become an affine coordinate map"
+    );
+    assert_ne!(
+        tree.hit_test(incular_core::Offset::new(10., 10.)),
+        Some(child)
+    );
+}

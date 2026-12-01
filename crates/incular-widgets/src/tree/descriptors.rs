@@ -3052,13 +3052,25 @@ impl Transform {
             child: child.into(),
         }
     }
-    /// Applies a matrix whose projection of the local XY plane is
-    /// affine. WGPU still draws the affine projection, while paint
-    /// transform queries retain the supplied matrix, including depth.
+    /// Applies a matrix whose projection of the local XY plane is affine.
+    /// WGPU draws the affine projection, while paint transform queries
+    /// retain the supplied matrix, including its depth. A plane whose
+    /// homogeneous denominator is zero everywhere has no visible area,
+    /// but the child still lays out normally and retains local coordinates.
     /// A variable perspective denominator is refused rather than flattened.
     #[must_use]
     pub fn from_matrix4(matrix: incular_core::Matrix4, child: impl Into<Widget>) -> Option<Self> {
-        let projected = matrix.affine_xy_plane()?;
+        let columns = matrix.columns();
+        let [wx, wy, w] = [columns[3], columns[7], columns[15]];
+        let projected = if wx == 0.0 && wy == 0.0 && w == 0.0
+            && columns.iter().all(|value| value.is_finite())
+        {
+            // Collapse paint and hit testing without making the original
+            // homogeneous position appear to be finite to matrix queries.
+            CoreTransform::scale(0.0)
+        } else {
+            matrix.affine_xy_plane()?
+        };
         let mut value = Self::new(projected, child);
         if incular_core::Matrix4::from_affine(projected) != matrix {
             value.source_matrix = Some(Rc::new(matrix));
