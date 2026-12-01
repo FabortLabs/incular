@@ -7935,3 +7935,11 @@ packages/flutter/test/widgets/rich_text_test.dart	11	RichText with recognizers w
 packages/flutter/test/widgets/rich_text_test.dart	50	TextSpan Locale works	paired-match	upstream-rich-text-defaults.md#handlerless-spans-and-pronunciation
 packages/flutter/test/widgets/rich_text_test.dart	114	TextSpan spellOut works	paired-match	upstream-rich-text-defaults.md#handlerless-spans-and-pronunciation
 packages/flutter/test/widgets/rich_text_test.dart	195	RichText implements debugFillProperties	paired-match	upstream-rich-text-defaults.md#paragraph-diagnostics-and-typography
+packages/flutter/test/widgets/semantics_tester_test.dart	15	Semantics tester visits last child	paired-match	upstream-semantic-tree-inspection.md
+packages/flutter/test/widgets/semantics_tester_test.dart	53	Semantics tester support flags as an int	partial-match	upstream-semantic-tree-inspection.md
+packages/flutter/test/widgets/semantics_tester_test.dart	86	Semantics tester support flags as a list of SemanticsFlag	partial-match	upstream-semantic-tree-inspection.md
+packages/flutter/test/widgets/semantics_tester_test.dart	121	Semantics tester support flags as a SemanticsFlags	partial-match	upstream-semantic-tree-inspection.md
+packages/flutter/test/widgets/semantics_tester_test.dart	154	Semantics tester compares controlsNodes	paired-match	upstream-semantic-tree-inspection.md
+packages/flutter/test/widgets/semantics_tester_test.dart	175	Semantics tester compares attributed string locales	paired-match	upstream-semantic-tree-inspection.md
+packages/flutter/test/widgets/semantics_tester_test.dart	230	includesNodeWith accepts minValue and maxValue	paired-match	upstream-semantic-tree-inspection.md
+packages/flutter/test/widgets/semantics_tester_test.dart	249	includesNodeWith accepts attributed fields and hint alone	paired-match	upstream-semantic-tree-inspection.md
