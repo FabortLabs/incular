@@ -247,3 +247,86 @@ fn independent_mounts_of_the_same_scope_descriptor_do_not_share_values() {
     assert_eq!(label_count(&second, "only first"), 0);
     assert_eq!(label_count(&second, "null"), 1);
 }
+
+#[test]
+fn equal_value_keys_share_a_cell_but_distinct_objects_do_not() {
+    use incular_core::{ObjectKey, ValueKey};
+    use incular_widgets::SharedAppDataKey;
+
+    let first = SharedAppDataKey::from_key(ObjectKey::new(Rc::new(())));
+    let second = SharedAppDataKey::from_key(ObjectKey::new(Rc::new(())));
+    let builds = Rc::new(Cell::new(0));
+    let seen = Rc::new(RefCell::new(None));
+    let leaf = Builder::new({
+        let builds = builds.clone();
+        let seen = seen.clone();
+        let first = first.clone();
+        move |context| {
+            let store = SharedAppData::of(context).unwrap();
+            *seen.borrow_mut() = Some(store);
+            builds.set(builds.get() + 1);
+            let a = SharedAppData::get_value(context, first.clone(), || 1);
+            let b = SharedAppData::get_value(context, second.clone(), || 2);
+            let c = SharedAppData::get_value(
+                context,
+                SharedAppDataKey::from_key(ValueKey::new(42)),
+                || 3,
+            );
+            Text::new(format!("{a}/{b}/{c}")).into()
+        }
+    });
+    let mut runtime =
+        mount(Directionality::new(TextDirection::Ltr, SharedAppData::new(leaf)).into());
+    assert_eq!(label_count(&runtime, "1/2/3"), 1);
+    let store = seen.borrow_mut().take().unwrap();
+    store.set_value(SharedAppDataKey::from_key(ValueKey::new(42)), 4);
+    frame(&mut runtime);
+    assert_eq!(label_count(&runtime, "1/2/4"), 1);
+    assert_eq!(builds.get(), 2);
+    store.set_value(first, 8);
+    frame(&mut runtime);
+    assert_eq!(label_count(&runtime, "8/2/4"), 1);
+    assert_eq!(builds.get(), 3);
+}
+
+#[test]
+fn null_initializes_each_read_until_a_value_is_set() {
+    let counts: [Rc<Cell<usize>>; 2] = Default::default();
+    let seen = Rc::new(RefCell::new(None));
+    let child = Builder::new({
+        let counts = counts.clone();
+        let seen = seen.clone();
+        move |context| {
+            *seen.borrow_mut() = SharedAppData::of(context);
+            counts[0].set(counts[0].get() + 1);
+            let init = || {
+                counts[1].set(counts[1].get() + 1);
+                None::<i32>
+            };
+            let label = |value: Option<i32>| {
+                value.map_or_else(|| "null".to_owned(), |value| value.to_string())
+            };
+            let once = label(SharedAppData::get_nullable_value(context, "nullable", init));
+            let twice = label(SharedAppData::get_nullable_value(context, "nullable", init));
+            Text::new(format!("{once}/{twice}")).into()
+        }
+    });
+    let mut runtime =
+        mount(Directionality::new(TextDirection::Ltr, SharedAppData::new(child)).into());
+    let counts = || counts.each_ref().map(|count| count.get());
+    assert_eq!(label_count(&runtime, "null/null"), 1);
+    assert_eq!(counts(), [1, 2]);
+    let store = seen.borrow_mut().take().unwrap();
+    store.set_nullable_value("nullable", Some(7));
+    frame(&mut runtime);
+    assert_eq!(label_count(&runtime, "7/7"), 1);
+    assert_eq!(counts(), [2, 2]);
+
+    store.set_nullable_value::<i32>("nullable", None);
+    frame(&mut runtime);
+    assert_eq!(label_count(&runtime, "null/null"), 1);
+    assert_eq!(counts(), [3, 4]);
+    store.set_nullable_value::<i32>("nullable", None);
+    frame(&mut runtime);
+    assert_eq!(counts(), [3, 4]);
+}

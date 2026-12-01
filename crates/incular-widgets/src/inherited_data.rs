@@ -11,24 +11,40 @@ use std::{
     rc::Rc,
 };
 
-use incular_core::{ConsumerId, reactivity::DependencySource};
+use incular_core::{ConsumerId, Key, KeyHandle, reactivity::DependencySource};
 
 use crate::tree::RetainedState;
 use crate::{BuildContext, Widget};
 
-/// A [`SharedAppData`] key.
+/// A [`SharedAppData`] key. Strings use value equality; typed keys can
+/// supply value or allocation identity independently of string keys.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SharedAppDataKey(Rc<str>);
+pub struct SharedAppDataKey(SharedKey);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum SharedKey {
+    Text(Rc<str>),
+    Typed(Rc<KeyHandle>),
+}
+
+impl SharedAppDataKey {
+    /// Uses the supplied key's equality, such as `ValueKey` equality by
+    /// payload or `ObjectKey` equality by allocation identity.
+    #[must_use]
+    pub fn from_key(key: impl Key) -> Self {
+        Self(SharedKey::Typed(Rc::new(KeyHandle::new(key))))
+    }
+}
 
 impl From<&str> for SharedAppDataKey {
     fn from(value: &str) -> Self {
-        Self(value.into())
+        Self(SharedKey::Text(value.into()))
     }
 }
 
 impl From<String> for SharedAppDataKey {
     fn from(value: String) -> Self {
-        Self(value.into())
+        Self(SharedKey::Text(value.into()))
     }
 }
 
@@ -66,6 +82,17 @@ impl SharedAppDataStore {
         key: impl Into<SharedAppDataKey>,
         init: impl FnOnce() -> V,
     ) -> V {
+        self.get_nullable_value(key, || Some(init()))
+            .expect("a non-null SharedAppData initializer returns a value")
+    }
+
+    /// A null result is not cached. A later read of the same key runs its
+    /// initializer again unless a non-null value has been stored.
+    pub fn get_nullable_value<V: Clone + 'static>(
+        &self,
+        key: impl Into<SharedAppDataKey>,
+        init: impl FnOnce() -> Option<V>,
+    ) -> Option<V> {
         let key = key.into();
         let stored = {
             let mut entries = self.entries.borrow_mut();
@@ -73,37 +100,64 @@ impl SharedAppDataStore {
             entry.changes.track();
             entry.value.clone()
         };
-        // `init` runs without a borrow, so it may use the store itself.
-        let value = stored.unwrap_or_else(|| {
-            let value: Rc<dyn Any> = Rc::new(init());
-            if let Some(entry) = self.entries.borrow_mut().get_mut(&key) {
-                entry.value.get_or_insert_with(|| value.clone());
-            }
+        // User initialization and dropping displaced values run outside the
+        // borrow. An initializer may itself read or write the store.
+        let value = stored.or_else(|| {
+            let value = init().map(|value| Rc::new(value) as Rc<dyn Any>);
+            let previous = self
+                .entries
+                .borrow_mut()
+                .get_mut(&key)
+                .and_then(|entry| std::mem::replace(&mut entry.value, value.clone()));
+            drop(previous);
             value
         });
-        value
-            .downcast_ref::<V>()
-            .unwrap_or_else(|| panic!("SharedAppData value for {key:?} has another type"))
-            .clone()
+        value.as_ref().map(|value| {
+            value
+                .downcast_ref::<V>()
+                .unwrap_or_else(|| panic!("SharedAppData value for {key:?} has another type"))
+                .clone()
+        })
     }
 
     /// `SharedAppData.setValue`: stores `value` and rebuilds the builds that
     /// read `key`, unless it equals the stored value.
     pub fn set_value<V: PartialEq + 'static>(&self, key: impl Into<SharedAppDataKey>, value: V) {
-        let changes = {
+        self.set_nullable_value(key, Some(value));
+    }
+
+    /// Sets or clears a nullable value. Clearing an already null key does
+    /// not notify, while clearing a stored value retains the subscriptions.
+    pub fn set_nullable_value<V: PartialEq + 'static>(
+        &self,
+        key: impl Into<SharedAppDataKey>,
+        value: Option<V>,
+    ) {
+        let (previous, changes) = {
             let mut entries = self.entries.borrow_mut();
-            let entry = entries.entry(key.into()).or_default();
-            if entry
-                .value
-                .as_ref()
-                .and_then(|current| current.downcast_ref::<V>())
-                .is_some_and(|current| *current == value)
-            {
+            let key = key.into();
+            let entry = if value.is_some() {
+                entries.entry(key).or_default()
+            } else if let Some(entry) = entries.get_mut(&key) {
+                entry
+            } else {
+                return;
+            };
+            let unchanged = match (&entry.value, &value) {
+                (None, None) => true,
+                (Some(previous), Some(next)) => previous.downcast_ref::<V>() == Some(next),
+                _ => false,
+            };
+            if unchanged {
                 return;
             }
-            entry.value = Some(Rc::new(value));
-            entry.changes.clone()
+            let next = value.map(|value| Rc::new(value) as Rc<dyn Any>);
+            (
+                std::mem::replace(&mut entry.value, next),
+                entry.changes.clone(),
+            )
         };
+        drop(previous);
         changes.notify();
     }
 }
@@ -145,6 +199,17 @@ impl SharedAppData {
             .get_value(key, init)
     }
 
+    /// Reads a nullable value through the nearest store.
+    pub fn get_nullable_value<V: Clone + 'static>(
+        context: &BuildContext<'_>,
+        key: impl Into<SharedAppDataKey>,
+        init: impl FnOnce() -> Option<V>,
+    ) -> Option<V> {
+        Self::of(context)
+            .expect("SharedAppData.getValue needs a SharedAppData ancestor")
+            .get_nullable_value(key, init)
+    }
+
     /// Updates the nearest store without making this context a key reader.
     ///
     /// # Panics
@@ -157,6 +222,17 @@ impl SharedAppData {
         Self::of(context)
             .expect("SharedAppData.setValue needs a SharedAppData ancestor")
             .set_value(key, value);
+    }
+
+    /// Updates a nullable value without making this context a key reader.
+    pub fn set_nullable_value<V: PartialEq + 'static>(
+        context: &BuildContext<'_>,
+        key: impl Into<SharedAppDataKey>,
+        value: Option<V>,
+    ) {
+        Self::of(context)
+            .expect("SharedAppData.setValue needs a SharedAppData ancestor")
+            .set_nullable_value(key, value);
     }
 }
 

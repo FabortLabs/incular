@@ -22,3 +22,19 @@ The three focused runtime targets passed 18 cases, including the two
 supplemental lifecycle controls.
 
 The two focused inherited-data dependency tests also passed.
+
+## Typed keys and null values
+
+Two supplemental Flutter probes exercise the mounted behaviors not
+asserted in the original string-key cases. Two distinct object
+identities keep separate values; reconstructing an equal value key
+updates the same cell and its reader. A null result invokes its lazy
+initializer again on a second read. Storing a non-null value stops
+initialization, clearing it resumes initialization, and clearing it
+again causes no rebuild.
+
+Rust exposes the same contracts through `SharedAppDataKey::from_key`
+and explicitly nullable getter/setter methods. The original string
+convenience remains intact. Both upstream probes and all seven
+runtime cases passed; these supplemental probes add no original-case
+credit.
