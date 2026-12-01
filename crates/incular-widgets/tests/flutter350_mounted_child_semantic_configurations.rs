@@ -158,3 +158,59 @@ fn merged_descendants_keep_the_group_in_the_delegate_order_on_update() {
     assert_eq!(root_labels(&tree), ["parent\n2\n1 updated\n3"]);
     assert_eq!(tree.semantics().roots(), [retained]);
 }
+
+#[test]
+fn unrelated_node_invalidations_do_not_rerun_a_mounted_delegate() {
+    use std::{cell::Cell, rc::Rc};
+
+    let calls = Rc::new(Cell::new(0));
+    let delegate = ChildSemanticsConfigurationsDelegate::new({
+        let calls = calls.clone();
+        move |configs| {
+            calls.set(calls.get() + 1);
+            assert_eq!(configs.len(), 1);
+            let mut result = ChildSemanticsConfigurationsResultBuilder::new();
+            result.mark_as_merge_up(configs[0].clone());
+            result.build()
+        }
+    });
+
+    let independent: Widget = Semantics::new(SizedBox::new().width(100.).height(100.))
+        .label("independent")
+        .container(true)
+        .into();
+    let candidate: Widget = Semantics::new(SizedBox::new().width(100.).height(100.))
+        .label("candidate")
+        .into();
+    let rows: Widget = Column::new([candidate, independent.with_key("inner")]).into();
+    let holder = rows
+        .with_child_semantics_configurations_delegate(delegate)
+        .with_key("delegate");
+    let outer: Widget = Semantics::new(holder).label("outer").container(true).into();
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, outer).into())
+        .unwrap();
+    frame(&mut tree).unwrap();
+    assert_eq!(calls.get(), 1);
+    let targets = |tree: &WidgetTree, key: &str| {
+        tree.render_id(tree.element_with_key(&key.into()).unwrap())
+            .unwrap()
+    };
+    let inner = targets(&tree, "inner");
+    let delegate_render = targets(&tree, "delegate");
+    let published = tree.semantics_debug_dump();
+
+    assert!(tree.mark_needs_semantics_update(inner));
+    tree.try_update_semantics().unwrap();
+    assert_eq!(
+        calls.get(),
+        1,
+        "an independent boundary is not a delegate input"
+    );
+    assert_eq!(tree.semantics_debug_dump(), published);
+
+    assert!(tree.mark_needs_semantics_update(delegate_render));
+    tree.try_update_semantics().unwrap();
+    assert_eq!(calls.get(), 2, "the delegate itself was invalidated");
+    assert_eq!(tree.semantics_debug_dump(), published);
+}

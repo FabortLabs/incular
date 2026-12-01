@@ -35,6 +35,21 @@ the retained node still reads `parent\n2\n1 updated\n3`.
 Five mounted regressions and 31 neighboring semantic/scroll checks passed.
 This is the opt-in mounted label-fragment slice, not a complete Flutter
 render-semantic extension point. In particular, new synthetic configurations,
-arbitrary action routing, and exact dirty-boundary propagation remain out of
-this comparison. Ordinary trees with no delegate keep their incremental
+and arbitrary action routing remain out of this comparison. Ordinary trees with no delegate keep their incremental
 collection path.
+
+## Dirty boundaries
+
+The mounted test instruments actual semantic-node assembly, including calls
+whose published contents do not change. Like pinned case 241, it verifies
+that marking the inner independent boundary assembles only that boundary;
+marking the delegate assembles the parent and grandparent; marking the
+parent does not assemble the grandparent. The separate callback test also
+confirms that an unchanged independent boundary does not rerun the delegate
+or change the published tree.
+
+The cached arrangement is reused for unrelated node-only updates. A dirty
+host of a promoted group can still require rebuilding semantic child lists
+so that the group stays at the correct level; the test is not a general
+claim about rebuild locality for every possible route change. The exact
+boundary test and 32 neighboring mounted, scaling and semantic tests passed.

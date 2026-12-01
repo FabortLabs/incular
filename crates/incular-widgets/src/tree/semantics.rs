@@ -366,6 +366,8 @@ pub(super) struct SemanticsScratch {
     traversal_links_last_pass: bool,
     named_traversal_detached: Vec<SemanticNodeId>,
     invalid_traversal_parent: Option<(ElementId, ElementId)>,
+    #[cfg(test)]
+    assembled_elements: Vec<ElementId>,
 }
 
 impl WidgetTree {
@@ -559,8 +561,9 @@ impl WidgetTree {
         {
             return self.semantic_traversal_result();
         }
-        let was_routed = !self.child_configuration_routes.is_empty();
-        if !self.tracked.child_semantics_delegates.is_empty() {
+        let refresh_child_routes = (!self.tracked.child_semantics_delegates.is_empty() && full)
+            || self.child_configuration_routes_need_refresh();
+        if refresh_child_routes {
             match self.prepare_child_configuration_routes() {
                 Ok(routes) => self.child_configuration_routes = routes,
                 Err(error) => {
@@ -569,10 +572,9 @@ impl WidgetTree {
                     return Err(error);
                 }
             }
-        } else if was_routed {
-            self.child_configuration_routes = Default::default();
         }
-        let has_child_configurations = !self.child_configuration_routes.is_empty();
+        let assemble_child_owners =
+            refresh_child_routes || self.child_configuration_scope_needs_assembly();
         self.refresh_semantics_block_reach();
         let _phase_guard = self.guard_phase_root(FramePhase::Semantics);
         #[cfg(feature = "devtools")]
@@ -585,7 +587,7 @@ impl WidgetTree {
         self.collect_semantics(
             root,
             full || has_traversal_links || scratch.traversal_links_last_pass
-                || has_child_configurations || was_routed,
+                || assemble_child_owners,
             &mut scratch,
         );
         self.child_configuration_routes.promote_siblings(&scratch.builds, &mut scratch.edges);
@@ -986,6 +988,8 @@ impl WidgetTree {
     /// allocates IDs for new nodes, rebuilds the child list of every
     /// collected node, and removes nodes no longer attached anywhere.
     fn apply_semantics(&mut self, scratch: &mut SemanticsScratch) {
+        #[cfg(test)]
+        scratch.assembled_elements.clear();
         let SemanticsScratch {
             builds,
             child_ids,
@@ -1071,6 +1075,8 @@ impl WidgetTree {
         // retained graph avoids a second copy of every label and action list.
         for (index, build) in builds.drain(..).enumerate() {
             let element = build.element();
+            #[cfg(test)]
+            scratch.assembled_elements.push(element);
             let id = semantic_id(&self.semantic_ids, &element);
             if let Some(bounds) = build.reveal_bounds() {
                 self.semantic_reveal_bounds.insert(element, bounds);

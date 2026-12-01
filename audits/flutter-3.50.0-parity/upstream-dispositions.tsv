@@ -8142,5 +8142,5 @@ packages/flutter/test/widgets/semantics_child_configs_delegate_test.dart	12	Sema
 packages/flutter/test/widgets/semantics_child_configs_delegate_test.dart	82	Semantics can drop semantics config	paired-match	upstream-semantic-child-configurations.md#mounted-label-routing
 packages/flutter/test/widgets/semantics_child_configs_delegate_test.dart	143	Semantics throws when mark the same config twice case 1	paired-match	upstream-semantic-child-configurations.md#mounted-label-routing
 packages/flutter/test/widgets/semantics_child_configs_delegate_test.dart	192	Semantics throws when mark the same config twice case 2	paired-match	upstream-semantic-child-configurations.md#mounted-label-routing
-packages/flutter/test/widgets/semantics_child_configs_delegate_test.dart	241	RenderObject with semantics child delegate will mark correct boundary dirty	reference-ran-incular-open	upstream-semantic-child-configurations.md#validating-the-delegate-result
+packages/flutter/test/widgets/semantics_child_configs_delegate_test.dart	241	RenderObject with semantics child delegate will mark correct boundary dirty	paired-match	upstream-semantic-child-configurations.md#dirty-boundaries
 packages/flutter/test/widgets/semantics_child_configs_delegate_test.dart	320	MergeSemantics + sibling merge group on update	paired-match	upstream-semantic-child-configurations.md#mounted-label-routing
