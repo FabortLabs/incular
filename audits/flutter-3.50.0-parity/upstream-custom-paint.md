@@ -5,7 +5,7 @@ All eight originals in widgets/custom_paint_test.dart passed against pinned Flut
 - :43: real callbacks run in exactly background, child, foreground order.
 - :124: six retained updates measure respectively 0×0, 800×600, 20×20, 800×100, 800×600, 0×0. The optional child overrides the preferred size and a preferred width of 2000 clamps to the available width.
 - :198 and :206 match both IntrinsicWidth/IntrinsicHeight layout and, after the follow-up below, all four direct intrinsic queries.
-- :214 matches the zero-area geometry and completes painting. This covers zero constraints, not a native window resize.
+- :214 pairs at the physical-view metrics boundary; see Empty CustomPaint at zero physical view size below.
 - :166 and :193 pair; see Painter cache hints below.
 
 Run Rust with cargo test --locked -p incular-widgets --test flutter350_custom_paint_parity -- --nocapture.
@@ -173,3 +173,16 @@ be false on a child-only widget.
 The 17 focused widget tests and four retained layer tests passed.
 These flags are advisory metadata, not a promise of WGPU raster
 cache allocation or a performance improvement.
+
+## Empty CustomPaint at zero physical view size
+
+The pinned original changes TestFlutterView's physical size to zero
+and completes a frame containing Center and a painterless CustomPaint.
+The native Runtime counterpart likewise receives a physical metrics
+event before its frame, rather than only substituting a tight child
+constraint. The widget measures zero and emits no draw command,
+clip, or error. The same element and render object survive recovery
+to a 1600 × 1200 physical view at DPR 2 and return to zero. It stays
+zero-sized, centered at (400, 300) logical pixels when the view has
+area. This is view-metrics and frame evidence, not an OS window resize.
+The original and all 10 focused native zero-area cases passed.
