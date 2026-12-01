@@ -126,3 +126,29 @@ diagonally then zooms when a second finger joins (:1133). A parent tap
 recognizer prevents a small pinch from claiming the gesture; a larger
 pinch's first update is at 1× and subsequent updates grow the scene
 instead of jumping at recognition (:1211).
+
+## Fling, pinch centering, and inertia lifetime
+
+All six remaining InteractiveViewer originals passed, and the native
+tests replay their fling input with 51 positions, reference timestamps,
+and the original frame intervals. Diagonal pan release starts at
+(20,15). Ten milliseconds later it reaches (24.81931,18.61448);
+at 70ms x has stopped at 50 but y is still 37.64740. At 100ms y
+continues to 45.45772. The additional pinned
+`interactive_viewer_oblique_inertia_test.dart` probe resolves the
+strict 120ms y inequality in :566: Flutter's y was
+49.999999999787256 before rounding, so it and the native exact 50
+represent the same position in Incular's retained coordinate type.
+
+A corner pinch recenters equally on both axes with free and aligned
+panning and keeps the secondary pinch focal point within 1px
+(:620/:702). The original default versus 0.01 friction setting changes
+where the 100px/s fling stops (:1492). For a 3000px/s trackpad fling,
+the zoom matches 1.6487213 on release, 1.7966838 at 80ms, and
+1.998451 when settled, unchanged ten seconds later (:1700).
+
+:1739 is partial. Flutter counts the CurvedAnimation allocation
+events. Incular reuses one retained controller across ten flings and
+quiesces afterward, verified by controller identity and retained
+ticker count; the Rust test does not directly count private callback
+registrations.

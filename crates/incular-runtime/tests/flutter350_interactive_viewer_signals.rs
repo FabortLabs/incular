@@ -667,3 +667,263 @@ fn enclosing_tap_recognizer_defers_a_small_pinch_and_a_large_pinch_starts_at_one
     assert!(updates.borrow().last().is_some_and(|&scale| scale > 1.));
     assert!(scene.state().0 > 1.);
 }
+
+impl Scene {
+    fn tick_after(&mut self, delta: Duration) {
+        self.time += delta;
+        self.runtime
+            .run_frame_at(Constraints::tight(Size::new(800., 600.)), self.time)
+            .unwrap();
+    }
+
+    fn settle_inertia(&mut self) {
+        for _ in 0..20 {
+            self.tick_after(Duration::from_millis(100));
+            if !self.runtime.frame_requested() {
+                return;
+            }
+        }
+        panic!("viewer did not settle after two seconds");
+    }
+
+    fn fling(&mut self, kind: Device, from: Offset, by: Offset, speed: f64) {
+        let origin = self.time;
+        let step = 1_000_000. * f64::from(by.x.hypot(by.y)) / (50. * speed);
+        let mut last_frame = 0.;
+        let send = |scene: &mut Scene, t: f64, at: Offset, change| {
+            scene.runtime.handle_pointer_data_packet(
+                VIEW,
+                DPR,
+                [PointerData {
+                    view_id: VIEW,
+                    device: 21,
+                    pointer: 21,
+                    kind,
+                    physical_position: physical(at),
+                    ..PointerData::new(change, origin + Duration::from_micros(t.round() as u64))
+                }],
+            );
+        };
+        let trackpad = kind == Device::Trackpad;
+        send(
+            self,
+            0.,
+            from,
+            if trackpad {
+                Change::PanZoomStart
+            } else {
+                Change::Down
+            },
+        );
+        for i in 0..=50 {
+            let fraction = i as f32 / 50.;
+            let pan = Offset::new(by.x * fraction, by.y * fraction);
+            let delta = if i == 0 {
+                Offset::ZERO
+            } else {
+                Offset::new(by.x * 0.02, by.y * 0.02)
+            };
+            let (pos, change) = if trackpad {
+                (
+                    from,
+                    Change::PanZoomUpdate {
+                        physical_pan: physical(pan),
+                        physical_pan_delta: physical(delta),
+                        scale: 1.,
+                        rotation: 0.,
+                    },
+                )
+            } else {
+                (from + pan, Change::Move)
+            };
+            send(self, step * f64::from(i), pos, change);
+            let next = step * f64::from(i + 1);
+            if next - last_frame > 16_000. {
+                self.tick_after(Duration::from_micros((next - last_frame) as u64));
+                last_frame = next;
+            }
+        }
+        send(
+            self,
+            51. * step,
+            if trackpad { from } else { from + by },
+            if trackpad {
+                Change::PanZoomEnd
+            } else {
+                Change::Up
+            },
+        );
+        self.tick_after(Duration::ZERO);
+    }
+}
+
+#[test]
+fn an_oblique_fling_keeps_sliding_after_the_first_boundary() {
+    let controller = TransformationController::new();
+    let mut scene = Scene::new(controller.clone(), viewer(&controller));
+    scene.fling(
+        Device::Touch,
+        CENTER - Offset::new(100., 100.),
+        Offset::new(20., 15.),
+        1000.,
+    );
+    let initial = scene.state().1;
+    near(initial.x, 20.);
+    near(initial.y, 15.);
+    scene.tick_after(Duration::from_millis(10));
+    let moved = scene.state().1;
+    near(moved.x, 24.819_313);
+    near(moved.y, 18.614_485);
+    scene.tick_after(Duration::from_millis(60));
+    let at_edge = scene.state().1;
+    near(at_edge.x, 50.);
+    near(at_edge.y, 37.647_404);
+    scene.tick_after(Duration::from_millis(30));
+    let slid = scene.state().1;
+    near(slid.x, 50.);
+    near(slid.y, 45.457_72);
+    assert!(slid.y > at_edge.y && slid.y < 50.);
+    scene.tick_after(Duration::from_millis(20));
+    // Flutter's y at 120ms is 49.999999999787256, indistinguishable
+    // from the exact boundary at the retained f32 coordinate resolution.
+    near(scene.state().1.y, 50.);
+    scene.settle_inertia();
+    let corner = scene.state().1;
+    near(corner.x, 50.);
+    near(corner.y, 50.);
+}
+
+#[test]
+fn trackpad_scaling_inertia_uses_the_reference_curve_and_stops() {
+    let controller = TransformationController::new();
+    let mut scene = Scene::new(
+        controller.clone(),
+        viewer(&controller).trackpad_scroll_causes_scale(true),
+    );
+    scene.fling(Device::Trackpad, CENTER, Offset::new(0., -100.), 3000.);
+    near(scene.state().0, 1.648_721_3);
+    scene.tick_after(Duration::from_millis(80));
+    near(scene.state().0, 1.796_683_8);
+    scene.settle_inertia();
+    near(scene.state().0, 1.998_451);
+    let settled = scene.state();
+    scene.tick_after(Duration::from_secs(10));
+    assert_eq!(scene.state(), settled);
+}
+
+#[test]
+fn the_fling_friction_coefficient_changes_the_end_translation() {
+    let at = CENTER - Offset::new(40., 40.);
+    let mut ends = Vec::new();
+    for coefficient in [None, Some(0.01)] {
+        let controller = TransformationController::new();
+        let mut viewer = InteractiveViewer::new(SizedBox::square(2000.))
+            .constrained(false)
+            .transformation_controller(controller.clone());
+        if let Some(coefficient) = coefficient {
+            viewer = viewer.interaction_end_friction_coefficient(coefficient);
+        }
+        let mut scene = Scene::new(controller, SizedBox::square(200.).child(viewer));
+        scene.fling(Device::Touch, at, Offset::new(0., -50.), 100.);
+        scene.settle_inertia();
+        ends.push(scene.state().1.y);
+    }
+    assert!(ends[0] < -58. && ends[1] < ends[0], "{ends:?}");
+}
+
+#[test]
+fn a_pinch_centers_the_zoomed_out_child_from_the_corner_with_or_without_axis_lock() {
+    use incular_widgets::PanAxis;
+
+    let edge = CENTER - Offset::new(100., 100.);
+    for axis in [PanAxis::Free, PanAxis::Aligned] {
+        let controller = TransformationController::new();
+        let widget = viewer(&controller).min_scale(0.1).pan_axis(axis);
+        let mut scene = Scene::new(controller, widget);
+        if axis == PanAxis::Free {
+            scene.fling(Device::Touch, edge, Offset::new(20., 15.), 1000.);
+            scene.settle_inertia();
+        } else {
+            scene.fling(Device::Touch, edge, Offset::new(20., 0.), 1000.);
+            scene.settle_inertia();
+            scene.tick_after(Duration::from_secs(5));
+            scene.fling(
+                Device::Touch,
+                edge + Offset::new(50., 0.),
+                Offset::new(0., 15.),
+                1000.,
+            );
+            scene.settle_inertia();
+        }
+        let corner_translation = scene.state().1;
+        near(corner_translation.x, 50.);
+        near(corner_translation.y, 50.);
+        let child_center = CENTER + corner_translation;
+        scene.pinch_or_rotate(
+            [
+                child_center - Offset::new(40., 0.),
+                child_center + Offset::new(40., 0.),
+            ],
+            [
+                child_center - Offset::new(10., 0.),
+                child_center + Offset::new(10., 0.),
+            ],
+        );
+        scene.settle_inertia();
+        let (scale, moved) = scene.state();
+        assert!(scale < 1.);
+        assert!(moved.x > 0. && moved.x < 50.);
+        assert!(moved.y > 0. && moved.y < 50.);
+        near(moved.x, moved.y);
+
+        let focus = child_center - Offset::new(40., 0.);
+        let scene_before = scene.controller.to_scene(focus - edge);
+        scene.pinch_or_rotate(
+            [focus - Offset::new(10., 0.), focus + Offset::new(10., 0.)],
+            [focus - Offset::new(11., 0.), focus + Offset::new(11., 0.)],
+        );
+        scene.settle_inertia();
+        let after = scene.controller.to_scene(focus - edge);
+        assert!(
+            (after.x - scene_before.x).abs() <= 1.,
+            "{axis:?}: {after:?} from {scene_before:?}"
+        );
+        assert!(
+            (after.y - scene_before.y).abs() <= 1.,
+            "{axis:?}: {after:?} from {scene_before:?}"
+        );
+    }
+}
+
+#[test]
+fn repeated_flings_keep_the_same_retained_inertia_ticker() {
+    use incular_widgets::internal::RenderKind;
+
+    let controller = TransformationController::new();
+    let mut scene = Scene::new(controller.clone(), viewer(&controller));
+    let tickers = |scene: &Scene| {
+        let tree = scene.runtime.tree();
+        let mut pending = vec![tree.root().unwrap()];
+        let mut result = Vec::new();
+        while let Some(element) = pending.pop() {
+            if let Some(RenderKind::AnimationTicker { controller, .. }) = tree
+                .render_id(element)
+                .and_then(|id| tree.render_object_kind(id))
+            {
+                result.push(controller.clone());
+            }
+            pending.extend_from_slice(tree.children(element).unwrap_or_default());
+        }
+        result
+    };
+    let before = tickers(&scene);
+    assert_eq!(before.len(), 1);
+    for _ in 0..10 {
+        scene.fling(Device::Touch, CENTER, Offset::new(0., -100.), 3000.);
+        scene.tick_after(Duration::ZERO);
+        assert_eq!(tickers(&scene), before);
+    }
+    scene.settle_inertia();
+    assert_eq!(tickers(&scene), before);
+    assert!(!scene.runtime.frame_requested());
+}

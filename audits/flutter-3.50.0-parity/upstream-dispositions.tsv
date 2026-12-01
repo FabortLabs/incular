@@ -7874,3 +7874,9 @@ packages/flutter/test/widgets/interactive_viewer_test.dart	1027	onInteraction is
 packages/flutter/test/widgets/interactive_viewer_test.dart	1133	gesture can start as pan and become scale	paired-match	upstream-interactive-viewer-signals.md#overflow-origin-disabled-gestures-and-arena-transitions
 packages/flutter/test/widgets/interactive_viewer_test.dart	1174	can view beyond boundary when necessary for a small child	paired-match	upstream-interactive-viewer-signals.md#overflow-origin-disabled-gestures-and-arena-transitions
 packages/flutter/test/widgets/interactive_viewer_test.dart	1211	scale does not jump when wrapped in GestureDetector	paired-match	upstream-interactive-viewer-signals.md#overflow-origin-disabled-gestures-and-arena-transitions
+packages/flutter/test/widgets/interactive_viewer_test.dart	566	inertia fling and boundary sliding	paired-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
+packages/flutter/test/widgets/interactive_viewer_test.dart	620	Scaling automatically causes a centering translation	paired-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
+packages/flutter/test/widgets/interactive_viewer_test.dart	702	Scaling automatically causes a centering translation even when alignPanAxis is set	paired-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
+packages/flutter/test/widgets/interactive_viewer_test.dart	1492	interactionEndFrictionCoefficient	paired-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
+packages/flutter/test/widgets/interactive_viewer_test.dart	1700	Scaling inertia	paired-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
+packages/flutter/test/widgets/interactive_viewer_test.dart	1739	does not accumulate listeners	partial-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
