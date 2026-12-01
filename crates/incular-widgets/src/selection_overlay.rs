@@ -5,16 +5,34 @@ use std::cell::RefCell;
 use std::{cell::Cell, rc::Rc};
 
 use incular_config::Clip;
-use incular_core::reactivity::DependencySource;
+use incular_core::{PointerDeviceKind, reactivity::DependencySource};
+use incular_gestures::{DragEndDetails, DragStartDetails, DragUpdateDetails};
 
 use crate::{
-    BuildContext, Builder, OverlayPortal, Positioned, Stack, StackFit, TextSelectionHandle,
-    TextSelectionHandleBuilder, TextSelectionHandleLayout, TextSelectionHandles,
-    TransientDismissPolicy, TransientRole, Widget,
+    BuildContext, Builder, Center, GestureDetector, HitTestBehavior, OverlayPortal, Positioned,
+    SizedBox, Stack, StackFit, TextSelectionHandle, TextSelectionHandleBuilder,
+    TextSelectionHandleLayout, TextSelectionHandles, TransientDismissPolicy, TransientRole, Widget,
 };
 
 type ToolbarBuilder = Rc<dyn for<'a> Fn(&BuildContext<'a>) -> Widget>;
 type HandleLayout = Rc<dyn Fn(&TextSelectionHandle) -> TextSelectionHandleLayout>;
+
+/// The logical endpoint, independent of the artwork drawn for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionOverlayEndpoint {
+    Start,
+    End,
+}
+
+/// A pan routed to one standalone selection handle.
+#[derive(Clone, Copy, PartialEq)]
+pub enum SelectionOverlayDrag {
+    Start(DragStartDetails),
+    Update(DragUpdateDetails),
+    End(DragEndDetails),
+}
+
+type HandleDrag = Rc<dyn Fn(SelectionOverlayEndpoint, SelectionOverlayDrag)>;
 
 /// App-supplied visuals for a standalone selection overlay. The handle
 /// receives the selected endpoint's side, position and current line height.
@@ -23,6 +41,7 @@ pub struct SelectionOverlayControls {
     handle: TextSelectionHandleBuilder,
     layout: Option<HandleLayout>,
     toolbar: Option<ToolbarBuilder>,
+    handle_drag: Option<HandleDrag>,
 }
 
 impl SelectionOverlayControls {
@@ -34,6 +53,7 @@ impl SelectionOverlayControls {
             handle: Rc::new(handle),
             layout: None,
             toolbar: None,
+            handle_drag: None,
         }
     }
 
@@ -57,6 +77,64 @@ impl SelectionOverlayControls {
     ) -> Self {
         self.toolbar = Some(Rc::new(toolbar));
         self
+    }
+    /// Reports pan samples on either logical handle. Only touch, stylus,
+    /// and unknown pointer devices can drag a selection handle.
+    #[must_use]
+    pub fn on_handle_drag(
+        mut self,
+        callback: impl Fn(SelectionOverlayEndpoint, SelectionOverlayDrag) + 'static,
+    ) -> Self {
+        self.handle_drag = Some(Rc::new(callback));
+        self
+    }
+
+    fn positioned_handle(
+        &self,
+        context: &BuildContext<'_>,
+        endpoint: SelectionOverlayEndpoint,
+        handle: TextSelectionHandle,
+    ) -> Widget {
+        let layout = self.layout.as_ref().map_or_else(
+            || TextSelectionHandleLayout::standard(handle.handle_type),
+            |layout| layout(&handle),
+        );
+        let visual = layout.rect(handle.anchor);
+        let child = (self.handle)(context, &handle);
+        let (rect, child) = if let Some(drag) = &self.handle_drag
+            && visual.size.width > 0.
+            && visual.size.height > 0.
+        {
+            let start = drag.clone();
+            let update = drag.clone();
+            let end = drag.clone();
+            let gesture = GestureDetector::new(Center::new(
+                SizedBox::new()
+                    .width(visual.size.width)
+                    .height(visual.size.height)
+                    .child(child),
+            ))
+            .supported_devices([
+                PointerDeviceKind::Touch,
+                PointerDeviceKind::Stylus,
+                PointerDeviceKind::Unknown,
+            ])
+            .behavior(HitTestBehavior::Translucent)
+            .on_pan_start(move |details| start(endpoint, SelectionOverlayDrag::Start(details)))
+            .on_pan_update(move |details| update(endpoint, SelectionOverlayDrag::Update(details)))
+            .on_pan_end(move |details| end(endpoint, SelectionOverlayDrag::End(details)));
+            (layout.interactive_rect(handle.anchor), gesture.into())
+        } else {
+            (visual, child)
+        };
+        Positioned::builder()
+            .left(rect.origin.x)
+            .top(rect.origin.y)
+            .width(rect.size.width)
+            .height(rect.size.height)
+            .child(child)
+            .build()
+            .into()
     }
 }
 
@@ -193,25 +271,21 @@ impl SelectionOverlay {
             if !visible {
                 return portal.into();
             }
-            let handle = controls.handle.clone();
-            let layout = controls.layout.clone();
+            let controls = controls.clone();
             portal
                 .overlay_child_layout_builder(move |context, _| {
                     let mut children = Vec::with_capacity(3);
                     if let Some(handles) = handles {
-                        for endpoint in std::iter::once(handles.start).chain(handles.end) {
-                            let rect = layout.as_ref().map_or_else(
-                                || endpoint.rect(),
-                                |layout| layout(&endpoint).rect(endpoint.anchor),
-                            );
-                            children.push(Widget::from(
-                                Positioned::builder()
-                                    .left(rect.origin.x)
-                                    .top(rect.origin.y)
-                                    .width(rect.size.width)
-                                    .height(rect.size.height)
-                                    .child(handle(context, &endpoint))
-                                    .build(),
+                        children.push(controls.positioned_handle(
+                            context,
+                            SelectionOverlayEndpoint::Start,
+                            handles.start,
+                        ));
+                        if let Some(handle) = handles.end {
+                            children.push(controls.positioned_handle(
+                                context,
+                                SelectionOverlayEndpoint::End,
+                                handle,
                             ));
                         }
                     }

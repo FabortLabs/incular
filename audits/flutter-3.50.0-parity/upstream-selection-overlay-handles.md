@@ -45,3 +45,15 @@ The host uses the retained overlay portal with explicit endpoint
 coordinates instead of requiring a design system or a text field for
 standalone use. Two focused native tests and the 26 editor handle
 controls pass. Raw standalone drag callbacks are tracked separately.
+
+## Standalone drag callbacks
+
+The pinned :1659 registration reports drag start at each knob's
+center, update at the supplied global point (20, 20), and an end
+for each logical endpoint independently. The native standalone
+overlay uses its existing pan recognizer on the padded handle bounds,
+and the raw touch test records the same six callbacks in sequence,
+without selecting or moving another endpoint. Mouse pointer events
+are not registered for this drag, matching the reference recognizer's
+touch, stylus, and unknown-device filter. Three standalone tests
+and 26 adjacent editor handle tests pass.

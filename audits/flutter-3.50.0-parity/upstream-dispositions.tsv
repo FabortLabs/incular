@@ -7838,3 +7838,4 @@ packages/flutter/test/widgets/text_selection_test.dart	1525	can show and hide ha
 packages/flutter/test/widgets/text_selection_test.dart	1570	only paints one collapsed handle	paired-match	upstream-selection-overlay-handles.md#independent-visibility-and-collapsed-selections
 packages/flutter/test/widgets/text_selection_test.dart	1515	dispatches memory events	paired-match	upstream-selection-overlay-handles.md#standalone-overlay-geometry-and-lifetime
 packages/flutter/test/widgets/text_selection_test.dart	1590	can change handle parameter	paired-match	upstream-selection-overlay-handles.md#standalone-overlay-geometry-and-lifetime
+packages/flutter/test/widgets/text_selection_test.dart	1659	can trigger selection handle drag	paired-match	upstream-selection-overlay-handles.md#standalone-drag-callbacks

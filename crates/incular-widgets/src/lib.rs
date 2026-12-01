@@ -527,7 +527,7 @@ pub use stateful_builder::{DependencyEffect, MountedState, StateSetter, Stateful
 pub use text_selection_gestures::{
     TextSelectionGestureCallbacks, TextSelectionGestureDetector, TextSelectionGestureDetectorBuilder,
 };
-pub use selection_overlay::{SelectionOverlay, SelectionOverlayControls};
+pub use selection_overlay::{SelectionOverlay, SelectionOverlayControls, SelectionOverlayDrag, SelectionOverlayEndpoint};
 pub use text_selection_handles::{
     SELECTION_HANDLE_SIZE, TextSelectionHandle, TextSelectionHandleBuilder, TextSelectionHandleLayout, TextSelectionHandleViewport,
     TextSelectionHandles,

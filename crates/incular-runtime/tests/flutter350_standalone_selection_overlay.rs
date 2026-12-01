@@ -104,3 +104,96 @@ fn standalone_selection_overlay_reports_one_create_and_dispose() {
     assert_eq!(events[1].kind, ObjectEventKind::Disposed);
     assert_eq!(events[0].id, events[1].id);
 }
+
+#[test]
+fn standalone_handle_drag_callbacks_keep_logical_endpoint_and_global_positions() {
+    use incular_core::{PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, time::Instant};
+    use incular_widgets::{
+        RawPointerEvent, SelectionOverlayDrag, SelectionOverlayEndpoint as Endpoint,
+    };
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    let overlay = SelectionOverlay::new();
+    let start = Offset::new(26., 90.);
+    let end = Offset::new(120., 210.);
+    let geometry = TextSelectionHandles {
+        start: handle(Handle::Left, 10., start),
+        end: Some(handle(Handle::Right, 11., end)),
+    };
+    overlay.set_handles(Some(geometry));
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let history = trace.clone();
+    let controls = SelectionOverlayControls::new(|_, handle| {
+        let color = if handle.handle_type == Handle::Left {
+            LEFT
+        } else {
+            RIGHT
+        };
+        Widget::box_(Size::new(10., handle.line_height), color)
+    })
+    .handle_layout(|handle| {
+        TextSelectionHandleLayout::new(Size::new(10., handle.line_height), Offset::ZERO)
+    })
+    .on_handle_drag(move |endpoint, event| {
+        let (kind, position) = match event {
+            SelectionOverlayDrag::Start(details) => ("start", details.global_position),
+            SelectionOverlayDrag::Update(details) => ("update", details.global_position),
+            SelectionOverlayDrag::End(details) => ("end", details.global_position),
+        };
+        history.borrow_mut().push((endpoint, kind, position));
+    });
+    let mut runtime = Runtime::new(overlay.host(SizedBox::square(20.), controls)).unwrap();
+    assert_eq!(paint(&mut runtime), []);
+    overlay.show_handles();
+    assert_eq!(paint(&mut runtime), [(LEFT, 10.), (RIGHT, 11.)]);
+    assert!(trace.borrow().is_empty());
+    let base = Instant::now();
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    let mut pointer = |phase, position, at, id| {
+        let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            id,
+            0,
+            PointerDeviceKind::Touch,
+            if phase == PointerPhase::Up {
+                0
+            } else {
+                PRIMARY_POINTER_BUTTON
+            },
+            position,
+            phase,
+            at,
+        ));
+        runtime.run_frame_at(bounds, at).unwrap();
+    };
+    let destination = Offset::new(20., 20.);
+    for (index, (endpoint, center)) in [
+        (Endpoint::Start, start + Offset::new(5., 5.)),
+        (Endpoint::End, end + Offset::new(5., 5.5)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let time = base + Duration::from_secs(index as u64);
+        let id = index as u64 + 1;
+        pointer(PointerPhase::Down, center, time, id);
+        assert_eq!(trace.borrow().last(), Some(&(endpoint, "start", center)));
+        pointer(
+            PointerPhase::Move,
+            destination,
+            time + Duration::from_millis(220),
+            id,
+        );
+        assert_eq!(
+            trace.borrow().last(),
+            Some(&(endpoint, "update", destination))
+        );
+        pointer(
+            PointerPhase::Up,
+            destination,
+            time + Duration::from_millis(240),
+            id,
+        );
+        assert_eq!(trace.borrow().last(), Some(&(endpoint, "end", destination)));
+    }
+    assert_eq!(trace.borrow().len(), 6);
+}
