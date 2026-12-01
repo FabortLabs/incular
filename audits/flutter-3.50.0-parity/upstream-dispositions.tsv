@@ -7780,3 +7780,10 @@ packages/flutter/test/widgets/repeating_animation_builder_test.dart	116	Animates
 packages/flutter/test/widgets/repeating_animation_builder_test.dart	145	Passes child to builder correctly	paired-match	upstream-repeating-animation-builder.md
 packages/flutter/test/widgets/repeating_animation_builder_test.dart	168	Supports animatables without explicit begin/end	paired-match	upstream-repeating-animation-builder.md
 packages/flutter/test/widgets/repeating_animation_builder_test.dart	195	RepeatingAnimationBuilder does not crash at zero area	paired-match	upstream-repeating-animation-builder.md
+packages/flutter/test/widgets/gesture_detector_test.dart	13	Uncontested scrolls start immediately	paired-match	upstream-gesture-detector-arbitration.md
+packages/flutter/test/widgets/gesture_detector_test.dart	59	Match two scroll gestures in succession	paired-match	upstream-gesture-detector-arbitration.md
+packages/flutter/test/widgets/gesture_detector_test.dart	98	Pan doesn't crash	paired-match	upstream-gesture-detector-arbitration.md
+packages/flutter/test/widgets/gesture_detector_test.dart	1251	supportedDevices update test	paired-match	upstream-gesture-detector-arbitration.md
+packages/flutter/test/widgets/gesture_detector_test.dart	1335	supportedDevices is respected	paired-match	upstream-gesture-detector-arbitration.md
+packages/flutter/test/widgets/gesture_detector_test.dart	1389	onDoubleTap is called even if onDoubleTapDown has not been not provided	paired-match	upstream-gesture-detector-arbitration.md
+packages/flutter/test/widgets/gesture_detector_test.dart	1410	onDoubleTapDown is called even if onDoubleTap has not been not provided	paired-match	upstream-gesture-detector-arbitration.md
