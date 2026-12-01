@@ -56,3 +56,33 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_constrained_box_intrinsics --test flutter350_upstream_intrinsic_child_constraints \
   --test flutter_intrinsic_align_geometry_parity -- --test-threads=1
 ```
+
+## Stack participation and painted Placeholder children
+
+Five authored pinned Flutter controls passed. Stack takes width and
+height maxima independently from non-positioned children. A
+positioned child must not inflate either intrinsic or an enclosing
+IntrinsicWidth. Adding or removing one child's parent-data position
+updates the cached result without remounting the Stack. A Builder
+can supply a positioned child without being run by an intrinsic
+query. IndexedStack still includes inactive non-positioned siblings.
+
+The native baseline had no dry intrinsic result for any of the
+three layers: ordinary Stack, IndexedStack, and a Placeholder with
+an explicit child. The latter includes a positioned paint layer in
+Incular so it now reports only its child's 37 × 23 natural size.
+The retained query uses the same parent-data boundary as actual
+Stack layout and excludes positioned children without laying them
+out or running a builder. The layout-time intrinsic probe prefers
+that query over falling back to actual layout. The original
+IntrinsicWidth geometry already passed before the change and
+remains a control. All five paired native controls and 22
+neighboring retained stack and constraint tests passed. These
+authored measurements do not add upstream registration sites.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe stack_intrinsic_participation_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_stack_intrinsic_participation --test flutter350_indexed_stack_parity \
+  --test flutter350_constrained_box_intrinsics -- --test-threads=1
+```

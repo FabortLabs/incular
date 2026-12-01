@@ -46,7 +46,10 @@ impl WidgetTree {
                     self.render_live(child, "rotated intrinsic child remains live").size,
                 ));
             }
-            RenderKind::Text { .. } | RenderKind::InlineScale { .. } => {
+            RenderKind::Text { .. }
+            | RenderKind::InlineScale { .. }
+            | RenderKind::Stack { .. }
+            | RenderKind::IndexedStack { .. } => {
                 let cross = match dimension {
                     Axis::Horizontal => probe.max_height(),
                     Axis::Vertical => probe.max_width(),
@@ -58,7 +61,7 @@ impl WidgetTree {
                 }
                 self.layout_render(child, probe)?;
                 return Ok(dimension.main_extent(
-                    self.render_live(child, "intrinsic paragraph remains live")
+                    self.render_live(child, "intrinsic child remains live during layout fallback")
                         .size,
                 ));
             }

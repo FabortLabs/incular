@@ -202,6 +202,22 @@ impl WidgetTree {
         Some(value)
     }
 
+    /// Tests already-mounted Stack parent data without running any builder
+    /// or measuring an overlay layer. Follow only the wrappers wet layout
+    /// also treats as transparent to Stack positioning.
+    fn participates_in_stack_intrinsics(&self, mut child: RenderObjectId) -> bool {
+        while self.forwards_container_parent_data(child) {
+            let Some(node) = self.renders.get(child.0) else {
+                break;
+            };
+            let [next] = node.children[..] else {
+                break;
+            };
+            child = next;
+        }
+        !self.stack_positioning_on(child).is_some_and(|position| position.is_positioned())
+    }
+
     fn compute_dry_intrinsic_extent(
         &self,
         id: RenderObjectId,
@@ -221,6 +237,20 @@ impl WidgetTree {
             RenderKind::Box { desired, .. } | RenderKind::Shape { desired, .. } => {
                 Some(axis.main_extent(*desired))
             }
+            RenderKind::Stack { .. } | RenderKind::IndexedStack { .. } => {
+                let mut extent = 0.0_f32;
+                for &child in &node.children {
+                    if self.participates_in_stack_intrinsics(child) {
+                        let natural = with_recursive_tree_stack(|| {
+                            self.dry_intrinsic_extent(child, axis, kind, cross)
+                        })?;
+                        extent = extent.max(natural);
+                    }
+                }
+                Some(extent)
+            }
+            // An all-null Positioned is an ordinary Stack child.
+            RenderKind::Positioned { .. } => child_extent(cross),
             RenderKind::Flex {
                 flex,
                 text_baseline,
