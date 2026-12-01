@@ -20,6 +20,8 @@ pub enum ClipShape {
     Rect(Rect),
     /// A rounded rectangle.
     RRect(RRect),
+    /// An ellipse inscribed in the supplied rectangle.
+    Oval(Rect),
     /// An arbitrary path, filled with the non-zero rule.
     Path(Arc<Path>),
 }
@@ -29,7 +31,7 @@ impl ClipShape {
     #[must_use]
     pub(crate) fn bounds(&self) -> Rect {
         match self {
-            Self::Rect(rect) => *rect,
+            Self::Rect(rect) | Self::Oval(rect) => *rect,
             Self::RRect(rrect) => rrect.rect,
             Self::Path(path) => path
                 .bounds()
@@ -314,6 +316,18 @@ impl ClipRRect {
         self
     }
 
+    // A PhysicalModel can switch to an ellipse without changing the
+    // mounted clip widget type or clipping its child's hit tests.
+    pub(crate) fn analytic_physical_oval(mut self) -> Self {
+        thread_local! {
+            static PAINT_ONLY_OVAL: ClipDelegate = ClipDelegate::from_fn(|size| {
+                ClipShape::Oval(Rect::from_origin_size(Offset::ZERO, size))
+            }).with_hit_testing(false);
+        }
+        self.clipper = Some(PAINT_ONLY_OVAL.with(Clone::clone));
+        self
+    }
+
     /// Clips to a rounded rectangle derived from the laid-out size. A
     /// returned rectangle takes this widget's radius; a rounded rectangle
     /// takes its own radii.
@@ -355,17 +369,6 @@ impl ClipOval {
     #[must_use]
     pub fn clip_behavior(mut self, clip: Clip) -> Self {
         self.clip_behavior = clip;
-        self
-    }
-
-    /// PhysicalModel's default oval is a paint clip, not a custom hit clip.
-    pub(crate) fn retain_rectangular_hit_test(mut self) -> Self {
-        thread_local! {
-            static PAINT_ONLY_OVAL: ClipDelegate = ClipDelegate::from_fn(|size| {
-                ClipShape::Rect(Rect::from_origin_size(Offset::ZERO, size))
-            }).with_hit_testing(false);
-        }
-        self.clipper = Some(PAINT_ONLY_OVAL.with(Clone::clone));
         self
     }
 

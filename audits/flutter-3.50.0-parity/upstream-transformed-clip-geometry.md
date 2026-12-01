@@ -158,3 +158,24 @@ text input at each step, and needs no focus request to recover. Verified
 with the pinned probe, 13 focused native widget/runtime checks, and two
 Vulkan readback tests. The blur kernel remains a WGPU approximation and
 the original skipped golden comparisons remain partial.
+
+### PhysicalModel shape changes keep the mounted editor
+
+The pinned authored `physical_model_shape_focus_test.dart` changes a
+120×40 antialiased physical model from rounded rectangle to oval and
+back, with an active text input. Flutter keeps the same editor state and
+render object, maintains primary focus and accepts text without reopening
+the keyboard.
+
+Before the Incular fix the first shape change replaced the editor
+element even when it could restore focus through the same FocusNode.
+Both shapes now use the same retained clip node and the compositor
+switches between its analytic rounded-rect and oval geometries in place.
+Both the Incular element and render IDs stay the same and the original
+editor accepts input on each transition. The default model still
+leaves hit testing rectangular. Explicit custom path clippers preserve
+oval or rounded-rectangle contours rather than clipping their bounds.
+
+The pinned authored probe, both focused editor scenarios, the adjacent
+physical and clip tests, and actual Vulkan-backed pixel checks passed.
+This extra authored regression does not add an upstream registration.

@@ -12,7 +12,7 @@ use super::{
     decoration::{BorderSide, BoxShape},
 };
 use crate::{
-    ClipOval, ClipPath, ClipRRect, CustomPaint, CustomPainter, DropShadow, Positioned,
+    ClipPath, ClipRRect, CustomPaint, CustomPainter, DropShadow, Positioned,
     Stack, StackFit, Widget,
 };
 
@@ -174,14 +174,10 @@ impl From<PhysicalModel> for Widget {
         // The default physical outline clips paint but does not restrict
         // hit testing. Neither changing the clip mode nor adding a shadow
         // changes which subtree owns the child.
+        let clip = ClipRRect::new(value.border_radius, child).clip_behavior(value.clip_behavior);
         let child: Widget = match value.shape {
-            BoxShape::Circle => ClipOval::new(child)
-                .retain_rectangular_hit_test()
-                .clip_behavior(value.clip_behavior)
-                .into(),
-            BoxShape::Rectangle => ClipRRect::new(value.border_radius, child)
-                .clip_behavior(value.clip_behavior)
-                .into(),
+            BoxShape::Circle => clip.analytic_physical_oval().into(),
+            BoxShape::Rectangle => clip.into(),
         };
         let surface = |color| {
             CustomPaint::from_painter(

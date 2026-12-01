@@ -138,3 +138,49 @@ fn physical_model_clips_its_child_to_the_shape_when_asked() {
         "a circular model clips its child with an oval clip"
     );
 }
+
+#[test]
+fn a_path_clipper_keeps_rounded_and_oval_contours_instead_of_their_bounding_rectangles() {
+    use incular_rendering::RRect;
+    use incular_widgets::{ClipPath, ClipShape, CustomClipper};
+
+    struct Outline(bool);
+    impl CustomClipper for Outline {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            let rect = Rect::from_origin_size(Offset::ZERO, size);
+            if self.0 {
+                ClipShape::Oval(rect)
+            } else {
+                ClipShape::RRect(RRect::uniform(rect, 9.))
+            }
+        }
+    }
+
+    let bounds = Size::new(80., 36.);
+    for oval in [false, true] {
+        let mut tree = laid_out(
+            ClipPath::new(Path::builder().build(), Widget::box_(bounds, Color::BLACK))
+                .custom_clipper(Outline(oval))
+                .into(),
+        );
+        let paint = tree.paint();
+        let (path, rule) = paint
+            .commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::PushClipPath {
+                    path, fill_rule, ..
+                } => Some((path, *fill_rule)),
+                _ => None,
+            })
+            .unwrap();
+        let measured = path.bounds().unwrap();
+        assert!(measured.origin.x.abs() <= f32::EPSILON && measured.origin.y.abs() <= f32::EPSILON);
+        assert_eq!(measured.size, bounds);
+        assert!(!path.contains(Offset::new(1., 1.), rule));
+        assert!(path.contains(Offset::new(40., 18.), rule));
+        assert_eq!(path.contains(Offset::new(4., 4.), rule), !oval);
+        assert!(tree.hit_test(Offset::new(1., 1.)).is_none());
+        assert!(tree.hit_test(Offset::new(40., 18.)).is_some());
+    }
+}

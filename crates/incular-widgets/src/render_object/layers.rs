@@ -1917,6 +1917,7 @@ fn clip_geometry(kind: &RenderKind, size: Size) -> Option<ClipGeometry> {
             let bounds = match clipper.as_ref().map(|clipper| clipper.clip(size)) {
                 None => bounds,
                 Some(ClipShape::RRect(rrect)) => return Some(ClipGeometry::RRect(rrect)),
+                Some(ClipShape::Oval(rect)) => return Some(ClipGeometry::Oval(rect)),
                 Some(shape) => shape.bounds(),
             };
             if radius.has_elliptical_corners() {
@@ -1934,7 +1935,16 @@ fn clip_geometry(kind: &RenderKind, size: Size) -> Option<ClipGeometry> {
             ClipGeometry::Path(match clipper.as_ref().map(|clipper| clipper.clip(size)) {
                 None => path.clone().unwrap_or_else(|| rect_path(bounds)),
                 Some(ClipShape::Path(path)) => path,
-                Some(shape) => rect_path(shape.bounds()),
+                Some(ClipShape::Oval(rect)) => {
+                    use crate::ShapeBorder as _;
+                    Arc::new(crate::OvalBorder::new(crate::BorderSide::NONE).outer_path(rect))
+                }
+                Some(ClipShape::RRect(rrect)) => {
+                    let mut builder = Path::builder();
+                    builder.rounded_rect(rrect.rect, rrect.radii);
+                    Arc::new(builder.build())
+                }
+                Some(ClipShape::Rect(rect)) => rect_path(rect),
             })
         }
         // Viewports and other clipping kinds clip to their own bounds.
@@ -2250,7 +2260,8 @@ impl RenderLayers {
                 let rounded = match geometry {
                     ClipGeometry::RRect(rrect) => RoundedClipGeometry::Circular(*rrect),
                     ClipGeometry::Path(path) => RoundedClipGeometry::Elliptical(path.clone()),
-                    _ => unreachable!("a rounded clip resolves to a rounded rectangle or path"),
+                    ClipGeometry::Oval(rect) => RoundedClipGeometry::Oval(*rect),
+                    _ => unreachable!("a rounded clip resolves to a rounded rectangle, oval, or path"),
                 };
                 compositor.update_rounded_clip(*clip, rounded, shape_clip_coverage(*clip_behavior));
             }

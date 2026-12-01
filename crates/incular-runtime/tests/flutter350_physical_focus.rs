@@ -61,3 +61,46 @@ fn changing_a_physical_clip_or_elevation_does_not_unfocus_or_remount_its_editor(
         }
     }
 }
+
+#[test]
+fn switching_between_a_rounded_model_and_an_oval_keeps_the_same_focused_editor() {
+    let bounds = Constraints::tight(Size::new(120., 40.));
+    let controller = TextEditingController::with_text("A");
+    let node = FocusNode::new();
+    let build = |shape| -> Widget {
+        PhysicalModel::new(
+            Color::WHITE,
+            EditableText::new(controller.clone())
+                .focus_node(node.clone())
+                .text_direction(TextDirection::Ltr),
+        )
+        .shape(shape)
+        .border_radius(incular_rendering::CornerRadii::uniform(7.))
+        .clip_behavior(Clip::AntiAlias)
+        .into()
+    };
+    let mut runtime = Runtime::new(build(BoxShape::Rectangle)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    runtime.run_frame(bounds).unwrap();
+    node.request_focus();
+    runtime.run_frame(bounds).unwrap();
+    controller.set_selection(TextSelection::collapsed(1));
+    let field = runtime.focused_element().expect("mounted editor");
+    let render = runtime.tree().render_id(field).unwrap();
+    assert!(node.has_primary_focus());
+
+    for (shape, input, expected) in [
+        (BoxShape::Circle, "B", "AB"),
+        (BoxShape::Rectangle, "C", "ABC"),
+    ] {
+        runtime
+            .schedule_update(runtime.tree().root().unwrap(), build(shape))
+            .unwrap();
+        runtime.run_frame(bounds).unwrap();
+        assert_eq!(runtime.focused_element(), Some(field), "{shape:?}");
+        assert_eq!(runtime.tree().render_id(field), Some(render));
+        assert!(node.has_primary_focus());
+        let _ = runtime.handle_input(InputEvent::Text(input.into()));
+        assert_eq!(controller.text(), expected);
+    }
+}

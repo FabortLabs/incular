@@ -480,6 +480,7 @@ pub struct AnnotationSearchOptions {
 pub enum RoundedClipGeometry {
     Circular(RRect),
     Elliptical(Arc<Path>),
+    Oval(Rect),
 }
 
 #[derive(Clone, Debug)]
@@ -1873,7 +1874,9 @@ impl LayerTree {
                 LayerKind::ClipPath { path, fill_rule: FillRule::NonZero, coverage: current },
                 RoundedClipGeometry::Elliptical(next),
             ) => (Arc::ptr_eq(path, next) || path.as_ref() == next.as_ref()).then_some(current),
-            (LayerKind::ClipRRect { .. } | LayerKind::ClipPath { .. }, _) => None,
+            (LayerKind::ClipOval { rect, coverage: current }, RoundedClipGeometry::Oval(next)) =>
+                (*rect == *next).then_some(current),
+            (LayerKind::ClipRRect { .. } | LayerKind::ClipPath { .. } | LayerKind::ClipOval { .. }, _) => None,
             _ => return false,
         };
         if let Some(current) = same_geometry {
@@ -1889,6 +1892,7 @@ impl LayerTree {
                     fill_rule: FillRule::NonZero,
                     coverage,
                 },
+                RoundedClipGeometry::Oval(rect) => LayerKind::ClipOval { rect, coverage },
             };
             layer.clip_cache = None;
         }

@@ -119,7 +119,7 @@ pub(crate) fn shape_contains(shape: &ClipShape, point: Offset) -> bool {
     match shape {
         ClipShape::Rect(_) => true,
         ClipShape::RRect(rrect) => RRect::new(rrect.rect, rrect.radii).contains(point),
-        ClipShape::Path(_) => false,
+        ClipShape::Path(_) | ClipShape::Oval(_) => false,
     }
 }
 
@@ -718,6 +718,6 @@ pub(crate) fn translate_shape(shape: &ClipShape, delta: Offset) -> ClipShape {
             rect: translate(rrect.rect),
             radii: rrect.radii,
         }),
-        ClipShape::Path(_) => unreachable!("sliver rectangle clips only carry rect or rrect"),
+        ClipShape::Path(_) | ClipShape::Oval(_) => unreachable!("sliver rectangle clips only carry rect or rrect"),
     }
 }
