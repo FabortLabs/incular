@@ -53,7 +53,7 @@ The pool can reuse the underlying allocation; we do not claim a
 synchronous GPU driver memory free. The test uses a headless GPU
 device and deliberately does not present a window.
 
-:664 remains partial: the pixel and isolation behavior and cache reuse
+:664 is a paired scene-submission difference: the pixel and isolation behavior and cache reuse
 agree, but Flutter exposes a different fake engine-layer type and
 clears its property synchronously in the alpha setter. Incular
 retires the cache on rendering the next scene instead. The focused

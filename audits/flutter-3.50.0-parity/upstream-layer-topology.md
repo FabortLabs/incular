@@ -32,7 +32,7 @@ also exercises a nonzero local translation.
 
 Connecting and disconnecting followers changes their actual picture
 placements without replacing the leader's picture or advancing its
-published generation. These two registrations remain partial: there
+published generation. These two registrations are paired differences: there
 is no equivalent engine dirty bit, and number of link resolution
 passes is separate from picture reuse. All 16 focused compositor
 topology and mutation tests passed.
@@ -49,11 +49,11 @@ until its last owner drops.
 
 A zero-opacity nested boundary contributes no drawing and returns
 with the identical stored picture when restored to 0.5, without a
-repaint. That is partial because Flutter visibly detaches its
-boundary, whereas Incular leaves its retained subtree structurally
-owned. Flutter's handle-count and manual-dispose assertions likewise
-remain partial: Rust separates detachment from removal, and uses Arc
-lifetime instead of allowing manual disposal of a live reference.
+repaint. It is a paired ownership difference: Flutter visibly detaches
+its boundary, whereas Incular keeps its retained subtree structurally
+owned. The Dart handle-count and manual-dispose assertions also have
+a paired ownership difference: Rust separates detachment from removal
+and uses Arc lifetime instead of manual disposal of a live reference.
 The two picture-release cases pair. This checks CPU picture lifetime,
 not GPU fence retirement. All six focused tests passed.
 

@@ -3020,7 +3020,7 @@ packages/flutter/test/rendering/layers_test.dart	504	mutating ShaderMaskLayer fi
 packages/flutter/test/rendering/box_test.dart	801	clipBehavior is respected	paired-match	upstream-box-clip-and-baseline-offset.md
 packages/flutter/test/rendering/box_test.dart	1359	minOf	paired-match	upstream-box-clip-and-baseline-offset.md
 packages/flutter/test/rendering/box_test.dart	1369	+	paired-match	upstream-box-clip-and-baseline-offset.md
-packages/flutter/test/rendering/layers_test.dart	664	OpacityLayer does not push an OffsetLayer if there are no children	partial-match	upstream-empty-opacity-layers.md
+packages/flutter/test/rendering/layers_test.dart	664	OpacityLayer does not push an OffsetLayer if there are no children	paired-mismatch	upstream-empty-opacity-layers.md
 packages/flutter/test/rendering/layers_test.dart	711	OpacityLayer dispose its engineLayer if there are no children	paired-match	upstream-empty-opacity-layers.md#retained-window-source-retirement
 packages/flutter/test/foundation/diagnostics_test.dart	946	string property test	paired-match	upstream-diagnostic-scalar-properties.md
 packages/flutter/test/foundation/diagnostics_test.dart	999	bool property test	paired-match	upstream-diagnostic-scalar-properties.md
@@ -4143,10 +4143,10 @@ packages/flutter/test/widgets/mouse_region_test.dart	1029	detects pointer enter 
 packages/flutter/test/widgets/mouse_region_test.dart	1818	Does not trigger side effects during a reparent	paired-match	upstream-mouse-tracker-callbacks.md
 packages/flutter/test/rendering/layers_test.dart	167	switching layer link of an attached leader layer should not crash	paired-match	upstream-layer-topology.md
 packages/flutter/test/rendering/layers_test.dart	183	layer link attach/detach order should not crash app.	paired-match	upstream-layer-topology.md
-packages/flutter/test/rendering/layers_test.dart	199	leader layers not dirty when connected to follower layer	partial-match	upstream-layer-topology.md
-packages/flutter/test/rendering/layers_test.dart	216	leader layers are not dirty when all followers disconnects	partial-match	upstream-layer-topology.md
+packages/flutter/test/rendering/layers_test.dart	199	leader layers not dirty when connected to follower layer	paired-mismatch	upstream-layer-topology.md
+packages/flutter/test/rendering/layers_test.dart	216	leader layers are not dirty when all followers disconnects	paired-mismatch	upstream-layer-topology.md
 packages/flutter/test/rendering/layers_test.dart	253	LeaderLayer.applyTransform can be called after retained rendering	paired-match	upstream-layer-topology.md
-packages/flutter/test/rendering/layers_test.dart	16	non-painted layers are detached	partial-match	upstream-layer-topology.md
+packages/flutter/test/rendering/layers_test.dart	16	non-painted layers are detached	paired-mismatch	upstream-layer-topology.md
 packages/flutter/test/rendering/layers_test.dart	562	PictureLayer does not let you call dispose unless refcount is 0	paired-mismatch	upstream-layer-topology.md
 packages/flutter/test/rendering/layers_test.dart	578	Layer append/remove increases/decreases handle count	paired-mismatch	upstream-layer-topology.md
 packages/flutter/test/rendering/layers_test.dart	612	PictureLayer.picture (set) disposes the picture	paired-match	upstream-layer-topology.md
@@ -6055,10 +6055,10 @@ packages/flutter/test/foundation/service_extensions_test.dart	403	Service extens
 packages/flutter/test/foundation/service_extensions_test.dart	482	Service extensions - debugPaintBaselinesEnabled	partial-match	upstream-render-debug-baselines.md
 packages/flutter/test/foundation/service_extensions_test.dart	1088	Service extensions - debugDisableClipLayers	partial-match	upstream-render-debug-clip-bypass.md
 packages/flutter/test/foundation/service_extensions_test.dart	1151	Service extensions - debugDisablePhysicalShapeLayers	partial-match	upstream-render-debug-physical-shape-flag.md
-packages/flutter/test/rendering/layers_test.dart	47	updateSubtreeNeedsAddToScene propagates Layer.alwaysNeedsAddToScene up the tree	partial-match	upstream-layer-invalidation.md
-packages/flutter/test/rendering/layers_test.dart	93	updateSubtreeNeedsAddToScene propagates Layer._needsAddToScene up the tree	partial-match	upstream-layer-invalidation.md
-packages/flutter/test/rendering/layers_test.dart	156	follower layers are always dirty	partial-match	upstream-layer-invalidation.md
-packages/flutter/test/rendering/layers_test.dart	408	mutating PictureLayer fields triggers needsAddToScene	partial-match	upstream-layer-invalidation.md
+packages/flutter/test/rendering/layers_test.dart	47	updateSubtreeNeedsAddToScene propagates Layer.alwaysNeedsAddToScene up the tree	paired-mismatch	upstream-layer-invalidation.md
+packages/flutter/test/rendering/layers_test.dart	93	updateSubtreeNeedsAddToScene propagates Layer._needsAddToScene up the tree	paired-mismatch	upstream-layer-invalidation.md
+packages/flutter/test/rendering/layers_test.dart	156	follower layers are always dirty	paired-mismatch	upstream-layer-invalidation.md
+packages/flutter/test/rendering/layers_test.dart	408	mutating PictureLayer fields triggers needsAddToScene	paired-mismatch	upstream-layer-invalidation.md
 packages/flutter/test/rendering/layers_test.dart	993	Layer types that support rasterization	partial-match	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/widgets/navigator_and_layers_test.dart	28	Do we paint when coming back from a navigation	paired-match	upstream-navigator-return-paint.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	11	Back during pushReplacement	paired-match	upstream-navigator-replacement-paint.md

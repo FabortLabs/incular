@@ -6,10 +6,10 @@ instead publishes a whole display-list buffer and separately reuses
 isolated sources. A nested native test mutates each of two leaves, one
 at a time: both generations on its ancestry change, the sibling sources
 keep both their generations and extents, and writing the same picture
-again keeps the published buffer. These are partial matches, not a claim
-that Incular implements Flutter's dirty-bit traversal.
+again keeps the published buffer. These are paired contract differences, not a claim that Incular
+implements Flutter's dirty-bit traversal.
 
-The follower case (:156) is partial: Incular resolves followers on
+The follower case (:156) is a paired difference: Incular resolves followers on
 every flatten but does not expose Flutter's dirty bit. An authored
 Flutter pixel test moves only a target ancestor, leaving the follower,
 its opacity and the source extent unchanged. The initial and final
@@ -27,7 +27,7 @@ the move incurred one miss, and unchanged frames on both sides hit the
 cache. This was tested on software Vulkan, not used as a hardware
 performance claim. All 22 focused native compositor tests also passed.
 
-Picture mutation (:408) is partial: paint changes republish, but the
+Picture mutation (:408) is a paired difference: paint changes republish, but the
 GPU raster cache hints do not have native equivalents. The exact
 supported-layer list (:993) remains open after its reference run:
 the native layer representation does not yet expose the same
@@ -48,3 +48,10 @@ cargo test --locked --offline -j1 -p incular-rendering \
 INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular-wgpu \
   --features vulkan --lib follower_source_cache -- --test-threads=1
 ```
+
+
+A fresh required Vulkan check confirmed one source-cache miss after
+moving the follower and no extra miss at unchanged positions. The native
+picture and ancestry tests plus eight exact pinned Layer registrations
+were rechecked in the retained-layer audit. The broad raster classifier
+case :993 still needs separate coverage.
