@@ -7934,3 +7934,4 @@ packages/flutter/test/widgets/rich_text_test.dart	293	RichText defaults to 1.0 d
 packages/flutter/test/widgets/rich_text_test.dart	11	RichText with recognizers without handlers does not throw	paired-match	upstream-rich-text-defaults.md#handlerless-spans-and-pronunciation
 packages/flutter/test/widgets/rich_text_test.dart	50	TextSpan Locale works	paired-match	upstream-rich-text-defaults.md#handlerless-spans-and-pronunciation
 packages/flutter/test/widgets/rich_text_test.dart	114	TextSpan spellOut works	paired-match	upstream-rich-text-defaults.md#handlerless-spans-and-pronunciation
+packages/flutter/test/widgets/rich_text_test.dart	195	RichText implements debugFillProperties	paired-match	upstream-rich-text-defaults.md#paragraph-diagnostics-and-typography

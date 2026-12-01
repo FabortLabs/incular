@@ -2,6 +2,8 @@
 //!
 //! Public descriptor types lower into the opaque `Widget` transport. Mutable mounted state continues to live exclusively in `WidgetTree`.
 
+mod rich_paragraph_diagnostics;
+
 use super::*;
 use crate::tree::specs::{
     AppPrivateCommandCallback, EditableOutsideTap, TextParagraphPolicy, TextStyleSource,
@@ -1038,6 +1040,7 @@ impl From<Text> for Widget {
                 .text_scaler
                 .or_else(|| value.legacy_text_scale_factor.map(TextScaler::linear)),
             strut: value.strut,
+            locale: None,
         };
         let mut widget = if let Some(content) = value.rich {
             // Text.rich builds an outer span for the widget's effective
@@ -1085,7 +1088,7 @@ impl From<Text> for Widget {
 /// line height and color; paragraph policy is the one `RichText` states.
 impl From<RichText> for Widget {
     fn from(value: RichText) -> Self {
-        rich_text_widget(value, Vec::new(), None, None, None)
+        RichParagraph::new(value).into()
     }
 }
 
@@ -1111,6 +1114,8 @@ pub struct RichParagraph {
     strut: Option<StrutStyle>,
     device_pixel_ratio: Option<f64>,
     text_direction: Option<TextDirection>,
+    locale: Option<incular_config::Locale>,
+    text_height_behavior: Option<TextHeightBehavior>,
 }
 
 impl RichParagraph {
@@ -1122,6 +1127,8 @@ impl RichParagraph {
             strut: None,
             device_pixel_ratio: None,
             text_direction: None,
+            locale: None,
+            text_height_behavior: None,
         }
     }
 
@@ -1167,41 +1174,46 @@ impl RichParagraph {
         self.strut = Some(strut);
         self
     }
+
+    /// Sets the language for shaping text without its own language.
+    /// It does not change the explicit speech attributes on individual spans.
+    #[must_use]
+    pub fn locale(mut self, locale: incular_config::Locale) -> Self {
+        self.locale = Some(locale);
+        self
+    }
+
+    /// Controls first-ascent and last-descent height adjustment on this paragraph.
+    #[must_use]
+    pub fn text_height_behavior(mut self, behavior: TextHeightBehavior) -> Self {
+        self.text_height_behavior = Some(behavior);
+        self
+    }
 }
 
 impl From<RichParagraph> for Widget {
     fn from(value: RichParagraph) -> Self {
-        rich_text_widget(
-            value.text, value.children, value.strut, value.device_pixel_ratio, value.text_direction,
-        )
+        let text = value.text;
+        let config = SpanParagraphConfig {
+            paragraph: TextParagraphPolicy {
+                style_source: TextStyleSource::Explicit,
+                align: Some(text.text_align),
+                text_width_basis: Some(text.text_width_basis),
+                soft_wrap: Some(text.soft_wrap),
+                max_lines: Some(text.max_lines),
+                overflow: Some(text.overflow),
+                selection_color: text.selection_color,
+                device_pixel_ratio: value.device_pixel_ratio,
+                hyphens: text.hyphens,
+            },
+            direction: value.text_direction,
+            height: value.text_height_behavior,
+            scaler: Some(text.text_scaler),
+            strut: value.strut,
+            locale: value.locale.map(|locale| locale.to_string()),
+        };
+        span_text_widget(text.text, value.children, None, config)
     }
-}
-
-fn rich_text_widget(
-    value: RichText,
-    children: Vec<(u64, Widget)>,
-    strut: Option<StrutStyle>,
-    device_pixel_ratio: Option<f64>,
-    text_direction: Option<TextDirection>,
-) -> Widget {
-    let config = SpanParagraphConfig {
-        paragraph: TextParagraphPolicy {
-            style_source: TextStyleSource::Explicit,
-            align: Some(value.text_align),
-            text_width_basis: Some(value.text_width_basis),
-            soft_wrap: Some(value.soft_wrap),
-            max_lines: Some(value.max_lines),
-            overflow: Some(value.overflow),
-            selection_color: value.selection_color,
-            device_pixel_ratio,
-            hyphens: value.hyphens,
-        },
-        direction: text_direction,
-        height: None,
-        scaler: Some(value.text_scaler),
-        strut,
-    };
-    span_text_widget(value.text, children, None, config)
 }
 
 struct SpanParagraphConfig {
@@ -1210,6 +1222,7 @@ struct SpanParagraphConfig {
     height: Option<TextHeightBehavior>,
     scaler: Option<TextScaler>,
     strut: Option<StrutStyle>,
+    locale: Option<String>,
 }
 
 fn span_text_widget(
@@ -1263,7 +1276,8 @@ fn span_text_widget(
         let mut paragraph = runs.first().map_or_else(TextStyle::default, |run| run.style.clone());
         // The first styled span can supply representative font metrics, but
         // its language must not become the locale of unrelated siblings.
-        paragraph.locale = span.style.as_ref().and_then(|style| style.locale.clone());
+        paragraph.locale = span.style.as_ref().and_then(|style| style.locale.clone())
+            .or(config.locale);
         Arc::new(paragraph)
     });
     let mut widget = Widget::text_configured(

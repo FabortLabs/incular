@@ -31,3 +31,18 @@ separate UTF-16 ranges (0..4, 0..3, 0..5), including their inherited
 es-MX language or spell-out flag. Twelve focused native tests
 passed; the neighboring live tap, long-press, and double-tap
 handlers still expose and execute their proper actions.
+
+## Paragraph diagnostics and typography
+
+Pinned :195 passed. The native paragraph exposes the same twelve
+explicit diagnostic properties: centered alignment, RTL, disabled
+soft wrapping, ellipsis, 1.3× linear scale, one line,
+longest-line width, literal text, zh-HK locale, 16-point strut,
+first-ascent/last-descent behavior, and hidden hyphens.
+
+The test also inspects the actual retained render configuration.
+It carries zh-HK into shaping, honors the height behavior, and scales
+the 16-point strut to 20.8 logical units without changing the declared
+diagnostic size. A second control verifies that a span's explicit
+ja-JP shaping locale takes precedence only for that span.
+Nineteen focused native checks passed.

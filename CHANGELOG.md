@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- RichParagraph accepts a shaping locale and text-height behavior, and
+  exposes its typed layout properties to diagnostics.
+
 - Rich text accepts span recognizers without handlers. Their literal
   labels stay separate without creating empty gesture or accessibility actions.
 
