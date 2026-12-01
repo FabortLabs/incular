@@ -944,6 +944,7 @@ pub(super) struct VariableExtentRenderSliver {
     pub(super) alternating_slots: bool,
     group_placement_estimate: bool,
     last_sampled_extent: Option<f64>,
+    last_sampled_scroll_extent: f32,
     /// A fully seeded ListView can preserve the physical origin of its
     /// first retained row while newly declared extents change above it.
     /// The bias is retired when a leading layout reaches index zero.
@@ -1001,6 +1002,7 @@ impl VariableExtentRenderSliver {
             alternating_slots: false,
             group_placement_estimate: false,
             last_sampled_extent: None,
+            last_sampled_scroll_extent: 0.,
             known_static_bias: None,
             rebuilt_prefix_anchor: None,
             reflow_prefix_first: None,
@@ -1175,6 +1177,20 @@ impl RenderSliver for VariableExtentRenderSliver {
                 .flutter_child_range(seek_start, seek_end - seek_start, 0.)
         };
         let mut range = materialized_range(bias);
+        if self.sample_scroll_extent
+            && cache_end > cache_start
+            && cache_start < self.last_sampled_scroll_extent
+            && self.index.total_extent() + bias <= cache_start
+            && let Some(estimate) = self.last_sampled_extent.map(|extent| extent as f32)
+            && estimate > self.index.estimated_extent()
+        {
+            // The controller legitimately sought inside the last advertised
+            // extent, but provisional slot positions ended far sooner.
+            // Seek with the measured local size instead of publishing an
+            // artificial end, which would clamp the active scroll position.
+            self.index.set_unmeasured_estimate(estimate);
+            range = materialized_range(bias);
+        }
         if let Some(mut first) = self.reflow_prefix_first {
             loop {
                 let first_offset = self.index.offset_for_index(first) + bias;
@@ -1390,7 +1406,9 @@ impl RenderSliver for VariableExtentRenderSliver {
             let estimate = f64::from(offsets[0] + bias)
                 + sum
                 + sample * (count - range.start - measured) as f64;
-            estimate.clamp(0., f64::from(f32::MAX)) as f32
+            let estimate = estimate.clamp(0., f64::from(f32::MAX)) as f32;
+            self.last_sampled_scroll_extent = estimate;
+            estimate
         } else if constraints.growth_direction == SliverGrowthDirection::Reverse
             && !self.tight_main_extent
             && !range.is_empty()
@@ -4919,6 +4937,7 @@ fn adopt_variable_extent_measurements(
     let fresh_len = fresh.index.len();
     if preserve_anchor && fresh.sample_scroll_extent && retained.sample_scroll_extent {
         fresh.last_sampled_extent = retained.last_sampled_extent;
+        fresh.last_sampled_scroll_extent = retained.last_sampled_scroll_extent;
         if fresh.seed_uniform_placement && retained.seed_uniform_placement {
             // Reported and physical child extents share this provisional
             // scale. Dropping it between a descriptor update and a jump

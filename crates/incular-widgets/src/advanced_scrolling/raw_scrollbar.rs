@@ -387,7 +387,9 @@ pub(crate) enum RawScrollbarPart {
 
 #[derive(Debug, PartialEq)]
 struct ThumbDrag {
-    grab_offset: f32,
+    start_pointer: f32,
+    last_pointer: f32,
+    start_track_offset: f64,
     /// The bracket this drag owns. Release closes exactly this activity;
     /// a newer takeover makes the token stale so cleanup stays silent.
     /// Non-cloneable with the token: clones never inherit gestures.
@@ -925,7 +927,9 @@ impl RawScrollbar {
             .max(min_extent);
         let thumb_travel = (travel_extent - thumb_main).max(0.0);
         let offset_fraction = if scroll_range > 0.0 {
-            ((self.controller.offset() - min_scroll_extent) / scroll_range).clamp(0.0, 1.0)
+            ((f64::from(self.controller.offset()) - f64::from(min_scroll_extent))
+                / (f64::from(max_scroll_extent) - f64::from(min_scroll_extent)))
+                .clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -935,7 +939,8 @@ impl RawScrollbar {
             offset_fraction
         };
         let thumb_origin = axis.offset(
-            track_start + style.main_axis_margin + thumb_travel * offset_fraction,
+            (f64::from(track_start) + f64::from(style.main_axis_margin)
+                + f64::from(thumb_travel) * offset_fraction) as f32,
             cross_start,
         );
         RawScrollbarGeometry {
@@ -994,11 +999,20 @@ impl RawScrollbar {
     }
 
     pub(crate) fn begin_thumb_drag(&mut self, viewport_size: Size, point: Offset) {
-        let thumb = self.geometry(viewport_size).thumb;
-        let axis = self.resolved_axis();
-        let grab = axis.main_extent_of(point) - axis.main_extent_of(thumb.origin);
+        let geometry = self.geometry(viewport_size);
+        let start_pointer = self.resolved_axis().main_extent_of(point);
+        let range = f64::from(geometry.scroll_range());
+        let metrics = self.controller.metrics();
+        let start_track_offset = if range > 0. {
+            f64::from(metrics.pixels.clamp(geometry.min_scroll_extent, geometry.max_scroll_extent))
+                / range * f64::from(geometry.thumb_travel)
+        } else {
+            0.
+        };
         self.drag = Some(ThumbDrag {
-            grab_offset: grab.clamp(0., axis.main_extent(thumb.size)),
+            start_pointer,
+            last_pointer: start_pointer,
+            start_track_offset,
             activity: self
                 .controller
                 .start_owned_activity(ActivityOrigin::Scrollbar),
@@ -1025,7 +1039,12 @@ impl RawScrollbar {
     }
 
     fn page_track(&self, viewport_size: Size, point: Offset) {
-        if let Some(direction) = self.track_page_direction(viewport_size, point) {
+        let metrics = self.controller.metrics();
+        if self.controller.attached_physics().should_accept_user_offset(
+            metrics.pixels,
+            metrics.min_scroll_extent,
+            metrics.max_scroll_extent,
+        ) && let Some(direction) = self.track_page_direction(viewport_size, point) {
             self.controller
                 .scroll_by(direction * self.geometry(viewport_size).viewport_extent);
         }
@@ -1036,6 +1055,13 @@ impl RawScrollbar {
             return false;
         };
         let metrics = self.controller.metrics();
+        if !self.controller.attached_physics().should_accept_user_offset(
+            metrics.pixels,
+            metrics.min_scroll_extent,
+            metrics.max_scroll_extent,
+        ) {
+            return false;
+        }
         // Flutter ScrollAction pages by 80% of the viewport. RawScrollbar
         // uses ScrollPosition.moveTo, which clamps the target before driving
         // the 100ms ease-in-out motion instead of overshooting and bouncing.
@@ -1059,21 +1085,38 @@ impl RawScrollbar {
         {
             return false;
         }
-        let axis = self.resolved_axis();
-        let track_start = axis.main_extent_of(geometry.track.origin) + self.style.main_axis_margin;
-        let point_main = axis.main_extent_of(point);
+        let point_main = self.resolved_axis().main_extent_of(point);
+        let metrics = self.controller.metrics();
         let physics = self.controller.attached_physics();
+        if !physics.should_accept_user_offset(
+            metrics.pixels,
+            metrics.min_scroll_extent,
+            metrics.max_scroll_extent,
+        ) || point_main == drag.last_pointer {
+            return false;
+        }
+        let direction = if metrics.axis_direction.is_reversed() { -1. } else { 1. };
+        let total = f64::from((point_main - drag.start_pointer) * direction);
+        let step = f64::from((point_main - drag.last_pointer) * direction);
+        let scale = f64::from(geometry.scroll_range()) / f64::from(geometry.thumb_travel);
+        let previous = metrics.pixels;
+        let mapped = ((drag.start_track_offset + total) * scale) as f32;
+        // The track-to-content ratio can shrink under an active drag. If
+        // the new absolute target moves against the gesture, advance from
+        // the current content position using only this pointer step.
+        let mut target = if total > 0. && mapped < previous || total < 0. && mapped > previous {
+            (f64::from(previous) + step * scale) as f32
+        } else {
+            mapped
+        };
         let allows_overscroll = matches!(self.target_platform, TargetPlatform::Android | TargetPlatform::Ios)
             && matches!(physics.boundary, BoundaryPhysics::Bouncing { .. });
-        let mut distance = point_main - drag.grab_offset - track_start;
         if !allows_overscroll {
-            distance = distance.clamp(0., geometry.thumb_travel);
+            target = target.clamp(geometry.min_scroll_extent, geometry.max_scroll_extent);
         }
-        if self.controller.metrics().axis_direction.is_reversed() {
-            distance = geometry.thumb_travel - distance;
+        if target != previous {
+            self.drag.as_mut().expect("live thumb drag").last_pointer = point_main;
         }
-        let previous = self.controller.offset();
-        let target = geometry.offset_at_track_distance(distance);
         // Keep the press-time activity in control. A jump to an out-of-range
         // value would start the spring before the user's thumb was released.
         self.controller.apply_physics(physics, target - previous).position != previous

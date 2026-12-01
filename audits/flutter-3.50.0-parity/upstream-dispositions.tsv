@@ -7549,3 +7549,6 @@ packages/flutter/test/widgets/animated_grid_test.dart	426	works in combination w
 packages/flutter/test/widgets/animated_grid_test.dart	559	AnimatedGrid.of() and maybeOf called with a context that does not contain AnimatedGrid	paired-mismatch	upstream-animated-grid-viewport.md#ancestor-state-lookup
 packages/flutter/test/widgets/animated_grid_test.dart	11	SliverAnimatedGrid.builder respects findChildIndexCallback	paired-match	upstream-animated-grid-mutations.md#keyed-tile-lookup-during-delegate-replacement-and-removal
 packages/flutter/test/widgets/animated_grid_test.dart	485	passes correctly derived index of findChildIndexCallback to the inner SliverChildBuilderDelegate	paired-match	upstream-animated-grid-mutations.md#keyed-tile-lookup-during-delegate-replacement-and-removal
+packages/flutter/test/widgets/scrollbar_test.dart	2664	Scrollbar respect the NeverScrollableScrollPhysics physics	paired-match	upstream-raw-scrollbar-drag-extent.md
+packages/flutter/test/widgets/scrollbar_test.dart	2709	The thumb should follow the pointer when the scroll metrics changed during dragging	paired-match	upstream-raw-scrollbar-drag-extent.md
+packages/flutter/test/widgets/scrollbar_test.dart	2778	The scrollable should not stutter when the scroll metrics shrink during dragging	paired-match	upstream-raw-scrollbar-drag-extent.md

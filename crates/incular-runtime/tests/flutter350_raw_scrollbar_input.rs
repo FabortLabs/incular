@@ -1184,3 +1184,101 @@ fn cross_axis_margin_moves_the_thumb_inward_and_expands_the_track_without_ink() 
     scene.frame(440);
     assert_eq!(scene.controller.offset(), 400.);
 }
+
+#[test]
+fn a_visible_scrollbar_respects_never_scrollable_physics_for_thumb_and_track() {
+    use incular_config::TargetPlatform;
+    use incular_scroll::ScrollPhysics;
+
+    let mut scene =
+        with_thumb_drag_platform(TargetPlatform::Linux, ScrollPhysics::NEVER_SCROLLABLE);
+    assert_eq!(thumb(&scene.frame(300)), Some(rect(0., 90.)));
+    scene.touch(310, PointerPhase::Down, 45.);
+    scene.frame(580);
+    scene.touch(600, PointerPhase::Move, 55.);
+    scene.frame(620);
+    scene.touch(650, PointerPhase::Up, 55.);
+    assert_eq!(scene.controller.offset(), 0.);
+
+    scene.touch(700, PointerPhase::Down, 550.);
+    scene.touch(720, PointerPhase::Up, 550.);
+    scene.frame(720);
+    assert_eq!(thumb(&scene.frame(850)), Some(rect(0., 90.)));
+    assert_eq!(scene.controller.offset(), 0.);
+
+    assert!(
+        scene.controller.jump_to(100.),
+        "programmatic scrolling is unaffected"
+    );
+    assert_eq!(scene.controller.offset(), 100.);
+}
+
+fn variable_extent_scrollbar(initial: f32, next: f32) -> Scene {
+    use incular_config::TargetPlatform;
+    use incular_widgets::{CustomScrollView, Sliver, SliverList};
+
+    let controller = ScrollController::new();
+    let sliver: Box<dyn Sliver> = Box::new(SliverList::builder(100, move |index| {
+        Widget::box_(
+            Size::new(800., if index < 10 { initial } else { next }),
+            Color::WHITE,
+        )
+    }));
+    let view = CustomScrollView::new([sliver]).controller(controller.clone());
+    scroll_position_scene(controller, view, TargetPlatform::Linux)
+}
+
+#[test]
+fn the_dragged_thumb_follows_the_pointer_when_the_extent_grows() {
+    let mut scene = variable_extent_scrollbar(100., 500.);
+    assert_eq!(scene.controller.offset(), 0.);
+    scene.frame(300);
+    scene.touch(310, PointerPhase::Down, 5.);
+    scene.frame(600);
+    scene.touch(610, PointerPhase::Move, 105.);
+    for time in [610, 626, 642] {
+        scene.frame(time);
+    }
+    let first_metrics = scene.controller.metrics();
+    scene.touch(650, PointerPhase::Move, 205.);
+    for time in [650, 666, 682] {
+        scene.frame(time);
+    }
+    scene.touch(690, PointerPhase::Up, 205.);
+    assert!(
+        scene.controller.offset() > 46_000. / 3.,
+        "first metrics {first_metrics:?}, final metrics {:?}",
+        scene.controller.metrics(),
+    );
+    let actual = thumb(&scene.frame(710)).unwrap();
+    assert_eq!(actual.size, Size::new(6., 18.));
+    assert_eq!(actual.origin.x, 794.);
+    assert!((actual.origin.y - 200.).abs() < 0.01, "{actual:?}");
+}
+
+#[test]
+fn another_forward_thumb_sample_never_reverses_after_the_extent_shrinks() {
+    let mut scene = variable_extent_scrollbar(500., 100.);
+    assert_eq!(scene.controller.offset(), 0.);
+    scene.frame(300);
+    scene.touch(310, PointerPhase::Down, 5.);
+    scene.frame(600);
+    scene.touch(610, PointerPhase::Move, 105.);
+    for time in [610, 626, 642] {
+        scene.frame(time);
+    }
+    let previous = scene.controller.offset();
+    let previous_metrics = scene.controller.metrics();
+    assert!(previous > 46_000. / 6., "first position: {previous}");
+    scene.touch(650, PointerPhase::Move, 205.);
+    for time in [650, 666, 682] {
+        scene.frame(time);
+    }
+    scene.touch(690, PointerPhase::Up, 205.);
+    scene.frame(710);
+    assert!(
+        scene.controller.offset() > previous,
+        "next metrics {:?} must advance from {previous_metrics:?}",
+        scene.controller.metrics()
+    );
+}
