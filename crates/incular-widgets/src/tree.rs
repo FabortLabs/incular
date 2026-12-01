@@ -1098,6 +1098,9 @@ pub enum RenderKind {
         controller: ScrollController,
         style: RawScrollbarStyle,
         shape: Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarThumbShape>,
+        notification_snapshot: Option<
+            crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot,
+        >,
         text_direction: TextDirection,
     },
     ListWheelScrollView {

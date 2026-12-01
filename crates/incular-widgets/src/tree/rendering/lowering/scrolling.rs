@@ -61,7 +61,13 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 behavior: resolved,
             }
         }
-        WidgetKind::RawScrollbar { controller, style, shape, .. } => {
+        WidgetKind::RawScrollbar {
+            controller,
+            style,
+            shape,
+            notification_snapshot,
+            ..
+        } => {
             let text_direction = context.depend::<TextDirection>().unwrap_or(TextDirection::Ltr);
             let mut style = *style;
             if style.padding.is_none() {
@@ -73,6 +79,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 controller: controller.clone(),
                 style,
                 shape: shape.clone(),
+                notification_snapshot: notification_snapshot.clone(),
                 text_direction,
             }
         }

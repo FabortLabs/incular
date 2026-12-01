@@ -1657,6 +1657,9 @@ impl Widget {
         style: RawScrollbarStyle,
         cursor: Option<crate::advanced_scrolling::ScrollbarCursor>,
         shape: Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarThumbShape>,
+        notification_snapshot: Option<
+            crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot,
+        >,
         child: impl Into<Self>,
     ) -> Self {
         let child = child.into();
@@ -1667,6 +1670,7 @@ impl Widget {
                 style,
                 cursor,
                 shape,
+                notification_snapshot,
                 child,
             },
             semantics: None,
@@ -2477,13 +2481,29 @@ impl RawScrollbar {
     /// Lowers this stateful scrollbar model into a retained widget overlay.
     #[must_use]
     pub fn into_widget(self, child: impl Into<Widget>) -> Widget {
-        Widget::raw_scrollbar_with_style(
-            self.controller(),
+        let controller = self.controller();
+        let predicate = self.notification_predicate_callback();
+        let snapshot = predicate.as_ref().map(|_| {
+            crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot::default()
+        });
+        let scrollbar = Widget::raw_scrollbar_with_style(
+            controller.clone(),
             self.style(),
             self.cursor_resolver(),
             self.thumb_shape(),
+            snapshot.clone(),
             child,
-        )
+        );
+        if let (Some(predicate), Some(snapshot)) = (predicate, snapshot) {
+            crate::NotificationListener::new(scrollbar)
+                .on_notification(move |notification| {
+                    snapshot.accept(&controller, &predicate, notification);
+                    false
+                })
+                .into()
+        } else {
+            scrollbar
+        }
     }
 
     /// Alias for [`Self::into_widget`] with Flutter-style wrapper wording.

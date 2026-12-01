@@ -89,6 +89,7 @@ pub(crate) struct ExtentPublication {
     pub(crate) old_offset: f32,
     notify_offset_change: bool,
     explicit_bounds_changed: bool,
+    first_viewport_publication: bool,
 }
 
 /// The default clamping policy used by native desktop/mobile views.
@@ -1311,6 +1312,12 @@ impl ScrollController {
         bounds: Option<crate::ScrollBounds>,
     ) -> ExtentPublication {
         state.externally_published_metrics = state.metric_attachment.is_none();
+        // Flutter publishes initial dimensions even when a newly mounted
+        // zero-area viewport happens to equal all of our numeric defaults.
+        let first_viewport_publication = state
+            .metric_attachment
+            .as_mut()
+            .is_some_and(|owner| !std::mem::replace(&mut owner.viewport_published, true));
         let old_offset = state.offset;
         // An attached viewport correcting its pixels for new dimensions uses
         // Flutter's correctPixels, not a scroll update. Keep the unattached
@@ -1562,6 +1569,7 @@ impl ScrollController {
             old_offset,
             notify_offset_change,
             explicit_bounds_changed,
+            first_viewport_publication,
         }
     }
 
@@ -1574,7 +1582,8 @@ impl ScrollController {
             persist_scroll_offset(restoration, offset);
         }
         let next_offset = self.offset();
-        if publication.explicit_bounds_changed
+        if publication.first_viewport_publication
+            || publication.explicit_bounds_changed
             || (publication.content.max(0.) - publication.old_content).abs() > f32::EPSILON
             || (publication.viewport.max(0.) - publication.old_viewport).abs() > f32::EPSILON
         {

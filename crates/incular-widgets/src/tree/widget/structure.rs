@@ -555,6 +555,7 @@ impl std::fmt::Debug for WidgetKind {
                 cursor,
                 shape,
                 child,
+                ..
             } => f
                 .debug_struct("RawScrollbar")
                 .field("controller", controller)
@@ -1564,6 +1565,7 @@ impl PartialEq for WidgetKind {
                     style: b,
                     cursor: c,
                     shape: i,
+                    notification_snapshot: snapshot_a,
                     child: d,
                 },
                 Self::RawScrollbar {
@@ -1571,9 +1573,10 @@ impl PartialEq for WidgetKind {
                     style: f,
                     cursor: g,
                     shape: j,
+                    notification_snapshot: snapshot_b,
                     child: h,
                 },
-            ) => a == e && b == f && c == g && d == h && i == j,
+            ) => a == e && b == f && c == g && d == h && i == j && snapshot_a == snapshot_b,
             (Self::ListWheelScrollView { config: a }, Self::ListWheelScrollView { config: b }) => {
                 a == b
             }

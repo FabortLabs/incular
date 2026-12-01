@@ -7554,3 +7554,6 @@ packages/flutter/test/widgets/scrollbar_test.dart	2709	The thumb should follow t
 packages/flutter/test/widgets/scrollbar_test.dart	2778	The scrollable should not stutter when the scroll metrics shrink during dragging	paired-match	upstream-raw-scrollbar-drag-extent.md
 packages/flutter/test/widgets/scrollbar_test.dart	2884	Flinging a vertical scrollbar thumb does not cause a ballistic scroll - non-mobile platforms	paired-match	upstream-raw-scrollbar-drag-extent.md#release-momentum-by-platform-and-axis
 packages/flutter/test/widgets/scrollbar_test.dart	3032	Flinging a horizontal scrollbar thumb does not cause a ballistic scroll - non-mobile platforms	paired-match	upstream-raw-scrollbar-drag-extent.md#release-momentum-by-platform-and-axis
+packages/flutter/test/widgets/scrollbar_test.dart	2035	Scrollbar will not flip axes based on notification is there is a scroll controller	paired-match	upstream-raw-scrollbar-notifications.md
+packages/flutter/test/widgets/scrollbar_test.dart	2098	notificationPredicate depth test.	paired-match	upstream-raw-scrollbar-notifications.md
+packages/flutter/test/widgets/scrollbar_test.dart	3561	Drag horizontal and vertical scrollbars	paired-match	upstream-raw-scrollbar-notifications.md

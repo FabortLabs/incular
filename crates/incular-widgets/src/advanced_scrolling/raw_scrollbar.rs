@@ -6,14 +6,17 @@
 //! only derives a track/thumb pair and maps pointer motion back to its offset.
 
 use incular_core::time::Instant;
-use std::{fmt, rc::Rc, time::Duration};
+use std::{cell::Cell, fmt, rc::Rc, time::Duration};
 
 use incular_animation::Curve;
 use incular_config::{Axis, EdgeInsets, EdgeInsetsGeometry, TargetPlatform, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_core::{finite_non_negative, finite_or_zero};
 use incular_gestures::VelocityTracker;
-use incular_scroll::{ActivityOrigin, BoundaryPhysics, FlingSimulation, OwnedActivity, ScrollController};
+use incular_scroll::{
+    ActivityOrigin, BoundaryPhysics, FlingSimulation, OwnedActivity, ScrollController,
+    ScrollMetrics, ScrollNotification, ScrollNotificationType,
+};
 use smart_default::SmartDefault;
 
 use crate::gestures::PointerDeviceKind;
@@ -457,6 +460,63 @@ impl fmt::Debug for ScrollbarThumbShape {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct ScrollbarPredicate(Rc<dyn Fn(ScrollNotification) -> bool>);
+
+impl fmt::Debug for ScrollbarPredicate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("ScrollbarPredicate").finish_non_exhaustive()
+    }
+}
+
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct ScrollbarNotificationSnapshot(Rc<Cell<Option<ScrollMetrics>>>);
+
+impl Default for ScrollbarNotificationSnapshot {
+    fn default() -> Self {
+        Self(Rc::new(Cell::new(None)))
+    }
+}
+
+impl PartialEq for ScrollbarNotificationSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl ScrollbarNotificationSnapshot {
+    pub(crate) fn accept(
+        &self,
+        controller: &ScrollController,
+        predicate: &ScrollbarPredicate,
+        mut notification: ScrollNotification,
+    ) {
+        let kind = notification.kind;
+        if kind == ScrollNotificationType::Metrics {
+            // Flutter sends ScrollMetricsNotification.asScrollUpdate to
+            // the same predicate as ordinary scroll notifications.
+            notification.kind = ScrollNotificationType::Update;
+        }
+        if (predicate.0)(notification)
+            && matches!(
+                kind,
+                ScrollNotificationType::Metrics
+                    | ScrollNotificationType::Update
+                    | ScrollNotificationType::Overscroll
+            )
+            && (!controller.has_scrollbar_position()
+                || controller.metrics().axis == notification.metrics.axis)
+        {
+            self.0.set(Some(notification.metrics));
+        }
+    }
+
+    fn current(&self) -> Option<ScrollMetrics> {
+        self.0.get()
+    }
+}
+
 /// A stateful raw scrollbar overlay attached to an existing scroll controller.
 ///
 /// Pointer methods use viewport coordinates and preserve Flutter's thumb
@@ -474,6 +534,8 @@ impl fmt::Debug for ScrollbarThumbShape {
 pub struct RawScrollbar {
     controller: ScrollController,
     cursor: Option<ScrollbarCursor>,
+    notification_predicate: Option<ScrollbarPredicate>,
+    notification_snapshot: Option<ScrollbarNotificationSnapshot>,
     shape: Option<ScrollbarThumbShape>,
     style: RawScrollbarStyle,
     text_direction: TextDirection,
@@ -495,6 +557,8 @@ impl Clone for RawScrollbar {
         Self {
             controller: self.controller.clone(),
             cursor: self.cursor.clone(),
+            notification_predicate: self.notification_predicate.clone(),
+            notification_snapshot: None,
             shape: self.shape.clone(),
             style: self.style,
             text_direction: self.text_direction,
@@ -515,6 +579,8 @@ impl RawScrollbar {
         Self {
             controller,
             cursor: None,
+            notification_predicate: None,
+            notification_snapshot: None,
             shape: None,
             style: RawScrollbarStyle::default(),
             text_direction: TextDirection::Ltr,
@@ -524,6 +590,43 @@ impl RawScrollbar {
             hover_active: false,
             last_offset: None,
             was_active: false,
+        }
+    }
+
+    /// Chooses which descendant scroll notifications can update this bar.
+    /// The callback sees viewport depth, including metrics changes treated
+    /// as scroll updates. An explicitly attached controller still owns the
+    /// axis and handles the resulting thumb and track input.
+    #[must_use]
+    pub fn notification_predicate(
+        mut self,
+        predicate: impl Fn(ScrollNotification) -> bool + 'static,
+    ) -> Self {
+        self.notification_predicate = Some(ScrollbarPredicate(Rc::new(predicate)));
+        self
+    }
+
+    pub(crate) fn notification_predicate_callback(&self) -> Option<ScrollbarPredicate> {
+        self.notification_predicate.clone()
+    }
+
+    pub(crate) fn set_notification_snapshot(
+        &mut self,
+        snapshot: Option<ScrollbarNotificationSnapshot>,
+    ) {
+        if let (Some(previous), Some(next)) = (&self.notification_snapshot, &snapshot)
+            && previous != next
+            && next.current().is_none()
+        {
+            next.0.set(previous.current());
+        }
+        self.notification_snapshot = snapshot;
+    }
+
+    fn painter_metrics(&self) -> Option<ScrollMetrics> {
+        match &self.notification_snapshot {
+            Some(snapshot) => snapshot.current(),
+            None => Some(self.controller.metrics()),
         }
     }
 
@@ -704,10 +807,11 @@ impl RawScrollbar {
     /// (Flutter's `ScrollUpdateNotification`); when the controller goes idle,
     /// or the thumb drag or hover ends, the fade-out timer starts.
     pub fn tick(&mut self, now: Instant) -> bool {
-        let offset = self.controller.offset();
+        let metrics = self.painter_metrics();
+        let offset = metrics.map(|metrics| metrics.pixels);
         let active = self.controller.current_activity_id().is_some();
-        let scrolled = self.last_offset.is_some_and(|last| last != offset);
-        self.last_offset = Some(offset);
+        let scrolled = self.last_offset.zip(offset).is_some_and(|(last, now)| last != now);
+        self.last_offset = offset;
         if scrolled {
             self.fade.queue(ScrollbarFadeCommand::Forward);
             self.fade.queue(ScrollbarFadeCommand::CancelTimer);
@@ -719,7 +823,8 @@ impl RawScrollbar {
         self.was_active = active;
         // A centered sliver viewport can have a zero maximum and a negative
         // minimum. Its scrollbar is governed by the span, not the sign.
-        let scrollable = self.controller.max_offset() > self.controller.min_offset();
+        let scrollable = metrics
+            .is_some_and(|metrics| metrics.max_scroll_extent > metrics.min_scroll_extent);
         let show = self.show_scrollbar();
         self.fade.advance(now, show, scrollable)
     }
@@ -858,14 +963,30 @@ impl RawScrollbar {
     /// says the content is scrollable.
     fn layout_geometry(&self, viewport_size: Size) -> RawScrollbarGeometry {
         let style = self.style.normalized();
-        let metrics = self.controller.metrics();
+        let Some(metrics) = self.painter_metrics() else {
+            return RawScrollbarGeometry {
+                visible: false,
+                opacity: 0.,
+                track: Rect::from_origin_size(Offset::ZERO, Size::ZERO),
+                thumb: Rect::from_origin_size(Offset::ZERO, Size::ZERO),
+                min_scroll_extent: 0.,
+                max_scroll_extent: 0.,
+                thumb_travel: 0.,
+                content_extent: 0.,
+                viewport_extent: 0.,
+            };
+        };
         let (orientation, axis) = style
             .orientation
             .resolve(metrics.axis_direction.axis(), self.text_direction);
-        let content_extent = self.controller.content_extent().max(0.0);
-        let viewport_extent = self.controller.viewport_extent().max(0.0);
-        let min_scroll_extent = self.controller.min_offset().min(0.0);
-        let max_scroll_extent = self.controller.max_offset().max(0.0);
+        let content_extent = if self.notification_snapshot.is_some() {
+            metrics.extent_total().max(0.)
+        } else {
+            self.controller.content_extent().max(0.)
+        };
+        let viewport_extent = metrics.viewport_dimension.max(0.);
+        let min_scroll_extent = metrics.min_scroll_extent.min(0.);
+        let max_scroll_extent = metrics.max_scroll_extent.max(0.);
         let scroll_range = max_scroll_extent - min_scroll_extent;
         let cross_extent = axis.cross_extent(viewport_size);
         let padding = style.padding.map_or(EdgeInsets::ZERO, |padding| {
@@ -929,7 +1050,7 @@ impl RawScrollbar {
             .max(min_extent);
         let thumb_travel = (travel_extent - thumb_main).max(0.0);
         let offset_fraction = if scroll_range > 0.0 {
-            ((f64::from(self.controller.offset()) - f64::from(min_scroll_extent))
+            ((f64::from(metrics.pixels) - f64::from(min_scroll_extent))
                 / (f64::from(max_scroll_extent) - f64::from(min_scroll_extent)))
                 .clamp(0.0, 1.0)
         } else {

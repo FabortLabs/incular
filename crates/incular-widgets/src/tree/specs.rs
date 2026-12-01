@@ -1189,6 +1189,9 @@ pub(crate) enum WidgetKind {
         style: RawScrollbarStyle,
         cursor: Option<crate::advanced_scrolling::ScrollbarCursor>,
         shape: Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarThumbShape>,
+        notification_snapshot: Option<
+            crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot,
+        >,
         child: Widget,
     },
     ListWheelScrollView {

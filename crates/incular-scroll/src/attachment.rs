@@ -252,13 +252,10 @@ impl MetricAttachment {
     ) -> Result<(), MetricWriteError> {
         let publication = {
             let mut state = self.controller.state.borrow_mut();
-            match state.metric_attachment.as_mut() {
-                Some(live) if live.id == self.id => {
-                    live.viewport_published = true;
-                    ScrollController::commit_extent_state_with_bounds(&mut state, update, bounds)
-                }
-                _ => return Err(MetricWriteError::StaleAttachment),
+            if !state.metric_attachment.is_some_and(|live| live.id == self.id) {
+                return Err(MetricWriteError::StaleAttachment);
             }
+            ScrollController::commit_extent_state_with_bounds(&mut state, update, bounds)
         };
         self.controller.finish_extent_publication(publication);
         Ok(())

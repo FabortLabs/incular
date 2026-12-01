@@ -52,6 +52,7 @@ impl WidgetTree {
             RenderKind::RawScrollbar {
                 ref controller,
                 style,
+                ref notification_snapshot,
                 text_direction,
                 ..
             } => {
@@ -85,6 +86,7 @@ impl WidgetTree {
                     if scrollbar.style() != style {
                         scrollbar.set_style(style);
                     }
+                    scrollbar.set_notification_snapshot(notification_snapshot.clone());
                     scrollbar.set_text_direction(text_direction);
                     scrollbar.set_target_platform(platform);
                 }
