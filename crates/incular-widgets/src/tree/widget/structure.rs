@@ -813,6 +813,7 @@ impl PartialEq for ButtonSpec {
 impl PartialEq for TextFieldSpec {
     fn eq(&self, other: &Self) -> bool {
         self.controller == other.controller
+            && same_rc(&self.overlay_config, &other.overlay_config)
             && self.literal_spans == other.literal_spans
             && self.inline == other.inline
             && self.group_id == other.group_id
@@ -2497,6 +2498,7 @@ pub(crate) enum WidgetChildren<'a> {
     Optional(Option<&'a Widget>),
     Single(&'a Widget),
     Many(&'a [Widget]),
+    ManyWithTail(&'a [Widget], &'a Widget),
     Dynamic,
 }
 
@@ -2506,7 +2508,7 @@ impl WidgetChildren<'_> {
             Self::None => ChildShape::None,
             Self::Optional(_) => ChildShape::Optional,
             Self::Single(_) => ChildShape::Single,
-            Self::Many(_) => ChildShape::Many,
+            Self::Many(_) | Self::ManyWithTail(..) => ChildShape::Many,
             Self::Dynamic => ChildShape::Dynamic,
         }
     }
@@ -2521,6 +2523,7 @@ impl WidgetChildren<'_> {
             Self::Optional(child) => usize::from(child.is_some()),
             Self::Single(_) => 1,
             Self::Many(children) => children.len(),
+            Self::ManyWithTail(children, _) => children.len() + 1,
         }
     }
 }
@@ -2529,6 +2532,7 @@ pub(crate) enum WidgetChildrenIter<'a> {
     None,
     One(Option<&'a Widget>),
     Many(std::slice::Iter<'a, Widget>),
+    ManyWithTail(std::slice::Iter<'a, Widget>, Option<&'a Widget>),
 }
 
 impl<'a> Iterator for WidgetChildrenIter<'a> {
@@ -2539,6 +2543,7 @@ impl<'a> Iterator for WidgetChildrenIter<'a> {
             Self::None => None,
             Self::One(child) => child.take(),
             Self::Many(children) => children.next(),
+            Self::ManyWithTail(children, tail) => children.next().or_else(|| tail.take()),
         }
     }
 
@@ -2547,6 +2552,7 @@ impl<'a> Iterator for WidgetChildrenIter<'a> {
             Self::None => 0,
             Self::One(child) => usize::from(child.is_some()),
             Self::Many(children) => children.len(),
+            Self::ManyWithTail(children, tail) => children.len() + usize::from(tail.is_some()),
         };
         (len, Some(len))
     }
@@ -2564,6 +2570,7 @@ impl<'a> IntoIterator for WidgetChildren<'a> {
             Self::Optional(child) => WidgetChildrenIter::One(child),
             Self::Single(child) => WidgetChildrenIter::One(Some(child)),
             Self::Many(children) => WidgetChildrenIter::Many(children.iter()),
+            Self::ManyWithTail(children, tail) => WidgetChildrenIter::ManyWithTail(children.iter(), Some(tail)),
         }
     }
 }
@@ -2649,9 +2656,15 @@ impl WidgetKind {
                 WidgetChildren::Single(child),
             ),
             WidgetKind::Image { .. } => (WidgetType::Image, Visual, None, NoChildren),
-            WidgetKind::TextField(spec) => match &spec.inline {
-                Some(inline) => (WidgetType::TextField, Visual, Many, ManyChildren(&inline.1)),
-                Option::None => (WidgetType::TextField, Visual, None, NoChildren),
+            WidgetKind::TextField(spec) => {
+                match (&spec.inline, &spec.mounted_overlays) {
+                    (Some(inline), Some(overlays)) => (WidgetType::TextField, Visual, Many,
+                        WidgetChildren::ManyWithTail(&inline.1, &overlays.child)),
+                    (Some(inline), Option::None) => (WidgetType::TextField, Visual, Many, ManyChildren(&inline.1)),
+                    (Option::None, Some(overlays)) => (WidgetType::TextField, Visual, Single,
+                        WidgetChildren::Single(&overlays.child)),
+                    (Option::None, Option::None) => (WidgetType::TextField, Visual, None, NoChildren),
+                }
             },
 
             WidgetKind::Padding { child, .. } => (

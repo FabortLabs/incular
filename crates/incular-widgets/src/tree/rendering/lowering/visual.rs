@@ -332,6 +332,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 controller: spec.controller.clone(),
                 literal_spans: spec.literal_spans.clone(),
                 inline: spec.inline.as_ref().map(|inline| inline.0.clone()),
+                has_editable_overlays: spec.mounted_overlays.is_some(),
                 desired: spec.size,
                 style,
                 input_font_size,

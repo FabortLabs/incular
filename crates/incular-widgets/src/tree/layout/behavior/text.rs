@@ -258,11 +258,12 @@ impl WidgetTree {
                 (!child.parked).then_some(child.object.layers.root)
             })
             .collect();
+        let overlay = crate::tree::reconciliation::editable_overlay_child_layer(&self.renders, node);
         let surface = node.object.layers.clone();
         let kind = node.object.shared_kind();
         self.render_live_mut(id, "inline paragraph remains live")
             .set_inline_visible_children(visible);
-        surface.set_render_children(&mut self.compositor, &kind, layers);
+        surface.set_render_children(&mut self.compositor, &kind, layers, overlay);
         if visibility_changed {
             self.mark_render_semantics(id, SemanticsDirty::Subtree);
         }
@@ -417,6 +418,15 @@ impl WidgetTree {
                 (size, ChildOffsets::default())
             }
             RenderKind::TextField(ref field) => {
+                let all_children = children;
+                let (overlay, children) = if field.has_editable_overlays {
+                    all_children.split_last().map_or((None, all_children), |(&last, inline)| (Some(last), inline))
+                } else {
+                    (None, all_children)
+                };
+                if let Some(overlay) = overlay {
+                    self.layout_render(overlay, Constraints::tight(Size::ZERO))?;
+                }
                 let TextFieldRender {
                     ref controller,
                     desired,
@@ -583,7 +593,7 @@ impl WidgetTree {
                     self.sync_editable_scroll_position(id, field, content, viewport)?;
                 }
                 let mut visible: Option<Vec<RenderObjectId>> = None;
-                let offsets = if let (Some(inline), Some(layout)) = (inline, &layout) {
+                let mut offsets = if let (Some(inline), Some(layout)) = (inline, &layout) {
                     inline
                         .slots
                         .iter()
@@ -612,7 +622,13 @@ impl WidgetTree {
                 } else {
                     ChildOffsets::default()
                 };
-                self.sync_inline_children(id, children, visible.map(Vec::into_boxed_slice), false);
+                if let Some(overlay) = overlay {
+                    offsets.push(Offset::ZERO);
+                    if let Some(visible) = &mut visible {
+                        visible.push(overlay);
+                    }
+                }
+                self.sync_inline_children(id, all_children, visible.map(Vec::into_boxed_slice), false);
                 let (revision, visual_revision) = controller.revisions();
                 {
                     let state = self.text_field_state_live_mut(id);

@@ -131,6 +131,7 @@ mod back_route;
 mod context;
 pub(crate) use context::InheritedFocusNode;
 mod departing;
+mod editable_overlays;
 mod explicit_scrollbar;
 mod descriptors;
 mod external_drop;
@@ -751,6 +752,7 @@ pub struct TextFieldRender {
     pub(crate) controller: TextEditingController,
     pub(crate) literal_spans: Option<Arc<EditableLiteralSpans>>,
     pub(crate) inline: Option<InlinePlaceholders>,
+    pub(crate) has_editable_overlays: bool,
     pub(crate) desired: Size,
     pub(crate) style: TextStyle,
     pub(crate) input_font_size: Option<f32>,

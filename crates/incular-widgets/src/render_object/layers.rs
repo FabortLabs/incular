@@ -1596,8 +1596,9 @@ impl RenderLayers {
         compositor: &mut LayerTree,
         kind: &RenderKind,
         child_layers: Vec<LayerId>,
+        editable_overlay: Option<LayerId>,
     ) {
-        self.set_render_contents(compositor, kind, child_layers);
+        self.set_render_contents(compositor, kind, child_layers, editable_overlay);
         // These diagnostics paint after the render object's own content,
         // including special paragraph clip/fade and effect attachments.
         // Do not put their geometry inside that object's effect layer.
@@ -1618,6 +1619,7 @@ impl RenderLayers {
         compositor: &mut LayerTree,
         kind: &RenderKind,
         mut child_layers: Vec<LayerId>,
+        editable_overlay: Option<LayerId>,
     ) {
         #[cfg(debug_assertions)]
         if let Some(filter) = self.debug_image_filter {
@@ -1686,6 +1688,12 @@ impl RenderLayers {
                     _ => ([None; 2], None),
                 };
                 if let Some(inline) = inline {
+                    // Portals are viewport accessories, not inline spans:
+                    // keep their origin and layers outside text scroll/clip.
+                    let overlay = editable_overlay.and_then(|layer| {
+                        let slot = child_layers.iter().position(|child| *child == layer)?;
+                        Some(child_layers.remove(slot))
+                    });
                     compositor.set_children(inline.transform, std::mem::take(&mut child_layers));
                     if let Some(clip) = inline.clip {
                         compositor.set_children(clip, vec![inline.transform]);
@@ -1693,6 +1701,7 @@ impl RenderLayers {
                     } else {
                         child_layers.push(inline.transform);
                     }
+                    child_layers.extend(overlay);
                 }
                 let mut layers = Vec::with_capacity(
                     child_layers.len() + 1 + usize::from(self.foreground_picture.is_some())

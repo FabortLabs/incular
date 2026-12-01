@@ -568,6 +568,8 @@ pub(crate) type AppPrivateCommandCallback =
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct TextFieldSpec {
+    pub(super) overlay_config: Option<Rc<super::editable_overlays::EditableOverlayConfiguration>>,
+    pub(super) mounted_overlays: Option<Rc<super::editable_overlays::MountedEditableOverlays>>,
     pub(crate) controller: TextEditingController,
     pub(crate) literal_spans: Option<Arc<EditableLiteralSpans>>,
     pub(crate) inline: Option<Box<(InlinePlaceholders, Vec<Widget>)>>,

@@ -6070,7 +6070,7 @@ packages/flutter/test/widgets/navigator_on_did_remove_page_test.dart	28	Page API
 packages/flutter/test/widgets/navigator_on_did_remove_page_test.dart	59	pop calls onDidRemovePage	paired-match	upstream-page-removal-callbacks.md
 packages/flutter/test/widgets/navigator_on_did_remove_page_test.dart	82	pushReplacement calls onDidRemovePage	paired-match	upstream-page-removal-callbacks.md
 packages/flutter/test/widgets/editable_text_test.dart	6897	text selection toolbar visibility	paired-match	upstream-editor-toolbar-controller-scroll.md
-packages/flutter/test/widgets/editable_text_test.dart	13238	the toolbar is disposed when selection changes and there is no selectionControls	partial-match	upstream-editor-toolbar-controls-cleanup.md
+packages/flutter/test/widgets/editable_text_test.dart	13238	the toolbar is disposed when selection changes and there is no selectionControls	paired-match	upstream-editor-toolbar-controls-cleanup.md
 packages/flutter/test/widgets/editable_text_test.dart	9485	text selection handle visibility	paired-match	upstream-selection-handle-viewport.md#apple-platform-variants
 packages/flutter/test/widgets/editable_text_test.dart	9728	default text selection height style	partial-match	upstream-editable-selection-paint.md#original-linux-selection-height-at-triple-device-scale
 packages/flutter/test/services/platform_views_test.dart	52	create VD-fallback Android views	partial-match	upstream-platform-view-host-placement.md

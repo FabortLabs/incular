@@ -2793,9 +2793,19 @@ impl From<EditableText> for Widget {
             .unwrap_or(can_select_with_pointer);
         let content_mime_types = value.content_insertion.as_ref()
             .map(|configuration| configuration.allowed_mime_types.clone());
+        let has_context_menu_builder = context_menu_builder.is_some();
+        let overlays = super::editable_overlays::EditableOverlayConfiguration {
+            menu: context_menu_builder,
+            spell: spell_toolbar_builder,
+            handles: selection_handles_builder,
+            layout: collapsed_selection_handle_layout,
+            magnifier: magnifier_configuration,
+        };
         let spec = TextFieldSpec {
+            overlay_config: (!overlays.is_empty()).then(|| Rc::new(overlays)),
+            mounted_overlays: None,
             context_menu: None,
-            has_context_menu_builder: context_menu_builder.is_some(),
+            has_context_menu_builder,
             legacy_selection_controls,
             toolbar_options: value.toolbar_options,
             selection_handles: None,
@@ -2907,50 +2917,6 @@ impl From<EditableText> for Widget {
                 field
             }
         };
-        let with_menu = move |spec: TextFieldSpec| {
-            if context_menu_builder.is_none() && spell_toolbar_builder.is_none() {
-                return field(spec);
-            }
-            let field = field.clone();
-            crate::context_menu::with_editable_toolbars(
-                move |state| {
-                    let mut spec = spec.clone();
-                    spec.context_menu = Some(state);
-                    field(spec)
-                },
-                context_menu_builder.clone(),
-                spell_toolbar_builder.clone(),
-            )
-        };
-        let mount = move |spec: TextFieldSpec| {
-            if let Some(builder) = &selection_handles_builder {
-                let with_menu = with_menu.clone();
-                return crate::text_selection_handles::with_text_selection_handles(
-                    move |state| {
-                        let mut spec = spec.clone();
-                        spec.text_magnifier = state.magnifier();
-                        spec.selection_handles = Some(state);
-                        with_menu(spec)
-                    },
-                    builder.clone(),
-                    collapsed_selection_handle_layout,
-                    magnifier_configuration.clone(),
-                );
-            }
-            if !magnifier_configuration.has_builder() {
-                return with_menu(spec);
-            }
-            let with_menu = with_menu.clone();
-            crate::magnifier::with_text_magnifier(
-                move |state| {
-                    let mut spec = spec.clone();
-                    spec.text_magnifier = Some(state);
-                    with_menu(spec)
-                },
-                magnifier_configuration.clone(),
-            )
-        };
-
         if let Some(controller) = value.custom_controller {
             return Widget::mount_scoped_builder(
                 |_| EditableControllerMount(crate::FocusNode::new()),
@@ -2967,11 +2933,11 @@ impl From<EditableText> for Widget {
                             editable_literal_spans(span).filter(|spans| spans.plain == value.text);
                         spec.inline = None;
                     }
-                    mount(spec)
+                    field(spec)
                 },
             );
         }
-        mount(spec)
+        field(spec)
     }
 }
 

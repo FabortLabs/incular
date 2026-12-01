@@ -71,6 +71,7 @@ fn removing_selection_controls_disposes_a_toolbar_without_unfocusing_the_editor(
     let start = Instant::now();
     frame(&mut runtime, start, 0);
     let field = runtime.tree().text_field_elements().next().unwrap();
+    let original_render = runtime.tree().render_id(field).unwrap();
     let mount = runtime.tree().root().unwrap();
     assert!(!runtime.show_editable_text_toolbar(field));
     let unfocused = frame(&mut runtime, start, 16);
@@ -99,12 +100,15 @@ fn removing_selection_controls_disposes_a_toolbar_without_unfocusing_the_editor(
     let hidden = frame(&mut runtime, start, 280);
     assert_eq!(editor.text(), "abc");
     assert!(focus.has_primary_focus());
-    // The application-owned focus node is reattached after the optional
-    // overlay wrappers are removed. Exact retained element identity is a
-    // separate gap; prove the replacement actually hosts keyboard input.
     assert_eq!(
         runtime.focused_element(),
-        runtime.tree().text_field_elements().next()
+        Some(field),
+        "removing overlays must not remount the editor"
+    );
+    assert_eq!(runtime.tree().render_id(field), Some(original_render));
+    assert_eq!(
+        runtime.tree().element_with_key(&Key::from(FIELD_KEY)),
+        Some(field)
     );
     assert!(
         runtime
@@ -120,13 +124,6 @@ fn removing_selection_controls_disposes_a_toolbar_without_unfocusing_the_editor(
     );
     assert!(!old_toolbar.show_editable(old_anchors, Vec::new()));
     assert!(!runtime.show_editable_text_toolbar(runtime.focused_element().unwrap()));
-    if std::env::var_os("INCULAR_TEST_REQUIRE_RETAINED_EDITABLE_CONTROLS").is_some() {
-        assert_eq!(
-            runtime.focused_element(),
-            Some(field),
-            "removing overlays must not remount the editor"
-        );
-    }
 }
 
 #[test]
@@ -226,6 +223,8 @@ fn native_ime_preedit_survives_when_controls_are_added() {
     let start = Instant::now();
     let mut runtime = Runtime::new(composing_shell(&editor, &focus, false)).unwrap();
     frame(&mut runtime, start, 0);
+    let field = runtime.focused_element().unwrap();
+    let original_render = runtime.tree().render_id(field).unwrap();
     runtime.take_text_input_commands();
     let _ = runtime.handle_input_at(
         InputEvent::Ime(ImeEvent::Preedit {
@@ -244,6 +243,12 @@ fn native_ime_preedit_survives_when_controls_are_added() {
         .unwrap();
     frame(&mut runtime, start, 32);
     assert!(focus.has_primary_focus());
+    assert_eq!(
+        runtime.focused_element(),
+        Some(field),
+        "adding overlays must not remount the editor"
+    );
+    assert_eq!(runtime.tree().render_id(field), Some(original_render));
     assert!(editor.text().is_empty());
     assert_eq!(editor.preedit().as_deref(), Some("ka"));
     let commands = runtime.take_text_input_commands();
@@ -265,4 +270,105 @@ fn native_ime_preedit_survives_when_controls_are_added() {
     frame(&mut runtime, start, 48);
     assert_eq!(editor.text(), "か");
     assert_eq!(editor.preedit(), None);
+}
+
+#[test]
+fn accessory_changes_do_not_move_or_clip_an_inline_widget_or_share_state_between_editors() {
+    use incular_text::{TextSpan, WidgetSpan};
+    use incular_widgets::Column;
+
+    const INLINE: Color = Color::rgba(16, 62, 184, 255);
+    const FIRST: &str = "first keyed inline editor";
+    const SECOND: &str = "second keyed inline editor";
+    const FIRST_INLINE: &str = "first editor widget span";
+    let span = TextSpan::new("AB").child(WidgetSpan::new(1));
+    let editor = TextEditingController::with_text(span.plain_text());
+    let lifecycle = Rc::new(RefCell::new(Vec::new()));
+    let shell = |first_enabled: bool| -> Widget {
+        let field = |child_key: &str| -> Widget {
+            EditableText::new(editor.clone())
+                .text_direction(TextDirection::Ltr)
+                .size(Size::new(160., 40.))
+                .max_lines(None)
+                .fixed_scroll_offset(3.)
+                .inline_text_spans(
+                    span.clone(),
+                    [(
+                        1,
+                        Widget::box_(Size::new(14., 14.), INLINE).with_key(child_key),
+                    )],
+                )
+                .context_menu_builder({
+                    let lifecycle = lifecycle.clone();
+                    move |_, _| menu(&lifecycle)
+                })
+                .into()
+        };
+        let first: Widget = if first_enabled {
+            field(FIRST_INLINE)
+        } else {
+            EditableText::new(editor.clone())
+                .text_direction(TextDirection::Ltr)
+                .size(Size::new(160., 40.))
+                .max_lines(None)
+                .fixed_scroll_offset(3.)
+                .inline_text_spans(
+                    span.clone(),
+                    [(
+                        1,
+                        Widget::box_(Size::new(14., 14.), INLINE).with_key(FIRST_INLINE),
+                    )],
+                )
+                .into()
+        };
+        Column::new([
+            first.with_key(FIRST),
+            field("second editor widget span").with_key(SECOND),
+        ])
+        .into()
+    };
+    let mut runtime = Runtime::new(shell(true)).unwrap();
+    runtime.set_clipboard_text("clipboard fixture");
+    let start = Instant::now();
+    let original = frame(&mut runtime, start, 0);
+    let lookup =
+        |runtime: &Runtime, key: &str| runtime.tree().element_with_key(&Key::from(key)).unwrap();
+    let first = lookup(&runtime, FIRST);
+    let second = lookup(&runtime, SECOND);
+    let child = lookup(&runtime, FIRST_INLINE);
+    let editor_bounds = runtime.tree().element_bounds(first).unwrap();
+    let child_bounds = runtime.tree().element_bounds(child).unwrap();
+    let first_menu = runtime.tree().text_field_toolbar_state(first).unwrap();
+    let second_menu = runtime.tree().text_field_toolbar_state(second).unwrap();
+    assert!(!Rc::ptr_eq(&first_menu, &second_menu));
+    assert!(runtime.request_text_input_focus_for(first));
+    frame(&mut runtime, start, 16);
+    assert!(runtime.show_editable_text_toolbar(first));
+    assert!(!second_menu.is_showing());
+    frame(&mut runtime, start, 32);
+    assert!(paints_toolbar(&frame(&mut runtime, start, 250)));
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), shell(false))
+        .unwrap();
+    let removed = frame(&mut runtime, start, 266);
+    assert!(!paints_toolbar(&removed));
+    assert_eq!(runtime.focused_element(), Some(first));
+    assert_eq!(lookup(&runtime, FIRST), first);
+    assert_eq!(lookup(&runtime, SECOND), second);
+    assert_eq!(lookup(&runtime, FIRST_INLINE), child);
+    assert_eq!(runtime.tree().element_bounds(first), Some(editor_bounds));
+    assert_eq!(runtime.tree().element_bounds(child), Some(child_bounds));
+    assert!(Rc::ptr_eq(
+        &second_menu,
+        &runtime.tree().text_field_toolbar_state(second).unwrap()
+    ));
+    assert!(!first_menu.is_showing());
+    let inline_draws =
+        |display: &DisplayList| {
+            display.commands().iter().filter(|command| {
+        matches!(command, PaintCommand::Rect { color, .. } if *color == INLINE)
+    }).count()
+        };
+    assert_eq!(inline_draws(&original), 2);
+    assert_eq!(inline_draws(&removed), 2);
 }

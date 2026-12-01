@@ -557,7 +557,7 @@ impl Drop for TextContextMenuState {
 }
 
 impl TextContextMenuState {
-    fn new(revision: Rc<Cell<u64>>) -> Self {
+    pub(crate) fn new(revision: Rc<Cell<u64>>) -> Self {
         Self {
             owner: Rc::new(()),
             menu: RefCell::new(None),
@@ -752,39 +752,8 @@ pub(crate) fn with_editable_toolbars(
     Widget::retained_builder(
         TextContextMenuState::new,
         move |state, _, _| {
-            let menu_and_builder = state.menu.borrow().clone().and_then(|menu| {
-                let builder = if menu.spell_check_span.is_some() {
-                    spell_builder.as_ref()
-                } else {
-                    context_builder.as_ref()
-                };
-                builder.map(|builder| (menu, builder.clone()))
-            });
-            let mut portal = OverlayPortal::new(SizedBox::shrink())
-                .role(TransientRole::ContextMenu)
-                .show(menu_and_builder.is_some());
-            // The dismiss hook and overlay are only needed while the menu
-            // shows; a hidden menu costs a field no closures per build.
-            if let Some((menu, builder)) = menu_and_builder {
-                let weak = Rc::downgrade(state);
-                portal = portal
-                    .on_dismiss(move |_| {
-                        if let Some(state) = weak.upgrade() {
-                            state.hide();
-                        }
-                    })
-                    .anchor_rect(Rect::from_origin_size(
-                        menu.anchors.primary_anchor,
-                        Size::ZERO,
-                    ));
-                // Flutter `_SelectionToolbarWrapper`: a press on the menu is
-                // inside the field's tap region. Retain one actual Builder
-                // so portal placement does not rebuild unaltered artwork.
-                let content = Widget::from(crate::Builder::new(move |context| {
-                    crate::TextFieldTapRegion::new(builder(context, &menu)).into()
-                }));
-                portal = portal.overlay_child_layout_builder(move |_, _| content.clone());
-            }
+            let portal =
+                editable_toolbar_portal(state, context_builder.as_ref(), spell_builder.as_ref());
             Stack::new([
                 child(state.clone()),
                 Positioned::builder()
@@ -802,6 +771,48 @@ pub(crate) fn with_editable_toolbars(
         },
         false,
     )
+}
+
+
+pub(crate) fn editable_toolbar_portal(
+    state: &Rc<TextContextMenuState>,
+    context_builder: Option<&EditableTextContextMenuBuilder>,
+    spell_builder: Option<&EditableTextContextMenuBuilder>,
+) -> OverlayPortal {
+    let menu_and_builder = state.menu.borrow().clone().and_then(|menu| {
+        let builder = if menu.spell_check_span.is_some() {
+            spell_builder
+        } else {
+            context_builder
+        };
+        builder.map(|builder| (menu, builder.clone()))
+    });
+    let mut portal = OverlayPortal::new(SizedBox::shrink())
+        .role(TransientRole::ContextMenu)
+        .show(menu_and_builder.is_some());
+    // The dismiss hook and overlay are only needed while the menu
+    // shows; a hidden menu costs a field no closures per build.
+    if let Some((menu, builder)) = menu_and_builder {
+        let weak = Rc::downgrade(state);
+        portal = portal
+            .on_dismiss(move |_| {
+                if let Some(state) = weak.upgrade() {
+                    state.hide();
+                }
+            })
+            .anchor_rect(Rect::from_origin_size(
+                menu.anchors.primary_anchor,
+                Size::ZERO,
+            ));
+        // Flutter `_SelectionToolbarWrapper`: a press on the menu is
+        // inside the field's tap region. Retain one actual Builder
+        // so portal placement does not rebuild unaltered artwork.
+        let content = Widget::from(crate::Builder::new(move |context| {
+            crate::TextFieldTapRegion::new(builder(context, &menu)).into()
+        }));
+        portal = portal.overlay_child_layout_builder(move |_, _| content.clone());
+    }
+    portal
 }
 
 /// Flutter's `DesktopTextSelectionToolbarLayoutDelegate`: the toolbar's

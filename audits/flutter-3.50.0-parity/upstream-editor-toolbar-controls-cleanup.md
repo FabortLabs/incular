@@ -16,12 +16,22 @@ its registration, and disallows reopening from the stale handle.
 Live updates that keep a menu's configuration present still reuse
 its retained builder and state. All 26 focused native cases passed.
 
-This registration is partial. Removing the optional overlay wrappers
-currently remounts Incular's underlying editor when the same Flutter
-EditableTextState remains mounted. The application FocusNode is
-reattached, but that is not retained editor identity. The stricter
-native check is opt-in and reproduces the remaining gap without
-marking the ordinary toolbar cleanup test as failing.
+This registration is paired at the behavior level. The original strict
+native check failed in both directions: replacing the optional overlay
+wrappers created a different mounted editor even though focus and the
+input connection could already survive. Toolbars, handles and magnifiers
+now mount in a separate zero-sized child of the existing editor, rather
+than replacing or reparenting the editor. A bare editor still has no
+overlay subtree. The native tests assert the same element and render IDs
+when controls disappear and when they are added; those assertions are
+always enabled.
+
+An additional fixture gives two keyed editors the same controller and an
+inline widget span each. Their menu states are independent. Removing the
+focused editor's open toolbar keeps both editors and the inline widget at
+their existing identities and bounds, preserves focus, and retains both
+inline paint commands. The separate overlay is outside the editable's
+inline scroll transform and clip.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
@@ -30,8 +40,6 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_editable_controls_cleanup --test flutter350_editable_scroll_overlay \
   --test text_toolbar -- --test-threads=1
-INCULAR_TEST_REQUIRE_RETAINED_EDITABLE_CONTROLS=1 cargo test --locked --offline -j1 \
-  -p incular-runtime --test flutter350_editable_controls_cleanup -- --test-threads=1
 ```
 
 ## An unfinished composition must keep its client
@@ -61,10 +69,10 @@ control update, sees no new attachment, clear, hide, or show, then
 accepts the Japanese commit on the original ID. A separate native
 driver starts an uncommitted preedit, adds selection controls, and
 verifies the same preedit remains live and commits.
-All 53 focused runtime checks passed, including retiring stale clients
-on real focus or editing-model changes. The underlying
-render element still remounts; the stricter opt-in identity check
-remains red. The authored probe does not add an original registration.
+The reattachment fallback still applies to real structural replacements,
+but no reattachment is needed when only controls change. The original
+Flutter registration and authored IME probe passed again. The latter
+does not add an original registration.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
@@ -74,3 +82,10 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_text_input_lifecycle --test flutter350_full_text_input_channel \
   -- --test-threads=1
 ```
+
+
+The focused regression pass covers toolbar lifecycle, inline text spans,
+scroll overlays, magnifiers, real editor replacement and the typed input
+channel, in addition to the editor identity tests above.
+
+The final serial run passed 100 native tests across those 12 focused targets.

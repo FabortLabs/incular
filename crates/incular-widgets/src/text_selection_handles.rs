@@ -40,7 +40,7 @@ impl TextSelectionHandleLayout {
         Self { size, anchor }
     }
 
-    fn standard(handle_type: SelectionHandleType) -> Self {
+    pub(crate) fn standard(handle_type: SelectionHandleType) -> Self {
         let anchor = match handle_type {
             SelectionHandleType::Collapsed => Offset::new(SELECTION_HANDLE_SIZE / 2., -4.),
             SelectionHandleType::Left => Offset::new(SELECTION_HANDLE_SIZE, 0.),
@@ -275,7 +275,7 @@ impl RetainedState for TextSelectionHandlesState {
 }
 
 impl TextSelectionHandlesState {
-    fn new(revision: Rc<Cell<u64>>, collapsed_layout: TextSelectionHandleLayout) -> Self {
+    pub(crate) fn new(revision: Rc<Cell<u64>>, collapsed_layout: TextSelectionHandleLayout) -> Self {
         Self {
             handles: RefCell::new(None),
             collapsed_layout: Cell::new(collapsed_layout),
@@ -335,7 +335,7 @@ impl TextSelectionHandlesState {
         self.magnifier.borrow().clone()
     }
 
-    fn configure_magnifier(&self, enabled: bool) {
+    pub(crate) fn configure_magnifier(&self, enabled: bool) {
         let mut magnifier = self.magnifier.borrow_mut();
         if enabled {
             magnifier.get_or_insert_with(|| Rc::new(
@@ -453,63 +453,7 @@ pub(crate) fn with_text_selection_handles(
     Widget::retained_builder(
         move |revision| TextSelectionHandlesState::new(revision, collapsed_layout),
         move |state, _, _| {
-            state.collapsed_layout.set(collapsed_layout);
-            state.configure_individual(matches!(builder, HandleOverlayBuilder::Individual(_)));
-            state.configure_magnifier(magnifier.has_builder());
-            let handles = state.handles();
-            let lens = state.magnifier().and_then(|state| state.overlay(&magnifier));
-            let mut portal = OverlayPortal::new(SizedBox::shrink())
-                .role(TransientRole::ContextMenu)
-                .show(handles.is_some() || lens.is_some());
-            if handles.is_some() || lens.is_some() {
-                let builder = builder.clone();
-                let opacities = state.individual_fades.borrow().as_ref().map(|(start, end)| {
-                    (start.controller.clone(), end.controller.clone())
-                });
-                let handles_in_lens = magnifier.displays_handles_in_magnifier();
-                // Placement may run more than once to settle overlay
-                // geometry. Reuse the logical builder during those passes.
-                let content = Widget::from(crate::Builder::new(move |context| {
-                    let handles = handles.map(|handles| {
-                        // A handle belongs to its editor's tap region.
-                        let child = match (&builder, &opacities) {
-                            (HandleOverlayBuilder::Together(build), _) => build(context, &handles),
-                            (HandleOverlayBuilder::Individual(build), Some((start, end))) => {
-                                let mut children = Vec::with_capacity(2);
-                                children.push(Widget::from(Opacity::controlled(
-                                    start.clone(), build(context, &handles.start),
-                                )));
-                                if let Some(handle) = handles.end {
-                                    children.push(Widget::from(Opacity::controlled(
-                                        end.clone(), build(context, &handle),
-                                    )));
-                                }
-                                Stack::new(children).fit(StackFit::Passthrough)
-                                    .clip_behavior(Clip::None).into()
-                            }
-                            (HandleOverlayBuilder::Individual(_), None) => unreachable!(),
-                        };
-                        Widget::from(crate::TextFieldTapRegion::new(child))
-                    });
-                    match (handles, lens.clone()) {
-                        (Some(handles), Some(lens)) => {
-                            // A backdrop lens samples what precedes it. Keep
-                            // both overlays in one stack so opening order
-                            // cannot determine whether the knobs are sampled.
-                            let children = if handles_in_lens {
-                                [handles, lens]
-                            } else {
-                                [lens, handles]
-                            };
-                            Stack::new(children).fit(StackFit::Passthrough)
-                                .clip_behavior(Clip::None).into()
-                        }
-                        (Some(widget), None) | (None, Some(widget)) => widget,
-                        (None, None) => SizedBox::shrink().into(),
-                    }
-                }));
-                portal = portal.overlay_child_layout_builder(move |_, _| content.clone());
-            }
+            let portal = editable_handles_portal(state, &builder, collapsed_layout, &magnifier);
             Stack::new([
                 child(state.clone()),
                 Positioned::builder()
@@ -527,4 +471,70 @@ pub(crate) fn with_text_selection_handles(
         },
         false,
     )
+}
+
+pub(crate) fn editable_handles_portal(
+    state: &TextSelectionHandlesState,
+    builder: &HandleOverlayBuilder,
+    collapsed_layout: TextSelectionHandleLayout,
+    magnifier: &crate::TextMagnifierConfiguration,
+) -> OverlayPortal {
+    state.collapsed_layout.set(collapsed_layout);
+    state.configure_individual(matches!(builder, HandleOverlayBuilder::Individual(_)));
+    state.configure_magnifier(magnifier.has_builder());
+    let handles = state.handles();
+    let lens = state.magnifier().and_then(|state| state.overlay(magnifier));
+    let mut portal = OverlayPortal::new(SizedBox::shrink())
+        .role(TransientRole::ContextMenu)
+        .show(handles.is_some() || lens.is_some());
+    if handles.is_some() || lens.is_some() {
+        let builder = builder.clone();
+        let opacities = state.individual_fades.borrow().as_ref().map(|(start, end)| {
+            (start.controller.clone(), end.controller.clone())
+        });
+        let handles_in_lens = magnifier.displays_handles_in_magnifier();
+        // Placement may run more than once to settle overlay
+        // geometry. Reuse the logical builder during those passes.
+        let content = Widget::from(crate::Builder::new(move |context| {
+            let handles = handles.map(|handles| {
+                // A handle belongs to its editor's tap region.
+                let child = match (&builder, &opacities) {
+                    (HandleOverlayBuilder::Together(build), _) => build(context, &handles),
+                    (HandleOverlayBuilder::Individual(build), Some((start, end))) => {
+                        let mut children = Vec::with_capacity(2);
+                        children.push(Widget::from(Opacity::controlled(
+                            start.clone(), build(context, &handles.start),
+                        )));
+                        if let Some(handle) = handles.end {
+                            children.push(Widget::from(Opacity::controlled(
+                                end.clone(), build(context, &handle),
+                            )));
+                        }
+                        Stack::new(children).fit(StackFit::Passthrough)
+                            .clip_behavior(Clip::None).into()
+                    }
+                    (HandleOverlayBuilder::Individual(_), None) => unreachable!(),
+                };
+                Widget::from(crate::TextFieldTapRegion::new(child))
+            });
+            match (handles, lens.clone()) {
+                (Some(handles), Some(lens)) => {
+                    // A backdrop lens samples what precedes it. Keep
+                    // both overlays in one stack so opening order
+                    // cannot determine whether the knobs are sampled.
+                    let children = if handles_in_lens {
+                        [handles, lens]
+                    } else {
+                        [lens, handles]
+                    };
+                    Stack::new(children).fit(StackFit::Passthrough)
+                        .clip_behavior(Clip::None).into()
+                }
+                (Some(widget), None) | (None, Some(widget)) => widget,
+                (None, None) => SizedBox::shrink().into(),
+            }
+        }));
+        portal = portal.overlay_child_layout_builder(move |_, _| content.clone());
+    }
+    portal
 }

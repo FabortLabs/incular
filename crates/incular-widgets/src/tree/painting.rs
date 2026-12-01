@@ -817,7 +817,8 @@ impl WidgetTree {
                     }));
                 }
             }
-            node.object.layers.set_render_children(&mut self.compositor, node.object.kind(), layers);
+            let overlay = super::reconciliation::editable_overlay_child_layer(&self.renders, node);
+            node.object.layers.set_render_children(&mut self.compositor, node.object.kind(), layers, overlay);
         }
     }
 

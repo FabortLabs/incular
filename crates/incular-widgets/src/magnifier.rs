@@ -192,33 +192,22 @@ impl TextMagnifierState {
     }
 }
 
-pub(crate) fn with_text_magnifier(
-    child: impl Fn(Rc<TextMagnifierState>) -> Widget + 'static,
-    configuration: TextMagnifierConfiguration,
-) -> Widget {
-    use crate::{OverlayPortal, Positioned, StackFit, TransientRole};
+pub(crate) fn editable_magnifier_portal(
+    state: &TextMagnifierState,
+    configuration: &TextMagnifierConfiguration,
+) -> crate::OverlayPortal {
+    use crate::{OverlayPortal, TransientRole};
 
-    Widget::retained_builder(
-        TextMagnifierState::new,
-        move |state, _, _| {
-            let overlay = state.overlay(&configuration);
-            let mut portal = OverlayPortal::new(SizedBox::shrink())
-                .role(TransientRole::Tooltip)
-                .show(overlay.is_some());
-            if let Some(overlay) = overlay {
-                portal = portal.overlay_child_layout_builder(move |_, _| overlay.clone());
-            }
-            Stack::new([
-                child(state.clone()),
-                Positioned::new(portal).left(0.).top(0.).width(0.).height(0.).into(),
-            ])
-            .fit(StackFit::Passthrough)
-            .clip_behavior(Clip::None)
-            .into()
-        },
-        false,
-    )
+    let overlay = state.overlay(configuration);
+    let mut portal = OverlayPortal::new(SizedBox::shrink())
+        .role(TransientRole::Tooltip)
+        .show(overlay.is_some());
+    if let Some(overlay) = overlay {
+        portal = portal.overlay_child_layout_builder(move |_, _| overlay.clone());
+    }
+    portal
 }
+
 
 type MagnifierOverlayBuilder = Rc<dyn for<'a> Fn(&crate::BuildContext<'a>) -> Widget>;
 

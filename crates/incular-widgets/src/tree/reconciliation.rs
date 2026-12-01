@@ -11,6 +11,17 @@ use crate::overscroll_indicator::ScrollOverscrollIndicator;
 use crate::scroll_behavior::OverscrollStyle;
 use crate::scrolling::SliverKeepAliveSource;
 
+pub(super) fn editable_overlay_child_layer(
+    renders: &incular_core::Arena<RenderNode>,
+    node: &RenderNode,
+) -> Option<incular_rendering::LayerId> {
+    if !matches!(node.object.kind(), RenderKind::TextField(field) if field.has_editable_overlays) {
+        return None;
+    }
+    let tail = node.children.last()?;
+    Some(renders.get(tail.0)?.object.layers.root)
+}
+
 fn uses_primary_scope(kind: &RenderKind) -> bool {
     matches!(kind, RenderKind::Scroll { uses_primary_scope: true, .. })
         || matches!(kind, RenderKind::SliverViewport { config } if config.uses_primary_scope)
@@ -963,7 +974,7 @@ impl WidgetTree {
         let mut root = None;
         while let Some(next) = work.pop() {
             match next {
-                MountWork::Create { parent, widget } => {
+                MountWork::Create { parent, mut widget } => {
                     // A global key already owned elsewhere moves that
                     // element here instead of mounting a new one.
                     if let Some(owner) = parent
@@ -978,6 +989,7 @@ impl WidgetTree {
                         continue;
                     }
                     self.claim_global_key(&widget)?;
+                    super::editable_overlays::prepare(&mut widget, None);
                     let children = widget
                         .children_refs()
                         .into_iter()
@@ -1377,6 +1389,16 @@ impl WidgetTree {
             .ok_or(TreeError::MissingElement(id))?
             .widget
             .clone();
+        let mut prepared_overlay_widget;
+        let widget = if matches!(widget.kind(), WidgetKind::TextField(spec) if spec.overlay_config.is_some())
+            || matches!(old.kind(), WidgetKind::TextField(spec) if spec.mounted_overlays.is_some())
+        {
+            prepared_overlay_widget = widget.clone();
+            super::editable_overlays::prepare(&mut prepared_overlay_widget, Some(&old));
+            &prepared_overlay_widget
+        } else {
+            widget
+        };
         let resolved_focus = owned_focus_permission(widget).map(|_| {
             let mut mounted = widget.clone();
             instantiate_owned_focus_node(&mut mounted, Some(&old));
@@ -3817,6 +3839,7 @@ impl WidgetTree {
                         );
                         slot.dispose();
                     }
+                    super::editable_overlays::dispose(&element.widget);
                     let group = element.widget.autofill_action();
                     let completion = group.filter(|_| {
                         !ancestor_group_removed
@@ -4402,7 +4425,8 @@ impl WidgetTree {
             _ => {}
         }
         if !measuring_sliver || !scoped {
-            object.layers.set_render_children(&mut self.compositor, object.kind(), child_layers);
+            let overlay = editable_overlay_child_layer(&self.renders, node);
+            object.layers.set_render_children(&mut self.compositor, object.kind(), child_layers, overlay);
         }
         // Do not move pictures out of retained clip/opacity scopes for
         // intermediate measurements. The final layout assigns their layers;

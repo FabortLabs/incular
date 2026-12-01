@@ -1103,7 +1103,7 @@ impl WidgetTree {
         {
             *order = next;
         }
-        surface.set_render_children(&mut self.compositor, &kind, layers);
+        surface.set_render_children(&mut self.compositor, &kind, layers, None);
         self.mark_render_semantics(id, SemanticsDirty::Subtree);
     }
 
