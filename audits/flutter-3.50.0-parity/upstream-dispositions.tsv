@@ -6114,10 +6114,10 @@ packages/flutter/test/widgets/navigator_test.dart	6432	Navigator focus restorati
 packages/flutter/test/widgets/platform_view_test.dart	50	Focus change reports error when channel fails	paired-match	upstream-darwin-platform-view-focus.md
 packages/flutter/test/widgets/platform_view_test.dart	2310	UiKitView can take input focus	paired-match	upstream-darwin-platform-view-focus.md
 packages/flutter/test/widgets/platform_view_test.dart	2360	UiKitView sends TextInput.setPlatformViewClient when focused	paired-match	upstream-darwin-platform-view-focus.md
-packages/flutter/test/widgets/platform_view_test.dart	2399	FocusNode is disposed on UIView dispose	partial-match	upstream-darwin-platform-view-focus.md
+packages/flutter/test/widgets/platform_view_test.dart	2399	FocusNode is disposed on UIView dispose	paired-match	upstream-darwin-platform-view-focus.md#owned-focus-disposal-with-live-clones
 packages/flutter/test/widgets/platform_view_test.dart	3186	AppKitView can take input focus	paired-match	upstream-darwin-platform-view-focus.md
 packages/flutter/test/widgets/platform_view_test.dart	3236	AppKitView sends TextInput.setPlatformViewClient when focused	paired-match	upstream-darwin-platform-view-focus.md
-packages/flutter/test/widgets/platform_view_test.dart	3275	FocusNode is disposed on UIView dispose	partial-match	upstream-darwin-platform-view-focus.md
+packages/flutter/test/widgets/platform_view_test.dart	3275	FocusNode is disposed on UIView dispose	paired-match	upstream-darwin-platform-view-focus.md#owned-focus-disposal-with-live-clones
 packages/flutter/test/widgets/semantics_event_test.dart	9	SemanticsEvent.toString	reference-ran-incular-open	upstream-semantics-event-map.md
 packages/flutter/test/widgets/semantics_event_test.dart	18	SemanticsEvent.toMap	reference-ran-incular-open	upstream-semantics-event-map.md
 packages/flutter/test/widgets/semantics_event_test.dart	29	FocusSemanticEvent.toMap	paired-match	upstream-semantics-event-map.md

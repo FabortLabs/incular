@@ -852,7 +852,7 @@ const APPKIT_VIEW: u8 = 2;
 
 struct OwnedPlatformViewMount<const KIND: u8> {
     controller: RefCell<Option<PlatformViewController>>,
-    focus: RefCell<FocusNode>,
+    focus: RefCell<Option<FocusNode>>,
     creation_changed: Option<DependencySource>,
 }
 
@@ -862,6 +862,9 @@ impl<const KIND: u8> crate::tree::RetainedState for OwnedPlatformViewMount<KIND>
     fn dispose(&self) {
         if let Some(controller) = self.controller.borrow_mut().take() {
             controller.dispose();
+        }
+        if let Some(focus) = self.focus.take() {
+            focus.dispose();
         }
     }
 
@@ -874,7 +877,7 @@ impl OwnedPlatformView {
         Widget::mount_scoped_builder(
             |_| OwnedPlatformViewMount::<KIND> {
                 controller: RefCell::new(None),
-                focus: RefCell::new(FocusNode::new()),
+                focus: RefCell::new(None),
                 creation_changed: (KIND != ANDROID_VIEW).then(DependencySource::default),
             },
             move |mounted, context| {
@@ -889,8 +892,8 @@ impl OwnedPlatformView {
                     if let Some(old) = active.take() {
                         old.dispose();
                     }
-                    if KIND != ANDROID_VIEW {
-                        *mounted.focus.borrow_mut() = FocusNode::new();
+                    if KIND != ANDROID_VIEW && let Some(focus) = mounted.focus.take() {
+                        focus.dispose();
                     }
                 }
                 let controller = active.get_or_insert_with(|| {
@@ -927,8 +930,9 @@ impl OwnedPlatformView {
                         .into();
                     }
                 }
+                let focus = mounted.focus.borrow_mut().get_or_insert_with(FocusNode::new).clone();
                 PlatformViewSurface::new(controller.clone())
-                    .focus_node(mounted.focus.borrow().clone())
+                    .focus_node(focus)
                     .hit_test_behavior(value.hit_test_behavior)
                     .gesture_recognizers(value.gesture_recognizers.iter().cloned())
                     .into()

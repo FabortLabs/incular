@@ -184,7 +184,8 @@ impl<E> NodeKeyEventHandler<E> {
 
 struct FocusState {
     #[cfg(debug_assertions)]
-    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+    allocation: Cell<Option<incular_core::memory::allocations::ObjectLifetime>>,
+    disposed: Cell<bool>,
     debug_label: RefCell<Option<Rc<str>>>,
     scope_owner: Option<Weak<FocusScopeState>>,
     host_enclosing_scope: RefCell<Option<Weak<FocusScopeState>>>,
@@ -274,6 +275,9 @@ impl FocusState {
     }
 
     fn notify(&self) {
+        if self.disposed.get() {
+            return;
+        }
         self.revision.set(
             self.revision
                 .get()
@@ -309,9 +313,10 @@ impl FocusNode {
         Self {
             state: Rc::new(FocusState {
                 #[cfg(debug_assertions)]
-                _allocation: scope_owner.is_none().then(|| {
+                allocation: Cell::new(scope_owner.is_none().then(|| {
                     incular_core::memory::allocations::ObjectLifetime::new("widgets", "FocusNode")
-                }),
+                })),
+                disposed: Cell::new(false),
                 debug_label: RefCell::new(None),
                 scope_owner,
                 host_enclosing_scope: RefCell::new(None),
@@ -344,6 +349,33 @@ impl FocusNode {
         Self::default()
     }
 
+    /// Ends the lifetime of this owned node, including every clone.
+    ///
+    /// Disposal releases keyboard handlers and prevents future requests
+    /// and notifications. It is idempotent. A mounted tree settles fallback
+    /// focus at its next update. Merely unmounting a widget that borrows an
+    /// application-owned node does not dispose it.
+    pub fn dispose(&self) {
+        let state = &self.state;
+        if state.disposed.replace(true) {
+            return;
+        }
+        self.unfocus_with_disposition(UnfocusDisposition::PreviouslyFocusedChild);
+        self.apply_host_focus(false);
+        let typed = state.key_event_handler.borrow_mut().take();
+        let raw = state.raw_key_handler.borrow_mut().take();
+        drop((typed, raw));
+        state.schedule_host_frame();
+        #[cfg(debug_assertions)]
+        drop(state.allocation.take());
+    }
+
+    /// Whether the owning code has ended this node's lifetime.
+    #[must_use]
+    pub fn is_disposed(&self) -> bool {
+        self.state.disposed.get()
+    }
+
     /// A diagnostic name; it does not change focus or accessibility.
     #[must_use]
     pub fn debug_label(&self) -> Option<Rc<str>> {
@@ -369,13 +401,17 @@ impl FocusNode {
 
     /// Replaces the node-owned callback for the deprecated raw-key route.
     pub fn set_on_key(&self, handler: Option<crate::FocusRawKeyEventHandler>) {
-        *self.state.raw_key_handler.borrow_mut() = handler.map(NodeKeyEventHandler::External);
+        if !self.is_disposed() {
+            *self.state.raw_key_handler.borrow_mut() = handler.map(NodeKeyEventHandler::External);
+        }
     }
 
     /// Replaces the node-owned callback. A regular mounted Focus widget
     /// installs its own value when it next updates.
     pub fn set_on_key_event(&self, handler: Option<crate::FocusKeyEventHandler>) {
-        *self.state.key_event_handler.borrow_mut() = handler.map(NodeKeyEventHandler::External);
+        if !self.is_disposed() {
+            *self.state.key_event_handler.borrow_mut() = handler.map(NodeKeyEventHandler::External);
+        }
     }
 
     /// Mirrors a mounted widget's callback without creating a cycle when
@@ -386,6 +422,9 @@ impl FocusNode {
         typed: Option<&crate::FocusKeyEventHandler>,
         raw: Option<&crate::FocusRawKeyEventHandler>,
     ) {
+        if self.is_disposed() {
+            return;
+        }
         *self.state.key_event_handler.borrow_mut() =
             typed.map(|handler| NodeKeyEventHandler::Mounted(Rc::downgrade(handler)));
         *self.state.raw_key_handler.borrow_mut() =
@@ -395,8 +434,13 @@ impl FocusNode {
     /// Subscribes to focus and focus-property changes.
     #[must_use]
     pub fn observe(&self, callback: impl Fn() + 'static) -> FocusNodeSubscription {
+        let state = Rc::downgrade(&self.state);
         FocusNodeSubscription {
-            _subscription: self.state.changes.subscribe((), callback),
+            _subscription: self.state.changes.subscribe((), move || {
+                if state.upgrade().is_some_and(|state| !state.disposed.get()) {
+                    callback();
+                }
+            }),
         }
     }
 
@@ -713,6 +757,9 @@ impl FocusNode {
     /// the other nodes on the path to primary focus.
     #[doc(hidden)]
     pub fn set_host_focus_state_silent(&self, primary: bool, descendant: bool) -> bool {
+        let live = !self.is_disposed();
+        let primary = primary && live;
+        let descendant = descendant && live;
         if primary {
             self.clear_pending_focus_request();
         }
@@ -746,7 +793,7 @@ impl FocusNode {
     }
     fn locally_can_request_focus(&self) -> bool {
         self.state.changes.track();
-        self.state.enabled.get() && self.state.can_request_focus.get()
+        !self.is_disposed() && self.state.enabled.get() && self.state.can_request_focus.get()
     }
 
     #[must_use]
@@ -768,7 +815,7 @@ impl FocusNode {
 
     #[must_use]
     pub fn is_enabled(&self) -> bool {
-        self.state.enabled.get()
+        !self.is_disposed() && self.state.enabled.get()
     }
     pub fn set_skip_traversal(&self, skip: bool) {
         if self.state.skip_traversal.replace(skip) != skip {

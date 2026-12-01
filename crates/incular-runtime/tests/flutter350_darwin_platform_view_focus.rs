@@ -195,6 +195,7 @@ fn replacing_the_uikit_factory_detaches_the_old_focus_node() {
     runtime.schedule_update(root, view("replacement")).unwrap();
     frame(&mut runtime);
     assert!(!original.has_primary_focus());
+    assert!(original.is_disposed());
     let commands = runtime.take_platform_view_commands();
     assert!(commands.contains(&PlatformViewCommand::Dispose { id: first }));
     let replacement = commands
@@ -224,6 +225,136 @@ fn replacing_the_uikit_factory_detaches_the_old_focus_node() {
         .clone()
         .unwrap();
     assert_ne!(fresh, original);
+    assert!(!fresh.is_disposed());
     assert!(!fresh.has_focus());
     assert!(!original.has_focus());
+}
+
+fn disposes_owned_focus(platform: TargetPlatform) {
+    use incular_core::memory::allocations::{MemoryAllocations, ObjectEventKind};
+    use std::{cell::RefCell, rc::Rc};
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = MemoryAllocations::current().add_listener({
+        let events = events.clone();
+        move |event| {
+            if event.library == "widgets" && event.class_name == "FocusNode" {
+                events.borrow_mut().push((event.id, event.kind));
+            }
+        }
+    });
+    let view: Widget = match platform {
+        TargetPlatform::Ios => UiKitView::new("webview")
+            .layout_direction(TextDirection::Ltr)
+            .into(),
+        TargetPlatform::MacOs => AppKitView::new("webview")
+            .layout_direction(TextDirection::Ltr)
+            .into(),
+        _ => unreachable!(),
+    };
+    let slot = |child| -> Widget { SizedBox::new().width(200.).height(100.).child(child).into() };
+    let mut runtime = Runtime::new(slot(view)).unwrap();
+    runtime.set_text_target_platform(platform);
+    frame(&mut runtime);
+    let id = runtime.take_platform_view_commands()[0].id();
+    assert!(
+        events.borrow().is_empty(),
+        "no focus allocation before native creation"
+    );
+    event(&mut runtime, PlatformViewHostEvent::Created(id));
+    frame(&mut runtime);
+    let _ = runtime.take_platform_view_commands();
+    let node = runtime.tree().platform_view_placements()[0]
+        .focus_node
+        .clone()
+        .unwrap();
+    let allocated = events.borrow().clone();
+    if cfg!(debug_assertions) {
+        assert!(matches!(
+            allocated.as_slice(),
+            [(_, ObjectEventKind::Created)]
+        ));
+    }
+    assert!(node.can_request_focus());
+    assert!(!node.is_disposed());
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, slot(SizedBox::shrink().into()))
+        .unwrap();
+    frame(&mut runtime);
+
+    if let [(identity, ObjectEventKind::Created)] = allocated.as_slice() {
+        assert_eq!(
+            events.borrow().as_slice(),
+            [
+                (*identity, ObjectEventKind::Created),
+                (*identity, ObjectEventKind::Disposed),
+            ],
+            "disposal must be observable while a clone of the focus node is still held",
+        );
+    }
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::Dispose { id }]
+    );
+    assert!(runtime.tree().platform_view_placements().is_empty());
+    assert!(node.is_disposed());
+    assert!(!node.can_request_focus());
+    node.set_enabled(true);
+    node.request_focus();
+    event(&mut runtime, PlatformViewHostEvent::Focused(id));
+    frame(&mut runtime);
+    assert!(!node.has_pending_focus_request() && !node.has_focus());
+    assert!(runtime.take_platform_view_commands().is_empty());
+    node.dispose();
+    drop(node);
+    if cfg!(debug_assertions) {
+        assert_eq!(
+            events.borrow().len(),
+            2,
+            "final clone drop must not dispose again"
+        );
+    }
+}
+
+#[test]
+fn uikit_disposes_owned_focus_even_while_observed() {
+    disposes_owned_focus(TargetPlatform::Ios);
+}
+
+#[test]
+fn appkit_disposes_owned_focus_even_while_observed() {
+    disposes_owned_focus(TargetPlatform::MacOs);
+}
+
+#[test]
+fn an_application_owned_focus_node_survives_normal_widget_unmount() {
+    let app_node = FocusNode::new();
+    let scene = |show| -> Widget {
+        let child = SizedBox::shrink();
+        let child: Widget = if show {
+            Focus::new(child).node(app_node.clone()).into()
+        } else {
+            child.into()
+        };
+        SizedBox::expand().child(child).into()
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    frame(&mut runtime);
+    app_node.request_focus();
+    frame(&mut runtime);
+    assert!(app_node.has_primary_focus());
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(false)).unwrap();
+    frame(&mut runtime);
+    assert!(!app_node.has_focus());
+    assert!(!app_node.is_disposed() && app_node.can_request_focus());
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(true)).unwrap();
+    frame(&mut runtime);
+    app_node.request_focus();
+    frame(&mut runtime);
+    assert!(app_node.has_primary_focus());
 }
