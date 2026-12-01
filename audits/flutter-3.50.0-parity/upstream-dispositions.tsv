@@ -8198,3 +8198,9 @@ packages/flutter/test/widgets/text_golden_test.dart	196	Text Fade	paired-mismatc
 packages/flutter/test/widgets/text_golden_test.dart	1156	Text TextHeightBehavior	paired-mismatch	upstream-original-text-goldens.md
 packages/flutter/test/widgets/text_golden_test.dart	385	Decoration thickness	paired-mismatch	upstream-original-text-goldens.md
 packages/flutter/test/widgets/text_golden_test.dart	416	Decoration thickness	paired-mismatch	upstream-original-text-goldens.md
+packages/flutter/test/widgets/text_golden_test.dart	451	Text Inline widget	paired-mismatch	upstream-original-inline-text-goldens.md
+packages/flutter/test/widgets/text_golden_test.dart	676	Text Inline widget baseline	paired-mismatch	upstream-original-inline-text-goldens.md
+packages/flutter/test/widgets/text_golden_test.dart	772	Text Inline widget aboveBaseline	paired-mismatch	upstream-original-inline-text-goldens.md
+packages/flutter/test/widgets/text_golden_test.dart	868	Text Inline widget belowBaseline	paired-mismatch	upstream-original-inline-text-goldens.md
+packages/flutter/test/widgets/text_golden_test.dart	964	Text Inline widget top	paired-mismatch	upstream-original-inline-text-goldens.md
+packages/flutter/test/widgets/text_golden_test.dart	1060	Text Inline widget middle	paired-mismatch	upstream-original-inline-text-goldens.md
