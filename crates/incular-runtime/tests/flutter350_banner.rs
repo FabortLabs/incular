@@ -97,3 +97,183 @@ fn bare_and_checked_banners_accept_zero_area() {
         assert_eq!(tree.element_bounds(id).unwrap().size, Size::ZERO);
     }
 }
+
+fn assert_independent_shadow(list: &DisplayList, ink: Color, sigma: f32, banner_fill: bool) {
+    use incular_rendering::BlurProfile;
+    let entries = list.commands();
+    let blur_index = entries
+        .iter()
+        .enumerate()
+        .find_map(|(index, item)| {
+            let PaintCommand::PushBlur { blur, profile, .. } = item else {
+                return None;
+            };
+            assert!((blur.sigma_x - sigma).abs() < 0.0001);
+            assert!((blur.sigma_y - sigma).abs() < 0.0001);
+            // A rotated mask is not eligible for a device-axis rectangle fast path.
+            assert_eq!(*profile, BlurProfile::Gaussian);
+            Some(index)
+        })
+        .expect("independent rectangle mask filter");
+    let end = blur_index
+        + 1
+        + entries[blur_index + 1..]
+            .iter()
+            .position(|item| matches!(item, PaintCommand::PopEffect))
+            .expect("mask blur is closed");
+    let [
+        PaintCommand::PushTransform { transform },
+        PaintCommand::Rect { rect, color },
+        PaintCommand::PopTransform,
+    ] = &entries[blur_index + 1..end]
+    else {
+        panic!("the blur source must contain one colored rectangle and no text");
+    };
+    assert_eq!((*rect, *color), (banner_rect(), ink));
+    assert_eq!(
+        *transform,
+        Transform::translation(Offset::new(800., 0.)).then(Transform::rotation(FRAC_PI_4)),
+    );
+    assert_eq!(entries[end + 1..].iter().any(
+        |item| matches!(item, PaintCommand::Rect { rect, color } if *rect == banner_rect() && *color == INK)
+    ), banner_fill);
+    assert!(entries[end + 1..].iter().any(
+        |item| matches!(item, PaintCommand::GlyphRun { color, .. } if *color == Color::WHITE)
+    ));
+}
+
+#[test]
+fn the_default_banner_and_widgets_app_use_the_same_separate_shadow() {
+    use incular_widgets::WidgetsApp;
+    let size = Size::new(800., 600.);
+    let wrappers = [
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            Banner::new("Hello", BannerLocation::TopEnd),
+        )),
+        WidgetsApp::new(Widget::box_(size, Color::WHITE)).into(),
+    ];
+    for wrapper in wrappers {
+        let list = render(wrapper, size);
+        assert_independent_shadow(&list, Color::rgba(0, 0, 0, 127), 6. * 0.57735 + 0.5, true);
+    }
+    let application = WidgetsApp::new(Widget::box_(size, Color::WHITE)).checked_mode_banner(false);
+    let list = render(application, size);
+    assert!(
+        !list
+            .commands()
+            .iter()
+            .any(|item| matches!(item, PaintCommand::Rect { color, .. } if *color == INK))
+    );
+}
+
+#[test]
+fn the_shadow_does_not_depend_on_fill_opacity_or_box_offset_and_spread() {
+    use incular_widgets::BoxShadow;
+    let ink = Color::rgba(0, 128, 0, 255);
+    let size = Size::new(800., 600.);
+    for fill in [INK, Color::TRANSPARENT] {
+        let list = render(
+            Directionality::new(
+                TextDirection::Ltr,
+                Banner::new("Shadow banner", BannerLocation::TopEnd)
+                    .color(fill)
+                    .shadow(BoxShadow::new(ink, Offset::new(13., -7.), 8., 22.)),
+            ),
+            size,
+        );
+        assert_independent_shadow(&list, ink, 8. * 0.57735 + 0.5, fill == INK);
+    }
+}
+
+#[test]
+fn the_banner_mask_has_the_same_owned_layer_lifetime_as_its_banner() {
+    use incular_widgets::{BlurStyle, BoxShadow};
+    let size = Size::new(800., 600.);
+    let view = Constraints::tight(size);
+    let at = Instant::now();
+    let blank = || Widget::box_(size, Color::WHITE);
+    let scene = |child| Widget::from(Directionality::new(TextDirection::Ltr, child));
+    let mut runtime = Runtime::new(scene(blank())).unwrap();
+    runtime.run_frame_at(view, at).unwrap();
+    let baseline = runtime.tree().compositor_diagnostics().layers;
+
+    for style in [
+        BlurStyle::Normal,
+        BlurStyle::Solid,
+        BlurStyle::Outer,
+        BlurStyle::Inner,
+    ] {
+        let mut shadow = BoxShadow::new(Color::rgba(0, 128, 0, 113), Offset::ZERO, 8., 0.);
+        shadow.blur_style = style;
+        let banner: Widget = Banner::new("Hello", BannerLocation::TopEnd)
+            .text_direction(TextDirection::Ltr)
+            .layout_direction(TextDirection::Ltr)
+            .shadow(shadow)
+            .child(blank())
+            .into();
+        let root = runtime.tree().root().unwrap();
+        runtime.schedule_update(root, scene(banner)).unwrap();
+        let (list, _) = runtime.run_frame_at(view, at).unwrap();
+        assert!(runtime.tree().compositor_diagnostics().layers > baseline);
+        assert_eq!(
+            list.commands()
+                .iter()
+                .filter(|item| matches!(item, PaintCommand::PushBlur { .. }))
+                .count(),
+            1
+        );
+        let expected = match style {
+            BlurStyle::Outer => Some(incular_rendering::BlendMode::DstOut),
+            BlurStyle::Inner => Some(incular_rendering::BlendMode::SrcIn),
+            _ => None,
+        };
+        if let Some(expected) = expected {
+            assert!(list.commands().iter().any(
+                |item| matches!(item, PaintCommand::PushBlend { mode, .. } if *mode == expected)
+            ));
+        }
+        let root = runtime.tree().root().unwrap();
+        runtime.schedule_update(root, scene(blank())).unwrap();
+        let (list, _) = runtime.run_frame_at(view, at).unwrap();
+        assert!(
+            !list
+                .commands()
+                .iter()
+                .any(|item| matches!(item, PaintCommand::PushBlur { .. }))
+        );
+        assert_eq!(runtime.tree().compositor_diagnostics().layers, baseline);
+    }
+}
+
+#[test]
+fn the_pinned_test_face_centers_the_banner_paragraph_at_the_reference_offset() {
+    use incular_text::TextEngine;
+    use incular_widgets::internal::WidgetTree;
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::with_system_fonts(false);
+    const FAMILY: &str = "Pinned Flutter test face for banner";
+    assert!(engine.register_font_bytes_as(FAMILY, std::fs::read(font).unwrap()));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let banner = Banner::new("Hello", BannerLocation::TopEnd);
+    let style = banner.text_style_value().clone().font_family(FAMILY);
+    let root = Directionality::new(TextDirection::Ltr, banner.text_style(style));
+    tree.mount(root.into()).unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let display = tree.paint();
+    let text_offset = display
+        .commands()
+        .windows(2)
+        .find_map(|commands| match commands {
+            [
+                PaintCommand::PushTransform { transform },
+                PaintCommand::GlyphRun { color, .. },
+            ] if *color == Color::WHITE => Some(transform.translation_offset()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(text_offset, Offset::new(-40., 29.));
+}

@@ -77,6 +77,7 @@ enum AttachmentSpec {
     Blur,
     Morphology,
     DropShadow,
+    BannerShadow { style: crate::BlurStyle, blurred: bool },
     Paragraph { shadow: bool },
     Editable,
     ColorFilter,
@@ -144,7 +145,14 @@ impl LayerSpec {
             WidgetKind::Opacity { .. } => AttachmentSpec::Opacity,
             WidgetKind::Blur { enabled: true, .. } => AttachmentSpec::Blur,
             WidgetKind::Morphology { enabled: true, .. } => AttachmentSpec::Morphology,
-            WidgetKind::DropShadow { .. } | WidgetKind::Banner { .. } => AttachmentSpec::DropShadow,
+            WidgetKind::DropShadow { .. } => AttachmentSpec::DropShadow,
+            WidgetKind::Banner { shadow, .. } if shadow.color.alpha != 0 => {
+                let blurred = shadow.blur_radius.is_finite() && shadow.blur_radius > 0.;
+                AttachmentSpec::BannerShadow {
+                    style: if blurred { shadow.blur_style } else { crate::BlurStyle::Normal },
+                    blurred,
+                }
+            },
             WidgetKind::Text { style, .. } => AttachmentSpec::Paragraph {
                 shadow: crate::utilities::layered_text_shadow(&style.shadows).is_some(),
             },
@@ -307,6 +315,136 @@ pub(crate) struct EditableInlineLayers {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct BannerShadowLayers {
+    transform: LayerId,
+    blur: Option<LayerId>,
+    mask: LayerId,
+    // Complex blur styles combine the blurred mask and its hard source.
+    composition: Option<BannerShadowComposition>,
+    style: crate::BlurStyle,
+}
+
+#[derive(Clone, Debug)]
+struct BannerShadowComposition {
+    hard: LayerId,
+    operation: LayerId,
+    group: LayerId,
+    opacity: LayerId,
+}
+
+impl BannerShadowLayers {
+    fn new(compositor: &mut LayerTree, style: crate::BlurStyle, blurred: bool) -> Self {
+        use incular_rendering::{BlendMode, BlurProfile};
+        let transform = compositor.create_transform(CoreTransform::IDENTITY);
+        let profile = match style {
+            crate::BlurStyle::Outer | crate::BlurStyle::Inner => BlurProfile::RectangleCoverageMask,
+            _ => BlurProfile::RectangleMask,
+        };
+        let mask = compositor.create_picture(
+            DisplayList::default(),
+            Rect::from_origin_size(Offset::ZERO, Size::ZERO),
+        );
+        let blur = blurred.then(|| {
+            let layer = compositor.create_blur_with_profile(GaussianBlur::new(0., 0.), profile);
+            compositor.set_children(layer, vec![mask]);
+            layer
+        });
+        let painted_mask = blur.unwrap_or(mask);
+        let composition = match style {
+            crate::BlurStyle::Normal => {
+                compositor.set_children(transform, vec![painted_mask]);
+                None
+            }
+            _ => {
+                let hard = compositor.create_picture(
+                    DisplayList::default(),
+                    Rect::from_origin_size(Offset::ZERO, Size::ZERO),
+                );
+                let group = compositor.create_blend(BlendMode::SrcOver);
+                let opacity = compositor.create_opacity(1.);
+                let operation = compositor.create_blend(match style {
+                    crate::BlurStyle::Outer => BlendMode::DstOut,
+                    crate::BlurStyle::Inner => BlendMode::SrcIn,
+                    _ => BlendMode::SrcOver,
+                });
+                let (base, top) = if style == crate::BlurStyle::Inner {
+                    (hard, painted_mask)
+                } else {
+                    (painted_mask, hard)
+                };
+                compositor.set_children(operation, vec![top]);
+                compositor.set_children(group, vec![base, operation]);
+                compositor.set_children(opacity, vec![group]);
+                compositor.set_children(transform, vec![opacity]);
+                Some(BannerShadowComposition {
+                    hard,
+                    operation,
+                    group,
+                    opacity,
+                })
+            }
+        };
+        Self {
+            transform,
+            blur,
+            mask,
+            composition,
+            style,
+        }
+    }
+
+    fn update(
+        &self,
+        compositor: &mut LayerTree,
+        geometry: crate::utilities::BannerGeometry,
+        shadow: crate::BoxShadow,
+    ) {
+        compositor.update_transform(
+            self.transform,
+            CoreTransform::translation(geometry.translation)
+                .then(CoreTransform::rotation(geometry.rotation)),
+        );
+        let sigma = crate::utilities::banner_shadow_sigma(shadow.blur_radius);
+        if let Some(blur) = self.blur {
+            compositor.update_blur(blur, GaussianBlur::new(sigma, sigma));
+        }
+        let color = if self.composition.is_some() {
+            Color {
+                alpha: 255,
+                ..shadow.color
+            }
+        } else {
+            shadow.color
+        };
+        let mut display = DisplayList::default();
+        if shadow.color.alpha != 0 {
+            display.push(incular_rendering::PaintCommand::Rect {
+                rect: geometry.rect,
+                color,
+            });
+        }
+        if let Some(composition) = &self.composition {
+            compositor.update_opacity(composition.opacity, f32::from(shadow.color.alpha) / 255.);
+            compositor.update_picture_if_changed(composition.hard, &display, geometry.rect);
+        }
+        compositor.update_picture_if_changed(self.mask, &display, geometry.rect);
+    }
+
+    fn remove(&self, compositor: &mut LayerTree) {
+        if let Some(c) = &self.composition {
+            for layer in [c.opacity, c.group, c.operation, c.hard] {
+                compositor.remove(layer);
+            }
+        }
+        compositor.remove(self.transform);
+        if let Some(blur) = self.blur {
+            compositor.remove(blur);
+        }
+        compositor.remove(self.mask);
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(crate) enum LayerAttachment {
     Direct,
     Transform {
@@ -329,6 +467,7 @@ pub(crate) enum LayerAttachment {
     DropShadow {
         layer: LayerId,
     },
+    BannerShadow(Rc<BannerShadowLayers>),
     Paragraph {
         shadow: Option<LayerId>,
         fade: Option<Rc<ParagraphFadeLayers>>,
@@ -367,6 +506,7 @@ impl LayerAttachment {
     pub(crate) fn primary_layer(&self) -> Option<LayerId> {
         match self {
             Self::Direct | Self::Paragraph { .. } | Self::Editable { .. } => None,
+            Self::BannerShadow(layers) => Some(layers.transform),
             Self::RasterEffects(layers) => layers.blend.or(layers.opacity).or(layers.filter),
             Self::Transform { layer }
             | Self::Opacity { layer }
@@ -594,16 +734,15 @@ impl RenderLayers {
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::DropShadow { layer }
             }
-            WidgetKind::Banner { shadow, .. } => {
-                let sigma = crate::utilities::banner_shadow_sigma(shadow.blur_radius);
-                let layer = compositor.create_drop_shadow(DropShadowEffect::asymmetric(
-                    shadow.offset,
-                    sigma,
-                    sigma,
-                    shadow.color,
-                ));
-                compositor.set_children(root, vec![layer]);
-                LayerAttachment::DropShadow { layer }
+            WidgetKind::Banner { .. } => {
+                match spec.attachment {
+                    AttachmentSpec::BannerShadow { style, blurred } => {
+                        LayerAttachment::BannerShadow(Rc::new(BannerShadowLayers::new(
+                            compositor, style, blurred,
+                        )))
+                    }
+                    _ => LayerAttachment::Direct,
+                }
             }
             WidgetKind::Text { style, .. } => LayerAttachment::Paragraph {
                 // The optional shadow still isolates just the glyph picture.
@@ -755,6 +894,10 @@ impl RenderLayers {
             LayerAttachment::Blur { .. } => AttachmentSpec::Blur,
             LayerAttachment::Morphology { .. } => AttachmentSpec::Morphology,
             LayerAttachment::DropShadow { .. } => AttachmentSpec::DropShadow,
+            LayerAttachment::BannerShadow(ref layers) => AttachmentSpec::BannerShadow {
+                style: layers.style,
+                blurred: layers.blur.is_some(),
+            },
             LayerAttachment::Paragraph { shadow, .. } => AttachmentSpec::Paragraph {
                 shadow: shadow.is_some(),
             },
@@ -924,6 +1067,7 @@ impl RenderLayers {
         }
         match std::mem::replace(&mut self.attachment, LayerAttachment::Direct) {
             LayerAttachment::Direct => {}
+            LayerAttachment::BannerShadow(layers) => layers.remove(compositor),
             LayerAttachment::Editable { handles, inline } => {
                 if let Some(inline) = inline {
                     if let Some(clip) = inline.clip {
@@ -1284,12 +1428,12 @@ impl RenderLayers {
                     ),
                 );
             }
-            (LayerAttachment::DropShadow { layer }, RenderKind::Banner { shadow, .. }) => {
-                let sigma = crate::utilities::banner_shadow_sigma(shadow.blur_radius);
-                compositor.update_drop_shadow(
-                    *layer,
-                    DropShadowEffect::asymmetric(shadow.offset, sigma, sigma, shadow.color),
-                );
+            (
+                LayerAttachment::BannerShadow(layers),
+                RenderKind::Banner { location, layout_direction, shadow, .. },
+            ) => {
+                let geometry = crate::utilities::banner_geometry(size, *location, *layout_direction);
+                layers.update(compositor, geometry, *shadow);
             }
             (LayerAttachment::ColorFilter { layer }, RenderKind::ColorFiltered { filter, .. }) => {
                 compositor.update_color_filter(*layer, **filter);
@@ -1394,6 +1538,13 @@ impl RenderLayers {
         }
         match (&self.attachment, kind) {
             (
+                LayerAttachment::BannerShadow(layers),
+                RenderKind::Banner { location, layout_direction, shadow, .. },
+            ) => {
+                let geometry = crate::utilities::banner_geometry(size, *location, *layout_direction);
+                layers.update(compositor, geometry, *shadow);
+            }
+            (
                 LayerAttachment::BackdropFilter { layer },
                 RenderKind::BackdropFilter {
                     enabled,
@@ -1481,7 +1632,15 @@ impl RenderLayers {
             compositor.set_children(self.root, Vec::new());
             return;
         }
-        if matches!(kind, RenderKind::Banner { .. } | RenderKind::Text { .. }) {
+        if matches!(kind, RenderKind::Banner { .. }) {
+            if let LayerAttachment::BannerShadow(layers) = &self.attachment {
+                child_layers.push(layers.transform);
+            }
+            child_layers.extend(self.picture);
+            compositor.set_children(self.root, child_layers);
+            return;
+        }
+        if matches!(kind, RenderKind::Text { .. }) {
             let mut layers = child_layers;
             let picture = self.picture.map(|picture| {
                 if let Some(shadow) = self.shadow() {
@@ -1492,14 +1651,9 @@ impl RenderLayers {
                 }
             });
             if let Some(picture) = picture {
-                if matches!(kind, RenderKind::Text { .. }) {
-                    // Flutter paints shaped text (and its selection, when
-                    // unfaded) before separately retained inline children.
-                    layers.insert(0, picture);
-                } else {
-                    // A Banner deliberately paints above its child.
-                    layers.push(picture);
-                }
+                // Flutter paints shaped text and its selection before the
+                // separately retained inline children.
+                layers.insert(0, picture);
             }
             if let LayerAttachment::Paragraph { fade: Some(fade), .. } = &self.attachment {
                 compositor.set_children(fade.clip, layers);
