@@ -8150,3 +8150,7 @@ packages/flutter/test/widgets/feedback_test.dart	112	forLongPress	paired-match	u
 packages/flutter/test/widgets/feedback_test.dart	142	forLongPress Wrapper	paired-match	upstream-widget-feedback.md#mounted-gesture-feedback
 packages/flutter/test/widgets/feedback_test.dart	180	forTap	paired-match	upstream-widget-feedback.md#mounted-gesture-feedback
 packages/flutter/test/widgets/feedback_test.dart	195	forLongPress	paired-match	upstream-widget-feedback.md#mounted-gesture-feedback
+packages/flutter/test/widgets/clamp_overscrolls_test.dart	35	ClampingScrollPhysics	paired-match	upstream-clamp-overscrolls.md
+packages/flutter/test/widgets/clamp_overscrolls_test.dart	60	ClampingScrollPhysics affects ScrollPosition	paired-match	upstream-clamp-overscrolls.md
+packages/flutter/test/widgets/clamp_overscrolls_test.dart	91	ClampingScrollPhysics handles out of bounds ScrollPosition - initialScrollOffset	paired-match	upstream-clamp-overscrolls.md
+packages/flutter/test/widgets/clamp_overscrolls_test.dart	112	ClampingScrollPhysics handles out of bounds ScrollPosition - jumpTo	paired-match	upstream-clamp-overscrolls.md
