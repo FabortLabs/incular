@@ -2786,7 +2786,8 @@ impl WidgetTree {
             driver.elapsed = elapsed;
             let mut position = driver.simulation.x(elapsed);
             let velocity = driver.simulation.dx(elapsed);
-            let mut settled = driver.simulation.is_done(elapsed);
+            let naturally_done = driver.simulation.is_done(elapsed);
+            let mut settled = naturally_done;
             let absolute_sample = matches!(driver.simulation, ScrollTickerMotion::Custom { .. });
             if absolute_sample {
                 // Application simulations can run arbitrary code. Their
@@ -2850,11 +2851,15 @@ impl WidgetTree {
             // `BallisticScrollActivity.velocity` and
             // `DrivenScrollActivity.velocity`, read by
             // `recommendDeferredLoading`.
-            driver.activity.set_velocity(velocity);
+            // Flutter's AnimationController is stopped before it reports
+            // the terminal sample. The movement callback still sees the
+            // trajectory derivative; observers see the activity's velocity.
+            let activity_velocity = if absolute_sample && naturally_done { 0. } else { velocity };
+            driver.activity.set_velocity(activity_velocity);
             // Bouncing physics and the springs back from an extent own the
             // overscroll, so they drive without clamping to the content.
             let drive = if absolute_sample {
-                driver.activity.drive_simulation_sample(position, velocity)
+                driver.activity.drive_simulation_sample(position, activity_velocity)
             } else if driver.overscroll {
                 driver.activity.drive_unclamped(step.offset_delta)
             } else {

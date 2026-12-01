@@ -34,3 +34,15 @@ already on the edge still reports overscroll without an Update; a
 custom curve can touch the edge and reverse without stopping; and a
 simulation cannot overwrite a move made reentrantly by its own callback.
 Seven focused simulation tests and 22 neighboring checks passed.
+
+## Overscroll velocity on the terminal sample
+
+The authored reference drives 0px to 410px in 100ms against a 400px
+clamping range. At 99ms both engines report about 5.9px of overscroll
+and 4,100px/s as the velocity. At 100ms both report exactly 10px
+and zero activity velocity. Before the fix the native notification
+incorrectly retained the 4,100px/s simulation derivative at natural
+completion. The application movement callback still receives the
+trajectory's derivative; it is distinct from the completed activity's
+public velocity. Both Dart controls and 28 focused native tests pass.
+The two authored controls add no upstream registration credit.

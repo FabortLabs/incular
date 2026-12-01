@@ -260,3 +260,44 @@ fn a_reentrant_simulation_sample_does_not_overwrite_an_independent_move() {
     assert!(drive.is_complete());
     assert!(!controller.is_scrolling());
 }
+
+#[test]
+fn overscroll_distinguishes_terminal_and_in_flight_activity_velocity() {
+    use incular_scroll::ScrollNotificationType::Overscroll;
+    use std::{cell::RefCell, rc::Rc};
+
+    for (milliseconds, expected_amount, expected_velocity) in [(100, 10., 0.), (99, 5.9, 4100.)] {
+        let controller = ScrollController::new();
+        let mut runtime = scene(&controller);
+        let now = Instant::now();
+        frame(&mut runtime, now);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let record = seen.clone();
+        let live = controller.clone();
+        let _subscription = controller.add_listener(move |notice| {
+            if notice.kind == Overscroll {
+                record.borrow_mut().push((
+                    notice.overscroll,
+                    notice.velocity,
+                    live.activity_velocity(),
+                ));
+            }
+            false
+        });
+        let drive = controller.animate_with_simulation(LinearTo(410.));
+        frame(&mut runtime, now);
+        assert_eq!(controller.offset(), 0.);
+        frame(&mut runtime, now + Duration::from_millis(milliseconds));
+        assert_eq!(controller.offset(), 400.);
+        assert!(drive.is_complete());
+        let trace = seen.borrow();
+        assert_eq!(trace.len(), 1);
+        let (amount, notification_velocity, position_velocity) = trace[0];
+        assert!((amount - expected_amount).abs() < 0.001);
+        assert_eq!(
+            notification_velocity, expected_velocity,
+            "time={milliseconds}"
+        );
+        assert_eq!(position_velocity, expected_velocity, "time={milliseconds}");
+    }
+}

@@ -622,6 +622,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- A custom scroll animation that ends on an overscroll reports zero
+  activity velocity on that final sample, without changing its trajectory
+  or the velocity reported by an in-flight overscroll.
+
 - An out-of-range scroll jump no longer rebounds toward an old edge
   after the list changes size. It stops if the new range already
   contains the resting position, or retargets the spring to the new edge.
