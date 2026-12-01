@@ -661,6 +661,21 @@ fn paint_decoration_bitmap(
         alignment.resolve(direction.unwrap_or(TextDirection::Ltr))
     });
     let flip = image.match_text_direction && direction == Some(TextDirection::Rtl);
+    let filter = if image.invert_colors {
+        Some(
+            image.color_filter
+                .unwrap_or_else(incular_rendering::ColorFilter::identity)
+                .then(incular_rendering::ColorFilter::invert(1.0)),
+        )
+    } else {
+        image.color_filter
+    }
+    .filter(|filter| !filter.is_identity());
+    // Filtering currently owns an isolated source; preserve its opacity
+    // ordering. Otherwise Flutter applies opacity to each draw, which
+    // matters where antialiased repeat tiles share a physical pixel.
+    let opacity = if image.opacity.is_nan() { 1. } else { image.opacity.clamp(0., 1.) };
+    let paint_opacity = if filter.is_none() { opacity } else { 1. };
     let mut painted: Widget = if image.center_slice.is_some() || flip {
         painted_image(
             ImagePaint {
@@ -673,6 +688,7 @@ fn paint_decoration_bitmap(
                 flip_horizontally: flip,
                 sampling: image.filter_quality.sampling(),
                 is_anti_alias: image.is_anti_alias,
+                opacity: paint_opacity,
             },
         )
     } else {
@@ -683,20 +699,14 @@ fn paint_decoration_bitmap(
             .scale(scale)
             .filter_quality(image.filter_quality)
             .is_anti_alias(image.is_anti_alias)
+            .paint_opacity(paint_opacity)
             .into()
     };
-    let filter = if image.invert_colors {
-        Some(image.color_filter
-            .unwrap_or_else(incular_rendering::ColorFilter::identity)
-            .then(incular_rendering::ColorFilter::invert(1.0)))
-    } else {
-        image.color_filter
-    };
-    if let Some(filter) = filter.filter(|filter| !filter.is_identity()) {
+    if let Some(filter) = filter {
         painted = crate::ColorFiltered::new(filter, painted).into();
-    }
-    if image.opacity < 1.0 {
-        painted = Opacity::new(image.opacity, painted).into();
+        if opacity < 1.0 {
+            painted = Opacity::new(opacity, painted).into();
+        }
     }
     painted
 }
@@ -1298,6 +1308,7 @@ pub(crate) struct ImagePaint {
     pub(crate) flip_horizontally: bool,
     pub(crate) sampling: incular_rendering::ImageSampling,
     pub(crate) is_anti_alias: bool,
+    pub(crate) opacity: f32,
 }
 
 /// Flutter `_generateImageTileRects`.
@@ -1358,11 +1369,13 @@ fn paint_nine(
     if left < 0.0 || top < 0.0 || right > pixels.width || bottom > pixels.height {
         // The pinned Flutter software rasterizer falls back to a whole-image
         // draw when any edge of the center is outside the decoded bitmap.
-        canvas.image_with_sampling(
+        canvas.image_with_paint(
             paint.image.clone(),
             Rect::from_origin_size(Offset::ZERO, pixels),
             destination,
             paint.sampling,
+            false,
+            paint.opacity,
         );
         return;
     }
@@ -1415,7 +1428,9 @@ fn paint_nine(
                 && target.size.width > 0.0
                 && target.size.height > 0.0
             {
-                canvas.image_with_sampling(paint.image.clone(), source, target, sampling);
+                canvas.image_with_paint(
+                    paint.image.clone(), source, target, sampling, false, paint.opacity,
+                );
             }
         }
     }
@@ -1522,8 +1537,9 @@ pub(crate) fn paint_image(paint: &ImagePaint, rect: Rect) -> DisplayList {
     );
     let mut paint_tile = |tile: Rect| match paint.center_slice {
         None => {
-            canvas.image_with_edge_antialiasing(
-                paint.image.clone(), source_rect, tile, paint.sampling, paint.is_anti_alias,
+            canvas.image_with_paint(
+                paint.image.clone(), source_rect, tile,
+                paint.sampling, paint.is_anti_alias, paint.opacity,
             );
         }
         Some(center) => paint_nine(&mut canvas, paint, center, tile, pixels),

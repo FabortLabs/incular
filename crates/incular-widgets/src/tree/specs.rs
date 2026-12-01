@@ -43,6 +43,7 @@ pub struct RasterSourceEffects {
     pub(crate) color_blend_mode: Option<BlendMode>,
     pub(crate) invert_colors: bool,
     pub(crate) opacity: f32,
+    pub(crate) paint_opacity: f32,
 }
 
 impl Default for RasterSourceEffects {
@@ -52,6 +53,7 @@ impl Default for RasterSourceEffects {
             color_blend_mode: None,
             invert_colors: false,
             opacity: 1.0,
+            paint_opacity: 1.0,
         }
     }
 }

@@ -57,6 +57,7 @@ pub(crate) struct ImageOptions {
     pub(crate) destination_blend_mode: BlendMode,
     pub(crate) invert_colors: bool,
     pub(crate) opacity: f32,
+    pub(crate) paint_opacity: f32,
     pub(crate) opacity_animation: Option<incular_animation::DoubleAnimation>,
 }
 
@@ -79,6 +80,7 @@ impl Default for ImageOptions {
             destination_blend_mode: BlendMode::SrcOver,
             invert_colors: false,
             opacity: 1.0,
+            paint_opacity: 1.0,
             opacity_animation: None,
         }
     }
@@ -267,6 +269,11 @@ impl Image {
 
     pub(crate) fn with_options(image: ImageHandle, options: ImageOptions) -> Self {
         Self { image, options }
+    }
+
+    pub(crate) fn paint_opacity(mut self, opacity: f32) -> Self {
+        self.options.paint_opacity = opacity;
+        self
     }
 
     image_option_setters!();

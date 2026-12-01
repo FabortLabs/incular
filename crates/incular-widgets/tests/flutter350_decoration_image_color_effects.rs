@@ -46,14 +46,18 @@ fn sample_center(commands: &[PaintCommand]) -> [u8; 4] {
             PaintCommand::PopEffect | PaintCommand::PopOpacity => {
                 scopes.pop().unwrap();
             }
-            PaintCommand::Image { image, .. } => {
+            PaintCommand::Image {
+                image,
+                opacity: draw_opacity,
+                ..
+            } => {
                 let pixel = image.decoded().pixels();
                 let scale = |value| f32::from(value) / 255.;
                 let mut sample = [
                     scale(pixel[0]),
                     scale(pixel[1]),
                     scale(pixel[2]),
-                    scale(pixel[3]),
+                    scale(pixel[3]) * draw_opacity,
                 ];
                 for (filter, opacity) in scopes.iter().rev() {
                     sample = filter.apply(sample);

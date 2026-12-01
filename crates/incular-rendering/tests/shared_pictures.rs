@@ -15,6 +15,7 @@ fn identical_thumbnail_layers_share_one_recording_and_repaint_independently() {
             destination,
             sampling: ImageSampling::Linear,
             is_anti_alias: false,
+            opacity: 1.,
         });
         list
     };

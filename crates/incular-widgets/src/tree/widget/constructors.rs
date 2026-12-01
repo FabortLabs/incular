@@ -1073,6 +1073,7 @@ impl Widget {
                     color_blend_mode: options.color_blend_mode,
                     invert_colors: options.invert_colors,
                     opacity: options.opacity,
+                    paint_opacity: options.paint_opacity,
                 },
             },
             semantics: None,

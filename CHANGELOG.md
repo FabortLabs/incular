@@ -737,6 +737,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Unfiltered repeated decoration images apply opacity to each draw,
+  preventing over-dark seams where antialiased tile edges meet.
+
 - Checked intrinsic queries explain why expanding and shrink-wrapping
   viewports cannot measure every lazy child.
 

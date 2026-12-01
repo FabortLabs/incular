@@ -92,6 +92,7 @@ impl WidgetTree {
                 is_anti_alias,
                 center_slice,
                 flip_horizontally,
+                source_effects,
                 ..
             } => {
                 let bounds = Rect::from_origin_size(Offset::ZERO, size);
@@ -110,6 +111,7 @@ impl WidgetTree {
                             flip_horizontally,
                             sampling,
                             is_anti_alias,
+                            opacity: source_effects.paint_opacity,
                         },
                         bounds,
                     ));
@@ -129,6 +131,7 @@ impl WidgetTree {
                         destination,
                         sampling,
                         is_anti_alias,
+                        opacity: source_effects.paint_opacity,
                     });
                 } else {
                     cache.push(PaintCommand::PushClip { rect: bounds });
@@ -139,6 +142,7 @@ impl WidgetTree {
                             destination,
                             sampling,
                             is_anti_alias,
+                            opacity: source_effects.paint_opacity,
                         });
                     }
                     cache.push(PaintCommand::PopClip);

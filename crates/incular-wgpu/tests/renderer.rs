@@ -190,6 +190,7 @@ fn image_commands_preserve_top_to_bottom_source_regions() {
         destination,
         sampling: ImageSampling::Linear,
         is_anti_alias: false,
+        opacity: 1.,
     });
     let PaintCommand::Image { source, .. } = &list.commands()[0] else {
         unreachable!("image command missing")

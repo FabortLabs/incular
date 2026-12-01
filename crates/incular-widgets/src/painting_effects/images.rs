@@ -305,6 +305,7 @@ impl From<RawImage> for Widget {
                 color_blend_mode: value.color_blend_mode,
                 invert_colors: value.invert_colors,
                 opacity: value.opacity,
+                paint_opacity: 1.0,
                 opacity_animation: None,
             },
         )

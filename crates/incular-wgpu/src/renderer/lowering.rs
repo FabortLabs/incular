@@ -443,6 +443,7 @@ impl WgpuRenderer {
                     destination,
                     sampling,
                     is_anti_alias,
+                    opacity,
                 } => {
                     if clip == ClipState::Empty {
                         command_index += 1;
@@ -459,7 +460,7 @@ impl WgpuRenderer {
                         scale,
                         transform,
                     )
-                    .with_opacity(self.content_opacity)
+                    .with_opacity(self.content_opacity * normalize_opacity(*opacity))
                     .with_source_clamp(clamp_to_source)
                     .with_antialiased_edge(*is_anti_alias);
                     #[cfg(not(incular_d3d11))]

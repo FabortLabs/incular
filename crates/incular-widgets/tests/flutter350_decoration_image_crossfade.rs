@@ -5,9 +5,9 @@ use incular_rendering::{BlendMode, PaintCommand};
 use incular_widgets::internal::WidgetTree;
 use incular_widgets::{BoxDecoration, BoxFit, Container, DecorationImage, Widget};
 
-// The display list uses the normalized 8-bit alpha carried by Opacity.
-const QUARTER_ALPHA: f32 = 64.0 / 255.0;
-const HALF_ALPHA: f32 = 128.0 / 255.0;
+// The image paint carries source opacity before framebuffer quantization.
+const QUARTER_ALPHA: f32 = 0.25;
+const HALF_ALPHA: f32 = 0.5;
 
 fn image(rgba: [u8; 4], opacity: f32) -> DecorationImage {
     let mut image = DecorationImage::new(ImageHandle::from_rgba8(1, 1, rgba.to_vec()).unwrap());
@@ -44,10 +44,14 @@ fn mounted_images(
             PaintCommand::PopOpacity => {
                 opacity.pop().expect("opacity has a matching push");
             }
-            PaintCommand::Image { image, .. } => {
+            PaintCommand::Image {
+                image,
+                opacity: draw_opacity,
+                ..
+            } => {
                 images.push((
                     image.id(),
-                    opacity.iter().product::<f32>(),
+                    draw_opacity * opacity.iter().product::<f32>(),
                     blending.clone(),
                 ));
             }

@@ -46,6 +46,25 @@ match the earlier probe. The Flutter probe and all four focused WGPU
 widget captures passed. This does not erase the cross-renderer
 fringe difference or add an upstream registration.
 
+## Fractional seams in repeated decoration images
+
+A pinned authored probe and WGPU capture place 8 × 8 blue tiles in
+a 40 × 8 decoration, translate it by half a physical pixel, and
+apply 0.5 image opacity. The four internal seams distinguish a
+translucent per-tile source (alpha 112) from a true already-composited
+group (alpha 96); both controls read 128 between seams. The original
+native decoration returned 96 at the first seam, although Flutter
+returned 112. The fixed WGPU path weighs unfiltered image draws
+independently, matching the reference without altering explicit
+group Opacity. The transparent-source and actual group controls still
+produce different pixels.
+
+When a decoration uses a color filter or inversion, the current
+renderer still owns an isolated filter source; this comparison does
+not extend to filter-plus-repeat opacity. The pinned probe and 31
+focused native checks passed. This supplemental case does not add
+an upstream registration.
+
 ## Missing asset while debugging
 
 The original Flutter `widgets/image_test.dart:2859` passed both

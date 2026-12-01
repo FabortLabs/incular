@@ -489,6 +489,7 @@ fn renderer_neutral_layer_families_produce_actual_capture_pixels() {
             destination: area,
             sampling: ImageSampling::Nearest,
             is_anti_alias: false,
+            opacity: 1.,
         });
         let layer = tree.create_picture(list, area);
         tree.set_children(root, vec![layer]);

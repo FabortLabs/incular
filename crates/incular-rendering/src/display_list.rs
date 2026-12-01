@@ -144,6 +144,8 @@ pub enum PaintCommand {
         sampling: ImageSampling,
         /// Geometric edge coverage, independent of filtering inside the draw.
         is_anti_alias: bool,
+        /// Opacity of this draw, not of the composite of neighboring draws.
+        opacity: f32,
     },
     /// Draws an immutable layer recording through a retained GPU raster.
     /// The backend caches its texture independently of destination geometry.
@@ -956,12 +958,27 @@ impl Canvas {
         sampling: ImageSampling,
         is_anti_alias: bool,
     ) {
+        self.image_with_paint(image, source, destination, sampling, is_anti_alias, 1.);
+    }
+
+    /// Draws one image with independent sampling, edge coverage, and opacity.
+    /// Multiple draws may overlap; each applies its own opacity before blending.
+    pub fn image_with_paint(
+        &mut self,
+        image: ImageHandle,
+        source: Rect,
+        destination: Rect,
+        sampling: ImageSampling,
+        is_anti_alias: bool,
+        opacity: f32,
+    ) {
         self.list.push(PaintCommand::Image {
             image,
             source,
             destination,
             sampling,
             is_anti_alias,
+            opacity,
         });
     }
     pub fn glyph_run(&mut self, run: Arc<GlyphRun>, color: Color) {

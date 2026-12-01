@@ -218,3 +218,63 @@ fn changing_only_decoration_image_antialiasing_changes_the_mounted_raster() {
     tree.update(boundary, attach(image)).unwrap();
     assert_eq!(capture(&mut renderer, &mut tree, boundary), hard);
 }
+
+#[test]
+fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
+    use incular_config::Alignment;
+    use incular_core::Offset;
+    use incular_image::ImageHandle;
+    use incular_rendering::FilterQuality;
+    use incular_widgets::{
+        BoxDecoration, BoxFit, Center, DecoratedBox, DecorationImage, ImageRepeat, Opacity,
+        SizedBox,
+    };
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let repeat = |alpha, opacity| {
+        let pixels = [0, 0, 255, alpha].repeat(8 * 8);
+        let pixels = ImageHandle::from_rgba8(8, 8, pixels).unwrap();
+        let image = DecorationImage::builder()
+            .image(pixels)
+            .fit(BoxFit::None)
+            .alignment(Alignment::CENTER_LEFT)
+            .repeat(ImageRepeat::RepeatX)
+            .filter_quality(FilterQuality::None)
+            .opacity(opacity)
+            .is_anti_alias(true)
+            .build();
+        DecoratedBox::new(SizedBox::new().width(40.).height(8.))
+            .decoration(BoxDecoration::new().image(image))
+    };
+    let mut draw = |child: Widget| {
+        let center = Center::new(child);
+        let moved = Transform::translation(Offset::new(0.5, 0.), center);
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(RepaintBoundary::new(moved).into()).unwrap();
+        capture(&mut renderer, &mut tree, boundary)
+    };
+    let actual = draw(repeat(255, 0.5).into());
+    let per_tile = draw(repeat(128, 1.).into());
+    let grouped = draw(Opacity::new(0.5, repeat(255, 1.)).into());
+    let alpha = |image: &[u8], x: usize, y: usize| -> u8 { image[(y * 800 + x) * 4 + 3] };
+    for x in [388, 396, 404, 412] {
+        let (per_tile, grouped, actual) = (
+            alpha(&per_tile, x, 300),
+            alpha(&grouped, x, 300),
+            alpha(&actual, x, 300),
+        );
+        assert!(
+            per_tile.abs_diff(112) <= 1 && grouped.abs_diff(96) <= 1,
+            "the independent controls must distinguish composition: {per_tile} vs. {grouped}"
+        );
+        assert!(
+            actual.abs_diff(per_tile) <= 1,
+            "tile seam {x}: got {actual}, per-tile {per_tile}, grouped {grouped}"
+        );
+    }
+    assert_eq!(alpha(&actual, 390, 300), 128);
+    assert_eq!(alpha(&grouped, 390, 300), 128);
+    assert_eq!(alpha(&per_tile, 390, 300), 128);
+}
