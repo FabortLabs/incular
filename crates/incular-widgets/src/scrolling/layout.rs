@@ -6226,6 +6226,8 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
         .filter(|extent| *extent > 0.),
         WidgetKind::TextField(spec) => dimension(spec.size, axis),
         WidgetKind::Padding { padding, child } => {
+            // Both directions have the same total extent; only the side changes.
+            let padding = padding.resolve(incular_config::TextDirection::Ltr);
             let extent = match child.as_ref() {
                 Some(child) => widget_main_extent_hint(child, axis)?,
                 None => 0.,

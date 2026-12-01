@@ -1416,7 +1416,7 @@ impl PartialEq for WidgetKind {
                     padding: c,
                     child: d,
                 },
-            ) => a == c && b == d,
+            ) => a == c && std::mem::discriminant(a) == std::mem::discriminant(c) && b == d,
             (
                 Self::Fractional {
                     width_factor: a,

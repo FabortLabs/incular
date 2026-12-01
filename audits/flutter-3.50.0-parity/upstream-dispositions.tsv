@@ -8242,3 +8242,7 @@ packages/flutter/test/widgets/shared_app_data_test.dart	9	SharedAppData basics	p
 packages/flutter/test/widgets/shared_app_data_test.dart	131	WidgetsApp SharedAppData 	paired-match	upstream-shared-app-data.md
 packages/flutter/test/widgets/shared_app_data_test.dart	171	WidgetsApp SharedAppData Shadowing	paired-match	upstream-shared-app-data.md
 packages/flutter/test/widgets/page_transitions_test.dart	221	Test completed future	paired-match	upstream-route-presentation-completion.md
+packages/flutter/test/widgets/rtl_test.dart	9	Padding RTL	paired-match	upstream-rtl-padding-and-margin.md
+packages/flutter/test/widgets/rtl_test.dart	42	Container padding/margin RTL	paired-match	upstream-rtl-padding-and-margin.md
+packages/flutter/test/widgets/rtl_test.dart	56	Container padding/margin mixed RTL/absolute	paired-match	upstream-rtl-padding-and-margin.md
+packages/flutter/test/widgets/rtl_test.dart	70	EdgeInsetsDirectional without Directionality	paired-match	upstream-rtl-padding-and-margin.md

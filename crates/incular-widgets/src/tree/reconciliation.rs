@@ -4658,6 +4658,15 @@ fn direction_need(kind: &WidgetKind) -> Option<DirectionNeed> {
             reason: requirement.reason,
             always: true,
         }),
+        WidgetKind::Padding { padding, .. }
+            if !matches!(padding, incular_config::EdgeInsetsGeometry::Physical(_)) =>
+        {
+            Some(DirectionNeed {
+                widget: "Padding",
+                reason: "directional insets require an inherited Directionality",
+                always: true,
+            })
+        }
         WidgetKind::Align { alignment, child: Some(_), .. }
             if !matches!(alignment, crate::AlignmentGeometry::Physical(_)) =>
         {

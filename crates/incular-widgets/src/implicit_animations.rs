@@ -612,8 +612,8 @@ impl ImplicitlyAnimated for AnimatedContainer {
             child: self.child.clone(),
             alignment: evaluate(&tweens.alignment, t)
                 .map(|geometry| resolve_animated_alignment(geometry, context)),
-            padding: evaluate(&tweens.padding, t).map(resolve),
-            margin: evaluate(&tweens.margin, t).map(resolve),
+            padding: evaluate(&tweens.padding, t).map(|value| resolve(value).into()),
+            margin: evaluate(&tweens.margin, t).map(|value| resolve(value).into()),
             constraints: evaluate(&tweens.constraints, t),
             clip_behavior: self.clip_behavior,
             ..Container::default()
@@ -1846,14 +1846,14 @@ impl crate::dx::transition::Transitionable for Container {
         AnimatedContainer {
             child: self.child,
             alignment: self.alignment.map(Into::into),
-            padding: self.padding.map(Into::into),
+            padding: self.padding,
             color: None,
             decoration,
             foreground_decoration: self.foreground_decoration,
             width: self.width,
             height: self.height,
             constraints: self.constraints,
-            margin: self.margin.map(Into::into),
+            margin: self.margin,
             transform: self.transform,
             transform_alignment: None,
             clip_behavior: self.clip_behavior,
@@ -1866,7 +1866,7 @@ impl crate::dx::transition::Transitionable for Container {
 impl crate::dx::transition::Transitionable for Padding {
     fn into_transitioning(self, transition: Transition) -> Widget {
         AnimatedPadding {
-            padding: self.padding.into(),
+            padding: self.padding,
             child: self.child,
             timing: ImplicitTiming::from_transition(transition, Channel::Geometry),
         }

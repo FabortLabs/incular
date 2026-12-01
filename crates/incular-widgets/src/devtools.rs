@@ -231,7 +231,7 @@ impl WidgetTree {
                 .transform_point(incular_core::Offset::new(0., baseline))
                 .y
         });
-        let content_bounds = if let WidgetKind::Padding { padding, .. } = element.widget.kind() {
+        let content_bounds = if let RenderKind::Padding { padding } = render.object.kind() {
             let local = Rect::from_origin_size(
                 incular_core::Offset::new(padding.left, padding.top),
                 Size::new(
@@ -437,8 +437,8 @@ impl WidgetTree {
         let local_transform = transform_array(local);
         let world_transform = transform_array(world);
         let world_bounds = self.element_bounds(id).map(rect_array)?;
-        let padding = match element.widget.kind() {
-            WidgetKind::Padding { padding, .. } => {
+        let padding = match render.object.kind() {
+            RenderKind::Padding { padding } => {
                 Some([padding.left, padding.top, padding.right, padding.bottom])
             }
             _ => None,

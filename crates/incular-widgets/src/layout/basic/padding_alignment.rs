@@ -1,6 +1,6 @@
 //! Padding and alignment layout primitives.
 
-use incular_config::{Alignment, AlignmentGeometry, EdgeInsets, TextDirection};
+use incular_config::{Alignment, AlignmentGeometry, EdgeInsets, EdgeInsetsGeometry, TextDirection};
 use typed_builder::TypedBuilder;
 
 use crate::{Widget, WidgetKind, macros::widget_from_kind};
@@ -9,7 +9,7 @@ use crate::{Widget, WidgetKind, macros::widget_from_kind};
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct Padding {
     #[builder(setter(into))]
-    pub(crate) padding: EdgeInsets,
+    pub(crate) padding: EdgeInsetsGeometry,
     #[builder(default, setter(strip_option, into))]
     pub(crate) child: Option<Widget>,
 }
@@ -17,7 +17,7 @@ pub struct Padding {
 impl Padding {
     /// Creates a padding widget wrapping a child with the given insets.
     #[must_use]
-    pub fn new(padding: impl Into<EdgeInsets>, child: impl Into<Widget>) -> Self {
+    pub fn new(padding: impl Into<EdgeInsetsGeometry>, child: impl Into<Widget>) -> Self {
         Self {
             padding: padding.into(),
             child: Some(child.into()),
@@ -26,7 +26,7 @@ impl Padding {
 
     /// Reserves the insets without adding a child.
     #[must_use]
-    pub fn empty(padding: impl Into<EdgeInsets>) -> Self {
+    pub fn empty(padding: impl Into<EdgeInsetsGeometry>) -> Self {
         Self {
             padding: padding.into(),
             child: None,

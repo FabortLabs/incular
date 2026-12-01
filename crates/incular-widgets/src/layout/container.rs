@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use incular_config::{Alignment, Clip, Constraints, EdgeInsets, TextDirection};
+use incular_config::{Alignment, Clip, Constraints, EdgeInsets, EdgeInsetsGeometry, TextDirection};
 use incular_core::{Color, Transform as CoreTransform};
 use incular_rendering::{Border, Brush, CornerRadii};
 use smart_default::SmartDefault;
@@ -34,10 +34,10 @@ pub struct Container {
     pub child: Option<Widget>,
     #[builder(default, setter(strip_option))]
     pub alignment: Option<Alignment>,
-    #[builder(default, setter(strip_option))]
-    pub padding: Option<EdgeInsets>,
-    #[builder(default, setter(strip_option))]
-    pub margin: Option<EdgeInsets>,
+    #[builder(default, setter(strip_option, into))]
+    pub padding: Option<EdgeInsetsGeometry>,
+    #[builder(default, setter(strip_option, into))]
+    pub margin: Option<EdgeInsetsGeometry>,
     #[builder(default, setter(strip_option))]
     pub color: Option<Color>,
     #[builder(default, setter(strip_option, into))]
@@ -109,15 +109,15 @@ impl Container {
 
     /// Sets inner padding.
     #[must_use]
-    pub fn padding(mut self, padding: EdgeInsets) -> Self {
-        self.padding = Some(padding);
+    pub fn padding(mut self, padding: impl Into<EdgeInsetsGeometry>) -> Self {
+        self.padding = Some(padding.into());
         self
     }
 
     /// Sets outer margin.
     #[must_use]
-    pub fn margin(mut self, margin: EdgeInsets) -> Self {
-        self.margin = Some(margin);
+    pub fn margin(mut self, margin: impl Into<EdgeInsetsGeometry>) -> Self {
+        self.margin = Some(margin.into());
         self
     }
 
@@ -232,6 +232,11 @@ impl From<Container> for Widget {
     }
 }
 
+// A logical zero still requires Directionality.
+fn needs_padding(padding: EdgeInsetsGeometry) -> bool {
+    !matches!(padding, EdgeInsetsGeometry::Physical(value) if value.is_zero())
+}
+
 impl Container {
     fn build_widget(mut value: Self, direction: Option<incular_config::TextDirection>) -> Widget {
         let original_child = value.child.clone();
@@ -301,18 +306,18 @@ impl Container {
         // direction-sensitive clip path. Resolve both from the same scope.
         if let Some(Decoration::Shape(shape)) = decoration {
             let shape = shape.shape.clone();
-            let padding = value.padding.unwrap_or(EdgeInsets::ZERO);
+            let padding = value.padding.unwrap_or(EdgeInsetsGeometry::ZERO);
             let clip = value.clip_behavior;
             current = crate::Builder::new(move |context| {
                 let direction = context.text_direction();
-                let inset = padding
-                    + shape
-                        .dimensions_geometry()
-                        .resolve(direction.unwrap_or(TextDirection::Ltr));
-                let child = if inset.is_zero() {
-                    current.clone()
-                } else {
+                let dimensions = shape
+                    .dimensions_geometry()
+                    .resolve(direction.unwrap_or(TextDirection::Ltr));
+                let inset = padding + EdgeInsetsGeometry::from(dimensions);
+                let child = if needs_padding(inset) {
                     Padding::new(inset, current.clone()).into()
+                } else {
+                    current.clone()
                 };
                 if clip == Clip::None {
                     child
@@ -339,8 +344,9 @@ impl Container {
                     .map_or(EdgeInsets::ZERO, |border| EdgeInsets::all(border.width)),
                 _ => EdgeInsets::ZERO,
             };
-            let effective_padding = value.padding.unwrap_or(EdgeInsets::ZERO) + border_padding;
-            if !effective_padding.is_zero() {
+            let effective_padding = value.padding.unwrap_or(EdgeInsetsGeometry::ZERO)
+                + EdgeInsetsGeometry::from(border_padding);
+            if needs_padding(effective_padding) {
                 current = Padding::new(effective_padding, current).into();
             }
             // Clip only the child, not a decoration's shadow or outside stroke.
@@ -425,7 +431,7 @@ impl Container {
 
         // 5. Margin (outer padding)
         if let Some(margin) = value.margin
-            && !margin.is_zero()
+            && needs_padding(margin)
         {
             current = Padding::new(margin, current).into();
         }

@@ -1117,7 +1117,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::Padding {
-                padding,
+                padding: padding.into(),
                 child: Some(child),
             },
             semantics: None,

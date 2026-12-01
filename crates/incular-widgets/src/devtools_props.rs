@@ -249,14 +249,18 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             out.push(prop("childCount", DebugValue::Uint(children.len() as u64)));
         }
         WidgetKind::Padding { padding, child } => {
-            let mut property = editable(
-                "padding",
-                DebugValue::Insets([padding.left, padding.top, padding.right, padding.bottom]),
-            );
-            property.min = Some(0.);
-            property.max = Some(200.);
-            property.step = Some(1.);
-            out.push(property);
+            if let incular_config::EdgeInsetsGeometry::Physical(padding) = padding {
+                let mut property = editable(
+                    "padding",
+                    DebugValue::Insets([padding.left, padding.top, padding.right, padding.bottom]),
+                );
+                property.min = Some(0.);
+                property.max = Some(200.);
+                property.step = Some(1.);
+                out.push(property);
+            } else {
+                out.push(prop("padding", DebugValue::Enum(format!("{padding:?}"))));
+            }
             if let Some(child) = child {
                 summarize_child(&mut out, child);
             }

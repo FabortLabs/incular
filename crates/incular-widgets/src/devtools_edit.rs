@@ -229,7 +229,7 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
                     top: *top,
                     right: *right,
                     bottom: *bottom,
-                },
+                }.into(),
             )
         }
         (WidgetKind::Constrained { constraints, .. }, name)
