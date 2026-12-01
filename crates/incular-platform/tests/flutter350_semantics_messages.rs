@@ -10,8 +10,8 @@ use std::{
 use incular_config::TextDirection;
 use incular_platform::{
     AccessibilityFocus, AccessibilityFocusMessageError, AccessibilityFocusNotice,
-    AccessibilityMessenger, Assertiveness, SemanticsAnnouncement, SemanticsEvent,
-    SemanticsMessageError, SemanticsService,
+    AccessibilityMessenger, Assertiveness, CustomSemanticsEvent, SemanticsAnnouncement,
+    SemanticsEvent, SemanticsMessageError, SemanticsService,
     message_codecs::{MessageValue as Msg, StandardMessageCodec},
 };
 
@@ -293,5 +293,97 @@ fn an_attached_node_reports_its_async_transport_error_once_with_context() {
             "while sending accessibility event",
             "Test exception".to_owned()
         )]
+    );
+}
+
+fn test_semantics_event(text: Option<&str>, number: Option<i64>) -> SemanticsEvent {
+    let mut event = CustomSemanticsEvent::new("TestEvent", "TestSemanticsEvent");
+    if let Some(text) = text {
+        event = event.with_data("text", Msg::String(text.into()));
+    }
+    if let Some(number) = number {
+        event = event.with_data("number", Msg::Int(number));
+    }
+    event.into()
+}
+
+#[test]
+fn custom_semantic_event_diagnostics_sort_present_keys_without_quoting_text() {
+    for (text, number, expected) in [
+        (None, None, "TestSemanticsEvent()"),
+        (None, Some(10), "TestSemanticsEvent(number: 10)"),
+        (Some("hello"), None, "TestSemanticsEvent(text: hello)"),
+        (
+            Some("hello"),
+            Some(10),
+            "TestSemanticsEvent(number: 10, text: hello)",
+        ),
+    ] {
+        assert_eq!(test_semantics_event(text, number).to_string(), expected);
+    }
+}
+
+#[test]
+fn custom_semantic_event_maps_and_transport_preserve_type_data_and_optional_node() {
+    let event = test_semantics_event(Some("hi"), Some(11));
+    let fields = [
+        ("type", Msg::String("TestEvent".into())),
+        (
+            "data",
+            keyed([("text", Msg::String("hi".into())), ("number", Msg::Int(11))]),
+        ),
+    ];
+    assert_eq!(event.to_map(None), keyed(fields.clone()));
+    let addressed = keyed(fields.into_iter().chain([("nodeId", Msg::Int(123))]));
+    assert_eq!(event.to_map(Some(123)), addressed);
+    let raw = event.clone().encode(Some(123)).unwrap();
+    assert_eq!(
+        StandardMessageCodec::decode_message(Some(&raw)).unwrap(),
+        addressed
+    );
+
+    let calls = Calls::default();
+    let mut service = SemanticsService::new(Capture(calls.clone()));
+    assert!(!immediate(service.send_node_event(None, event.clone())).unwrap());
+    assert!(calls.borrow().is_empty());
+    assert!(immediate(service.send_node_event(Some(123), event)).unwrap());
+    assert_eq!(*calls.borrow(), [("flutter/accessibility", addressed)]);
+}
+
+#[test]
+fn custom_semantic_data_handles_replacement_and_utf16_sorted_nested_diagnostics() {
+    let event = CustomSemanticsEvent::new("custom", "CustomEvent")
+        .with_data("\u{f000}", Msg::Bool(true))
+        .with_data("🟧", Msg::Int(1))
+        .with_data(
+            "🟧",
+            Msg::List(vec![
+                Msg::String("word".into()),
+                Msg::Map(vec![(Msg::Int(4), Msg::Null)]),
+            ]),
+        );
+    assert_eq!(
+        event.to_string(),
+        "CustomEvent(🟧: [word, {4: null}], \u{f000}: true)"
+    );
+    let event = SemanticsEvent::from(event);
+    assert_eq!(
+        event.to_map(None),
+        keyed([
+            ("type", Msg::String("custom".into())),
+            (
+                "data",
+                keyed([
+                    ("\u{f000}", Msg::Bool(true)),
+                    (
+                        "🟧",
+                        Msg::List(vec![
+                            Msg::String("word".into()),
+                            Msg::Map(vec![(Msg::Int(4), Msg::Null)]),
+                        ]),
+                    ),
+                ]),
+            ),
+        ])
     );
 }

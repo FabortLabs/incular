@@ -1,7 +1,11 @@
 //! Typed Flutter accessibility events for embedders with a Flutter-protocol
 //! transport. Native accessibility backends can keep their own delivery APIs.
 
-use std::future::Future;
+mod custom_event;
+
+use std::{fmt, future::Future};
+
+pub use custom_event::CustomSemanticsEvent;
 
 use incular_config::TextDirection;
 use incular_core::{ValueNotifier, reactivity::Subscription};
@@ -47,20 +51,48 @@ impl SemanticsAnnouncement {
 }
 
 /// A notification delivered to Flutter-compatible accessibility transports.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SemanticsEvent {
     Announce(SemanticsAnnouncement),
     Tooltip(String),
     Tap,
     LongPress,
     Focus,
+    /// A named event understood by the application embedder.
+    Custom(CustomSemanticsEvent),
+}
+
+impl From<CustomSemanticsEvent> for SemanticsEvent {
+    fn from(event: CustomSemanticsEvent) -> Self {
+        Self::Custom(event)
+    }
+}
+
+impl fmt::Display for SemanticsEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Announce(_) => "AnnounceSemanticsEvent",
+            Self::Tooltip(_) => "TooltipSemanticsEvent",
+            Self::Tap => "TapSemanticEvent",
+            Self::LongPress => "LongPressSemanticsEvent",
+            Self::Focus => "FocusSemanticEvent",
+            Self::Custom(event) => return fmt::Display::fmt(event, f),
+        };
+        let (_, data) = self.clone().into_parts();
+        custom_event::format_event(
+            name,
+            data.iter().filter_map(|(key, value)| match key {
+                MessageValue::String(key) => Some((key.as_str(), value)),
+                _ => None,
+            }),
+            f,
+        )
+    }
 }
 
 impl SemanticsEvent {
-    /// Encodes the standard accessibility envelope. The associated node is
-    /// optional and goes beside the event data, not inside it.
-    pub fn encode(self, node_id: Option<i64>) -> Result<Vec<u8>, MessageCodecError> {
-        use MessageValue::{Int, Map, String};
+    fn into_parts(self) -> (String, Vec<(MessageValue, MessageValue)>) {
+        use MessageValue::{Int, String};
         let kv = |name: &str, value| (String(name.into()), value);
         let (kind, fields) = match self {
             Self::Announce(announcement) => {
@@ -84,13 +116,35 @@ impl SemanticsEvent {
             Self::Tap => ("tap", Vec::new()),
             Self::LongPress => ("longPress", Vec::new()),
             Self::Focus => ("focus", Vec::new()),
+            Self::Custom(event) => return event.into_parts(),
         };
-        let mut envelope = vec![kv("type", String(kind.into())), kv("data", Map(fields))];
+        (kind.to_owned(), fields)
+    }
+
+    /// Returns the message map sent over the accessibility channel.
+    #[must_use]
+    pub fn to_map(&self, node_id: Option<i64>) -> MessageValue {
+        self.clone().into_map(node_id)
+    }
+
+    fn into_map(self, node_id: Option<i64>) -> MessageValue {
+        use MessageValue::{Int, Map, String};
+        let kv = |name: &str, value| (String(name.into()), value);
+        let (kind, data) = self.into_parts();
+        let mut envelope = vec![kv("type", String(kind)), kv("data", Map(data))];
         if let Some(node_id) = node_id {
             envelope.push(kv("nodeId", Int(node_id)));
         }
-        Ok(StandardMessageCodec::encode_message(&Map(envelope))?
-            .expect("a non-null accessibility map always encodes"))
+        Map(envelope)
+    }
+
+    /// Encodes the standard accessibility envelope. The associated node is
+    /// optional and goes beside the event data, not inside it.
+    pub fn encode(self, node_id: Option<i64>) -> Result<Vec<u8>, MessageCodecError> {
+        Ok(
+            StandardMessageCodec::encode_message(&self.into_map(node_id))?
+                .expect("a non-null accessibility map always encodes"),
+        )
     }
 }
 

@@ -179,8 +179,8 @@ pub use process_text::{
 pub use scribe::{Scribe, ScribeError};
 pub use semantics_messages::{
     AccessibilityFocus, AccessibilityFocusMessageError, AccessibilityFocusNotice,
-    AccessibilityMessenger, Assertiveness, SemanticsAnnouncement, SemanticsEvent,
-    SemanticsMessageError, SemanticsNodeErrorReport, SemanticsService,
+    AccessibilityMessenger, Assertiveness, CustomSemanticsEvent, SemanticsAnnouncement,
+    SemanticsEvent, SemanticsMessageError, SemanticsNodeErrorReport, SemanticsService,
 };
 pub use incular_config::{TransparencyMode, WindowSizePolicy};
 pub use operation::{

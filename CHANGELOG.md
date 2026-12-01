@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Flutter-compatible embedders can send custom accessibility events
+  with typed data, optional node IDs, and deterministic diagnostics.
+
 - Custom image providers can resolve source keys before starting the
   load and send an unchanged provider-defined error message to an
   image error builder or debug framework reporter.
