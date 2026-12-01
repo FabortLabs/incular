@@ -7763,3 +7763,4 @@ packages/flutter/test/widgets/list_view_horizontal_test.dart	31	Drag horizontall
 packages/flutter/test/widgets/list_view_horizontal_test.dart	153	Drag horizontally with scroll anchor at end (LTR)	paired-match	upstream-list-view-horizontal.md
 packages/flutter/test/widgets/list_view_horizontal_test.dart	253	Drag horizontally with scroll anchor at start (RTL)	paired-match	upstream-list-view-horizontal.md
 packages/flutter/test/widgets/list_view_horizontal_test.dart	353	Drag horizontally with scroll anchor at end (LTR)	paired-match	upstream-list-view-horizontal.md
+packages/flutter/test/widgets/list_view_fling_test.dart	12	Flings don't stutter	paired-match	upstream-list-view-fling.md
