@@ -11,7 +11,19 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
 @group(0) @binding(1) var gradient_sampler: sampler;
 // The quad grows one device unit past the shape so the outer half of the
 // one-pixel analytic edge ramp is rasterized (Skia's analytic rect/rrect AA).
-@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) translation: vec4<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(7) b: vec4<f32>, @location(8) gradient: vec4<f32>, @location(9) options: vec4<f32>, @location(10) gradient_ext: vec4<f32>) -> Out { var o: Out; let device=options.zw; let per_unit=select(vec2(0.),rect.zw/max(device,vec2(1e-6)),device>vec2(0.)); let pad=select(1.,0.,surface.z>0.); let q=quad*(device+vec2(2.*pad))-vec2(pad); let local=rect.xy+q*per_unit; let p=vec2<f32>(affine.x*local.x+affine.z*local.y+translation.x,affine.y*local.x+affine.w*local.y+translation.y); o.position=vec4(p.x/surface.x*2.-1.,1.-p.y/surface.y*2.,0.,1.); o.local=q; o.radii=radii; o.a=a; o.gradient=gradient; o.options=options; o.gradient_ext=gradient_ext; o.hard=surface.z;
+@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) translation: vec4<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(7) b: vec4<f32>, @location(8) gradient: vec4<f32>, @location(9) options: vec4<f32>, @location(10) gradient_ext: vec4<f32>) -> Out { var o: Out; let device=options.zw; let per_unit=select(vec2(0.),rect.zw/max(device,vec2(1e-6)),device>vec2(0.)); var pad=vec2(select(1.,0.,surface.z>0.));
+  if (surface.w == 3.) {
+    // Inverse image of one device pixel in local coordinates. Conservatively
+    // include the complete fringe even under downscaling or shear.
+    let axis_x = affine.xy * per_unit.x;
+    let axis_y = affine.zw * per_unit.y;
+    let determinant = abs(axis_x.x * axis_y.y - axis_x.y * axis_y.x);
+    pad = max(
+        vec2(1.),
+        (vec2(abs(axis_y.y) + abs(axis_y.x), abs(axis_x.y) + abs(axis_x.x))) * (0.5 / determinant),
+    );
+  }
+  let q=quad*(device+2.*pad)-pad; let local=rect.xy+q*per_unit; let p=vec2<f32>(affine.x*local.x+affine.z*local.y+translation.x,affine.y*local.x+affine.w*local.y+translation.y); o.position=vec4(p.x/surface.x*2.-1.,1.-p.y/surface.y*2.,0.,1.); o.local=q; o.radii=radii; o.a=a; o.gradient=gradient; o.options=options; o.gradient_ext=gradient_ext; o.hard=surface.z;
   let origin = vec2<f32>(
     affine.x * rect.x + affine.z * rect.y + translation.x,
     affine.y * rect.x + affine.w * rect.y + translation.y,
@@ -47,7 +59,99 @@ fn gradient_sample(p: vec2<f32>, kind: f32, g: vec4<f32>, ext: vec4<f32>) -> vec
 // edge; an extent under one pixel is drawn one pixel wide at its centre with
 // coverage scaled by the extent.
 fn axis_coverage(c: f32, extent: f32, unit: f32) -> f32 { let lo=-c/unit; let hi=(extent-c)/unit; let w=hi-lo; if (w >= 1.) { return min(clamp(.5-lo,0.,1.),clamp(hi+.5,0.,1.)); } let m=(lo+hi)*.5; return w*min(clamp(1.-m,0.,1.),clamp(m+1.,0.,1.)); }
-fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.y; let unit=max(length(fwidth(i.local))*.70710678,1e-4); let box_cov=axis_coverage(i.local.x,size.x,unit)*axis_coverage(i.local.y,size.y,unit); var edge=box_cov; if(width>0.) { let inner_size=max(size-vec2(2.*width),vec2(0.)); let inner_box=axis_coverage(i.local.x-width,inner_size.x,unit)*axis_coverage(i.local.y-width,inner_size.y,unit); edge=max(box_cov-inner_box,0.); }
+// At a single edge, the projection of a uniform pixel onto one axis
+// is the sum of two uniform distributions. Its CDF gives the fraction
+// below a threshold, including triangular tails for a rotated edge.
+fn pixel_projection_cdf(threshold: f32, steps: vec2<f32>) -> f32 {
+    let high = max(abs(steps.x), abs(steps.y));
+    let low = min(abs(steps.x), abs(steps.y));
+    if (low <= 1e-6) {
+        return clamp(.5 + threshold / max(high, 1e-6), 0., 1.);
+    }
+    let x = threshold + (high + low) * .5;
+    if (x <= 0.) { return 0.; }
+    if (x >= high + low) { return 1.; }
+    if (x < low) { return .5 * x * x / (high * low); }
+    if (x <= high) { return (x - .5 * low) / high; }
+    let tail = high + low - x;
+    return 1. - .5 * tail * tail / (high * low);
+}
+
+fn clip_pixel_polygon(
+    points: ptr<function, array<vec2<f32>, 8>>,
+    count: u32,
+    axis: u32,
+    edge: f32,
+    sign: f32,
+) -> u32 {
+    if (count == 0u) { return 0u; }
+    var clipped: array<vec2<f32>, 8>;
+    var used = 0u;
+    var previous = (*points)[count - 1u];
+    var previous_distance = (previous[axis] - edge) * sign;
+    for (var index = 0u; index < count; index++) {
+        let point = (*points)[index];
+        let distance = (point[axis] - edge) * sign;
+        // On-edge endpoints are already retained. Counting them as a
+        // crossing would duplicate vertices and defeat the 8-point bound.
+        if ((distance < 0. && previous_distance > 0.) ||
+            (distance > 0. && previous_distance < 0.)) {
+            let t = previous_distance / (previous_distance - distance);
+            clipped[used] = mix(previous, point, t);
+            used += 1u;
+        }
+        if (distance >= 0.) {
+            clipped[used] = point;
+            used += 1u;
+        }
+        previous = point;
+        previous_distance = distance;
+    }
+    *points = clipped;
+    return used;
+}
+
+fn affine_rectangle_coverage(local: vec2<f32>, size: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    let radius = .5 * (abs(dx) + abs(dy));
+    let above_min = local >= radius;
+    let below_max = local <= size - radius;
+    let along = vec2(above_min.x && below_max.x, above_min.y && below_max.y);
+    if (all(along)) { return 1.; }
+    if (any(local < -radius) || any(local > size + radius)) { return 0.; }
+    if (along.x) {
+        let steps = vec2(dx.y, dy.y);
+        return pixel_projection_cdf(size.y - local.y, steps) - pixel_projection_cdf(-local.y, steps);
+    }
+    if (along.y) {
+        let steps = vec2(dx.x, dy.x);
+        return pixel_projection_cdf(size.x - local.x, steps) - pixel_projection_cdf(-local.x, steps);
+    }
+
+    // Where two edges cross a pixel their coverages are correlated.
+    // Clip the four corners in pixel-relative coordinates and integrate the
+    // clipped area, rather than multiplying two independent ramps.
+    var polygon: array<vec2<f32>, 8>;
+    polygon[0] = .5 * (-dx - dy);
+    polygon[1] = .5 * ( dx - dy);
+    polygon[2] = .5 * ( dx + dy);
+    polygon[3] = .5 * (-dx + dy);
+    var count = clip_pixel_polygon(&polygon, 4u, 0u, -local.x, 1.);
+    count = clip_pixel_polygon(&polygon, count, 0u, size.x - local.x, -1.);
+    count = clip_pixel_polygon(&polygon, count, 1u, -local.y, 1.);
+    count = clip_pixel_polygon(&polygon, count, 1u, size.y - local.y, -1.);
+    if (count < 3u) { return 0.; }
+    var twice_area = 0.;
+    var previous = polygon[count - 1u];
+    for (var index = 0u; index < count; index++) {
+        let point = polygon[index];
+        twice_area += previous.x * point.y - previous.y * point.x;
+        previous = point;
+    }
+    let pixel_area = abs(dx.x * dy.y - dx.y * dy.x);
+    return clamp(.5 * abs(twice_area) / max(pixel_area, 1e-9), 0., 1.);
+}
+
+fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.y; let dx=dpdx(i.local); let dy=dpdy(i.local); let unit=max(length(abs(dx)+abs(dy))*.70710678,1e-4); let box_cov=axis_coverage(i.local.x,size.x,unit)*axis_coverage(i.local.y,size.y,unit); var edge=box_cov; if(width>0.) { let inner_size=max(size-vec2(2.*width),vec2(0.)); let inner_box=axis_coverage(i.local.x-width,inner_size.x,unit)*axis_coverage(i.local.y-width,inner_size.y,unit); edge=max(box_cov-inner_box,0.); }
   if (i.device_rect.z == 1.) {
     // Only used by translated fill rectangles. Fixed-function rasterizer
     // precision can move the interpolated local coordinate at the edge.
@@ -57,6 +161,9 @@ fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.
     // The software reference encodes edge coverage with 256 steps, with
     // full coverage saturated at byte 255, before applying source alpha.
     edge = min(floor(coverage * 256. + 0.5), 255.) / 255.;
+  }
+  if (i.device_rect.z == 3.) {
+    edge = affine_rectangle_coverage(i.local, size, dx, dy);
   }
   // Solid fills, the common case, never touch the gradient texture.
   var color=i.a;

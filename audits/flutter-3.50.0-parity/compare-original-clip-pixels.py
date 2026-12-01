@@ -21,7 +21,7 @@ for kind in SCENES:
     actual = Image.frombytes("RGBA", expected.size, data)
     actual.save(args.directory / f"incular.{kind}.png")
     reference = expected.tobytes()
-    exact = visible_delta = max_alpha = 0
+    exact = visible_delta = max_alpha = total_visible_error = 0
     extents = [expected.width, expected.height, -1, -1]
     for start in range(0, len(reference), 4):
         a = reference[start : start + 4]
@@ -32,6 +32,9 @@ for kind in SCENES:
         alpha = abs(a[3] - b[3])
         max_alpha = max(max_alpha, alpha)
         error = max(alpha * 255, *(abs(a[c] * a[3] - b[c] * b[3]) for c in range(3)))
+        # Express the strongest visible channel difference for each pixel
+        # in whole byte levels before summing it over the scene.
+        total_visible_error += error // 255
         if error > 255:
             visible_delta += 1
             y, x = divmod(start // 4, expected.width)
@@ -41,7 +44,7 @@ for kind in SCENES:
             extents[3] = max(extents[3], y)
     print(
         f"{kind}: {exact}/{total} exact, {visible_delta} visible pixels differ by >1, "
-        f"max alpha delta {max_alpha}; "
+        f"max alpha delta {max_alpha}, total visible error {total_visible_error}; "
         f"difference bounds {extents if visible_delta else None}"
     )
     if kind in args.require_exact and exact != total:

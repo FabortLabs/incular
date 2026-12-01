@@ -210,3 +210,33 @@ Skia Gold screenshots were used.
 `replay-original-clip-goldens-linux.sh` regenerates both captures,
 and `compare-original-clip-pixels.py` can require any selected scene
 to match every RGBA byte when the remaining edge work is complete.
+
+### Affine solid rectangle coverage
+
+Unmasked affine rectangles now integrate the inverse image of a
+device pixel, instead of linearly interpolating a tessellated path
+fringe. Fully inside and outside pixels are fast paths. Single-edge
+pixels use the analytical projection integral, while pixels touching
+two edges clip a small convex polygon and compute its area. The
+shader grows the raster quad using the actual inverse footprint.
+Explicit hard edges, unsuitable transforms, and stencil-clipped
+subtrees retain their previous paths.
+
+The required production GL readback compares rotation, shear with
+reflection, and a small downscaled rectangle against an independent
+CPU polygon integral, within one alpha byte across all 9,408 pixels.
+Zero-width and zero-height transforms still draw nothing. The same
+target run passed eight affine, clip, alpha, and projected-layer
+controls, and the five original full captures reran.
+
+The rotated overlay's worst alpha difference fell from 35 to 28,
+and its total visible byte error from 5,054 to 4,254. One more
+visible pixel crosses the one-byte threshold (455 to 456); exact
+counts do not improve. The oval and beveled-path totals decreased
+from 3,389 to 3,343 and from 1,651 to 1,495, respectively. The
+stencil-backed ClipRect and ClipRRect images are byte-for-byte
+unchanged relative to Incular's previous captures.
+
+This improves coverage without asserting byte equality with the
+pinned reference's [fixed-point scanline rasterizer](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp).
+All five original goldens remain compared mismatches.

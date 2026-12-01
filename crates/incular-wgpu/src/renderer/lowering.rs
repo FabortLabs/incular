@@ -37,6 +37,19 @@ impl AnalyticClip {
     }
 }
 
+fn affine_rect_has_finite_inverse(transform: Transform) -> bool {
+    let [a, b, c, d, e, f] = transform.to_kurbo().as_coeffs();
+    let determinant = a * d - b * c;
+    let products = ((a * d).abs() + (b * c).abs()).max(1.);
+    // Keep a margin for converting the matrix to shader precision. Nearly
+    // singular placements retain the existing path instead of padding a
+    // quad by the inverse of a determinant that rounds to zero on the GPU.
+    determinant.abs() >= 1e-6 * products
+        && [a, b, c, d].into_iter().all(|value| value.abs() <= 10_000.)
+        && e.is_finite()
+        && f.is_finite()
+}
+
 pub(super) fn shader_mask_needs_stencil(bounds: Rect, placement: Transform, scale: f32) -> bool {
     let [_, b, c, _, _, _] = placement.to_kurbo().as_coeffs();
     b != 0. || c != 0. || !device_pixel_aligned(bounds, scale)
@@ -247,6 +260,30 @@ impl WgpuRenderer {
                                 color: *color,
                             },
                         );
+                    } else if stencil_depth(clip) == 0
+                        && rect.size.width > 0.
+                        && rect.size.height > 0.
+                        && affine_rect_has_finite_inverse(transform)
+                    {
+                        // The analytic rectangle path integrates the device
+                        // pixel through the full affine, including skew and
+                        // reflected axes. It needs neither a cached path
+                        // mesh nor a separate fringe draw. Stencil masks
+                        // retain the legacy fill until their combined
+                        // edge coverage is represented analytically.
+                        let mut instance = rrect_instance(
+                            RRect {
+                                rect: *rect,
+                                radii: incular_rendering::CornerRadii::ZERO,
+                            },
+                            &Brush::Solid(*color),
+                            transform,
+                            scale,
+                            self.target_width as f32,
+                            self.target_height as f32,
+                        );
+                        instance.surface[3] = 3.;
+                        append_rrect(batches, clip, None, instance);
                     } else {
                         // The fast rectangle instance shader is axis-aligned.
                         // Preserve arbitrary retained affine geometry by
