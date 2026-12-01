@@ -256,3 +256,86 @@ fn cached_semantics_cease_to_be_hidden_when_the_page_is_revealed() {
     assert_eq!(exposed(&host, 0), (first, false));
     assert_eq!(exposed(&host, 1), (second, true));
 }
+
+#[test]
+fn rebuilding_with_the_same_implicit_policy_keeps_the_position_and_live_drive() {
+    use incular_animation::Curve;
+    use incular_scroll::ScrollNotificationType;
+    use std::{cell::RefCell, rc::Rc};
+
+    let position = PageController::new();
+    let scene = || build(&position, true, None);
+    let mut host = Host::new(scene());
+    let lease = position.attachment_id().unwrap();
+    let physics = position.attached_physics();
+    assert!(physics.allows_implicit_scrolling());
+    let cached_neighbor = Key::Value(1);
+    let cached = host
+        .runtime
+        .tree()
+        .element_with_key(&cached_neighbor)
+        .unwrap();
+    let notifications = Rc::new(RefCell::new(Vec::new()));
+    let _listener = position.add_notification_listener({
+        let notifications = notifications.clone();
+        move |note| {
+            notifications
+                .borrow_mut()
+                .push((note.kind, note.metrics.pixels));
+            false
+        }
+    });
+    let initial_revision = position.revision();
+    host.update(scene());
+    assert_eq!(position.attachment_id(), Some(lease));
+    assert_eq!(position.attached_physics(), physics);
+    assert_eq!(position.revision(), initial_revision);
+    assert!(notifications.borrow().is_empty());
+
+    let starts_at = host.now;
+    let completion = position.animate_to_completion(400., Duration::from_secs(1), Curve::Linear);
+    host.frame();
+    host.now = starts_at + Duration::from_millis(250);
+    host.frame();
+    assert_eq!(position.offset(), 100.);
+    let revision = position.revision();
+    host.now = starts_at + Duration::from_millis(250);
+    host.update(scene());
+    assert_eq!(position.offset(), 100.);
+    assert_eq!(position.revision(), revision);
+    assert_eq!(position.attachment_id(), Some(lease));
+    assert_eq!(position.attached_physics(), physics);
+    assert_eq!(
+        host.runtime.tree().element_with_key(&cached_neighbor),
+        Some(cached)
+    );
+    assert!(!completion.is_complete());
+
+    host.now = starts_at + Duration::from_millis(500);
+    host.frame();
+    assert_eq!(position.offset(), 200.);
+    host.now = starts_at + Duration::from_secs(1);
+    host.frame();
+    assert_eq!((position.page(), position.offset()), (Some(1.), 400.));
+    assert!(completion.is_complete());
+    let important: Vec<_> = notifications
+        .borrow()
+        .iter()
+        .copied()
+        .filter(|(kind, _)| {
+            matches!(
+                kind,
+                ScrollNotificationType::Start
+                    | ScrollNotificationType::End
+                    | ScrollNotificationType::Metrics
+            )
+        })
+        .collect();
+    assert_eq!(
+        important,
+        [
+            (ScrollNotificationType::Start, 0.),
+            (ScrollNotificationType::End, 400.)
+        ]
+    );
+}

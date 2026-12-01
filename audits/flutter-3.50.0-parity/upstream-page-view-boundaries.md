@@ -23,6 +23,8 @@ Run cargo test --locked -p incular-runtime --test flutter350_upstream_page_bound
 
 ## Attachment validation and PageView cache options
 
+This section records the state before the later opt-in cache changes.
+
 All thirteen selected originals passed on the pinned reference. The extended controller-edge binary has seven passes and two intentional failures.
 
 - :1463 and :1490 partially match the safety boundary: both frameworks prevent the command from ambiguously driving two live views. Flutter allows both attachments but asserts when animate/jump is invoked. Incular rejects the second live attachment earlier with DuplicateScrollAttachment at layout. No matching assertion-message contract is claimed.
@@ -83,6 +85,20 @@ opt-in comparison: immediate movement to 100px, then a spring back to
 switch at `:1884` is covered, but Dart object's pointer identity is not.
 These checks compare portable semantics and do not verify native
 screen-reader focus behavior.
+
+### Rebuilding with an unchanged implicit policy
+
+Pinned :1914 keeps the same Dart physics instance. Incular stores its
+physics as a value rather than a Dart-style wrapper. The paired native
+control rebuilds the mounted PageView twice and verifies the same live
+position lease, unchanged effective physics and revision, no spurious
+metrics notification, and the same cached neighbor element. A
+supplemental pinned and native comparison rebuilds midway through the
+original drive: the offset stays 100 px on the rebuild, reaches 200 px
+at 500 ms and 400 px at completion, with one Start and one End. This
+covers reuse under unchanged inputs, not pointer identity of a Rust
+physics value. The changed-policy wrapper-identity case at :1884
+remains partial.
 
 ### Visibility of a retained semantic page
 
