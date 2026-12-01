@@ -277,3 +277,118 @@ fn directional_decoration_crosses_lookup_only_boundaries_but_not_isolation() {
         }
     ));
 }
+
+#[test]
+fn only_an_explicit_clip_mounts_a_clip_path_under_the_decoration() {
+    use incular_widgets::{SizedBox, internal::RenderKind};
+
+    for mode in [Clip::None, Clip::HardEdge] {
+        let container = Container::new()
+            .decoration(BoxDecoration::new().border_radius(BorderRadius::circular(1.)))
+            .clip_behavior(mode)
+            .child(SizedBox::new());
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(container.into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(100., 80.)))
+            .unwrap();
+        let mut stack = vec![root];
+        let mut clips = Vec::new();
+        while let Some(element) = stack.pop() {
+            if let Some(render) = tree.render_id(element)
+                && let Some(RenderKind::ClipPath { clip_behavior, .. }) =
+                    tree.render_object_kind(render)
+            {
+                clips.push(*clip_behavior);
+            }
+            stack.extend(tree.children(element).unwrap_or_default().iter().copied());
+        }
+        let paint = tree.paint();
+        if mode == Clip::None {
+            assert!(clips.is_empty());
+            assert!(!paint.commands().iter().any(is_clip));
+        } else {
+            assert_eq!(clips, [Clip::HardEdge]);
+            assert!(matches!(
+                paint.commands().iter().filter(|cmd| is_clip(cmd)).collect::<Vec<_>>().as_slice(),
+                [PaintCommand::PushClipRRect { rrect, .. }]
+                    if rrect.radii == incular_rendering::CornerRadii::uniform(1.)
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_retained_path_clipper_can_switch_between_analytic_and_path_geometry() {
+    use incular_rendering::{CornerRadii, Path, RRect};
+    use incular_widgets::{ClipPath, ClipShape, CustomClipper};
+    use std::sync::Arc;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Outline {
+        Rect,
+        Round,
+        Oval,
+        Triangle,
+    }
+
+    impl CustomClipper for Outline {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            let rect = Rect::from_origin_size(Offset::ZERO, size);
+            match self {
+                Self::Rect => ClipShape::Rect(rect),
+                Self::Round => ClipShape::RRect(RRect::new(rect, CornerRadii::uniform(10.))),
+                Self::Oval => ClipShape::Oval(rect),
+                Self::Triangle => {
+                    let mut builder = Path::builder();
+                    builder
+                        .move_to(Offset::ZERO)
+                        .line_to(Offset::new(size.width, 0.))
+                        .line_to(Offset::new(size.width / 2., size.height))
+                        .close();
+                    ClipShape::Path(Arc::new(builder.build()))
+                }
+            }
+        }
+
+        fn should_reclip(&self, previous: &Self) -> bool {
+            self != previous
+        }
+    }
+
+    let size = Size::new(100., 80.);
+    let widget = |outline| -> Widget {
+        ClipPath::builder()
+            .clip_behavior(Clip::HardEdge)
+            .child(Widget::box_(size, Color::WHITE))
+            .build()
+            .custom_clipper(outline)
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(widget(Outline::Rect)).unwrap();
+    let retained = tree.render_id(root).unwrap();
+    for shape in [
+        Outline::Rect,
+        Outline::Round,
+        Outline::Oval,
+        Outline::Triangle,
+        Outline::Rect,
+    ] {
+        tree.update(root, widget(shape)).unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
+        assert_eq!(tree.render_id(root), Some(retained));
+        let paint = tree.paint();
+        let commands = paint
+            .commands()
+            .iter()
+            .filter(|cmd| is_clip(cmd))
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            (shape, commands.as_slice()),
+            (Outline::Rect, [PaintCommand::PushClip { .. }])
+                | (Outline::Round, [PaintCommand::PushClipRRect { .. }])
+                | (Outline::Oval, [PaintCommand::PushClipOval { .. }])
+                | (Outline::Triangle, [PaintCommand::PushClipPath { .. }]),
+        ));
+    }
+}

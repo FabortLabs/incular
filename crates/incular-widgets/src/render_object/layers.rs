@@ -2,7 +2,7 @@ use incular_config::Clip;
 use incular_core::{Color, Offset, Rect, Size, Transform as CoreTransform};
 use incular_rendering::{
     Brush, CornerRadii, DisplayList, DropShadowEffect, FillRule, FollowerLayer, GaussianBlur,
-    LayerId, LayerTree, Path, RRect, RoundedClipGeometry,
+    LayerClipGeometry, LayerId, LayerTree, Path, RRect,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -1941,20 +1941,13 @@ fn clip_geometry(kind: &RenderKind, size: Size) -> Option<ClipGeometry> {
                 .map_or(bounds, |clipper| clipper.clip(size).bounds()),
         ),
         RenderKind::ClipPath { path, clipper, .. } => {
-            ClipGeometry::Path(match clipper.as_ref().map(|clipper| clipper.clip(size)) {
-                None => path.clone().unwrap_or_else(|| rect_path(bounds)),
-                Some(ClipShape::Path(path)) => path,
-                Some(ClipShape::Oval(rect)) => {
-                    use crate::ShapeBorder as _;
-                    Arc::new(crate::OvalBorder::new(crate::BorderSide::NONE).outer_path(rect))
-                }
-                Some(ClipShape::RRect(rrect)) => {
-                    let mut builder = Path::builder();
-                    builder.rounded_rect(rrect.rect, rrect.radii);
-                    Arc::new(builder.build())
-                }
-                Some(ClipShape::Rect(rect)) => rect_path(rect),
-            })
+            match clipper.as_ref().map(|clipper| clipper.clip(size)) {
+                None => ClipGeometry::Path(path.clone().unwrap_or_else(|| rect_path(bounds))),
+                Some(ClipShape::Rect(rect)) => ClipGeometry::Rect(rect),
+                Some(ClipShape::RRect(rrect)) => ClipGeometry::RRect(rrect),
+                Some(ClipShape::Oval(rect)) => ClipGeometry::Oval(rect),
+                Some(ClipShape::Path(path)) => ClipGeometry::Path(path),
+            }
         }
         // Viewports and other clipping kinds clip to their own bounds.
         _ => ClipGeometry::Rect(bounds),
@@ -2262,17 +2255,19 @@ impl RenderLayers {
         let LayerAttachment::Clip { clip, .. } = &self.attachment else {
             return;
         };
-        if let RenderKind::ClipRRect { clip_behavior, .. } = kind {
+        if let RenderKind::ClipRRect { clip_behavior, .. }
+        | RenderKind::ClipPath { clip_behavior, .. } = kind
+        {
             if let Some(cache) = &self.clip_geometry
                 && let Some(geometry) = cached_clip(&mut cache.borrow_mut(), kind, size)
             {
-                let rounded = match geometry {
-                    ClipGeometry::RRect(rrect) => RoundedClipGeometry::Circular(*rrect),
-                    ClipGeometry::Path(path) => RoundedClipGeometry::Elliptical(path.clone()),
-                    ClipGeometry::Oval(rect) => RoundedClipGeometry::Oval(*rect),
-                    _ => unreachable!("a rounded clip resolves to a rounded rectangle, oval, or path"),
+                let geometry = match geometry {
+                    ClipGeometry::Rect(rect) => LayerClipGeometry::Rect(*rect),
+                    ClipGeometry::RRect(rrect) => LayerClipGeometry::RRect(*rrect),
+                    ClipGeometry::Oval(rect) => LayerClipGeometry::Oval(*rect),
+                    ClipGeometry::Path(path) => LayerClipGeometry::Path(path.clone()),
                 };
-                compositor.update_rounded_clip(*clip, rounded, shape_clip_coverage(*clip_behavior));
+                compositor.update_clip_geometry(*clip, geometry, shape_clip_coverage(*clip_behavior));
             }
             return;
         }
@@ -2283,9 +2278,6 @@ impl RenderLayers {
             }
             RenderKind::ClipOval { clip_behavior, .. } => {
                 compositor.update_clip_oval_coverage(*clip, shape_clip_coverage(*clip_behavior));
-            }
-            RenderKind::ClipPath { clip_behavior, .. } => {
-                compositor.update_clip_path_coverage(*clip, shape_clip_coverage(*clip_behavior));
             }
             _ => {}
         }

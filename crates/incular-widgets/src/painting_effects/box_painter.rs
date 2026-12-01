@@ -19,7 +19,7 @@ use super::decoration::{
 };
 use super::geometry::{BorderRadius, Radius};
 use crate::{
-    ClipPath, ClipRRect, ClipRect, ClipShape, CustomClipper, CustomPaint, IgnorePointer, Image,
+    ClipPath, ClipShape, CustomClipper, CustomPaint, IgnorePointer, Image,
     LayoutBuilder, Opacity, Positioned, Stack, StackFit, Widget,
 };
 
@@ -201,29 +201,19 @@ impl BoxDecoration {
 
     /// Clip the child, not the container's foreground, background, or shadow.
     pub(crate) fn clip_child(&self, mode: Clip, child: Widget) -> Widget {
-        if self.shape == BoxShape::Rectangle
-            && self.border_radius.unwrap_or_default() == BorderRadius::default()
-        {
-            return ClipRect::new(child).clip_behavior(mode).into();
-        }
-        let clipper = BoxDecorationClipper(BoxDecoration {
-            shape: self.shape,
-            border_radius: self.border_radius,
-            ..BoxDecoration::default()
-        });
-        if self.has_elliptical_corners() {
-            ClipPath::builder()
-                .clip_behavior(mode)
-                .child(child)
-                .build()
-                .custom_clipper(clipper)
-                .into()
-        } else {
-            ClipRRect::new(CornerRadii::ZERO, child)
-                .clip_behavior(mode)
-                .custom_clipper(clipper)
-                .into()
-        }
+        // Keep the framework's observable ClipPath widget. The delegate
+        // still gives the renderer direct rectangle or rounded geometry
+        // when it can avoid building and tessellating a path.
+        ClipPath::builder()
+            .clip_behavior(mode)
+            .child(child)
+            .build()
+            .custom_clipper(BoxDecorationClipper(BoxDecoration {
+                shape: self.shape,
+                border_radius: self.border_radius,
+                ..BoxDecoration::default()
+            }))
+            .into()
     }
 
     fn rounded_box(&self, rect: Rect) -> Option<RRect> {
@@ -360,7 +350,13 @@ impl CustomClipper for BoxDecorationClipper {
         let rect = Rect::from_origin_size(Offset::ZERO, size);
         self.0.rounded_box(rect).map_or_else(
             || ClipShape::Path(Arc::new(self.0.clip_path(rect))),
-            ClipShape::RRect,
+            |rounded| {
+                if rounded.radii.is_zero() {
+                    ClipShape::Rect(rounded.rect)
+                } else {
+                    ClipShape::RRect(rounded)
+                }
+            },
         )
     }
 

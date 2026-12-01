@@ -475,12 +475,13 @@ pub struct AnnotationSearchOptions {
     pub opaque: bool,
 }
 
-/// The renderer's circular fast path or a path preserving two-axis corners.
+/// The exact geometry for a retained clip, independent of its widget type.
 #[doc(hidden)]
-pub enum RoundedClipGeometry {
-    Circular(RRect),
-    Elliptical(Arc<Path>),
+pub enum LayerClipGeometry {
+    Rect(Rect),
+    RRect(RRect),
     Oval(Rect),
+    Path(Arc<Path>),
 }
 
 #[derive(Clone, Debug)]
@@ -1871,28 +1872,36 @@ impl LayerTree {
         self.diagnostics.clip_updates += 1;
         true
     }
-    /// Updates a rounded clip on the same layer even if its representation
-    /// changes between the circular fast path and elliptical path.
+    /// Updates a clip without replacing its retained layer when the
+    /// geometry changes between an analytic shape and a nonzero-fill path.
     #[doc(hidden)]
-    pub fn update_rounded_clip(
+    pub fn update_clip_geometry(
         &mut self,
         id: LayerId,
-        geometry: RoundedClipGeometry,
+        geometry: LayerClipGeometry,
         coverage: ClipCoverage,
     ) -> bool {
         let Some(layer) = self.layers.get_mut(id.0) else {
             return false;
         };
         let same_geometry = match (&mut layer.kind, &geometry) {
-            (LayerKind::ClipRRect { rrect, coverage: current }, RoundedClipGeometry::Circular(next)) =>
+            (LayerKind::ClipRect { rect, coverage: current }, LayerClipGeometry::Rect(next)) =>
+                (*rect == *next).then_some(current),
+            (LayerKind::ClipRRect { rrect, coverage: current }, LayerClipGeometry::RRect(next)) =>
                 (*rrect == *next).then_some(current),
             (
                 LayerKind::ClipPath { path, fill_rule: FillRule::NonZero, coverage: current },
-                RoundedClipGeometry::Elliptical(next),
+                LayerClipGeometry::Path(next),
             ) => (Arc::ptr_eq(path, next) || path.as_ref() == next.as_ref()).then_some(current),
-            (LayerKind::ClipOval { rect, coverage: current }, RoundedClipGeometry::Oval(next)) =>
+            (LayerKind::ClipOval { rect, coverage: current }, LayerClipGeometry::Oval(next)) =>
                 (*rect == *next).then_some(current),
-            (LayerKind::ClipRRect { .. } | LayerKind::ClipPath { .. } | LayerKind::ClipOval { .. }, _) => None,
+            (
+                LayerKind::ClipRect { .. }
+                | LayerKind::ClipRRect { .. }
+                | LayerKind::ClipPath { .. }
+                | LayerKind::ClipOval { .. },
+                _,
+            ) => None,
             _ => return false,
         };
         if let Some(current) = same_geometry {
@@ -1902,13 +1911,14 @@ impl LayerTree {
             *current = coverage;
         } else {
             layer.kind = match geometry {
-                RoundedClipGeometry::Circular(rrect) => LayerKind::ClipRRect { rrect, coverage },
-                RoundedClipGeometry::Elliptical(path) => LayerKind::ClipPath {
+                LayerClipGeometry::Rect(rect) => LayerKind::ClipRect { rect, coverage },
+                LayerClipGeometry::RRect(rrect) => LayerKind::ClipRRect { rrect, coverage },
+                LayerClipGeometry::Path(path) => LayerKind::ClipPath {
                     path,
                     fill_rule: FillRule::NonZero,
                     coverage,
                 },
-                RoundedClipGeometry::Oval(rect) => LayerKind::ClipOval { rect, coverage },
+                LayerClipGeometry::Oval(rect) => LayerKind::ClipOval { rect, coverage },
             };
             layer.clip_cache = None;
         }

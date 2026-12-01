@@ -710,6 +710,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- An explicitly clipped Container decoration mounts a ClipPath, while
+  preserving WGPU's fast rectangle and rounded geometry. With no clip
+  requested, it mounts no clip and emits no clip command.
+
 - Disposing a ScrollController releases its position listeners across
   all clones without interrupting the mounted viewport or its scroll
   notifications.

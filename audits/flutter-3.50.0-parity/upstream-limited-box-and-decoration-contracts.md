@@ -51,11 +51,17 @@ BoxDecoration retains its outer clipping behavior.
 
 The pinned authored probe passes at both selected circle pixels with and
 without clipping. Exact original Flutter registrations at
-`widgets/container_test.dart:608,621,767` passed. These original cases are
-only partially paired here: Incular uses its analytic specializations
-instead of Flutter's literal ClipPath widget and compares the shadow paint
-order rather than reproducing Flutter's golden. All 51 focused Rust checks passed. No Incular GPU pixel
-comparison in this batch.
+widgets/container_test.dart:608 and :621 now pair: the opt-out mounts no
+ClipPath and emits no clip, while the explicit hard-edge opt-in mounts one
+ClipPath. The render layer still takes the analytic rounded-rectangle path
+for the decoration. A separate mounted ClipPath keeps the same render
+identity while its delegate switches between rectangle, rounded rectangle,
+oval, and an arbitrary path, then back to rectangle. Thirty-three selected
+native decoration, clipper, and hit-test checks passed.
+
+The original shadow golden (:767) remains partial: see the independent
+WGPU comparison below for actual clip isolation and measured boundary
+differences rather than a claim of full golden equivalence.
 
 ## BoxDecoration blend equality and validation repair
 
