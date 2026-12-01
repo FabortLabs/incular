@@ -171,3 +171,41 @@ fn a_leader_from_another_scene_does_not_rebuild_an_unlinked_follower_source() {
     assert_eq!(source(&before, group), source(&after, group));
     assert!(after.shares_buffer(&before));
 }
+
+#[test]
+fn hint_only_picture_updates_preserve_commands_without_leaking_across_siblings() {
+    use incular_rendering::{DisplayList, PictureCacheHints};
+
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let size = rect(30., 20.);
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::Rect {
+        rect: size,
+        color: Color::WHITE,
+    });
+    let picture = tree.create_picture(list.clone(), size);
+    let sibling = tree.create_picture(list.clone(), size);
+    tree.set_children(root, vec![picture, sibling]);
+    tree.set_root(root);
+    let before = tree.flatten();
+
+    for hints in [
+        PictureCacheHints::new(true, false),
+        PictureCacheHints::new(true, true),
+    ] {
+        list.set_picture_cache_hints(hints);
+        assert!(tree.update_picture_if_changed(picture, &list, size));
+        assert_eq!(tree.picture_cache_hints(picture), Some(hints));
+        assert_eq!(
+            tree.picture_cache_hints(sibling),
+            Some(PictureCacheHints::NONE)
+        );
+        assert!(!tree.update_picture_if_changed(picture, &list, size));
+        let flattened = tree.flatten();
+        assert_eq!(flattened.commands(), before.commands());
+        assert_eq!(flattened.picture_cache_hints(), PictureCacheHints::NONE);
+    }
+    list.clear();
+    assert_eq!(list.picture_cache_hints(), PictureCacheHints::NONE);
+}

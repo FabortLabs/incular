@@ -1071,6 +1071,15 @@ impl LayerTree {
             bounds,
         })
     }
+    /// The cache policy of a live picture, not of surrounding siblings.
+    #[must_use]
+    pub fn picture_cache_hints(&self, id: LayerId) -> Option<crate::PictureCacheHints> {
+        let LayerKind::Picture { display_list, .. } = &self.layers.get(id.0)?.kind else {
+            return None;
+        };
+        Some(display_list.picture_cache_hints())
+    }
+
     /// Creates a retained layer that composites its child plane in
     /// perspective. A projection that crosses the camera horizon needs
     /// an enclosing finite clip; otherwise it has no finite layer bounds.

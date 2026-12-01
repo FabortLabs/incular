@@ -60,6 +60,7 @@ impl WidgetTree {
                     cache.extend_from(&painter.paint(size));
                 }
                 cache.extend_from(display_list);
+                cache.set_picture_cache_hints(display_list.picture_cache_hints());
             }
             RenderKind::Colored { color, is_anti_alias } => {
                 if size.width > 0. && size.height > 0. {

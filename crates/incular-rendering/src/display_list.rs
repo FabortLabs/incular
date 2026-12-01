@@ -321,6 +321,29 @@ pub enum ImageSampling {
     /// Mitchell-Netravali sampling of an image or isolated matrix source.
     MatrixCubic,
 }
+/// Advisory raster-cache policy for one retained picture, independent
+/// of the operations it draws. A picture expected to change should not
+/// become a persistent raster just because it is complex.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PictureCacheHints {
+    pub is_complex: bool,
+    pub will_change: bool,
+}
+
+impl PictureCacheHints {
+    pub const NONE: Self = Self { is_complex: false, will_change: false };
+
+    #[must_use]
+    pub const fn new(is_complex: bool, will_change: bool) -> Self {
+        Self { is_complex, will_change }
+    }
+
+    #[must_use]
+    pub const fn recommends_caching(self) -> bool {
+        self.is_complex && !self.will_change
+    }
+}
+
 /// Recorded paint commands. Cloning is a reference-count bump; the command
 /// buffer is copied only when a shared list is mutated.
 #[derive(Clone, Default)]
@@ -328,10 +351,12 @@ pub struct DisplayList {
     commands: Option<Arc<Vec<PaintCommand>>>,
     retired_opacity_sources: Option<Arc<Vec<LayerId>>>,
     has_layer_images: bool,
+    picture_cache_hints: PictureCacheHints,
 }
 impl PartialEq for DisplayList {
     fn eq(&self, other: &Self) -> bool {
-        self.same_commands(other)
+        self.picture_cache_hints == other.picture_cache_hints
+            && self.same_commands(other)
             && self.retired_opacity_sources() == other.retired_opacity_sources()
     }
 }
@@ -407,7 +432,19 @@ impl DisplayList {
             commands: None,
             retired_opacity_sources: None,
             has_layer_images: false,
+            picture_cache_hints: PictureCacheHints::NONE,
         }
+    }
+
+    /// Returns the cache advisory attached to this individual recording.
+    #[must_use]
+    pub const fn picture_cache_hints(&self) -> PictureCacheHints {
+        self.picture_cache_hints
+    }
+
+    /// Updates the advisory without altering paint commands.
+    pub fn set_picture_cache_hints(&mut self, hints: PictureCacheHints) {
+        self.picture_cache_hints = hints;
     }
 
     /// Layer-owned opacity sources withdrawn by this published scene.
@@ -453,6 +490,7 @@ impl DisplayList {
             commands: (!commands.is_empty()).then(|| Arc::new(commands.to_vec())),
             retired_opacity_sources: self.retired_opacity_sources.clone(),
             has_layer_images: self.has_layer_images,
+            picture_cache_hints: self.picture_cache_hints,
         }
     }
     /// Makes room for `total` commands in one allocation, for a recording
@@ -813,6 +851,7 @@ impl DisplayList {
     pub fn clear(&mut self) {
         self.retired_opacity_sources = None;
         self.has_layer_images = false;
+        self.picture_cache_hints = PictureCacheHints::NONE;
         if let Some(commands) = self.commands.as_mut() {
             match std::sync::Arc::get_mut(commands) {
                 Some(unique) => unique.clear(),

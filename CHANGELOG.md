@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- CustomPaint supports advisory complex and will-change hints on its
+  retained painter picture, and rejects set hints without any painter.
+
 - Mounted Wrap render objects expose a one-line diagnostic with their
   measured geometry and actual layout policy.
 

@@ -4,7 +4,7 @@ use std::{cell::{Cell, RefCell}, rc::Rc, sync::Arc};
 
 use incular_config::{Clip, StackFit};
 use incular_core::{Color, Offset, Size, finite_non_negative};
-use incular_rendering::{Canvas, DisplayList, Path, Stroke};
+use incular_rendering::{Canvas, DisplayList, Path, PictureCacheHints, Stroke};
 use typed_builder::TypedBuilder;
 
 use super::SizedBox;
@@ -98,6 +98,11 @@ impl From<RepaintBoundary> for Widget {
     }
 }
 
+/// Cache hints require a background or foreground custom painter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("CustomPaint requires a painter or foreground painter when a raster-cache hint is set.")]
+pub struct CustomPaintCacheHintError;
+
 /// Paints a custom painter or an explicit [`DisplayList`].
 ///
 /// As Flutter's `CustomPaint`, the painter paints before the child and the
@@ -159,6 +164,23 @@ impl CustomPaint {
         self
     }
 
+    /// Attaches advisory cache flags to the painter's retained picture.
+    /// Neither flag forces rasterization. Configure the painter first;
+    /// any non-default hint without one is invalid.
+    pub fn with_raster_cache_hints(
+        mut self,
+        hints: PictureCacheHints,
+    ) -> Result<Self, CustomPaintCacheHintError> {
+        if hints != PictureCacheHints::NONE
+            && self.painter.is_none()
+            && self.foreground_painter.is_none()
+        {
+            return Err(CustomPaintCacheHintError);
+        }
+        self.display_list.set_picture_cache_hints(hints);
+        Ok(self)
+    }
+
     /// Sets the child widget, which determines the size.
     #[must_use]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
@@ -212,7 +234,13 @@ impl From<CustomPaint> for Widget {
         // background regions, child, foreground regions
         // (`RenderCustomPaint.assembleSemanticsNode`).
         // The painter layers fill the stack, which takes the child's size.
-        let layer = |painter: Option<PainterDelegate>, display_list: DisplayList, foreground: bool| -> Widget {
+        let cache_hints = display_list.picture_cache_hints();
+        let layer = |painter: Option<PainterDelegate>, mut display_list: DisplayList, foreground: bool| -> Widget {
+            if painter.is_some() {
+                display_list.set_picture_cache_hints(cache_hints);
+            } else {
+                display_list.set_picture_cache_hints(PictureCacheHints::NONE);
+            }
             Positioned::fill(Widget::from_kind(WidgetKind::CustomPaint {
                 size: None,
                 display_list,

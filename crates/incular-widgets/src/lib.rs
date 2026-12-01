@@ -385,7 +385,7 @@ pub use interactive_viewer::{InteractiveViewer, InteractiveViewerViewport, PanAx
 pub use layout::{
     Align, AspectRatio, Baseline, Builder, Center, ClipOval, ClipPath, ClipRRect, ClipReclip,
     ClipRect, ClipShape, ColoredBox, Column, ConstrainedBox, ConstraintsTransformBox, Container,
-    CustomClipper, CustomPaint, Expanded, FittedBox, Flex, Flexible, FractionalTranslation,
+    CustomClipper, CustomPaint, CustomPaintCacheHintError, Expanded, FittedBox, Flex, Flexible, FractionalTranslation,
     FractionallySizedBox, IndexedStack, IntrinsicHeight, IntrinsicWidth, KeyedSubtree,
     LayoutBuilder, LimitedBox, MaxIntrinsicSize, NavigationToolbar, Offstage, OverflowBar,
     OverflowBarAlignment,

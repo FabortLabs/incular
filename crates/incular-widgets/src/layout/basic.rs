@@ -32,7 +32,7 @@ pub use clipping::{
 };
 pub use padding_alignment::{Align, AlignBuilder, Center, CenterBuilder, Padding, PaddingBuilder};
 pub use painting::{
-    ColoredBox, ColoredBoxBuilder, CustomPaint, CustomPaintBuilder, Placeholder,
+    ColoredBox, ColoredBoxBuilder, CustomPaint, CustomPaintBuilder, CustomPaintCacheHintError, Placeholder,
     PlaceholderBuilder, RepaintBoundary, RepaintBoundaryBuilder,
 };
 pub use sizing_constraints::{

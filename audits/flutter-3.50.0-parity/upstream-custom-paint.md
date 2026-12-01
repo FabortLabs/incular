@@ -6,7 +6,7 @@ All eight originals in widgets/custom_paint_test.dart passed against pinned Flut
 - :124: six retained updates measure respectively 0×0, 800×600, 20×20, 800×100, 800×600, 0×0. The optional child overrides the preferred size and a preferred width of 2000 clamps to the available width.
 - :198 and :206 match both IntrinsicWidth/IntrinsicHeight layout and, after the follow-up below, all four direct intrinsic queries.
 - :214 matches the zero-area geometry and completes painting. This covers zero constraints, not a native window resize.
-- :166 and :193 remain reference-only. No equivalent public isComplex/willChange setter is present on this widget. Renderer performance or cache correspondence is not claimed.
+- :166 and :193 pair; see Painter cache hints below.
 
 Run Rust with cargo test --locked -p incular-widgets --test flutter350_custom_paint_parity -- --nocapture.
 
@@ -158,3 +158,18 @@ combined order, and resizing) passed again. All 68 focused native
 tests passed, including routing the 23 painter actions, overlay order,
 ordinary implicit label merging, and sliver semantics. Previously
 paired registrations were not counted again.
+
+## Painter cache hints
+
+The two pinned originals passed. A mounted CustomPaint records
+the real 400 × 200 blue background and retains the complex/static
+hints on that picture. Updating the same widget to a 200 × 100 red
+foreground moves the hints to the actual foreground picture and
+changes them to simple/will-change. The flags stay scoped to that
+picture and do not move into the combined scene list. Setting either
+flag without a painter is rejected with a typed error; both flags can
+be false on a child-only widget.
+
+The 17 focused widget tests and four retained layer tests passed.
+These flags are advisory metadata, not a promise of WGPU raster
+cache allocation or a performance improvement.
