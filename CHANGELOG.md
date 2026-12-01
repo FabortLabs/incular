@@ -752,6 +752,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A running programmatic ListView scroll continues through a controller
+  swap when the viewport’s direction and physics stay the same.
+
 - Retained widgets reconnect inherited visibility after moving from an
   unscoped location into an IndexedStack, even when initially visible.
 

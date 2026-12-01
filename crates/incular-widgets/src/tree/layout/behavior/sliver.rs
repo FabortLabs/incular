@@ -339,11 +339,25 @@ impl WidgetTree {
                         .then(|| ViewportPositionHandoff::Pixels(old.offset()))
                 });
                 if let Some(viewport) = viewport_element {
+                    let preserve_driven_activity = config.start_fresh_scroll_position
+                        && config.restoration_bucket.is_none()
+                        && matches!(handoff, Some(ViewportPositionHandoff::Pixels(_)))
+                        && self.scroll_attachments.get(&viewport).and_then(|leases| leases.first())
+                            .is_some_and(|lease| {
+                                let old = lease.controller();
+                                let direction = old.metrics().axis_direction;
+                                direction.axis() == config.axis
+                                    && direction.is_reversed() == config.reverse
+                                    && old.attached_physics() == config.physics.with_device_pixel_ratio(
+                                        self.environment.scale_factor as f32,
+                                    )
+                            });
                     self.claim_scroll_viewport_with_startup(
                         viewport,
                         &config.controller,
                         uses_page_geometry.then_some(handoff.is_none()),
                         config.start_fresh_scroll_position,
+                        preserve_driven_activity,
                     )?;
                     self.sync_viewport_restoration(
                         viewport,

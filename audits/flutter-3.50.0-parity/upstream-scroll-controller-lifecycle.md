@@ -75,3 +75,25 @@ Nine selected runtime position and reentrant jump tests passed.
 The explicit disposal closes the position-listener facade rather than
 detaching the viewport or mutating its metrics. Adding a position
 listener after disposal is rejected by the underlying ChangeNotifier.
+
+## Swapping the controller during a drive
+
+An authored Flutter comparison and mounted native control start a
+one-second drive to 400 px. At 250 ms the first controller is at 100 px.
+Replacing only its handle keeps the same scrolling state and the
+original completion. Both detach and attach callbacks see an active
+position at 100 px. The new handle reports 200 px at 500 ms and 400 px
+at the end. There is one Start, updates at 100, 200, and 400, and one
+End at 400. The pinned tester is advanced 1 ms past the terminal
+sample before asserting the original future has completed.
+
+Before the fix, the new position stayed at 100 px at 500 ms. Incular
+now transfers the owned ticker to the replacement lease without
+opening another notification bracket or restarting elapsed time.
+The transfer checks both live leases and their drive state; a stale
+lease cannot move the live ticker. This comparison concerns an
+ordinary retained ListView with the same direction and physics. It
+does not cover changed physics, nested drive delegates, independent
+ballistics, or a restored position. It adds no upstream registration.
+
+The authored Flutter probe and all 64 focused native checks passed.

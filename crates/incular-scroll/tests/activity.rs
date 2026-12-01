@@ -295,3 +295,38 @@ fn scrolling_state_observers_do_not_receive_synthetic_idle_jump_notifications() 
     assert!(controller.begin_activity() && controller.end_activity());
     assert_eq!(*trace.borrow(), [true, false]);
 }
+
+#[test]
+fn a_driven_transfer_rejects_stale_leases_and_keeps_one_notification_bracket() {
+    use incular_scroll::MetricOwner;
+
+    let previous = ScrollController::new();
+    let next = ScrollController::new();
+    let stale_previous = previous.try_attach(MetricOwner::of_tree(10)).unwrap();
+    let stale_next = next.try_attach(MetricOwner::of_tree(10)).unwrap();
+    let (old_events, _old_listener) = event_log(&previous);
+    let (new_events, _new_listener) = event_log(&next);
+    let mut activity = previous.start_owned_driven_activity();
+    let expected = OwnedDrive {
+        offset: previous.offset(),
+        revision: previous.revision(),
+    };
+    // Release alone only frees metric ownership. It does not end the
+    // activity, so validity must be checked separately from the token.
+    assert!(stale_previous.release());
+    assert!(stale_next.release());
+    let live_previous = previous.try_attach(MetricOwner::of_tree(10)).unwrap();
+    let live_next = next.try_attach(MetricOwner::of_tree(10)).unwrap();
+    assert!(activity.try_retarget_drive(&stale_previous, &live_next, expected).is_none());
+    assert!(activity.try_retarget_drive(&live_previous, &stale_next, expected).is_none());
+    assert!(activity.is_current());
+    assert!(!next.is_scrolling());
+
+    assert!(activity.try_retarget_drive(&live_previous, &live_next, expected).is_some());
+    assert!(!previous.is_scrolling());
+    assert!(next.is_scrolling() && activity.is_current());
+    assert_eq!(*old_events.borrow(), [ScrollNotificationType::Start]);
+    assert!(new_events.borrow().is_empty());
+    assert!(activity.finish());
+    assert_eq!(*new_events.borrow(), [ScrollNotificationType::End]);
+}

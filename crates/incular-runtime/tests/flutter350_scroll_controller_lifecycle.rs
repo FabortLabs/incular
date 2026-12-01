@@ -262,3 +262,87 @@ fn list_remount_reapplies_a_nonzero_configured_start_instead_of_the_retired_offs
     runtime.run_frame_at(frame, now).unwrap();
     assert_eq!(controller.try_offset(), Ok(91.));
 }
+
+#[test]
+fn replacing_only_the_list_controller_keeps_the_original_drive_and_completion_alive() {
+    use incular_widgets::NotificationListener;
+
+    let updates = Rc::new(RefCell::new(Vec::new()));
+    let ends = Rc::new(RefCell::new(Vec::new()));
+    let starts = Rc::new(RefCell::new(Vec::new()));
+    let handoff = Rc::new(RefCell::new(Vec::new()));
+    let first = ScrollController::new().with_on_detach({
+        let handoff = handoff.clone();
+        move |position| {
+            handoff
+                .borrow_mut()
+                .push(("detach", position.offset(), position.is_scrolling()))
+        }
+    });
+    let next = ScrollController::new().with_on_attach({
+        let handoff = handoff.clone();
+        move |position| {
+            handoff
+                .borrow_mut()
+                .push(("attach", position.offset(), position.is_scrolling()))
+        }
+    });
+    let viewport = Constraints::tight(Size::new(800., 600.));
+    let scene = |controller: &ScrollController| {
+        NotificationListener::new(
+            ListView::new([SizedBox::new().height(3_000.)]).controller(controller.clone()),
+        )
+        .on_notification({
+            let starts = starts.clone();
+            let updates = updates.clone();
+            let ends = ends.clone();
+            move |note| {
+                match note.kind {
+                    ScrollNotificationType::Start => starts.borrow_mut().push(note.metrics.pixels),
+                    ScrollNotificationType::Update => {
+                        updates.borrow_mut().push(note.metrics.pixels)
+                    }
+                    ScrollNotificationType::End => ends.borrow_mut().push(note.metrics.pixels),
+                    _ => {}
+                }
+                false
+            }
+        })
+        .into()
+    };
+    let mut runtime = Runtime::new(scene(&first)).unwrap();
+    let now = Instant::now();
+    runtime.run_frame_at(viewport, now).unwrap();
+    let completion = first
+        .try_animate_to(400., Duration::from_secs(1), Curve::Linear)
+        .unwrap();
+    runtime.run_frame_at(viewport, now).unwrap();
+    let at_250 = now + Duration::from_millis(250);
+    runtime.run_frame_at(viewport, at_250).unwrap();
+    assert_eq!(first.try_offset(), Ok(100.));
+    assert!(!completion.is_complete());
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(&next)).unwrap();
+    runtime.run_frame_at(viewport, at_250).unwrap();
+    assert!(!first.has_clients());
+    assert_eq!(next.try_offset(), Ok(100.));
+    assert_eq!(
+        *handoff.borrow(),
+        [("detach", 100., true), ("attach", 100., true)]
+    );
+    assert!(!completion.is_complete());
+    assert!(ends.borrow().is_empty());
+    runtime
+        .run_frame_at(viewport, now + Duration::from_millis(500))
+        .unwrap();
+    assert_eq!(next.try_offset(), Ok(200.));
+    assert!(!completion.is_complete());
+    runtime
+        .run_frame_at(viewport, now + Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(next.try_offset(), Ok(400.));
+    assert!(completion.is_complete());
+    assert_eq!(*starts.borrow(), [0.]);
+    assert_eq!(*updates.borrow(), [100., 200., 400.]);
+    assert_eq!(*ends.borrow(), [400.]);
+}

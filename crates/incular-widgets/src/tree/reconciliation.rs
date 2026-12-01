@@ -3273,7 +3273,7 @@ impl WidgetTree {
         controller: &ScrollController,
         page_position: Option<bool>,
     ) -> Result<(), TreeError> {
-        self.claim_scroll_viewport_with_startup(element, controller, page_position, false)
+        self.claim_scroll_viewport_with_startup(element, controller, page_position, false, false)
     }
 
     pub(super) fn claim_scroll_viewport_with_startup(
@@ -3282,6 +3282,7 @@ impl WidgetTree {
         controller: &ScrollController,
         page_position: Option<bool>,
         start_fresh_scroll_position: bool,
+        preserve_driven_activity: bool,
     ) -> Result<(), TreeError> {
         // Fast path: this element already drives this controller,
         // including same-controller reuse across updates. The stored
@@ -3317,7 +3318,12 @@ impl WidgetTree {
             }
         };
         if self.scroll_attachments.contains_key(&element) {
-            self.install_replacement_viewport_lease(element, attachment, page_position.is_none());
+            self.install_replacement_viewport_lease(
+                element,
+                attachment,
+                page_position.is_none(),
+                preserve_driven_activity,
+            );
         } else {
             self.scroll_attachments.insert(element, vec![attachment]);
             if page_position.is_none() {
@@ -3371,7 +3377,7 @@ impl WidgetTree {
         else {
             return false;
         };
-        self.install_replacement_viewport_lease(owner, replacement, page.is_none());
+        self.install_replacement_viewport_lease(owner, replacement, page.is_none(), false);
         true
     }
 
@@ -3457,7 +3463,7 @@ impl WidgetTree {
             .try_attach_position(MetricOwner::of_tree(self.tree_id), Some(true))
             .map_err(|conflict| self.attachment_conflict(conflict, element))?;
         replacement.inherit_covered_page(&previous, fraction);
-        self.install_replacement_viewport_lease(element, replacement, false);
+        self.install_replacement_viewport_lease(element, replacement, false, false);
         Ok(())
     }
 
@@ -3466,12 +3472,24 @@ impl WidgetTree {
         element: ElementId,
         replacement: MetricAttachment,
         bind_storage: bool,
+        preserve_driven_activity: bool,
     ) {
         // Commit new ownership before notifying old listeners. A failed
         // claim never enters this function and leaves the old lease intact.
         let controller = bind_storage.then(|| replacement.controller().clone());
         let previous = self.scroll_attachments.insert(element, vec![replacement]);
         let storage = self.scroll_storage.remove(&element);
+        if preserve_driven_activity
+            && let Some([detached]) = previous.as_deref()
+            && let Some([replacement]) =
+                self.scroll_attachments.get(&element).map(Vec::as_slice)
+        {
+            let new_revision = replacement.controller().revision();
+            detached.announce_detach();
+            if replacement.controller().revision() == new_revision {
+                Self::retarget_scroll_drive(&mut self.input, detached, replacement);
+            }
+        }
         if let Some(previous) = previous {
             for detached in previous {
                 detached.detach();

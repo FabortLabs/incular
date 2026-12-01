@@ -2627,6 +2627,29 @@ impl WidgetTree {
         held_velocity
     }
 
+    pub(super) fn retarget_scroll_drive(
+        input: &mut InputState,
+        previous: &incular_scroll::MetricAttachment,
+        next: &incular_scroll::MetricAttachment,
+    ) {
+        let Some(driver) = input
+            .scroll_flings
+            .iter_mut()
+            .find(|driver| &driver.controller == previous.controller() && !driver.overscroll)
+        else {
+            return;
+        };
+        let expected = incular_scroll::OwnedDrive {
+            offset: driver.expected_offset,
+            revision: driver.expected_revision,
+        };
+        if let Some(committed) = driver.activity.try_retarget_drive(previous, next, expected) {
+            driver.controller = next.controller().clone();
+            driver.expected_offset = committed.offset;
+            driver.expected_revision = committed.revision;
+        }
+    }
+
     fn ballistic_geometry(controller: &ScrollController) -> (f32, f32, f32) {
         (
             controller.min_offset(),

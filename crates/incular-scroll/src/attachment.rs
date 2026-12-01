@@ -370,11 +370,19 @@ impl MetricAttachment {
     /// close another owner's activity. Framework-internal.
     #[doc(hidden)]
     pub fn detach(&self) {
-        if self.announced.replace(false) && self.controller.attachment_id() == Some(self.id) {
-            self.controller.notify_viewport_lifecycle(false);
-        }
+        self.announce_detach();
         if self.release() {
             self.controller.end_activity();
+        }
+    }
+
+    /// Delivers the old handle's lifecycle callback while it can still
+    /// inspect the live position. A retained viewport can then transfer
+    /// its activity before calling `detach` to complete the release.
+    #[doc(hidden)]
+    pub fn announce_detach(&self) {
+        if self.announced.replace(false) && self.controller.attachment_id() == Some(self.id) {
+            self.controller.notify_viewport_lifecycle(false);
         }
     }
 

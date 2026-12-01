@@ -759,6 +759,76 @@ impl OwnedActivity {
         state.activity_active && state.activity_generation == self.generation
     }
 
+    /// Moves one live owned drive to the new handle for the same viewport.
+    /// The ticker remains the same and neither handle emits Start or End.
+    /// A newer application command on either handle wins over the handoff.
+    #[doc(hidden)]
+    pub fn try_retarget_drive(
+        &mut self,
+        previous: &crate::MetricAttachment,
+        next: &crate::MetricAttachment,
+        expected: OwnedDrive,
+    ) -> Option<OwnedDrive> {
+        let replacement = next.controller();
+        if self.origin != ActivityOrigin::Animation
+            || &self.controller != previous.controller()
+            || &self.controller == replacement
+        {
+            return None;
+        }
+        let generation;
+        let committed;
+        {
+            let mut old = self.controller.state.borrow_mut();
+            let mut new = replacement.state.borrow_mut();
+            if !old.activity_active
+                || !old.activity_is_driven
+                || old.activity_generation != self.generation
+                || old.metric_attachment.is_none_or(|live| live.id != previous.id())
+                || old.offset != expected.offset
+                || old.revision != expected.revision
+                || old.pending_animation.is_some()
+                || old.activity_has_drag_contact
+                || old.activity_end_depth != 0
+                || old.drive_delegate.is_some()
+                || new.reports_scrolling()
+                || new.activity_end_depth != 0
+                || new.pending_animation.is_some()
+                || new.pending_jump_offset.is_some()
+                || new.pending_settle
+                || new.pending_ballistic.is_some()
+                || new.drive_delegate.is_some()
+                || new.metric_attachment.is_none_or(|live| live.id != next.id())
+            {
+                return None;
+            }
+            generation = next_activity_generation(&mut new);
+            old.activity_active = false;
+            old.activity_is_driven = false;
+            new.activity_active = true;
+            new.activity_is_driven = true;
+            new.activity_has_drag_contact = false;
+            new.activity_drag_blocks_children = false;
+            new.activity_user_direction = std::mem::take(&mut old.activity_user_direction);
+            new.activity_velocity = old
+                .activity_velocity
+                .take()
+                .filter(|(owner, _)| *owner == self.generation)
+                .map(|(_, velocity)| (generation, velocity));
+            if new.offset != old.offset {
+                new.offset = old.offset;
+                new.revision += 1;
+            }
+            committed = OwnedDrive {
+                offset: new.offset,
+                revision: new.revision,
+            };
+        }
+        self.controller = replacement.clone();
+        self.generation = generation;
+        Some(committed)
+    }
+
     /// Whether this drag belongs to a pointer stream invalidated by jumpTo.
     #[doc(hidden)]
     #[must_use]
