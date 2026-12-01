@@ -58,6 +58,23 @@ impl WidgetTree {
     }
 
 
+    /// Reports the settings actually installed on a retained persistent header.
+    #[must_use]
+    pub fn viewport_persistent_header_settings(
+        &self,
+        viewport: ElementId,
+        sliver_index: usize,
+    ) -> Option<crate::PersistentHeaderLayoutSettings> {
+        let render = self.renders.get(self.render_id(viewport)?.0)?;
+        let RenderKind::SliverViewport { config } = render.object.kind() else {
+            return None;
+        };
+        if render.dirty.contains(DirtyFlags::LAYOUT) {
+            return None;
+        }
+        config.delegate.persistent_header_settings(sliver_index)
+    }
+
     /// Publishes one sliver-viewport attempt — geometry plus axis context
     /// committed together — through the viewport's lease, or the checked
     /// context-free write when the render has no element, then records

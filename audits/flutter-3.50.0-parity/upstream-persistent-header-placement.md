@@ -70,3 +70,32 @@ layout offset, separately from the sliver's reported visibility.
   limit and reports the exact origins 0, 0, 0, 0 and 50.
 
 All four pinned originals and the 11 focused native tests passed.
+
+## Updating mounted header settings
+
+The pinned :36, :70, and :105 originals and both supplemental
+`persistent_header_stretch_settings_test.dart` cases passed.
+
+- :36 and :70: the retained scrolling or pinned header replaces its
+  trigger from 10 px to 20 px without replacing its mounted child.
+  A 15 px bounce measures a 215 px header and invokes the old callback
+  once. After the update another 15 px bounce still measures 215 px
+  but invokes neither callback; a 25 px bounce measures 225 px and
+  invokes only the new callback, once.
+- :105: the retained pinned header's show-on-screen maximum changes
+  from 1,000 to 2,000 px and preserves the child and its 800 × 200
+  layout. A pinned-only header keeps Flutter's trim-only reveal
+  behavior; floating expansion remains separate.
+
+Native evidence: 13 persistent-header, 30 resizing-header, 4 floating-header,
+and 23 snap-header tests, all focused.
+
+## Open Dart diagnostics comparison
+
+The pinned :484 original passed. It replaces a live delegate getter
+with one that throws during `toStringDeep`, then requires an inline
+`EXCEPTION (FlutterError)` property while the render-tree dump continues.
+Incular currently supplies persistent header extent numbers directly
+rather than callable property getters, and has no equivalent Dart-style
+render-tree dump. The normal pinned layout has been compared; the
+exception-isolation and diagnostic output are not paired.

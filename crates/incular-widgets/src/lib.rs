@@ -484,6 +484,7 @@ pub use scrolling::{
     SliverChildListDelegate, SliverConstrainedCrossAxis, SliverCrossAxisExpanded,
     SliverCrossAxisGroup, SliverEnsureSemantics, SliverFadeTransition, SliverFillRemaining,
     SliverFillViewport, SliverFixedExtentList, SliverFloatingHeader, SliverGrid,
+    OverScrollHeaderStretchConfiguration, PersistentHeaderLayoutSettings,
     PersistentHeaderShowOnScreenConfiguration,
     SliverGridDelegate, SliverGridGeometry, SliverGridLayout, SliverGridRegularTileLayout,
     SliverHeaderOverscrollBehavior, SliverHeaderScrollBehavior,

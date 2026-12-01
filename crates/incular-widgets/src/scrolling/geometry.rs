@@ -244,6 +244,11 @@ pub trait RenderSliver {
         None
     }
 
+    /// Settings retained by a persistent header, if this sliver is one.
+    fn persistent_header_settings(&self) -> Option<super::PersistentHeaderLayoutSettings> {
+        None
+    }
+
     /// Lets a variable sliver use a measured leading estimate when its
     /// reported extent also determines where later group members start.
     #[doc(hidden)]
@@ -449,6 +454,12 @@ impl SliverRevealGeometry {
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
     fn sliver_layout_dimensions(&self, _index: usize) -> Option<incular_scroll::SliverLayoutDimensions> {
+        None
+    }
+    fn persistent_header_settings(
+        &self,
+        _index: usize,
+    ) -> Option<super::PersistentHeaderLayoutSettings> {
         None
     }
     fn scroll_layout_dependency(&self) -> SliverScrollDependency;

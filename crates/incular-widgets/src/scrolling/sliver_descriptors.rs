@@ -3518,6 +3518,46 @@ pub enum SliverHeaderOverscrollBehavior {
     Stretch,
 }
 
+/// Controls when an over-scrolled persistent header invokes its callback.
+#[derive(Clone)]
+pub struct OverScrollHeaderStretchConfiguration {
+    stretch_trigger_offset: f32,
+    on_stretch_trigger: Option<Rc<dyn Fn()>>,
+}
+
+impl Default for OverScrollHeaderStretchConfiguration {
+    fn default() -> Self {
+        Self::new(100.)
+    }
+}
+
+impl OverScrollHeaderStretchConfiguration {
+    #[must_use]
+    pub const fn new(stretch_trigger_offset: f32) -> Self {
+        Self {
+            stretch_trigger_offset,
+            on_stretch_trigger: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn stretch_trigger_offset(&self) -> f32 {
+        self.stretch_trigger_offset
+    }
+
+    #[must_use]
+    pub fn on_stretch_trigger(mut self, callback: impl Fn() + 'static) -> Self {
+        self.on_stretch_trigger = Some(Rc::new(callback));
+        self
+    }
+
+    pub(super) fn notify(&self) {
+        if let Some(callback) = &self.on_stretch_trigger {
+            callback();
+        }
+    }
+}
+
 /// Additional expansion bounds for a floating persistent header's
 /// show-on-screen request. The header never shrinks to satisfy these bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3562,6 +3602,13 @@ impl PersistentHeaderShowOnScreenConfiguration {
     }
 }
 
+/// Settings installed on a laid-out persistent sliver header.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PersistentHeaderLayoutSettings {
+    pub stretch_trigger_offset: Option<f32>,
+    pub show_on_screen: Option<PersistentHeaderShowOnScreenConfiguration>,
+}
+
 /// Header that shrinks from its maximum to minimum extent while scrolling.
 /// The default scroll behavior pins the collapsed header.
 /// Negative and non-finite bounds become zero; the effective maximum is at
@@ -3592,6 +3639,8 @@ pub struct SliverResizingHeader {
     snap_curve: Curve,
     #[builder(default, setter(strip_option))]
     show_on_screen_configuration: Option<PersistentHeaderShowOnScreenConfiguration>,
+    #[builder(default, setter(strip_option))]
+    stretch_configuration: Option<OverScrollHeaderStretchConfiguration>,
     /// Flutter `SliverPersistentHeaderDelegate.build(context, shrinkOffset,
     /// overlapsContent)`: builds the child for each layout.
     #[builder(default, setter(skip))]
@@ -3619,6 +3668,7 @@ impl SliverResizingHeader {
             snap_duration: Duration::from_millis(300),
             snap_curve: Curve::EaseInOut,
             show_on_screen_configuration: None,
+            stretch_configuration: None,
             delegate: None,
         }
     }
@@ -3680,6 +3730,17 @@ impl SliverResizingHeader {
         self
     }
 
+    /// Enables Flutter persistent-header stretch and its threshold separately
+    /// from Incular's resizing-header overscroll policy.
+    #[must_use]
+    pub fn stretch_configuration(
+        mut self,
+        configuration: OverScrollHeaderStretchConfiguration,
+    ) -> Self {
+        self.stretch_configuration = Some(configuration);
+        self
+    }
+
     /// Lets a floating header expand to show a descendant's requested rect.
     /// Without this opt-in, requests only reveal through the viewport.
     #[must_use]
@@ -3737,7 +3798,9 @@ impl Sliver for SliverResizingHeader {
             self.scroll_behavior,
             SliverHeaderScrollBehavior::Floating | SliverHeaderScrollBehavior::FloatingPinned
         );
-        let reveal_configuration = self.show_on_screen_configuration.filter(|_| floating);
+        let reveal_configuration = self.show_on_screen_configuration.filter(|_| {
+            floating || self.scroll_behavior == SliverHeaderScrollBehavior::Pinned
+        });
         let (snap_activity, snap_subscription) = snap_activity_subscription(
             controller,
             floating && (self.snap || reveal_configuration.is_some()),
@@ -3758,6 +3821,8 @@ impl Sliver for SliverResizingHeader {
                 && (self.delegate.is_some() || reveal_configuration.is_some()))
             .then(|| controller.clone()),
             reveal_configuration,
+            stretch_configuration: self.stretch_configuration.clone(),
+            last_configured_stretch: 0.,
             reveal_frame: None,
             reduced_motion: Cell::new(false),
             snap_frame: Cell::new(HeaderSnapFrame::default()),

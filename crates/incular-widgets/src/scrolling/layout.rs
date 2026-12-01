@@ -2308,6 +2308,8 @@ pub(super) struct ResizingHeaderRenderSliver {
     /// because a programmatic jump moves closer to the header.
     pub(super) persistent_controller: Option<ScrollController>,
     pub(super) reveal_configuration: Option<PersistentHeaderShowOnScreenConfiguration>,
+    pub(super) stretch_configuration: Option<OverScrollHeaderStretchConfiguration>,
+    pub(super) last_configured_stretch: f32,
     pub(super) reveal_frame: Option<HeaderRevealFrame>,
     /// Last reduced-motion policy stamped by the owning delegate. The tree
     /// pushes the retained environment value before every tick, so fresh
@@ -2744,6 +2746,16 @@ impl RenderSliver for ViewportExtentRenderSliver {
 }
 
 impl RenderSliver for ResizingHeaderRenderSliver {
+    fn persistent_header_settings(&self) -> Option<PersistentHeaderLayoutSettings> {
+        Some(PersistentHeaderLayoutSettings {
+            stretch_trigger_offset: self
+                .stretch_configuration
+                .as_ref()
+                .map(OverScrollHeaderStretchConfiguration::stretch_trigger_offset),
+            show_on_screen: self.reveal_configuration,
+        })
+    }
+
     fn reveal_child(
         &mut self,
         child: SliverChildId,
@@ -2770,7 +2782,12 @@ impl RenderSliver for ResizingHeaderRenderSliver {
         } else {
             (start.max(0.), end, end)
         };
-        if let Some(config) = self.reveal_configuration {
+        if let Some(config) = self.reveal_configuration
+            && matches!(
+                self.scroll_behavior,
+                SliverHeaderScrollBehavior::Floating | SliverHeaderScrollBehavior::FloatingPinned
+            )
+        {
             let extent = config
                 .limit(requested)
                 .clamp(frame.extent, self.max_extent.max(frame.extent));
@@ -2835,7 +2852,12 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             }
             _ => scroll_offset,
         };
-        let stretch = match self.overscroll_behavior {
+        let configured_stretch = if self.stretch_configuration.is_some() && scroll_offset == 0. {
+            constraints.overlap.abs()
+        } else {
+            0.
+        };
+        let translated_stretch = match self.overscroll_behavior {
             SliverHeaderOverscrollBehavior::Stretch
                 if scroll_offset == 0. && constraints.preceding_scroll_extent == 0. =>
             {
@@ -2843,6 +2865,7 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             }
             _ => 0.,
         };
+        let stretch = configured_stretch.max(translated_stretch);
         let current = ((self.max_extent - effective_offset)
             .clamp(self.min_extent, self.max_extent)
             + stretch)
@@ -2899,7 +2922,7 @@ impl RenderSliver for ResizingHeaderRenderSliver {
                 SliverChildPlacement::Floating,
             ),
         };
-        if stretch > 0. {
+        if translated_stretch > 0. {
             let available = (constraints.remaining_paint_extent + stretch).min(f32::MAX);
             geometry.paint_extent = current.min(available);
             geometry.hit_test_extent = geometry.paint_extent;
@@ -2909,6 +2932,17 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             // This placement cancels the viewport's overscroll translation.
             // Automatic pinning would move it back down and leave a gap.
             placement = SliverChildPlacement::Floating;
+        }
+        let last = std::mem::replace(&mut self.last_configured_stretch, configured_stretch);
+        if let Some(settings) = &self.stretch_configuration {
+            let max_stretched_extent = (self.max_extent + constraints.overlap.abs()).min(f32::MAX);
+            geometry.max_paint_extent = geometry.max_paint_extent.max(max_stretched_extent);
+            let threshold = settings.stretch_trigger_offset();
+            // The viewport may lay out the identical sample again while
+            // it reconciles children. Do not repeat application callbacks.
+            if configured_stretch != last && configured_stretch >= threshold && last <= threshold {
+                settings.notify();
+            }
         }
         if self.delegate.is_some()
             && placement == SliverChildPlacement::Pinned
@@ -4506,6 +4540,7 @@ pub(crate) fn transfer_retained_sliver_state(
     }
     if adopt_indexed_keep_alives(fresh, retained, probes)
         || adopt_natural_header_state(fresh, retained)
+        || adopt_persistent_header_stretch(fresh, retained)
         || adopt_box_extent(fresh, retained)
         || adopt_floating_header_state(fresh, retained)
         || adopt_variable_extent_measurements(fresh, retained, probes, preserve_anchor)
@@ -5058,6 +5093,26 @@ pub(crate) fn invalidate_transferred_measurement(
     slot.index.invalidate_extent(slot.local)
 }
 
+fn adopt_persistent_header_stretch(
+    fresh: &mut dyn RenderSliver,
+    retained: &mut dyn RenderSliver,
+) -> bool {
+    let (Some(fresh), Some(retained)) = (
+        fresh
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<ResizingHeaderRenderSliver>()),
+        retained
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<ResizingHeaderRenderSliver>()),
+    ) else {
+        return false;
+    };
+    if fresh.scroll_behavior == retained.scroll_behavior {
+        fresh.last_configured_stretch = retained.last_configured_stretch;
+    }
+    true
+}
+
 /// Adopts a measured box extent so replacing a viewport descriptor does not
 /// flash the lazy default and spuriously move the scroll range. Pinning is
 /// presentation-only; the recorded `measured_extent` transfers regardless.
@@ -5324,6 +5379,17 @@ impl SequenceViewportDelegate {
 impl SliverViewportDelegate for SequenceViewportDelegate {
     fn sliver_layout_dimensions(&self, index: usize) -> Option<incular_scroll::SliverLayoutDimensions> {
         self.sequence.try_borrow().ok()?.children.get(index)?.try_borrow().ok()?.layout_dimensions()
+    }
+
+    fn persistent_header_settings(&self, index: usize) -> Option<PersistentHeaderLayoutSettings> {
+        self.sequence
+            .try_borrow()
+            .ok()?
+            .children
+            .get(index)?
+            .try_borrow()
+            .ok()?
+            .persistent_header_settings()
     }
 
     fn append_padding_hit_path(&self, child: SliverChildId, path: &mut Vec<SliverPaddingExtents>) {

@@ -774,3 +774,118 @@ fn nonpinned_headers_do_not_obstruct_the_following_slivers_at_the_end() {
         [0., 0., 0., 0., 50.]
     );
 }
+
+#[test]
+fn mounted_stretch_threshold_changes_both_layout_and_the_active_callback() {
+    use incular_widgets::OverScrollHeaderStretchConfiguration;
+    use std::{cell::Cell, rc::Rc};
+
+    const VIEWPORT: Key = Key::Value(383_110);
+    for behavior in [
+        SliverHeaderScrollBehavior::Scroll,
+        SliverHeaderScrollBehavior::Pinned,
+    ] {
+        let position = ScrollController::new();
+        let scene = |threshold, calls: &Rc<Cell<usize>>| {
+            let calls = calls.clone();
+            let settings = OverScrollHeaderStretchConfiguration::new(threshold)
+                .on_stretch_trigger(move || calls.set(calls.get() + 1));
+            let header = SliverPersistentHeader::with_delegate(100., 200., |_, _| {
+                Widget::from(Text::new(HEADER_LABEL)).with_key(HEADER_KEY)
+            })
+            .scroll_behavior(behavior)
+            .stretch_configuration(settings);
+            Directionality::new(
+                TextDirection::Ltr,
+                Widget::from(
+                    CustomScrollView::new([Box::new(header) as Box<dyn Sliver>, block(900.)])
+                        .controller(position.clone())
+                        .physics(ScrollPhysics::BOUNCING),
+                )
+                .with_key(VIEWPORT),
+            )
+            .into()
+        };
+        let count_low = Rc::new(Cell::new(0));
+        let count_high = Rc::new(Cell::new(0));
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene(10., &count_low)).unwrap();
+        let at = Instant::now();
+        frame(&mut tree, at);
+        let viewport = tree.element_with_key(&VIEWPORT).unwrap();
+        let child = tree.element_with_key(&HEADER_KEY).unwrap();
+        let setting = |tree: &WidgetTree| {
+            tree.viewport_persistent_header_settings(viewport, 0)
+                .unwrap()
+                .stretch_trigger_offset
+        };
+        assert_eq!(setting(&tree), Some(10.));
+        for (ms, offset, height) in [(16, -15., 215.), (32, 0., 200.)] {
+            assert!(position.jump_to(offset));
+            frame(&mut tree, at + Duration::from_millis(ms));
+            assert_eq!(bounds(&tree, &HEADER_KEY).size.height, height);
+        }
+        assert_eq!(count_low.get(), 1);
+        tree.update(root, scene(20., &count_high)).unwrap();
+        frame(&mut tree, at + Duration::from_millis(48));
+        assert_eq!(setting(&tree), Some(20.));
+        assert_eq!(tree.element_with_key(&HEADER_KEY), Some(child));
+        for (ms, offset, height, calls) in [(64, -15., 215., 0), (80, -25., 225., 1)] {
+            assert!(position.jump_to(offset));
+            frame(&mut tree, at + Duration::from_millis(ms));
+            assert_eq!(bounds(&tree, &HEADER_KEY).size.height, height);
+            assert_eq!((count_low.get(), count_high.get()), (1, calls));
+        }
+    }
+}
+
+#[test]
+fn mounted_pinned_header_replaces_the_show_on_screen_configuration() {
+    use incular_widgets::PersistentHeaderShowOnScreenConfiguration;
+
+    const VIEWPORT: Key = Key::Value(383_110);
+    let position = ScrollController::new();
+    let scene = |max| {
+        let header = SliverPersistentHeader::with_delegate(200., 200., |_, _| {
+            Widget::from(Text::new(HEADER_LABEL)).with_key(HEADER_KEY)
+        })
+        .scroll_behavior(SliverHeaderScrollBehavior::Pinned)
+        .show_on_screen_configuration(PersistentHeaderShowOnScreenConfiguration::new(
+            f32::NEG_INFINITY,
+            max,
+        ));
+        Directionality::new(
+            TextDirection::Ltr,
+            Widget::from(
+                CustomScrollView::new([Box::new(header) as Box<dyn Sliver>])
+                    .controller(position.clone()),
+            )
+            .with_key(VIEWPORT),
+        )
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(1000.)).unwrap();
+    let at = Instant::now();
+    frame(&mut tree, at);
+    let viewport = tree.element_with_key(&VIEWPORT).unwrap();
+    let child = tree.element_with_key(&HEADER_KEY).unwrap();
+    for (step, maximum) in [1000., 2000.].into_iter().enumerate() {
+        if step > 0 {
+            tree.update(root, scene(maximum)).unwrap();
+            frame(&mut tree, at + Duration::from_millis(16));
+        }
+        let setting = tree
+            .viewport_persistent_header_settings(viewport, 0)
+            .unwrap()
+            .show_on_screen
+            .unwrap();
+        assert_eq!(setting.min_show_on_screen_extent(), f32::NEG_INFINITY);
+        assert_eq!(setting.max_show_on_screen_extent(), maximum);
+        assert_eq!(tree.element_with_key(&HEADER_KEY), Some(child));
+        assert_eq!(
+            bounds(&tree, &HEADER_KEY),
+            Rect::from_origin_size(Offset::ZERO, Size::new(800., 200.))
+        );
+    }
+}
