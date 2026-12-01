@@ -406,3 +406,82 @@ fn nearest_widgets_label_catalog_overrides_system_action_titles() {
     assert_eq!(last["type"], "share");
     assert_eq!(last["title"], "Partager");
 }
+
+#[test]
+fn native_menu_shows_the_camera_item_only_for_an_eligible_insert_point() {
+    use std::{cell::Cell, convert::Infallible, future::ready, rc::Rc};
+
+    let value = TextEditingController::with_text("one two");
+    let scene = with_ios_capability(Align::new(
+        Alignment::TOP_LEFT,
+        ios_editor(&value, false, false),
+    ));
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    runtime.set_text_target_platform(incular_config::TargetPlatform::Ios);
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Ios);
+    runtime.set_clipboard_text("Can paste");
+    frame(&mut runtime);
+    focus_by_press(&mut runtime);
+    let focus = runtime.focused_element();
+    assert!(focus.is_some());
+    let starts = Rc::new(Cell::new(0));
+    let menu = SystemContextMenuController::new();
+    let mut menus = SystemContextMenus::default();
+    let mut wire = Wire::default();
+    let items = |runtime: &mut Runtime, menus: &mut SystemContextMenus, wire: &mut Wire| {
+        wire.send(
+            runtime
+                .show_focused_system_context_menu(menus, &menu)
+                .unwrap()
+                .unwrap(),
+        );
+        let received = wire.0.pop().unwrap().arguments["items"]
+            .as_array()
+            .unwrap()
+            .clone();
+        wire.send(menus.hide(&menu).unwrap());
+        wire.0.clear();
+        received
+    };
+    value.set_selection(TextSelection::collapsed(3));
+    frame(&mut runtime);
+    assert!(
+        items(&mut runtime, &mut menus, &mut wire)
+            .iter()
+            .all(|item| item["type"] != "captureTextFromCamera")
+    );
+    runtime.set_live_text_input_handler({
+        let starts = starts.clone();
+        move |_| {
+            starts.set(starts.get() + 1);
+            ready(Ok::<_, Infallible>(()))
+        }
+    });
+    let active = items(&mut runtime, &mut menus, &mut wire);
+    let camera = active.last().unwrap();
+    assert_eq!(camera["type"], "captureTextFromCamera");
+    assert!(camera.get("title").is_none());
+    assert_eq!(runtime.focused_element(), focus);
+    assert_eq!(value.selection(), TextSelection::collapsed(3));
+    assert_eq!(
+        starts.get(),
+        0,
+        "showing a menu must not start its camera action"
+    );
+
+    value.set_selection(TextSelection::new(0, 3));
+    frame(&mut runtime);
+    assert!(
+        items(&mut runtime, &mut menus, &mut wire)
+            .iter()
+            .all(|item| item["type"] != "captureTextFromCamera")
+    );
+    value.set_selection(TextSelection::collapsed(3));
+    runtime.clear_live_text_input_handler();
+    frame(&mut runtime);
+    assert!(
+        items(&mut runtime, &mut menus, &mut wire)
+            .iter()
+            .all(|item| item["type"] != "captureTextFromCamera")
+    );
+}

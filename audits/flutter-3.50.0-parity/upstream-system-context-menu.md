@@ -114,3 +114,22 @@ editor, the native query reports false by default and true only when
 the iOS target and inherited media capability are both present. That
 query and the iOS-platform replay do not require focus or claim to
 show UIKit on Linux.
+
+## Eligible Live Text in a focused system menu
+
+The authored `live_text_system_menu_defaults_test.dart` probe gets
+the pinned Flutter framework's default items for a real iOS-mode
+editor, sends them through its system-menu controller, and inspects
+the outgoing platform method. A collapsed caret with the availability
+mock enabled gives one `captureTextFromCamera` item without a title.
+A selected word or unavailable capability omits it.
+
+Incular's shared toolbar already included the eligible action but
+dropped it during the final mapping into iOS menu items. The native
+wire test reproduced that omission: `selectAll` was the final item
+instead of `captureTextFromCamera`. It now verifies the camera item
+when eligible, its absence for a selected word or removed capability,
+and unchanged editor focus and selection. Showing the menu does not
+invoke the editor's camera callback. This is an authored behavioral
+comparison, not an additional counted Flutter registration or a claim
+that UIKit or the camera was exercised on the Linux host.

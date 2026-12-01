@@ -633,6 +633,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A supported iOS editor now includes the Live Text action in its native
+  system menu when its caret and text-input state allow it.
+
 - An OverlayPortal layout builder can return Positioned directly. Its
   offsets and dimensions are resolved in the target overlay.
 

@@ -779,6 +779,7 @@ impl Runtime {
                     ContextMenuButtonType::LookUp => SystemContextMenuItem::LookUp(label(kind)),
                     ContextMenuButtonType::SearchWeb => SystemContextMenuItem::SearchWeb(label(kind)),
                     ContextMenuButtonType::Share => SystemContextMenuItem::Share(label(kind)),
+                    ContextMenuButtonType::LiveTextInput => SystemContextMenuItem::LiveText,
                     _ => return None,
                 })
             })
