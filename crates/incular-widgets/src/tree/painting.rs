@@ -2261,19 +2261,20 @@ impl WidgetTree {
                 continue;
             };
             painted = painted.saturating_add(1);
-            let color = colors[depth % colors.len()];
             let bounds = node.bounds;
-            if bounds.size.width > 0.0 || bounds.size.height > 0.0 {
-                output.push(PaintCommand::Border {
-                    rrect: RRect::uniform(bounds, 2.0),
-                    border: Border::new(1.0, color),
-                });
-            }
-            message.clear();
-            semantics_debug_message(node, &mut message);
             for child in node.children.iter().rev() {
                 stack.push((*child, depth.saturating_add(1)));
             }
+            if bounds.size.width <= 0. || bounds.size.height <= 0. {
+                continue;
+            }
+            let color = colors[depth % colors.len()];
+            output.push(PaintCommand::Border {
+                rrect: RRect::uniform(bounds, 2.0),
+                border: Border::new(1.0, color),
+            });
+            message.clear();
+            semantics_debug_message(node, &mut message);
             if !message.is_empty() {
                 self.paint_semantics_debug_label(output, &label_style, bounds, &message);
             }
@@ -2289,6 +2290,10 @@ impl WidgetTree {
                 ..
             } = element.widget.kind()
             {
+                let render = self.renders.get(element.render.0)?;
+                if render.size.width <= 0. || render.size.height <= 0. {
+                    return None;
+                }
                 let mut parent = element.parent;
                 while let Some(ancestor) = parent {
                     if self.elements.get(ancestor.0).is_some_and(|element| {

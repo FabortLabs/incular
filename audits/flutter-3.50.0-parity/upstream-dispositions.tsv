@@ -7842,3 +7842,10 @@ packages/flutter/test/widgets/text_selection_test.dart	1659	can trigger selectio
 packages/flutter/test/widgets/text_selection_test.dart	762	test TextSelectionGestureDetectorBuilder shows spell check toolbar on single tap on Android	paired-match	upstream-spell-check.md#selection-gestures-on-android-and-ios
 packages/flutter/test/widgets/text_selection_test.dart	782	test TextSelectionGestureDetectorBuilder shows spell check toolbar on single tap on iOS if word misspelled and text selection toolbar on additional taps	paired-match	upstream-spell-check.md#selection-gestures-on-android-and-ios
 packages/flutter/test/widgets/text_selection_test.dart	2040	dispatches memory events	paired-match	upstream-selection-overlay-handles.md#embedded-editable-overlay-lifetime
+packages/flutter/test/widgets/semantics_debugger_test.dart	18	SemanticsDebugger will schedule a frame	paired-mismatch	upstream-semantics-debugger-basics.md
+packages/flutter/test/widgets/semantics_debugger_test.dart	24	SemanticsDebugger smoke test	paired-match	upstream-semantics-debugger-basics.md
+packages/flutter/test/widgets/semantics_debugger_test.dart	57	SemanticsDebugger draw persistent color based on structure	paired-mismatch	upstream-semantics-debugger-basics.md
+packages/flutter/test/widgets/semantics_debugger_test.dart	79	SemanticsDebugger reparents subtree	paired-match	upstream-semantics-debugger-basics.md
+packages/flutter/test/widgets/semantics_debugger_test.dart	513	SemanticsDebugger label style is used in the painter.	paired-match	upstream-semantics-debugger-basics.md
+packages/flutter/test/widgets/semantics_debugger_test.dart	554	SemanticsDebugger turns on semantics.	partial-match	upstream-semantics-debugger-basics.md
+packages/flutter/test/widgets/semantics_debugger_test.dart	566	SemanticsDebugger does not crash at zero area	paired-match	upstream-semantics-debugger-basics.md
