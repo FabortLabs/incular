@@ -5,6 +5,7 @@ use crate::scrolling::{
 };
 use incular_animation::{AnimationStyle, Curve};
 use incular_core::Rect;
+use std::{collections::VecDeque, fmt, num::NonZeroUsize};
 
 const DEFAULT_TREE_ROW_EXTENT: f32 = 40.0;
 const DEFAULT_TREE_INDENTATION: f32 = 10.0;
@@ -23,7 +24,8 @@ pub struct TreeSliverNode<T> {
     content: T,
     children: Vec<Self>,
     expanded: bool,
-    depth: usize,
+    // Depth plus one uses the nonzero niche without growing every node.
+    depth: Option<NonZeroUsize>,
     parent_id: Option<TreeSliverNodeId>,
 }
 
@@ -36,7 +38,7 @@ impl<T> TreeSliverNode<T> {
             content,
             children: Vec::new(),
             expanded: false,
-            depth: 0,
+            depth: None,
             parent_id: None,
         }
     }
@@ -89,14 +91,38 @@ impl<T> TreeSliverNode<T> {
         self.expanded = expanded && !self.children.is_empty();
     }
 
+    /// The node's assigned depth, defaulting to zero for an unassigned node.
     #[must_use]
     pub fn depth(&self) -> usize {
-        self.depth
+        self.assigned_depth().unwrap_or(0)
+    }
+
+    /// The depth assigned by a tree model, or none before the node enters
+    /// an active branch. A root's assigned depth is zero.
+    #[must_use]
+    pub fn assigned_depth(&self) -> Option<usize> {
+        self.depth.map(|depth| depth.get() - 1)
     }
 
     #[must_use]
     pub fn parent_id(&self) -> Option<TreeSliverNodeId> {
         self.parent_id
+    }
+}
+
+impl<T: fmt::Display> fmt::Display for TreeSliverNode<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "TreeSliverNode: {}, depth: ", self.content)?;
+        match self.assigned_depth() {
+            None => f.write_str("null")?,
+            Some(0) => f.write_str("root")?,
+            Some(depth) => write!(f, "{depth}")?,
+        }
+        if self.children.is_empty() {
+            f.write_str(", leaf")
+        } else {
+            write!(f, ", parent, expanded: {}", self.expanded)
+        }
     }
 }
 
@@ -322,7 +348,7 @@ fn flatten_nodes<T>(
     active: &mut Vec<TreeActiveRow>,
 ) {
     for node in nodes {
-        node.depth = depth;
+        node.depth = depth.checked_add(1).and_then(NonZeroUsize::new);
         node.parent_id = parent_id;
         active.push(TreeActiveRow {
             id: node.id,
@@ -375,15 +401,21 @@ fn find_node_id_by_content<T: PartialEq>(
     nodes: &[TreeSliverNode<T>],
     content: &T,
 ) -> Option<TreeSliverNodeId> {
-    for node in nodes {
-        if &node.content == content {
-            return Some(node.id);
+    // Flutter scans each complete depth before descending. Queue sibling
+    // slices, not individual rows, for the common wide root list.
+    let mut pending = VecDeque::new();
+    let mut siblings = nodes;
+    loop {
+        for node in siblings {
+            if &node.content == content {
+                return Some(node.id);
+            }
+            if !node.children.is_empty() {
+                pending.push_back(node.children.as_slice());
+            }
         }
-        if let Some(found) = find_node_id_by_content(&node.children, content) {
-            return Some(found);
-        }
+        siblings = pending.pop_front()?;
     }
-    None
 }
 
 fn collect_bulk_toggles<T>(
@@ -492,6 +524,16 @@ impl<T> TreeSliverController<T> {
     pub fn is_active(&self, node: TreeSliverNodeId) -> bool {
         self.with_state(|state| state.active.iter().any(|row| row.id == node))
             .unwrap_or(false)
+    }
+
+    /// Inspects a node in this controller's current tree without copying
+    /// its content or subtree. This also works for hidden nodes.
+    pub fn with_node<R>(
+        &self,
+        node: TreeSliverNodeId,
+        inspect: impl FnOnce(&TreeSliverNode<T>) -> R,
+    ) -> Option<R> {
+        self.with_state(|state| state.find_node(node).map(inspect)).flatten()
     }
 
     #[must_use]

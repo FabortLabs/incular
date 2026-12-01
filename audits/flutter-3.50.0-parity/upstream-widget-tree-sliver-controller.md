@@ -17,3 +17,40 @@ The pinned supplied/default controller lookup and `.toggleNodeWith, onNodeToggle
 TreeSliver now passes its actual toggle style to custom builders and applies the configured curve and duration to both the branch animation and stock disclosure rotation. The pinned style registration compared linear/150 ms, disabled animation, and ease-in/200 ms. A separate authored reference and native check agree on the intermediate row positions of a 500 ms bounce-in collapse at 200 and 400 ms, and eviction after it finishes.
 
 Three more exact registrations verify the 20×20 offset of a nested row and that one-second animations beginning on the first and second root clip at y=40 and y=80, never y=0. The native comparisons sample a real mounted stock sliver's retained clip commands at 500 ms. Stock and custom pointer routes were independently rechecked. All 27 targeted native tests passed; the broader animated originals in rendering remain partial.
+
+## Node metadata, insertion, collapse, and pixels
+
+All eight remaining original registrations in `widgets/sliver_tree_test.dart`
+passed against the pinned checkout.
+
+- **:61 and :80.** An unassigned parent and its leaf report no
+  assigned depth and format `depth: null`; once in the tree, the
+  parent formats `depth: root` and the leaf reports depth 1 and the
+  parent's identity. The existing numeric Rust depth accessor still
+  defaults to zero before assignment. The exact diagnostic strings
+  are compared from the owned model before and after a real mount.
+- **:570 and :648.** A real pointer tap rebuilds the parent and
+  adds the appropriate root or child. Other visible keyed rows
+  retain their identities; the closed branch stays hidden. New
+  rows get the correct depth, indentation and parent.
+- **:723 and :821.** Touching the branch removes its three children
+  immediately with animations off, or on completion with animation
+  on. The pinned 200 ms control and native runtime both keep the
+  animation's children active at exactly 200 ms and remove them on
+  the first later sample, 200.001 ms. This matches the strict
+  elapsed-time completion check; zero coverage at the endpoint is
+  different from removing the retained nodes.
+- **:897 and :968.** Both original goldens ran. The authored Flutter
+  and required WGPU captures independently check all 400 RGBA pixels
+  in each 20×20 view. The first paints red at y=10–19 beneath the
+  transparent pinned header. At offset 5 the second row's layout
+  starts at y=-5, but only y=0–4 paints inside the viewport. Remaining
+  pixels are transparent in both cases.
+
+An authored controller control also uses repeated content. Matching
+content searches the shallowest level first, then uses sibling order,
+rather than descending the first branch. Hidden nodes can be inspected
+without copying their subtrees, and a not-yet-active child has no
+assigned depth. Authored controls do not increase the original count.
+
+All three authored Flutter checks and 32 focused native checks passed.

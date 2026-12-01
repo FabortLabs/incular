@@ -767,6 +767,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- TreeSliver resolves duplicate content to the shallowest matching node
+  and distinguishes unassigned depth from root depth in diagnostics.
+
 - A sliver list prototype can share a local key with its first row.
   A measured prototype still has size but has no paint transform.
 

@@ -8096,3 +8096,11 @@ packages/flutter/test/widgets/sliver_resizing_header_test.dart	244	SliverResizin
 packages/flutter/test/widgets/sliver_resizing_header_test.dart	277	SliverResizingHeader overrides initial out of bounds child size	paired-match	upstream-sliver-resizing-header.md
 packages/flutter/test/widgets/sliver_resizing_header_test.dart	301	SliverResizingHeader update prototypes	paired-match	upstream-sliver-resizing-header.md
 packages/flutter/test/widgets/sliver_resizing_header_test.dart	351	SliverResizingHeader maxScrollObstructionExtent	paired-match	upstream-sliver-resizing-header.md
+packages/flutter/test/widgets/sliver_tree_test.dart	61	getters, toString	paired-match	upstream-widget-tree-sliver-controller.md#node-metadata-insertion-collapse-and-pixels
+packages/flutter/test/widgets/sliver_tree_test.dart	80	TreeSliverNode sets ups parent and depth properties	paired-match	upstream-widget-tree-sliver-controller.md#node-metadata-insertion-collapse-and-pixels
+packages/flutter/test/widgets/sliver_tree_test.dart	570	Adding more root TreeViewNodes are reflected in the tree	paired-match	upstream-widget-tree-sliver-controller.md#node-metadata-insertion-collapse-and-pixels
+packages/flutter/test/widgets/sliver_tree_test.dart	648	Adding more TreeViewNodes below the root are reflected in the tree	paired-match	upstream-widget-tree-sliver-controller.md#node-metadata-insertion-collapse-and-pixels
+packages/flutter/test/widgets/sliver_tree_test.dart	723	TreeSliverNode should close all children when collapsed when animation is disabled	paired-match	upstream-widget-tree-sliver-controller.md#node-metadata-insertion-collapse-and-pixels
+packages/flutter/test/widgets/sliver_tree_test.dart	821	TreeSliverNode should close all children when collapsed when animation is completed	paired-match	upstream-widget-tree-sliver-controller.md#node-metadata-insertion-collapse-and-pixels
+packages/flutter/test/widgets/sliver_tree_test.dart	897	TreeSliver and PinnedHeaderSliver can render correctly when used together.	paired-match	upstream-widget-tree-sliver-controller.md#node-metadata-insertion-collapse-and-pixels
+packages/flutter/test/widgets/sliver_tree_test.dart	968	TreeSliver renders correctly after scrolling.	paired-match	upstream-widget-tree-sliver-controller.md#node-metadata-insertion-collapse-and-pixels
