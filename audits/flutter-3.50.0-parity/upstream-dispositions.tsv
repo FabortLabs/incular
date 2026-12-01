@@ -7754,3 +7754,4 @@ packages/flutter/test/widgets/list_view_misc_test.dart	39	Can scroll an overflow
 packages/flutter/test/widgets/list_view_misc_test.dart	70	ListView reverse	paired-match	upstream-list-view-misc.md
 packages/flutter/test/widgets/list_view_misc_test.dart	118	ListView controller	paired-match	upstream-list-view-misc.md
 packages/flutter/test/widgets/list_view_misc_test.dart	168	Resizing a ListView child restores scroll offset	paired-match	upstream-list-view-misc.md
+packages/flutter/test/widgets/list_view_with_inherited_test.dart	35	ListView is a build function (smoketest)	paired-match	upstream-list-view-inherited-builder.md

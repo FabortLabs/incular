@@ -12,7 +12,7 @@ controller rather than substituting an extent formula.
 | 118 | The attached controller for the A/B/C list starts at zero. |
 | 168 | A 200 ms size transition expands a keyboard from 0 to 300 pixels. A jump to 200 hides the leading child. Reversing the transition restores the 600-pixel viewport, zero offset, the leading paint, and the same attached position. |
 
-Line 136 directly invokes Flutter's private sliver-element estimator
+Line 136 directly invokes Flutter's sliver-element estimator
 with synthetic offsets. It is not claimed by the five mounted tests.
 
 ```sh
