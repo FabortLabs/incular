@@ -1,0 +1,149 @@
+//! Mounted geometry for Flutter's Align and RelativePositioned transitions.
+use std::time::{Duration, Instant};
+
+use incular_animation::{AnimationController, Curve};
+use incular_config::{Constraints, TextDirection};
+use incular_core::{Color, Offset, Rect, Size};
+use incular_widgets::{
+    AlignTransition, Alignment, Center, Directionality, FadeTransition,
+    RelativePositionedTransition, Stack, Text, TweenAnimation, Widget,
+    internal::{Key, WidgetTree},
+};
+
+const VIEW: Size = Size {
+    width: 800.,
+    height: 600.,
+};
+const LEAF: Key = Key::Value(733_001);
+const TRANSITION: Key = Key::Value(733_002);
+
+fn mount(widget: impl Into<Widget>) -> WidgetTree {
+    let mut tree = WidgetTree::new();
+    tree.mount(widget.into()).unwrap();
+    tree
+}
+
+fn frame(tree: &mut WidgetTree, constraints: Constraints) {
+    tree.layout(constraints).unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    let _ = tree.try_paint().unwrap();
+}
+
+fn bounds(tree: &WidgetTree, key: &Key) -> Rect {
+    tree.element_bounds(tree.element_with_key(key).unwrap())
+        .unwrap()
+}
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+}
+
+fn controller() -> AnimationController {
+    AnimationController::new(Duration::from_secs(2))
+}
+
+#[test]
+fn formatting_a_completed_fade_descriptor_does_not_throw() {
+    let complete = controller();
+    complete.set_value(1.);
+    let widget = FadeTransition::from_animation(
+        complete,
+        Text::new("Ready").text_direction(TextDirection::Ltr),
+    );
+    assert!(!format!("{widget:?}").is_empty());
+}
+
+#[test]
+fn align_transition_moves_the_retained_child_through_the_linear_midpoint() {
+    let drive = controller();
+    let mut tree = mount(AlignTransition::new(
+        TweenAnimation::new(
+            drive.clone(),
+            Alignment::CENTER_LEFT,
+            Alignment::BOTTOM_RIGHT,
+        ),
+        Widget::box_(Size::new(120., 40.), Color::WHITE).with_key(LEAF),
+    ));
+    frame(&mut tree, Constraints::tight(VIEW));
+    let retained = tree.element_with_key(&LEAF).unwrap();
+    for (position, target) in [
+        (0., rect(0., 280., 120., 40.)),
+        (0.5, rect(340., 420., 120., 40.)),
+        (1., rect(680., 560., 120., 40.)),
+    ] {
+        drive.set_value(position);
+        frame(&mut tree, Constraints::tight(VIEW));
+        assert_eq!(bounds(&tree, &LEAF), target);
+        assert_eq!(tree.element_with_key(&LEAF), Some(retained));
+    }
+}
+
+#[test]
+fn align_transition_preserves_independent_size_factors_and_zero_area() {
+    let drive = controller();
+    let animation = TweenAnimation::new(
+        drive.clone(),
+        Alignment::CENTER_LEFT,
+        Alignment::BOTTOM_RIGHT,
+    );
+    let mut tree = mount(
+        Widget::from(
+            AlignTransition::new(
+                animation,
+                Widget::box_(Size::new(80., 50.), Color::WHITE).with_key(LEAF),
+            )
+            .width_factor(0.3)
+            .height_factor(0.4),
+        )
+        .with_key(TRANSITION),
+    );
+    for value in [0., 0.5, 1.] {
+        drive.set_value(value);
+        frame(&mut tree, Constraints::loose(VIEW));
+        assert_eq!(bounds(&tree, &TRANSITION).size, Size::new(24., 20.));
+        assert_eq!(bounds(&tree, &LEAF).size, Size::new(80., 50.));
+    }
+    let drive = controller();
+    drive.set_value(1.);
+    let zero = AlignTransition::new(
+        TweenAnimation::new(drive, Alignment::BOTTOM_CENTER, Alignment::BOTTOM_RIGHT)
+            .curve(Curve::FastOutSlowIn),
+        Widget::box_(Size::new(80., 50.), Color::WHITE),
+    );
+    let mut zero_tree = mount(Directionality::new(
+        TextDirection::Ltr,
+        Center::new(Widget::from(zero).with_key(TRANSITION)),
+    ));
+    frame(&mut zero_tree, Constraints::tight(Size::ZERO));
+    assert_eq!(bounds(&zero_tree, &TRANSITION).size, Size::ZERO);
+}
+
+#[test]
+fn relative_positioned_transition_propagates_all_four_insets_to_the_stack() {
+    let drive = controller();
+    let motion = TweenAnimation::new(
+        drive.clone(),
+        rect(0., 0., 30., 40.),
+        rect(100., 200., 100., 200.),
+    );
+    let widget = RelativePositionedTransition::new(
+        motion,
+        Size::new(200., 300.),
+        Widget::box_(Size::new(10., 10.), Color::WHITE).with_key(LEAF),
+    );
+    let mut tree = mount(Directionality::new(
+        TextDirection::Rtl,
+        Stack::new([Widget::from(widget)]).alignment(Alignment::CENTER_LEFT),
+    ));
+    frame(&mut tree, Constraints::tight(VIEW));
+    let retained = tree.element_with_key(&LEAF).unwrap();
+    for (sample, target) in [
+        (0., rect(0., 0., 630., 340.)),
+        (0.5, rect(50., 100., 665., 420.)),
+    ] {
+        drive.set_value(sample);
+        frame(&mut tree, Constraints::tight(VIEW));
+        assert_eq!(bounds(&tree, &LEAF), target, "sample {sample}");
+        assert_eq!(tree.element_with_key(&LEAF), Some(retained));
+    }
+}

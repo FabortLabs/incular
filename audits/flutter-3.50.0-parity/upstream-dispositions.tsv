@@ -7510,3 +7510,8 @@ packages/flutter/test/widgets/scrollable_restoration_test.dart	260	PageView.cust
 packages/flutter/test/widgets/scrollable_restoration_test.dart	278	ListWheelScrollView restoration	paired-match	upstream-scrollable-restoration.md#listwheelscrollview-keeps-intermediate-pixels
 packages/flutter/test/widgets/scrollable_restoration_test.dart	292	ListWheelScrollView.useDelegate restoration	paired-match	upstream-scrollable-restoration.md#listwheelscrollview-keeps-intermediate-pixels
 packages/flutter/test/widgets/scrollable_restoration_test.dart	311	NestedScrollView restoration	paired-match	upstream-scrollable-restoration.md#nestedscrollview-restores-both-positions
+packages/flutter/test/widgets/transitions_test.dart	10	toString control test	paired-match	upstream-explicit-transition-geometry.md
+packages/flutter/test/widgets/transitions_test.dart	162	animates	paired-match	upstream-explicit-transition-geometry.md
+packages/flutter/test/widgets/transitions_test.dart	187	keeps width and height factors	paired-match	upstream-explicit-transition-geometry.md
+packages/flutter/test/widgets/transitions_test.dart	209	does not crash at zero area	paired-match	upstream-explicit-transition-geometry.md
+packages/flutter/test/widgets/transitions_test.dart	238	RelativePositionedTransition animates	paired-match	upstream-explicit-transition-geometry.md
