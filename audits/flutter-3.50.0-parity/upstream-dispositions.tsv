@@ -7539,3 +7539,10 @@ packages/flutter/test/widgets/animated_grid_test.dart	633	AnimatedGrid.scrollCac
 packages/flutter/test/widgets/animated_grid_test.dart	662	AnimatedGrid.scrollCacheExtent defaults to null	paired-match	upstream-animated-grid-viewport.md
 packages/flutter/test/widgets/animated_grid_test.dart	686	AnimatedGrid applies MediaQuery padding	paired-match	upstream-animated-grid-viewport.md
 packages/flutter/test/widgets/animated_grid_test.dart	721	AnimatedGrid does not crash at zero area	paired-match	upstream-animated-grid-viewport.md
+packages/flutter/test/widgets/animated_grid_test.dart	55	AnimatedGrid	paired-match	upstream-animated-grid-mutations.md
+packages/flutter/test/widgets/animated_grid_test.dart	124	initialItemCount	paired-match	upstream-animated-grid-mutations.md
+packages/flutter/test/widgets/animated_grid_test.dart	157	insert	paired-match	upstream-animated-grid-mutations.md
+packages/flutter/test/widgets/animated_grid_test.dart	238	insertAll	paired-match	upstream-animated-grid-mutations.md
+packages/flutter/test/widgets/animated_grid_test.dart	295	remove	paired-match	upstream-animated-grid-mutations.md
+packages/flutter/test/widgets/animated_grid_test.dart	375	removeAll	paired-match	upstream-animated-grid-mutations.md
+packages/flutter/test/widgets/animated_grid_test.dart	426	works in combination with other slivers	paired-match	upstream-animated-grid-mutations.md
