@@ -336,9 +336,10 @@ impl OverlayPortal {
 
     /// Flutter's `OverlayPortal.overlayChildLayoutBuilder`: the overlay is
     /// built from where the child is and how large the overlay is, fills
-    /// the overlay, and positions its content itself, for example with
-    /// [`Positioned`] in a [`Stack`](crate::Stack). Only that content takes
-    /// pointer hits. Before the first placement the info is the default.
+    /// the overlay, and positions its content itself. A top-level
+    /// [`Positioned`] uses the overlay's coordinates directly. Only the
+    /// resulting content takes pointer hits. Before the first placement
+    /// the info is the default.
     #[must_use]
     pub fn overlay_child_layout_builder(
         self,
@@ -381,10 +382,18 @@ impl OverlayPortal {
     ) -> Self {
         let slot = crate::transient::OverlayLayoutSlot::default();
         let info = slot.info.clone();
-        self.overlay_child = Some(Widget::stateful_builder(
-            slot.revision.clone(),
-            move |context| builder(context, info.get()),
-        ));
+        let child = Widget::stateful_builder(slot.revision.clone(), move |context| {
+            builder(context, info.get())
+        });
+        // The layout builder's output is a direct child of Flutter's
+        // overlay theater. Give its parent data the same interpretation,
+        // including Positioned returned through a transparent builder.
+        self.overlay_child = Some(
+            crate::Stack::new([child])
+                .fit(incular_config::StackFit::Passthrough)
+                .clip_behavior(incular_config::Clip::None)
+                .into(),
+        );
         self.layout_slot = Some(slot);
         self
     }

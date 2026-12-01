@@ -627,6 +627,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- An OverlayPortal layout builder can return Positioned directly. Its
+  offsets and dimensions are resolved in the target overlay.
+
 - An unconstrained InteractiveViewer anchors its child at the viewport’s
   top-left, so oversized content starts at the same visible origin as Flutter.
 
