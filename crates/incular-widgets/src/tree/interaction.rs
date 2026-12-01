@@ -806,21 +806,30 @@ impl WidgetTree {
         }) else {
             return false;
         };
-        self.viewport_scroll_attachment_is_live(
+        if !self.viewport_scroll_attachment_is_live(
             candidate.element,
             &bracket.controller,
             bracket.attachment,
-        ) && bracket.controller.accepts_viewport_drag()
-            && bracket.parallel_grid.as_ref().is_none_or(|parallel| {
-                self.grid_drag_mode(candidate.element) == Some(parallel.mode)
-                    && bracket.outer.iter().any(|link| {
-                        link.attachment == parallel.attachment
-                            && self.viewport_scroll_attachment_is_live(
-                                link.element,
-                                &link.controller,
-                                link.attachment,
-                            )
-                    })
+        ) {
+            return false;
+        }
+        let primary_accepts = bracket.controller.accepts_viewport_drag();
+        let Some(parallel) = &bracket.parallel_grid else {
+            return primary_accepts;
+        };
+        // The outer vertical dimension owns the pan recognizer even when
+        // its scroll range is empty. Flutter's inner horizontal position
+        // enables that recognizer if it can scroll. Require both live
+        // attachments but allow either position to accept the gesture.
+        self.grid_drag_mode(candidate.element) == Some(parallel.mode)
+            && bracket.outer.iter().any(|link| {
+                link.attachment == parallel.attachment
+                    && self.viewport_scroll_attachment_is_live(
+                        link.element,
+                        &link.controller,
+                        link.attachment,
+                    )
+                    && (primary_accepts || link.controller.accepts_viewport_drag())
             })
     }
 

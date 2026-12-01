@@ -59,3 +59,29 @@ mutating either controller model. :26 remains a partial comparison:
 Flutter reports its assertion and message when building an invalid
 declaration; Incular rejects it earlier with a typed error. Across the
 scope, validation and actual contact targets, 10 native tests passed.
+
+## Pan with no range on one axis, and cache units
+
+The six unchanged diagonal-behavior originals constrain only one axis:
+horizontal range is 3,400 px with vertical range zero, or vertical range
+is 3,600 px with horizontal range zero. In Free, WeightedEvent and
+WeightedContinuous, flinging on the inactive axis leaves both offsets
+at zero; flinging on the live axis finishes above 840 px, with the
+inactive position still zero. Both runtimes drive real touch gestures
+over mounted cells at 2,000 px/s and settle the ballistic activity.
+
+The native horizontal Free case originally reached zero on release.
+The retained pan was owned by the outer vertical position and the
+runtime required that position to accept an offset, even when its live
+horizontal peer had range. A shared pan now requires both attachments
+to remain live and at least one axis to accept the drag; the independent
+positions still apply their own range checks. This matches Flutter's
+horizontal position enabling the outer pan without borrowing its range.
+
+The seventh original forwards cache extent 1 in viewport units. The
+mounted native fixture materializes all 36 cells with a 2,400×1,800 px
+cache around an 800×600 px viewport, while exactly 12 cells are visible.
+All seven pinned originals and five focused Rust cases passed.
+
+Reference: `packages/flutter/lib/src/widgets/scrollable.dart`,
+`_HorizontalInnerDimension.setCanDrag` at the pinned revision.

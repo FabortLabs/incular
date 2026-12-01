@@ -213,3 +213,99 @@ fn configured_down_includes_the_first_physical_drag_delta_on_each_axis() {
         }
     }
 }
+
+#[test]
+fn an_axis_without_scroll_range_does_not_block_the_other_axis() {
+    for horizontal_has_content in [false, true] {
+        for mode in [
+            DiagonalDragBehavior::Free,
+            DiagonalDragBehavior::WeightedEvent,
+            DiagonalDragBehavior::WeightedContinuous,
+        ] {
+            let (rows, columns) = if horizontal_has_content {
+                (2, 21)
+            } else {
+                (21, 2)
+            };
+            let delegate = TwoDimensionalChildDelegate::new(rows, columns, |cell| {
+                Some(Widget::from(SizedBox::square(CELL).child(
+                    incular_widgets::Center::new(Text::new(format!(
+                        "C{}:R{}",
+                        cell.x_index, cell.y_index
+                    ))),
+                )))
+            });
+            let mut view = TwoDimensionalScrollView::new(delegate, CELL, CELL);
+            view.scrollable_mut().set_diagonal_drag_behavior(mode);
+            let x = view.scrollable().horizontal_controller();
+            let y = view.scrollable().vertical_controller();
+            let native = Widget::environment_scope(
+                TargetPlatform::Android,
+                Directionality::new(TextDirection::Ltr, view).into(),
+            );
+            let mut contact = Contact {
+                runtime: Runtime::new(native).unwrap(),
+                start: Instant::now(),
+                last_time: 0,
+                pointer: 0,
+            };
+            contact.frame(0);
+            let (active, inactive, extent) = if horizontal_has_content {
+                (&x, &y, 3400.)
+            } else {
+                (&y, &x, 3600.)
+            };
+            assert_eq!((active.max_offset(), inactive.max_offset()), (extent, 0.));
+            assert_eq!((x.offset(), y.offset()), (0., 0.));
+            let settle = |contact: &mut Contact| {
+                for _ in 0..250 {
+                    if x.activity_velocity() == 0. && y.activity_velocity() == 0. {
+                        return;
+                    }
+                    contact.frame(16);
+                }
+                panic!("fling never settled: {mode:?}, horizontal={horizontal_has_content}");
+            };
+            contact.fling(!horizontal_has_content);
+            settle(&mut contact);
+            assert_eq!((x.offset(), y.offset()), (0., 0.), "{mode:?}");
+            contact.fling(horizontal_has_content);
+            settle(&mut contact);
+            assert_eq!(inactive.offset(), 0., "{mode:?}");
+            assert!(
+                active.offset() > 840.,
+                "{mode:?} horizontal={horizontal_has_content}: {}",
+                active.offset()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_mounted_viewport_interprets_cache_extent_as_viewport_dimensions() {
+    use incular_widgets::CacheExtentStyle;
+    let mut view = TwoDimensionalScrollView::new(
+        TwoDimensionalChildDelegate::new(6, 6, |_| Some(SizedBox::square(CELL).into())),
+        CELL,
+        CELL,
+    );
+    view.viewport_mut()
+        .set_cache_extent(1., CacheExtentStyle::Viewport);
+    let scene = Widget::from(view).with_key("cache-viewport");
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, scene).into()).unwrap();
+    runtime.run_frame(Constraints::tight(WINDOW)).unwrap();
+    let element = runtime
+        .tree()
+        .element_with_key(&"cache-viewport".into())
+        .unwrap();
+    let layout = runtime.tree().two_dimensional_layout(element).unwrap();
+    assert_eq!(layout.size, WINDOW);
+    assert_eq!(layout.cache_rect.size, Size::new(2400., 1800.));
+    assert_eq!(layout.row_range, 0..6);
+    assert_eq!(layout.column_range, 0..6);
+    assert_eq!(layout.children.len(), 36);
+    assert_eq!(
+        layout.children.iter().filter(|child| child.visible).count(),
+        12
+    );
+}
