@@ -181,6 +181,51 @@ mod allocation_tests {
     }
 
     #[test]
+    fn retained_initializer_runs_once_and_the_build_phase_reads_inherited_values() {
+        #[derive(Debug, PartialEq, Eq)]
+        enum Phase {
+            Initialize,
+            Build(u32),
+        }
+
+        let log = Rc::new(RefCell::new(Vec::new()));
+        // The init argument is the revision, not an ambient BuildContext.
+        let child = Widget::mount_scoped_builder(
+            {
+                let log = log.clone();
+                move |_: Rc<Cell<u64>>| {
+                    log.borrow_mut().push(Phase::Initialize);
+                    Fixture
+                }
+            },
+            {
+                let log = log.clone();
+                move |_, context| {
+                    log.borrow_mut()
+                        .push(Phase::Build(context.depend_on::<u32>().unwrap()));
+                    SizedBox::shrink().into()
+                }
+            },
+        );
+        let scope = |value| {
+            Widget::environment_scope_with_notification(value, child.clone(), |old, new| old != new)
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scope(3_u32)).unwrap();
+        let bounds = Constraints::tight(Size::new(100., 100.));
+        tree.layout(bounds).unwrap();
+        tree.layout(bounds).unwrap();
+        assert_eq!(*log.borrow(), [Phase::Initialize, Phase::Build(3)]);
+
+        tree.update(root, scope(4)).unwrap();
+        tree.layout(bounds).unwrap();
+        assert_eq!(
+            *log.borrow(),
+            [Phase::Initialize, Phase::Build(3), Phase::Build(4)]
+        );
+    }
+
+    #[test]
     fn state_allocation_survives_update_and_disposes_when_replaced() {
         let events = Rc::new(RefCell::new(Vec::new()));
         let _listener = MemoryAllocations::current().add_listener({
