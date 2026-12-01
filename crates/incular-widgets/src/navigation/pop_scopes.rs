@@ -3,7 +3,7 @@
 use super::back_dispatch::{
     BackButtonDispatcher, BackDispatchReport, BackHandlerResult, BackRegistration, PopAttempt,
 };
-use crate::app_shell::RouterBackScope;
+use crate::app_shell::RouterScope;
 use crate::{
     BackButtonDispatcher as RouterBackDispatcher, BackCallbackSubscription,
     ChildBackButtonDispatcher, Widget,
@@ -63,7 +63,8 @@ fn mount_back_registration(
         },
         move |state, context| {
             if let (Some(callback), None) = (&routed_callback, &explicit_dispatcher)
-                && let Some(RouterBackScope(Some(parent))) = context.depend_on::<RouterBackScope>()
+                && let Some(parent) = context.depend_on_shared::<RouterScope>()
+                    .and_then(|scope| scope.back_dispatcher.clone())
             {
                 drop(state.binding.take());
                 let unchanged = state.routed.borrow().as_ref().is_some_and(|old| {

@@ -7618,3 +7618,6 @@ packages/flutter/test/widgets/router_test.dart	1158	BackButtonListener updates c
 packages/flutter/test/widgets/router_test.dart	1235	BackButtonListener clears callback if it is disposed	paired-match	upstream-router-back-listeners.md
 packages/flutter/test/widgets/router_test.dart	1299	Nested backButtonListener should take priority	paired-match	upstream-router-back-listeners.md
 packages/flutter/test/widgets/router_test.dart	1352	Nested backButtonListener that returns false should call next on the line	paired-match	upstream-router-back-listeners.md
+packages/flutter/test/widgets/router_test.dart	176	Router.maybeOf can be null	paired-match	upstream-router-scope-and-platform.md
+packages/flutter/test/widgets/router_test.dart	867	PlatformRouteInformationProvider works	paired-match	upstream-router-scope-and-platform.md
+packages/flutter/test/widgets/router_test.dart	1069	RootBackButtonDispatcher works	paired-match	upstream-router-scope-and-platform.md

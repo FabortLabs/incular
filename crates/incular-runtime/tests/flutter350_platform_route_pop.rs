@@ -238,3 +238,80 @@ fn a_stale_window_does_not_close_a_live_application() {
     );
     assert!(calls.borrow().is_empty());
 }
+
+#[test]
+fn a_flutter_pop_route_packet_updates_the_explicit_root_router_on_the_next_frame() {
+    use incular_widgets::{
+        ClosureRouteInformationParser, MemoryRouteInformationProvider, RootBackButtonDispatcher,
+        RouteInformation, RouterConfig,
+    };
+    let uri = |value: &str| RouteInformation::from_platform_uri(value.into(), value.into(), None);
+    let provider = Rc::new(MemoryRouteInformationProvider::new(uri("initial")));
+    let shown = Rc::new(RefCell::new(String::new()));
+    let delegate = Rc::new(BasicRouterDelegate::new({
+        let shown = shown.clone();
+        move || Text::new(shown.borrow().clone()).into()
+    }));
+    delegate.on_set_new_route_path({
+        let shown = shown.clone();
+        move |information: RouteInformation| {
+            *shown.borrow_mut() = information.uri().into();
+            Ok(())
+        }
+    });
+    delegate.on_pop_route({
+        let delegate = Rc::downgrade(&delegate);
+        move || {
+            *shown.borrow_mut() = "popped".into();
+            delegate.upgrade().unwrap().set_configuration(uri("popped"));
+            true
+        }
+    });
+    let parser = Rc::new(ClosureRouteInformationParser::new(
+        |value| Ok(value.clone()),
+        |value| Ok(value.clone()),
+    ));
+    let config = RouterConfig::try_from_parts(delegate, Some(provider.clone()), Some(parser))
+        .unwrap()
+        .with_back_button_dispatcher(RootBackButtonDispatcher::new());
+    let mut app =
+        Application::new(move |_| WidgetsApp::router(Router::from_config(config.clone())).into())
+            .unwrap();
+    let _provider_registration = app.bridge_flutter_route_information(provider);
+    let window = app.primary_window();
+    let _semantics = app.ensure_semantics(window).unwrap();
+    let frame = |app: &mut Application| {
+        app.run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(500., 80.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .unwrap();
+    };
+    frame(&mut app);
+    assert!(app.debug_dump_semantics().contains("initial"));
+    let calls = Calls::default();
+    let reply = pollster::block_on(app.handle_flutter_navigation_message(
+        window,
+        "flutter/navigation",
+        &pop_packet(),
+        Messenger {
+            calls: calls.clone(),
+            reply_ready: Rc::new(Cell::new(true)),
+            fails: false,
+        },
+        |_| panic!("the mounted router must prevent host fallback"),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        JsonMethodCodec::decode_envelope(&reply).unwrap(),
+        json!(true)
+    );
+    assert!(calls.borrow().is_empty());
+    frame(&mut app);
+    let painted = app.debug_dump_semantics();
+    assert!(!painted.contains("initial"));
+    assert!(painted.contains("popped"));
+}

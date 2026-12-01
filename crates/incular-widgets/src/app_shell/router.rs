@@ -7,11 +7,11 @@
 //! snapshot, reporting policy, and back transaction.
 
 use super::Widget;
-use crate::UiFuture;
+use crate::{BuildContext, UiFuture};
 use crate::back_gesture::{
     BackGestureObserver, BackGestureObserverRegistration, add_shared_back_gesture_observer,
 };
-use incular_core::{RestorationKey, RestorationScope};
+use incular_core::{FlutterError, RestorationKey, RestorationScope};
 use serde_json::{Value, json};
 use std::{
     any::Any,
@@ -1336,6 +1336,30 @@ impl<T: 'static> Router<T> {
         }
     }
 
+    /// Returns the nearest router when its route type is `T`.
+    ///
+    /// The lookup stops at the nearest router, even if its route type is
+    /// different from `T`.
+    #[must_use]
+    pub fn maybe_of(context: &BuildContext<'_>) -> Option<Rc<Self>> {
+        context.depend_on_shared::<RouterScope>()?.descriptor.clone().downcast().ok()
+    }
+
+    /// Returns the nearest router of the requested route type.
+    ///
+    /// # Panics
+    /// Panics with a [`FlutterError`] if the context is not below a router
+    /// of this route type.
+    #[track_caller]
+    #[must_use]
+    pub fn of(context: &BuildContext<'_>) -> Rc<Self> {
+        Self::maybe_of(context).unwrap_or_else(|| {
+            std::panic::panic_any(FlutterError::new(
+                "Router operation requested with a context that does not include a Router of the requested route type.\nUse a descendant BuildContext from that Router's subtree.",
+            ))
+        })
+    }
+
     /// Returns this router's configuration without replacing its components.
     #[must_use]
     pub fn config(&self) -> &RouterConfig<T> {
@@ -1407,7 +1431,7 @@ struct RouterRuntime<T: 'static> {
     provider: Option<Rc<dyn RouteInformationProvider>>,
     parser: Option<Rc<dyn RouteInformationParser<T>>>,
     delegate: Rc<dyn RouterDelegate<T>>,
-    back_dispatcher: Option<BackButtonDispatcher>,
+    scope: Rc<RouterScope>,
     restoration: Option<RouterRestoration>,
     listeners: NavigationNotificationListeners,
     current: Option<RouteInformation>,
@@ -1479,14 +1503,19 @@ impl SubscriptionKeepAlive {
 
 impl<T: 'static> RouterRuntime<T> {
     fn new(router: Router<T>) -> Rc<RefCell<Self>> {
-        let config = router.config;
+        let descriptor = Rc::new(router);
+        let config = descriptor.config.clone();
+        let scope = Rc::new(RouterScope {
+            descriptor: descriptor.clone(),
+            back_dispatcher: config.back_button_dispatcher,
+        });
         let runtime = Rc::new(RefCell::new(Self {
             provider: config.route_information_provider,
             parser: config.route_information_parser,
             delegate: config.router_delegate,
-            back_dispatcher: config.back_button_dispatcher,
-            restoration: router.restoration,
-            listeners: router.listeners,
+            scope,
+            restoration: descriptor.restoration.clone(),
+            listeners: descriptor.listeners.clone(),
             current: None,
             revision: Rc::new(Cell::new(0)),
             transaction: 0,
@@ -1522,7 +1551,7 @@ impl<T: 'static> RouterRuntime<T> {
         };
 
         let weak_runtime = Rc::downgrade(&runtime);
-        let back_subscription = runtime.borrow().back_dispatcher.as_ref().map(|dispatcher| {
+        let back_subscription = runtime.borrow().scope.back_dispatcher.as_ref().map(|dispatcher| {
             dispatcher.add_callback(move || {
                 weak_runtime
                     .upgrade()
@@ -2143,7 +2172,7 @@ impl<T: 'static> RouterRuntime<T> {
     }
 
     fn build_widget(runtime: &Rc<RefCell<Self>>) -> Widget {
-        let (delegate, current_route, revision, back_dispatcher) = {
+        let (delegate, current_route, revision, scope) = {
             let state = runtime.borrow();
             for subscription in &state.subscriptions {
                 subscription.touch();
@@ -2152,7 +2181,7 @@ impl<T: 'static> RouterRuntime<T> {
                 state.delegate.clone(),
                 state.current.clone(),
                 state.revision.get(),
-                state.back_dispatcher.clone(),
+                state.scope.clone(),
             )
         };
         // Delegate queries are application code and run outside the borrow.
@@ -2161,17 +2190,18 @@ impl<T: 'static> RouterRuntime<T> {
             can_pop: delegate.current_configuration().is_some(),
             revision,
         };
-        Widget::environment_scope(
-            RouterBackScope(back_dispatcher),
+        Widget::shared_environment_scope(
+            scope,
             Widget::environment_scope(data, delegate.build()),
         )
     }
 }
 
-/// The nearest router's dispatcher, including routers without one so nested
-/// listeners never bind to a more distant router by mistake.
-#[derive(Clone)]
-pub(crate) struct RouterBackScope(pub(crate) Option<BackButtonDispatcher>);
+/// Shared identity of the nearest router, independent of its current route.
+pub(crate) struct RouterScope {
+    descriptor: Rc<dyn Any>,
+    pub(crate) back_dispatcher: Option<BackButtonDispatcher>,
+}
 
 /// Ambient router state installed above a delegate's current route subtree.
 #[derive(Clone, Debug, PartialEq)]

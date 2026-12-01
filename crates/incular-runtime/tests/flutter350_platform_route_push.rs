@@ -291,3 +291,85 @@ fn a_flutter_push_updates_the_retained_router_through_its_provider() {
     assert!(!painted.contains("/before"));
     assert!(painted.contains("/after?x=1#section"));
 }
+
+#[test]
+fn the_platform_provider_renders_both_push_methods_and_clears_stale_state() {
+    use incular_config::Constraints;
+    use incular_core::time::Instant;
+    use incular_widgets::{
+        BasicRouterDelegate, ClosureRouteInformationParser, Column, MemoryRouteInformationProvider,
+        RouteInformationProvider, Router, Text, WidgetsApp,
+    };
+
+    let initial = RouteInformation::from_platform_uri("initial".into(), "initial".into(), None);
+    let provider = Rc::new(MemoryRouteInformationProvider::new(initial));
+    let current = Rc::new(RefCell::new(None::<RouteInformation>));
+    let delegate = BasicRouterDelegate::new({
+        let current = current.clone();
+        move || {
+            let route = current.borrow();
+            let route = route
+                .as_ref()
+                .expect("the initial route parsed synchronously");
+            let mut children: Vec<Widget> = vec![Text::new(route.uri()).into()];
+            if let Some(state) = route.state().and_then(Value::as_str) {
+                children.push(Text::new(state).into());
+            }
+            Column::new(children).into()
+        }
+    });
+    delegate.on_set_new_route_path(move |route| {
+        current.replace(Some(route));
+        Ok(())
+    });
+    let mut app = Application::new({
+        let provider = (*provider).clone();
+        move |_| {
+            WidgetsApp::router(Router::with_provider_parser(
+                delegate.clone(),
+                provider.clone(),
+                ClosureRouteInformationParser::new(
+                    |route| Ok(route.clone()),
+                    |route: &RouteInformation| Ok(route.clone()),
+                ),
+            ))
+            .into()
+        }
+    })
+    .unwrap();
+    let _registration = app.bridge_flutter_route_information(provider.clone());
+    let window = app.primary_window();
+    let _semantics = app.ensure_semantics(window).unwrap();
+    let draw = |app: &mut Application| {
+        app.run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(500., 80.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .unwrap();
+        app.debug_dump_semantics()
+    };
+
+    assert!(draw(&mut app).contains("initial"));
+    assert!(send(
+        &app,
+        "pushRouteInformation",
+        json!({"location": "testRouteName", "state": "state"}),
+    ));
+    let route = provider.value();
+    assert_eq!(route.uri(), "testRouteName");
+    assert_eq!(route.state(), Some(&json!("state")));
+    let painted = draw(&mut app);
+    assert!(!painted.contains("initial"));
+    assert!(painted.contains("testRouteName"));
+    assert!(painted.contains("state"));
+
+    assert!(send(&app, "pushRoute", json!("newTestRouteName")));
+    assert_eq!(provider.value().uri(), "newTestRouteName");
+    assert_eq!(provider.value().state(), None);
+    let painted = draw(&mut app);
+    assert!(painted.contains("newTestRouteName"));
+    assert!(!painted.contains("testRouteName"));
+    assert!(!painted.contains("state"));
+}

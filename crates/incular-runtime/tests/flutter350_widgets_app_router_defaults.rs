@@ -157,3 +157,74 @@ fn a_router_uses_the_exact_config_components_and_builds_its_delegate() {
     // The external handle shares the dispatcher which mounted the callback.
     assert!(dispatcher.dispatch_back());
 }
+
+#[test]
+fn router_context_lookup_is_optional_and_required_lookup_has_a_typed_diagnostic() {
+    use incular_core::FlutterError;
+    use incular_widgets::Builder;
+    use std::{
+        cell::Cell,
+        panic::{AssertUnwindSafe, catch_unwind},
+    };
+
+    let queried = Rc::new(Cell::new(false));
+    let child = Builder::new({
+        let queried = queried.clone();
+        move |context| {
+            assert!(Router::<String>::maybe_of(context).is_none());
+            let result =
+                catch_unwind(AssertUnwindSafe(|| Router::<String>::of(context))).unwrap_err();
+            let error = result.downcast::<FlutterError>().unwrap();
+            assert!(error.to_string().starts_with("Router operation requested"));
+            queried.set(true);
+            Text::new("dummy").into()
+        }
+    });
+    let mut runtime = Runtime::new(WidgetsApp::new(child).into()).unwrap();
+    frame(&mut runtime);
+    assert!(queried.get());
+    assert_eq!(label_count(&runtime, "dummy"), 1);
+}
+
+#[test]
+fn a_descendant_sees_the_nearest_router_only_and_keeps_its_component_identity() {
+    use incular_widgets::{Builder, Column, RouterDelegate, Widget};
+
+    let inner_concrete = Rc::new(BasicRouterDelegate::<u32>::new(|| {
+        Builder::new(|context| {
+            assert!(Router::<String>::maybe_of(context).is_none());
+            let router = Router::<u32>::of(context);
+            let same = Router::<u32>::maybe_of(context).unwrap();
+            assert!(Rc::ptr_eq(&router, &same));
+            Text::new("inner scope").into()
+        })
+        .into()
+    }));
+    let inner: Rc<dyn RouterDelegate<u32>> = inner_concrete;
+    let inner: Widget =
+        Router::from_config(RouterConfig::try_from_parts(inner, None, None).unwrap()).into();
+
+    let outer_delegate = BasicRouterDelegate::<String>::new(move || {
+        let outside: Widget = Builder::new(|context| {
+            assert!(Router::<u32>::maybe_of(context).is_none());
+            assert!(
+                Router::<String>::of(context)
+                    .route_information_provider()
+                    .is_some()
+            );
+            Text::new("outer scope").into()
+        })
+        .into();
+        Column::new([outside, inner.clone()]).into()
+    });
+    let root: Widget = Router::with_provider_parser(
+        outer_delegate,
+        MemoryRouteInformationProvider::new("/"),
+        StringRouteInformationParser,
+    )
+    .into();
+    let mut runtime = Runtime::new(WidgetsApp::new(root).into()).unwrap();
+    frame(&mut runtime);
+    assert_eq!(label_count(&runtime, "inner scope"), 1);
+    assert_eq!(label_count(&runtime, "outer scope"), 1);
+}
