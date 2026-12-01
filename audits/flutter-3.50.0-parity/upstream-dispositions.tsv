@@ -7815,3 +7815,4 @@ packages/flutter/test/widgets/scroll_events_test.dart	202	fling, pause, fling ge
 packages/flutter/test/widgets/scroll_events_test.dart	221	fling up ends	paired-match	upstream-scroll-event-lifecycle.md
 packages/flutter/test/widgets/scroll_activity_test.dart	21	Scrolling with list view changes, leaving the overscroll	paired-match	upstream-scroll-activity-rebound.md
 packages/flutter/test/widgets/scroll_activity_test.dart	49	Scrolling with list view changes, remaining overscrolled	paired-mismatch	upstream-scroll-activity-rebound.md
+packages/flutter/test/widgets/scroll_activity_test.dart	217	Pointer is not ignored during trackpad scrolling.	paired-match	upstream-scroll-activity-pointer-routing.md

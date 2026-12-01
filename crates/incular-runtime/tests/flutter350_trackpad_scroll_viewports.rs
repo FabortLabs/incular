@@ -64,11 +64,16 @@ impl Fixture {
     }
 
     fn fling(&mut self, place: Offset, move_by: Offset) {
-        // WidgetTester.trackpadFling: 50 intervals at 500 logical px/s,
+        self.release_trackpad_fling(place, move_by, 500.);
+        self.settle();
+    }
+
+    fn release_trackpad_fling(&mut self, place: Offset, move_by: Offset, speed: f32) {
+        // WidgetTester.trackpadFling: 50 intervals at the requested speed,
         // absolute pan samples, and frames about every 16 ms.
         self.pointer += 1;
         let length = move_by.x.hypot(move_by.y);
-        let tick = Duration::from_secs_f32(length / (50. * 500.));
+        let tick = Duration::from_secs_f32(length / (50. * speed));
         let mut last_frame = self.now;
         self.sample(place, PointerPanZoomPhase::Start);
         for i in 0..=50 {
@@ -87,6 +92,9 @@ impl Fixture {
             }
         }
         self.sample(place, PointerPanZoomPhase::End);
+    }
+
+    fn settle(&mut self) {
         for _ in 0..360 {
             self.frame();
             self.now += Duration::from_millis(16);
@@ -94,7 +102,7 @@ impl Fixture {
                 return;
             }
         }
-        panic!("trackpad scroll did not settle");
+        panic!("scroll did not settle");
     }
 }
 
@@ -189,4 +197,177 @@ fn trackpad_arena_selects_the_axis_of_nested_default_scrollbar_lists() {
             );
         }
     }
+}
+
+impl Fixture {
+    fn pointer_event(
+        &mut self,
+        pointer: u64,
+        kind: incular_core::PointerDeviceKind,
+        phase: incular_core::PointerPhase,
+        position: Offset,
+    ) {
+        use incular_core::{
+            PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
+        };
+        let pressed = phase == PointerPhase::Down
+            || (kind == PointerDeviceKind::Touch && phase == PointerPhase::Move);
+        let _ = self.runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer,
+                device: if kind == PointerDeviceKind::Mouse {
+                    14
+                } else {
+                    15
+                },
+                kind,
+                position,
+                phase,
+                buttons: if pressed { PRIMARY_POINTER_BUTTON } else { 0 },
+                button: matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                    .then_some(PRIMARY_POINTER_BUTTON),
+                sample: PointerSampleMetadata::default(),
+            },
+            self.then + self.now,
+        );
+    }
+
+    fn hover(&mut self, position: Offset) {
+        use incular_core::{PointerDeviceKind::Mouse, PointerPhase::Move};
+        use incular_platform::{HoverDeviceChange, HoverDeviceEvent, PlatformEvent};
+        let event = |change| {
+            PlatformEvent::HoverDevice(HoverDeviceEvent {
+                pointer: 14,
+                device: 14,
+                kind: Mouse,
+                position,
+                change,
+            })
+        };
+        self.runtime
+            .handle_platform_event(event(HoverDeviceChange::Added));
+        self.pointer_event(14, Mouse, Move, position + Offset::new(1., 1.));
+        self.runtime
+            .handle_platform_event(event(HoverDeviceChange::Removed));
+    }
+
+    fn tap(&mut self, id: u64, position: Offset) {
+        use incular_core::{
+            PointerDeviceKind::Touch,
+            PointerPhase::{Down, Up},
+        };
+        self.pointer_event(id, Touch, Down, position);
+        self.now += Duration::from_millis(1);
+        self.pointer_event(id, Touch, Up, position);
+    }
+
+    fn release_vertical_touch_fling(&mut self, id: u64, distance: f32, speed: f32) {
+        use incular_core::{
+            PointerDeviceKind::Touch,
+            PointerPhase::{Down, Move, Up},
+        };
+        let interval = Duration::from_secs_f32(distance.abs() / (50. * speed));
+        let mut last_frame = self.now;
+        self.pointer_event(id, Touch, Down, CENTER);
+        for i in 0..=50 {
+            self.pointer_event(
+                id,
+                Touch,
+                Move,
+                CENTER + Offset::new(0., distance * i as f32 / 50.),
+            );
+            self.now += interval;
+            if self.now - last_frame > Duration::from_millis(16) {
+                self.frame();
+                last_frame = self.now;
+            }
+        }
+        self.pointer_event(id, Touch, Up, CENTER + Offset::new(0., distance));
+    }
+}
+
+#[test]
+fn trackpad_motion_keeps_child_hover_and_taps_live_while_touch_motion_does_not() {
+    use incular_core::{
+        PointerDeviceKind::Touch,
+        PointerPhase::{Down, Move, Up},
+    };
+    use incular_widgets::{GestureDetector, HitTestBehavior, MouseRegion, Text};
+    use std::{cell::Cell, rc::Rc};
+
+    let controller = ScrollController::new();
+    let hovered = Rc::new(Cell::new(None));
+    let tapped = Rc::new(Cell::new(None));
+    let rows = (0..30).map(|index| {
+        let hovered = hovered.clone();
+        let tapped = tapped.clone();
+        SizedBox::new().height(100.).child(
+            MouseRegion::new(
+                GestureDetector::new(Text::new(index.to_string()))
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap(move || tapped.set(Some(index))),
+            )
+            .on_hover(move |_| hovered.set(Some(index))),
+        )
+    });
+    let list = ListView::new(rows).controller(controller.clone());
+    let mut fixture = Fixture::new(configured(list, TargetPlatform::Android));
+    let row_three = || {
+        let point = Offset::new(10., 350. - controller.offset());
+        assert!(
+            (0. ..VIEW.height).contains(&point.y),
+            "row three at {point:?}"
+        );
+        point
+    };
+
+    fixture.pointer_event(1, Touch, Down, CENTER);
+    fixture.frame();
+    fixture.now += Duration::from_millis(16);
+    fixture.pointer_event(1, Touch, Move, CENTER + Offset::new(0., 200.));
+    fixture.frame();
+    assert!(controller.is_scrolling());
+    fixture.hover(row_three());
+    assert_eq!(hovered.get(), None);
+    fixture.pointer_event(1, Touch, Up, CENTER + Offset::new(0., 200.));
+    fixture.frame();
+
+    fixture.release_vertical_touch_fling(2, -200., 1000.);
+    fixture.frame();
+    fixture.now += Duration::from_millis(100);
+    fixture.frame();
+    assert!(controller.is_scrolling());
+    fixture.tap(3, row_three());
+    assert_eq!(tapped.get(), None);
+    fixture.settle();
+
+    controller.jump_to(0.);
+    fixture.frame();
+    assert_eq!(controller.offset(), 0.);
+    fixture.pointer += 1;
+    fixture.sample(CENTER, PointerPanZoomPhase::Start);
+    fixture.frame();
+    fixture.sample(
+        CENTER,
+        PointerPanZoomPhase::Update {
+            pan: Offset::new(0., 200.),
+            rotation: 0.,
+            scale: 1.,
+        },
+    );
+    fixture.frame();
+    assert!(controller.is_scrolling());
+    fixture.hover(row_three());
+    assert_eq!(hovered.get(), Some(3));
+    fixture.sample(CENTER, PointerPanZoomPhase::End);
+    fixture.frame();
+
+    fixture.release_trackpad_fling(CENTER, Offset::new(0., -200.), 1000.);
+    fixture.frame();
+    fixture.now += Duration::from_millis(100);
+    fixture.frame();
+    assert!(controller.is_scrolling());
+    fixture.tap(4, row_three());
+    assert_eq!(tapped.get(), Some(3));
+    fixture.settle();
 }
