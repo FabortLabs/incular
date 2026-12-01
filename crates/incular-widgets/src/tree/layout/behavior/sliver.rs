@@ -75,6 +75,37 @@ impl WidgetTree {
         config.delegate.persistent_header_settings(sliver_index)
     }
 
+    fn sync_sliver_restoration(
+        &mut self,
+        viewport: ElementId,
+        controller: &ScrollController,
+        bucket: Option<&incular_core::RestorationScope>,
+    ) {
+        let Some(element) = self.elements.get_mut(viewport.0) else {
+            return;
+        };
+        if bucket.is_none() && element.scrolling_state.is_none() {
+            return;
+        }
+        let binding = &mut element.scrolling_state_mut().restoration;
+        match (&*binding, bucket) {
+            (None, None) => return,
+            (Some(binding), Some(scope))
+                if binding.scope.same_location(scope) && &binding.controller == controller => return,
+            _ => {}
+        }
+        drop(binding.take());
+        *binding = bucket.map(|scope| {
+            let key = incular_core::RestorationKey::new("offset").expect("fixed viewport offset key");
+            controller.bind_restoration(scope.clone(), key.clone());
+            Box::new(ViewportRestorationBinding {
+                scope: scope.clone(),
+                controller: controller.clone(),
+                key,
+            })
+        });
+    }
+
     /// Publishes one sliver-viewport attempt — geometry plus axis context
     /// committed together — through the viewport's lease, or the checked
     /// context-free write when the render has no element, then records
@@ -320,7 +351,7 @@ impl WidgetTree {
                 // Read the old lease before claiming; a failed claim must not
                 // change the incoming or outgoing controller's position.
                 let uses_page_geometry = config.physics.page_geometry_fraction().is_some();
-                let handoff = viewport_element.and_then(|element| {
+                let mut handoff = viewport_element.and_then(|element| {
                     let old = self.scroll_attachments.get(&element)?.first()?.controller();
                     if old == &config.controller {
                         return None;
@@ -341,6 +372,25 @@ impl WidgetTree {
                         &config.controller,
                         uses_page_geometry.then_some(handoff.is_none()),
                     )?;
+                    self.sync_sliver_restoration(
+                        viewport,
+                        &config.controller,
+                        config.restoration_bucket.as_ref(),
+                    );
+                    // A restored snapshot replaces the live viewport
+                    // position, even when the rebuilt view chose a new
+                    // implicit controller. Without saved data, keep the
+                    // ordinary descriptor handoff intact.
+                    if handoff.is_some()
+                        && config.restoration_bucket.is_some()
+                        && config.controller.has_pending_restored_offset()
+                    {
+                        handoff = None;
+                        if uses_page_geometry {
+                            self.scroll_attachments[&viewport][0].set_page_viewport(Some(true));
+                        }
+                    }
+
                 }
                 let mut last_published: Option<PublishedViewportAttempt> = None;
                 let structural_probe = std::cell::Cell::new(false);
@@ -376,6 +426,16 @@ impl WidgetTree {
                         Ok(candidate)
                     }
                 };
+                if config.restoration_bucket.is_some() && config.controller.offset() == 0. {
+                    config.delegate.seed_uniform_scroll_positions();
+                    if config.controller.has_pending_restored_offset() && !config.shrink_wrap {
+                        // Learn the leading rows' real extents before applying
+                        // a deep saved position. A uniform range can then seek
+                        // without enumerating the skipped prefix.
+                        let leading = perform_layout(0., viewport_extent)?;
+                        self.measure_sliver_children(id, config, &leading, true)?;
+                    }
+                }
                 let initial_layout = perform_layout(config.controller.offset(), viewport_extent)?;
                 let initial_layout = if handoff.is_none() {
                     stabilize_range(

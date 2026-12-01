@@ -500,6 +500,13 @@ impl ScrollController {
         state.restoration = Some(ScrollRestoration { scope, key });
         state.pending_restored_offset = pending_restored_offset;
     }
+    /// Whether the next viewport measurement needs to apply a saved offset.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_pending_restored_offset(&self) -> bool {
+        self.state.borrow().pending_restored_offset.is_some()
+    }
+
     /// Stops persisting subsequent position changes without removing the
     /// already-stored restoration value.
     pub fn unbind_restoration(&self) {

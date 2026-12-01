@@ -1111,6 +1111,10 @@ impl RenderSliver for VariableExtentRenderSliver {
         self.seed_uniform_placement = true;
     }
 
+    fn seed_uniform_scroll_positions(&mut self) {
+        self.seed_uniform_placement |= self.sample_scroll_extent;
+    }
+
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {
         if self.reflow_prefix_first.is_some() || self.rebuilt_prefix_bias().abs() > f32::EPSILON {
             // A cached window may still cover the visible rows but cannot
@@ -3349,6 +3353,10 @@ impl RenderSliver for PaddingRenderSliver {
             .update_child_retention(child, grid_tile, source, keep_alive)
     }
 
+    fn seed_uniform_scroll_positions(&mut self) {
+        self.inner.borrow_mut().seed_uniform_scroll_positions();
+    }
+
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {
         self.inner.borrow().scroll_layout_dependency()
     }
@@ -4429,6 +4437,12 @@ impl RenderSliver for SequenceRenderSliver {
         })
     }
 
+    fn seed_uniform_scroll_positions(&mut self) {
+        for child in &self.children {
+            child.borrow_mut().seed_uniform_scroll_positions();
+        }
+    }
+
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {
         self.children
             .iter()
@@ -5408,6 +5422,10 @@ impl SliverViewportDelegate for SequenceViewportDelegate {
         self.sequence
             .borrow_mut()
             .update_child_retention(child, grid_tile, source, keep_alive)
+    }
+
+    fn seed_uniform_scroll_positions(&self) {
+        self.sequence.borrow_mut().seed_uniform_scroll_positions();
     }
 
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {

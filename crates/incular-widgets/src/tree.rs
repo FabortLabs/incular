@@ -451,6 +451,7 @@ pub struct Element {
 
 #[derive(Default)]
 struct ElementScrollingState {
+    restoration: Option<Box<ViewportRestorationBinding>>,
     /// Parallel to `children` for a sliver viewport. IDs are viewport-scoped
     /// and remain stable while the cache window moves.
     sliver_child_ids: Vec<SliverChildId>,
@@ -472,6 +473,20 @@ struct ElementScrollingState {
     /// Last consumed wheel-controller revision, mirroring
     /// `sliver_scroll_revision`.
     wheel_scroll_revision: u64,
+}
+
+/// Owns only the binding installed by this viewport, not one supplied by a
+/// controller elsewhere. Clearing or unmounting does not erase saved data.
+struct ViewportRestorationBinding {
+    scope: incular_core::RestorationScope,
+    controller: ScrollController,
+    key: incular_core::RestorationKey,
+}
+
+impl Drop for ViewportRestorationBinding {
+    fn drop(&mut self) {
+        self.controller.unbind_restoration_if(&self.scope, &self.key);
+    }
 }
 
 /// Retains transparent MediaQuery wrappers while lazy rows stay materialized.

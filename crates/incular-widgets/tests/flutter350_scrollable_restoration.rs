@@ -1,0 +1,192 @@
+//! Exact offset and visible-row restoration from Flutter 3.50.
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
+
+use incular_config::{Constraints, TextDirection};
+use incular_core::{RestorationBackend, RestorationKey, RestorationScope, Size};
+use incular_scroll::ScrollController;
+use incular_widgets::{
+    CustomScrollView, Directionality, SizedBox, Sliver, SliverList, Text,
+    UnmanagedRestorationScope, Widget,
+    internal::{Key, WidgetTree},
+};
+use serde_json::Value;
+
+const VIEW: Size = Size {
+    width: 50.,
+    height: 100.,
+};
+const FIRST_TILE: u64 = 584_000;
+
+#[derive(Default)]
+struct Store(RefCell<HashMap<Vec<RestorationKey>, Value>>);
+
+impl RestorationBackend for Store {
+    fn read_value(&self, path: &[RestorationKey]) -> Option<Value> {
+        self.0.borrow().get(path).cloned()
+    }
+    fn write_value(&self, path: &[RestorationKey], value: Value) {
+        self.0.borrow_mut().insert(path.to_vec(), value);
+    }
+    fn remove_value(&self, path: &[RestorationKey]) {
+        self.0.borrow_mut().remove(path);
+    }
+}
+
+impl Store {
+    fn checkpoint(&self) -> Rc<Self> {
+        Rc::new(Self(RefCell::new(self.0.borrow().clone())))
+    }
+
+    fn offset(&self, id: &str) -> Option<f64> {
+        self.read_value(&[
+            RestorationKey::new(id).unwrap(),
+            RestorationKey::new("offset").unwrap(),
+        ])?
+        .get("offset")?
+        .as_f64()
+    }
+}
+
+fn tile(index: usize) -> Widget {
+    SizedBox::new()
+        .height(50.)
+        .child(
+            Widget::from(Text::new(format!("Tile {index}")))
+                .with_key(Key::Value(FIRST_TILE + index as u64)),
+        )
+        .into()
+}
+
+fn scroll(position: &ScrollController) -> Widget {
+    CustomScrollView::new([Box::new(SliverList::builder(50, tile)) as Box<dyn Sliver>])
+        .controller(position.clone())
+        .cache_extent(0.)
+        .restoration_id("list")
+        .into()
+}
+
+fn scene(store: Rc<Store>, child: Widget) -> Widget {
+    UnmanagedRestorationScope::with_scope(
+        RestorationScope::root(store),
+        Directionality::new(TextDirection::Ltr, child),
+    )
+    .into()
+}
+
+fn frame(tree: &mut WidgetTree) {
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+}
+
+fn check(tree: &WidgetTree, position: &ScrollController, offset: f32, expected: &[u64]) {
+    assert_eq!(position.offset(), offset);
+    assert_eq!(visible_tiles(tree), expected, "offset={offset}");
+    for &index in expected {
+        let tile = tree
+            .element_with_key(&Key::Value(FIRST_TILE + index))
+            .unwrap();
+        assert_eq!(
+            tree.element_bounds(tile).unwrap().origin.y,
+            index as f32 * 50. - offset
+        );
+    }
+}
+
+fn visible_tiles(tree: &WidgetTree) -> Vec<u64> {
+    (0..50)
+        .filter(|n| {
+            tree.element_with_key(&Key::Value(FIRST_TILE + n))
+                .and_then(|element| tree.element_bounds(element))
+                .is_some_and(|rect| {
+                    rect.origin.y < VIEW.height && rect.origin.y + rect.size.height > 0.
+                })
+        })
+        .collect()
+}
+
+#[test]
+fn custom_scroll_view_restores_fresh_and_mounted_positions_with_exact_visible_rows() {
+    let storage = Rc::new(Store::default());
+    let position = ScrollController::new();
+    let view = scroll(&position);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(storage.clone(), view.clone())).unwrap();
+    frame(&mut tree);
+    check(&tree, &position, 0., &[0, 1]);
+    assert_eq!(storage.offset("list"), None);
+
+    assert!(position.jump_to(525.));
+    frame(&mut tree);
+    check(&tree, &position, 525., &[10, 11, 12]);
+    assert_eq!(storage.offset("list"), Some(525.));
+    let saved = storage.checkpoint();
+
+    {
+        let reopened = ScrollController::new();
+        let mut restarted = WidgetTree::new();
+        restarted
+            .mount(scene(saved.clone(), scroll(&reopened)))
+            .unwrap();
+        frame(&mut restarted);
+        check(&restarted, &reopened, 525., &[10, 11, 12]);
+    }
+
+    assert!(position.jump_to(0.));
+    frame(&mut tree);
+    check(&tree, &position, 0., &[0, 1]);
+    assert_eq!(storage.offset("list"), Some(0.));
+    tree.update(root, scene(saved.clone(), view)).unwrap();
+    frame(&mut tree);
+    check(&tree, &position, 525., &[10, 11, 12]);
+    assert_eq!(saved.offset("list"), Some(525.));
+}
+
+#[test]
+fn removing_the_viewport_stops_binding_but_keeps_the_snapshot() {
+    let store = Rc::new(Store::default());
+    let position = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(store.clone(), scroll(&position))).unwrap();
+    frame(&mut tree);
+    assert!(position.jump_to(525.));
+    frame(&mut tree);
+    tree.update(root, scene(store.clone(), SizedBox::shrink().into()))
+        .unwrap();
+    frame(&mut tree);
+    assert!(!position.has_clients());
+    assert!(position.jump_to(0.));
+    assert_eq!(store.offset("list"), Some(525.));
+}
+
+#[test]
+fn restored_snapshot_wins_over_an_implicit_controller_handoff() {
+    use incular_core::Offset;
+
+    let form = || -> Widget {
+        CustomScrollView::new([Box::new(SliverList::builder(50, tile)) as Box<dyn Sliver>])
+            .cache_extent(0.)
+            .restoration_id("list")
+            .into()
+    };
+    let initial = Rc::new(Store::default());
+    let revised = Rc::new(Store::default());
+    revised.write_value(
+        &[
+            RestorationKey::new("list").unwrap(),
+            RestorationKey::new("offset").unwrap(),
+        ],
+        serde_json::json!({ "offset": 525. }),
+    );
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(initial, form())).unwrap();
+    frame(&mut tree);
+    assert_eq!(visible_tiles(&tree), [0, 1]);
+    tree.update(root, scene(revised, form())).unwrap();
+    frame(&mut tree);
+    assert_eq!(visible_tiles(&tree), [10, 11, 12]);
+    let first = tree.element_with_key(&Key::Value(FIRST_TILE + 10)).unwrap();
+    assert_eq!(
+        tree.element_bounds(first).unwrap().origin,
+        Offset::new(0., -25.)
+    );
+}

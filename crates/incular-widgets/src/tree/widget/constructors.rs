@@ -1820,6 +1820,8 @@ impl Widget {
                     uses_primary_scope: false,
                     primary_delegate: None,
                     preserve_implicit_scroll_position: false,
+                    restoration_id: None,
+                    restoration_bucket: None,
                     axis,
                     reverse,
                     text_direction: None,

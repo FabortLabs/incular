@@ -254,6 +254,10 @@ pub trait RenderSliver {
     #[doc(hidden)]
     fn use_group_placement_estimate(&mut self) {}
 
+    /// Lets natural rows seed unknown positions for a restored deep seek.
+    #[doc(hidden)]
+    fn seed_uniform_scroll_positions(&mut self) {}
+
     /// Resolved insets for a padding sliver, in its direction of growth.
     /// Before layout and for slivers without their own padding this is absent.
     fn padding_extents(&self) -> Option<SliverPaddingExtents> {
@@ -462,6 +466,7 @@ pub(crate) trait SliverViewportDelegate {
     ) -> Option<super::PersistentHeaderLayoutSettings> {
         None
     }
+    fn seed_uniform_scroll_positions(&self) {}
     fn scroll_layout_dependency(&self) -> SliverScrollDependency;
     fn perform_layout(&self, constraints: SliverConstraints) -> SliverViewportLayout;
     fn set_child_extent(&self, child: SliverChildId, extent: f32) -> bool;
@@ -609,6 +614,8 @@ pub struct SliverViewportConfig {
     /// Preserve the current position when rebuilding a scroll view that
     /// has no caller-supplied controller or PageStorage key.
     pub(crate) preserve_implicit_scroll_position: bool,
+    pub(crate) restoration_id: Option<incular_core::RestorationKey>,
+    pub(crate) restoration_bucket: Option<incular_core::RestorationScope>,
     pub(crate) axis: Axis,
     pub(crate) reverse: bool,
     pub(crate) text_direction: Option<TextDirection>,
@@ -799,6 +806,12 @@ impl PartialEq for SliverViewportConfig {
             && self.primary_selection == other.primary_selection
             && self.uses_primary_scope == other.uses_primary_scope
             && self.preserve_implicit_scroll_position == other.preserve_implicit_scroll_position
+            && self.restoration_id == other.restoration_id
+            && match (&self.restoration_bucket, &other.restoration_bucket) {
+                (Some(a), Some(b)) => a.same_location(b),
+                (None, None) => true,
+                _ => false,
+            }
             && self.axis == other.axis
             && self.reverse == other.reverse
             && self.text_direction == other.text_direction

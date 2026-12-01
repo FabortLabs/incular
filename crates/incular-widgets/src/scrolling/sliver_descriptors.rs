@@ -685,6 +685,9 @@ pub struct CustomScrollView {
     /// Flutter scroll view keyed with a `PageStorageKey` does.
     #[builder(default, setter(strip_option))]
     page_storage_key: Option<crate::PageStorageKey>,
+    /// Persists across a restoration snapshot, independently of PageStorage.
+    #[builder(default, setter(transform = |id: impl Into<String>| incular_core::RestorationKey::new(id).ok()))]
+    restoration_id: Option<incular_core::RestorationKey>,
     /// Flutter `paintOrder`; defaults to [`SliverPaintOrder::FirstIsTop`].
     #[builder(default)]
     paint_order: SliverPaintOrder,
@@ -723,6 +726,7 @@ impl CustomScrollView {
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             increment_calculator: None,
             cache_extent: ScrollCacheExtent::pixels(WidgetDefaults::DEFAULT.sliver_cache_extent),
             paint_order: SliverPaintOrder::FirstIsTop,
@@ -862,6 +866,14 @@ impl CustomScrollView {
         self
     }
 
+    /// Persists this viewport's logical scroll offset in the nearest
+    /// restoration scope. An invalid ID or absent scope disables it.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = incular_core::RestorationKey::new(id).ok();
+        self
+    }
+
     /// Flutter `CustomScrollView.center`, naming the sliver by its index:
     /// that sliver starts at scroll offset zero, the slivers after it follow
     /// it, and the slivers before it grow in reverse from its leading edge,
@@ -935,6 +947,7 @@ impl CustomScrollView {
             &mut self.controller, self.primary, self.scroll_direction,
         );
         let key = self.page_storage_key.take();
+        let restoration_id = self.restoration_id.take();
         let increment_calculator = self.increment_calculator.take();
         let inherit = self
             .physics
@@ -943,8 +956,10 @@ impl CustomScrollView {
         let mut viewport = custom_scroll_view_widget(self, ambient_horizontal_axis, primary)
             .with_scroll_increment_calculator(increment_calculator)
             .with_sliver_default_scrollability(always_scrollable);
-        if implicit && let WidgetKind::SliverViewport { config } = viewport.kind_mut() {
-            Rc::make_mut(config).preserve_implicit_scroll_position = true;
+        if let WidgetKind::SliverViewport { config } = viewport.kind_mut() {
+            let config = Rc::make_mut(config);
+            config.preserve_implicit_scroll_position = implicit;
+            config.restoration_id = restoration_id;
         }
         keep_scroll_offset(super::inherit_physics(viewport, inherit), &controller, key)
     }

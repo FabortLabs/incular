@@ -158,7 +158,12 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             } else {
                 (EdgeInsets::ZERO, MediaAxisPadding::Missing)
             };
-            let config = if physics == config.physics
+            let restoration_bucket = config.restoration_id.as_ref().and_then(|id| {
+                crate::navigation::render_restoration_scope(context).map(|scope| scope.child(id.clone()))
+            });
+            let config = if restoration_bucket.is_none()
+                && config.restoration_bucket.is_none()
+                && physics == config.physics
                 && controller == config.controller
                 && uses_primary_scope == config.uses_primary_scope
                 && resolved == config.behavior
@@ -176,6 +181,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 config.text_direction = text_direction;
                 config.safe_insets = safe_insets;
                 config.media_axis_padding = media_axis_padding;
+                config.restoration_bucket = restoration_bucket;
                 if text_direction == Some(TextDirection::Rtl) {
                     use crate::scrolling::SliverAxisResolution;
                     match &config.axis_resolution {
