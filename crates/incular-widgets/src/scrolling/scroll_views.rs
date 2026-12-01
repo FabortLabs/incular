@@ -1259,10 +1259,10 @@ fn build_list_render_sliver(
 ) -> Box<dyn RenderSliver> {
     let item_count = count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS);
     let open_end = count.is_none().then_some(0);
+    let required_open = count.is_none() && matches!(builder, LazyBoxBuilder::Required(_));
     if let Some(extent) = item_extent {
-        let rebuild_cached_window = count.is_none() && matches!(builder, LazyBoxBuilder::Required(_));
         let mut sliver = FixedExtentRenderSliver::from_builder(item_count, extent, builder);
-        sliver.rebuild_cached_window = rebuild_cached_window;
+        sliver.required_cache_window = required_open.then(Default::default);
         sliver.find_child_index = find_child_index;
         sliver.open_end_lower_bound = open_end;
         return Box::new(sliver);
@@ -1300,6 +1300,7 @@ fn build_list_render_sliver(
     // range as its underlying Flutter SliverList, including for
     // accessibility. Keep explicit Incular extent indexes authoritative.
     sliver.sample_scroll_extent = sample_scroll_extent;
+    sliver.required_cache_window = (required_open && !alternating_slots).then(Default::default);
     sliver.seed_uniform_placement = count.is_none();
     sliver.alternating_slots = alternating_slots;
     sliver.open_end_lower_bound = open_end;

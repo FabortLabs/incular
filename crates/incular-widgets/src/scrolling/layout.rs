@@ -280,6 +280,27 @@ impl PrototypeExtent {
     }
 }
 
+/// Rebuild the last cache once when a ListView replaces its delegate.
+#[derive(Default)]
+pub(super) struct RequiredListCacheWindow {
+    last: std::ops::Range<usize>,
+    pending: std::ops::Range<usize>,
+}
+
+impl RequiredListCacheWindow {
+    fn adopt(&mut self, retained: &Self) {
+        self.pending = retained.last.clone();
+    }
+
+    fn rebuild(&mut self, builder: &LazyBoxBuilder, widgets: &mut HashMap<usize, Widget>) {
+        // The new delegate runs the previous cached builders before
+        // layout discards rows outside the updated scroll window.
+        for index in std::mem::take(&mut self.pending) {
+            widgets.entry(index).or_insert_with(|| builder.required(index));
+        }
+    }
+}
+
 pub(super) struct FixedExtentRenderSliver {
     pub(super) item_count: usize,
     pub(super) item_extent: f32,
@@ -291,9 +312,7 @@ pub(super) struct FixedExtentRenderSliver {
     pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
-    pub(super) rebuild_cached_window: bool,
-    last_cache_window: std::ops::Range<usize>,
-    pending_cache_rebuild: std::ops::Range<usize>,
+    pub(super) required_cache_window: Option<RequiredListCacheWindow>,
 }
 
 impl FixedExtentRenderSliver {
@@ -312,9 +331,7 @@ impl FixedExtentRenderSliver {
             builder,
             widgets: HashMap::new(),
             find_child_index: None,
-            rebuild_cached_window: false,
-            last_cache_window: 0..0,
-            pending_cache_rebuild: 0..0,
+            required_cache_window: None,
         }
     }
 
@@ -381,10 +398,8 @@ impl RenderSliver for FixedExtentRenderSliver {
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         self.dimensions = Some(constraints.layout_dimensions());
-        // The new delegate rebuilds the previously mounted cache before
-        // layout discards rows outside the updated scroll window.
-        for index in std::mem::take(&mut self.pending_cache_rebuild) {
-            self.child_widget(index);
+        if let Some(window) = &mut self.required_cache_window {
+            window.rebuild(&self.builder, &mut self.widgets);
         }
         let item_extent = self
             .prototype
@@ -430,8 +445,8 @@ impl RenderSliver for FixedExtentRenderSliver {
         );
         let total = total.min(f64::from(f32::MAX)) as f32;
         let geometry = fixed_extent_geometry(constraints, total, &metrics, &range, 0.);
-        if self.rebuild_cached_window {
-            self.last_cache_window = range.clone();
+        if let Some(window) = &mut self.required_cache_window {
+            window.last = range.clone();
         }
         let parked = retain_fixed_cache(&mut self.widgets, &range, self.item_count);
         let mut children: Vec<_> = fixed_cache_slots(range, &parked)
@@ -992,9 +1007,11 @@ pub(super) struct VariableExtentRenderSliver {
     /// ListView owns semantic indexing separately, but its physical slots
     /// still alternate between item and separator.
     pub(super) alternating_slots: bool,
+    pub(super) required_cache_window: Option<RequiredListCacheWindow>,
     group_placement_estimate: bool,
     last_sampled_extent: Option<f64>,
     last_sampled_scroll_extent: f32,
+    pending_positive_leading_sample: bool,
     /// A fully seeded ListView can preserve the physical origin of its
     /// first retained row while newly declared extents change above it.
     /// The bias is retired when a leading layout reaches index zero.
@@ -1050,9 +1067,11 @@ impl VariableExtentRenderSliver {
             seed_uniform_placement: false,
             separated: false,
             alternating_slots: false,
+            required_cache_window: None,
             group_placement_estimate: false,
             last_sampled_extent: None,
             last_sampled_scroll_extent: 0.,
+            pending_positive_leading_sample: false,
             known_static_bias: None,
             rebuilt_prefix_anchor: None,
             reflow_prefix_first: None,
@@ -1199,6 +1218,9 @@ impl RenderSliver for VariableExtentRenderSliver {
     }
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+        if let Some(window) = &mut self.required_cache_window {
+            window.rebuild(&self.builder, &mut self.widgets);
+        }
         let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
         let cache_end = (cache_start + constraints.remaining_cache_extent).max(cache_start);
         if let Some(bias) = self.known_static_bias
@@ -1226,6 +1248,14 @@ impl RenderSliver for VariableExtentRenderSliver {
             self.index
                 .flutter_child_range(seek_start, seek_end - seek_start, 0.)
         };
+        if self.pending_positive_leading_sample
+            && let Some(extent) = self.index.measured_extent(0)
+        {
+            self.pending_positive_leading_sample = false;
+            if extent >= self.index.estimated_extent() {
+                self.index.set_unmeasured_estimate(extent);
+            }
+        }
         let mut range = materialized_range(bias);
         if self.sample_scroll_extent
             && cache_end > cache_start
@@ -1320,13 +1350,28 @@ impl RenderSliver for VariableExtentRenderSliver {
             && constraints.scroll_offset <= f32::EPSILON
             && range.start == 0
             && !range.is_empty();
-        let leading_probe = (self.group_placement_estimate || sample_open_leading)
-            && self.sample_scroll_extent
+        // A fresh list starting within one viewport can measure its
+        // leading row before estimating the initial cache coordinates.
+        // Do not walk the skipped prefix of a genuinely deep initial seek.
+        let positive_leading_probe = self.open_end_lower_bound.is_some()
+            && !self.separated
+            && !self.alternating_slots
+            && constraints.scroll_offset > f32::EPSILON
+            && constraints.scroll_offset <= constraints.viewport_main_axis_extent
+            // Initial pixels are published after a provisional layout at
+            // zero. That layout may already have selected (but not measured)
+            // index zero, so an anchor at zero is still a cold start.
+            && self.leading_anchor.as_ref().is_none_or(|anchor| anchor.index == 0)
+            && !range.is_empty();
+        let leading_probe = self.sample_scroll_extent
             && !self.index.is_empty()
-            && range.start == 0
-            && constraints.scroll_offset <= f32::EPSILON
-            && self.index.measured_extent(0).is_none();
-        let probe_offscreen = leading_probe && range.is_empty();
+            && self.index.measured_extent(0).is_none()
+            && (positive_leading_probe
+                || ((self.group_placement_estimate || sample_open_leading)
+                    && range.start == 0
+                    && constraints.scroll_offset <= f32::EPSILON));
+        let probe_offscreen = leading_probe && (range.is_empty() || range.start > 0);
+        self.pending_positive_leading_sample = leading_probe && positive_leading_probe;
         if leading_probe {
             // Resolve the first item's extent before building the window
             // against the fallback estimate. Also take this one sample
@@ -1406,6 +1451,9 @@ impl RenderSliver for VariableExtentRenderSliver {
         // parent data) stays materialized outside the window, so its state
         // survives scrolling away. Every other row leaves with the window.
         let count = self.index.len();
+        if let Some(window) = &mut self.required_cache_window {
+            window.last = range.clone();
+        }
         self.widgets.retain(|index, widget| {
             *index < count && (range.contains(index) || widget.keep_alive_request())
         });
@@ -4901,11 +4949,11 @@ fn adopt_indexed_keep_alives(
             .as_any_mut()
             .and_then(|any| any.downcast_mut::<FixedExtentRenderSliver>()),
     ) {
-        if fresh.rebuild_cached_window
-            && retained.rebuild_cached_window
-            && fresh.item_extent == retained.item_extent
+        if fresh.item_extent == retained.item_extent
+            && let (Some(fresh), Some(retained)) =
+                (&mut fresh.required_cache_window, &retained.required_cache_window)
         {
-            fresh.pending_cache_rebuild = retained.last_cache_window.clone();
+            fresh.adopt(retained);
         }
         transfer_keep_alives(
             &retained.widgets,
@@ -4997,6 +5045,12 @@ fn adopt_variable_extent_measurements(
     ) else {
         return false;
     };
+    if preserve_anchor
+        && let (Some(fresh), Some(retained)) =
+            (&mut fresh.required_cache_window, &retained.required_cache_window)
+    {
+        fresh.adopt(retained);
+    }
     // Iterate retained-measured rows only: unmeasured slots carry
     // nothing to adopt. Fresh seeds always win; only bare fallbacks
     // accept a carried measurement, recorded so reconciliation can

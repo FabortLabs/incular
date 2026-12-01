@@ -596,6 +596,12 @@ a version and date when publishing.
 
 ### Fixed
 
+- `ListView` preserves the mounted scroll offset when replacing the
+  controller. Open-ended lists measure the first row before filling the
+  initial cache near the start. For builders that always return an item,
+  replacing the delegate rebuilds previously cached rows before evicting
+  those outside the new cache.
+
 - Rotated bilinear matrix image filters blend transparent samples at the
   capture boundary instead of leaving a hard, opaque line. Medium
   minification also preserves fractional coverage on odd-sized captures.

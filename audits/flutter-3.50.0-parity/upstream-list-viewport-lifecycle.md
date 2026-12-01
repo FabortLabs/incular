@@ -26,7 +26,8 @@ does not lower the estimate until another measured row agrees, guarding
 against unbounded speculative calls after a collapsed or very short
 first row. The authored pinned short-row probe and its native counterpart
 both fill the same 850-pixel cache with 85 ten-pixel rows. Nonzero starts
-and explicit fixed extent or separator strategies are separate cases.
+with variable rows are [verified separately](upstream-list-viewport-initial-offset.md).
+Fixed extents and separators use their own strategies.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/list_view_viewporting_test.dart \
