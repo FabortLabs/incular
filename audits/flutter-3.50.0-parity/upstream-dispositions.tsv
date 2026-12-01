@@ -7834,3 +7834,5 @@ packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	59	co
 packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	141	RenderEditable	partial-match	upstream-legacy-text-scaling.md#copies-precedence-and-live-relayout
 packages/flutter/test/widgets/text_scaler_backward_compatibility_test.dart	163	RenderParagraph	partial-match	upstream-legacy-text-scaling.md#copies-precedence-and-live-relayout
 packages/flutter/test/widgets/text_selection_test.dart	1624	can trigger selection handle onTap	paired-match	upstream-selection-overlay-handles.md
+packages/flutter/test/widgets/text_selection_test.dart	1525	can show and hide handles	paired-match	upstream-selection-overlay-handles.md#independent-visibility-and-collapsed-selections
+packages/flutter/test/widgets/text_selection_test.dart	1570	only paints one collapsed handle	paired-match	upstream-selection-overlay-handles.md#independent-visibility-and-collapsed-selections

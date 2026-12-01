@@ -1217,3 +1217,107 @@ fn tapping_either_range_handle_calls_the_explicit_callback_without_changing_sele
         );
     }
 }
+
+const OVERLAY_LEFT: incular_core::Color = incular_core::Color::rgba(113, 27, 142, 255);
+const OVERLAY_RIGHT: incular_core::Color = incular_core::Color::rgba(105, 62, 20, 255);
+const OVERLAY_CARET: incular_core::Color = incular_core::Color::rgba(11, 127, 75, 255);
+const OVERLAY_TOOLBAR: incular_core::Color = incular_core::Color::rgba(142, 128, 16, 255);
+
+fn mounted_overlay_controls(
+    selection: TextSelection,
+) -> (Runtime, TextEditingController) {
+    use incular_widgets::{Positioned, SelectionHandleType, Stack};
+    let controller = TextEditingController::with_text("01234567abcdefghijklmno more text");
+    controller.set_selection(selection);
+    let editor = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .autofocus(true)
+        .select_all_on_focus(false)
+        .selection_handles_builder(|_, handles| {
+            let painted = |handle: TextSelectionHandle| {
+                let color = match handle.handle_type {
+                    SelectionHandleType::Left => OVERLAY_LEFT,
+                    SelectionHandleType::Right => OVERLAY_RIGHT,
+                    SelectionHandleType::Collapsed => OVERLAY_CARET,
+                };
+                let rect = handle.rect();
+                Widget::from(
+                    Positioned::builder()
+                        .left(rect.origin.x)
+                        .top(rect.origin.y)
+                        .width(rect.size.width)
+                        .height(rect.size.height)
+                        .child(Widget::box_(rect.size, color))
+                        .build(),
+                )
+            };
+            Stack::new(std::iter::once(painted(handles.start)).chain(handles.end.map(painted)))
+                .into()
+        })
+        .context_menu_builder(|_, _| Widget::box_(Size::new(17., 8.), OVERLAY_TOOLBAR));
+    let mut runtime = Runtime::new(Widget::from(editor)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    (runtime, controller)
+}
+
+fn drawn_overlay(runtime: &mut Runtime) -> [usize; 4] {
+    use incular_rendering::PaintCommand;
+    let mut counts = [0; 4];
+    let (paint, _) = runtime.run_frame(bounds()).unwrap();
+    for command in paint.commands() {
+        if let PaintCommand::Rect { color, .. } = command {
+            if let Some(index) = [OVERLAY_LEFT, OVERLAY_RIGHT, OVERLAY_CARET, OVERLAY_TOOLBAR]
+                .iter()
+                .position(|shade| color == shade)
+            {
+                counts[index] += 1;
+            }
+        }
+    }
+    counts
+}
+
+#[test]
+fn selection_endpoints_and_toolbar_can_be_shown_and_hidden_independently() {
+    let selection = TextSelection::new(8, 20);
+    let (mut runtime, controller) = mounted_overlay_controls(selection);
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
+    let field = runtime.focused_element().unwrap();
+    let state = runtime.tree().text_field_selection_handles(field).unwrap();
+    let geometry = runtime
+        .tree()
+        .text_field_selection_handle_geometry(field)
+        .unwrap();
+    state.show(geometry);
+    assert_eq!(drawn_overlay(&mut runtime), [1, 1, 0, 0]);
+    assert!(state.hide());
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
+
+    assert!(runtime.show_editable_text_toolbar(field));
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 1]);
+    runtime.hide_editable_text_toolbar(field, false);
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
+
+    state.show(geometry);
+    assert!(runtime.show_editable_text_toolbar(field));
+    assert_eq!(drawn_overlay(&mut runtime), [1, 1, 0, 1]);
+    runtime.hide_editable_text_toolbar(field, true);
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
+    assert_eq!(controller.selection(), selection);
+    assert_eq!(runtime.focused_element(), Some(field));
+}
+
+#[test]
+fn mounting_a_collapsed_selection_paints_exactly_one_handle() {
+    let selection = TextSelection::collapsed(14);
+    let (mut runtime, controller) = mounted_overlay_controls(selection);
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
+    let field = runtime.focused_element().unwrap();
+    let state = runtime.tree().text_field_selection_handles(field).unwrap();
+    let geometry = runtime.tree().text_field_selection_handle_geometry(field).unwrap();
+    state.show(geometry);
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 1, 0]);
+    let handles = shown_handles(&runtime).expect("painted collapsed selection");
+    assert!(handles.end.is_none());
+    assert_eq!(controller.selection(), selection);
+}
