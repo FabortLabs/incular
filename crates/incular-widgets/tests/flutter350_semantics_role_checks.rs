@@ -490,7 +490,7 @@ fn radio_group_counts_only_checked_mutually_exclusive_children_and_stops_at_nest
         .is_empty()
     );
 
-    let actual_radio = |value| Widget::from(RawRadio::new(value, None));
+    let actual_radio = |value: u32| Widget::from(RawRadio::new(value, None));
     let checkbox = Semantics::new(SizedBox::square(1.))
         .role(Role::Checkbox)
         .checked(false);

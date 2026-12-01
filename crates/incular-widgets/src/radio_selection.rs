@@ -24,11 +24,16 @@ pub struct RadioGroupRegistry<T> {
     change: Option<RadioChange<T>>,
     clients: Option<Rc<RadioClients<T>>>,
     rtl: bool,
+    manages_traversal: bool,
 }
 
-struct RadioClient<T> {
-    node: FocusNode,
-    value: T,
+/// A snapshot of a radio registered with a live group.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadioClient<T> {
+    pub focus_node: FocusNode,
+    pub radio_value: T,
+    pub enabled: bool,
+    pub tristate: bool,
 }
 
 struct RadioClients<T>(RefCell<Vec<Weak<RadioClient<T>>>>);
@@ -53,21 +58,29 @@ fn radio_order_rect(mut rect: Rect, rtl: bool) -> Rect {
 }
 
 impl<T> RadioGroupRegistry<T> {
-    /// Supplies independent controlled state for a RawRadio that is not
-    /// registered with a mounted RadioGroup's traversal policy.
+    /// Creates an independently controlled registry for RawRadio widgets
+    /// outside a mounted RadioGroup.
     #[must_use]
     pub fn new(value: Option<T>, on_changed: impl Fn(Option<T>) + 'static) -> Self {
         Self {
             value,
             change: Some(Rc::new(on_changed)),
-            clients: None,
+            clients: Some(Rc::new(RadioClients(RefCell::new(Vec::new())))),
             rtl: false,
+            manages_traversal: false,
         }
     }
 
     #[must_use]
     pub fn group_value(&self) -> Option<&T> {
         self.value.as_ref()
+    }
+
+    /// Changes the controlled value without changing client membership.
+    #[must_use]
+    pub fn with_group_value(mut self, value: Option<T>) -> Self {
+        self.value = value;
+        self
     }
 
     /// Calls the application's controlled value callback, if installed.
@@ -82,21 +95,32 @@ impl<T> RadioGroupRegistry<T> {
 }
 
 impl<T: Clone + PartialEq + 'static> RadioGroupRegistry<T> {
+    /// Returns current registered clients without extending their mount lifetime.
+    #[must_use]
+    pub fn registered_clients(&self) -> Vec<RadioClient<T>> {
+        self.clients.as_ref().map_or_else(Vec::new, |clients| {
+            clients.live().into_iter().map(|client| (*client).clone()).collect()
+        })
+    }
+
     fn move_selection(&self, current: &FocusNode, forward: bool) -> bool {
+        if !self.manages_traversal {
+            return false;
+        }
         let Some(clients) = &self.clients else {
             return false;
         };
-        let active = clients.live();
-        if !active.iter().any(|entry| &entry.node == current) {
+        let active = clients.live().into_iter().filter(|client| client.enabled).collect::<Vec<_>>();
+        if !active.iter().any(|entry| &entry.focus_node == current) {
             return false;
         }
         if active.len() < 2 {
             return true;
         }
         let sorted = reading_order_by(active, |entry| {
-            radio_order_rect(entry.node.bounds(), self.rtl)
+            radio_order_rect(entry.focus_node.bounds(), self.rtl)
         });
-        let Some(index) = sorted.iter().position(|entry| &entry.node == current) else {
+        let Some(index) = sorted.iter().position(|entry| &entry.focus_node == current) else {
             return false;
         };
         let next = if forward {
@@ -107,8 +131,8 @@ impl<T: Clone + PartialEq + 'static> RadioGroupRegistry<T> {
             index - 1
         };
         let picked = &sorted[next];
-        self.request_value(Some(picked.value.clone()));
-        picked.node.request_focus();
+        self.request_value(Some(picked.radio_value.clone()));
+        picked.focus_node.request_focus();
         true
     }
 
@@ -121,12 +145,12 @@ impl<T: Clone + PartialEq + 'static> RadioGroupRegistry<T> {
             let Some(clients) = &registry.clients else {
                 return order;
             };
-            let active = clients.live();
-            let is_radio = |node: &FocusNode| active.iter().any(|client| &client.node == node);
+            let active = clients.live().into_iter().filter(|client| client.enabled).collect::<Vec<_>>();
+            let is_radio = |node: &FocusNode| active.iter().any(|client| &client.focus_node == node);
             let selected = active
                 .iter()
-                .find(|client| Some(&client.value) == registry.value.as_ref())
-                .map(|client| &client.node)
+                .find(|client| Some(&client.radio_value) == registry.value.as_ref())
+                .map(|client| &client.focus_node)
                 .or_else(|| {
                     order.iter().find_map(|&index| {
                         candidates[index]
@@ -163,6 +187,7 @@ impl<T: Clone + PartialEq + 'static> RadioGroup<T> {
                 change: None,
                 clients: None,
                 rtl: false,
+                manages_traversal: true,
             },
             child: child.into(),
         }
@@ -227,6 +252,8 @@ impl<T: Clone + PartialEq + 'static> From<RadioGroup<T>> for Widget {
 pub struct RawRadioState {
     pub selected: bool,
     pub enabled: bool,
+    /// Whether activating the already selected radio clears the selection.
+    pub tristate: bool,
 }
 
 /// A raw radio button control.
@@ -321,9 +348,34 @@ impl<T: Clone + PartialEq + 'static> RawRadio<T> {
     }
 }
 
+struct RawRadioRegistration<T> {
+    clients: Rc<RadioClients<T>>,
+    client: Rc<RadioClient<T>>,
+}
+
 struct RawRadioMount<T> {
     node: FocusNode,
-    registration: RefCell<Option<Rc<RadioClient<T>>>>,
+    registration: RefCell<Option<RawRadioRegistration<T>>>,
+}
+
+impl<T: PartialEq> RawRadioMount<T> {
+    fn register(&self, clients: Option<&Rc<RadioClients<T>>>, client: RadioClient<T>) {
+        let mut active = self.registration.borrow_mut();
+        if active.as_ref().is_some_and(|existing| {
+            clients.is_some_and(|clients| Rc::ptr_eq(&existing.clients, clients))
+                && *existing.client == client
+        }) {
+            return;
+        }
+        active.take();
+        if let Some(clients) = clients {
+            let client = Rc::new(client);
+            let mut live = clients.0.borrow_mut();
+            live.retain(|entry| entry.strong_count() != 0);
+            live.push(Rc::downgrade(&client));
+            *active = Some(RawRadioRegistration { clients: clients.clone(), client });
+        }
+    }
 }
 
 impl<T: 'static> crate::tree::RetainedState for RawRadioMount<T> {
@@ -346,6 +398,16 @@ impl<T: Clone + PartialEq + 'static> From<RawRadio<T>> for Widget {
                     .registry
                     .clone()
                     .or_else(|| RadioGroup::maybe_of(context));
+                if cfg!(debug_assertions)
+                    && value.enabled
+                    && registry.is_none()
+                    && value.on_changed.is_none()
+                {
+                    return Widget::layout_configuration_failure(
+                        "RawRadio",
+                        "an enabled raw radio must have a registry",
+                    );
+                }
                 let selected = registry.as_ref().map_or_else(
                     || value.group_value.as_ref() == Some(&value.value),
                     |registry| registry.group_value() == Some(&value.value),
@@ -355,21 +417,15 @@ impl<T: Clone + PartialEq + 'static> From<RawRadio<T>> for Widget {
                     .and_then(|group| group.change.clone())
                     .or_else(|| value.on_changed.clone());
                 let focus_node = value.focus_node.as_ref().unwrap_or(&mount.node);
-                mount.registration.borrow_mut().take();
-                if value.enabled
-                    && let Some(clients) = registry
-                        .as_ref()
-                        .and_then(|registry| registry.clients.as_ref())
-                {
-                    let client = Rc::new(RadioClient {
-                        node: focus_node.clone(),
-                        value: value.value.clone(),
-                    });
-                    let mut live = clients.0.borrow_mut();
-                    live.retain(|entry| entry.strong_count() != 0);
-                    live.push(Rc::downgrade(&client));
-                    *mount.registration.borrow_mut() = Some(client);
-                }
+                mount.register(
+                    registry.as_ref().and_then(|registry| registry.clients.as_ref()),
+                    RadioClient {
+                        focus_node: focus_node.clone(),
+                        radio_value: value.value.clone(),
+                        enabled: value.enabled,
+                        tristate: value.toggleable,
+                    },
+                );
                 let activate = change.filter(|_| value.enabled).map(|change| {
                     let selected_value = value.value.clone();
                     let toggleable = value.toggleable;
@@ -387,6 +443,7 @@ impl<T: Clone + PartialEq + 'static> From<RawRadio<T>> for Widget {
                         visual(RawRadioState {
                             selected,
                             enabled: value.enabled,
+                            tristate: value.toggleable,
                         })
                     },
                 );

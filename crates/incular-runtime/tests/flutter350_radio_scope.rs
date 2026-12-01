@@ -472,7 +472,7 @@ fn a_radio_group_is_a_semantic_container_between_independent_checkboxes() {
                 .checked(true),
         )
     };
-    let raw = |value| {
+    let raw = |value: u32| {
         RawRadio::new(value, None).builder(|_| Widget::box_(Size::new(12., 12.), Color::WHITE))
     };
     let scene = Semantics::new(Column::new([

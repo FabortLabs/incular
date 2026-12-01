@@ -448,7 +448,7 @@ pub use precache_image::precache_image;
 pub use provider_image::{
     ImageErrorBuilder, ImageFrameBuilder, ImageLoadingBuilder, ProviderImage,
 };
-pub use radio_selection::{RadioGroup, RadioGroupRegistry, RawRadio, RawRadioState, SelectableRegion};
+pub use radio_selection::{RadioClient, RadioGroup, RadioGroupRegistry, RawRadio, RawRadioState, SelectableRegion};
 pub use raw_input::{
     EditableTextTapOutsideIntent, EditableTextTapUpOutsideIntent, ErasedGestureRecognizerFactory,
     GestureRecognizer, GestureRecognizerFactory, GestureRecognizerFactoryError,

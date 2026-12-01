@@ -8119,3 +8119,5 @@ packages/flutter/test/widgets/raw_radio_test.dart	54	RawRadio disabled	paired-ma
 packages/flutter/test/widgets/raw_radio_test.dart	104	Unselected radio should be vocalized via hint on iOS/macOS platform	paired-match	upstream-raw-radio.md#mounted-effects-and-spoken-hints
 packages/flutter/test/widgets/raw_radio_test.dart	140	Selected radio should be vocalized via the selected flag on all platforms	paired-match	upstream-raw-radio.md#mounted-effects-and-spoken-hints
 packages/flutter/test/widgets/raw_radio_test.dart	171	RawRadio does not crash at zero area	paired-match	upstream-raw-radio.md#mounted-effects-and-spoken-hints
+packages/flutter/test/widgets/raw_radio_test.dart	16	RawRadio control test	paired-match	upstream-raw-radio.md#registry-membership-and-validation
+packages/flutter/test/widgets/raw_radio_test.dart	80	RawRadio enabled without registry throws	paired-match	upstream-raw-radio.md#registry-membership-and-validation
