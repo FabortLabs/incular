@@ -41,6 +41,36 @@ impl WidgetTree {
             .1
     }
 
+    /// Checked dry baseline query. An existing box that cannot be dry
+    /// measured reports why rather than returning a cached wet estimate.
+    /// A measurable box with no baseline, or a stale render ID, returns
+    /// `Ok(None)`.
+    ///
+    /// # Errors
+    /// Returns a diagnostic when the box's geometry is only available
+    /// during a real layout, such as for an application LayoutBuilder.
+    pub fn try_dry_baseline(
+        &self,
+        id: RenderObjectId,
+        constraints: Constraints,
+        baseline: incular_text::TextBaseline,
+    ) -> Result<Option<f32>, incular_core::FlutterError> {
+        if self.renders.get(id.0).is_none() {
+            return Ok(None);
+        }
+        self.dry_size_and_selected_baseline(id, constraints, Some(baseline))
+            .map(|metrics| metrics.1)
+            .ok_or_else(|| {
+                let kind = self
+                    .element_for_render(id)
+                    .and_then(|element| self.elements.get(element.0))
+                    .map_or("RenderObject", |entry| entry.widget.type_().name());
+                incular_core::FlutterError::new(format!(
+                    "{kind} cannot compute a dry baseline without a real layout"
+                ))
+            })
+    }
+
     pub(super) fn dry_size_and_selected_baseline(
         &self,
         id: RenderObjectId,

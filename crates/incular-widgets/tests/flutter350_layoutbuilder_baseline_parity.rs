@@ -319,3 +319,70 @@ fn the_current_paragraph_based_child_answers_both_dry_baseline_policies() {
         Some(40.)
     );
 }
+
+#[test]
+fn checked_dry_baseline_rejects_live_layout_code_without_reading_its_previous_size() {
+    use incular_text::TextBaseline;
+    use std::{cell::RefCell, rc::Rc};
+
+    let bounds_seen = Rc::new(RefCell::new(Vec::new()));
+    let generator = LayoutBuilder::new({
+        let bounds_seen = bounds_seen.clone();
+        move |_, incoming| {
+            bounds_seen.borrow_mut().push(incoming);
+            text_with_baseline(incoming.max_height() * 0.5)
+        }
+    });
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(generator.into()).unwrap();
+    let render = tree.render_id(root).unwrap();
+    let large = Constraints::tight(Size::new(200., 200.));
+    let small = Constraints::tight(Size::new(10., 10.));
+    let check_unavailable = |tree: &WidgetTree, query| {
+        let error = tree
+            .try_dry_baseline(render, query, TextBaseline::Alphabetic)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("LayoutBuilder cannot compute a dry baseline")
+        );
+        assert_eq!(
+            tree.dry_baseline(render, query, TextBaseline::Alphabetic),
+            None
+        );
+    };
+    check_unavailable(&tree, large);
+    assert!(bounds_seen.borrow().is_empty());
+
+    tree.layout(large).unwrap();
+    assert_eq!(tree.render_size(render), Some(Size::new(200., 200.)));
+    assert_eq!(tree.baseline(render), Some(100.));
+    for bounds in [small, large, small] {
+        check_unavailable(&tree, bounds);
+    }
+    assert_eq!(*bounds_seen.borrow(), [large]);
+    assert_eq!(tree.render_size(render), Some(Size::new(200., 200.)));
+    assert_eq!(tree.baseline(render), Some(100.));
+
+    tree.layout(small).unwrap();
+    assert_eq!(*bounds_seen.borrow(), [large, small]);
+    assert_eq!(tree.render_size(render), Some(Size::new(10., 10.)));
+    assert_eq!(tree.baseline(render), Some(5.));
+    check_unavailable(&tree, large);
+}
+
+#[test]
+fn checked_dry_baseline_distinguishes_a_measurable_baselineless_box_from_an_unavailable_one() {
+    use incular_text::TextBaseline;
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(SizedBox::square(20.).into()).unwrap();
+    let render = tree.render_id(root).unwrap();
+    let bounds = Constraints::loose(Size::new(200., 200.));
+    assert_eq!(
+        tree.try_dry_baseline(render, bounds, TextBaseline::Alphabetic)
+            .unwrap(),
+        None
+    );
+}

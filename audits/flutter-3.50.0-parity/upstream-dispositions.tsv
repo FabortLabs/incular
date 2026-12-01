@@ -5043,7 +5043,7 @@ packages/flutter/test/widgets/selectable_region_test.dart	649	Vertical PageView 
 packages/flutter/test/widgets/selectable_region_test.dart	5882	Text processing actions are added to the toolbar	partial-match	upstream-selectable-process-text.md
 packages/flutter/test/rendering/cached_intrinsics_test.dart	76	Intrinsics cache	paired-match	upstream-cached-intrinsic-measurements.md
 packages/flutter/test/rendering/cached_intrinsics_test.dart	123	Cached baselines should be cleared if its parent re-layout	paired-match	upstream-cached-actual-baseline.md
-packages/flutter/test/rendering/cached_intrinsics_test.dart	169	computeDryBaseline results are cached and shared with computeDistanceToActualBaseline	partial-match	upstream-shared-dry-baseline-cache.md
+packages/flutter/test/rendering/cached_intrinsics_test.dart	169	computeDryBaseline results are cached and shared with computeDistanceToActualBaseline	paired-mismatch	upstream-shared-dry-baseline-cache.md
 packages/flutter/test/widgets/rotated_box_test.dart	9	Rotated box control test	paired-match	upstream-rotated-box-geometry-and-intrinsics.md
 packages/flutter/test/widgets/rotated_box_test.dart	53	RotatedBox does not crash at zero area	paired-match	upstream-rotated-box-geometry-and-intrinsics.md
 packages/flutter/test/rendering/paragraph_test.dart	421	RenderParagraph devicePixelRatio control test	paired-match	upstream-render-paragraph-device-ratio.md
@@ -6824,10 +6824,10 @@ packages/flutter/test/rendering/mutations_test.dart	123	marking itself dirty in 
 packages/flutter/test/rendering/mutations_test.dart	147	marking a sibling dirty in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	176	marking a descendant dirty in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	196	marking an out-of-band mutation in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
-packages/flutter/test/rendering/cached_intrinsics_test.dart	208	Asserts when a RenderBox cannot compute dry baseline	partial-match	upstream-render-dry-baseline-and-web-first-frame.md
-packages/flutter/test/rendering/cached_intrinsics_test.dart	238	Catches inconsistencies between computeDryBaseline and computeDistanceToActualBaseline	partial-match	upstream-render-dry-baseline-and-web-first-frame.md
-packages/flutter/test/rendering/cached_intrinsics_test.dart	261	Accessing RenderBox.size in computeDryBaseline is not allowed	reference-ran-incular-open	upstream-render-dry-baseline-and-web-first-frame.md
-packages/flutter/test/rendering/cached_intrinsics_test.dart	278	debug baseline checks do not freak out when debugCannotComputeDryLayout is called	partial-match	upstream-render-dry-baseline-and-web-first-frame.md
+packages/flutter/test/rendering/cached_intrinsics_test.dart	208	Asserts when a RenderBox cannot compute dry baseline	paired-mismatch	upstream-render-dry-baseline-and-web-first-frame.md
+packages/flutter/test/rendering/cached_intrinsics_test.dart	238	Catches inconsistencies between computeDryBaseline and computeDistanceToActualBaseline	paired-mismatch	upstream-render-dry-baseline-and-web-first-frame.md
+packages/flutter/test/rendering/cached_intrinsics_test.dart	261	Accessing RenderBox.size in computeDryBaseline is not allowed	paired-mismatch	upstream-render-dry-baseline-and-web-first-frame.md
+packages/flutter/test/rendering/cached_intrinsics_test.dart	278	debug baseline checks do not freak out when debugCannotComputeDryLayout is called	paired-mismatch	upstream-render-dry-baseline-and-web-first-frame.md
 packages/flutter/test/rendering/aligning_shifted_box_baseline_test.dart	13	DropdownButtonFormField in Wrap in AlertDialog should not crash due to missing computeDryBaseline	scope-excluded	upstream-render-dry-baseline-and-web-first-frame.md
 packages/flutter/test/rendering/first_frame_test.dart	16	Flutter dispatches first frame event on the web only	reference-ran-incular-open	upstream-render-dry-baseline-and-web-first-frame.md
 packages/flutter/test/rendering/error_test.dart	13	test draw error paragraph	partial-match	upstream-render-error-box.md
