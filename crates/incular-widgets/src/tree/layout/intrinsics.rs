@@ -87,8 +87,8 @@ impl WidgetTree {
         self.dry_intrinsic_extent(id, Axis::Vertical, IntrinsicKind::Max, width)
     }
 
-    /// Like [Self::min_intrinsic_width], with a diagnostic for invalid
-    /// arguments rather than conflating bad input with an unavailable extent.
+    /// Like [Self::min_intrinsic_width], with diagnostics for invalid
+    /// arguments and unsupported direct lazy-viewport measurements.
     pub fn try_min_intrinsic_width(
         &self,
         id: RenderObjectId,
@@ -134,13 +134,38 @@ impl WidgetTree {
         use incular_core::{DiagnosticLevel, ErrorDiagnostic, FlutterError};
 
         if !cross.is_nan() && cross >= 0. {
-            if matches!(
-                self.render_object_kind(id),
-                Some(RenderKind::TwoDimensionalScrollView { .. } | RenderKind::TwoDimensionalViewport { .. })
-            ) {
-                return Err(FlutterError::new(
-                    "TwoDimensionalViewport does not support returning intrinsic dimensions.",
-                ));
+            match self.render_object_kind(id) {
+                Some(
+                    RenderKind::TwoDimensionalScrollView { .. }
+                    | RenderKind::TwoDimensionalViewport { .. },
+                ) => {
+                    return Err(FlutterError::new(
+                        "TwoDimensionalViewport does not support returning intrinsic dimensions.",
+                    ));
+                }
+                Some(RenderKind::SliverViewport { config }) => {
+                    let (summary, hint) = if config.shrink_wrap {
+                        (
+                            "RenderShrinkWrappingViewport does not support returning intrinsic dimensions.",
+                            "If you are merely trying to shrink-wrap the viewport in the main axis direction, you should be able to achieve that effect by just giving the viewport loose constraints, without needing to measure its intrinsic dimensions.",
+                        )
+                    } else {
+                        (
+                            "RenderViewport does not support returning intrinsic dimensions.",
+                            "If you are merely trying to shrink-wrap the viewport in the main axis direction, consider a RenderShrinkWrappingViewport render object (ShrinkWrappingViewport widget), which achieves that effect without implementing the intrinsic dimension API.",
+                        )
+                    };
+                    return Err(FlutterError::try_from_parts([
+                        ErrorDiagnostic::new(summary, DiagnosticLevel::Summary),
+                        ErrorDiagnostic::new(
+                            "Calculating the intrinsic dimensions would require instantiating every child of the viewport, which defeats the point of viewports being lazy.",
+                            DiagnosticLevel::Info,
+                        ),
+                        ErrorDiagnostic::new(hint, DiagnosticLevel::Hint),
+                    ])
+                    .expect("viewport intrinsic error has one leading summary"));
+                }
+                _ => {}
             }
             return Ok(self.dry_intrinsic_extent(id, axis, kind, cross));
         }

@@ -1947,7 +1947,7 @@ packages/flutter/test/rendering/viewport_test.dart	2142	Horizontal viewport was 
 packages/flutter/test/rendering/viewport_test.dart	2156	Horizontal viewport was given unbounded width	paired-match	upstream-viewport-reveal.md#unbounded-viewport-constraints
 packages/flutter/test/rendering/viewport_test.dart	2176	Vertical viewport was given unbounded width	paired-match	upstream-viewport-reveal.md#unbounded-viewport-constraints
 packages/flutter/test/rendering/viewport_test.dart	2190	Vertical viewport was given unbounded height	paired-match	upstream-viewport-reveal.md#unbounded-viewport-constraints
-packages/flutter/test/rendering/viewport_test.dart	2212	Viewport debugThrowIfNotCheckingIntrinsics() control test	reference-ran-incular-open	upstream-viewport-reveal.md#unbounded-viewport-constraints
+packages/flutter/test/rendering/viewport_test.dart	2212	Viewport debugThrowIfNotCheckingIntrinsics() control test	paired-match	upstream-viewport-reveal.md#checked-viewport-intrinsics
 packages/flutter/test/rendering/viewport_test.dart	2751	Shrinkwrapping viewport asserts bounded cross axis	paired-match	upstream-viewport-reveal.md#unbounded-viewport-constraints
 packages/flutter/test/rendering/viewport_test.dart	2822	RenderViewport maxLayoutCycles depends on the number of children	paired-match	upstream-viewport-reveal.md#viewport-layout-correction-budget
 packages/flutter/test/rendering/viewport_test.dart	2481	allows overscrolling on default platforms - vertical	paired-match	upstream-viewport-reveal.md#shrink-wrap-bounce-and-apple-platform-defaults

@@ -737,6 +737,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Checked intrinsic queries explain why expanding and shrink-wrapping
+  viewports cannot measure every lazy child.
+
 - Retained annotation lookup now follows projective layer coordinates
   and applies projected clips without flattening them to affine bounds.
 

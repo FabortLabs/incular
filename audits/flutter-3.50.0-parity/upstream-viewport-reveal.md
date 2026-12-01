@@ -202,9 +202,7 @@ a shrink-wrapping viewport still accepts an unbounded main axis and measured
 silently, commonly with a zero extent. The release path is unchanged.
 
 The direct `RenderViewport` and `RenderShrinkWrappingViewport` intrinsic
-diagnostic (line 2212) passed in Flutter only. Incular has no corresponding
-direct render intrinsic query, and its intrinsic wrapper measurements remain
-a separate comparison.
+diagnostic at :2212 now pairs; see Checked viewport intrinsics below.
 
 ## Viewport layout correction budget
 
@@ -413,3 +411,16 @@ bash "$r" upstream widgets/ensure_visible_test.dart \
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_ensure_visible_upstream_parity -- --test-threads=1
 ```
+
+## Checked viewport intrinsics
+
+The pinned :2212 original and the mounted expanding and shrink-wrapping
+counterparts have the same complete debug diagnostics, including the
+different remedies for the two viewports. All four checked intrinsic
+queries report the lazy viewport limitation without ever invoking a
+1000-item child builder, attaching the controller, or substituting a
+zero intrinsic extent. After a real bounded layout, the same queries
+do not build more children or alter the published viewport extent.
+Unchecked queries still return no value. The four viewport and four
+nearby intrinsic tests passed, as did the separate 13 decoration
+controls.
