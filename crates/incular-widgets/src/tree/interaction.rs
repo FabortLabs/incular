@@ -1712,6 +1712,7 @@ impl WidgetTree {
                 // the next drag.
                 let mut held_velocity = 0.;
                 for (index, (_, controller, ..)) in chain.iter().enumerate() {
+                    controller.hold_pending_driven_activity();
                     let velocity = self.hold_scroll_flings(controller);
                     if index == 0 {
                         held_velocity = velocity;
@@ -1722,6 +1723,7 @@ impl WidgetTree {
                         && let Some(inner) = scope.inner()
                         && !chain.iter().any(|(_, position, ..)| *position == inner)
                     {
+                        inner.hold_pending_driven_activity();
                         self.hold_scroll_flings(&inner);
                     }
                 }

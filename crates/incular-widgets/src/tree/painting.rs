@@ -2833,20 +2833,18 @@ impl WidgetTree {
         crate::scrolling::sliver_paint_slots(element.sliver_child_ids(), config.paint_order)
     }
 
-    /// A recognized drag or ballistic can ignore pointer hits on its
-    /// content without taking the viewport recognizer out of the hit path.
+    /// A drag, ballistic or driven scroll can ignore hits on its content
+    /// without taking the viewport recognizer out of the hit path.
     /// A press that is only holding remains interactive.
     fn viewport_ignores_child_pointers(&self, id: RenderObjectId, kind: &RenderKind) -> bool {
-        if self.input.scroll_brackets.is_empty() && self.input.scroll_flings.is_empty() {
-            return false;
-        }
         let controller = match kind {
             RenderKind::Scroll { controller, .. } => controller,
             RenderKind::SliverViewport { config } => &config.controller,
             RenderKind::ListWheelScrollView { config } => config.scroll_interaction().0,
             _ => return false,
         };
-        (controller.drag_suppresses_child_hits()
+        (controller.has_announced_pending_drive()
+            || (!self.input.scroll_brackets.is_empty() && controller.drag_suppresses_child_hits())
             || self.input.scroll_flings.iter().any(|driver| {
                 driver.ignores_child_pointers
                     && driver.controller == *controller

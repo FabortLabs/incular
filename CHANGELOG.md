@@ -613,7 +613,8 @@ a version and date when publishing.
 
 - Mounted scroll animations report Start immediately rather than on the
   first animation tick. A jump closes the old driven activity before
-  emitting the jump's own notifications.
+  emitting the jump's own notifications. The touch that stops a pending
+  drive before the first tick no longer taps the content underneath it.
 
 - Sliver delegate wrappers no longer register a child's global key
   twice. The original widget keeps its global identity, and index

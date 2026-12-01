@@ -524,6 +524,7 @@ impl WidgetTree {
         reverse: bool,
         physics: ScrollPhysics,
     ) -> ViewportPanDrag {
+        controller.hold_pending_driven_activity();
         let held = self.hold_scroll_flings(&controller);
         let (mut callbacks, release_sample) = Self::scroll_drag_callbacks(
             &controller,

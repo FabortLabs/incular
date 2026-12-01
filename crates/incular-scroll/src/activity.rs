@@ -363,6 +363,32 @@ impl ScrollController {
         self.end_owned_or_current_activity(None, None)
     }
 
+    /// An announced drive owns hit testing even before it has a ticker.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_announced_pending_drive(&self) -> bool {
+        let state = self.state.borrow();
+        state.activity_active && state.activity_is_driven && state.pending_animation.is_some()
+    }
+
+    /// Holds an announced drive that has not been adopted by the viewport's
+    /// ticker yet. The pending completion is released outside the state borrow.
+    #[doc(hidden)]
+    pub fn hold_pending_driven_activity(&self) {
+        let (generation, canceled) = {
+            let mut state = self.state.borrow_mut();
+            if !state.activity_active || !state.activity_is_driven {
+                return;
+            }
+            let Some(canceled) = state.pending_animation.take() else {
+                return;
+            };
+            (state.activity_generation, canceled)
+        };
+        self.end_owned_or_current_activity(Some(generation), None);
+        drop(canceled);
+    }
+
     pub(crate) fn interrupt_active_activity_for_jump(&self) {
         let generation = {
             let mut state = self.state.borrow_mut();

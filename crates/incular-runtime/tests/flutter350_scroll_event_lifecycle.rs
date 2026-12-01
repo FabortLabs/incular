@@ -22,10 +22,13 @@ struct Scene {
 
 impl Scene {
     fn mount() -> Self {
+        Self::mount_child(SizedBox::new().width(1000.).height(1000.))
+    }
+
+    fn mount_child(child: impl Into<incular_widgets::Widget>) -> Self {
         let events = Rc::new(RefCell::new(Vec::new()));
         let controller = ScrollController::new();
-        let child = SingleChildScrollView::new(SizedBox::new().width(1000.).height(1000.))
-            .controller(controller.clone());
+        let child = SingleChildScrollView::new(child).controller(controller.clone());
         let widget = NotificationListener::new(child).on_notification({
             let events = events.clone();
             move |event| {
@@ -286,4 +289,63 @@ fn reduced_motion_lands_and_closes_an_already_announced_drive_once() {
     assert_eq!(scene.controller.offset(), 100.);
     scene.pump(100);
     scene.expect(&[Start, Update, End]);
+}
+
+#[test]
+fn touch_holds_an_announced_drive_before_its_first_tick() {
+    let mut scene = Scene::mount();
+    let point = Offset::new(100., 100.);
+    let completion = scene.animate();
+    scene.expect(&[Start]);
+    scene.contact(1, PointerPhase::Down, point, scene.time);
+    scene.expect(&[Start, End, Start]);
+    scene.pump(2000);
+    assert!(completion.is_complete());
+    assert_eq!(scene.controller.offset(), 0.);
+    scene.contact(1, PointerPhase::Up, point, scene.time);
+    scene.expect(&[Start, End, Start, End]);
+}
+
+#[test]
+fn the_stop_tap_does_not_reach_the_unpumped_drives_child() {
+    use incular_widgets::{GestureDetector, HitTestBehavior};
+    use std::cell::Cell;
+
+    let taps = Rc::new(Cell::new(0));
+    let content = GestureDetector::new(SizedBox::new().width(1000.).height(1000.))
+        .behavior(HitTestBehavior::Opaque)
+        .on_tap({
+            let taps = taps.clone();
+            move || taps.set(taps.get() + 1)
+        });
+    let mut scene = Scene::mount_child(content);
+    let completion = scene.animate();
+    let point = Offset::new(100., 100.);
+    scene.contact(1, PointerPhase::Down, point, scene.time);
+    scene.contact(
+        1,
+        PointerPhase::Up,
+        point,
+        scene.time + Duration::from_millis(1),
+    );
+    assert_eq!(
+        taps.get(),
+        0,
+        "the contact holding a drive is not a child tap"
+    );
+    scene.pump(1000);
+    assert!(completion.is_complete());
+    assert_eq!(scene.controller.offset(), 0.);
+    scene.contact(2, PointerPhase::Down, point, scene.time);
+    scene.contact(
+        2,
+        PointerPhase::Up,
+        point,
+        scene.time + Duration::from_millis(1),
+    );
+    assert_eq!(
+        taps.get(),
+        1,
+        "the child is interactive again after the hold"
+    );
 }

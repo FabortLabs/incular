@@ -2,7 +2,11 @@ import 'package:flutter/animation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<ScrollController> mount(WidgetTester tester, List<String> events) async {
+Future<ScrollController> mount(
+  WidgetTester tester,
+  List<String> events, {
+  Widget child = const SizedBox(width: 1000, height: 1000),
+}) async {
   final controller = ScrollController();
   addTearDown(controller.dispose);
   await tester.pumpWidget(
@@ -17,10 +21,7 @@ Future<ScrollController> mount(WidgetTester tester, List<String> events) async {
         }
         return false;
       },
-      child: SingleChildScrollView(
-        controller: controller,
-        child: const SizedBox(width: 1000, height: 1000),
-      ),
+      child: SingleChildScrollView(controller: controller, child: child),
     ),
   );
   return controller;
@@ -68,5 +69,32 @@ void main() {
     expect(controller.offset, 0);
     await gesture.up();
     expect(events, ['start', 'end', 'start', 'end']);
+  });
+
+  testWidgets('A stop tap before the first tick does not reach the child', (
+    tester,
+  ) async {
+    var taps = 0;
+    final controller = await mount(
+      tester,
+      <String>[],
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => taps++,
+        child: const SizedBox(width: 1000, height: 1000),
+      ),
+    );
+    final complete = controller.animateTo(
+      100,
+      duration: const Duration(seconds: 1),
+      curve: Curves.linear,
+    );
+    await tester.tapAt(const Offset(100, 100));
+    expect(taps, 0);
+    await tester.pump(const Duration(seconds: 1));
+    await complete;
+    expect(controller.offset, 0);
+    await tester.tapAt(const Offset(100, 100));
+    expect(taps, 1);
   });
 }

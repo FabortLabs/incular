@@ -40,9 +40,20 @@ reports only the old End and completes without changing pixels. The
 native control agrees, and its reduced-motion path lands and closes the
 already-announced bracket exactly once. The reentrant hold control
 preserves the original End, idle direction, and next Start ordering.
-The second Flutter control records touch takeover before the first
-ticker tick for separate follow-up.
 
 All eight original registrations are paired. The 10 focused lifecycle
 checks and 18 neighboring runtime activity, animation, detached-controller
 and reentrant-jump checks passed after the change.
+
+
+## Pointer takeover before the first tick
+
+The authored Flutter controls and mounted native tests agree that a touch
+down between animateTo and its first tick ends the pending drive before a
+new drag Start. It releases the old request without moving from zero.
+When the content itself has a tap handler, the stop tap must not reach
+the child. The immediately following tap reaches it exactly once. Before
+this follow-up, Incular left the request active or allowed the stop tap
+to invoke the child's handler. All three pinned authored controls and
+28 focused native checks pass. The authored scenarios do not change the
+official registration count.
