@@ -1326,6 +1326,12 @@ struct FlingFrame {
     settled: bool,
 }
 
+#[derive(Clone, Copy)]
+enum ScrollFlingGeometry {
+    Nested((f32, f32, f32)),
+    Rebound((f32, f32, f32)),
+}
+
 /// Retained ballistic tenure transferred from a drag release: the same
 /// activity token continues (no `End`/`Start` churn at handoff), pumped
 /// by the runtime clock until settle, takeover, or teardown.
@@ -1340,9 +1346,9 @@ struct ScrollFlingDriver {
     /// Whether the simulation may carry the offset beyond the content
     /// (bouncing physics); clamping physics clamp every step.
     overscroll: bool,
-    /// Geometry captured by a coordinated ballistic; nested activities
-    /// rebuild their simulation at the current velocity when it changes.
-    nested_geometry: Option<(f32, f32, f32)>,
+    /// Bounds-dependent simulations restart at their current velocity when
+    /// the viewport's scroll geometry changes.
+    geometry: Option<ScrollFlingGeometry>,
     /// The caller's simulation may deliberately begin at different pixels.
     sample_initial_origin: bool,
     /// Flutter BallisticScrollActivity inherits this from its predecessor;

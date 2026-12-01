@@ -2395,7 +2395,7 @@ impl WidgetTree {
                     let activity = controller.start_owned_activity(ActivityOrigin::Drag);
                     self.input.scroll_flings.push(ScrollFlingDriver {
                         _completion: None,
-                        nested_geometry: None,
+                        geometry: None,
                         sample_initial_origin: bracket.physics.has_ballistic_factory(),
                         overscroll: simulation.may_overscroll(),
                         ignores_child_pointers: false,
@@ -2469,8 +2469,10 @@ impl WidgetTree {
                 let expected_revision = controller.revision();
                 self.input.scroll_flings.push(ScrollFlingDriver {
                     _completion: None,
-                    nested_geometry: controller.nested_scroll_coordinator().is_some()
-                        .then(|| Self::ballistic_geometry(&controller)),
+                    geometry: controller
+                        .nested_scroll_coordinator()
+                        .is_some()
+                        .then(|| ScrollFlingGeometry::Nested(Self::ballistic_geometry(&controller))),
                     sample_initial_origin: controller.attached_physics().has_ballistic_factory(),
                     overscroll: simulation.may_overscroll(),
                     ignores_child_pointers: ignores_child_pointers
@@ -2505,7 +2507,7 @@ impl WidgetTree {
         };
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: None,
-            nested_geometry: None,
+            geometry: None,
             sample_initial_origin: bracket.physics.has_ballistic_factory(),
             ignores_child_pointers: ignores_child_pointers
                 && !bracket.controller.metrics().out_of_range(),
@@ -2565,7 +2567,7 @@ impl WidgetTree {
         let from = controller.offset();
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: None,
-            nested_geometry: None,
+            geometry: None,
             sample_initial_origin: physics.has_ballistic_factory(),
             overscroll: simulation.may_overscroll(),
             ignores_child_pointers: ignores_child_pointers && !controller.metrics().out_of_range(),
@@ -2638,9 +2640,12 @@ impl WidgetTree {
         driver: &mut ScrollFlingDriver,
         now: Instant,
     ) -> bool {
+        let Some(ScrollFlingGeometry::Nested(previous)) = driver.geometry else {
+            return true;
+        };
         let controller = &driver.controller;
         let geometry = Self::ballistic_geometry(controller);
-        if driver.nested_geometry == Some(geometry) {
+        if previous == geometry {
             return true;
         }
         let velocity = driver.simulation.dx(driver.elapsed);
@@ -2655,7 +2660,7 @@ impl WidgetTree {
             })
             .or_else(|| physics.release_for_metrics(controller.metrics(), velocity));
         let Some(simulation) = simulation else { return false };
-        driver.nested_geometry = Some(geometry);
+        driver.geometry = Some(ScrollFlingGeometry::Nested(geometry));
         driver.overscroll = simulation.may_overscroll();
         driver.simulated = if driver.sample_initial_origin { offset } else { simulation.x(0.) };
         driver.simulation = simulation;
@@ -2664,6 +2669,52 @@ impl WidgetTree {
         driver.expected_offset = offset;
         driver.expected_revision = controller.revision();
         true
+    }
+
+    fn refresh_rebound_ballistics(&mut self, now: Instant) {
+        let stopped: Vec<_> = self
+            .input
+            .scroll_flings
+            .extract_if(.., |driver| {
+                let Some(ScrollFlingGeometry::Rebound(previous)) = driver.geometry else {
+                    return false;
+                };
+                let controller = &driver.controller;
+                let geometry = Self::ballistic_geometry(controller);
+                if previous == geometry {
+                    return false;
+                }
+                if !driver.activity.is_current()
+                    || controller.offset() != driver.expected_offset
+                    || controller.revision() != driver.expected_revision
+                {
+                    // Do not mistake a different scroll command for a new bound.
+                    return true;
+                }
+                let velocity = driver.simulation.dx(driver.elapsed);
+                let (min, max, _) = geometry;
+                let position = controller.offset();
+                let Some(simulation) = controller.attached_physics()
+                    .ballistic_simulation(position, velocity, min, max)
+                else {
+                    // The new bounds contain a position that was still at rest.
+                    return true;
+                };
+                // applyNewDimensions restarts the ticker on this layout frame,
+                // so the very next tick measures time from the new geometry.
+                driver.geometry = Some(ScrollFlingGeometry::Rebound(geometry));
+                driver.overscroll = simulation.may_overscroll();
+                driver.simulated = simulation.x(0.);
+                driver.simulation = simulation;
+                driver.started = Some(now);
+                driver.elapsed = 0.;
+                driver.activity.set_velocity(velocity);
+                false
+            })
+            .collect();
+        for driver in stopped {
+            driver.activity.finish();
+        }
     }
 
     /// Pumps live ballistic tenures once per frame. Returns whether any
@@ -2701,7 +2752,7 @@ impl WidgetTree {
             if !driver.activity.is_current() {
                 continue;
             }
-            if driver.nested_geometry.is_some() && !self.refresh_nested_ballistic(&mut driver, now) {
+            if !self.refresh_nested_ballistic(&mut driver, now) {
                 driver.activity.finish();
                 continue;
             }
@@ -2845,7 +2896,7 @@ impl WidgetTree {
             let activity = controller.start_owned_activity(ActivityOrigin::Drag);
             self.input.scroll_flings.push(ScrollFlingDriver {
                 _completion: None,
-                nested_geometry: None,
+                geometry: None,
                 sample_initial_origin: false,
                 overscroll: simulation.may_overscroll(),
                 ignores_child_pointers: true,
@@ -2913,10 +2964,12 @@ impl WidgetTree {
                 }
                 self.hold_scroll_flings(&controller);
                 let from = controller.offset();
+                let geometry = (simulation.may_overscroll() && controller.metrics().out_of_range())
+                    .then(|| ScrollFlingGeometry::Rebound(Self::ballistic_geometry(&controller)));
                 let activity = controller.start_owned_activity(ActivityOrigin::Animation);
                 self.input.scroll_flings.push(ScrollFlingDriver {
                     _completion: None,
-                    nested_geometry: None,
+                    geometry,
                     sample_initial_origin: false,
                     simulation,
                     overscroll: true,
@@ -2968,7 +3021,7 @@ impl WidgetTree {
         }
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: completion,
-            nested_geometry: None,
+            geometry: None,
             sample_initial_origin: false,
             simulation: FlingSimulation::curved(
                 from,
@@ -4675,6 +4728,7 @@ impl WidgetTree {
             }
         }
         let _transaction = EndTransaction;
+        self.refresh_rebound_ballistics(now);
         let _phase_guard = self.guard_phase_root(FramePhase::Compositor);
         #[cfg(feature = "devtools")]
         let trace = self

@@ -272,7 +272,7 @@ impl WidgetTree {
                                 let from = controller.offset();
                                 self.input.scroll_flings.push(ScrollFlingDriver {
                                     _completion: None,
-                                    nested_geometry: None,
+                                    geometry: None,
                                     sample_initial_origin: controller.attached_physics().has_ballistic_factory(),
                                     ignores_child_pointers: !controller.metrics().out_of_range(),
                                     overscroll: simulation.may_overscroll(),

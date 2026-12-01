@@ -611,6 +611,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- An out-of-range scroll jump no longer rebounds toward an old edge
+  after the list changes size. It stops if the new range already
+  contains the resting position, or retargets the spring to the new edge.
+
 - Mounted scroll animations report Start immediately rather than on the
   first animation tick. A jump closes the old driven activity before
   emitting the jump's own notifications. The touch that stops a pending
