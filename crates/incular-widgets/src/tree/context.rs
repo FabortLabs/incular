@@ -1304,11 +1304,14 @@ pub(super) fn update_runtime_environment(
     replace_if_changed!(paragraph_spacing_override, RuntimeParagraphSpacingOverride);
 }
 
+type InheritedUpdateCondition = Rc<dyn Fn(&dyn Any, &dyn Any) -> bool>;
+
 #[derive(Clone)]
 #[doc(hidden)]
 pub struct InheritedScopeValue {
     pub(crate) value: Rc<dyn Any>,
     pub(crate) drag_feedback: Option<crate::DragFeedbackHost>,
+    update_condition: Option<InheritedUpdateCondition>,
 }
 
 impl InheritedScopeValue {
@@ -1319,13 +1322,34 @@ impl InheritedScopeValue {
     }
 
     pub(super) fn new<T: Any>(value: T) -> Self {
-        Self {
-            value: Rc::new(value),
-            drag_feedback: None,
-        }
+        Self::from_shared(Rc::new(value))
+    }
+
+    pub(super) fn with_notification<T: Any>(
+        value: T,
+        should_notify: impl Fn(&T, &T) -> bool + 'static,
+    ) -> Self {
+        let mut scope = Self::new(value);
+        scope.update_condition = Some(Rc::new(move |previous, next| {
+            should_notify(
+                previous.downcast_ref::<T>().expect("matching previous inherited type"),
+                next.downcast_ref::<T>().expect("matching replacement inherited type"),
+            )
+        }));
+        scope
+    }
+
+    pub(super) fn notifies_from(&self, previous: &Self) -> bool {
+        self.update_condition
+            .as_ref()
+            .is_none_or(|condition| condition(previous.value.as_ref(), self.value.as_ref()))
     }
 
     pub(super) fn from_shared<T: Any>(value: Rc<T>) -> Self {
-        Self { value, drag_feedback: None }
+        Self {
+            value,
+            drag_feedback: None,
+            update_condition: None,
+        }
     }
 }

@@ -1293,6 +1293,23 @@ impl Widget {
     /// through their explicit [`BuildContext`].
     #[must_use]
     pub fn environment_scope<T: Any>(value: T, child: Self) -> Self {
+        Self::scope_value(InheritedScopeValue::new(value), child)
+    }
+
+    /// Publishes an inherited value with a caller-supplied notification policy.
+    /// Like Flutter's `InheritedWidget.updateShouldNotify`, the policy compares
+    /// the previous and replacement values. Returning false keeps existing
+    /// dependents quiet, while subsequent reads still see the replacement.
+    #[must_use]
+    pub fn environment_scope_with_notification<T: Any>(
+        value: T,
+        child: Self,
+        should_notify: impl Fn(&T, &T) -> bool + 'static,
+    ) -> Self {
+        Self::scope_value(InheritedScopeValue::with_notification(value, should_notify), child)
+    }
+
+    fn scope_value(scope: InheritedScopeValue, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
@@ -1301,7 +1318,7 @@ impl Widget {
                     let child = child.clone();
                     move |_, _| child.clone()
                 }),
-                environment: Some(InheritedScopeValue::new(value)),
+                environment: Some(scope),
                 environment_boundary: false,
                 revision: None,
                 constraint_dependent: false,

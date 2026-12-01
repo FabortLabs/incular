@@ -1753,12 +1753,13 @@ impl WidgetTree {
                         .expect("value change retains a scope"),
                 )
             };
-            if let Some(previous) = old_override.as_ref() {
+            let notify = old_override.as_ref().is_none_or(|previous| scope.notifies_from(previous));
+            if notify && let Some(previous) = old_override.as_ref() {
                 super::context::update_scope_aspects(&build_context, previous, &scope);
                 super::context::update_scope_aspects(&render_context, previous, &scope);
             }
-            build_context.set_erased(scope.value_type(), scope.value.clone());
-            render_context.set_erased(scope.value_type(), scope.value);
+            build_context.replace_erased(scope.value_type(), scope.value.clone(), notify);
+            render_context.replace_erased(scope.value_type(), scope.value, notify);
             self.apply_inherited_invalidations();
         }
         if matches!(widget.kind(), WidgetKind::LayoutBuilder { .. }) {

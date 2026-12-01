@@ -503,14 +503,23 @@ impl BuildContext {
     /// subscribed to this exact retained environment/type key.
     #[doc(hidden)]
     pub fn set_erased(&self, type_id: TypeId, value: Rc<dyn Any>) {
+        self.replace_erased(type_id, value, true);
+    }
+
+    /// Replaces a provider's stored value and optionally invalidates its
+    /// existing consumers. Future reads always see the replacement.
+    #[doc(hidden)]
+    pub fn replace_erased(&self, type_id: TypeId, value: Rc<dyn Any>, notify: bool) {
         self.environment.values.borrow_mut().insert(type_id, value);
         self.environment
             .revision
             .set(next_revision(self.environment.revision.get()));
-        self.tracker.invalidate(DependencyKey::Environment {
-            environment: self.environment.id,
-            type_id,
-        });
+        if notify {
+            self.tracker.invalidate(DependencyKey::Environment {
+                environment: self.environment.id,
+                type_id,
+            });
+        }
     }
 
     /// Inserts or replaces a value in this environment. Existing consumers
