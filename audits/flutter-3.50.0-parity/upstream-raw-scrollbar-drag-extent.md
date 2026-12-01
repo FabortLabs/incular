@@ -27,3 +27,19 @@ current track scale, falling back to the latest increment when a scale
 change would move content against the gesture. The thumb's paint
 origin uses a double-precision intermediate and narrows once so the
 existing exact ten-pixel placements do not become 9.999999 pixels.
+
+## Release momentum by platform and axis
+
+Pinned :2884 and :3032 passed for Android, iOS, Linux, macOS,
+Windows and Fuchsia. Mounted Incular tests repeat a 500 px/s thumb
+drag with the 1,000 px list, in both axes, in both reverse modes and
+from each logical end. The final direct gesture displacement is
+100 content pixels. The four desktop-policy variants stop there;
+Android and iOS continue in the same logical direction after release.
+
+Mobile velocity uses the real pointer sample history, without
+multiplying by the track-to-content scale. The drag's activity stays
+open through the same viewport ballistic driver, with no idle/restart
+between thumb release and inertia. A desktop release completes it
+immediately; cancel does not create release momentum. Existing
+bounce-back and cursor coverage remains green.

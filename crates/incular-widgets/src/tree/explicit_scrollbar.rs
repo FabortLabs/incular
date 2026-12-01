@@ -234,7 +234,7 @@ impl WidgetTree {
                         ExplicitScrollbarPress::Thumb(render) => {
                             if let Some(local) = self.scrollbar_local_point(render, point)
                                 && let Some((scrollbar, size)) = self.explicit_scrollbar_mut(render)
-                                && scrollbar.pointer_move(size, local)
+                                && scrollbar.move_thumb_at(size, local, now)
                             {
                                 self.diagnostics.scroll_events += 1;
                             }
@@ -264,8 +264,27 @@ impl WidgetTree {
                     match press {
                         ExplicitScrollbarPress::Thumb(render) => {
                             self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
-                            if let Some((scrollbar, _)) = self.explicit_scrollbar_mut(render) {
-                                scrollbar.pointer_up();
+                            if let Some((scrollbar, _)) = self.explicit_scrollbar_mut(render)
+                                && let Some((activity, simulation)) =
+                                    scrollbar.release_thumb_at(now, phase == PointerPhase::Cancel)
+                            {
+                                let controller = activity.controller().clone();
+                                let from = controller.offset();
+                                self.input.scroll_flings.push(ScrollFlingDriver {
+                                    _completion: None,
+                                    nested_geometry: None,
+                                    sample_initial_origin: controller.attached_physics().has_ballistic_factory(),
+                                    ignores_child_pointers: !controller.metrics().out_of_range(),
+                                    overscroll: simulation.may_overscroll(),
+                                    simulation,
+                                    started: None,
+                                    simulated: from,
+                                    expected_offset: from,
+                                    expected_revision: controller.revision(),
+                                    elapsed: 0.,
+                                    controller,
+                                    activity,
+                                });
                             }
                         }
                         ExplicitScrollbarPress::Track {
@@ -302,7 +321,7 @@ impl WidgetTree {
                         let Some((scrollbar, size)) = self.explicit_scrollbar_mut(render) else {
                             return false;
                         };
-                        scrollbar.begin_thumb_drag(size, local);
+                        scrollbar.begin_thumb_drag_at(size, local, now);
                         self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
                         ExplicitScrollbarPress::Thumb(render)
                     }

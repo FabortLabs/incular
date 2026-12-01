@@ -12,7 +12,8 @@ use incular_animation::Curve;
 use incular_config::{Axis, EdgeInsets, EdgeInsetsGeometry, TargetPlatform, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_core::{finite_non_negative, finite_or_zero};
-use incular_scroll::{ActivityOrigin, BoundaryPhysics, OwnedActivity, ScrollController};
+use incular_gestures::VelocityTracker;
+use incular_scroll::{ActivityOrigin, BoundaryPhysics, FlingSimulation, OwnedActivity, ScrollController};
 use smart_default::SmartDefault;
 
 use crate::gestures::PointerDeviceKind;
@@ -385,11 +386,12 @@ pub(crate) enum RawScrollbarPart {
     Track,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 struct ThumbDrag {
     start_pointer: f32,
     last_pointer: f32,
     start_track_offset: f64,
+    velocity_tracker: Option<VelocityTracker>,
     /// The bracket this drag owns. Release closes exactly this activity;
     /// a newer takeover makes the token stale so cleanup stays silent.
     /// Non-cloneable with the token: clones never inherit gestures.
@@ -1013,6 +1015,7 @@ impl RawScrollbar {
             start_pointer,
             last_pointer: start_pointer,
             start_track_offset,
+            velocity_tracker: None,
             activity: self
                 .controller
                 .start_owned_activity(ActivityOrigin::Scrollbar),
@@ -1020,6 +1023,21 @@ impl RawScrollbar {
         // An owned thumb press holds the scrollbar in view until it ends.
         self.fade.queue(ScrollbarFadeCommand::CancelTimer);
         self.fade.queue(ScrollbarFadeCommand::Forward);
+    }
+
+    pub(crate) fn begin_thumb_drag_at(&mut self, viewport_size: Size, point: Offset, now: Instant) {
+        self.begin_thumb_drag(viewport_size, point);
+        if self.allows_thumb_fling()
+            && let Some(drag) = &mut self.drag
+        {
+            let mut tracker = VelocityTracker::default();
+            let _ = tracker.try_add_position(now, point);
+            drag.velocity_tracker = Some(tracker);
+        }
+    }
+
+    fn allows_thumb_fling(&self) -> bool {
+        matches!(self.target_platform, TargetPlatform::Android | TargetPlatform::Ios)
     }
 
     fn track_page_direction(&self, viewport_size: Size, point: Offset) -> Option<f32> {
@@ -1120,6 +1138,56 @@ impl RawScrollbar {
         // Keep the press-time activity in control. A jump to an out-of-range
         // value would start the spring before the user's thumb was released.
         self.controller.apply_physics(physics, target - previous).position != previous
+    }
+
+    pub(crate) fn move_thumb_at(&mut self, viewport_size: Size, point: Offset, now: Instant) -> bool {
+        if let Some(tracker) = self.drag.as_mut().and_then(|drag| drag.velocity_tracker.as_mut()) {
+            let _ = tracker.try_add_position(now, point);
+        }
+        self.pointer_move(viewport_size, point)
+    }
+
+    /// Carries the same user activity into the viewport's ballistic driver.
+    /// Touch velocity is expressed along the physical thumb axis and is not
+    /// multiplied by the track-to-content ratio used for drag displacement.
+    pub(crate) fn release_thumb_at(
+        &mut self,
+        now: Instant,
+        cancelled: bool,
+    ) -> Option<(OwnedActivity, FlingSimulation)> {
+        let drag = self.drag.take()?;
+        self.fade.queue(ScrollbarFadeCommand::StartTimer);
+        if !drag.activity.is_current() {
+            return None;
+        }
+        let physics = self.controller.attached_physics();
+        let metrics = self.controller.metrics();
+        let mut velocity = 0.;
+        if !cancelled
+            && self.allows_thumb_fling()
+            && physics.should_accept_user_offset(
+                metrics.pixels,
+                metrics.min_scroll_extent,
+                metrics.max_scroll_extent,
+            )
+            && let Some(velocity_tracker) = drag.velocity_tracker
+            && let Ok(estimate) = velocity_tracker.try_velocity_at(now)
+        {
+            velocity = self.resolved_axis().main_extent_of(estimate.pixels_per_second);
+            if metrics.axis_direction.is_reversed() {
+                velocity = -velocity;
+            }
+        }
+        let simulation = (velocity != 0. || metrics.out_of_range())
+            .then(|| physics.release_for_metrics(metrics, velocity))
+            .flatten();
+        if let Some(simulation) = simulation {
+            drag.activity.release_drag_contact();
+            Some((drag.activity, simulation))
+        } else {
+            drag.activity.finish();
+            None
+        }
     }
 
     /// Ends the active thumb drag, closing its activity with `End`. A

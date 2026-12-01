@@ -1282,3 +1282,98 @@ fn another_forward_thumb_sample_never_reverses_after_the_extent_shrinks() {
         scene.controller.metrics()
     );
 }
+
+#[test]
+fn a_fast_thumb_release_is_ballistic_only_on_mobile_in_both_axes_and_directions() {
+    use incular_config::{Axis, TargetPlatform};
+    use incular_widgets::{CustomScrollView, Sliver, SliverList};
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::Windows,
+        TargetPlatform::MacOs,
+        TargetPlatform::Fuchsia,
+    ] {
+        for (axis, extent, distance, from_end) in [
+            (Axis::Vertical, 600., 60., 545.),
+            (Axis::Horizontal, 800., 80., 794.),
+        ] {
+            for reverse in [false, true] {
+                let controller = ScrollController::new();
+                let rows: Box<dyn Sliver> = Box::new(SliverList::builder(10, |_| {
+                    Widget::box_(Size::new(100., 100.), Color::WHITE)
+                }));
+                let view = CustomScrollView::new([rows])
+                    .controller(controller.clone())
+                    .scroll_direction(axis)
+                    .reverse(reverse);
+                let mut scene = scroll_position_scene(controller, view, platform);
+                let is_mobile = matches!(platform, TargetPlatform::Android | TargetPlatform::Ios);
+                let end = 1000. - extent;
+                for from_max in [false, true] {
+                    let initial = if from_max { end } else { 0. };
+                    scene.controller.jump_to(initial);
+                    let at = if from_max { 2000 } else { 0 };
+                    scene.frame(at + 300);
+                    let positive_screen = from_max == reverse;
+                    let point = if positive_screen { 45. } else { from_end };
+                    let drift = if positive_screen { distance } else { -distance };
+                    let (begin, cross) = (point, if axis == Axis::Vertical { 797. } else { 597. });
+                    let drag = |scene: &mut Scene, ms, phase, main| {
+                        let (x, y) = if axis == Axis::Vertical {
+                            (cross, main)
+                        } else {
+                            (main, cross)
+                        };
+                        scene.pointer(at + ms, phase, PointerDeviceKind::Touch, x, y);
+                    };
+                    drag(&mut scene, 310, PointerPhase::Down, begin);
+                    scene.frame(at + 570);
+                    let travel_time = (f64::from(distance) / 500. * 1000.) as u64;
+                    for n in 1..=12 {
+                        let elapsed = travel_time * n / 12;
+                        drag(
+                            &mut scene,
+                            570 + elapsed,
+                            PointerPhase::Move,
+                            begin + drift * n as f32 / 12.,
+                        );
+                        scene.frame(at + 570 + elapsed);
+                    }
+                    let logical_direction = if from_max { -1. } else { 1. };
+                    let drag_offset = initial + logical_direction * 100.;
+                    assert!(
+                        (scene.controller.offset() - drag_offset).abs() < 0.01,
+                        "{platform:?} {axis:?} reverse={reverse} from_max={from_max}: expected {drag_offset} before release, got {}",
+                        scene.controller.offset(),
+                    );
+                    let dragging = scene.controller.current_activity_id().unwrap();
+                    let release = 570 + travel_time + 1;
+                    drag(&mut scene, release, PointerPhase::Up, begin + drift);
+                    assert_eq!(
+                        scene.controller.current_activity_id(),
+                        is_mobile.then_some(dragging),
+                        "release continues the existing activity only on mobile",
+                    );
+                    for time in (release..release + 950).step_by(16) {
+                        scene.frame(at + time);
+                    }
+                    let after = scene.controller.offset();
+                    if is_mobile {
+                        assert!(
+                            (after - drag_offset) * logical_direction > 1.,
+                            "{platform:?} {axis:?} reverse={reverse} from_max={from_max}: {after}"
+                        );
+                    } else {
+                        assert!(
+                            (after - drag_offset).abs() < 0.01,
+                            "{platform:?} {axis:?} reverse={reverse} from_max={from_max}: {after}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

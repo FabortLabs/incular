@@ -7552,3 +7552,5 @@ packages/flutter/test/widgets/animated_grid_test.dart	485	passes correctly deriv
 packages/flutter/test/widgets/scrollbar_test.dart	2664	Scrollbar respect the NeverScrollableScrollPhysics physics	paired-match	upstream-raw-scrollbar-drag-extent.md
 packages/flutter/test/widgets/scrollbar_test.dart	2709	The thumb should follow the pointer when the scroll metrics changed during dragging	paired-match	upstream-raw-scrollbar-drag-extent.md
 packages/flutter/test/widgets/scrollbar_test.dart	2778	The scrollable should not stutter when the scroll metrics shrink during dragging	paired-match	upstream-raw-scrollbar-drag-extent.md
+packages/flutter/test/widgets/scrollbar_test.dart	2884	Flinging a vertical scrollbar thumb does not cause a ballistic scroll - non-mobile platforms	paired-match	upstream-raw-scrollbar-drag-extent.md#release-momentum-by-platform-and-axis
+packages/flutter/test/widgets/scrollbar_test.dart	3032	Flinging a horizontal scrollbar thumb does not cause a ballistic scroll - non-mobile platforms	paired-match	upstream-raw-scrollbar-drag-extent.md#release-momentum-by-platform-and-axis
