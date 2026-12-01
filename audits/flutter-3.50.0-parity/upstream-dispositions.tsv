@@ -8204,3 +8204,5 @@ packages/flutter/test/widgets/text_golden_test.dart	772	Text Inline widget above
 packages/flutter/test/widgets/text_golden_test.dart	868	Text Inline widget belowBaseline	paired-mismatch	upstream-original-inline-text-goldens.md
 packages/flutter/test/widgets/text_golden_test.dart	964	Text Inline widget top	paired-mismatch	upstream-original-inline-text-goldens.md
 packages/flutter/test/widgets/text_golden_test.dart	1060	Text Inline widget middle	paired-mismatch	upstream-original-inline-text-goldens.md
+packages/flutter/test/widgets/text_golden_test.dart	528	Text Inline widget textfield	paired-match	upstream-original-inline-text-goldens.md
+packages/flutter/test/widgets/text_golden_test.dart	565	Text Inline widget nesting	paired-mismatch	upstream-original-inline-text-goldens.md

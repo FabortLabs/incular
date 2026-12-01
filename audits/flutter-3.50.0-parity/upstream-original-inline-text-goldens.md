@@ -53,3 +53,20 @@ is unchanged. Both focused Flutter probes and 10 focused Rust line-height
 and placeholder controls passed. To replay the Inter probe, set
 `INCULAR_INTER_PATH` to the absolute path of
 `harness/flutter/fonts/Inter-Regular.ttf`.
+
+## Inline editable children and nested paragraphs
+
+The two additional unchanged originals capture the 800×600 route boundary.
+The native fixtures mount real editable text children, not blank boxes
+standing in for editors.
+
+- **Text Inline widget textfield**: all 480,000 pixels match exactly,
+  including the absence of an unsolicited border on either unfocused field.
+  The authored Flutter and native runtime probes additionally tap the
+  second inline field, send editing state only to it, then tap the first
+  and verify that focus transfers. Neither original is modified.
+- **Text Inline widget nesting**: 477,690/480,000 exact; 2,310 pixels differ
+  by more than 1 byte (maximum 244, total error 533,526). All six colored
+  child boxes match their reference bounds. The nested glyphs themselves
+  erroneously inherit dark lettering: the original cyan/teal span ink is
+  replaced by (0,34,0,255) at 2,002 pixels. This remains a paired mismatch.

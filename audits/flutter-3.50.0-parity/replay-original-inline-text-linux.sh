@@ -20,7 +20,7 @@ if [[ ${INCULAR_INLINE_REUSE_REFERENCE:-0} != 1 ]]; then
     cd "$capture"
     "$flutter/bin/flutter" pub get --offline >pub.log 2>&1
     nice -n 12 "$flutter/bin/flutter" test --no-pub --update-goldens --concurrency=1 \
-      --reporter expanded --name '^Text Inline widget( (baseline|aboveBaseline|belowBaseline|top|middle))?$' \
+      --reporter expanded --name '^Text Inline widget( (baseline|aboveBaseline|belowBaseline|top|middle|textfield|nesting))?$' \
       test/text_golden_test.dart
   )
 fi
@@ -38,10 +38,13 @@ import sys
 from PIL import Image
 
 root = Path(sys.argv[1])
-for alignment in ('', 'Baseline', 'AboveBaseline', 'BelowBaseline', 'Top', 'Middle'):
-    scene = f'TextInlineWidget{alignment}.1'
+scenes = [f'TextInlineWidget{alignment}.1'
+          for alignment in ('', 'Baseline', 'AboveBaseline', 'BelowBaseline', 'Top', 'Middle')]
+scenes.extend(['TextInlineWidget.2', 'TextInlineWidgetNest.1'])
+for scene in scenes:
     expected = Image.open(root / 'test' / f'text_golden.{scene}.png').convert('RGBA')
-    assert expected.size == (400, 200), (scene, expected.size)
+    size = (800, 600) if scene in ('TextInlineWidget.2', 'TextInlineWidgetNest.1') else (400, 200)
+    assert expected.size == size, (scene, expected.size)
     actual = (root / f'incular.{scene}.rgba').read_bytes()
     expected_bytes = expected.tobytes()
     assert len(actual) == len(expected_bytes)
@@ -50,6 +53,8 @@ for alignment in ('', 'Baseline', 'AboveBaseline', 'BelowBaseline', 'Top', 'Midd
         max(abs(x - y) for x, y in zip(expected_bytes[p:p+4], actual[p:p+4]))
         for p in range(0, len(actual), 4)
     ]
+    if scene == 'TextInlineWidget.2':
+        assert max(diffs) == 0, 'the original unfocused inline editors must be pixel-identical'
     print(f'{scene}: {diffs.count(0)}/{len(diffs)} exact; '
           f'{sum(d > 1 for d in diffs)} over one byte; '
           f'peak error {max(diffs)}; total error {sum(diffs)}')
