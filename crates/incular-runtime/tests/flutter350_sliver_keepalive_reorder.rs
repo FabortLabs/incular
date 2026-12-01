@@ -294,3 +294,68 @@ fn removing_a_visible_key_disposes_it_without_losing_the_other_key() {
     assert!(trace.contains(&Drop(1)));
     assert!(trace.contains(&Drop(2)));
 }
+
+fn verify_repeated_swaps(keep_second: bool) {
+    use LifeEvent::{Drop, Mount};
+    let history = Rc::new(RefCell::new(Vec::new()));
+    let first: Key = GlobalKey::new().into();
+    let second: Key = if keep_second {
+        GlobalKey::new().into()
+    } else {
+        UniqueKey::new().into()
+    };
+    let rows = [
+        row::<0>(&history, Some(first.clone()), true),
+        row::<1>(&history, Some(second.clone()), keep_second),
+        row::<2>(&history, None, true),
+    ];
+    let build = |order: [usize; 3]| view(order.map(|i| rows[i].clone()));
+    let mut runtime = Runtime::new(build([0, 1, 2])).unwrap();
+    show(&mut runtime, 0);
+    let first_element = runtime.tree().element_with_key(&first).unwrap();
+    let root = runtime.tree().root().unwrap();
+
+    runtime.schedule_update(root, build([2, 1, 0])).unwrap();
+    show(&mut runtime, 2);
+    assert!(runtime.tree().element_with_key(&second).is_none());
+    assert_eq!(*history.borrow(), [Mount(0), Mount(2)]);
+    assert_eq!(runtime.tree().element_with_key(&first), Some(first_element));
+
+    runtime.schedule_update(root, build([1, 2, 0])).unwrap();
+    show(&mut runtime, 1);
+    let second_element = runtime.tree().element_with_key(&second).unwrap();
+    assert!(history.borrow().contains(&Drop(2)));
+    assert_eq!(runtime.tree().element_with_key(&first), Some(first_element));
+
+    runtime.schedule_update(root, build([1, 0, 2])).unwrap();
+    show(&mut runtime, 1);
+    assert_eq!(runtime.tree().element_with_key(&first), Some(first_element));
+    assert_eq!(
+        runtime.tree().element_with_key(&second),
+        Some(second_element)
+    );
+
+    runtime.schedule_update(root, build([0, 1, 2])).unwrap();
+    show(&mut runtime, 0);
+    let trace = history.borrow();
+    for slot in 0..3 {
+        assert_eq!(
+            trace.iter().filter(|&&event| event == Mount(slot)).count(),
+            1
+        );
+    }
+    assert_eq!(runtime.tree().element_with_key(&first), Some(first_element));
+    assert!(!trace.contains(&Drop(0)));
+    assert_eq!(runtime.tree().element_exists(second_element), keep_second);
+    assert_eq!(trace.contains(&Drop(1)), !keep_second);
+}
+
+#[test]
+fn repeated_swaps_move_both_parked_global_keys_without_losing_either_state() {
+    verify_repeated_swaps(true);
+}
+
+#[test]
+fn repeated_swaps_park_the_retained_key_but_dispose_the_non_retained_key() {
+    verify_repeated_swaps(false);
+}

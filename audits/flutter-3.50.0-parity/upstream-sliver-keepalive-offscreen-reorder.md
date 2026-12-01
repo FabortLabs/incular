@@ -39,3 +39,13 @@ child removal. They check actual paint order after each update, stable element
 identity and a single mount for each surviving key, disposal of unkeyed state
 on a slot change, and disposal of the removed key without losing the other
 one. All nine tests in the focused runtime target pass.
+
+## Repeated offscreen swaps
+
+The two unchanged upstream sequences at lines 156 and 200 and the
+matching native runtime sequences pass. After each swap the tests check
+the currently painted and exposed child, whether previously mounted
+keys are still live, and when the unkeyed child is disposed. Across the
+final swap both originally mounted GlobalKeys survive in case one; case
+two disposes the non-retained UniqueKey while preserving the retained
+GlobalKey. Each of the three children mounts exactly once.
