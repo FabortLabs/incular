@@ -309,3 +309,61 @@ fn the_mounted_viewport_interprets_cache_extent_as_viewport_dimensions() {
         12
     );
 }
+
+#[test]
+fn a_tap_after_a_settled_fling_reaches_the_new_cell_without_moving_the_view() {
+    let hits = Rc::new(RefCell::new(Vec::new()));
+    let delegate = TwoDimensionalChildDelegate::new(101, 101, {
+        let hits = hits.clone();
+        move |cell| {
+            let hits = hits.clone();
+            Some(Widget::from(
+                GestureDetector::new(SizedBox::square(CELL).child(Text::new(format!("{cell:?}"))))
+                    .on_tap_up(move |_| hits.borrow_mut().push(cell)),
+            ))
+        }
+    });
+    let mut view = TwoDimensionalScrollView::new(delegate, CELL, CELL);
+    view.scrollable_mut()
+        .set_diagonal_drag_behavior(DiagonalDragBehavior::Free);
+    let x = view.scrollable().horizontal_controller();
+    let y = view.scrollable().vertical_controller();
+    let root = Widget::environment_scope(
+        TargetPlatform::Android,
+        Directionality::new(TextDirection::Ltr, view).into(),
+    );
+    let mut contact = Contact {
+        runtime: Runtime::new(root).unwrap(),
+        start: Instant::now(),
+        last_time: 0,
+        pointer: 0,
+    };
+    contact.frame(0);
+    assert!(hits.borrow().is_empty());
+    assert_eq!((x.offset(), y.offset()), (0., 0.));
+    let hit_point = Offset::new(90., 90.);
+    contact.tap(hit_point);
+    assert_eq!(*hits.borrow(), [ChildVicinity::new(0, 0)]);
+    contact.fling(false);
+    assert_eq!(*hits.borrow(), [ChildVicinity::new(0, 0)]);
+    assert_eq!((x.offset(), x.activity_velocity()), (0., 0.));
+    assert!(y.offset() > 170. && y.activity_velocity() > 1500.);
+    for _ in 0..250 {
+        if y.activity_velocity() == 0. {
+            break;
+        }
+        contact.frame(16);
+    }
+    let settled = y.offset();
+    assert!(settled > 800., "settled at {settled}");
+    assert_eq!((x.activity_velocity(), y.activity_velocity()), (0., 0.));
+    assert_eq!(*hits.borrow(), [ChildVicinity::new(0, 0)]);
+    contact.tap(hit_point);
+    assert_eq!(
+        *hits.borrow(),
+        [ChildVicinity::new(0, 0), ChildVicinity::new(0, 4)],
+        "offset {settled} before tap"
+    );
+    assert_eq!((x.offset(), y.offset()), (0., settled));
+    assert_eq!((x.activity_velocity(), y.activity_velocity()), (0., 0.));
+}

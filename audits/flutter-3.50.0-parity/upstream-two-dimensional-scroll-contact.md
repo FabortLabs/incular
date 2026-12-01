@@ -85,3 +85,15 @@ All seven pinned originals and five focused Rust cases passed.
 
 Reference: `packages/flutter/lib/src/widgets/scrollable.dart`,
 `_HorizontalInnerDimension.setCanDrag` at the pinned revision.
+
+## First contact after a settled fling
+
+The unchanged Flutter original at :557 and the native runtime each
+tap cell (0,0), fling only vertically, and verify that the fling does
+not tap a child. Before settling, the vertical position has passed
+170 px with velocity over 1,500 px/s and the horizontal position remains
+at zero. After the velocity reaches zero and the view has passed
+800 px, the next tap immediately goes to the now-visible cell (0,4).
+Both positions and both zero velocities stay unchanged by the contact.
+This is distinct from the earlier case where a tap interrupts a still
+moving viewport and must not yet reach a child.
