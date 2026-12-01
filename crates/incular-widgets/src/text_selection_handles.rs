@@ -263,6 +263,8 @@ pub struct TextSelectionHandlesState {
     revision: RefCell<Rc<Cell<u64>>>,
     magnifier: RefCell<Option<Rc<crate::magnifier::TextMagnifierState>>>,
     individual_fades: RefCell<Option<(HandleFade, HandleFade)>>,
+    #[cfg(debug_assertions)]
+    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
 }
 
 impl RetainedState for TextSelectionHandlesState {
@@ -282,6 +284,10 @@ impl TextSelectionHandlesState {
             magnifier: RefCell::new(None),
             individual_fades: RefCell::new(None),
             revision: RefCell::new(revision),
+            #[cfg(debug_assertions)]
+            _allocation: incular_core::memory::allocations::ObjectLifetime::new_if_observed(
+                "widgets", "TextSelectionOverlay",
+            ),
         }
     }
 

@@ -7841,3 +7841,4 @@ packages/flutter/test/widgets/text_selection_test.dart	1590	can change handle pa
 packages/flutter/test/widgets/text_selection_test.dart	1659	can trigger selection handle drag	paired-match	upstream-selection-overlay-handles.md#standalone-drag-callbacks
 packages/flutter/test/widgets/text_selection_test.dart	762	test TextSelectionGestureDetectorBuilder shows spell check toolbar on single tap on Android	paired-match	upstream-spell-check.md#selection-gestures-on-android-and-ios
 packages/flutter/test/widgets/text_selection_test.dart	782	test TextSelectionGestureDetectorBuilder shows spell check toolbar on single tap on iOS if word misspelled and text selection toolbar on additional taps	paired-match	upstream-spell-check.md#selection-gestures-on-android-and-ios
+packages/flutter/test/widgets/text_selection_test.dart	2040	dispatches memory events	paired-match	upstream-selection-overlay-handles.md#embedded-editable-overlay-lifetime

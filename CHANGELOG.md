@@ -16,6 +16,7 @@ a version and date when publishing.
 
 - Debug allocation observers report separate widget scroll activity and
   drag-contact lifetimes, including disposal on interruption or teardown.
+  Editable selection overlays report their retained lifetime too.
 
 - `ScrollController::animate_with_simulation` drives a mounted position
   from a custom time-based simulation and returns its completion. A

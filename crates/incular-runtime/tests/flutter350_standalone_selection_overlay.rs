@@ -197,3 +197,55 @@ fn standalone_handle_drag_callbacks_keep_logical_endpoint_and_global_positions()
     }
     assert_eq!(trace.borrow().len(), 6);
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn the_embedded_text_selection_overlay_lives_until_the_editor_is_unmounted() {
+    use incular_core::memory::allocations::{MemoryAllocations, ObjectEventKind};
+    use incular_text::TextEditingController;
+    use incular_widgets::EditableText;
+    use std::{cell::RefCell, rc::Rc};
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let capture = events.clone();
+    let _listener = MemoryAllocations::current().add_listener(move |notice| {
+        if notice.library == "widgets" && notice.class_name == "TextSelectionOverlay" {
+            capture.borrow_mut().push(notice);
+        }
+    });
+
+    let controller = TextEditingController::with_text("mounted editor");
+    let view = |text: Option<&str>| {
+        let child = if let Some(text) = text {
+            Widget::from(
+                EditableText::new(controller.clone())
+                    .text_direction(TextDirection::Ltr)
+                    .placeholder(text)
+                    .selection_handle_builder(|_, _| SizedBox::square(10.).into()),
+            )
+        } else {
+            SizedBox::shrink().into()
+        };
+        incular_widgets::Center::new(child).into()
+    };
+    let mut runtime = Runtime::new(view(Some("old"))).unwrap();
+    paint(&mut runtime);
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(events.borrow()[0].kind, ObjectEventKind::Created);
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, view(Some("new"))).unwrap();
+    paint(&mut runtime);
+    assert_eq!(
+        events.borrow().len(),
+        1,
+        "ordinary editor updates retain the allocation"
+    );
+
+    runtime.schedule_update(root, view(None)).unwrap();
+    paint(&mut runtime);
+    let events = events.borrow();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].kind, ObjectEventKind::Disposed);
+    assert_eq!(events[0].id, events[1].id);
+}

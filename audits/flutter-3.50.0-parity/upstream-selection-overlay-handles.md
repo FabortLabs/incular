@@ -57,3 +57,18 @@ without selecting or moving another endpoint. Mouse pointer events
 are not registered for this drag, matching the reference recognizer's
 touch, stylus, and unknown-device filter. Three standalone tests
 and 26 adjacent editor handle tests pass.
+
+## Embedded editable overlay lifetime
+
+Flutter's legacy `TextSelectionOverlay` registration at :2040
+creates and disposes one observed object. The native counterpart
+records the same debug class name and one create/dispose identity
+for the embedded editor's retained handle state. Updating an
+ordinary editor property does not recreate its overlay; removing
+the editor from its retained parent disposes it once. No allocation
+metadata is created without observers or in release builds. This
+compares the diagnostic lifetime contract rather than maintaining
+Dart's separate deprecated wrapper constructor.
+
+All four standalone/embedded lifetime and geometry comparisons
+and 26 neighboring editor handle checks pass.
