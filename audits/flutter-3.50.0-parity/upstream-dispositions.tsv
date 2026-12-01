@@ -8224,3 +8224,8 @@ packages/flutter/test/widgets/animated_switcher_test.dart	159	AnimatedSwitcher d
 packages/flutter/test/widgets/animated_switcher_test.dart	191	AnimatedSwitcher uses custom transitions.	paired-match	upstream-animated-switcher-lifecycle.md
 packages/flutter/test/widgets/animated_switcher_test.dart	240	AnimatedSwitcher doesn't reset state of the children in transitions.	paired-match	upstream-animated-switcher-lifecycle.md
 packages/flutter/test/widgets/animated_switcher_test.dart	293	AnimatedSwitcher updates widgets without animating if they are isomorphic.	paired-match	upstream-animated-switcher-lifecycle.md
+packages/flutter/test/widgets/animated_align_test.dart	9	AnimatedAlign.debugFillProperties	paired-match	upstream-animated-alignment-direction.md
+packages/flutter/test/widgets/animated_align_test.dart	150	AnimatedAlign does not crash at zero area	paired-match	upstream-animated-alignment-direction.md
+packages/flutter/test/widgets/animated_positioned_test.dart	23	AnimatedPositioned - basics (VISUAL)	partial-match	upstream-animated-positioned.md
+packages/flutter/test/widgets/animated_positioned_test.dart	111	AnimatedPositionedDirectional - basics (LTR)	partial-match	upstream-animated-positioned.md
+packages/flutter/test/widgets/animated_positioned_test.dart	203	AnimatedPositionedDirectional - basics (RTL)	partial-match	upstream-animated-positioned.md

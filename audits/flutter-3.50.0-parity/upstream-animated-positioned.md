@@ -6,8 +6,13 @@ explicit width to a trailing edge, and the zero-area directional case.
 Interrupted and variable-switching cases run in physical, LTR, and RTL
 coordinates. The native tests check retained identity, sizes and world-space
 positions at every pinned sample, including the immediate 100→700 width
-jump while the top edge keeps animating. The three remaining original basics
-cases also assert Dart render-tree diagnostic snapshots and are not counted.
+jump while the top edge keeps animating. The three original basics cases
+also passed against Flutter, and the native mounted comparison matches
+resolved parent data and world-space bounds before change, at the start,
+after one second, and after two seconds in physical, LTR and RTL mode.
+These are partial matches because the originals also assert Dart-private
+render-tree diagnostic snapshots. The focused native target now passes 13
+tests, including the previous eleven cases.
 
 `AnimatedPositioned::from_rect` now copies all four inputs and leaves right
 and bottom unset. One-line diagnostics and accessors expose the configured

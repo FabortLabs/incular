@@ -276,3 +276,107 @@ fn directional_vertical_edges_and_height_cannot_all_be_set() {
             .height(3.),
     );
 }
+
+#[test]
+fn childless_animated_alignment_has_useful_diagnostics_and_lays_out_at_zero_area() {
+    use incular_animation::Curve;
+    use incular_config::Alignment;
+    use incular_widgets::AnimatedAlign;
+
+    let descriptor =
+        AnimatedAlign::without_child(Alignment::TOP_CENTER, Duration::from_millis(200))
+            .curve(Curve::Ease);
+    let description = format!("{descriptor:?}");
+    assert!(description.starts_with("AnimatedAlign"));
+    assert!(description.contains("alignment") && description.contains("200ms"));
+    assert!(!description.contains('\n'));
+
+    let key = Key::from("zero animated align");
+    let ch = Widget::from(AnimatedAlign::without_child(
+        Alignment::BOTTOM_CENTER,
+        Duration::from_millis(50),
+    ))
+    .with_key(key.clone());
+    let mut scene = Scene::mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            Center::new(SizedBox::shrink().child(ch)),
+        )
+        .into(),
+    );
+    for sample in [0, 25, 50, 66] {
+        scene.frame(sample);
+        assert_eq!(scene.bounds(&key).size, Size::ZERO);
+    }
+}
+
+#[test]
+fn timed_position_and_size_updates_publish_the_resolved_parent_data() {
+    use incular_widgets::Container;
+    for (coordinates, rtl) in [
+        (Coordinates::Physical, false),
+        (Coordinates::Ltr, false),
+        (Coordinates::Rtl, true),
+    ] {
+        let key = Key::from("basic positioned child");
+        let scene = |left, top, width, height| {
+            let child = Widget::from(Container::new()).with_key(key.clone());
+            let declared: Widget = match coordinates {
+                Coordinates::Physical => AnimatedPositioned::new(DURATION, child)
+                    .left(left)
+                    .top(top)
+                    .width(width)
+                    .height(height)
+                    .into(),
+                _ => AnimatedPositionedDirectional::new(DURATION, child)
+                    .start(left)
+                    .top(top)
+                    .width(width)
+                    .height(height)
+                    .into(),
+            };
+            let stack = Stack::new([declared]);
+            Directionality::new(
+                if rtl {
+                    TextDirection::Rtl
+                } else {
+                    TextDirection::Ltr
+                },
+                stack,
+            )
+            .into()
+        };
+        let mut mounted = Scene::mount(scene(50., 30., 70., 110.));
+        let stable = mounted.tree.element_with_key(&key).unwrap();
+        let check = |mounted: &Scene, left, top, width, height| {
+            assert_eq!(mounted.tree.element_with_key(&key), Some(stable));
+            let r = mounted.bounds(&key);
+            let effective = if rtl { VIEW.width - left - width } else { left };
+            assert_eq!(
+                r,
+                Rect::from_origin_size(Offset::new(effective, top), Size::new(width, height))
+            );
+            let data = mounted.tree.stack_parent_data(stable).unwrap();
+            assert_eq!(data.offset, r.origin);
+            assert_eq!(data.positioning.width, Some(width));
+            assert_eq!(data.positioning.height, Some(height));
+            assert_eq!(data.positioning.top, Some(top));
+            if rtl {
+                assert_eq!(data.positioning.right, Some(left));
+                assert_eq!(data.positioning.left, None);
+            } else {
+                assert_eq!(data.positioning.left, Some(left));
+                assert_eq!(data.positioning.right, None);
+            }
+        };
+        check(&mounted, 50., 30., 70., 110.);
+        mounted.frame(1_000);
+        check(&mounted, 50., 30., 70., 110.);
+        mounted.update(scene(37., 31., 59., 71.), 1_000);
+        check(&mounted, 50., 30., 70., 110.);
+        mounted.frame(2_000);
+        check(&mounted, 43.5, 30.5, 64.5, 90.5);
+        mounted.frame(3_000);
+        check(&mounted, 37., 31., 59., 71.);
+    }
+}

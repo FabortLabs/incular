@@ -752,6 +752,18 @@ pub struct AnimatedAlign {
     timing: ImplicitTiming,
 }
 
+impl std::fmt::Debug for AnimatedAlign {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnimatedAlign")
+            .field("alignment", &self.alignment)
+            .field("width_factor", &self.width_factor)
+            .field("height_factor", &self.height_factor)
+            .field("duration", &self.timing.duration)
+            .field("curve", &self.timing.curve)
+            .finish()
+    }
+}
+
 impl AnimatedAlign {
     /// Accepts an [`Alignment`] or an [`incular_config::AlignmentDirectional`], which follows
     /// the text direction.
@@ -766,6 +778,21 @@ impl AnimatedAlign {
             width_factor: None,
             height_factor: None,
             child: Some(child.into()),
+            timing: ImplicitTiming::new(duration),
+        }
+    }
+
+    /// Creates the Flutter default of an alignment widget with no child.
+    #[must_use]
+    pub fn without_child(
+        alignment: impl Into<AlignmentGeometry>,
+        duration: Duration,
+    ) -> Self {
+        Self {
+            alignment: alignment.into(),
+            width_factor: None,
+            height_factor: None,
+            child: None,
             timing: ImplicitTiming::new(duration),
         }
     }
