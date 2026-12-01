@@ -7635,3 +7635,8 @@ packages/flutter/test/widgets/router_test.dart	47	Router respects update order	p
 packages/flutter/test/widgets/router_test.dart	1500	RouterInformationParser can look up dependencies and reparse	paired-match	upstream-router-context.md
 packages/flutter/test/widgets/router_test.dart	1553	RouterInformationParser can look up dependencies without reparsing	paired-match	upstream-router-context.md
 packages/flutter/test/widgets/router_test.dart	1608	Looks up dependencies in RouterDelegate does not trigger re-parsing	paired-match	upstream-router-context.md
+packages/flutter/test/widgets/router_test.dart	261	PopNavigatorRouterDelegateMixin works	paired-match	upstream-router-navigator-dispatch.md
+packages/flutter/test/widgets/router_test.dart	322	Nested routers back button dispatcher works	paired-match	upstream-router-navigator-dispatch.md
+packages/flutter/test/widgets/router_test.dart	374	Nested router back button dispatcher works for multiple children	paired-match	upstream-router-navigator-dispatch.md
+packages/flutter/test/widgets/router_test.dart	464	ChildBackButtonDispatcher can be replaced without calling the takePriority	paired-match	upstream-router-navigator-dispatch.md
+packages/flutter/test/widgets/router_test.dart	1407	`didUpdateWidget` test	paired-match	upstream-router-navigator-dispatch.md
