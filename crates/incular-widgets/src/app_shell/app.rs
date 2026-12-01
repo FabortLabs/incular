@@ -1381,7 +1381,7 @@ impl WidgetsApp {
         if self.show_checked_mode_banner {
             child = CheckedModeBanner::new(child).into();
         }
-        child
+        crate::SharedAppData::new(child).into()
     }
 
     fn supports_resolved_locale(&self, locale: &Locale) -> bool {

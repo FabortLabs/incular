@@ -144,6 +144,20 @@ impl SharedAppData {
             .expect("SharedAppData.getValue needs a SharedAppData ancestor")
             .get_value(key, init)
     }
+
+    /// Updates the nearest store without making this context a key reader.
+    ///
+    /// # Panics
+    /// Panics without a `SharedAppData` ancestor.
+    pub fn set_value<V: PartialEq + 'static>(
+        context: &BuildContext<'_>,
+        key: impl Into<SharedAppDataKey>,
+        value: V,
+    ) {
+        Self::of(context)
+            .expect("SharedAppData.setValue needs a SharedAppData ancestor")
+            .set_value(key, value);
+    }
 }
 
 struct SharedAppDataState(Rc<SharedAppDataStore>);
@@ -154,12 +168,9 @@ impl RetainedState for SharedAppDataState {
 
 impl From<SharedAppData> for Widget {
     fn from(value: SharedAppData) -> Self {
-        Widget::retained_builder(
+        Widget::mount_scoped_builder(
             |_| SharedAppDataState(Rc::new(SharedAppDataStore::default())),
-            move |state, _, _| {
-                Widget::shared_environment_scope(state.0.clone(), value.child.clone())
-            },
-            false,
+            move |state, _| Widget::shared_environment_scope(state.0.clone(), value.child.clone()),
         )
     }
 }
