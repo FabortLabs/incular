@@ -390,10 +390,13 @@ fn ios_touch_spelling_tap_selects_the_word_and_toggles_but_mouse_only_moves_the_
     layout(&mut runtime);
 
     let start = Instant::now();
-    for (index, (kind, showing)) in [
-        (PointerDeviceKind::Touch, true),
-        (PointerDeviceKind::Touch, false),
-        (PointerDeviceKind::Mouse, false),
+    let mut initial_spell_builds = 0;
+    for (index, (kind, spelling, toolbar)) in [
+        (PointerDeviceKind::Touch, true, None),
+        (PointerDeviceKind::Touch, false, Some(false)),
+        (PointerDeviceKind::Touch, false, Some(true)),
+        (PointerDeviceKind::Touch, false, Some(false)),
+        (PointerDeviceKind::Mouse, false, Some(false)),
     ]
     .into_iter()
     .enumerate()
@@ -428,9 +431,14 @@ fn ios_touch_spelling_tap_selects_the_word_and_toggles_but_mouse_only_moves_the_
             .run_frame_at(Constraints::tight(Size::new(300., 40.)), at)
             .unwrap();
         let state = runtime.tree().text_field_toolbar_state(field).unwrap();
-        assert_eq!(state.is_spell_check_showing(), showing);
-        if !showing {
-            assert!(!state.is_showing());
+        assert_eq!(state.is_spell_check_showing(), spelling, "tap {index}");
+        assert_eq!(runtime.focused_element(), Some(field));
+        if let Some(toolbar) = toolbar {
+            assert_eq!(state.is_showing(), toolbar, "tap {index}");
+            assert_eq!(shown.borrow().len(), initial_spell_builds);
+        } else {
+            initial_spell_builds = shown.borrow().len();
+            assert!(initial_spell_builds > 0);
         }
         if kind == PointerDeviceKind::Touch {
             assert_eq!(controller.selection().range().as_range(), 0..4);
