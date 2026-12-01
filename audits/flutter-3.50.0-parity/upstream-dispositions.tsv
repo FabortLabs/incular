@@ -7547,3 +7547,5 @@ packages/flutter/test/widgets/animated_grid_test.dart	295	remove	paired-match	up
 packages/flutter/test/widgets/animated_grid_test.dart	375	removeAll	paired-match	upstream-animated-grid-mutations.md
 packages/flutter/test/widgets/animated_grid_test.dart	426	works in combination with other slivers	paired-match	upstream-animated-grid-mutations.md
 packages/flutter/test/widgets/animated_grid_test.dart	559	AnimatedGrid.of() and maybeOf called with a context that does not contain AnimatedGrid	paired-mismatch	upstream-animated-grid-viewport.md#ancestor-state-lookup
+packages/flutter/test/widgets/animated_grid_test.dart	11	SliverAnimatedGrid.builder respects findChildIndexCallback	paired-match	upstream-animated-grid-mutations.md#keyed-tile-lookup-during-delegate-replacement-and-removal
+packages/flutter/test/widgets/animated_grid_test.dart	485	passes correctly derived index of findChildIndexCallback to the inner SliverChildBuilderDelegate	paired-match	upstream-animated-grid-mutations.md#keyed-tile-lookup-during-delegate-replacement-and-removal

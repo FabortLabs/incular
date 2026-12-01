@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EdgeInsetsGeometry, ScrollCacheExtent, SliverPadding, SliverSafeArea};
+use crate::{EdgeInsetsGeometry, ScrollCacheExtent, SliverGridRegularTileLayout, SliverPadding, SliverSafeArea, tree::Key};
 use incular_config::Clip;
 
 const DEFAULT_ANIMATION_DURATION: Duration = Duration::from_millis(300);
@@ -660,6 +660,8 @@ pub type AnimatedGridController = AnimatedCollectionController;
 /// Insertion and removal controller for [`SliverAnimatedGrid`].
 pub type SliverAnimatedGridController = AnimatedCollectionController;
 
+type FindGridChildIndex = Rc<dyn Fn(&Key) -> Option<usize>>;
+
 #[derive(Clone)]
 enum CollectionLayout {
     List,
@@ -673,6 +675,7 @@ struct AnimatedCollectionSliver {
     removed_builder: Option<AnimatedRemovedItemBuilder>,
     layout: CollectionLayout,
     scale_list_extents: bool,
+    find_grid_child_index: Option<FindGridChildIndex>,
 }
 
 impl AnimatedCollectionSliver {
@@ -687,6 +690,7 @@ impl AnimatedCollectionSliver {
             removed_builder,
             layout: CollectionLayout::List,
             scale_list_extents: false,
+            find_grid_child_index: None,
         }
     }
 
@@ -702,6 +706,7 @@ impl AnimatedCollectionSliver {
             removed_builder,
             layout: CollectionLayout::Grid(delegate),
             scale_list_extents: false,
+            find_grid_child_index: None,
         }
     }
 
@@ -712,6 +717,7 @@ impl AnimatedCollectionSliver {
             self.removed_builder.clone(),
             self.layout.clone(),
             self.scale_list_extents,
+            self.find_grid_child_index.clone(),
         )
     }
 }
@@ -739,9 +745,16 @@ struct AnimatedListScope(AnimatedListController);
 #[derive(Clone)]
 struct AnimatedGridScope(AnimatedGridController);
 
-struct AnimatedCollectionRenderSliver {
+struct GridKeyRemap {
+    find_index: FindGridChildIndex,
+    rendered_keys: Vec<Key>,
+    delegate_replaced: bool,
+}
+
+pub(crate) struct AnimatedCollectionRenderSliver {
     controller: AnimatedCollectionController,
     list_scope: Option<Rc<AnimatedListScope>>,
+    grid_keys: Option<GridKeyRemap>,
     builder: AnimatedItemBuilder,
     removed_builder: Option<AnimatedRemovedItemBuilder>,
     layout: CollectionLayout,
@@ -761,6 +774,7 @@ impl AnimatedCollectionRenderSliver {
         removed_builder: Option<AnimatedRemovedItemBuilder>,
         layout: CollectionLayout,
         scale_list_extents: bool,
+        find_grid_child_index: Option<FindGridChildIndex>,
     ) -> Self {
         let count = controller.physical_item_count();
         let list_scope = matches!(&layout, CollectionLayout::List)
@@ -768,6 +782,11 @@ impl AnimatedCollectionRenderSliver {
         Self {
             controller,
             list_scope,
+            grid_keys: find_grid_child_index.map(|find_index| GridKeyRemap {
+                find_index,
+                rendered_keys: Vec::new(),
+                delegate_replaced: false,
+            }),
             builder,
             removed_builder,
             layout,
@@ -781,8 +800,25 @@ impl AnimatedCollectionRenderSliver {
         }
     }
 
-    fn sync_entries(&mut self) {
+    pub(crate) fn adopt_grid_keys(&mut self, retained: &Self) {
+        if let (Some(fresh), Some(old)) = (&mut self.grid_keys, &retained.grid_keys) {
+            fresh.rendered_keys.clone_from(&old.rendered_keys);
+            fresh.delegate_replaced = true;
+        }
+    }
+
+    fn sync_entries(&mut self) -> bool {
         let next_entries = self.controller.entries();
+        let remap = self.grid_keys.as_mut().is_some_and(|keys| {
+            std::mem::take(&mut keys.delegate_replaced)
+                || self
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.id, entry.index, entry.is_outgoing()))
+                    .ne(next_entries
+                        .iter()
+                        .map(|entry| (entry.id, entry.index, entry.is_outgoing())))
+        });
         let next_ids = next_entries
             .iter()
             .map(|entry| entry.id)
@@ -808,6 +844,7 @@ impl AnimatedCollectionRenderSliver {
                 .expect("structure revision exhausted");
         }
         self.entries = next_entries;
+        remap
     }
 
     fn widget_for(&self, entry: AnimatedItem) -> Widget {
@@ -916,11 +953,11 @@ impl AnimatedCollectionRenderSliver {
     }
 
     fn grid_layout(
-        &self,
+        &mut self,
         constraints: SliverConstraints,
-        delegate: &SliverGridDelegate,
+        layout: SliverGridRegularTileLayout,
+        remap: bool,
     ) -> SliverLayout {
-        let layout = delegate.get_layout(constraints);
         let count = self.entries.len();
         let scroll_extent = layout.compute_max_scroll_offset(count);
         let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
@@ -935,6 +972,22 @@ impl AnimatedCollectionRenderSliver {
             count
         };
         let mut positions: Vec<_> = (first..end).collect();
+        if remap
+            && let Some(keys) = &self.grid_keys
+            && !keys.rendered_keys.is_empty()
+        {
+            // The callback returns a live data index, not the physical grid
+            // slot. Active outgoing animations still occupy their old slots.
+            let live_positions: Vec<_> = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, entry)| (!entry.is_outgoing()).then_some(i))
+                .collect();
+            positions.extend(keys.rendered_keys.iter().filter_map(|key| {
+                (keys.find_index)(key).and_then(|index| live_positions.get(index).copied())
+            }));
+        }
         positions.extend(
             self.entries
                 .iter()
@@ -943,7 +996,7 @@ impl AnimatedCollectionRenderSliver {
         );
         positions.sort_unstable();
         positions.dedup();
-        let children = positions
+        let children: Vec<_> = positions
             .into_iter()
             .filter_map(|position| {
                 let entry = *self.entries.get(position)?;
@@ -960,6 +1013,17 @@ impl AnimatedCollectionRenderSliver {
                 })
             })
             .collect();
+        if let Some(keys) = &mut self.grid_keys {
+            keys.rendered_keys.clear();
+            keys.rendered_keys.extend(children.iter().filter_map(|child| {
+                let entry = &self.entries[self.positions_by_id[&child.id.0]];
+                if entry.is_outgoing() {
+                    None
+                } else {
+                    child.widget.key().cloned()
+                }
+            }));
+        }
         SliverLayout {
             geometry: SliverGeometry::from_scroll_extent(constraints, scroll_extent),
             children,
@@ -970,11 +1034,18 @@ impl AnimatedCollectionRenderSliver {
 
 impl RenderSliver for AnimatedCollectionRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        self.sync_entries();
+        let remap = self.sync_entries();
         match &self.layout {
             CollectionLayout::List => self.list_layout(constraints),
-            CollectionLayout::Grid(delegate) => self.grid_layout(constraints, delegate),
+            CollectionLayout::Grid(delegate) => {
+                let tile_layout = delegate.get_layout(constraints);
+                self.grid_layout(constraints, tile_layout, remap)
+            }
         }
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 
     fn child_count(&self) -> Option<usize> {
@@ -1627,6 +1698,17 @@ impl SliverAnimatedGrid {
     #[must_use]
     pub fn delegate(&self) -> &SliverGridDelegate {
         &self.delegate
+    }
+
+    /// Maps a retained tile key to its current live-item index.
+    /// The mapping excludes tiles retained solely for removal animation.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&Key) -> Option<usize> + 'static,
+    ) -> Self {
+        self.collection.find_grid_child_index = Some(Rc::new(callback));
+        self
     }
 
     #[must_use]

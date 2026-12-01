@@ -26,3 +26,14 @@ mutation controller in isolation.
 - With two real 100 px list rows before the grid, the grid stays at
   y=200 during append and reverse animation. Its first surviving tile
   occupies x=100 halfway through removal and x=0 after settling.
+
+## Keyed tile lookup during delegate replacement and removal
+
+Pinned originals :11 and :485 also passed. Replacing the delegate
+looks up keys that were actually built, and does not eagerly build
+the new tail. During a simultaneous removal and reorder from
+0,1,2,3 to 3,1,2, the resolver sees the new logical indices, while the
+column calculation accounts for the still-outgoing slot. The retained
+elements for 3, 1, and 2 keep the same runtime identities both at the
+halfway frame and after the outgoing tile is disposed. The callback
+has no mount-time or animation-only lookup cost.

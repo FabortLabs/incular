@@ -29,6 +29,7 @@ mod keep_alive;
 mod keep_alive_client;
 mod tree_sliver;
 
+pub(crate) use animated::AnimatedCollectionRenderSliver;
 pub use animated::{
     AnimatedGrid, AnimatedGridController, AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase,
     AnimatedList, AnimatedListController, AnimatedRemovedItemBuilder, SliverAnimatedGrid,

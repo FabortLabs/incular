@@ -314,3 +314,85 @@ fn grid_mutations_preserve_the_extent_of_a_preceding_sliver() {
     columns(&runtime, &[0, 1, 2]);
     assert_eq!(bounds(&runtime, 0).unwrap().origin.y, 200.);
 }
+
+#[test]
+fn replacement_grid_delegates_look_up_previous_keys_without_eager_building() {
+    use std::cell::Cell;
+
+    let looked_up = Rc::new(Cell::new(0));
+    let build = |count| {
+        let grid = SliverAnimatedGrid::new(
+            count,
+            SliverGridDelegate::max_cross_axis_extent(100.)
+                .main_axis_spacing(10.)
+                .cross_axis_spacing(10.),
+            tile,
+        )
+        .find_child_index_callback({
+            let looked_up = looked_up.clone();
+            move |_| {
+                looked_up.set(looked_up.get() + 1);
+                None
+            }
+        });
+        let grid: Box<dyn Sliver> = Box::new(grid);
+        Directionality::new(TextDirection::Ltr, CustomScrollView::new([grid])).into()
+    };
+    let mut runtime = Runtime::new(build(7)).unwrap();
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    assert_eq!(looked_up.get(), 0);
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, build(77)).unwrap();
+    frame(&mut runtime, at + Duration::from_millis(1));
+    assert!(looked_up.get() > 0);
+    assert!(bounds(&runtime, 0).is_some());
+    assert!(bounds(&runtime, 76).is_none());
+}
+
+#[test]
+fn a_logical_key_lookup_keeps_state_when_an_outgoing_slot_precedes_reordered_tiles() {
+    let live = Rc::new(RefCell::new(vec![0, 1, 2, 3]));
+    let lookups = Rc::new(RefCell::new(Vec::new()));
+    let controller = SliverAnimatedGridController::with_duration(4, STEP);
+    let grid = SliverAnimatedGrid::new(4, SliverGridDelegate::max_cross_axis_extent(100.), {
+        let live = live.clone();
+        move |index| tile(live.borrow()[index])
+    })
+    .controller(controller.clone())
+    .find_child_index_callback({
+        let live = live.clone();
+        let lookups = lookups.clone();
+        move |key| {
+            let Key::Value(item) = key else { return None };
+            let index = live.borrow().iter().position(|&v| v as u64 == *item);
+            lookups.borrow_mut().push((*item, index));
+            index
+        }
+    });
+    let mut runtime = mounted(grid);
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    let id = |runtime: &Runtime, key| runtime.tree().element_with_key(&Key::Value(key));
+    let original = [id(&runtime, 1), id(&runtime, 2), id(&runtime, 3)];
+    assert!(original.iter().all(Option::is_some));
+    assert!(lookups.borrow().is_empty());
+
+    let at = at + STEP;
+    controller.remove_at_with_builder_and_duration(0, at, STEP, |_| tile(70));
+    live.replace(vec![3, 1, 2]);
+    frame(&mut runtime, at + Duration::from_millis(50));
+    assert!(lookups.borrow().contains(&(3, Some(0))));
+    assert!(lookups.borrow().contains(&(0, None)));
+    columns(&runtime, &[70, 3, 1, 2]);
+    for key in 1..=3 {
+        assert_eq!(id(&runtime, key), original[key as usize - 1]);
+    }
+
+    frame(&mut runtime, at + STEP + Duration::from_millis(1));
+    columns(&runtime, &[3, 1, 2]);
+    assert!(bounds(&runtime, 70).is_none());
+    for key in 1..=3 {
+        assert_eq!(id(&runtime, key), original[key as usize - 1]);
+    }
+}
