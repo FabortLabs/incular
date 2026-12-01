@@ -221,14 +221,18 @@ impl WgpuRenderer {
         self.shared.release_glyph_frame_protection();
 
         let target = rasterized.map_err(|error| error.to_string())?;
+        Ok(self.owned_layer_image(target))
+    }
+
+    fn owned_layer_image(&self, target: OffscreenTarget) -> LayerGpuImage {
         self.owned_layer_images.fetch_add(1, Ordering::Relaxed);
-        Ok(LayerGpuImage {
+        LayerGpuImage {
             target,
             ownership: self.owned_layer_images.clone(),
             device: self.device.clone(),
             #[cfg(not(incular_d3d11))]
             queue: self.queue.clone(),
-        })
+        }
     }
 
     /// Submits and reads a layer image in one native operation.
@@ -547,13 +551,8 @@ mod follower_source_cache {
             // so the test exercises reuse, not merely updated paint commands.
             let _ = tree.flatten();
             let scene = tree.record_offset_layer_for_image(root, area, 1.).unwrap();
-            LayerGpuImage {
-                target: renderer.raster_layer_image(&scene).unwrap(),
-                device: renderer.device.clone(),
-                queue: renderer.queue.clone(),
-            }
-            .read_rgba8()
-            .unwrap()
+            let target = renderer.raster_layer_image(&scene).unwrap();
+            renderer.owned_layer_image(target).read_rgba8().unwrap()
         };
         let pixel = |image: &CapturedFrame, x: u32| {
             let byte = ((20 * image.width + x) * 4) as usize;
