@@ -79,9 +79,8 @@ background. Additional native tests verify that painting, the follower
 link, scene bounds and cached clip culling all consume a changed leader
 offset in the same coordinate system.
 
-The perspective case at 319 is reference-only. The retained layer
-transform here is affine; replacing it with a 2D approximation would
-not preserve the reference's projective inside/outside tests.
+The perspective case at :319 now pairs; see Perspective annotation
+lookup below.
 
 ### AnnotatedRegion widget lowering
 
@@ -133,3 +132,22 @@ decide. Checks immediately to either side and at the trailing corner
 still return no hit. This adjusts annotation lookup, not painting,
 clipping coverage, or renderer culling. Authored cases are not counted
 as original registrations.
+
+## Perspective annotation lookup
+
+The pinned :319 and :399 cases passed. Both the live subtree query and
+the published scene query match the eight original inside/outside
+corner probes and local coordinates within the original 0.5% tolerance.
+Public AnnotatedRegion reports coordinates relative to its own offset;
+the original test-only layer reports the incoming point before that
+offset is removed. A change to a singular layer affects the live
+query immediately and the published query after flattening.
+
+Separate native controls verify successive XY unprojections through
+nested projection layers and a projected clip crossing the camera
+horizon. A miss outside the clip, a point at the horizon, and a
+behind-camera point do not absorb the opaque background result.
+Projection steps share reused scene storage; ordinary affine
+queries do not allocate per placement. Cross-plane links still
+publish affine positions and are not asserted here. All 35 focused
+annotation and retained invalidation checks passed.

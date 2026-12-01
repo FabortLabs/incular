@@ -2,7 +2,7 @@
 
 use std::{any::Any, sync::Arc};
 
-use incular_core::{Offset, Rect, Transform};
+use incular_core::{Matrix4, Offset, Point64, Rect, Transform};
 
 use super::{
     AnnotationSearchOptions, FillRule, FlattenedAnnotation, LayerId, LayerKind, LayerTree, Path,
@@ -10,7 +10,7 @@ use super::{
 };
 
 struct AnnotationPlacement {
-    world_to_local: Transform,
+    world_to_local: AnnotationInverse,
     region: Option<Rect>,
     options: AnnotationSearchOptions,
     clip: Option<usize>,
@@ -20,7 +20,7 @@ struct AnnotationPlacement {
 }
 
 struct AnnotationClip {
-    world_to_local: Transform,
+    world_to_local: AnnotationInverse,
     shape: AnnotationClipShape,
     parent: Option<usize>,
 }
@@ -30,6 +30,127 @@ enum AnnotationClipShape {
     RRect(RRect),
     Oval(Rect),
     Path(Arc<Path>, FillRule),
+}
+
+/// Affine transforms remain allocation-free. Each real projection owns one
+/// shared inverse step, because nested TransformLayers each operate on their
+/// child's flattened XY plane, not on one accumulated 3D volume.
+#[derive(Clone, Copy)]
+struct AnnotationTransform {
+    affine: Transform,
+    projection: Option<usize>,
+}
+
+struct AnnotationProjection {
+    parent: AnnotationTransform,
+    parent_inverse: AnnotationInverse,
+    local_to_parent: Matrix4,
+    parent_to_local: Matrix4,
+}
+
+struct AnnotationInverse {
+    affine: Transform,
+    projection: Option<usize>,
+}
+
+impl AnnotationTransform {
+    fn affine(affine: Transform) -> Self {
+        Self {
+            affine,
+            projection: None,
+        }
+    }
+
+    fn then(&self, local: Transform) -> Self {
+        Self {
+            affine: self.affine.then(local),
+            projection: self.projection,
+        }
+    }
+
+    fn projected(
+        &self,
+        matrix: Matrix4,
+        projections: &mut Vec<AnnotationProjection>,
+    ) -> Option<Self> {
+        if let Some(affine) = matrix.affine_xy_plane() {
+            return (matrix.columns()[15] > 0.).then(|| self.then(affine));
+        }
+        let projection = AnnotationProjection {
+            parent: *self,
+            parent_inverse: self.inverse()?,
+            local_to_parent: matrix,
+            parent_to_local: matrix.inverse_xy_plane()?,
+        };
+        let index = projections.len();
+        projections.push(projection);
+        Some(Self {
+            affine: Transform::IDENTITY,
+            projection: Some(index),
+        })
+    }
+
+    fn inverse(&self) -> Option<AnnotationInverse> {
+        Some(AnnotationInverse {
+            affine: self.affine.inverse()?,
+            projection: self.projection,
+        })
+    }
+
+    /// Unknown bounds at the camera horizon are not a miss. A query will
+    /// still check the exact inverse, local shape and positive visible W.
+    fn bounds(&self, local: Rect, projections: &[AnnotationProjection]) -> Option<Rect> {
+        let local = self.affine.try_transform_rect_bbox(local)?;
+        let Some(index) = self.projection else {
+            return Some(local);
+        };
+        let projection = &projections[index];
+        let parent = super::projective::projected_bounds(projection.local_to_parent, local, None)?;
+        projection.parent.bounds(parent, projections)
+    }
+}
+
+impl AnnotationInverse {
+    fn point(&self, world: Offset, projections: &[AnnotationProjection]) -> Option<Offset> {
+        let local = if self.projection.is_none() {
+            self.affine.transform_point(world)
+        } else {
+            let result = self.precise_point(
+                Point64::new(f64::from(world.x), f64::from(world.y)),
+                projections,
+            )?;
+            Offset::new(result.x as f32, result.y as f32)
+        };
+        (local.x.is_finite() && local.y.is_finite()).then_some(local)
+    }
+
+    fn precise_point(
+        &self,
+        world: Point64,
+        projections: &[AnnotationProjection],
+    ) -> Option<Point64> {
+        let local = if let Some(index) = self.projection {
+            let projection = &projections[index];
+            let parent = projection
+                .parent_inverse
+                .precise_point(world, projections)?;
+            let matrix = projection.parent_to_local;
+            let weights = matrix.columns();
+            let w = weights[3] * parent.x + weights[7] * parent.y + weights[15];
+            if !w.is_finite() || w <= 0. {
+                return None;
+            }
+            matrix.transform_point(parent)
+        } else {
+            world
+        };
+        let [a, b, c, d, tx, ty] = self.affine.to_kurbo().as_coeffs();
+        let local = Point64::new(
+            a * local.x + c * local.y + tx,
+            b * local.x + d * local.y + ty,
+        );
+        local.is_finite().then_some(local)
+    }
 }
 
 impl AnnotationClipShape {
@@ -48,6 +169,23 @@ impl AnnotationClipShape {
             Self::Path(path, rule) => path.contains(point, *rule),
         }
     }
+
+    fn bounds(&self) -> Option<Rect> {
+        match self {
+            Self::Rect(rect) | Self::Oval(rect) => Some(*rect),
+            Self::RRect(rrect) => Some(rrect.rect),
+            Self::Path(path, _) => path.tight_bounds(),
+        }
+    }
+}
+
+/// Preserves an available bound when only one of two shapes is bounded.
+/// A finite disjoint intersection is a miss instead of an unknown bound.
+fn intersect_bounds(a: Option<Rect>, b: Option<Rect>) -> Option<Option<Rect>> {
+    match (a, b) {
+        (Some(a), Some(b)) => a.intersection(b).map(Some),
+        _ => Some(a.or(b)),
+    }
 }
 
 #[derive(Default)]
@@ -57,6 +195,7 @@ pub(super) struct AnnotationScene {
     annotation_placements: Vec<AnnotationPlacement>,
     annotation_clips: Vec<AnnotationClip>,
     annotation_sites: Vec<usize>,
+    projections: Vec<AnnotationProjection>,
 }
 
 #[derive(Default)]
@@ -83,14 +222,16 @@ impl AnnotationScene {
         self.annotation_placements.clear();
         self.annotation_clips.clear();
         self.annotation_sites.clear();
+        self.projections.clear();
     }
 
     fn annotations_hit_clips(&self, mut clip: Option<usize>, point: Offset) -> bool {
         while let Some(index) = clip {
             let current = &self.annotation_clips[index];
             if !current
-                .shape
-                .contains(current.world_to_local.transform_point(point))
+                .world_to_local
+                .point(point, &self.projections)
+                .is_some_and(|local| current.shape.contains(local))
             {
                 return false;
             }
@@ -119,13 +260,11 @@ impl AnnotationScene {
                             && self.annotations_hit_clips(placement.clip, point)
                     })
                     .and_then(|value| {
-                        let local = placement.world_to_local.transform_point(point);
-                        (local.x.is_finite()
-                            && local.y.is_finite()
-                            && placement
-                                .region
-                                .is_none_or(|region| annotation_rect_contains(region, local)))
-                        .then_some((value, local - placement.options.offset))
+                        let local = placement.world_to_local.point(point, &self.projections)?;
+                        placement
+                            .region
+                            .is_none_or(|region| annotation_rect_contains(region, local))
+                            .then_some((value, local - placement.options.offset))
                     });
                 only_ancestors |= hit.is_some() && placement.options.opaque;
                 // An opaque hit skips its lower siblings, not the own
@@ -145,32 +284,40 @@ impl AnnotationScene {
         })
     }
 
-    pub(super) fn collect(
+    pub(super) fn collect(&mut self, tree: &LayerTree, id: LayerId, world_transform: Transform) {
+        self.collect_transformed(
+            tree,
+            id,
+            &AnnotationTransform::affine(world_transform),
+            None,
+            None,
+        );
+    }
+
+    fn collect_transformed(
         &mut self,
         tree: &LayerTree,
         id: LayerId,
-        world_transform: Transform,
-        clip: Option<(Rect, usize)>,
+        world_transform: &AnnotationTransform,
+        clip: Option<(Option<Rect>, usize)>,
         parent_site: Option<usize>,
     ) {
         let Some((kind, children)) = tree.layer(id) else {
             return;
         };
-        let visit_children = |scene: &mut Self, world, clip, site| {
+        let visit_children = |scene: &mut Self, world: &AnnotationTransform, clip, site| {
             for &child in children.iter().rev() {
-                scene.collect(tree, child, world, clip, site);
+                scene.collect_transformed(tree, child, world, clip, site);
             }
         };
         match kind {
             LayerKind::Transform { transform, .. } => {
                 let next = world_transform.then(*transform);
-                visit_children(self, next, clip, parent_site);
+                visit_children(self, &next, clip, parent_site);
             }
             LayerKind::ProjectiveTransform { matrix, .. } => {
-                // Annotation placements currently own an affine inverse.
-                // Do not publish a false flat hit region for a projective child.
-                if let Some(transform) = super::projective::visible_affine(**matrix) {
-                    visit_children(self, world_transform.then(transform), clip, parent_site);
+                if let Some(next) = world_transform.projected(**matrix, &mut self.projections) {
+                    visit_children(self, &next, clip, parent_site);
                 }
             }
             LayerKind::ClipRect { .. }
@@ -179,23 +326,6 @@ impl AnnotationScene {
             | LayerKind::ClipPath { .. } => {
                 let Some(world_to_local) = world_transform.inverse() else {
                     return;
-                };
-                let Some(world_bounds) = clip_world_bounds(kind, world_transform) else {
-                    return;
-                };
-                if !(world_bounds.size.width > 0. && world_bounds.size.height > 0.) {
-                    return;
-                }
-                // After a reflection two clips can share an included leading
-                // edge even if their world bounds only touch. Leave edge
-                // ownership to the exact local-space clip checks.
-                let (bounds, parent) = if let Some((active, parent)) = clip {
-                    let Some(bounds) = active.intersection(world_bounds) else {
-                        return;
-                    };
-                    (bounds, Some(parent))
-                } else {
-                    (world_bounds, None)
                 };
                 let shape = match kind {
                     LayerKind::ClipRect { rect, .. } => AnnotationClipShape::Rect(*rect),
@@ -206,6 +336,30 @@ impl AnnotationScene {
                     } => AnnotationClipShape::Path(path.clone(), *fill_rule),
                     _ => unreachable!("this branch only visits clip layers"),
                 };
+                let world_bounds = if world_transform.projection.is_none() {
+                    let Some(world) = clip_world_bounds(kind, world_transform.affine) else {
+                        return;
+                    };
+                    if !(world.size.width > 0. && world.size.height > 0.) {
+                        return;
+                    }
+                    Some(world)
+                } else {
+                    let Some(local) = shape.bounds() else { return };
+                    if !(local.size.width > 0. && local.size.height > 0.) {
+                        return;
+                    }
+                    world_transform.bounds(local, &self.projections)
+                };
+                // After a reflection two clips can share an included leading
+                // edge even if their world bounds only touch. Leave edge
+                // ownership to the exact local-space clip checks.
+                let Some(bounds) =
+                    intersect_bounds(world_bounds, clip.and_then(|(bounds, _)| bounds))
+                else {
+                    return;
+                };
+                let parent = clip.map(|(_, index)| index);
                 let index = self.annotation_clips.len();
                 self.annotation_clips.push(AnnotationClip {
                     world_to_local,
@@ -215,6 +369,18 @@ impl AnnotationScene {
                 visit_children(self, world_transform, Some((bounds, index)), parent_site);
             }
             LayerKind::Follower(follower) => {
+                if world_transform.projection.is_some() {
+                    // The link publishes affine world placement. Unlinked
+                    // fallback can remain in this projection; do not invent
+                    // affine coordinates for an independently linked plane.
+                    if follower.show_when_unlinked
+                        && tree.leader_placement(&follower.link).is_none()
+                    {
+                        visit_children(self, world_transform, clip, parent_site);
+                    }
+                    return;
+                }
+                let world_transform = world_transform.affine;
                 let next = match self.space {
                     AnnotationSpace::World => tree.follower_transform(world_transform, follower),
                     AnnotationSpace::Subtree(Some((to_world, from_world))) => tree
@@ -229,7 +395,7 @@ impl AnnotationScene {
                 let Some(next) = next else {
                     return;
                 };
-                visit_children(self, next, clip, parent_site);
+                visit_children(self, &AnnotationTransform::affine(next), clip, parent_site);
             }
             LayerKind::AnnotatedRegion {
                 annotation,
@@ -247,18 +413,18 @@ impl AnnotationScene {
                         if !(size.width > 0. && size.height > 0.) {
                             return None;
                         }
-                        let world = world_transform.try_transform_rect_bbox(region)?;
-                        match clip {
-                            Some((active, _)) => Some(active.intersection(world)?),
-                            None => Some(world),
+                        let world = world_transform.bounds(region, &self.projections);
+                        if world.is_none() && world_transform.projection.is_none() {
+                            return None;
                         }
+                        intersect_bounds(world, clip.and_then(|(bounds, _)| bounds))?
                     } else {
-                        clip.map(|(bounds, _)| bounds)
+                        clip.and_then(|(bounds, _)| bounds)
                     };
                     (options.offset.x.is_finite() && options.offset.y.is_finite())
                         .then_some((world_bounds, world_to_local))
                 });
-                let site = placement.map(|_| {
+                let site = placement.as_ref().map(|_| {
                     let site = self.annotation_sites.len();
                     self.annotation_sites.push(usize::MAX);
                     site
@@ -282,8 +448,9 @@ impl AnnotationScene {
                 }
             }
             LayerKind::Leader { offset, .. } => {
-                let next = leader_world_transform(world_transform, *offset);
-                visit_children(self, next, clip, parent_site);
+                let next =
+                    world_transform.then(leader_world_transform(Transform::IDENTITY, *offset));
+                visit_children(self, &next, clip, parent_site);
             }
             LayerKind::Picture { .. }
             | LayerKind::Opacity { .. }

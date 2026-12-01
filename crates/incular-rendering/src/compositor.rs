@@ -2507,7 +2507,7 @@ impl LayerTree {
             .and_then(|to_world| Some((to_world, to_world.inverse()?)));
         let mut annotations = AnnotationScene::for_subtree(origin);
         if self.annotation_layers > 0 {
-            annotations.collect(self, layer, Transform::IDENTITY, None, None);
+            annotations.collect(self, layer, Transform::IDENTITY);
         }
         annotations
     }
@@ -2649,7 +2649,7 @@ impl LayerTree {
             self.publish_leader_links();
             self.flatten_layer(root, Transform::IDENTITY, None, &mut out);
             if self.annotation_layers > 0 {
-                annotations.collect(self, root, Transform::IDENTITY, None, None);
+                annotations.collect(self, root, Transform::IDENTITY);
             }
         }
         self.annotation_scene = annotations;

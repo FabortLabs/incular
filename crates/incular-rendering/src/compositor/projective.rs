@@ -24,7 +24,7 @@ pub(super) fn in_scene_coordinates(world: Transform, local: Matrix4) -> Option<M
     )
 }
 
-/// Affine-only metadata (layer links and annotations) can follow a
+/// Affine-only metadata such as layer links can follow a
 /// constant positive W, but never describe a behind-camera plane.
 pub(super) fn visible_affine(matrix: Matrix4) -> Option<Transform> {
     (matrix.columns()[15] > 0.)

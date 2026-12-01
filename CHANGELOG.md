@@ -737,6 +737,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Retained annotation lookup now follows projective layer coordinates
+  and applies projected clips without flattening them to affine bounds.
+
 - Scroll accessibility preserves implicit scrolling but omits metrics
   and absolute scroll actions before the position exposes dimensions.
 
