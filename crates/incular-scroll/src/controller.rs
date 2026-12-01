@@ -1151,6 +1151,30 @@ impl ScrollController {
         )
     }
 
+    /// Evaluates the owning viewport's policy, including its resolved axis
+    /// and device scale even if the first child builds before layout
+    /// publishes position dimensions.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn recommend_deferred_loading_for_view(
+        &self,
+        physics: ScrollPhysics,
+        direction: incular_config::AxisDirection,
+        physical_longest_side: f32,
+    ) -> bool {
+        let implied = self.state.borrow().implied_velocity;
+        physics.recommend_deferred_loading_at(
+            self.activity_velocity() + implied,
+            physical_longest_side,
+            || crate::ScrollMetrics {
+                axis: direction.axis(),
+                axis_direction: direction,
+                device_pixel_ratio: physics.device_pixel_ratio(),
+                ..self.metrics()
+            },
+        )
+    }
+
     /// Flutter `ScrollPosition.correctPixels`: a layout-time correction of the
     /// offset. It clamps to the content bounds, reports a bare `Update`, and
     /// never starts a spring, because the viewport that asks for it is the

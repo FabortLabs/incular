@@ -77,8 +77,8 @@ fn element_environment(
     widget: &Widget,
     previous: Option<&InheritedScopeValue>,
 ) -> (Option<InheritedScopeValue>, bool) {
-    use crate::scroll_aware_image_provider::ScrollableScope;
-    let controller = match widget.kind() {
+    use crate::scroll_aware_image_provider::{ScrollableScope, ScrollableState};
+    let (controller, axis, reverse, physics, inherited) = match widget.kind() {
         WidgetKind::LayoutBuilder {
             environment,
             environment_boundary,
@@ -243,24 +243,30 @@ fn element_environment(
                 (Some(InheritedScopeValue::new(status)), false)
             };
         }
-        WidgetKind::Scroll { controller, .. } => controller,
-        WidgetKind::SliverViewport { config } => &config.controller,
+        WidgetKind::Scroll { controller, axis, reverse, physics, inherit_physics, .. } =>
+            (controller, *axis, *reverse, *physics, *inherit_physics),
+        WidgetKind::SliverViewport { config } =>
+            (&config.controller, config.axis, config.reverse, config.physics, config.inherit_physics),
         _ => return (None, false),
     };
+    let declared = ScrollableState::new(controller.clone(), axis, reverse, physics);
     if let Some(previous) = previous
         && previous
             .value
             .downcast_ref::<ScrollableScope>()
-            .is_some_and(|scope| scope.controller() == controller)
+            .is_some_and(|scope| scope.matches(&declared, inherited))
     {
         return (Some(previous.clone()), false);
     }
-    (
-        Some(InheritedScopeValue::new(ScrollableScope::new(
-            controller.clone(),
-        ))),
-        false,
-    )
+    (Some(InheritedScopeValue::new(ScrollableScope::new(declared, inherited))), false)
+}
+
+fn bind_scrollable_scope_to_owner(scope: Option<&InheritedScopeValue>, owner: ElementId) {
+    if let Some(scope) = scope.and_then(|scope|
+        scope.value.downcast_ref::<crate::scroll_aware_image_provider::ScrollableScope>()
+    ) {
+        scope.bind_owner(owner);
+    }
 }
 
 struct DesiredDynamicChild<K> {
@@ -1141,6 +1147,12 @@ impl WidgetTree {
         }));
         #[cfg(debug_assertions)]
         self.register_layer_debug_creator(id, &widget);
+        if matches!(widget.kind(), WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }) {
+            bind_scrollable_scope_to_owner(
+                self.element_live(id, "mounted scroll scope").environment_override.as_ref(),
+                id,
+            );
+        }
         self.sync_detector_navigation(id);
         self.note_mounted_autofocus(id, &widget);
         self.register_autofill_element(id, &widget);
@@ -1495,6 +1507,7 @@ impl WidgetTree {
             )
         };
         let (new_override, new_boundary) = element_environment(widget, old_override.as_ref());
+        bind_scrollable_scope_to_owner(new_override.as_ref(), id);
         let old_type = old_override.as_ref().map(|scope| scope.value_type());
         let new_type = new_override.as_ref().map(|scope| scope.value_type());
         let implicit_scope_changed = old.has_implicit_keep_alive_scope()

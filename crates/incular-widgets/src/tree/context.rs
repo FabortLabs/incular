@@ -674,6 +674,23 @@ impl<'a> BuildContext<'a> {
         hidden
     }
 
+    pub(crate) fn scrollable_state_for_owner(
+        &self, owner: ElementId,
+    ) -> Option<crate::scroll_aware_image_provider::ScrollableState> {
+        use crate::scroll_aware_image_provider::ScrollableState;
+
+        let tree = self.location?.tree;
+        let render = tree.render_id(owner)?;
+        let (controller, axis, reverse, physics) = match tree.render_object_kind(render)? {
+            RenderKind::Scroll { controller, axis, reverse, physics, .. } =>
+                (controller, *axis, *reverse, *physics),
+            RenderKind::SliverViewport { config } =>
+                (&config.controller, config.axis, config.reverse, config.physics),
+            _ => return None,
+        };
+        Some(ScrollableState::new(controller.clone(), axis, reverse, physics))
+    }
+
     pub(crate) fn visit_inherited_scopes<T: Any>(
         &self,
         visit: impl FnMut(&T, &dyn Fn()) -> bool,

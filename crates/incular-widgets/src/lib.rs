@@ -478,7 +478,7 @@ pub use repeating_animation_builder::{
     RepeatMode, RepeatingAnimationBuilder, RepeatingAnimationWidgetBuilder,
 };
 pub use safe_area::{RemovePadding, SafeArea};
-pub use scroll_aware_image_provider::{ScrollAwareContext, ScrollAwareImageProvider};
+pub use scroll_aware_image_provider::{ScrollAwareContext, ScrollAwareImageProvider, ScrollableState};
 pub use scroll_behavior::{
     AndroidOverscrollIndicator, MultitouchDragStrategy, ScrollAxisModifier, ScrollBehavior,
     ScrollableDetails, TOUCH_LIKE_DEVICE_KINDS,

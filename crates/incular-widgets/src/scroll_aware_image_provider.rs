@@ -6,28 +6,107 @@
 
 use std::{cell::Cell, fmt, rc::Rc};
 
+use incular_config::{Axis, AxisDirection};
 use incular_image::{
     AnyImageProvider, ImageConfiguration, ImageError, ImageHandle, ImageProvider, ImageStream,
 };
-use incular_scroll::ScrollController;
+use incular_scroll::{ScrollController, ScrollPhysics};
 
-use crate::{BuildContext, Scrollable};
+use crate::{BuildContext, Scrollable, tree::ElementId};
+
+/// The position and direction resolved from a mounted scroll view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScrollableState {
+    controller: ScrollController,
+    direction: AxisDirection,
+    physics: ScrollPhysics,
+}
+
+impl ScrollableState {
+    pub(crate) fn new(
+        controller: ScrollController,
+        axis: Axis,
+        reverse: bool,
+        physics: ScrollPhysics,
+    ) -> Self {
+        let direction = match (axis, reverse) {
+            (Axis::Horizontal, false) => AxisDirection::Right,
+            (Axis::Horizontal, true) => AxisDirection::Left,
+            (Axis::Vertical, false) => AxisDirection::Down,
+            (Axis::Vertical, true) => AxisDirection::Up,
+        };
+        Self {
+            controller,
+            direction,
+            physics,
+        }
+    }
+
+    #[must_use]
+    pub const fn controller(&self) -> &ScrollController {
+        &self.controller
+    }
+
+    #[must_use]
+    pub const fn axis_direction(&self) -> AxisDirection {
+        self.direction
+    }
+}
 
 /// Flutter's `_ScrollableScope`: every scroll view provides the controller
 /// of its position to its descendants.
 #[derive(Clone)]
 pub(crate) struct ScrollableScope {
-    controller: ScrollController,
+    declared: ScrollableState,
+    owner: Cell<Option<ElementId>>,
+    inherited_physics: Option<bool>,
 }
 
 impl ScrollableScope {
-    pub(crate) fn new(controller: ScrollController) -> Self {
-        Self { controller }
+    pub(crate) fn new(declared: ScrollableState, inherited_physics: Option<bool>) -> Self {
+        Self {
+            declared,
+            owner: Cell::new(None),
+            inherited_physics,
+        }
+    }
+
+    pub(crate) fn bind_owner(&self, owner: ElementId) {
+        self.owner.set(Some(owner));
+    }
+
+    pub(crate) fn matches(&self, declared: &ScrollableState, inherited: Option<bool>) -> bool {
+        &self.declared == declared && self.inherited_physics == inherited
     }
 
     pub(crate) fn controller(&self) -> &ScrollController {
-        &self.controller
+        self.declared.controller()
     }
+}
+
+fn lookup_scrollable(
+    context: &BuildContext<'_>,
+    axis: Option<Axis>,
+    subscribe: bool,
+) -> Option<ScrollableState> {
+    let mut found = None;
+    context.visit_inherited_scopes::<ScrollableScope>(|scope, track| {
+        if axis.is_some_and(|axis| axis != scope.declared.direction.axis()) {
+            return true;
+        }
+        if subscribe {
+            track();
+        }
+        found = Some(
+            scope
+                .owner
+                .get()
+                .and_then(|owner| context.scrollable_state_for_owner(owner))
+                .unwrap_or_else(|| scope.declared.clone()),
+        );
+        false
+    });
+    found
 }
 
 /// The longest side of the window in physical pixels, Flutter's
@@ -40,6 +119,54 @@ fn physical_longest_side(context: &BuildContext<'_>) -> f32 {
 }
 
 impl Scrollable {
+    /// Subscribes to the nearest enclosing scroll position.
+    #[must_use]
+    pub fn maybe_of(context: &BuildContext<'_>) -> Option<ScrollableState> {
+        lookup_scrollable(context, None, true)
+    }
+
+    /// Returns the nearest enclosing scroll position.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no enclosing scroll view.
+    #[must_use]
+    pub fn of(context: &BuildContext<'_>) -> ScrollableState {
+        Self::maybe_of(context).expect("Scrollable::of requires an enclosing scroll view")
+    }
+
+    /// Subscribes only to the nearest scroll position on the requested axis.
+    #[must_use]
+    pub fn maybe_of_axis(context: &BuildContext<'_>, axis: Axis) -> Option<ScrollableState> {
+        lookup_scrollable(context, Some(axis), true)
+    }
+
+    /// Returns the nearest scroll position on the requested axis.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no enclosing scroll position on that axis.
+    #[must_use]
+    pub fn of_axis(context: &BuildContext<'_>, axis: Axis) -> ScrollableState {
+        Self::maybe_of_axis(context, axis)
+            .expect("Scrollable::of_axis requires an enclosing scroll view on that axis")
+    }
+
+    /// Asks the nearest scroll position on this axis without subscribing.
+    /// A view without a matching ancestor never defers loading.
+    #[must_use]
+    pub fn recommend_deferred_loading_for_axis(context: &BuildContext<'_>, axis: Axis) -> bool {
+        lookup_scrollable(context, Some(axis), false).is_some_and(|scope| {
+            scope.controller.recommend_deferred_loading_for_view(
+                scope
+                    .physics
+                    .with_device_pixel_ratio(context.scale_factor() as f32),
+                scope.direction,
+                physical_longest_side(context),
+            )
+        })
+    }
+
     /// Flutter `Scrollable.recommendDeferredLoadingForContext`: whether the
     /// scroll view nearest to `context` moves fast enough that expensive
     /// work, such as resolving images, should wait. The answer comes from
@@ -47,13 +174,12 @@ impl Scrollable {
     /// and is not tracked: a build that asks is not rebuilt when it changes.
     /// Without an enclosing scroll view it is `false`.
     ///
-    /// Flutter's optional `axis` argument, which skips scroll views of the
-    /// other axis, is not ported.
+    /// Use [Self::recommend_deferred_loading_for_axis] to target one axis.
     #[must_use]
     pub fn recommend_deferred_loading_for_context(context: &BuildContext<'_>) -> bool {
         context.find::<ScrollableScope>().is_some_and(|scope| {
             scope
-                .controller
+                .controller()
                 .recommend_deferred_loading(physical_longest_side(context))
         })
     }
@@ -78,7 +204,7 @@ impl ScrollAwareContext {
         Self {
             scrollable: context
                 .find::<ScrollableScope>()
-                .map(|scope| scope.controller),
+                .map(|scope| scope.declared.controller),
             physical_longest_side: physical_longest_side(context),
             disposed: Rc::new(Cell::new(false)),
         }
