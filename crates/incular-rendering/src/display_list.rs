@@ -800,11 +800,21 @@ impl DisplayList {
 }
 /// A [`Canvas`] whose saves and restores do not balance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnbalancedCanvas;
+pub enum UnbalancedCanvas {
+    /// A restore was requested without an active save.
+    RestoreWithoutSave,
+    /// Recording finished with this many active saves.
+    UnclosedSaves { count: usize },
+}
 
 impl std::fmt::Display for UnbalancedCanvas {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("unbalanced canvas: saves and restores do not match")
+        match self {
+            Self::RestoreWithoutSave => f.write_str("unbalanced canvas: cannot restore at save depth 0"),
+            Self::UnclosedSaves { count } => write!(
+                f, "unbalanced canvas: expected save depth 0 on finish, found {count}"
+            ),
+        }
     }
 }
 
@@ -934,6 +944,12 @@ impl Canvas {
             isolation: None,
         });
     }
+    /// Number of transform or clip saves that still need a matching restore.
+    #[must_use]
+    pub const fn save_depth(&self) -> usize {
+        self.saves.len()
+    }
+
     /// Pops the most recent save (transform or clip).
     ///
     /// # Panics
@@ -950,7 +966,7 @@ impl Canvas {
     /// [`UnbalancedCanvas`] if there is no save to restore.
     pub fn try_restore(&mut self) -> Result<(), UnbalancedCanvas> {
         let Some(kind) = self.saves.pop() else {
-            return Err(UnbalancedCanvas);
+            return Err(UnbalancedCanvas::RestoreWithoutSave);
         };
         match kind {
             SaveKind::Transform => self.list.push(PaintCommand::PopTransform),
@@ -977,7 +993,7 @@ impl Canvas {
         if self.saves.is_empty() {
             Ok(self.list)
         } else {
-            Err(UnbalancedCanvas)
+            Err(UnbalancedCanvas::UnclosedSaves { count: self.saves.len() })
         }
     }
 }

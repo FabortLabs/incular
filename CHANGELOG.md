@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Retained element diagnostics report measured constraints, size, and
+  offset, with layout and paint state at the debug level.
+
 - Container and AnimatedContainer can paint and clip a child with shape
   and logo decorations as well as box decorations. Foreground decorations
   accept those types too.
@@ -115,6 +118,10 @@ a version and date when publishing.
   `ErrorWithStackTrace` in addition to ordinary `Error`.
 
 ### Changed
+
+- **Breaking (`incular-rendering`):** Match `UnbalancedCanvas` as an
+  enum. It distinguishes an unmatched restore from recording that
+  ends with open saves, including the remaining save depth.
 
 - **Breaking (`incular-widgets`):** Container struct literals that set a
   decoration directly must convert it to `Decoration`, for example

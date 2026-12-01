@@ -1906,7 +1906,7 @@ impl WidgetTree {
     /// request, leaving the normal build/layout/paint paths untouched.
     #[must_use]
     pub fn element_diagnostics(&self, id: ElementId) -> Option<incular_core::DiagnosticsNode> {
-        use incular_core::DiagnosticsNode;
+        use incular_core::{DiagnosticLevel, DiagnosticsNode, DiagnosticsProperty};
 
         self.elements.get(id.0)?;
         let mut pending = vec![(None, id)];
@@ -1924,9 +1924,36 @@ impl WidgetTree {
                 element.widget.kind(),
                 WidgetKind::LayoutBuilder { retained: Some(_), .. }
             );
-            let node = DiagnosticsNode::new(widget_type, "_ElementDiagnosticableTreeNode")
+            let mut node = DiagnosticsNode::new(widget_type, "_ElementDiagnosticableTreeNode")
                 .with_detail("widgetRuntimeType", widget_type)
                 .with_detail("stateful", stateful);
+            if let Some(render) = self.renders.get(element.render.0) {
+                let describe = |name, value: String, level| {
+                    DiagnosticsNode::property(
+                        &DiagnosticsProperty::message_property(name, value)
+                            .show_name(true)
+                            .level(level),
+                    )
+                };
+                let flag = |name, value, level| {
+                    DiagnosticsNode::property(&DiagnosticsProperty::new(name, Some(value)).level(level))
+                };
+                let mut properties = Vec::with_capacity(7);
+                if let Some(constraints) = render.constraints {
+                    properties.push(describe("constraints", format!("{constraints:?}"), DiagnosticLevel::Info));
+                    properties.push(describe("size", format!("{:?}", render.size), DiagnosticLevel::Info));
+                    properties.push(describe("offset", format!("{:?}", render.offset), DiagnosticLevel::Info));
+                }
+                properties.push(flag("needsLayout", render.dirty.contains(DirtyFlags::LAYOUT), DiagnosticLevel::Debug));
+                properties.push(flag("needsPaint", render.dirty.contains(DirtyFlags::PAINT), DiagnosticLevel::Debug));
+                if let Some(baseline) = render.baseline {
+                    properties.push(DiagnosticsNode::property(
+                        &DiagnosticsProperty::double("baseline", Some(f64::from(baseline))).level(DiagnosticLevel::Fine),
+                    ));
+                }
+                properties.push(describe("renderId", format!("{:?}", element.render), DiagnosticLevel::Hidden));
+                node = node.with_properties(properties);
+            }
             let index = visited.len();
             pending.extend(element.children.iter().map(|&child| (Some(index), child)));
             visited.push((parent, node, Vec::new()));
