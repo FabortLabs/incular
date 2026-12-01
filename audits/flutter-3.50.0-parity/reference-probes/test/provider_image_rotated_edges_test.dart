@@ -7,25 +7,30 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+Future<MemoryImage> blueProvider(WidgetTester tester) async {
+  final bytes = (await tester.runAsync(() async {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawRect(
+      const ui.Rect.fromLTWH(0, 0, 100, 100),
+      ui.Paint()..color = const ui.Color(0xff0000ff),
+    );
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(100, 100);
+    final data = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+    image.dispose();
+    picture.dispose();
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  }))!;
+  final provider = MemoryImage(bytes);
+  await precacheTestImage(provider);
+  return provider;
+}
+
 void main() {
   testWidgets('Rotated images switch between fractional and hard edge alpha', (
     WidgetTester tester,
   ) async {
-    final bytes = (await tester.runAsync(() async {
-      final recorder = ui.PictureRecorder();
-      ui.Canvas(recorder).drawRect(
-        const ui.Rect.fromLTWH(0, 0, 100, 100),
-        ui.Paint()..color = const ui.Color(0xff0000ff),
-      );
-      final picture = recorder.endRecording();
-      final image = await picture.toImage(100, 100);
-      final data = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-      image.dispose();
-      picture.dispose();
-      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-    }))!;
-    final provider = MemoryImage(bytes);
-    await precacheTestImage(provider);
+    final provider = await blueProvider(tester);
     final key = GlobalKey();
     for (final aa in [true, false]) {
       await tester.pumpWidget(
@@ -72,6 +77,46 @@ void main() {
         expect((opaque, mixed), (9999, 0));
       }
       image.dispose();
+    }
+  });
+
+  testWidgets('Rotated decoration image opts into the same edge coverage', (
+    WidgetTester tester,
+  ) async {
+    final provider = await blueProvider(tester);
+    final key = GlobalKey();
+    Future<Uint8List> draw(Widget child) async {
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: Transform.rotate(angle: math.pi / 180, child: child),
+        ),
+      );
+      final boundary =
+          key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final raster = (await tester.runAsync(() => boundary.toImage()))!;
+      final bytes = (await tester.runAsync(
+        () => raster.toByteData(format: ui.ImageByteFormat.rawStraightRgba),
+      ))!;
+      raster.dispose();
+      return bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
+    }
+
+    for (final aa in [false, true]) {
+      final image = await draw(Image(image: provider, isAntiAlias: aa));
+      final decoration = await draw(
+        Center(
+          child: SizedBox.square(
+            dimension: 100,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                image: DecorationImage(image: provider, isAntiAlias: aa),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(decoration, orderedEquals(image));
     }
   });
 

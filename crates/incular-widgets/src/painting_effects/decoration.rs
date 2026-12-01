@@ -798,6 +798,9 @@ pub struct DecorationImage {
     /// Flutter `filterQuality`, default [`FilterQuality::Medium`].
     #[builder(default = FilterQuality::Medium)]
     pub filter_quality: FilterQuality,
+    /// Antialiases the image edge independently of texture filtering.
+    #[builder(default)]
+    pub is_anti_alias: bool,
     #[builder(default, setter(skip))]
     pub(super) blend: Option<Rc<DecorationImageBlend>>,
 
@@ -820,6 +823,7 @@ impl PartialEq for DecorationImage {
             color_filter,
             invert_colors,
             filter_quality,
+            is_anti_alias,
             blend,
         } = self;
         image == &other.image
@@ -835,6 +839,7 @@ impl PartialEq for DecorationImage {
             && color_filter == &other.color_filter
             && invert_colors == &other.invert_colors
             && filter_quality == &other.filter_quality
+            && is_anti_alias == &other.is_anti_alias
             && blend == &other.blend
     }
 }
@@ -910,6 +915,7 @@ impl DecorationImage {
             color_filter: None,
             invert_colors: false,
             filter_quality: FilterQuality::Medium,
+            is_anti_alias: false,
             blend: None,
         }
     }
@@ -932,6 +938,14 @@ impl DecorationImage {
     #[must_use]
     pub fn invert_colors(mut self, invert_colors: bool) -> Self {
         self.invert_colors = invert_colors;
+        self
+    }
+
+    /// Flutter `isAntiAlias`: opt in to fractional geometric edge coverage.
+    /// It does not change the decoration's shape clip or add a border.
+    #[must_use]
+    pub fn is_anti_alias(mut self, value: bool) -> Self {
+        self.is_anti_alias = value;
         self
     }
 
@@ -1023,6 +1037,9 @@ impl std::fmt::Display for DecorationImage {
         )?;
         if self.invert_colors {
             formatter.write_str(", invert colors")?;
+        }
+        if self.is_anti_alias {
+            formatter.write_str(", use anti-aliasing")?;
         }
         formatter.write_str(")")
     }

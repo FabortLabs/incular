@@ -672,7 +672,7 @@ fn paint_decoration_bitmap(
                 repeat: image.repeat,
                 flip_horizontally: flip,
                 sampling: image.filter_quality.sampling(),
-                is_anti_alias: false,
+                is_anti_alias: image.is_anti_alias,
             },
         )
     } else {
@@ -682,6 +682,7 @@ fn paint_decoration_bitmap(
             .repeat(image.repeat)
             .scale(scale)
             .filter_quality(image.filter_quality)
+            .is_anti_alias(image.is_anti_alias)
             .into()
     };
     let filter = if image.invert_colors {

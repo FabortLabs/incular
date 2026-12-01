@@ -34,6 +34,18 @@ All 15 focused headless WGPU checks passed, including the fractional
 1×/2× physical coverage, reflection, image filtering, and layer
 capture controls.
 
+## DecorationImage edge coverage
+
+A plain box with a provider-backed decoration image and a standalone
+provider image render byte-identically inside each engine, both with
+and without antialiasing. The native test updates one mounted
+decoration off, on, then off: the AA setting affects the emitted
+fringe without turning on a shape clip or adding a border. The
+one-degree rotation, 800 × 600 backing view and solid blue fixture
+match the earlier probe. The Flutter probe and all four focused WGPU
+widget captures passed. This does not erase the cross-renderer
+fringe difference or add an upstream registration.
+
 ## Missing asset while debugging
 
 The original Flutter `widgets/image_test.dart:2859` passed both

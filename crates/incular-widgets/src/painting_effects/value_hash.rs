@@ -158,6 +158,7 @@ impl Hash for DecorationImage {
         optional(self.color_filter.as_ref(), state, filter);
         self.invert_colors.hash(state);
         self.filter_quality.hash(state);
+        self.is_anti_alias.hash(state);
         self.blend.hash(state);
         // on_error is observational; value comparison ignores it too.
     }

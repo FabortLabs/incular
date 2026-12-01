@@ -183,3 +183,38 @@ fn nine_slice_does_not_enable_geometric_antialiasing_at_its_patch_edges() {
     );
     assert_eq!(requested[(300 * 800 + 400) * 4 + 3], 255);
 }
+
+#[test]
+fn changing_only_decoration_image_antialiasing_changes_the_mounted_raster() {
+    use incular_image::MemoryImage;
+    use incular_widgets::{BoxDecoration, Center, DecoratedBox, DecorationImage, SizedBox};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let image = DecorationImage::from_provider(MemoryImage::new(BLUE_PNG));
+    let attach = |image| {
+        rotated_widget(Center::new(
+            DecoratedBox::new(SizedBox::square(100.)).decoration(BoxDecoration::new().image(image)),
+        ))
+    };
+    assert!(!image.is_anti_alias);
+    let antialiased = image.clone().is_anti_alias(true);
+    assert_ne!(image, antialiased);
+    assert!(antialiased.to_string().ends_with(", use anti-aliasing)"));
+
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(attach(image.clone())).unwrap();
+    let hard = capture(&mut renderer, &mut tree, boundary);
+    let hard_image = rotated(&mut renderer, Image::memory(BLUE_PNG));
+    assert_eq!(hard, hard_image);
+
+    tree.update(boundary, attach(antialiased)).unwrap();
+    let covered = capture(&mut renderer, &mut tree, boundary);
+    assert_ne!(covered, hard);
+    let covered_image = rotated(&mut renderer, Image::memory(BLUE_PNG).is_anti_alias(true));
+    assert_eq!(covered, covered_image);
+
+    tree.update(boundary, attach(image)).unwrap();
+    assert_eq!(capture(&mut renderer, &mut tree, boundary), hard);
+}
