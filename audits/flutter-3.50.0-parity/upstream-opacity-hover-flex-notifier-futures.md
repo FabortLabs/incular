@@ -66,9 +66,8 @@ listeners in that batch. Rust now reaches the same remaining callbacks,
 preserves typed panic payloads and their order, and keeps the existing
 snapshot behavior for adds/removes. `notify_collecting_panics` lets
 the caller report all failures without rethrowing them; plain `notify`
-resumes the first failure after completing delivery. The original stays
-partial because Flutter's normal path reports to its global error
-reporter rather than unwinding Rust application code.
+resumes the first failure after completing delivery. This is a paired reporting difference: Flutter's normal path reports
+to its global error reporter rather than unwinding Rust application code.
 
 The exact :83, :168, and :457 originals and 21 focused Rust checks
 passed. Panic-abort builds cannot recover from an observer panic.
@@ -106,13 +105,19 @@ returns to the following statement in that callback, and still allows
 ordinary disposal after dispatch. The new Rust collector returns the
 original payloads in notification order for an embedder's reporter; the
 ordinary Rust entry point still resumes the first failure. The broader
-:83 case stays partial because it uses Flutter's automatic global error
+:83 case records a paired difference because it uses Flutter's automatic global error
 reporting and removal by callback identity rather than Rust ownership.
 
 The merged-listenable diagnostic now preserves empty, absent, ordered
 and repeated source slots without moving absent entries into dispatch.
 It prints the Rust source type, not a Dart subclass instance name, so
-:415 is partial. The Rust composition control matches the notification
+:415 is a paired formatting difference. The Rust composition control matches the notification
 and owner's state change in :480, but doesn't emulate Dart inheritance
 or mixin syntax. All 26 focused Rust notifier, observer and allocation
 tests passed.
+
+The three exact Foundation originals and focused native dispatch,
+composition, and disposal controls were rerun. Listener failures preserve
+registration order; composition preserves the order of the owner's state
+change and its callback without Dart mixin inheritance. These are
+explicit native contracts, not Dart source compatibility claims.

@@ -11,11 +11,14 @@ The pinned foundation registrations :42, :62, :101, and :131 passed.
 Rust reproduces listener add/remove/delivery, deferral of registrations
 made during the current event, immediate skipping of a removed
 registration, and continuing past two throwing observers in order.
-These four remain partial: Dart also checks Image/Picture SDK hook
-installation, and its error reporter aggregates structured exceptions.
+These four are paired differences: Dart also checks mutable Image/Picture
+SDK hook installation, and its error reporter aggregates structured
+exceptions.
 Rust catches observer panics, the standard panic hook reports each,
-and the dispatch call returns the number of failures. Full SDK and
-other framework publishers are not credited.
+and the dispatch call returns the number of failures. Fresh native
+checks and all four exact pinned registrations passed; the Image
+observations below are the concrete publisher counterpart, not mutable
+Dart SDK hooks.
 
 ## Notifier publishers
 

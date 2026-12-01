@@ -262,7 +262,7 @@ packages/flutter/test/widgets/spacer_test.dart	24	Spacer takes up space proporti
 packages/flutter/test/widgets/spacer_test.dart	60	Spacer takes up space.	paired-match	upstream-opacity-hover-flex-notifier-futures.md
 packages/flutter/test/rendering/editable_gesture_test.dart	17	attach and detach correctly handle gesture	paired-match	upstream-editor-pointer-detachment.md
 packages/flutter/test/rendering/flex_test.dart	744	MainAxisSize.min inside tightly constrained	paired-match	upstream-opacity-hover-flex-notifier-futures.md
-packages/flutter/test/foundation/change_notifier_test.dart	83	ChangeNotifier	partial-match	upstream-opacity-hover-flex-notifier-futures.md#notifier-disposal-diagnostics-and-composition#observer-failure-isolation
+packages/flutter/test/foundation/change_notifier_test.dart	83	ChangeNotifier	paired-mismatch	upstream-opacity-hover-flex-notifier-futures.md#observer-failure-isolation
 packages/flutter/test/foundation/change_notifier_test.dart	168	ChangeNotifier with mutating listener	paired-match	upstream-opacity-hover-flex-notifier-futures.md
 packages/flutter/test/foundation/change_notifier_test.dart	457	hasListeners	paired-match	upstream-opacity-hover-flex-notifier-futures.md
 packages/flutter/test/animation/futures_test.dart	122	awaiting animation controllers and failing	paired-match	upstream-animation-controller-disposal.md
@@ -1326,10 +1326,10 @@ packages/flutter/test/widgets/media_query_test.dart	111	MediaQuery.maybeOf defau
 packages/flutter/test/widgets/media_query_test.dart	129	MediaQuery.maybeOf finds a MediaQueryData when there is one	paired-match	upstream-media-query-scale.md#ancestor-lookup-and-individual-dimensions
 packages/flutter/test/scheduler/ticker_test.dart	104	Ticker control test	paired-match	scheduler-callback-phases-comparisons.md#ticker-diagnostics-and-invalid-restart
 packages/flutter/test/scheduler/ticker_test.dart	208	Ticker dispatches memory events	paired-match	upstream-allocation-events.md
-packages/flutter/test/foundation/memory_allocations_test.dart	42	addListener and removeListener add and remove listeners.	partial-match	upstream-allocation-events.md
-packages/flutter/test/foundation/memory_allocations_test.dart	62	dispatchObjectEvent handles bad listeners	partial-match	upstream-allocation-events.md
-packages/flutter/test/foundation/memory_allocations_test.dart	101	dispatchObjectEvent does not invoke concurrently added listeners	partial-match	upstream-allocation-events.md
-packages/flutter/test/foundation/memory_allocations_test.dart	131	dispatchObjectEvent does not invoke concurrently removed listeners	partial-match	upstream-allocation-events.md
+packages/flutter/test/foundation/memory_allocations_test.dart	42	addListener and removeListener add and remove listeners.	paired-mismatch	upstream-allocation-events.md
+packages/flutter/test/foundation/memory_allocations_test.dart	62	dispatchObjectEvent handles bad listeners	paired-mismatch	upstream-allocation-events.md
+packages/flutter/test/foundation/memory_allocations_test.dart	101	dispatchObjectEvent does not invoke concurrently added listeners	paired-mismatch	upstream-allocation-events.md
+packages/flutter/test/foundation/memory_allocations_test.dart	131	dispatchObjectEvent does not invoke concurrently removed listeners	paired-mismatch	upstream-allocation-events.md
 packages/flutter/test/foundation/memory_allocations_test.dart	172	kFlutterMemoryAllocationsEnabled is true in debug mode.	paired-match	upstream-allocation-events.md
 packages/flutter/test/foundation/memory_allocations_test.dart	155	last removeListener unsubscribes from Flutter SDK events	paired-mismatch	upstream-allocation-events.md#notifier-publishers
 packages/flutter/test/foundation/memory_allocations_test.dart	176	publishers in Flutter dispatch events in debug mode	paired-mismatch	upstream-allocation-events.md#notifier-publishers
@@ -2047,8 +2047,8 @@ packages/flutter_tools/test/commands.shard/hermetic/widget_preview/dtd_services_
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/dtd_services_test.dart	216	waitForAnalysis calls Lsp.dart/workspace/analysis/complete over DTD	paired-match	upstream-widget-previews-runtime.md#shared-readiness-on-an-existing-ide-connection
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/lsp_preview_detector_test.dart	204	does not launch analysis server and waits for analysis over DTD when connected to an existing DTD instance	paired-match	upstream-widget-previews-runtime.md#reloading-through-the-existing-connection
 packages/flutter/test/foundation/change_notifier_test.dart	64	ChangeNotifier can not dispose in callback	paired-match	upstream-opacity-hover-flex-notifier-futures.md#notifier-disposal-diagnostics-and-composition
-packages/flutter/test/foundation/change_notifier_test.dart	415	Listenable.merge toString	partial-match	upstream-opacity-hover-flex-notifier-futures.md#notifier-disposal-diagnostics-and-composition
-packages/flutter/test/foundation/change_notifier_test.dart	480	ChangeNotifier as a mixin	partial-match	upstream-opacity-hover-flex-notifier-futures.md#notifier-disposal-diagnostics-and-composition
+packages/flutter/test/foundation/change_notifier_test.dart	415	Listenable.merge toString	paired-mismatch	upstream-opacity-hover-flex-notifier-futures.md#notifier-disposal-diagnostics-and-composition
+packages/flutter/test/foundation/change_notifier_test.dart	480	ChangeNotifier as a mixin	paired-mismatch	upstream-opacity-hover-flex-notifier-futures.md#notifier-disposal-diagnostics-and-composition
 packages/flutter/test/painting/edge_insets_test.dart	80	EdgeInsets control test	paired-match	upstream-edge-insets.md
 packages/flutter/test/painting/edge_insets_test.dart	115	EdgeInsets.lerp()	paired-match	upstream-edge-insets.md
 packages/flutter/test/painting/edge_insets_test.dart	228	EdgeInsets copyWith	paired-match	upstream-edge-insets.md
