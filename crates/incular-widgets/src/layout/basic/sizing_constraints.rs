@@ -560,6 +560,7 @@ impl From<UnconstrainedBox> for Widget {
 #[derive(Clone)]
 pub struct LayoutBuilder {
     builder: Rc<crate::tree::LayoutBuilderCallback>,
+    rebuild_key: Option<crate::tree::Key>,
 }
 
 impl LayoutBuilder {
@@ -570,7 +571,18 @@ impl LayoutBuilder {
     ) -> Self {
         Self {
             builder: Rc::new(builder),
+            rebuild_key: None,
         }
+    }
+
+    /// Rebuilds for this descriptor only when the key changes. Constraints
+    /// and dependencies still invalidate the builder normally; their next
+    /// invocation uses the newest closure. This key does not change the
+    /// identity of the mounted element.
+    #[must_use]
+    pub fn rebuild_key(mut self, key: impl Into<crate::tree::Key>) -> Self {
+        self.rebuild_key = Some(key.into());
+        self
     }
 }
 
@@ -578,6 +590,7 @@ impl From<LayoutBuilder> for Widget {
     fn from(value: LayoutBuilder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),
+            rebuild_key: value.rebuild_key,
             builder: value.builder,
             environment: None,
             environment_boundary: false,
@@ -627,6 +640,7 @@ impl From<Builder> for Widget {
     fn from(value: Builder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),
+            rebuild_key: None,
             builder: value.builder,
             environment: None,
             environment_boundary: false,

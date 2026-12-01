@@ -1813,7 +1813,14 @@ impl WidgetTree {
             render_context.replace_erased(scope.value_type(), scope.value, notify);
             self.apply_inherited_invalidations();
         }
-        if matches!(widget.kind(), WidgetKind::LayoutBuilder { .. }) {
+        let preserve_layout_build = matches!(
+            (old.kind(), widget.kind()),
+            (
+                WidgetKind::LayoutBuilder { rebuild_key: Some(previous), .. },
+                WidgetKind::LayoutBuilder { rebuild_key: Some(next), .. },
+            ) if previous == next
+        );
+        if matches!(widget.kind(), WidgetKind::LayoutBuilder { .. }) && !preserve_layout_build {
             // A new descriptor may carry a different builder closure while
             // retaining the same constraints/revision value. Force one
             // materialization so updates cannot leave the old child mounted.

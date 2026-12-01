@@ -24,6 +24,20 @@ layout-dirty flag on every retained render node before and afterwards.
 The element's own build flag becomes true, ruling out a no-op. The
 unchanged Flutter original also passed.
 
-The subclassable `updateShouldRebuild` paint policy (:813) remains
-reference-only; the Rust builder revision does not yet demonstrate
-the same paint callback and layout decisions.
+The :813 case now pairs; see Rebuild policy independent of paint below.
+
+### Rebuild policy independent of paint
+
+In the pinned :813 scene the paint offset changes to (20,20), then
+(40,40), then (60,60), while the builder runs once until the text
+changes. The native counterpart composes a paint delegate and a
+retained child transform with a LayoutBuilder keyed by build inputs.
+It paints the real text at the corresponding locations, records all
+three paint callbacks, builds only for aaa and bbb, and retains the
+same element and render ID throughout.
+
+An equal key accepts the newest callback without invoking it
+immediately. Changed constraints and an inherited direction change
+still invoke that callback on the next appropriate layout. This
+uses a value key rather than Dart subclass overrides. The pinned
+original and all 26 focused native tests passed.

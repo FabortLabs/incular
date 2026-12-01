@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- LayoutBuilder can reuse built content for unchanged build inputs
+  while accepting the latest callback and independent paint changes.
+
 - Transform accepts perspective matrices for retained WGPU painting,
   point conversion, and primary-pointer gesture routing.
 

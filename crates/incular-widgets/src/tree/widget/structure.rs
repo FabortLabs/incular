@@ -2092,6 +2092,7 @@ impl PartialEq for WidgetKind {
             (
                 Self::LayoutBuilder {
                     builder: a,
+                    rebuild_key: rebuild_a,
                     environment: c,
                     environment_boundary: g,
                     revision: e,
@@ -2103,6 +2104,7 @@ impl PartialEq for WidgetKind {
                 },
                 Self::LayoutBuilder {
                     builder: b,
+                    rebuild_key: rebuild_b,
                     environment: d,
                     environment_boundary: h,
                     revision: f,
@@ -2114,6 +2116,7 @@ impl PartialEq for WidgetKind {
                 },
             ) => {
                 Rc::ptr_eq(a, b)
+                    && rebuild_a == rebuild_b
                     && match (c, d) {
                         (Some(x), Some(y)) => Rc::ptr_eq(&x.value, &y.value),
                         (None, None) => true,

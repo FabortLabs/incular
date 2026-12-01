@@ -1135,6 +1135,7 @@ pub(crate) enum WidgetKind {
     },
     LayoutBuilder {
         preview_layout: PreviewLayoutPolicy,
+        rebuild_key: Option<Key>,
         builder: Rc<LayoutBuilderCallback>,
         environment: Option<InheritedScopeValue>,
         environment_boundary: bool,
