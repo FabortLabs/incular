@@ -8,7 +8,7 @@ use std::{
 };
 
 use incular_animation::{AnimationController, AnimationStatus, Curve};
-use incular_config::{Alignment, Clip};
+use incular_config::{Alignment, AlignmentGeometry, Clip};
 
 use crate::tree::RetainedState;
 use crate::{
@@ -50,7 +50,7 @@ pub struct AnimatedCrossFade {
     first_curve: Curve,
     second_curve: Curve,
     size_curve: Curve,
-    alignment: Alignment,
+    alignment: AlignmentGeometry,
     layout_builder: AnimatedCrossFadeBuilder,
     exclude_bottom_focus: bool,
     clip_behavior: Clip,
@@ -74,7 +74,7 @@ impl AnimatedCrossFade {
             first_curve: Curve::Linear,
             second_curve: Curve::Linear,
             size_curve: Curve::Linear,
-            alignment: Alignment::TOP_CENTER,
+            alignment: Alignment::TOP_CENTER.into(),
             layout_builder: Rc::new(Self::default_layout_builder),
             exclude_bottom_focus: true,
             clip_behavior: Clip::HardEdge,
@@ -110,8 +110,8 @@ impl AnimatedCrossFade {
     /// Where the children sit while the size animates. Defaults to top
     /// center.
     #[must_use]
-    pub fn alignment(mut self, alignment: Alignment) -> Self {
-        self.alignment = alignment;
+    pub fn alignment(mut self, alignment: impl Into<AlignmentGeometry>) -> Self {
+        self.alignment = alignment.into();
         self
     }
 
@@ -159,7 +159,7 @@ impl AnimatedCrossFade {
                 .with_key(bottom_key.key()),
             // Flutter's edge-less `Positioned` is a non-positioned child,
             // which sizes the stack.
-            top.with_key(top_key.key()),
+            Widget::from(Positioned::new(top)).with_key(top_key.key()),
         ])
         .clip_behavior(Clip::None)
         .into()
@@ -256,15 +256,28 @@ impl CrossFadeStateData {
                 second,
             )
         };
-        let bottom = TickerMode::new(
-            animating,
-            IgnorePointer::new(ExcludeSemantics::new(
-                ExcludeFocus::new(Opacity::new(bottom_opacity, bottom))
-                    .excluding(config.exclude_bottom_focus),
-            )),
+        // Both keyed slots keep identical wrapper types when they swap.
+        // Their values change, but the moved child retains its element tree.
+        let slot = |child: Widget, opacity: f32, behind: bool| -> Widget {
+            TickerMode::new(
+                !behind || animating,
+                IgnorePointer::new(
+                    ExcludeSemantics::new(
+                        ExcludeFocus::new(Opacity::new(opacity, child))
+                            .excluding(behind && config.exclude_bottom_focus),
+                    )
+                    .excluding(behind),
+                )
+                .ignoring(behind),
+            )
+            .into()
+        };
+        let laid_out = (config.layout_builder)(
+            slot(top, top_opacity, false),
+            top_key,
+            slot(bottom, bottom_opacity, true),
+            bottom_key,
         );
-        let top = TickerMode::new(true, Opacity::new(top_opacity, top));
-        let laid_out = (config.layout_builder)(top.into(), top_key, bottom.into(), bottom_key);
         let mut sized = AnimatedSize::new(config.duration, laid_out)
             .alignment(config.alignment)
             .curve(config.size_curve.clone())
