@@ -479,7 +479,7 @@ pub mod prelude {
         ViewMetrics, ViewSubscription, Viewport, Visibility, VoidCallbackAction, VoidCallbackIntent,
         WheelChildDelegate, WheelChildLayout,
         WheelLayout, WheelMatrix, WheelProjection, Widget, WidgetOrderTraversalPolicy, WidgetsApp,
-        WidgetsAppController, WidgetsAppData, WindowChromeSink, WindowDragRegion,
+        WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions, WindowChromeSink, WindowDragRegion,
         WindowResizeRegion, Wrap, normalize_route_location,
     };
     pub use incular_widgets::{

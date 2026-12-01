@@ -51,3 +51,16 @@ recompute the generated title on a real view locale change without
 rerunning the callbacks on an unrelated text scale change. The
 default widget resources themselves can serve the English fallback
 regardless of the selected locale. Six focused native checks passed.
+
+## Router input exclusivity
+
+The pinned `widgets/app_test.dart:382` passed. The native validated
+app constructor accepts a complete RouterConfig or separate inputs,
+not both. It checks a conflicting delegate, provider, parser, and
+back dispatcher independently, before a route or widget is built.
+A config without extra inputs actually mounts. The separate-input
+controls verify that a delegate is required, that a provider alone
+is invalid, and that a parser without an explicit provider receives
+the default root path. Rust reports a typed configuration error
+instead of throwing during construction. All 19 selected native
+router options, defaults, dispatch, and context checks passed.

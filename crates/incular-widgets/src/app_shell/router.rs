@@ -1446,7 +1446,7 @@ impl<T: 'static> Router<T> {
         Self::from_parts(config, true)
     }
 
-    fn from_parts(config: RouterConfig<T>, from_explicit_config: bool) -> Self {
+    pub(super) fn from_parts(config: RouterConfig<T>, from_explicit_config: bool) -> Self {
         Self {
             config,
             from_explicit_config,

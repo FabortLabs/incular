@@ -17,7 +17,7 @@ pub(crate) mod window_scope;
 
 pub use app::{
     ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec,
-    InitialRouteWarning, WidgetsApp, WidgetsAppController, WidgetsAppData,
+    InitialRouteWarning, WidgetsApp, WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions,
 };
 pub use platform_route_provider::{PlatformRouteInformationProvider, RouteHistoryTask};
 pub(crate) use router::RouterScope;

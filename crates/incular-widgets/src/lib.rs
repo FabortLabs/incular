@@ -190,7 +190,7 @@ pub use app_shell::{
     RouterError, RouterHistory, StringRouteInformationParser, Title, TitleController, TitleData, TitleError, View,
     ViewAnchor, ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewController,
     ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription, WidgetsApp,
-    WidgetsAppController, WidgetsAppData, WindowChromeSink, WindowDragRegion, WindowResizeRegion,
+    WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions, WindowChromeSink, WindowDragRegion, WindowResizeRegion,
     WindowPositioner, WindowPositionerAnchor, WindowPositionerConstraintAdjustment,
     WindowScope, WindowScopeData,
     normalize_route_location,

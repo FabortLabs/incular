@@ -8,10 +8,11 @@
 //! its dependency direction intact.
 
 use super::{
-    CheckedModeBanner, Directionality, ErrorWidget, Localizations,
+    BackButtonDispatcher, CheckedModeBanner, Directionality, ErrorWidget, Localizations,
     MediaQuery, MemoryRouteInformationProvider, NavigationNotification, NavigationNotificationKind,
     NavigationNotificationListener, NavigationNotificationSubscription,
-    RouteInformation, RouteInformationProvider, RouteInformationReportingType, Router, RouterError,
+    RouteInformation, RouteInformationParser, RouteInformationProvider, RouteInformationReportingType,
+    Router, RouterConfig, RouterDelegate, RouterError,
     SizedBox, Title, TitleController, Widget, WindowChromeSink,
 };
 use incular_config::{
@@ -942,6 +943,30 @@ fn default_noop_action_scopes(child: Widget) -> Widget {
     CONSUME.with(|actions| ActionScope::new(actions.clone(), child)).into()
 }
 
+/// Inputs for constructing an app router from independently supplied objects.
+///
+/// A validated config and separate router inputs are mutually exclusive.
+/// Programs already holding a typed [`Router`] can use [`WidgetsApp::router`].
+pub struct WidgetsAppRouterOptions<T> {
+    pub router_config: Option<RouterConfig<T>>,
+    pub route_information_provider: Option<Rc<dyn RouteInformationProvider>>,
+    pub route_information_parser: Option<Rc<dyn RouteInformationParser<T>>>,
+    pub router_delegate: Option<Rc<dyn RouterDelegate<T>>>,
+    pub back_button_dispatcher: Option<BackButtonDispatcher>,
+}
+
+impl<T> Default for WidgetsAppRouterOptions<T> {
+    fn default() -> Self {
+        Self {
+            router_config: None,
+            route_information_provider: None,
+            route_information_parser: None,
+            router_delegate: None,
+            back_button_dispatcher: None,
+        }
+    }
+}
+
 /// Application-level localization selection and root-widget policy.
 #[derive(Clone)]
 pub struct WidgetsApp {
@@ -1011,6 +1036,47 @@ impl WidgetsApp {
         let mut app = Self::new(SizedBox::shrink());
         app.router_root = Some(router.into_app_widget());
         app
+    }
+
+    /// Validates independently supplied router inputs before mounting anything.
+    pub fn try_router<T: 'static>(options: WidgetsAppRouterOptions<T>) -> Result<Self, RouterError> {
+        let WidgetsAppRouterOptions {
+            router_config,
+            route_information_provider,
+            route_information_parser,
+            router_delegate,
+            back_button_dispatcher,
+        } = options;
+        if let Some(config) = router_config {
+            if route_information_provider.is_some()
+                || route_information_parser.is_some()
+                || router_delegate.is_some()
+                || back_button_dispatcher.is_some()
+            {
+                return Err(RouterError::InvalidConfiguration(
+                    "If the routerConfig is provided, all the other router delegates must not be provided".into(),
+                ));
+            }
+            return Ok(Self::router(Router::from_config(config)));
+        }
+        let delegate = router_delegate.ok_or_else(|| RouterError::InvalidConfiguration(
+            "Either one of routerDelegate or routerConfig must be provided".into(),
+        ))?;
+        if route_information_provider.is_some() && route_information_parser.is_none() {
+            return Err(RouterError::InvalidConfiguration(
+                "If routeInformationProvider is provided, routeInformationParser must also be provided".into(),
+            ));
+        }
+        let provider = route_information_provider.or_else(|| {
+            route_information_parser.as_ref().map(|_| {
+                Rc::new(MemoryRouteInformationProvider::root()) as Rc<dyn RouteInformationProvider>
+            })
+        });
+        let mut config = RouterConfig::try_from_parts(delegate, provider, route_information_parser)?;
+        if let Some(dispatcher) = back_button_dispatcher {
+            config = config.with_back_button_dispatcher(dispatcher);
+        }
+        Ok(Self::router(Router::from_parts(config, false)))
     }
 
     /// Creates an empty app whose route table can be filled incrementally.
