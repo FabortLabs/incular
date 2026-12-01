@@ -16,7 +16,7 @@ pub(crate) struct SemanticsActivation {
     last_notified: Cell<bool>,
     retired_owners: Cell<u64>,
     listeners: RefCell<ListenerList>,
-    dispatcher: UiDispatcher,
+    dispatcher: RefCell<UiDispatcher>,
 }
 
 impl SemanticsActivation {
@@ -28,12 +28,16 @@ impl SemanticsActivation {
             last_notified: Cell::new(platform),
             retired_owners: Cell::new(0),
             listeners: RefCell::default(),
-            dispatcher,
+            dispatcher: RefCell::new(dispatcher),
         }
     }
 
     pub(crate) fn enabled(&self) -> bool {
         self.platform.get() || self.handles.get() != 0 || self.global.get()
+    }
+
+    pub(crate) fn rebind_dispatcher(&self, dispatcher: UiDispatcher) {
+        *self.dispatcher.borrow_mut() = dispatcher;
     }
 
     pub(crate) fn retired_owners(&self) -> u64 {
@@ -114,6 +118,7 @@ impl SemanticsActivation {
             // A handle can be dropped between native events or from a widget
             // callback. Wake the owner without borrowing its retained tree.
             self.dispatcher
+                .borrow()
                 .dispatch(crate::Runtime::sync_semantics_activation);
         }
     }
@@ -147,6 +152,15 @@ impl GlobalSemanticsActivation {
         windows.push(Rc::downgrade(view));
         drop(windows);
         view.global.set(self.handles.get() != 0);
+        view.notify_if_changed();
+    }
+
+    pub(crate) fn unregister(&self, view: &Rc<SemanticsActivation>) {
+        let departing = Rc::downgrade(view);
+        self.windows
+            .borrow_mut()
+            .retain(|tracked| !tracked.ptr_eq(&departing) && tracked.strong_count() != 0);
+        view.global.set(false);
         view.notify_if_changed();
     }
 

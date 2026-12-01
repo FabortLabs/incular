@@ -563,3 +563,73 @@ fn a_release_listener_can_restore_global_demand_without_stale_notifications() {
     assert_eq!(*events.borrow(), [(first, false), (second, false)]);
     drop(subscriptions);
 }
+
+#[test]
+fn extracting_a_runtime_detaches_only_the_old_app_semantics_demand() {
+    use incular_accessibility::MobileAccessibilityProjection;
+    use incular_core::time::Instant;
+    use incular_widgets::Widget;
+
+    let bounds = Constraints::tight(Size::new(120., 65.));
+    for keep_local in [false, true] {
+        let scene: Widget = Semantics::new(SizedBox::expand())
+            .label("kept editor view")
+            .into();
+        let mut native = Runtime::new(scene).unwrap();
+        native.set_platform_semantics_enabled(false);
+        let root = native.tree().root().unwrap();
+        let render = native.tree().render_id(root).unwrap();
+        let mut application = Application::from_runtime(native, |_| {});
+        let id = application.primary_window();
+        assert_eq!(application.semantics_enabled(id), Some(false));
+        let global = application.ensure_global_semantics();
+        let local = keep_local.then(|| application.ensure_semantics(id).unwrap());
+        application
+            .run_window_frame_at(id, bounds, Instant::now())
+            .unwrap();
+        let mut projection = MobileAccessibilityProjection::new();
+        let before = application
+            .sync_semantics_projection(id, &mut projection)
+            .unwrap();
+        let before = &before.nodes[0].semantic;
+        assert_eq!(before.label.as_deref(), Some("kept editor view"));
+
+        let mut native = application.into_runtime();
+        assert_eq!(native.window_id(), None);
+        assert_eq!(native.tree().root(), Some(root));
+        assert_eq!(native.tree().render_id(root), Some(render));
+        assert_eq!(
+            native.semantics_enabled(),
+            keep_local,
+            "old app demand must detach at extraction"
+        );
+        // A handle for the old application is not an authority over this
+        // standalone runtime, regardless of when the handle is dropped.
+        drop(global);
+        native.run_frame(bounds).unwrap();
+        if keep_local {
+            let owner = native.semantics_owner().unwrap();
+            assert_eq!(owner.roots(), &[before.id]);
+            assert_eq!(
+                owner.node(before.id).unwrap().label.as_deref(),
+                Some("kept editor view")
+            );
+        } else {
+            assert!(native.semantics_owner().is_none());
+            assert!(native.tree().semantics().node(before.id).is_none());
+        }
+        let wakes = Arc::new(WakeCount::default());
+        native.set_wake_handler(wakes.clone());
+        let before_release = wakes.0.load(Ordering::Relaxed);
+        drop(local);
+        if keep_local {
+            assert!(wakes.0.load(Ordering::Relaxed) > before_release);
+            native.process_runtime_work();
+            assert!(!native.tree().semantics_enabled());
+        }
+        assert!(!native.semantics_enabled());
+        native.run_frame(bounds).unwrap();
+        assert!(native.semantics_owner().is_none());
+        assert!(native.tree().semantics().node(before.id).is_none());
+    }
+}

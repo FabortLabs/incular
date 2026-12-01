@@ -1236,6 +1236,22 @@ impl Runtime {
         self.sync_semantics_activation();
     }
 
+    pub(crate) fn rebind_semantics_dispatcher(&self) {
+        if let Some(activation) = &self.semantics_activation {
+            activation.rebind_dispatcher(self.scheduler.borrow().dispatcher_for(self.window_id));
+        }
+    }
+
+    pub(crate) fn unregister_global_semantics(
+        &mut self,
+        scope: &crate::semantics_activation::GlobalSemanticsActivation,
+    ) {
+        if let Some(activation) = &self.semantics_activation {
+            scope.unregister(activation);
+            self.sync_semantics_activation();
+        }
+    }
+
     pub(crate) fn sync_semantics_activation(&mut self) {
         let Some(state) = self.semantics_activation.as_ref() else {
             return;

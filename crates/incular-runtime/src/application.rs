@@ -3487,6 +3487,10 @@ impl Application {
         }
         primary_record.runtime.window_manager = None;
         primary_record.runtime.window_id = None;
+        primary_record.runtime.rebind_semantics_dispatcher();
+        primary_record
+            .runtime
+            .unregister_global_semantics(&self.manager.global_semantics);
         primary_record.runtime
     }
 }
