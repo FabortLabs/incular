@@ -176,3 +176,15 @@ the last playback observer leaves and the playback disposes, it
 unregisters from the provider. The provider can still emit later
 chunks without invoking the disposed playback. The focused native
 progress, playback, and listener targets passed 44 tests.
+
+## Obscured named route
+
+The pinned original `widgets/obscured_animated_image_test.dart:20`
+passed. The native comparison uses the byte-identical looping GIF
+and the actual retained WidgetsApp named-route stack. The image
+presents red, then green at 100 ms. Once another route covers it,
+the same keyed element stays mounted, emits no new image frames,
+requests no animation wake, and contributes no image paint, including
+after the next timed frame. A native back-navigation control reveals
+the same object with its prior image and restores frame delivery.
+All 14 tests in `flutter350_animated_provider_image` passed.

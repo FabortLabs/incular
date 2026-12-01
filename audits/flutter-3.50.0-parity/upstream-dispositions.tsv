@@ -8229,3 +8229,4 @@ packages/flutter/test/widgets/animated_align_test.dart	150	AnimatedAlign does no
 packages/flutter/test/widgets/animated_positioned_test.dart	23	AnimatedPositioned - basics (VISUAL)	partial-match	upstream-animated-positioned.md
 packages/flutter/test/widgets/animated_positioned_test.dart	111	AnimatedPositionedDirectional - basics (LTR)	partial-match	upstream-animated-positioned.md
 packages/flutter/test/widgets/animated_positioned_test.dart	203	AnimatedPositionedDirectional - basics (RTL)	partial-match	upstream-animated-positioned.md
+packages/flutter/test/widgets/obscured_animated_image_test.dart	20	Obscured image does not animate	paired-match	upstream-image-playback.md#obscured-named-route
