@@ -373,3 +373,52 @@ fn the_platform_provider_renders_both_push_methods_and_clears_stale_state() {
     assert!(!painted.contains("testRouteName"));
     assert!(!painted.contains("state"));
 }
+
+#[test]
+fn a_platform_history_bridge_only_claims_incoming_routes_while_the_provider_has_listeners() {
+    use incular_platform::FlutterPlatformMessenger;
+    use incular_widgets::{PlatformRouteInformationProvider, RouteInformationProvider};
+
+    #[derive(Clone)]
+    struct NoHistoryReport;
+    impl FlutterPlatformMessenger for NoHistoryReport {
+        type Error = &'static str;
+
+        async fn send_platform_message(
+            &mut self,
+            _: &'static str,
+            _: Option<Vec<u8>>,
+        ) -> Result<Option<Vec<u8>>, Self::Error> {
+            panic!("receiving an incoming route must not itself report history")
+        }
+    }
+
+    let app = fixture();
+    let provider = Rc::new(PlatformRouteInformationProvider::new(
+        RouteInformation::from_uri("initial"),
+        "/",
+        NoHistoryReport,
+        |_| panic!("no deferred platform call was expected"),
+        |error| panic!("{error}"),
+    ));
+    let _bridge = app.bridge_flutter_route_information(provider.clone());
+    assert!(!send(&app, "pushRoute", json!("before")));
+    assert_eq!(provider.value().uri(), "initial");
+
+    let observations = Rc::new(RefCell::new(Vec::new()));
+    let listener = provider.subscribe(Rc::new({
+        let observations = observations.clone();
+        move |route| observations.borrow_mut().push(route)
+    }));
+    assert!(send(&app, "pushRoute", json!("mounted")));
+    assert_eq!(provider.value().uri(), "mounted");
+    assert_eq!(
+        *observations.borrow(),
+        [RouteInformation::from_uri("mounted")]
+    );
+
+    drop(listener);
+    assert!(!send(&app, "pushRoute", json!("after")));
+    assert_eq!(provider.value().uri(), "mounted");
+    assert_eq!(observations.borrow().len(), 1);
+}

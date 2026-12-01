@@ -132,3 +132,50 @@ fn normalize_percent_escapes(value: &str) -> String {
     }
     String::from_utf8(result).expect("URI serialization is ASCII")
 }
+
+/// Dart's platform-history equivalence ignores authority and scheme, then
+/// compares the encoded path and fragment and the decoded query multiset.
+pub(super) fn same_history_location(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    let (left_path, left_query, left_fragment) = history_components(left);
+    let (right_path, right_query, right_fragment) = history_components(right);
+    if left_path != right_path || left_fragment != right_fragment {
+        return false;
+    }
+    if left_query == right_query {
+        return true;
+    }
+    fn query_entries(query: &str) -> Vec<(std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>)> {
+        let mut entries: Vec<_> = url::form_urlencoded::parse(query.as_bytes()).collect();
+        entries.sort_unstable();
+        entries
+    }
+    query_entries(left_query) == query_entries(right_query)
+}
+
+fn history_components(uri: &str) -> (&str, &str, &str) {
+    let (before_fragment, fragment) = uri.split_once('#').unwrap_or((uri, ""));
+    let (before_query, query) = before_fragment
+        .split_once('?')
+        .unwrap_or((before_fragment, ""));
+    let without_scheme = before_query
+        .split_once(':')
+        .filter(|(scheme, _)| {
+            let mut chars = scheme.bytes();
+            chars
+                .next()
+                .is_some_and(|first| first.is_ascii_alphabetic())
+                && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.'))
+        })
+        .map_or(before_query, |(_, rest)| rest);
+    let path = without_scheme
+        .strip_prefix("//")
+        .map_or(without_scheme, |authority_and_path| {
+            authority_and_path
+                .find('/')
+                .map_or("", |start| &authority_and_path[start..])
+        });
+    (path, query, fragment)
+}

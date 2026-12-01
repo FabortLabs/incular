@@ -7623,3 +7623,6 @@ packages/flutter/test/widgets/router_test.dart	867	PlatformRouteInformationProvi
 packages/flutter/test/widgets/router_test.dart	1069	RootBackButtonDispatcher works	paired-match	upstream-router-scope-and-platform.md
 packages/flutter/test/widgets/router_test.dart	1687	can produce correct uri from location	paired-match	upstream-route-information-uri.md
 packages/flutter/test/widgets/router_test.dart	1710	can produce correct location from uri	paired-match	upstream-route-information-uri.md
+packages/flutter/test/widgets/router_test.dart	924	PlatformRouteInformationProvider updates route information	paired-match	upstream-platform-route-history.md
+packages/flutter/test/widgets/router_test.dart	988	PlatformRouteInformationProvider does not push new entry if query parameters are semantically the same	paired-match	upstream-platform-route-history.md
+packages/flutter/test/widgets/router_test.dart	1721	'$PlatformRouteInformationProvider dispatches object creation in constructor'	paired-match	upstream-platform-route-history.md

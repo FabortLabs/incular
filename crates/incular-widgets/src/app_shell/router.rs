@@ -185,7 +185,7 @@ impl From<String> for RouteInformation {
 /// How a router report should affect platform history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RouteInformationReportingType {
-    /// Do not report this change to the platform.
+    /// Use this provider's default history policy.
     #[default]
     None,
     /// Replace the current platform entry without adding history.
@@ -226,6 +226,12 @@ pub struct RouteInformationSubscription {
     _listener: Option<RouteInformationListener>,
 }
 
+impl RouteInformationSubscription {
+    pub(super) fn new(listener: RouteInformationListener) -> Self {
+        Self { _listener: Some(listener) }
+    }
+}
+
 impl fmt::Debug for RouteInformationSubscription {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("RouteInformationSubscription(..)")
@@ -239,6 +245,12 @@ pub type RouteInformationListener = Rc<dyn Fn(RouteInformation)>;
 pub trait RouteInformationProvider: 'static {
     /// Returns the current platform route.
     fn value(&self) -> RouteInformation;
+
+    /// Whether an incoming platform message should be claimed. Explicit
+    /// platform-history providers opt in only while they have listeners.
+    fn accepts_platform_updates(&self) -> bool {
+        true
+    }
 
     /// Publishes a platform-originated route change into this provider.
     ///

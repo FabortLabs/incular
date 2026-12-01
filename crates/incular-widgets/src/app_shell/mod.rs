@@ -5,6 +5,7 @@ use crate::{
 };
 
 mod app;
+mod platform_route_provider;
 mod route_uri;
 mod router;
 mod title;
@@ -17,6 +18,7 @@ pub use app::{
     ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec,
     InitialRouteWarning, WidgetsApp, WidgetsAppController, WidgetsAppData,
 };
+pub use platform_route_provider::{PlatformRouteInformationProvider, RouteHistoryTask};
 pub(crate) use router::RouterScope;
 pub use router::{
     BackButtonDispatcher, BackCallbackSubscription, BasicRouterDelegate, ChildBackButtonDispatcher,

@@ -133,8 +133,11 @@ impl Application {
         provider: Rc<dyn RouteInformationProvider>,
     ) -> FlutterRouteSubscription {
         self.observe_flutter_route_information(move |route| {
-            provider.set_platform_route_information(route);
-            std::future::ready(true)
+            let accepted = provider.accepts_platform_updates();
+            if accepted {
+                provider.set_platform_route_information(route);
+            }
+            std::future::ready(accepted)
         })
     }
 
