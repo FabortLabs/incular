@@ -934,6 +934,18 @@ impl std::fmt::Display for TickerStartError<'_> {
 
 impl std::error::Error for TickerStartError<'_> {}
 
+/// The destination ticker is already running; neither run was changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TickerAbsorbError;
+
+impl std::fmt::Display for TickerAbsorbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Cannot absorb a ticker into an active destination ticker.")
+    }
+}
+
+impl std::error::Error for TickerAbsorbError {}
+
 /// A muted ticker keeps its clock but skips its callback and asks for no
 /// frames, as `TickerMode` mutes the tickers of offstage subtrees. Dropping
 /// the ticker stops it.
@@ -1101,17 +1113,31 @@ impl Ticker {
         self.state.force_frames.set(force);
     }
 
-    /// Flutter `Ticker.absorbTicker`: takes over `other`'s run, keeping its
-    /// start time, and stops `other`.
+    /// Flutter `Ticker.absorbTicker`: takes over `other`'s run, keeping
+    /// its future and start time, then stops `other`.
+    ///
+    /// An active destination rejects the transfer. Debug builds assert;
+    /// release builds preserve both runs. Use [Self::try_absorb_ticker]
+    /// to handle the same error explicitly.
     pub fn absorb_ticker(&self, other: &Ticker) {
+        if let Err(error) = self.try_absorb_ticker(other) {
+            debug_assert!(false, "{error}");
+        }
+    }
+
+    /// Transfers a ticker run without replacing a running destination.
+    pub fn try_absorb_ticker(&self, other: &Ticker) -> Result<(), TickerAbsorbError> {
+        if self.is_active() {
+            return Err(TickerAbsorbError);
+        }
         if other.is_active() {
-            self.state.unschedule();
             self.state.active.set(true);
             self.state.started.set(other.state.started.get());
             *self.state.future.borrow_mut() = other.state.future.borrow_mut().take();
         }
         other.stop();
         self.state.schedule();
+        Ok(())
     }
 }
 

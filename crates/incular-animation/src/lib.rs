@@ -46,7 +46,7 @@ pub use physics::{
 };
 pub use scheduler::{
     ActiveTimeDilation, FrameCallbackId, FrameCallbackOptions, InvalidTimeDilation, PerformanceMode,
-    PerformanceModeRequestHandle, Priority, Ticker, TickerCanceled, TickerFuture, TickerOrCancel, TickerStream,
+    PerformanceModeRequestHandle, Priority, Ticker, TickerAbsorbError, TickerCanceled, TickerFuture, TickerOrCancel, TickerStream,
     TickerProvider, TickerProviderError, TickerProviderErrorKind, TickerStartDiagnostic,
     TickerStartError,
     add_persistent_frame_callback, add_post_frame_callback, cancel_frame_callback,

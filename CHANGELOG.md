@@ -720,6 +720,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Ticker takeover rejects an already active destination without
+  stopping either run or stranding either original future.
+
 - Open-ended lists report an infinite accessibility scroll extent until
   layout discovers their actual end, then advertise the finite range and
   matching actions.

@@ -26,3 +26,20 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_widget_ticker_provider --test flutter350_ticker_regressions \
   --test flutter350_visibility_ticker_mode -- --test-threads=1
 ```
+
+## Raw ticker takeover preserves both runs on rejection
+
+The pinned authored probe starts two raw tickers, runs their first
+two frames, and attempts to absorb the donor into the active
+destination. Flutter rejects this before touching either run. Both
+tick again at 32 ms and normally complete their original futures.
+
+Before the Incular fix the donor stopped, the pending callback count
+fell from two to one, and the destination's original future never
+completed. The public raw method now guards the destination before
+touching either run, with a debug assertion and a checked Rust entry
+point. The native regression inspects completion rather than awaiting
+a potentially lost future. A separate successful transfer keeps the
+donor timestamp and original future, moves the 32 ms callback to the
+recipient, and resolves the future when that recipient stops.
+These are supplemental checks and do not add original registrations.
