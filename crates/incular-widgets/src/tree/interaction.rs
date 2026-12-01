@@ -4351,6 +4351,15 @@ impl WidgetTree {
             .or_else(|| render.object.layers.attachment.primary_layer())
     }
 
+    /// Resolves the creator of an owned compositing layer to this tree's
+    /// live element. Returns none in release builds.
+    #[must_use]
+    pub fn compositing_layer_creator(&self, layer: incular_rendering::LayerId) -> Option<ElementId> {
+        let creator = self.compositor.debug_creator(layer)?;
+        let element = ElementId(creator.element);
+        (creator.tree_id == self.tree_id() && self.element_exists(element)).then_some(element)
+    }
+
     #[must_use]
     pub fn compositor_debug_tree(&self) -> String {
         self.compositor.debug_tree()

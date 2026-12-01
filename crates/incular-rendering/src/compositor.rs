@@ -34,6 +34,14 @@ pub use projective::ProjectivePieces;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LayerId(ArenaId);
 
+/// Widget ownership of an independently composited layer in a debug build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayerDebugCreator {
+    pub tree_id: u64,
+    pub element: ArenaId,
+    pub widget_type: &'static str,
+}
+
 impl LayerId {
     /// Stable numeric form (`generation << 32 | index`) for diagnostics that
     /// must name a layer without exposing the arena type.
@@ -690,6 +698,8 @@ pub struct LayerTree {
     root: Option<LayerId>,
     diagnostics: CompositorDiagnostics,
     composition_observers: CompositionObservers,
+    #[cfg(debug_assertions)]
+    debug_creators: HashMap<LayerId, LayerDebugCreator>,
     flattened_pictures: Vec<FlattenedPicture>,
     annotation_scene: AnnotationScene,
     annotation_options: HashMap<LayerId, AnnotationSearchOptions>,
@@ -769,6 +779,8 @@ impl LayerTree {
             root: None,
             diagnostics: CompositorDiagnostics::default(),
             composition_observers: CompositionObservers::default(),
+            #[cfg(debug_assertions)]
+            debug_creators: HashMap::new(),
             flattened_pictures: Vec::new(),
             annotation_scene: AnnotationScene::default(),
             annotation_options: HashMap::new(),
@@ -888,6 +900,31 @@ impl LayerTree {
             .get(id.0)
             .map(|layer| (&layer.kind, layer.children.as_slice()))
     }
+    /// The retained widget that created this compositing layer, when it
+    /// was built with widget diagnostics. Manually created or stale layers
+    /// have no registered creator.
+    #[must_use]
+    pub fn debug_creator(&self, layer: LayerId) -> Option<LayerDebugCreator> {
+        #[cfg(debug_assertions)]
+        return self.debug_creators.get(&layer).copied();
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = layer;
+            None
+        }
+    }
+
+    /// Registers metadata without invalidating the composed scene.
+    #[doc(hidden)]
+    pub fn set_debug_creator(&mut self, layer: LayerId, creator: LayerDebugCreator) {
+        #[cfg(debug_assertions)]
+        if self.layers.contains(layer.0) {
+            self.debug_creators.insert(layer, creator);
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = (layer, creator);
+    }
+
     /// Observes composition of a live layer. The observer is notified on
     /// scene publication even when the previous command buffer is reused.
     #[must_use]
@@ -1564,6 +1601,8 @@ impl LayerTree {
             && self.actually_attached(id);
         if let Some(layer) = self.layers.remove(id.0) {
             self.composition_observers.clear_layer(id);
+            #[cfg(debug_assertions)]
+            self.debug_creators.remove(&id);
             self.matrix_stages.remove(&id);
             self.annotation_options.remove(&id);
             // The retained flatten result may share resources owned by the

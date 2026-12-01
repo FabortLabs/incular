@@ -30,7 +30,7 @@ pub use composition_callbacks::{
 pub use compositor::ProjectivePieces;
 pub use compositor::{
     Annotation, AnnotationEntry, AnnotationSearchOptions, CompositorDiagnostics,
-    FlattenedAnnotation, FlattenedPicture, FollowerLayer, LayerAnchor, LayerId, LayerImageScene,
+    FlattenedAnnotation, FlattenedPicture, FollowerLayer, LayerAnchor, LayerDebugCreator, LayerId, LayerImageScene,
     LayerClipGeometry, LayerKind, LayerLink, LayerTree, PublisherIdentity, flutter_layer_opacity,
     normalize_opacity, opacity_is_transparent, resolve_follower_target,
     resolve_linked_follower_world_transform,

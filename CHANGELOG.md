@@ -7,6 +7,8 @@ a version and date when publishing.
 
 ### Added
 
+- Retained debug layers can identify their creating widget.
+
 - SliverResizingHeader can measure optional extent prototypes and use
   the child’s dry size when the maximum is omitted.
 

@@ -1132,6 +1132,8 @@ impl WidgetTree {
             #[cfg(feature = "devtools")]
             dev: ElementDevData::default(),
         }));
+        #[cfg(debug_assertions)]
+        self.register_layer_debug_creator(id, &widget);
         self.sync_detector_navigation(id);
         self.note_mounted_autofocus(id, &widget);
         self.register_autofill_element(id, &widget);
@@ -1158,6 +1160,18 @@ impl WidgetTree {
         }
         self.diagnostics.mounts += 1;
         Ok(id)
+    }
+
+    #[cfg(debug_assertions)]
+    fn register_layer_debug_creator(&mut self, id: ElementId, widget: &Widget) {
+        if let Some(layer) = self.render_compositing_layer(id) {
+            let creator = incular_rendering::LayerDebugCreator {
+                tree_id: self.tree_id(),
+                element: id.0,
+                widget_type: widget.debug_type_name(),
+            };
+            self.compositor.set_debug_creator(layer, creator);
+        }
     }
 
     /// A subscribed render object can change its compositor properties
@@ -1635,6 +1649,10 @@ impl WidgetTree {
                 .render_live_mut(render, "updated render must remain live")
                 .object
                 .update_kind(new_kind.clone());
+            #[cfg(debug_assertions)]
+            if layer_structure_changed {
+                self.register_layer_debug_creator(id, widget);
+            }
             if invalidation.contains(Invalidation::HIT_TEST) {
                 self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
             }
