@@ -8,6 +8,7 @@
 use crate::{SizedBox, Widget};
 
 mod menu;
+mod shortcut_serialization;
 pub(crate) use menu::{MenuCallbackSet, build_snapshot};
 
 #[doc(hidden)]
@@ -20,3 +21,4 @@ pub use menu::{
     PlatformMenuShortcut, PlatformMenuSnapshot, PlatformMenuSnapshotNode, PlatformMenuUpdate,
     ShortcutModifiers,
 };
+pub use shortcut_serialization::ShortcutSerialization;
