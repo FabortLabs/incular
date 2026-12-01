@@ -8121,3 +8121,4 @@ packages/flutter/test/widgets/raw_radio_test.dart	140	Selected radio should be v
 packages/flutter/test/widgets/raw_radio_test.dart	171	RawRadio does not crash at zero area	paired-match	upstream-raw-radio.md#mounted-effects-and-spoken-hints
 packages/flutter/test/widgets/raw_radio_test.dart	16	RawRadio control test	paired-match	upstream-raw-radio.md#registry-membership-and-validation
 packages/flutter/test/widgets/raw_radio_test.dart	80	RawRadio enabled without registry throws	paired-match	upstream-raw-radio.md#registry-membership-and-validation
+packages/flutter/test/widgets/debug_test.dart	222	debugCheckHasWidgetsLocalizations throws	paired-match	upstream-widget-debug-diagnostics.md#widgetslocalizations-scope

@@ -98,3 +98,72 @@ fn missing_scope(
     }
     FlutterError::try_from_parts(parts).expect("ancestor diagnostics have one leading summary")
 }
+
+/// Checks for actual widget-layer localization resources, not merely an
+/// application-owned locale or catalogue. The assertion is inert in release.
+pub fn debug_check_has_widgets_localizations(
+    context: &BuildContext<'_>,
+) -> Result<bool, FlutterError> {
+    if !cfg!(debug_assertions) || crate::WidgetsLocalizations::maybe_of(context).is_some() {
+        return Ok(true);
+    }
+    Err(missing_widgets_localizations(context))
+}
+
+pub(crate) fn missing_widgets_localizations(context: &BuildContext<'_>) -> FlutterError {
+    let current = context.current_widget();
+    let name = current.map_or("BuildContext", Widget::ancestry_diagnostic_name);
+    let description = current.map_or_else(|| name.to_owned(), parent_description);
+    let subject = "The specific widget that could not find a WidgetsLocalizations ancestor was";
+    let describe = |label: &str, value, style| {
+        DiagnosticsNode::property(
+            &DiagnosticsProperty::message_property(label, value)
+                .show_name(!label.is_empty())
+                .style(style),
+        )
+        .with_runtime_type("DiagnosticsProperty<Element>")
+    };
+    let mut ancestors = Vec::new();
+    context.visit_ancestor_elements(|_, ancestor| {
+        ancestors.push(describe(
+            "",
+            parent_description(ancestor),
+            DiagnosticsTreeStyle::SingleLine,
+        ));
+        true
+    });
+    let lineage = if ancestors.is_empty() {
+        ErrorDiagnostic::new(
+            "This widget is the root of the tree, so it has no ancestors,              let alone a \"WidgetsLocalizations\" ancestor.",
+            DiagnosticLevel::Info,
+        )
+    } else {
+        let label = "The ancestors of this widget were";
+        ErrorDiagnostic::new(label, DiagnosticLevel::Info).with_node(
+            DiagnosticsNode::new("", "DiagnosticsBlock")
+                .named(label)
+                .style(DiagnosticsTreeStyle::Whitespace)
+                .with_children(ancestors)
+                .with_detail("allowTruncate", true),
+        )
+    };
+    FlutterError::try_from_parts([
+        ErrorDiagnostic::new("No WidgetsLocalizations found.", DiagnosticLevel::Summary),
+        ErrorDiagnostic::new(
+            format!("{name} widgets require WidgetsLocalizations to be provided by a Localizations widget ancestor."),
+            DiagnosticLevel::Info,
+        ),
+        ErrorDiagnostic::new(
+            "The widgets library uses Localizations to generate messages, labels, and abbreviations.",
+            DiagnosticLevel::Info,
+        ),
+        ErrorDiagnostic::new(
+            "To introduce a WidgetsLocalizations, either use a WidgetsApp at the root of your application              to include them automatically, or add a Localization widget with a WidgetsLocalizations delegate.",
+            DiagnosticLevel::Hint,
+        ),
+        ErrorDiagnostic::new(format!("{subject}: {description}"), DiagnosticLevel::Info)
+            .with_node(describe(subject, description, DiagnosticsTreeStyle::ErrorProperty)),
+        lineage,
+    ])
+    .expect("widget localization diagnostics have one leading summary")
+}

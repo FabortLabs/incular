@@ -519,11 +519,13 @@ impl<T: Clone + PartialEq + 'static> From<RawRadio<T>> for Widget {
                     // second description on the selected one.
                     semantics = semantics.selected(selected);
                     if !selected {
-                        let hint = crate::Localizations::maybe_text_of(
-                            context,
-                            "radioButtonUnselectedLabel",
-                        )
-                        .unwrap_or_else(|| "Not selected".to_owned());
+                        let hint = crate::WidgetsLocalizations::maybe_of(context)
+                            .map(|resources| resources.radio_button_unselected_label().into_owned())
+                            .or_else(|| crate::Localizations::maybe_text_of(
+                                context,
+                                "radioButtonUnselectedLabel",
+                            ))
+                            .unwrap_or_else(|| "Not selected".to_owned());
                         semantics = semantics.hint(hint);
                     }
                 }

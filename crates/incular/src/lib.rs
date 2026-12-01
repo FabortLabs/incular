@@ -309,7 +309,8 @@ pub mod prelude {
     pub use incular_config::MediaQueryEdges;
     pub use incular_widgets::{GlobalObjectKey, StateSetter, StateSetterUnmounted, StatefulBuilder, SystemSound, SystemSoundType};
     pub use incular_widgets::{
-        debug_check_has_media_query, debug_check_has_table, debug_children_have_duplicate_keys,
+        DefaultWidgetsLocalizations, WidgetsLocalizations, debug_check_has_media_query,
+        debug_check_has_table, debug_check_has_widgets_localizations, debug_children_have_duplicate_keys,
         debug_items_have_duplicate_keys, debug_widget_builder_value,
     };
     pub use incular_widgets::UndoHistoryController as WidgetUndoHistoryController;

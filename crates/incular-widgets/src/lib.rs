@@ -129,6 +129,8 @@ mod util;
 mod utilities;
 mod widget_state;
 pub mod widget_previews;
+mod widgets_localizations;
+pub use widgets_localizations::{DefaultWidgetsLocalizations, WidgetsLocalizations};
 pub use undo_history::{UndoHistory, UndoHistoryOptions};
 pub use undo_history_controller::{UndoHistoryController, UndoHistoryValue};
 pub use widget_state::{
@@ -573,6 +575,7 @@ pub(crate) use gestures::GestureCallbacks;
 pub(crate) use tree::{Blur, BlurController, DropShadow, ExplicitSemantics, WidgetKind};
 
 pub use tree::{
-    debug_check_has_media_query, debug_check_has_table, debug_children_have_duplicate_keys,
+    debug_check_has_media_query, debug_check_has_table, debug_check_has_widgets_localizations,
+    debug_children_have_duplicate_keys,
     debug_items_have_duplicate_keys, debug_widget_builder_value,
 };

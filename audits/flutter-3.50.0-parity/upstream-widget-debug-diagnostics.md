@@ -61,3 +61,18 @@ a scope to descendants, without subscribing the debug reader to data
 changes. Bare runtime viewport metrics do not create an inherited
 MediaQuery. Both new native checks and the adjacent Table and MediaQuery
 targets passed.
+
+## WidgetsLocalizations scope
+
+The pinned original `widgets/debug_test.dart:222` and a separate
+scope/resource probe passed. A mounted context outside WidgetsApp
+does not implicitly receive widget resources. Inside an app the
+checked helper finds the actual typed resource, and the default
+direction, copy label, reorder announcements, and radio hint
+match the pinned neutral widgets library. An explicit French
+resource scope can replace one label without losing the defaults.
+A bare Incular application catalog is still not itself a widget
+resource scope. The error includes the offending mounted element,
+the missing-resource explanation, and an introduction hint.
+All 15 selected native WidgetsApp, RawRadio, and localization
+checks passed.

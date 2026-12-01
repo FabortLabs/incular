@@ -1218,6 +1218,7 @@ impl WidgetsApp {
         let direction = locale
             .as_ref()
             .map_or(environment.text_direction, LocaleResolver::text_direction);
+        child = crate::WidgetsLocalizations::for_app(locale, self.catalog.clone()).wrap(child);
         child = Directionality::new(direction, child).into();
         child = if follow_runtime {
             MediaQuery::from_runtime_view(child)
