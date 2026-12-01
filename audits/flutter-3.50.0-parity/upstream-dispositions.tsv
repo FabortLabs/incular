@@ -7987,3 +7987,20 @@ packages/flutter/test/widgets/title_test.dart	30	should not pass "null" to setAp
 packages/flutter/test/widgets/title_test.dart	61	should call setApplicationSwitcherDescription once when widget is rebuilt with same values	paired-match	upstream-mounted-title.md
 packages/flutter/test/widgets/title_test.dart	97	should call setApplicationSwitcherDescription again only when title or color changes	paired-match	upstream-mounted-title.md
 packages/flutter/test/widgets/title_test.dart	142	Title does not crash at zero area	paired-match	upstream-mounted-title.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	14	passes for valid targets	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	29	fails for small targets	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	50	skips hidden nodes	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	69	passes for labeled targets	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	84	fails for unlabeled targets	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	156	Passes if node has label	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	172	Passes if node has tooltip	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	187	Passes if node has value	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	204	Passes if node has hint	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	221	Fails if node has no label	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	241	Fails if button node has no label	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	261	Fails if focusable node has no label	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	281	Passes if actionable node is hidden	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	298	Passes if node is not focusable or actionable	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	312	Passes if node is not a leaf	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	336	Passes if node merges descendants	paired-match	upstream-accessibility-evaluation-rules.md
+packages/flutter/test/widgets/accessibility_evaluations_test.dart	358	Fails if node merges descendants but has no label	paired-match	upstream-accessibility-evaluation-rules.md

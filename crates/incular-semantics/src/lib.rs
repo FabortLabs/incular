@@ -16,6 +16,7 @@ use std::{
 mod attributed_string;
 mod custom_action;
 mod detached;
+mod evaluation;
 mod label_builder;
 mod role_checks;
 mod sort_key;
@@ -28,6 +29,7 @@ pub use detached::{
     DetachedSemanticId, DetachedSemanticNode, DetachedSemantics, SemanticsActionCallback,
     SemanticsConfiguration,
 };
+pub use evaluation::{AccessibilityEvaluation, AccessibilityIssue, AccessibilityViolation};
 pub use incular_core::TextDirection;
 pub use label_builder::SemanticsLabelBuilder;
 pub use role_checks::{SemanticRoleIssue, SemanticRoleIssueKind};

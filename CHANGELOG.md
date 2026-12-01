@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- On-demand accessibility checks report undersized tap targets, missing
+  tap labels, and important semantic leaves without a description.
+
 - Title supports an empty-label constructor and publishes one combined
   switcher description per changed mounted title or color.
 
