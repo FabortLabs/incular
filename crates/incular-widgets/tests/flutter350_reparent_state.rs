@@ -186,3 +186,87 @@ fn moving_a_keyed_sibling_under_either_new_parent_retains_state() {
         markers.retains("moved", &original, "marked");
     }
 }
+
+#[test]
+fn independent_global_keys_can_move_at_once_from_the_same_old_branch() {
+    use incular_widgets::Row;
+
+    let markers = Markers::default();
+    let [key1, key2, key3] = [GlobalKey::new(), GlobalKey::new(), GlobalKey::new()];
+    let keyed = |label, key, child| markers.widget(label, Some(key), child);
+    let first = Row::new([keyed(
+        "one",
+        key1,
+        keyed(
+            "two",
+            key2,
+            keyed("three", key3, markers.widget("leaf", None, gap())),
+        ),
+    )]);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(host(first.into())).unwrap();
+    frame(&mut tree);
+    let names = ["one", "two", "three"];
+    let saved = names.map(|label| {
+        let state = markers.get(label);
+        state.set(label);
+        state
+    });
+    let next = Row::new([
+        keyed("two", key2, markers.widget("leaf", None, gap())),
+        keyed(
+            "one",
+            key1,
+            keyed("three", key3, markers.widget("leaf", None, gap())),
+        ),
+    ]);
+    update(&mut tree, root, next.into());
+    assert_eq!(tree.global_key_count(), 3);
+    for (name, state) in names.into_iter().zip(&saved) {
+        markers.retains(name, state, name);
+    }
+}
+
+#[test]
+fn adopting_a_reused_keyed_builder_rebuilds_once_and_then_stays_idle() {
+    use GlobalKeyLifecyclePhase::{Adopted, Deactivated};
+    use incular_widgets::{GlobalKeyLifecyclePhase, UniqueKey};
+
+    let key = GlobalKey::new();
+    let builds = Rc::new(Cell::new(0));
+    let logger = Widget::with_mounted_value(|| (), {
+        let builds = builds.clone();
+        move |_, _| {
+            builds.set(builds.get() + 1);
+            gap()
+        }
+    })
+    .with_key(key);
+    let parent = || {
+        Widget::from(ColoredBox::new(Color::rgba(0, 255, 0, 255), logger.clone()))
+            .with_key(UniqueKey::new())
+    };
+    let mut tree = WidgetTree::new();
+    tree.set_global_key_lifecycle_tracing(true);
+    let root = tree.mount(host(parent())).unwrap();
+    frame(&mut tree);
+    assert_eq!(builds.get(), 1);
+    assert!(tree.take_global_key_lifecycle_trace().events.is_empty());
+    let original = tree.element_with_key(&key.into()).unwrap();
+
+    update(&mut tree, root, parent());
+    let trace = tree.take_global_key_lifecycle_trace();
+    assert_eq!(trace.dropped, 0);
+    assert_eq!(
+        trace
+            .events
+            .iter()
+            .map(|e| (e.phase, e.element))
+            .collect::<Vec<_>>(),
+        [(Deactivated, original), (Adopted, original)]
+    );
+    assert_eq!(builds.get(), 2);
+    frame(&mut tree);
+    assert_eq!(builds.get(), 2);
+    assert!(tree.take_global_key_lifecycle_trace().events.is_empty());
+}

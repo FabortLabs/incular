@@ -762,12 +762,19 @@ impl WidgetTree {
                 } else if let Some(aux) = element.auxiliary_state.as_mut() {
                     aux.indexed_visibility = None;
                 }
-                // Reactivation replaces inherited contexts but does not
-                // rebuild a consumer that never depended on them. The
-                // dependency effect has its own consumer; a pending effect
-                // must bypass the layout builder cache even when build did
-                // not subscribe.
-                if !reactivated || had_inherited_build_dependencies || dependency_effect_pending {
+                // A stateful widget must rebuild on activation even if it
+                // neither changed descriptors nor read an inherited value.
+                // Other retained consumers keep their dependency-based
+                // fast path; an independently pending effect still runs.
+                let stateful_reactivation = reactivated
+                    && matches!(widget.kind(), WidgetKind::LayoutBuilder {
+                        retained: Some(slot), ..
+                    } if slot.rebuild_on_reactivation());
+                if !reactivated
+                    || stateful_reactivation
+                    || had_inherited_build_dependencies
+                    || dependency_effect_pending
+                {
                     element.reset_layout_builder_state();
                 }
             }

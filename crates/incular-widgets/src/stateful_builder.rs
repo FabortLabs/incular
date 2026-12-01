@@ -16,6 +16,7 @@ pub(crate) struct StatefulBuilderState {
 
 impl RetainedState for StatefulBuilderState {
     const DISPOSE_ON_UNMOUNT: bool = true;
+    const REBUILD_ON_REACTIVATION: bool = true;
 
     fn dispose(&self) {
         self.mounted.set(false);
@@ -181,6 +182,8 @@ impl Widget {
 struct MountedValue<T>(T);
 
 impl<T: 'static> RetainedState for MountedValue<T> {
+    const REBUILD_ON_REACTIVATION: bool = true;
+
     fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
 }
 

@@ -22,6 +22,10 @@ pub(crate) trait RetainedState: Any {
     /// Changing its revision does not itself imply changed child geometry.
     const REBUILD_BEFORE_LAYOUT: bool = false;
 
+    /// The state represents an application builder that is rebuilt when
+    /// its retained global-key subtree activates under a new parent.
+    const REBUILD_ON_REACTIVATION: bool = false;
+
     /// The builder publishes a stable inherited scope in place. Process its
     /// descendant invalidations after reconciliation, before layout uses caches.
     const FLUSH_DEPENDENCIES_AFTER_BUILD: bool = false;
@@ -44,6 +48,7 @@ pub(crate) struct RetainedSlot {
     dispose: Option<fn(&dyn Any)>,
     factory: Option<Rc<BuilderFactory>>,
     rebuild_before_layout: bool,
+    rebuild_on_reactivation: bool,
     flush_dependencies_after_build: bool,
 }
 
@@ -62,6 +67,7 @@ impl RetainedSlot {
             }),
             factory: None,
             rebuild_before_layout: S::REBUILD_BEFORE_LAYOUT,
+            rebuild_on_reactivation: S::REBUILD_ON_REACTIVATION,
             flush_dependencies_after_build: S::FLUSH_DEPENDENCIES_AFTER_BUILD,
             rebind: |value, revision| {
                 if let Some(state) = value.downcast_ref::<S>() {
@@ -92,6 +98,7 @@ impl RetainedSlot {
             dispose: self.dispose,
             factory: Some(factory.clone()),
             rebuild_before_layout: self.rebuild_before_layout,
+            rebuild_on_reactivation: self.rebuild_on_reactivation,
             flush_dependencies_after_build: self.flush_dependencies_after_build,
         });
         let builder = factory(slot.clone());
@@ -100,6 +107,10 @@ impl RetainedSlot {
 
     pub(crate) fn rebuild_before_layout(&self) -> bool {
         self.rebuild_before_layout
+    }
+
+    pub(crate) fn rebuild_on_reactivation(&self) -> bool {
+        self.rebuild_on_reactivation
     }
 
     pub(crate) fn flush_dependencies_after_build(&self) -> bool {

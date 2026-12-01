@@ -18,3 +18,23 @@ Reusing the input descriptor alone could not pass these checks.
 
 All five native tests also check retained-tree invariants after each
 layout. No implementation change was needed for these scenarios.
+
+## Simultaneous moves and the activation rebuild
+
+Pinned cases :330 and :348 passed. In :348 three real state instances
+survive a transition from one deeply nested branch to two sibling
+branches. Each keeps its own mutated marker, exactly three global keys
+remain registered, and the resulting layout has no orphaned children.
+
+Before the Incular fix, moving the exact same stateful builder to a new
+keyed parent preserved its mount but skipped its build entirely when it
+had not subscribed to inherited values. That left the native build count
+at one, versus Flutter's initial build and one activation build. The
+retained builder now invalidates its cached output at reactivation without
+replacing its state. A normal subsequent frame does not rebuild. Ordinary
+render and other retained consumers keep their existing dependency fast
+path. The native lifecycle trace observes deactivation and re-adoption
+of the same element. This is a partial match for :330: it does not add
+Flutter's app-overridable `State.deactivate` callback.
+
+All seven reparenting tests and 17 adjacent global-key tests passed.
