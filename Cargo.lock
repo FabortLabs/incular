@@ -2627,6 +2627,7 @@ dependencies = [
  "lru",
  "parley",
  "serde_json",
+ "skrifa",
  "smallvec",
  "windows-sys 0.52.0",
 ]

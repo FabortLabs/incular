@@ -138,3 +138,30 @@ Those values are consistent with the pinned face's 19/1024-em underline
 thickness used by the combined decoration, rather than Incular's 25/14 px
 fallback. Stroke placement, font metrics, and the unfinished final wave
 need separate controls from the glyph rasterizer.
+
+### Static decoration painting
+
+The original native captures painted glyphs but omitted decorations on static
+`Text` entirely; the old equal dash/gap routine was only used by editable
+text. Static and rich text now paint the decoration over the shaped glyphs
+and limit it to the owning span. The painter uses the resolved font's
+underline/strike metrics, the 4:2 dash and 1:1.5 dot intervals, a fixed 3 px
+double-line separation, and the partial quadratic at the right edge of a
+wave. A zero-width dash uses a finite hairline rather than looping on a
+zero interval. At impractically subpixel wave periods the painter uses a
+flat stroke instead of emitting an unbounded path.
+
+The pinned Flutter probe confirms the same horizontal dash samples at
+stroke multipliers 0, 1, and 4. Eight focused native cases passed. In the
+original dashed capture, all 11 decoration rows now have the same nonzero
+blue pixel counts as Flutter. At an interior strike dash, Flutter gives
+blue-minus-red 27 and 90 on adjacent rows, versus native 26 and 93.
+Total error fell from 124,872 to 110,233 (11.7%), with 27,792 / 30,000 exact
+and 1,893 pixels outside one byte. In the wavy capture total error fell
+from 642,517 to 484,950 (24.5%), but exact-pixel count fell from 26,212 to
+26,104 as WGPU drew antialiased wave edges; 3,869 pixels still differ by
+more than one byte. Both registrations remain mismatches. Single-underline
+ink gaps and spans that cross fallback faces are not established by these
+combined-decoration goldens.
+
+Reference: [pinned calculation and paint order](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/modules/skparagraph/src/Decorations.cpp).

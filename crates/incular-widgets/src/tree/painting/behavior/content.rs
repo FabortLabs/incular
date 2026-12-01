@@ -4,7 +4,10 @@ use crate::tree::text::{
     editable_horizontal_max_scroll, editable_vertical_max_scroll, reveal_horizontal_caret,
 };
 use incular_rendering::{ClipCoverage, ClipIsolation};
-use incular_text::{TextForegroundBlend, TextGeometry, TextStyle};
+use incular_text::{
+    TextDecoration, TextDecorationFontMetrics, TextDecorationStyle, TextForegroundBlend,
+    TextGeometry, TextStyle,
+};
 
 impl WidgetTree {
     pub(super) fn paint_content_kind(
@@ -16,7 +19,9 @@ impl WidgetTree {
     ) {
         match *kind {
             RenderKind::Text {
+                ref text,
                 ref style,
+                ref spans,
                 ..
             } => {
                 if let Some(layout) = self
@@ -43,6 +48,18 @@ impl WidgetTree {
                         .is_some();
                     push_text_shadows(cache, &layout, &style.shadows, layered);
                     push_styled_layout_runs(cache, &layout, &style);
+                    let mut metrics = DecorationMetricsCache::default();
+                    if let Some(spans) = spans {
+                        if spans.iter().any(|span| has_text_decoration(&span.style)) {
+                            for line in layout.lines() {
+                                push_line_decorations(cache, line, spans, &mut metrics);
+                            }
+                        }
+                    } else if has_text_decoration(style) {
+                        for line in layout.lines() {
+                            push_text_decoration(cache, line, 0..text.len(), style, &mut metrics);
+                        }
+                    }
                 }
             }
             RenderKind::SelectableText { ref style, .. } => {
@@ -541,8 +558,9 @@ impl WidgetTree {
                     // Decorations paint over the glyphs, as SkParagraph's
                     // `TextLine::paint` draws them after the text.
                     if !shows_placeholder && !decorations.is_empty() {
+                        let mut metrics = DecorationMetricsCache::default();
                         for line in lines() {
-                            push_line_decorations(cache, line, &decorations);
+                            push_line_decorations(cache, line, &decorations, &mut metrics);
                         }
                     }
                     cache.push(PaintCommand::PopTransform);
@@ -788,52 +806,134 @@ fn push_colored_line_runs(
     }
 }
 
-/// Paints the decorations of `runs` on `line`, as SkParagraph's
-/// `Decorations::paint` does. Font decoration metrics are not exposed by
-/// the text engine, so positions use SkParagraph's fallbacks: a thickness of
-/// `fontSize / 14` times `decorationThickness`, the underline that far below
-/// the baseline plus a tenth of the font size, the line-through at 0.3 of
-/// the font size above it and the overline at its ascent.
+fn has_text_decoration(style: &TextStyle) -> bool {
+    style.decoration.is_some_and(|flags| !flags.is_empty())
+}
+
+#[derive(Default)]
+struct DecorationMetricsCache {
+    // Most decorated paragraphs use one face and size. Reuse that face's
+    // metrics across its lines, without collecting anything for plain text.
+    last: Option<(
+        incular_assets::FontHandle,
+        u32,
+        Option<TextDecorationFontMetrics>,
+    )>,
+}
+
+impl DecorationMetricsCache {
+    fn for_run(&mut self, run: &incular_rendering::GlyphRun) -> Option<TextDecorationFontMetrics> {
+        let size = run.font_size.to_bits();
+        if let Some((font, previous_size, metrics)) = &self.last
+            && font.id() == run.font.id()
+            && font.location() == run.font.location()
+            && *previous_size == size
+        {
+            return *metrics;
+        }
+        let metrics = TextDecorationFontMetrics::read(run);
+        self.last = Some((run.font.clone(), size, metrics));
+        metrics
+    }
+}
+
 fn push_line_decorations(
     cache: &mut DisplayList,
     line: incular_text::TextLineRef<'_>,
     runs: &[incular_text::StyledTextRun],
+    metrics: &mut DecorationMetricsCache,
 ) {
-    use incular_text::TextDecoration;
     for run in runs {
-        let style = &run.style;
-        let Some(decoration) = style.decoration.filter(|decoration| !decoration.is_empty()) else {
-            continue;
-        };
-        let spans = line.selection_spans(run.range.start, run.range.end);
-        if spans.is_empty() {
-            continue;
-        }
-        let font_size = style.size.max(0.);
-        let thickness =
-            (font_size / 14.).max(f32::EPSILON) * style.decoration_thickness.unwrap_or(1.);
-        let color = style.decoration_color.unwrap_or(style.effective_foreground_color());
-        let decoration_style = style.decoration_style.unwrap_or_default();
-        let baseline = line.baseline();
-        let mut positions = [0.0_f32; 3];
-        let mut count = 0;
-        if decoration.contains(TextDecoration::UNDERLINE) {
-            positions[count] = baseline + font_size * 0.1;
-            count += 1;
-        }
-        if decoration.contains(TextDecoration::OVERLINE) {
-            positions[count] = baseline - font_size * 0.9;
-            count += 1;
-        }
-        if decoration.contains(TextDecoration::LINE_THROUGH) {
-            positions[count] = baseline - font_size * 0.3;
-            count += 1;
-        }
-        for &(left, right) in &spans {
-            let (left, right) = (left.min(right), left.max(right));
-            for &y in &positions[..count] {
-                push_decoration_line(cache, left, right, y, thickness, color, decoration_style);
+        push_text_decoration(cache, line, run.range.clone(), &run.style, metrics);
+    }
+}
+
+fn push_text_decoration(
+    cache: &mut DisplayList,
+    line: incular_text::TextLineRef<'_>,
+    range: std::ops::Range<usize>,
+    style: &TextStyle,
+    metrics_cache: &mut DecorationMetricsCache,
+) {
+    let Some(decoration) = style.decoration.filter(|decoration| !decoration.is_empty()) else {
+        return;
+    };
+    let start = range.start.max(line.start());
+    let end = range.end.min(line.caret_end());
+    if start >= end {
+        return;
+    }
+    let spans = line.selection_spans(start, end);
+    if spans.is_empty() {
+        return;
+    }
+    let byte_base = line.start() - line.shaped().start;
+    let font = line
+        .runs()
+        .iter()
+        .find(|run| {
+            run.glyphs
+                .iter()
+                .any(|glyph| (start..end).contains(&(glyph.cluster as usize + byte_base)))
+        })
+        .or_else(|| line.runs().first());
+    let metrics = font.and_then(|run| metrics_cache.for_run(run));
+    let font_size = style.size.max(0.);
+    let scale = font_size / 14.;
+    let thickness = metrics
+        .and_then(|m| {
+            let base = m.underline.filter(|&(_, width)| width > 0.);
+            if decoration == TextDecoration::LINE_THROUGH {
+                m.strikeout.filter(|&(_, width)| width > 0.).or(base)
+            } else {
+                base
             }
+        })
+        .map_or(scale, |(_, width)| width)
+        * style.decoration_thickness.unwrap_or(1.);
+    let color = style
+        .decoration_color
+        .unwrap_or(style.effective_foreground_color());
+    let decoration_style = style.decoration_style.unwrap_or_default();
+    let baseline = line.baseline();
+    let mut positions = [0.0_f32; 3];
+    let mut count = 0;
+    if decoration.contains(TextDecoration::UNDERLINE) {
+        positions[count] = baseline
+            + metrics
+                .and_then(|m| m.underline)
+                .map(|(y, _)| y)
+                .filter(|&y| y > 0.)
+                .unwrap_or(thickness);
+        count += 1;
+    }
+    if decoration.contains(TextDecoration::OVERLINE) {
+        positions[count] = baseline - metrics.map_or(font_size * 0.9, |m| m.ascent);
+        count += 1;
+    }
+    if decoration.contains(TextDecoration::LINE_THROUGH) {
+        positions[count] = baseline
+            + metrics
+                .and_then(|m| m.strikeout)
+                .map(|(y, _)| y)
+                .unwrap_or_else(|| {
+                    -metrics.and_then(|m| m.x_height).unwrap_or(font_size * 0.6) * 0.5
+                });
+        count += 1;
+    }
+    for &(left, right) in &spans {
+        let (left, right) = (left.min(right), left.max(right));
+        for &y in &positions[..count] {
+            push_decoration_line(
+                cache,
+                left,
+                right,
+                y,
+                thickness,
+                color,
+                decoration_style,
+                scale,
+            );
         }
     }
 }
@@ -846,66 +946,108 @@ fn push_decoration_line(
     y: f32,
     thickness: f32,
     color: Color,
-    style: incular_text::TextDecorationStyle,
+    style: TextDecorationStyle,
+    scale: f32,
 ) {
-    use incular_text::TextDecorationStyle;
     let width = right - left;
-    if width <= 0. {
+    if !(width.is_finite()
+        && width > 0.
+        && thickness.is_finite()
+        && thickness >= 0.
+        && y.is_finite())
+    {
         return;
     }
-    let bar = |cache: &mut DisplayList, x: f32, length: f32, y: f32| {
-        cache.push(PaintCommand::Rect {
-            rect: Rect::from_origin_size(
-                Offset::new(x, y - thickness * 0.5),
-                Size::new(length.min(right - x).max(0.), thickness),
-            ),
-            color,
+    let stroke = |cache: &mut DisplayList, builder: incular_rendering::PathBuilder| {
+        cache.push(PaintCommand::StrokePath {
+            path: Arc::new(builder.build()),
+            brush: color.into(),
+            stroke: incular_rendering::Stroke {
+                width: thickness,
+                ..incular_rendering::Stroke::default()
+            },
         });
     };
+    let bar = |cache: &mut DisplayList, x: f32, to: f32, y: f32| {
+        if to <= x {
+            return;
+        }
+        if thickness == 0. {
+            let mut builder = Path::builder();
+            builder
+                .move_to(Offset::new(x, y))
+                .line_to(Offset::new(to, y));
+            stroke(cache, builder);
+        } else {
+            cache.push(PaintCommand::Rect {
+                rect: Rect::from_origin_size(
+                    Offset::new(x, y - thickness * 0.5),
+                    Size::new(to - x, thickness),
+                ),
+                color,
+            });
+        }
+    };
     match style {
-        TextDecorationStyle::Solid => bar(cache, left, width, y),
+        TextDecorationStyle::Solid => bar(cache, left, right, y),
         TextDecorationStyle::Double => {
-            // SkParagraph draws the second line two thicknesses below the
-            // first.
-            bar(cache, left, width, y);
-            bar(cache, left, width, y + thickness * 2.);
+            bar(cache, left, right, y);
+            bar(cache, left, right, y + 3.);
         }
         TextDecorationStyle::Dotted | TextDecorationStyle::Dashed => {
-            // SkParagraph's dash intervals: dots of one thickness, dashes of
-            // four, each followed by a gap of the same length.
-            let length = if style == TextDecorationStyle::Dotted {
-                thickness
+            // The dot/dash period uses the font size, not stroke thickness.
+            // In particular zero thickness still paints a dotted hairline.
+            let (on, off) = if style == TextDecorationStyle::Dotted {
+                (scale, 1.5 * scale)
             } else {
-                thickness * 4.
+                (4. * scale, 2. * scale)
             };
-            let mut x = left;
-            while x < right {
-                bar(cache, x, length, y);
-                x += length * 2.;
+            let step = on + off;
+            if !(step > 0. && step.is_finite()) {
+                return;
+            }
+            let mut offset = 0.;
+            while offset < width {
+                let x = left + offset;
+                bar(cache, x, (left + offset + on).min(right), y);
+                let next = offset + step;
+                if next <= offset {
+                    break;
+                }
+                offset = next;
             }
         }
         TextDecorationStyle::Wavy => {
-            // SkParagraph `Decorations::calculateWaves`: quadratic waves of a
-            // quarter wavelength equal to the thickness.
-            let quarter = thickness.max(0.5);
+            // Below representable coverage a wave with thousands of
+            // zero-length sections is less useful than the same flat stroke.
+            let half_wave = thickness * 2.;
+            if half_wave == 0. || width / half_wave > 8192. {
+                bar(cache, left, right, y);
+                return;
+            }
             let mut builder = Path::builder();
             builder.move_to(Offset::new(left, y));
-            let mut x = left;
-            let mut up = true;
-            while x + quarter * 2. <= right {
-                let control = Offset::new(x + quarter, if up { y - quarter } else { y + quarter });
-                builder.quadratic_to(control, Offset::new(x + quarter * 2., y));
-                x += quarter * 2.;
-                up = !up;
+            let mut x = 0.;
+            let mut sign = -1.;
+            while x + half_wave < width {
+                builder.quadratic_to(
+                    Offset::new(left + x + thickness, y + sign * thickness),
+                    Offset::new(left + x + half_wave, y),
+                );
+                x += half_wave;
+                sign = -sign;
             }
-            cache.push(PaintCommand::StrokePath {
-                path: Arc::new(builder.build()),
-                brush: color.into(),
-                stroke: incular_rendering::Stroke {
-                    width: thickness,
-                    ..incular_rendering::Stroke::default()
-                },
-            });
+            let remaining = width - x;
+            if remaining > 0. {
+                // Subdivide the final quadratic at the exact right edge.
+                let control = remaining * 0.5;
+                let end = remaining * (1. - remaining / half_wave);
+                builder.quadratic_to(
+                    Offset::new(left + x + control, y + sign * control),
+                    Offset::new(right, y + sign * end),
+                );
+            }
+            stroke(cache, builder);
         }
     }
 }

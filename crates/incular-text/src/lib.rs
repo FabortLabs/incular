@@ -5,6 +5,9 @@
 //! independently. Existing font/layout exports remain available at the crate
 //! root for backwards compatibility.
 mod boundary;
+mod decoration_metrics;
+#[doc(hidden)]
+pub use decoration_metrics::TextDecorationFontMetrics;
 mod editing;
 mod flutter_editing_delta;
 mod font_loader;
