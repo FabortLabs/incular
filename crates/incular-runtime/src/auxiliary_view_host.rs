@@ -81,7 +81,7 @@ impl ApplicationAuxiliaryViewHost {
             .slots
             .get(self.parent.index() as usize)
             .is_some_and(|slot| {
-                slot.reserved && !slot.retired && slot.generation == self.parent.generation()
+                slot.reserved && slot.generation == self.parent.generation()
             })
         {
             Ok(())
@@ -94,7 +94,7 @@ impl ApplicationAuxiliaryViewHost {
         self.manager.registry.upgrade().is_some_and(|registry| {
             registry.try_borrow().is_ok_and(|registry| {
                 registry.slots.get(id.index() as usize).is_some_and(|slot| {
-                    slot.reserved && !slot.retired && slot.generation == id.generation()
+                    slot.reserved && slot.generation == id.generation()
                 })
             })
         })
@@ -106,7 +106,7 @@ impl ApplicationAuxiliaryViewHost {
         registry
             .slots
             .get(id.index() as usize)
-            .filter(|slot| !slot.retired && slot.generation == id.generation())?
+            .filter(|slot| slot.reserved && slot.generation == id.generation())?
             .record
             .as_ref()
             .map(|record| record.metrics.logical_size())

@@ -266,9 +266,9 @@ pub fn set_application_data_root(root: PathBuf) -> bool {
 /// Stable identity for an Incular window.
 ///
 /// A [`WindowId`] is deliberately unrelated to a native window handle. Window
-/// registries allocate an index and advance its generation whenever that slot
-/// is reused, so a command retained for a closed window cannot affect the next
-/// window occupying the same slot.
+/// registries allocate a local slot and a process-wide generation. Closing and
+/// then reusing a slot assigns a new generation, so a stale command or an ID
+/// belonging to another live application cannot affect this window.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId {
     index: u32,

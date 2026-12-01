@@ -230,3 +230,34 @@ fn identical_pointer_positions_hit_only_the_view_identified_in_the_input_packet(
         assert_eq!(&seen.borrow()[..], expected);
     }
 }
+
+#[test]
+fn a_view_from_another_application_cannot_resize_or_close_the_matching_slot() {
+    let (mut local, local_first, local_second) = app(tile(RED), tile(BLUE));
+    let (mut foreign, foreign_first, foreign_second) = app(tile(BLUE), tile(RED));
+    assert_eq!(local_first.index(), foreign_first.index());
+    assert_eq!(local_second.index(), foreign_second.index());
+    assert_eq!(local.active_window_ids(), [local_first, local_second]);
+
+    let before = local.window_diagnostics(local_second).unwrap();
+    metrics(&mut local, foreign_second, 1440, 900, 2.);
+    let unchanged = local.window_diagnostics(local_second).unwrap();
+    assert_eq!(unchanged.surface_generation, before.surface_generation);
+    assert_eq!(unchanged.logical_size, before.logical_size);
+    assert!(!local.close_window(foreign_second));
+    assert!(!foreign.close_window(local_first));
+    assert_eq!(local.active_window_ids(), [local_first, local_second]);
+    assert_eq!(foreign.active_window_ids(), [foreign_first, foreign_second]);
+
+    assert!(local.close_window(local_second));
+    let replacement = local
+        .open_window(WindowOptions::default(), tile(BLUE))
+        .unwrap()
+        .id();
+    assert_eq!(replacement.index(), foreign_second.index());
+    assert_ne!(replacement, foreign_second);
+    assert_ne!(replacement, local_second);
+    assert!(!local.close_window(foreign_second));
+    assert!(!local.close_window(local_second));
+    assert_eq!(local.active_window_ids(), [local_first, replacement]);
+}

@@ -6782,16 +6782,16 @@ packages/flutter/test/rendering/pipeline_owner_tree_test.dart	215	parent's rende
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	97	child cannot dirty parent's render object during flushLayout	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	183	child paint cannot dirty parent's render object	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	257	child cannot mark parent's render object dirty during flushSemantics	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	556	cannot attach when already attached	partial-match	upstream-pipeline-owner-attachment.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	556	cannot attach when already attached	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	573	attach does not request visual update if nothing is dirty	paired-match	upstream-pipeline-owner-attachment.md
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	584	cannot detach when not attached	partial-mismatch	upstream-pipeline-owner-attachment.md
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	590	cannot adopt twice	partial-match	upstream-pipeline-owner-attachment.md
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	597	cannot adopt child of other parent	partial-match	upstream-pipeline-owner-attachment.md
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	635	cannot drop unattached child	partial-mismatch	upstream-pipeline-owner-attachment.md
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	641	cannot drop child attached to other parent	partial-mismatch	upstream-pipeline-owner-attachment.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	584	cannot detach when not attached	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	590	cannot adopt twice	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	597	cannot adopt child of other parent	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	635	cannot drop unattached child	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	641	cannot drop child attached to other parent	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	705	can adopt/drop children during own layout	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	734	cannot adopt/drop children during child layout	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	790	visitChildren visits all children	partial-match	upstream-pipeline-owner-attachment.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	790	visitChildren visits all children	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	815	printing pipeline owner tree smoke test	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
 packages/flutter/test/rendering/box_test.dart	600	getMinIntrinsicWidth error handling	paired-match	upstream-render-checked-intrinsics.md
 packages/flutter/test/rendering/box_test.dart	111	performLayout error message	partial-match	upstream-render-box-diagnostics.md

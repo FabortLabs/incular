@@ -18,7 +18,7 @@ use crate::window_commands::{
 };
 use incular_accessibility::AccessibilityDiagnostics;
 use incular_config::{Constraints, ContentSensitivity, RuntimeEnvironment, WindowSizePolicy};
-use incular_core::{RestorationKey, RestorationScope, Size};
+use incular_core::{IdGenerator, RestorationKey, RestorationScope, Size};
 use incular_platform::{
     PlatformCapabilities, PlatformEvent, PlatformOperationError, WindowId, WindowLifecycle,
     WindowMetrics, WindowObservedState, WindowOptions, WindowRequestedState,
@@ -246,10 +246,14 @@ fn equivalent_logical_size(left: Size, right: Size, scale_factor: f64) -> bool {
     (left.width - right.width).abs() <= tolerance && (left.height - right.height).abs() <= tolerance
 }
 
+// The slot index is registry-local; a process-wide generation prevents
+// two live applications with the same slot index from accepting each
+// other's native events and close requests.
+static NEXT_WINDOW_GENERATION: IdGenerator = IdGenerator::starting_at(0);
+
 pub(crate) struct WindowSlot {
     pub(crate) generation: u32,
     pub(crate) reserved: bool,
-    pub(crate) retired: bool,
     pub(crate) record: Option<WindowRecord>,
 }
 
@@ -263,13 +267,16 @@ pub(crate) struct WindowRegistry {
 
 impl WindowRegistry {
     pub(crate) fn reserve(&mut self) -> WindowId {
+        let generation = u32::try_from(NEXT_WINDOW_GENERATION.next())
+            .expect("window generation space exhausted");
         if let Some((index, slot)) = self
             .slots
             .iter_mut()
             .enumerate()
-            .find(|(_, slot)| !slot.retired && !slot.reserved && slot.record.is_none())
+            .find(|(_, slot)| !slot.reserved && slot.record.is_none())
         {
             slot.reserved = true;
+            slot.generation = generation;
             return WindowId::from_parts(
                 u32::try_from(index).expect("window index was validated on insertion"),
                 slot.generation,
@@ -277,12 +284,11 @@ impl WindowRegistry {
         }
         let index = u32::try_from(self.slots.len()).expect("window identity space exhausted");
         self.slots.push(WindowSlot {
-            generation: 0,
+            generation,
             reserved: true,
-            retired: false,
             record: None,
         });
-        WindowId::from_parts(index, 0)
+        WindowId::from_parts(index, generation)
     }
 
     pub(crate) fn insert(&mut self, id: WindowId, record: WindowRecord) {
@@ -314,11 +320,6 @@ impl WindowRegistry {
             .filter(|slot| slot.reserved && slot.generation == id.generation())?;
         let record = slot.record.take()?;
         slot.reserved = false;
-        if let Some(next_generation) = slot.generation.checked_add(1) {
-            slot.generation = next_generation;
-        } else {
-            slot.retired = true;
-        }
         self.windows_closed += 1;
         Some(record)
     }
