@@ -3,6 +3,7 @@
 use std::{
     cell::Cell,
     fmt,
+    hash::{DefaultHasher, Hash, Hasher},
     ops::{BitAnd, BitOr, Not},
     rc::Rc,
 };
@@ -272,13 +273,109 @@ impl Not for WidgetState {
 
 type Entries<T> = Rc<[(WidgetStatesConstraint, T)]>;
 
+/// Maps ordered state constraints to values, without a design-system
+/// dependency. Resolution uses the first matching constraint, while
+/// equality and hashing compare the mapping independent of order.
+#[derive(Clone)]
+pub struct WidgetStateMapper<T> {
+    entries: Entries<T>,
+    fallback: Option<T>,
+}
+
+impl<T> WidgetStateMapper<T> {
+    pub fn new(entries: impl IntoIterator<Item = (WidgetStatesConstraint, T)>) -> Self {
+        Self::with_fallback(entries, None)
+    }
+
+    fn with_fallback(
+        entries: impl IntoIterator<Item = (WidgetStatesConstraint, T)>,
+        fallback: Option<T>,
+    ) -> Self {
+        let mut unique: Vec<(WidgetStatesConstraint, T)> = Vec::new();
+        for (key, value) in entries {
+            if let Some((_, previous)) = unique.iter_mut().find(|(candidate, _)| *candidate == key)
+            {
+                *previous = value;
+            } else {
+                unique.push((key, value));
+            }
+        }
+        Self {
+            entries: unique.into(),
+            fallback,
+        }
+    }
+}
+
+impl<T> WidgetStateMapper<Option<T>> {
+    /// Unmatched states resolve to `None` instead of requiring an ANY rule.
+    pub fn new_nullable(
+        entries: impl IntoIterator<Item = (WidgetStatesConstraint, Option<T>)>,
+    ) -> Self {
+        Self::with_fallback(entries, Some(None))
+    }
+}
+
+impl<T: Clone> WidgetStateMapper<T> {
+    pub fn maybe_resolve(&self, states: WidgetStates) -> Option<T> {
+        self.entries
+            .iter()
+            .find(|(constraint, _)| constraint.is_satisfied_by(states))
+            .map(|(_, value)| value.clone())
+            .or_else(|| self.fallback.clone())
+    }
+
+    /// Resolves the first matching rule.
+    ///
+    /// # Panics
+    /// Panics for unmatched states without a nullable fallback.
+    pub fn resolve(&self, states: WidgetStates) -> T {
+        self.maybe_resolve(states)
+            .expect("no WidgetStateMapper entry matched")
+    }
+}
+
+impl<T: PartialEq> PartialEq for WidgetStateMapper<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.fallback == other.fallback
+            && self.entries.len() == other.entries.len()
+            && self.entries.iter().all(|(key, value)| {
+                other
+                    .entries
+                    .iter()
+                    .any(|(other_key, other_value)| key == other_key && value == other_value)
+            })
+    }
+}
+
+impl<T: Eq> Eq for WidgetStateMapper<T> {}
+
+impl<T: Hash> Hash for WidgetStateMapper<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let entries = self.entries.iter().fold(0u64, |sum, entry| {
+            let mut entry_hash = DefaultHasher::new();
+            entry.hash(&mut entry_hash);
+            sum.wrapping_add(entry_hash.finish())
+        });
+        self.entries.len().hash(state);
+        entries.hash(state);
+        self.fallback.hash(state);
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for WidgetStateMapper<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("WidgetStateMapper")
+            .field(&self.entries)
+            .finish()
+    }
+}
+
 #[derive(Clone)]
 enum Property<T> {
     All(T),
-    Map {
-        entries: Entries<T>,
-        fallback: Option<T>,
-    },
+    Map(WidgetStateMapper<T>),
     Resolver(Rc<dyn Fn(WidgetStates) -> T>),
 }
 
@@ -297,26 +394,13 @@ impl<T> WidgetStateProperty<T> {
     }
 
     pub fn from_map(entries: impl IntoIterator<Item = (WidgetStatesConstraint, T)>) -> Self {
-        Self::map_with_fallback(entries, None)
+        WidgetStateMapper::new(entries).into()
     }
+}
 
-    fn map_with_fallback(
-        entries: impl IntoIterator<Item = (WidgetStatesConstraint, T)>,
-        fallback: Option<T>,
-    ) -> Self {
-        let mut unique: Vec<(WidgetStatesConstraint, T)> = Vec::new();
-        for (key, value) in entries {
-            if let Some((_, previous)) = unique.iter_mut().find(|(candidate, _)| *candidate == key)
-            {
-                *previous = value;
-            } else {
-                unique.push((key, value));
-            }
-        }
-        Self(Property::Map {
-            entries: unique.into(),
-            fallback,
-        })
+impl<T> From<WidgetStateMapper<T>> for WidgetStateProperty<T> {
+    fn from(mapper: WidgetStateMapper<T>) -> Self {
+        Self(Property::Map(mapper))
     }
 }
 
@@ -325,7 +409,7 @@ impl<T> WidgetStateProperty<Option<T>> {
     pub fn from_nullable_map(
         entries: impl IntoIterator<Item = (WidgetStatesConstraint, Option<T>)>,
     ) -> Self {
-        Self::map_with_fallback(entries, Some(None))
+        WidgetStateMapper::new_nullable(entries).into()
     }
 }
 
@@ -334,11 +418,7 @@ impl<T: Clone> WidgetStateProperty<T> {
         match &self.0 {
             Property::All(value) => Some(value.clone()),
             Property::Resolver(resolver) => Some(resolver(states)),
-            Property::Map { entries, fallback } => entries
-                .iter()
-                .find(|(constraint, _)| constraint.is_satisfied_by(states))
-                .map(|(_, value)| value.clone())
-                .or_else(|| fallback.clone()),
+            Property::Map(mapper) => mapper.maybe_resolve(states),
         }
     }
 
@@ -376,24 +456,7 @@ impl<T: PartialEq> PartialEq for WidgetStateProperty<T> {
         match (&self.0, &other.0) {
             (Property::All(left), Property::All(right)) => left == right,
             (Property::Resolver(left), Property::Resolver(right)) => Rc::ptr_eq(left, right),
-            (
-                Property::Map {
-                    entries: left,
-                    fallback: left_fallback,
-                },
-                Property::Map {
-                    entries: right,
-                    fallback: right_fallback,
-                },
-            ) => {
-                left_fallback == right_fallback
-                    && left.len() == right.len()
-                    && left.iter().all(|(key, value)| {
-                        right
-                            .iter()
-                            .any(|(other, other_value)| key == other && value == other_value)
-                    })
-            }
+            (Property::Map(left), Property::Map(right)) => left == right,
             _ => false,
         }
     }
@@ -406,9 +469,7 @@ impl<T: fmt::Debug> fmt::Debug for WidgetStateProperty<T> {
                 .debug_tuple("WidgetStatePropertyAll")
                 .field(value)
                 .finish(),
-            Property::Map { entries, .. } => {
-                f.debug_tuple("WidgetStateMapper").field(entries).finish()
-            }
+            Property::Map(mapper) => fmt::Debug::fmt(mapper, f),
             Property::Resolver(_) => f.write_str("WidgetStateProperty(..)"),
         }
     }

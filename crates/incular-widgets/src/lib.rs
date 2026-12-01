@@ -136,7 +136,7 @@ pub use widgets_localizations::{DefaultWidgetsLocalizations, WidgetsLocalization
 pub use undo_history::{UndoHistory, UndoHistoryOptions};
 pub use undo_history_controller::{UndoHistoryController, UndoHistoryValue};
 pub use widget_state::{
-    WidgetState, WidgetStateBorderSide, WidgetStateColor, WidgetStateDiagnostic,
+    WidgetState, WidgetStateBorderSide, WidgetStateColor, WidgetStateDiagnostic, WidgetStateMapper,
     WidgetStateMouseCursor, WidgetStateOutlinedBorder, WidgetStateProperty, WidgetStatePropertyAll,
     WidgetStateTextStyle, WidgetStates, WidgetStatesConstraint, WidgetStatesController,
 };

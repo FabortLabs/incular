@@ -86,3 +86,15 @@ modify the compatibility controller in the Material crate.
 Five controller tests and eight neighboring state-property tests passed.
 The controller's Rust whole-value setter compares ordered contents;
 this audit does not equate Dart Set object identity with Rust copies.
+
+## Concrete WidgetStateMapper
+
+A public neutral `WidgetStateMapper` shares internals with
+`WidgetStateProperty::from_map`. Two authored pinned Flutter probes and
+their native implementations verify first-match precedence, overwriting
+a duplicate key without moving it, order-independent equality and
+hashing, nullable fallback, and a non-nullable miss. Rust exposes
+`maybe_resolve` for a typed non-panicking lookup; the strict `resolve`
+panics when no rule matches, where Dart throws ArgumentError. Both
+probe comparisons and all fifteen neighboring native tests passed.
+These are supplemental and add no original-registration credit.

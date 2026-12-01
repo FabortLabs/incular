@@ -222,3 +222,51 @@ fn typed_map_equality_compares_mapping_contents_but_resolution_keeps_order() {
         style(Color::BLACK, Color::WHITE)
     );
 }
+
+#[test]
+fn direct_mapper_equality_and_hash_ignore_order_but_resolution_does_not() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    use incular_widgets::WidgetStateMapper;
+
+    let a = WidgetStateMapper::new([(State::Hovered.into(), "hover"), (State::ANY, "default")]);
+    let b = WidgetStateMapper::new([(State::ANY, "default"), (State::Hovered.into(), "hover")]);
+    let hash = |mapper: &WidgetStateMapper<&str>| {
+        let mut hasher = DefaultHasher::new();
+        mapper.hash(&mut hasher);
+        hasher.finish()
+    };
+    assert_eq!(a, b);
+    assert_eq!(hash(&a), hash(&b));
+    assert_eq!(a.resolve(states([State::Hovered])), "hover");
+    assert_eq!(b.resolve(states([State::Hovered])), "default");
+    assert_eq!(a.resolve(states([])), "default");
+    let property: WidgetStateProperty<_> = a.clone().into();
+    assert_eq!(property.resolve(states([State::Hovered])), "hover");
+
+    let overwrite = WidgetStateMapper::new([
+        (State::Hovered.into(), "old"),
+        (State::ANY, "default"),
+        (State::Hovered.into(), "new"),
+    ]);
+    assert_eq!(overwrite.resolve(states([State::Hovered])), "new");
+    assert_eq!(overwrite.resolve(states([State::Pressed])), "default");
+    assert_ne!(overwrite, a);
+}
+
+#[test]
+fn direct_mapper_returns_null_or_reports_an_unmatched_rule() {
+    use incular_widgets::WidgetStateMapper;
+
+    let nullable = WidgetStateMapper::new_nullable([(State::Hovered.into(), Some("hover"))]);
+    assert_eq!(nullable.resolve(states([State::Hovered])), Some("hover"));
+    assert_eq!(nullable.resolve(states([State::Pressed])), None);
+    let required = WidgetStateMapper::new([(State::Hovered.into(), "hover")]);
+    assert_eq!(required.maybe_resolve(states([State::Pressed])), None);
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            required.resolve(states([State::Pressed]))
+        }))
+        .is_err()
+    );
+}
