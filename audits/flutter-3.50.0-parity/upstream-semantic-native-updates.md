@@ -87,9 +87,11 @@ Moving the middle anchor keeps all three semantic IDs, moves only the
 middle control's exported geometry, and leaves the nested content
 activatable at its fixed view position.
 
-This remains partial for :194: Incular exports world bounds rather
-than per-node Flutter engine traversal matrices. The authored point
-probe does not add an upstream registration.
+The original :194 is a paired wire-format difference: Incular exports
+world bounds rather than Flutter engine traversal matrices. The pinned
+original and authored point probe, and the focused mounted native test
+all pass. Compatible native point dispatch is separately demonstrated;
+it does not imply identical engine serialization.
 
 ## Scale-only desktop updates
 

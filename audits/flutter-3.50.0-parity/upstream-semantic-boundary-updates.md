@@ -15,7 +15,7 @@ boundary terminates its own branch without vetoing other fragments.
 Conflicting actions still remain separate. All 45 focused runtime
 handler, sliver, pointer-blocker and semantic text tests passed.
 
-Pinned `:322` remains partial. In Rust the committed child vector is
+Pinned `:322` is a deliberate paired difference. In Rust the committed child vector is
 owned by the retained node. Mutating the caller's vector, by growing
 it or replacing its contents at the same length, does not alter
 the existing list or its revision. The new vector takes effect only

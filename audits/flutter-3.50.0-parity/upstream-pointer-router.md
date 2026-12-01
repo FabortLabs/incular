@@ -26,8 +26,9 @@ does not route an event. The authored Flutter probe dispatches a
 real failing route and confirms the attached router, callback and
 transformed event. Native diagnostics supply the corresponding
 route ID, weak router reference, event and panic payload; the
-Dart diagnostic formatting and closure identity are not claimed
-(:151 remains partial). This checks Rust's unwinding panic mode,
+Dart diagnostic formatting and closure object identity are not reproduced.
+:151 is a paired difference: the route token and original panic payload
+replace Flutter's error details objects. This checks Rust's unwinding panic mode,
 not a build that aborts on panic.
 
 Twenty-seven focused native checks passed, including retained

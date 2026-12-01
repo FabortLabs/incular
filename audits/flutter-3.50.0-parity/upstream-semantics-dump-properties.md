@@ -40,8 +40,9 @@ identity changes deliberately: neither a lookup, an update, nor
 another removal through the old ID reaches the replacement. Incremental
 observers see the replacement only. The adjacent AccessKit test confirms
 that a delayed action for the old native ID cannot hit the replacement.
-Both focused native checks passed. This is partial: Incular does not
-reproduce the Flutter engine's 16-bit numeric reuse contract.
+Both focused native checks passed. This is a deliberate paired
+difference: Incular does not reproduce the Flutter engine's 16-bit
+numeric reuse contract. A delayed action cannot hit a replacement node.
 
 ## Selectable child order in semantic dumps
 
