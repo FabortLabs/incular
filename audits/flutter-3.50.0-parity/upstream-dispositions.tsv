@@ -8046,3 +8046,7 @@ packages/flutter/test/widgets/framework_test.dart	1261	debugPrintGlobalKeyedWidg
 packages/flutter/test/widgets/framework_test.dart	1508	StatelessWidget	paired-match	upstream-build-context-phase.md
 packages/flutter/test/widgets/framework_test.dart	1523	StatefulWidget	partial-match	upstream-build-context-phase.md
 packages/flutter/test/widgets/framework_test.dart	1592	RenderObjectWidget	reference-ran-incular-open	upstream-build-context-phase.md
+packages/flutter/test/widgets/framework_test.dart	1755	BuildOwner.globalKeyCount keeps track of in-use global keys	paired-match	upstream-retained-render-lifecycle.md
+packages/flutter/test/widgets/framework_test.dart	1906	RenderObjectElement.unmount disposes of its renderObject	paired-match	upstream-retained-render-lifecycle.md
+packages/flutter/test/widgets/framework_test.dart	1920	Getting the render object of an unmounted element throws	partial-match	upstream-retained-render-lifecycle.md
+packages/flutter/test/widgets/framework_test.dart	1948	Elements use the identity hashCode	partial-match	upstream-retained-render-lifecycle.md

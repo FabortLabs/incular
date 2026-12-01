@@ -2307,6 +2307,20 @@ impl WidgetTree {
     pub fn render_id(&self, id: ElementId) -> Option<RenderObjectId> {
         self.elements.get(id.0).map(|e| e.render)
     }
+    /// Finds a render object from an active, tree-local element ID.
+    /// Parked global elements and unmounted elements are rejected.
+    pub fn find_render_object(
+        &self,
+        element: ElementId,
+    ) -> Result<RenderObjectId, ElementRenderLookupError> {
+        let render = self.render_id(element)
+            .ok_or(ElementRenderLookupError::Unmounted { element })?;
+        if self.awaiting_global_reattachment(element) {
+            return Err(ElementRenderLookupError::AwaitingReattachment { element });
+        }
+        Ok(render)
+    }
+
     /// Reports whether a mounted render object is waiting for layout.
     /// Returns `None` if the render object has already been detached.
     #[must_use]

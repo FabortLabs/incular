@@ -73,6 +73,13 @@ fn global_key(widget: &Widget) -> Option<GlobalKey> {
 }
 
 impl WidgetTree {
+    /// Number of registered global keys in this tree. Local aliases on
+    /// viewport wrappers do not add a second registration.
+    #[must_use]
+    pub fn global_key_count(&self) -> usize {
+        self.global_keys.elements.len()
+    }
+
     /// Enables or disables collection of global-key lifecycle transitions.
     /// Collection is off by default and holds at most 256 events per drain.
     pub fn set_global_key_lifecycle_tracing(&mut self, enabled: bool) -> bool {

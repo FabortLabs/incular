@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Retained tree inspection can count live global keys and rejects render
+  lookup on parked or unmounted elements with a typed error.
+
 - BuildContext's debug build-phase flag distinguishes actual widget
   builds from dependency effects and external inspection.
 
