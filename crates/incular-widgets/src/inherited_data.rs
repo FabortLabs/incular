@@ -275,39 +275,88 @@ impl<M: InheritedModelData> From<InheritedModel<M>> for Widget {
     }
 }
 
-/// Flutter's `InheritedNotifier`: publishes a notifier to a subtree.
-///
-/// Incular's notifiers are reactive values (signals, controllers built on
-/// them): a dependent that reads the notifier's state while building rebuilds
-/// when that state changes, which is what Flutter's `InheritedNotifier`
-/// arranges by listening to its `Listenable`. Publishing the notifier is all
-/// that remains.
+struct InheritedNotifierScope<N> {
+    notifier: Option<N>,
+    track: Option<fn(&N)>,
+}
+
+struct AbsentRawNotifier<N>(std::marker::PhantomData<fn() -> N>);
+
+/// Flutter's `InheritedNotifier`: publishes a notifier and tracks reads
+/// by the descendants that obtained it. A listening scope can present an
+/// absent notifier without revealing a more distant one of the same type.
 #[derive(Clone)]
 pub struct InheritedNotifier<N> {
-    notifier: N,
+    notifier: Option<N>,
+    track: Option<fn(&N)>,
     child: Widget,
 }
 
 impl<N: Clone + 'static> InheritedNotifier<N> {
+    /// Publishes a handle without subscribing on lookup. Reactive reads on
+    /// the handle itself can still register their own dependencies.
     #[must_use]
     pub fn new(notifier: N, child: impl Into<Widget>) -> Self {
         Self {
-            notifier,
+            notifier: Some(notifier),
+            track: None,
             child: child.into(),
         }
     }
 
-    /// The nearest published notifier of type `N`
-    /// (`context.dependOnInheritedWidgetOfExactType<...>().notifier`).
+    /// Publishes an optional listenable. A descendant that uses [`Self::of`]
+    /// rebuilds when it notifies, even if it never reads the notifier's value.
+    #[must_use]
+    pub fn listening(notifier: Option<N>, child: impl Into<Widget>) -> Self
+    where
+        N: crate::Listenable,
+    {
+        Self {
+            notifier,
+            track: Some(<N as crate::Listenable>::track),
+            child: child.into(),
+        }
+    }
+
+    /// Gets the nearest notifier, subscribing to its scope and, when
+    /// configured with [`Self::listening`], to its notifications.
     #[must_use]
     pub fn of(context: &BuildContext<'_>) -> Option<N> {
-        context.depend_on::<N>()
+        match context.depend_on_shared::<InheritedNotifierScope<N>>() {
+            Some(scope) => {
+                let notifier = scope.notifier.as_ref()?;
+                if let Some(track) = scope.track {
+                    track(notifier);
+                }
+                Some(notifier.clone())
+            }
+            None => context.depend_on::<N>(),
+        }
+    }
+
+    /// Gets the nearest notifier without subscribing to either its scope or
+    /// its notifications.
+    #[must_use]
+    pub fn get(context: &BuildContext<'_>) -> Option<N> {
+        match context.find_shared::<InheritedNotifierScope<N>>() {
+            Some(scope) => scope.notifier.clone(),
+            None => context.find::<N>(),
+        }
     }
 }
 
 impl<N: Clone + 'static> From<InheritedNotifier<N>> for Widget {
     fn from(value: InheritedNotifier<N>) -> Self {
-        Widget::environment_scope(value.notifier, value.child)
+        let child = if let Some(notifier) = value.notifier.clone() {
+            // Keep the earlier direct typed environment lookup available.
+            Widget::environment_scope(notifier, value.child)
+        } else {
+            Widget::environment_scope(AbsentRawNotifier::<N>(std::marker::PhantomData), value.child)
+        };
+        Widget::environment_scope(
+            InheritedNotifierScope { notifier: value.notifier, track: value.track },
+            child,
+        )
     }
 }
 

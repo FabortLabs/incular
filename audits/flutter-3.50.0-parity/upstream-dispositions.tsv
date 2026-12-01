@@ -7648,3 +7648,8 @@ packages/flutter/test/widgets/inherited_test.dart	448	Inherited widget doesn't n
 packages/flutter/test/widgets/inherited_test.dart	471	Inherited widget does notify descendants when descendant did not previously fail to find a match but did have other dependencies	paired-match	upstream-inherited-reparent.md
 packages/flutter/test/widgets/inherited_test.dart	498	BuildContext.getInheritedWidgetOfExactType doesn't create a dependency	paired-match	upstream-inherited-reparent.md
 packages/flutter/test/widgets/inherited_test.dart	141	Inherited notifies dependents	paired-match	upstream-inherited-notification-policy.md
+packages/flutter/test/widgets/inherited_test.dart	197	Update inherited when removing node	paired-match	upstream-inherited-branch-notifier.md
+packages/flutter/test/widgets/inherited_test.dart	254	Update inherited when removing node and child has global key	paired-match	upstream-inherited-branch-notifier.md
+packages/flutter/test/widgets/inherited_test.dart	321	Update inherited when removing node and child has global key with constant child	paired-match	upstream-inherited-branch-notifier.md
+packages/flutter/test/widgets/inherited_test.dart	376	Update inherited when removing node and child has global key with constant child, minimised	paired-match	upstream-inherited-branch-notifier.md
+packages/flutter/test/widgets/inherited_test.dart	544	InheritedNotifier	paired-match	upstream-inherited-branch-notifier.md
