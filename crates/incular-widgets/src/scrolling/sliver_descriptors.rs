@@ -267,7 +267,10 @@ impl Sliver for SliverList {
             self.builder.clone(),
         );
         sliver.sample_scroll_extent = true;
-        sliver.seed_uniform_placement = self.explicit_children;
+        // When retained keys move, an unmeasured predecessor still
+        // contributes to their geometry. Carry a measured uniform scale
+        // across the delegate change rather than introducing fallback gaps.
+        sliver.seed_uniform_placement = self.explicit_children || self.find_child_index.is_some();
         sliver.separated = self.separated;
         sliver.semantic_index_offset = self.semantic_index_offset;
         sliver.find_child_index = self.find_child_index.clone().map(|index| ListIndexLookup {

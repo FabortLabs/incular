@@ -602,6 +602,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Reordering a keyed `SliverList` no longer shows a sliver of the
+  next row when a newly inserted predecessor has not been measured.
+
 - A counted variable-height sliver samples laid-out rows before clamping
   a deep configured initial offset. Rebuilding the delegate no longer
   discards the learned estimate for the retained position.

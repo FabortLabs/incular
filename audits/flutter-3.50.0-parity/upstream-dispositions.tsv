@@ -7769,3 +7769,6 @@ packages/flutter/test/widgets/sliver_list_test.dart	61	SliverList replace childr
 packages/flutter/test/widgets/sliver_list_test.dart	118	SliverList replace with shorter children list (with keys)	paired-match	upstream-sliver-list-keyed-relayout.md
 packages/flutter/test/widgets/sliver_list_test.dart	165	SliverList should layout first child in case of child reordering	paired-match	upstream-sliver-list-keyed-relayout.md
 packages/flutter/test/widgets/sliver_list_test.dart	367	SliverList.builder respects semanticIndexOffset	paired-match	upstream-sliver-list-semantic-index.md
+packages/flutter/test/widgets/sliver_list_test.dart	188	SliverList should recalculate inaccurate layout offset case 1	paired-match	upstream-sliver-list-stale-offsets.md
+packages/flutter/test/widgets/sliver_list_test.dart	251	SliverList should recalculate inaccurate layout offset case 2	paired-match	upstream-sliver-list-stale-offsets.md
+packages/flutter/test/widgets/sliver_list_test.dart	307	SliverList should start to perform layout from the initial child when there is no valid offset	paired-match	upstream-sliver-list-stale-offsets.md
