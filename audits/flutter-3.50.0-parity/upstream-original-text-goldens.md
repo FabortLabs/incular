@@ -114,3 +114,27 @@ targets (75 tests). Inline-box metrics are not covered by this change.
 
 Reference: [Flutter's line metrics bridge](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/lib/ui/text/paragraph.cc)
 and [SkParagraph's line metrics at the engine's pinned revision](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/modules/skparagraph/src/TextLine.cpp#L1067).
+
+## Dashed and wavy decorations
+
+The two original RTL `Decoration thickness` registrations use three
+combined blue decorations (underline, overline, strike-through) on the
+same 25 px text. The first is dashed at default thickness; the second
+uses wavy strokes at 4× thickness. The original PNGs and native WGPU
+readbacks both measure 300×100.
+
+| Original capture | Exact pixels | Pixels differing by more than 1 byte | Maximum channel error | Sum per-pixel maximum channel error |
+| --- | ---: | ---: | ---: | ---: |
+| Decoration.1 (dashed) | 28,018 / 30,000 | 1,982 | 137 | 124,872 |
+| DecorationThickness.1 (wavy) | 26,212 / 30,000 | 3,782 | 255 | 642,517 |
+
+Both are paired mismatches. The first solid dash at x=25 spans seven full
+pixels plus fractional coverage at x=32, followed by a gap of roughly
+3.57 px. This is consistent with a 4:2 on/off ratio scaled by 25/14; the
+current Incular code uses equal dash and gap lengths. The Flutter
+strike-through in the dashed image contributes coverage to y=11 and 12,
+with a combined 117/255 blue intensity in the solid part of the dash.
+Those values are consistent with the pinned face's 19/1024-em underline
+thickness used by the combined decoration, rather than Incular's 25/14 px
+fallback. Stroke placement, font metrics, and the unfinished final wave
+need separate controls from the glyph rasterizer.

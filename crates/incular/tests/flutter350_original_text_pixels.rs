@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use incular_config::{Alignment, Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};
 use incular_text::{
-    FontFamily, StrutStyle, TextAlign, TextHeightBehavior, TextLeadingDistribution, TextOverflow,
-    TextSpan, TextStyle, register_application_font_as,
+    FontFamily, StrutStyle, TextAlign, TextDecoration, TextDecorationStyle, TextHeightBehavior,
+    TextLeadingDistribution, TextOverflow, TextSpan, TextStyle, register_application_font_as,
 };
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
@@ -22,8 +22,12 @@ const RICH_STRUT_TEXT: &str = "rich-strut-text";
 const BOUNDARY: &str = "text-golden-boundary";
 
 fn pane(text: impl Into<Widget>, height: f32) -> Widget {
+    pane_with_width(text, 200., height)
+}
+
+fn pane_with_width(text: impl Into<Widget>, width: f32, height: f32) -> Widget {
     let sized = SizedBox::new()
-        .width(200.)
+        .width(width)
         .height(height)
         .child(ColoredBox::new(GREEN, text));
     Widget::from(RepaintBoundary::new(sized)).with_key(BOUNDARY)
@@ -151,6 +155,31 @@ fn text_height_behavior() -> Widget {
     .into()
 }
 
+fn decorated(wavy: bool) -> Widget {
+    let style = style()
+        .font_size(25.)
+        .color(Color::WHITE)
+        .decoration(
+            TextDecoration::UNDERLINE | TextDecoration::OVERLINE | TextDecoration::LINE_THROUGH,
+        )
+        .decoration_color(Color::rgba(0, 0, 255, 255));
+    let style = if wavy {
+        style
+            .decoration_style(TextDecorationStyle::Wavy)
+            .decoration_thickness(4.)
+    } else {
+        style.decoration_style(TextDecorationStyle::Dashed)
+    };
+    Center::new(pane_with_width(
+        Text::new("Hello, wor!\nabcd.")
+            .style(style)
+            .text_direction(TextDirection::Rtl),
+        300.,
+        100.,
+    ))
+    .into()
+}
+
 #[test]
 fn capture_original_text_goldens() {
     let Some(directory) = std::env::var_os("INCULAR_TEXT_CAPTURE_DIR").map(PathBuf::from) else {
@@ -209,6 +238,8 @@ fn capture_original_text_goldens() {
         ("StrutForce.1", strut_rich(true), 100),
         ("Fade", fade(), 600),
         ("TextHeightBehavior.1", text_height_behavior(), 600),
+        ("Decoration.1", decorated(false), 100),
+        ("DecorationThickness.1", decorated(true), 100),
     ] {
         let mut tree = WidgetTree::new();
         tree.mount(scene).unwrap();
@@ -247,7 +278,12 @@ fn capture_original_text_goldens() {
             let center = (300 * 800 + 449) * 4;
             assert_eq!(&pixels.rgba8[center..center + 4], &[0, 0, 255, 255]);
         } else {
-            assert_eq!((pixels.width, pixels.height), (200, height));
+            let width = if name.starts_with("Decoration") {
+                300
+            } else {
+                200
+            };
+            assert_eq!((pixels.width, pixels.height), (width, height));
             assert_eq!(&pixels.rgba8[pixels.rgba8.len() - 4..], &[0, 255, 0, 255]);
         }
         assert!(

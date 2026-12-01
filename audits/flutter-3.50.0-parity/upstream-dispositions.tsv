@@ -8196,3 +8196,5 @@ packages/flutter/test/widgets/text_golden_test.dart	326	Strut text font fallback
 packages/flutter/test/widgets/text_golden_test.dart	352	Strut text rich forceStrutHeight	paired-mismatch	upstream-original-text-goldens.md
 packages/flutter/test/widgets/text_golden_test.dart	196	Text Fade	paired-mismatch	upstream-original-text-goldens.md
 packages/flutter/test/widgets/text_golden_test.dart	1156	Text TextHeightBehavior	paired-mismatch	upstream-original-text-goldens.md
+packages/flutter/test/widgets/text_golden_test.dart	385	Decoration thickness	paired-mismatch	upstream-original-text-goldens.md
+packages/flutter/test/widgets/text_golden_test.dart	416	Decoration thickness	paired-mismatch	upstream-original-text-goldens.md
