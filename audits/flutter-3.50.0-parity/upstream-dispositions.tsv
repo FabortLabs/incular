@@ -8108,3 +8108,5 @@ packages/flutter/test/widgets/debug_test.dart	273	debugCreator of layers should 
 packages/flutter/test/widgets/debug_test.dart	12	debugChildrenHaveDuplicateKeys control test	paired-match	upstream-widget-debug-diagnostics.md#duplicate-widget-keys
 packages/flutter/test/widgets/debug_test.dart	38	debugItemsHaveDuplicateKeys control test	paired-match	upstream-widget-debug-diagnostics.md#duplicate-widget-keys
 packages/flutter/test/widgets/debug_test.dart	144	debugWidgetBuilderValue control test	paired-match	upstream-widget-debug-diagnostics.md#builder-return-values
+packages/flutter/test/widgets/debug_test.dart	58	debugCheckHasTable control test	paired-match	upstream-widget-debug-diagnostics.md#table-and-mediaquery-scope-checks
+packages/flutter/test/widgets/debug_test.dart	89	debugCheckHasMediaQuery control test	paired-match	upstream-widget-debug-diagnostics.md#table-and-mediaquery-scope-checks

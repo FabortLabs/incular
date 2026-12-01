@@ -572,5 +572,6 @@ pub(crate) use gestures::GestureCallbacks;
 pub(crate) use tree::{Blur, BlurController, DropShadow, ExplicitSemantics, WidgetKind};
 
 pub use tree::{
-    debug_children_have_duplicate_keys, debug_items_have_duplicate_keys, debug_widget_builder_value,
+    debug_check_has_media_query, debug_check_has_table, debug_children_have_duplicate_keys,
+    debug_items_have_duplicate_keys, debug_widget_builder_value,
 };

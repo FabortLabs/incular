@@ -3,6 +3,9 @@
 //! This module owns borrowed build context views and inherited descriptor values; retained dependency tracking remains owned by `WidgetTree`.
 
 use super::*;
+
+mod debug_checks;
+pub use debug_checks::{debug_check_has_media_query, debug_check_has_table};
 use incular_config::{
     Brightness, DisplayFeature, InputCapabilities, Locale, LocaleResolver, RuntimeEnvironment,
     TextDirection,

@@ -48,3 +48,16 @@ checks that the existing root is intact, then successfully updates and lays
 out distinct nested builders. The public Container diagnostic name survives
 its lowering without adding a render node. All 37 selected native builder,
 layout-builder, container, and global-key tests passed.
+
+## Table and MediaQuery scope checks
+
+Both pinned originals (`widgets/debug_test.dart:58,89`) and three
+authored Flutter controls passed. Mounted Incular contexts reproduce the
+summary, description, typed offending element, quoted ownership chain
+and, for MediaQuery, the hint. The native root fixture matches Flutter's
+ownership-chain wrapping. A Table matches itself and an actual ancestor
+across a lookup-only boundary. A MediaQuery matches itself and exposes
+a scope to descendants, without subscribing the debug reader to data
+changes. Bare runtime viewport metrics do not create an inherited
+MediaQuery. Both new native checks and the adjacent Table and MediaQuery
+targets passed.

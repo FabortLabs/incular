@@ -187,7 +187,7 @@ pub(super) fn with_recursive_tree_stack<R>(f: impl FnOnce() -> R) -> R {
 
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;
-pub use context::{BuildContext, InheritedScopeValue};
+pub use context::{BuildContext, InheritedScopeValue, debug_check_has_media_query, debug_check_has_table};
 pub use descriptors::*;
 pub(crate) use specs::WidgetKind;
 pub use specs::{
