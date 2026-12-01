@@ -4,6 +4,8 @@ use super::*;
 use crate::affine_oval::AffineOvalClip;
 #[cfg(not(incular_d3d11))]
 use crate::convex_clip::ConvexClip;
+#[cfg(not(incular_d3d11))]
+use incular_painting::EllipticalRRectClip;
 
 enum AnalyticClip {
     Rounded([f32; 4]),
@@ -143,6 +145,57 @@ impl WgpuRenderer {
             rect: bounds,
             soft: self.soft_clips.len() as u32,
         })
+    }
+
+    /// Two entries in the shared analytic clip buffer: one for four radii
+    /// pairs, one for the inverse affine, extent, origin, and parent.
+    #[cfg(not(incular_d3d11))]
+    fn push_elliptical_rrect_clip(
+        &mut self,
+        parent: ClipState,
+        shape: &EllipticalRRectClip,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<ClipState> {
+        let transform = transform.then(shape.transform);
+        if !affine_rect_has_finite_inverse(transform) || !scale.is_finite() || scale <= 0. {
+            return None;
+        }
+        let [a, b, c, d, _, _] = transform.inverse()?.coefficients();
+        let inverse = [a, c, b, d].map(|value| (value / f64::from(scale)) as f32);
+        let origin = transform.transform_point(shape.rect.origin);
+        let origin = Offset::new(origin.x * scale, origin.y * scale);
+        if !inverse.iter().all(|value| value.is_finite())
+            || !origin.x.is_finite()
+            || !origin.y.is_finite()
+        {
+            return None;
+        }
+        let rect = transform.try_transform_rect_bbox(shape.rect)?;
+        let guard = 1. / scale;
+        let bounds = Rect::from_origin_size(
+            rect.origin - Offset::new(guard, guard),
+            Size::new(rect.size.width + 2. * guard, rect.size.height + 2. * guard),
+        );
+        if intersect_clip_with_rect(parent, ClipRect::hard(bounds)) == ClipState::Empty {
+            return Some(ClipState::Empty);
+        }
+        let corner_index = self.soft_clips.len() as u32 + 1;
+        let [tl, tr, br, bl] = shape.radii;
+        self.soft_clips.push(GpuSoftClip {
+            rect: [tl[0], tr[0], br[0], bl[0]],
+            radii: [tl[1], tr[1], br[1], bl[1]],
+            link: [0; 4],
+        });
+        self.soft_clips.push(GpuSoftClip {
+            rect: [origin.x, origin.y, shape.rect.size.width, shape.rect.size.height],
+            radii: inverse,
+            link: [parent.soft_index(), 5, corner_index, 0],
+        });
+        Some(intersect_clip_with_rect(parent, ClipRect {
+            rect: bounds,
+            soft: self.soft_clips.len() as u32,
+        }))
     }
 
     #[cfg(not(incular_d3d11))]
@@ -1298,9 +1351,12 @@ impl WgpuRenderer {
                         && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
                             |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
                         ))
-                        && let Some(convex) = ConvexClip::new(path, transform, scale)
+                        && let Some(state) = path.elliptical_rrect_clip()
+                            .and_then(|shape| self.push_elliptical_rrect_clip(parent, shape, transform, scale))
+                            .or_else(|| ConvexClip::new(path, transform, scale)
+                                .map(|convex| self.push_convex_clip(parent, convex, scale)))
                     {
-                        clips.push(self.push_convex_clip(parent, convex, scale));
+                        clips.push(state);
                         clip_masks.push(None);
                         self.counters.clip_path_pushes += 1;
                         command_index += 1;

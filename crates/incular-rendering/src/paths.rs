@@ -26,6 +26,7 @@ pub struct Path {
     id: PathId,
     geometry: Arc<PathGeometry>,
     fill_rule: FillRule,
+    elliptical_rrect: Option<Arc<EllipticalRRectClip>>,
 }
 #[derive(Debug)]
 struct PathGeometry {
@@ -34,11 +35,23 @@ struct PathGeometry {
     tight_bounds: Option<Rect>,
     control_bounds: OnceLock<Option<Rect>>,
 }
-/// Geometry is interned independently of the fill rule. Comparing paths
-/// accounts for both without walking their segments.
+/// Analytic form of a path constructed as a rounded rectangle. Radii
+/// are normalized and ordered clockwise from the top left. Placement is
+/// retained separately when the path's segments are transformed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EllipticalRRectClip {
+    pub rect: Rect,
+    pub radii: [[f32; 2]; 4],
+    pub transform: Transform,
+}
+
+/// Geometry is interned independently of the fill rule and analytic
+/// representation. Retained clip comparisons account for all three.
 impl PartialEq for Path {
     fn eq(&self, other: &Self) -> bool {
-        self.id() == other.id() && self.fill_rule == other.fill_rule
+        self.id() == other.id()
+            && self.fill_rule == other.fill_rule
+            && self.elliptical_rrect == other.elliptical_rrect
     }
 }
 
@@ -82,6 +95,7 @@ impl InternTable {
                 id: geometry.id,
                 geometry,
                 fill_rule: FillRule::NonZero,
+                elliptical_rrect: None,
             };
         }
         if self.paths.len() >= self.sweep_at.max(Self::MIN_SWEEP) {
@@ -104,6 +118,7 @@ impl InternTable {
             id: geometry.id,
             geometry,
             fill_rule: FillRule::NonZero,
+            elliptical_rrect: None,
         }
     }
 }
@@ -332,6 +347,74 @@ impl Path {
         Self::from_bez_path(path)
     }
 
+    /// A clockwise rounded rectangle with independent x/y radii at each
+    /// corner. Adjacent radii that exceed an edge are scaled as a group.
+    #[must_use]
+    pub fn elliptical_rounded_rect(rect: Rect, radii: [[f32; 2]; 4]) -> Self {
+        let (left, top) = (rect.origin.x, rect.origin.y);
+        let (width, height) = (rect.size.width.max(0.), rect.size.height.max(0.));
+        let (right, bottom) = (left + width, top + height);
+        let [tl, tr, br, bl] = radii.map(|[x, y]| [x.max(0.), y.max(0.)]);
+        let mut scale: f32 = 1.;
+        for (sum, limit) in [
+            (tl[0] + tr[0], width),
+            (bl[0] + br[0], width),
+            (tl[1] + bl[1], height),
+            (tr[1] + br[1], height),
+        ] {
+            if sum > limit && sum > 0. {
+                scale = scale.min(limit / sum);
+            }
+        }
+        let radii = [tl, tr, br, bl].map(|[x, y]| [x * scale, y * scale]);
+        let [tl, tr, br, bl] = radii;
+        let weight = std::f32::consts::FRAC_1_SQRT_2;
+        let mut builder = Self::builder();
+        builder
+            .move_to(Offset::new(left + tl[0], top))
+            .line_to(Offset::new(right - tr[0], top))
+            .conic_to(
+                Offset::new(right, top),
+                Offset::new(right, top + tr[1]),
+                weight,
+            )
+            .line_to(Offset::new(right, bottom - br[1]))
+            .conic_to(
+                Offset::new(right, bottom),
+                Offset::new(right - br[0], bottom),
+                weight,
+            )
+            .line_to(Offset::new(left + bl[0], bottom))
+            .conic_to(
+                Offset::new(left, bottom),
+                Offset::new(left, bottom - bl[1]),
+                weight,
+            )
+            .line_to(Offset::new(left, top + tl[1]))
+            .conic_to(
+                Offset::new(left, top),
+                Offset::new(left + tl[0], top),
+                weight,
+            )
+            .close();
+        let mut path = builder.build();
+        if width > 0. && height > 0. && radii.iter().flatten().all(|axis| axis.is_finite()) {
+            path.elliptical_rrect = Some(Arc::new(EllipticalRRectClip {
+                rect,
+                radii,
+                transform: Transform::IDENTITY,
+            }));
+        }
+        path
+    }
+
+    /// Returns the analytic shape only if this path was built as a rounded
+    /// rectangle (a generic contour is never guessed from its bounds).
+    #[must_use]
+    pub fn elliptical_rrect_clip(&self) -> Option<&EllipticalRRectClip> {
+        self.elliptical_rrect.as_deref()
+    }
+
     /// Returns a copy of this path with an affine transform applied to its
     /// geometry.  The result is a distinct immutable mesh candidate, sharing
     /// identity only with live paths of that same geometry.  This is used by
@@ -341,7 +424,14 @@ impl Path {
     pub fn transformed(&self, transform: Transform) -> Self {
         let mut path = self.bez_path().clone();
         path.apply_affine(transform.to_kurbo());
-        Self::from_bez_path(path).with_fill_rule(self.fill_rule)
+        let mut transformed = Self::from_bez_path(path).with_fill_rule(self.fill_rule);
+        transformed.elliptical_rrect = self.elliptical_rrect.as_ref().map(|shape| {
+            Arc::new(EllipticalRRectClip {
+                transform: transform.then(shape.transform),
+                ..**shape
+            })
+        });
+        transformed
     }
 }
 impl Default for Path {

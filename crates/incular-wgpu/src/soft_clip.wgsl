@@ -48,6 +48,74 @@ fn convex_clip_weight(point: vec2<f32>, inner: vec4<f32>, first: u32, count: u32
   return weight;
 }
 
+// Transform the implicit local ellipse's gradient to framebuffer space.
+// Near its boundary, the tangent's intersection with the device pixel
+// approximates coverage. At the straight/curved join the gradients coincide.
+fn elliptical_corner_weight(
+  side: vec2<f32>, radius: vec2<f32>, row_x: vec2<f32>, row_y: vec2<f32>,
+) -> f32 {
+  if (any(radius <= vec2(0.)) || any(side >= radius)) {
+    return 1.;
+  }
+  let q = (side - radius) / radius;
+  let rho = length(q);
+  if (rho < 1e-6) {
+    return 1.;
+  }
+  let deriv = q / radius;
+  let gradient = deriv.x * row_x + deriv.y * row_y;
+  let norm = length(gradient);
+  if (norm < 1e-6) {
+    return select(0., 1., rho <= 1.);
+  }
+  return half_plane_coverage((rho - 1.) * rho / norm, gradient / norm);
+}
+
+fn elliptical_rrect_clip_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
+  let row_x = mask.radii.xy;
+  let row_y = mask.radii.zw;
+  let delta = point - mask.rect.xy;
+  let p = vec2(dot(row_x, delta), dot(row_y, delta));
+  let remaining = mask.rect.zw - p;
+  let footprint = 0.5 * vec2(
+    abs(row_x.x) + abs(row_x.y), abs(row_y.x) + abs(row_y.y),
+  );
+  let side = min(p, remaining);
+  if (any(side <= -footprint)) {
+    return 0.;
+  }
+  let corners = soft_clips[mask.link.z];
+  let left = max(corners.rect.x, corners.rect.w);
+  let top = max(corners.radii.x, corners.radii.y);
+  let right = max(corners.rect.y, corners.rect.z);
+  let bottom = max(corners.radii.z, corners.radii.w);
+  if (all(p >= max(footprint, vec2(left, top))) &&
+      all(remaining >= max(footprint, vec2(right, bottom)))) {
+    return 1.;
+  }
+
+  var axis_weight = vec2(1.);
+  if (side.x < footprint.x) {
+    let norm = length(row_x);
+    axis_weight.x = half_plane_coverage(-side.x / norm, row_x / norm);
+  }
+  if (side.y < footprint.y) {
+    let norm = length(row_y);
+    axis_weight.y = half_plane_coverage(-side.y / norm, row_y / norm);
+  }
+  let tl = elliptical_corner_weight(p, vec2(corners.rect.x, corners.radii.x), row_x, row_y);
+  let tr = elliptical_corner_weight(
+    vec2(remaining.x, p.y), vec2(corners.rect.y, corners.radii.y), -row_x, row_y,
+  );
+  let br = elliptical_corner_weight(
+    remaining, vec2(corners.rect.z, corners.radii.z), -row_x, -row_y,
+  );
+  let bl = elliptical_corner_weight(
+    vec2(p.x, remaining.y), vec2(corners.rect.w, corners.radii.w), row_x, -row_y,
+  );
+  return min(axis_weight.x * axis_weight.y, min(min(tl, tr), min(br, bl)));
+}
+
 fn clip_weight(point: vec2<f32>) -> f32 {
   var index = soft_clip_index.x;
   var weight = 1.0;
@@ -55,6 +123,8 @@ fn clip_weight(point: vec2<f32>) -> f32 {
     let mask = soft_clips[index];
     if (mask.link.y == 4u) {
       weight *= convex_clip_weight(point, mask.rect, mask.link.z, mask.link.w);
+    } else if (mask.link.y == 5u) {
+      weight *= elliptical_rrect_clip_weight(point, mask);
     } else {
       weight *= analytic_coverage(point, mask.rect, mask.radii, mask.link.y);
     }

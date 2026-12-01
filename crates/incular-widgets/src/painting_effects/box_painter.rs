@@ -1233,7 +1233,7 @@ fn deflate_sides(rect: Rect, insets: EdgeInsets) -> Rect {
 
 /// `BorderRadius.toRRect(rect)` as a path with elliptical corners.
 pub(crate) fn rrect_path(rect: Rect, radius: BorderRadius) -> Path {
-    elliptical_rrect_path(rect, clockwise_radii(radius))
+    Path::elliptical_rounded_rect(rect, clockwise_radii(radius).map(|radius| [radius.x, radius.y]))
 }
 
 fn clockwise_radii(radius: BorderRadius) -> [Radius; 4] {
@@ -1272,45 +1272,6 @@ fn normalized_radii(size: Size, radii: [Radius; 4]) -> [(f32, f32); 4] {
         }
     }
     [tl, tr, br, bl].map(|(x, y)| (x * scale, y * scale))
-}
-
-/// A closed rounded rectangle with elliptical corners (top-left first,
-/// clockwise), each corner a quarter conic. Radii that overflow a side are
-/// scaled down together, as Skia's `SkRRect` does.
-fn elliptical_rrect_path(rect: Rect, radii: [Radius; 4]) -> Path {
-    let (left, top) = (rect.origin.x, rect.origin.y);
-    let (width, height) = (rect.size.width.max(0.0), rect.size.height.max(0.0));
-    let (right, bottom) = (left + width, top + height);
-    let [tl, tr, br, bl] = normalized_radii(rect.size, radii);
-    let weight = std::f32::consts::FRAC_1_SQRT_2;
-    let mut builder = Path::builder();
-    builder.move_to(Offset::new(left + tl.0, top));
-    builder.line_to(Offset::new(right - tr.0, top));
-    builder.conic_to(
-        Offset::new(right, top),
-        Offset::new(right, top + tr.1),
-        weight,
-    );
-    builder.line_to(Offset::new(right, bottom - br.1));
-    builder.conic_to(
-        Offset::new(right, bottom),
-        Offset::new(right - br.0, bottom),
-        weight,
-    );
-    builder.line_to(Offset::new(left + bl.0, bottom));
-    builder.conic_to(
-        Offset::new(left, bottom),
-        Offset::new(left, bottom - bl.1),
-        weight,
-    );
-    builder.line_to(Offset::new(left, top + tl.1));
-    builder.conic_to(
-        Offset::new(left, top),
-        Offset::new(left + tl.0, top),
-        weight,
-    );
-    builder.close();
-    builder.build()
 }
 
 /// The inputs of Flutter's `paintImage` (`painting/decoration_image.dart`)

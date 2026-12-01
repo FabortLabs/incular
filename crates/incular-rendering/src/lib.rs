@@ -61,7 +61,7 @@ pub use paint::{
 pub use painting_context::{InvalidPaintingContainer, PaintingContext};
 mod path_boolean;
 pub use path_boolean::{PathBooleanError, PathOperation};
-pub use paths::{Path, PathBuilder, PathId};
+pub use paths::{EllipticalRRectClip, Path, PathBuilder, PathId};
 pub use rsuperellipse::rounded_superellipse_contains;
 pub use selection::{SelectionResult, SelectionUtils};
 pub use viewport_constraints::{ViewportConstraintError, debug_check_has_bounded_axis};

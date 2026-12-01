@@ -240,3 +240,37 @@ unchanged relative to Incular's previous captures.
 This improves coverage without asserting byte equality with the
 pinned reference's [fixed-point scanline rasterizer](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp).
 All five original goldens remain compared mismatches.
+
+### Elliptical rounded clips retain their antialias fringe
+
+The original rotated `ClipRRect painting` uses independent x/y
+radii. Incular preserved the contour at layout and hit test but
+passed an untyped curve to the renderer, which fell back to a hard
+stencil. The rounded-rectangle path now retains its four normalized
+corner pairs and local placement beside the unchanged Bézier
+geometry. This form survives path transforms; arbitrary paths and
+boolean combinations are not inferred from their bounds.
+
+Ordinary `AntiAlias` uses a bounded WGPU soft clip. It maps the device
+pixel to local space and the ellipse's boundary normal back to
+physical pixels, so asymmetric corners survive a reflection, shear,
+and fractional device scale. It uses two existing clip records,
+without a separate texture or render pass. Hard-edge clips,
+destination-dependent effects, and clips requesting a save layer
+keep their prior handling. Tangent coverage is an approximation,
+not a reimplementation of Skia's per-scanline rules.
+
+A required production GL readback checks every pixel of a 100×75
+fixture against independent 32×32 ellipse supersampling, including
+faint fringe, opaque interior, and empty exterior. It also verifies
+that baked and recorded transforms agree exactly, a hard edge
+retains binary alpha, and a later sibling is unaffected. The
+companion geometry test checks normalized radii, affine composition,
+and that a path with a hole has no rounded-rectangle hint.
+
+For the unchanged original `ClipRRect painting` capture, the total
+visible byte error dropped from 7,210 to 1,866, the peak color
+difference from 64 to 29, and pixels differing by more than one
+visible byte from 415 to 333. 89,557 of 90,000 pixels now match
+exactly. The other four originals are byte-for-byte unchanged from
+the previous Incular capture. All five remain compared mismatches.
