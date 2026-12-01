@@ -18,11 +18,13 @@ against actual WGPU Vulkan output. Both match.
   scene root also captures the recording boundary's painted sibling.
   The resulting 40×4 sheet has yellow X positions [1,2,3,4,5,6],
   and matches all the decoded golden pixels.
-* **Disposal:** Native owned capture handles survive drawing
-  subsequent frames and are dropped after collation. There is no
-  Flutter test binding image-disposal counter in the native case,
-  so :19 remains partial; no exact backend allocation/release
-  timing is asserted.
+* **Disposal:** Like pinned :19, the uncollated fixture captures
+  three consecutive 100 ms samples from the 12×3 recording. The actual
+  WGPU layer-image ownership count rises from zero to three and returns
+  to zero on dropping the recording, twice. Readback is not required
+  to release an uncollated batch, and a subsequent capture still works.
+  The count measures live owned GPU textures; the driver may defer
+  freeing hardware memory until its submitted work completes.
 
 The Linux replay script runs two exact Flutter registrations and one
 focused native WGPU test target. The default native test also

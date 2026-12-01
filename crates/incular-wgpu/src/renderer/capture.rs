@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
@@ -7,9 +9,16 @@ use crate::d3d11 as wgpu;
 /// the submitted work. Dropping the image releases its texture.
 pub struct LayerGpuImage {
     target: OffscreenTarget,
+    ownership: Arc<AtomicUsize>,
     device: wgpu::Device,
     #[cfg(not(incular_d3d11))]
     queue: wgpu::Queue,
+}
+
+impl Drop for LayerGpuImage {
+    fn drop(&mut self) {
+        self.ownership.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl LayerGpuImage {
@@ -117,6 +126,14 @@ impl WgpuRenderer {
         self.last_capture.take()
     }
 
+    /// Number of owned GPU layer-capture handles still alive for this
+    /// renderer. A dropped handle releases ownership even if its queued
+    /// GPU submission has not finished yet.
+    #[must_use]
+    pub fn owned_layer_image_count(&self) -> usize {
+        self.owned_layer_images.load(Ordering::Relaxed)
+    }
+
     /// Submits a retained layer image without configuring or presenting the
     /// window surface. Returns an owned GPU image without waiting for a
     /// GPU-to-CPU copy.
@@ -203,8 +220,11 @@ impl WgpuRenderer {
         self.frame_pinned_glyph_pages.clear();
         self.shared.release_glyph_frame_protection();
 
+        let target = rasterized.map_err(|error| error.to_string())?;
+        self.owned_layer_images.fetch_add(1, Ordering::Relaxed);
         Ok(LayerGpuImage {
-            target: rasterized.map_err(|error| error.to_string())?,
+            target,
+            ownership: self.owned_layer_images.clone(),
             device: self.device.clone(),
             #[cfg(not(incular_d3d11))]
             queue: self.queue.clone(),

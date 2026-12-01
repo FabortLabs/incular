@@ -5937,7 +5937,7 @@ packages/flutter/test/animation/tween_test.dart	12	throws flutter error when twe
 packages/flutter/test/animation/tween_test.dart	31	throws flutter error when tweening types that do not fully satisfy tween requirements - Color	paired-mismatch	upstream-tween-style.md#typed-interpolation-contracts
 packages/flutter/test/animation/tween_test.dart	54	throws flutter error when tweening types that do not fully satisfy tween requirements - Rect	paired-mismatch	upstream-tween-style.md#typed-interpolation-contracts
 packages/flutter/test/animation/tween_test.dart	80	throws flutter error when tweening types that do not fully satisfy tween requirements - int	paired-mismatch	upstream-tween-style.md#typed-interpolation-contracts
-packages/flutter/test/animation/animation_sheet_test.dart	19	recording disposes images	partial-match	upstream-animation-sheet.md
+packages/flutter/test/animation/animation_sheet_test.dart	19	recording disposes images	paired-match	upstream-animation-sheet.md
 packages/flutter/test/animation/animation_sheet_test.dart	34	correctly records frames using collate	paired-match	upstream-animation-sheet.md
 packages/flutter/test/animation/animation_sheet_test.dart	66	use allLayers to record out-of-subtree contents	paired-match	upstream-animation-sheet.md
 packages/flutter/test/animation/live_binding_test.dart	21	Should show event indicator for pointer events	reference-skipped	upstream-animation-live-pointer.md

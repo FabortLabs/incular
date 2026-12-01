@@ -197,3 +197,43 @@ fn full_scene_crop_captures_a_painted_sibling_of_the_recording_boundary() {
         &sheet.2,
     );
 }
+
+#[test]
+fn dropping_an_uncollated_animation_recording_releases_each_owned_capture() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let start = Instant::now();
+    let controller = AnimationController::new(Duration::from_secs(1));
+    let _ = controller.repeat_forever(start, false);
+    let bounds = rect(0., 0., 12., 3.);
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let child = tree.create_picture(picture(&controller), bounds);
+    tree.set_root(root);
+    tree.set_children(root, vec![child]);
+    let baseline = renderer.owned_layer_image_count();
+
+    for _ in 0..2 {
+        let mut recording = Vec::new();
+        for step in 0..3 {
+            controller.tick(start + Duration::from_millis(step * 100));
+            tree.update_picture(child, picture(&controller), bounds);
+            let frame = record(&mut tree, &mut renderer, root, bounds);
+            assert_eq!(frame.physical_size(), (12, 3));
+            recording.push(frame);
+            assert_eq!(
+                renderer.owned_layer_image_count(),
+                baseline + recording.len()
+            );
+        }
+        // No collate or readback: teardown owns the only handles.
+        drop(recording);
+        assert_eq!(renderer.owned_layer_image_count(), baseline);
+    }
+    let last = record(&mut tree, &mut renderer, root, bounds);
+    assert_eq!(renderer.owned_layer_image_count(), baseline + 1);
+    assert_eq!(last.read_rgba8().unwrap().rgba8.len(), 12 * 3 * 4);
+    drop(last);
+    assert_eq!(renderer.owned_layer_image_count(), baseline);
+}
