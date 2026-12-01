@@ -140,6 +140,7 @@ mod focus;
 mod focus_reading_order;
 pub use focus::{DirectionalFocusResolution, SequentialFocusResolution};
 mod global_keys;
+pub use global_keys::{GlobalKeyLifecycleEvent, GlobalKeyLifecyclePhase, GlobalKeyLifecycleTrace};
 mod object_keys;
 pub use object_keys::GlobalObjectKey;
 mod interaction;

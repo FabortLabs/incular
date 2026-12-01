@@ -10,6 +10,50 @@
 
 use super::*;
 
+/// A retained transition reported for an already mounted global key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlobalKeyLifecyclePhase {
+    Deactivated,
+    Adopted,
+    Discarded,
+}
+
+/// The retained identity and element involved in a global-key transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GlobalKeyLifecycleEvent {
+    pub phase: GlobalKeyLifecyclePhase,
+    pub key: GlobalKey,
+    pub element: ElementId,
+}
+
+impl std::fmt::Display for GlobalKeyLifecycleEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.phase {
+            GlobalKeyLifecyclePhase::Deactivated => {
+                write!(f, "Deactivated {:?} ({:?}).", self.element, self.key)
+            }
+            GlobalKeyLifecyclePhase::Adopted => {
+                write!(f, "Adopted {:?} ({:?}).", self.element, self.key)
+            }
+            GlobalKeyLifecyclePhase::Discarded => {
+                write!(
+                    f,
+                    "Discarding {:?} ({:?}) from inactive elements list.",
+                    self.element, self.key
+                )
+            }
+        }
+    }
+}
+
+/// A bounded drain of observed transitions. Events contain only copyable
+/// identities, so tracing never keeps a widget or its object key alive.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GlobalKeyLifecycleTrace {
+    pub events: Vec<GlobalKeyLifecycleEvent>,
+    pub dropped: usize,
+}
+
 #[derive(Default)]
 pub(super) struct GlobalKeyRegistry {
     /// The element that currently owns each global key.
@@ -21,6 +65,7 @@ pub(super) struct GlobalKeyRegistry {
     claimed: FastHashSet<GlobalKey>,
     /// Nesting of reconciliation entry points; claims reset at zero.
     depth: u32,
+    trace: Option<Box<GlobalKeyLifecycleTrace>>,
 }
 
 fn global_key(widget: &Widget) -> Option<GlobalKey> {
@@ -28,6 +73,53 @@ fn global_key(widget: &Widget) -> Option<GlobalKey> {
 }
 
 impl WidgetTree {
+    /// Enables or disables collection of global-key lifecycle transitions.
+    /// Collection is off by default and holds at most 256 events per drain.
+    pub fn set_global_key_lifecycle_tracing(&mut self, enabled: bool) -> bool {
+        if self.global_key_lifecycle_tracing_enabled() == enabled {
+            return false;
+        }
+        self.global_keys.trace = enabled.then(|| Box::new(GlobalKeyLifecycleTrace::default()));
+        true
+    }
+
+    #[must_use]
+    pub fn global_key_lifecycle_tracing_enabled(&self) -> bool {
+        self.global_keys.trace.is_some()
+    }
+
+    /// Drains the current trace without disabling collection.
+    #[must_use]
+    pub fn take_global_key_lifecycle_trace(&mut self) -> GlobalKeyLifecycleTrace {
+        self.global_keys
+            .trace
+            .as_deref_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    fn report_global_key_lifecycle(&mut self, element: ElementId, phase: GlobalKeyLifecyclePhase) {
+        let Some(trace) = self.global_keys.trace.as_deref_mut() else {
+            return;
+        };
+        let Some(key) = self
+            .elements
+            .get(element.0)
+            .and_then(|element| global_key(&element.widget))
+        else {
+            return;
+        };
+        if trace.events.len() == 256 {
+            trace.dropped = trace.dropped.saturating_add(1);
+            return;
+        }
+        trace.events.push(GlobalKeyLifecycleEvent {
+            phase,
+            key,
+            element,
+        });
+    }
+
     /// Runs one reconciliation entry point. Claims live until the outermost
     /// one returns.
     pub(super) fn with_global_key_transaction<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
@@ -123,6 +215,7 @@ impl WidgetTree {
         self.mark_render_dirty(parent_render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
         self.element_live_mut(id, "detached element must remain live")
             .parent = None;
+        self.report_global_key_lifecycle(id, GlobalKeyLifecyclePhase::Deactivated);
     }
 
     fn clear_render_parent(&mut self, id: ElementId) {
@@ -187,6 +280,7 @@ impl WidgetTree {
         self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
         self.update_existing(id, widget)?;
         self.diagnostics.elements_reused += 1;
+        self.report_global_key_lifecycle(id, GlobalKeyLifecyclePhase::Adopted);
         Ok(Some(id))
     }
 
@@ -248,6 +342,7 @@ impl WidgetTree {
                 .is_some_and(|element| element.parent.is_none())
                 && self.root != Some(id)
             {
+                self.report_global_key_lifecycle(id, GlobalKeyLifecyclePhase::Discarded);
                 self.unmount_element(id);
             }
         }

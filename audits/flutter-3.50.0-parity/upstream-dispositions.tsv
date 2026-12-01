@@ -8042,3 +8042,4 @@ packages/flutter/test/widgets/framework_test.dart	547	GlobalKey duplication 6 - 
 packages/flutter/test/widgets/framework_test.dart	1203	Defunct setState throws exception	paired-match	upstream-state-setter-disposal.md
 packages/flutter/test/widgets/framework_test.dart	1225	setState() after dispose() error explains asynchronous causes	paired-match	upstream-state-setter-disposal.md
 packages/flutter/test/widgets/framework_test.dart	1256	State toString	reference-ran-incular-open	upstream-state-setter-disposal.md
+packages/flutter/test/widgets/framework_test.dart	1261	debugPrintGlobalKeyedWidgetLifecycle control test	paired-match	upstream-global-key-lifecycle-trace.md

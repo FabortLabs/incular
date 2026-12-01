@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Opt-in global key tracing distinguishes deactivation, adoption, and
+  final discard without retaining disposed widgets.
+
 - StateSetter exposes a mounted check and a typed error for updates that
   arrive after a StatefulBuilder has been disposed.
 
