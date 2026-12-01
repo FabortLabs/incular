@@ -605,6 +605,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- `SliverFixedExtentList` accepts lazy nullable child delegates without
+  pre-counting them or overriding the sliver's fixed item extent.
+
 - `ListView::custom` defers child-delegate calls until layout, accepts
   an early missing child, and uses the delegate's keyed lookup on rebuild.
 

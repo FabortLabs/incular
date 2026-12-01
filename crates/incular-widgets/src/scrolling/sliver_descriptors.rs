@@ -1711,17 +1711,22 @@ impl SliverFixedExtentList {
     #[must_use]
     pub fn delegate(item_extent: f32, delegate: impl SliverChildDelegate + 'static) -> Self {
         let delegate: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
-        let find_child_index = delegate.has_explicit_children().then(|| {
+        let find_child_index = delegate.can_find_index_by_key().then(|| {
             let delegate = delegate.clone();
+            let include_active = !delegate.has_explicit_children();
             ListIndexLookup {
                 index: Rc::new(move |key| delegate.find_index_by_key(key)),
-                include_active: false,
+                include_active,
             }
         });
-        let (count, build) = delegate_builder(delegate);
+        let (count, builder) = lazy_delegate_builder(delegate);
         Self {
+            item_count: count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS),
+            item_extent: finite_non_negative(item_extent),
+            builder,
+            unbounded: count.is_none(),
             find_child_index,
-            ..Self::new(count, item_extent, build)
+            estimate_scroll_extent: None,
         }
     }
 
