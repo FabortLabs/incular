@@ -706,6 +706,11 @@ a version and date when publishing.
 
 ### Fixed
 
+- Duplicate GlobalKeys report both known parents in declaration order.
+  Use GlobalKey::with_debug_label for a diagnostic label, and add
+  a parents binding or a '..' field pattern when matching
+  TreeError::DuplicateGlobalKey.
+
 - InheritedModel looks through nested providers for the requested aspect
   and updates retained dependents when a nearer provider gains support. Each
   dependent is evaluated with its complete aspect set, and an unconditional

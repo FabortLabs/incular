@@ -147,6 +147,7 @@ impl WidgetTree {
         if self.global_keys.depth > 0 && !self.global_keys.claimed.insert(key) {
             return Err(TreeError::DuplicateGlobalKey {
                 key: widget.key().expect("global widget key").clone(),
+                parents: None,
             });
         }
         Ok(())
@@ -264,6 +265,7 @@ impl WidgetTree {
         if self.global_keys.claimed.contains(&key) {
             return Err(TreeError::DuplicateGlobalKey {
                 key: widget.key().expect("global widget key").clone(),
+                parents: None,
             });
         }
         let compatible = self
@@ -354,19 +356,59 @@ impl WidgetTree {
             }
         }
     }
+}
 
-    /// Whether `widget`'s global key was already seen in this description.
-    pub(super) fn note_static_global_key(
-        widget: &Widget,
-        seen: &mut HashSet<GlobalKey>,
-    ) -> Result<(), TreeError> {
-        if let Some(key) = global_key(widget)
-            && !seen.insert(key)
-        {
-            return Err(TreeError::DuplicateGlobalKey {
-                key: widget.key().expect("global widget key").clone(),
-            });
+fn key_description(key: &Key) -> String {
+    match key {
+        Key::Global(key) => {
+            let short = key.id() & 0xfffff;
+            match key.debug_label() {
+                Some(label) => format!("[GlobalKey#{short:05x} {label}]"),
+                None => format!("[GlobalKey#{short:05x}]"),
+            }
         }
-        Ok(())
+        Key::Value(value) => format!("[<{value}>]"),
+        _ => format!("{key:?}"),
+    }
+}
+
+fn parent_description(parent: &Widget) -> String {
+    // A no-op Container uses the static identity shell, not a dynamic
+    // LayoutBuilder. Describe the public parent rather than that shell.
+    let name = match parent.kind() {
+        WidgetKind::LayoutBuilder {
+            static_child: Some(_),
+            environment: None,
+            environment_boundary: false,
+            ..
+        } => "Container",
+        _ => parent.ancestry_diagnostic_name(),
+    };
+    match parent.key() {
+        Some(key) => format!("{name}-{}", key_description(key)),
+        None => name.to_owned(),
+    }
+}
+
+pub(super) fn static_duplicate_global_key(
+    key: &Key,
+    first: Option<&Widget>,
+    second: Option<&Widget>,
+) -> TreeError {
+    TreeError::DuplicateGlobalKey {
+        key: key.clone(),
+        parents: first
+            .zip(second)
+            .map(|(first, second)| Box::new([parent_description(first), parent_description(second)])),
+    }
+}
+
+pub(super) fn format_duplicate_global_key(key: &Key, parents: Option<&[String; 2]>) -> String {
+    let key = key_description(key);
+    match parents {
+        Some([first, second]) => format!(
+            "Multiple widgets used the same GlobalKey.\nThe key {key} was used by multiple widgets. The parents of those widgets were:\n- {first}\n- {second}\nA GlobalKey can only be specified on one widget at a time in the widget tree."
+        ),
+        None => format!("duplicate global key {key} in one build"),
     }
 }

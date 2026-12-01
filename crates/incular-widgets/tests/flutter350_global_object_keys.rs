@@ -94,7 +94,7 @@ fn rebuilding_with_an_alias_adopts_the_same_widget_and_diagnoses_duplicate_claim
     let duplicates = Column::new([right, child(GlobalObjectKey::new(object))]);
     assert!(matches!(
         tree.update(root, duplicates.into()),
-        Err(TreeError::DuplicateGlobalKey { key }) if key == retained_key
+        Err(TreeError::DuplicateGlobalKey { key, .. }) if key == retained_key
     ));
     assert_eq!(tree.element_with_key(&retained_key), Some(old));
 }

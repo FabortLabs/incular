@@ -6365,7 +6365,7 @@ packages/flutter/test/widgets/fade_in_image_test.dart	697	should be the given va
 packages/flutter/test/widgets/framework_test.dart	28	UniqueKey control test	paired-match	upstream-framework-widget-keys.md
 packages/flutter/test/widgets/framework_test.dart	72	GlobalKey correct case 1 - can move global key from container widget to layoutbuilder	paired-match	upstream-framework-widget-keys.md
 packages/flutter/test/widgets/framework_test.dart	111	GlobalKey correct case 2 - can move global key from layoutbuilder to container widget	paired-match	upstream-framework-widget-keys.md
-packages/flutter/test/widgets/framework_test.dart	374	GlobalKey duplication 1 - double appearance	partial-match	upstream-framework-widget-keys.md
+packages/flutter/test/widgets/framework_test.dart	374	GlobalKey duplication 1 - double appearance	paired-match	upstream-framework-widget-keys.md
 packages/flutter/test/widgets/framework_test.dart	1111	GlobalKey - detach and re-attach child to different parents	reference-ran-incular-open	upstream-framework-widget-keys.md
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	18	SliverMainAxisGroup is laid out properly	paired-match	upstream-sliver-main-axis-group.md
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	96	SliverMainAxisGroup is laid out properly when reversed	paired-match	upstream-sliver-main-axis-group.md
@@ -8034,7 +8034,7 @@ packages/flutter/test/widgets/framework_test.dart	1149	GlobalKey - re-attach chi
 packages/flutter/test/widgets/framework_test.dart	34	ObjectKey control test	paired-match	upstream-object-identity-keys.md
 packages/flutter/test/widgets/framework_test.dart	47	GlobalObjectKey toString test	paired-match	upstream-object-identity-keys.md
 packages/flutter/test/widgets/framework_test.dart	59	GlobalObjectKey control test	paired-match	upstream-object-identity-keys.md
-packages/flutter/test/widgets/framework_test.dart	405	GlobalKey duplication 2 - splitting and changing type	partial-match	upstream-global-key-duplicates.md
+packages/flutter/test/widgets/framework_test.dart	405	GlobalKey duplication 2 - splitting and changing type	paired-match	upstream-global-key-duplicates.md
 packages/flutter/test/widgets/framework_test.dart	454	GlobalKey duplication 3 - splitting and changing type	partial-match	upstream-global-key-duplicates.md
 packages/flutter/test/widgets/framework_test.dart	488	GlobalKey duplication 4 - splitting and half changing type	partial-match	upstream-global-key-duplicates.md
 packages/flutter/test/widgets/framework_test.dart	522	GlobalKey duplication 5 - splitting and half changing type	paired-match	upstream-global-key-duplicates.md

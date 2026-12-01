@@ -2443,7 +2443,7 @@ impl WidgetTree {
         // Generated children form one incoming sibling set. A global key in
         // an unchanged child must still conflict with the same key in another
         // child, even when reconciliation skips the first child's subtree.
-        let mut static_global_keys = HashSet::new();
+        let mut static_global_keys = HashMap::new();
         for child in &desired {
             if !seen.insert(child.key.clone()) {
                 return Err(TreeError::InvalidGeneratedChild {
@@ -4148,14 +4148,14 @@ impl WidgetTree {
         widget: &Widget,
         parent: Option<ElementId>,
     ) -> Result<(), TreeError> {
-        self.validate_widget_subtree_with_global_keys(widget, parent, &mut HashSet::new())
+        self.validate_widget_subtree_with_global_keys(widget, parent, &mut HashMap::new())
     }
 
     fn validate_widget_subtree_with_global_keys(
         &mut self,
         widget: &Widget,
         parent: Option<ElementId>,
-        global_keys: &mut HashSet<GlobalKey>,
+        global_keys: &mut HashMap<GlobalKey, Option<Widget>>,
     ) -> Result<(), TreeError> {
         // Each entry carries the ambient direction its widget sees. Static
         // scopes (`environment_scope`, `environment_boundary`) are lazily
@@ -4171,7 +4171,7 @@ impl WidgetTree {
         // The latter must be checked against keys in every sibling branch.
         #[derive(Clone, Copy)]
         enum Entry<'w> {
-            Visit(&'w Widget, Option<ElementId>, Option<TextDirection>),
+            Visit(&'w Widget, Option<&'w Widget>, Option<TextDirection>),
             Finish(&'w Widget, bool, usize),
         }
         // Depth-first with an inline stack: common shallow subtrees never
@@ -4180,15 +4180,17 @@ impl WidgetTree {
         let mut inline: [Option<Entry<'_>>; INLINE] = [None; INLINE];
         let mut inline_len = 0usize;
         let mut overflow: Vec<Entry<'_>> = Vec::new();
-        let mut next = Some(Entry::Visit(widget, parent, ambient_direction));
+        let mut next = Some(Entry::Visit(widget, None, ambient_direction));
         while let Some(entry) = next.take().or_else(|| {
             overflow.pop().or_else(|| {
                 inline_len = inline_len.checked_sub(1)?;
                 inline[inline_len].take()
             })
         }) {
-            let (current, owner, direction) = match entry {
-                Entry::Visit(current, owner, direction) => (current, owner, direction),
+            let (current, static_parent, direction) = match entry {
+                Entry::Visit(current, static_parent, direction) => {
+                    (current, static_parent, direction)
+                }
                 Entry::Finish(current, has_direction, keys_before) => {
                     if global_keys.len() == keys_before {
                         current.cache_validation(has_direction);
@@ -4201,7 +4203,25 @@ impl WidgetTree {
                 continue;
             }
             let keys_before = global_keys.len();
-            Self::note_static_global_key(current, global_keys)?;
+            if let Some(declared) = current.key()
+                && let Some(identity) = declared.global_identity()
+            {
+                let actual_parent = static_parent.or_else(|| {
+                    parent.and_then(|id| self.elements.get(id.0).map(|node| &node.widget))
+                });
+                match global_keys.entry(identity) {
+                    std::collections::hash_map::Entry::Occupied(entry) => {
+                        return Err(super::global_keys::static_duplicate_global_key(
+                            declared,
+                            entry.get().as_ref(),
+                            actual_parent,
+                        ));
+                    }
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(actual_parent.cloned());
+                    }
+                }
+            }
             if direction.is_none()
                 && let Some(need) = direction_need(current.kind())
                 && (need.always || cfg!(debug_assertions))
@@ -4248,7 +4268,7 @@ impl WidgetTree {
                     reason: "baseline alignment requires a text baseline".into(),
                 });
             }
-            self.check_widget_child_keys(owner, current)?;
+            self.check_widget_child_keys(parent.filter(|_| static_parent.is_none()), current)?;
             // A leaf has no later validation work to wait for. Complete it
             // here instead of pushing and dispatching a Finish entry; fresh
             // wide trees should not pay a second work-loop visit per leaf.
@@ -4294,14 +4314,14 @@ impl WidgetTree {
                         _ => direction,
                     }
                 };
-                push(Entry::Visit(child, None, below));
+                push(Entry::Visit(child, Some(current), below));
                 continue;
             }
-            // Descendants do not have retained IDs yet. Their duplicate-key
-            // error remains structured; the generated-child wrapper supplies
-            // the live owner at the materialization boundary.
-            for child in current.children_refs() {
-                push(Entry::Visit(child, None, direction));
+            // Descendants do not have retained IDs yet. Keep the actual
+            // incoming parent descriptor, and pop children in declaration
+            // order so diagnostics list the first claimant first.
+            for child in current.children_refs().into_iter().rev() {
+                push(Entry::Visit(child, Some(current), direction));
             }
         }
         Ok(())

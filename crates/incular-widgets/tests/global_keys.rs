@@ -179,7 +179,7 @@ fn one_global_key_on_two_widgets_in_one_build_is_an_error() {
     let mut tree = WidgetTree::new();
     assert!(matches!(
         tree.mount(duplicated()),
-        Err(TreeError::DuplicateGlobalKey { key: Key::Global(found) }) if found == key
+        Err(TreeError::DuplicateGlobalKey { key: Key::Global(found), .. }) if found == key
     ));
     assert_eq!(tree.element_count(), 0, "rejected before anything mounts");
 
@@ -322,7 +322,7 @@ fn two_distinct_widget_types_cannot_mount_under_one_global_key() {
     let mut tree = WidgetTree::new();
     assert!(matches!(
         tree.mount(stack.into()),
-        Err(TreeError::DuplicateGlobalKey { key: Key::Global(found) }) if found == key
+        Err(TreeError::DuplicateGlobalKey { key: Key::Global(found), .. }) if found == key
     ));
     assert_eq!(tree.element_count(), 0);
 }

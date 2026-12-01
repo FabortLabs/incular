@@ -15,12 +15,13 @@ object and remove it from the former parent. The keyed Container and
 LayoutBuilder parents also retain their IDs. A keyed Expanded child
 behind the no-op shell still receives its intended flex share.
 
-The exact Flutter duplicate case ran. Native now rejects reuse of the
-same global key beneath two differently keyed Containers, before
-mounting either child. It reports the shared key but does not include
-both parent descriptions; this is a partial match. The exact SliverList
-fixture also ran, but it manually invokes render-child removal and
-recreation; that native lifecycle is still open.
+The pinned initial-mount duplicate case now matches the complete
+diagnostic after ignoring the identity hash. It names both Containers
+and their local keys in declaration order, includes the GlobalKey
+label, and rejects the mount before registering or mounting either
+claimant. A later valid mount can reuse the same key. The exact
+SliverList fixture also ran, but it manually invokes render-child
+removal and recreation; that native lifecycle is still open.
 
 Native coverage: `global_keys`, `tree_reconciliation`,
 `flutter350_container_decoration`, `layout_padding_sizing`, and

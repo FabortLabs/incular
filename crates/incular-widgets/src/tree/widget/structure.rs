@@ -2569,6 +2569,17 @@ impl<'a> Iterator for WidgetChildrenIter<'a> {
     }
 }
 
+impl DoubleEndedIterator for WidgetChildrenIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::None => None,
+            Self::One(child) => child.take(),
+            Self::Many(children) => children.next_back(),
+            Self::ManyWithTail(children, tail) => tail.take().or_else(|| children.next_back()),
+        }
+    }
+}
+
 impl ExactSizeIterator for WidgetChildrenIter<'_> {}
 
 impl<'a> IntoIterator for WidgetChildren<'a> {

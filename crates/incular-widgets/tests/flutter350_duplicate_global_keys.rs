@@ -71,7 +71,7 @@ fn splitting_one_global_identity_across_distinct_parents_is_rejected_before_layo
     ]);
     assert!(matches!(
         tree.update(root, rejected.into()),
-        Err(TreeError::DuplicateGlobalKey { key: actual }) if actual == key
+        Err(TreeError::DuplicateGlobalKey { key: actual, .. }) if actual == key
     ));
     check_old_tree(&mut tree, root, &key, owner, &root_children, count);
 }
@@ -109,4 +109,86 @@ fn sibling_duplicates_are_rejected_regardless_of_which_widget_types_are_replaced
         );
         check_old_tree(&mut tree, root, &key, owner, &root_children, count);
     }
+}
+
+fn duplicate_declarations(key: GlobalKey) -> Widget {
+    use incular_config::TextDirection;
+    let first = Widget::from(Container::new().child(child(ChildKind::Box, key))).with_key(1u64);
+    let second =
+        Widget::from(Container::new().child(child(ChildKind::Placeholder, key))).with_key(2u64);
+    Stack::new([first, second])
+        .text_direction(TextDirection::Ltr)
+        .into()
+}
+
+fn check_duplicate_diagnostic(error: TreeError, key: GlobalKey) {
+    assert!(matches!(
+        &error,
+        TreeError::DuplicateGlobalKey {
+            key: Key::Global(actual),
+            parents: Some(parents),
+        } if *actual == key && **parents == ["Container-[<1>]", "Container-[<2>]"]
+    ));
+    assert_eq!(
+        error.to_string(),
+        format!(
+            concat!(
+                "Multiple widgets used the same GlobalKey.\n",
+                "The key [GlobalKey#{:05x} problematic] was used by multiple widgets. ",
+                "The parents of those widgets were:\n",
+                "- Container-[<1>]\n",
+                "- Container-[<2>]\n",
+                "A GlobalKey can only be specified on one widget at a time in the widget tree.",
+            ),
+            key.id() & 0xfffff
+        )
+    );
+}
+
+#[test]
+fn duplicate_on_initial_mount_names_both_parents_in_declaration_order() {
+    let key = GlobalKey::with_debug_label("problematic");
+    let same_label = GlobalKey::with_debug_label("problematic");
+    assert_ne!(key, same_label, "debug labels cannot alias identities");
+
+    let mut tree = WidgetTree::new();
+    let error = tree.mount(duplicate_declarations(key)).unwrap_err();
+    check_duplicate_diagnostic(error, key);
+    assert_eq!(tree.element_count(), 0);
+    assert_eq!(tree.global_key_count(), 0);
+    assert!(
+        tree.mount(
+            Stack::new([
+                child(ChildKind::Box, key),
+                child(ChildKind::Box, same_label)
+            ])
+            .into()
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn duplicate_on_type_changing_update_names_both_parents_and_keeps_the_old_owner() {
+    let global = GlobalKey::with_debug_label("problematic");
+    let key = Key::Global(global);
+    let initial = Stack::new([
+        Widget::from(Container::new()).with_key(1u64),
+        Widget::from(Container::new()).with_key(2u64),
+        Widget::from(Container::new()).with_key(global),
+    ]);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(initial.into()).unwrap();
+    layout(&mut tree);
+    let owner = tree.element_with_key(&key).unwrap();
+    let render = tree.render_id(owner);
+    let children = tree.children(root).unwrap().to_vec();
+    let count = tree.element_count();
+
+    let error = tree
+        .update(root, duplicate_declarations(global))
+        .unwrap_err();
+    check_duplicate_diagnostic(error, global);
+    check_old_tree(&mut tree, root, &key, owner, &children, count);
+    assert_eq!(tree.render_id(owner), render);
 }

@@ -198,8 +198,22 @@ pub enum Key {
 /// values are re-resolved from the new position. Using one global key on
 /// two widgets in one build fails with
 /// [`TreeError::DuplicateGlobalKey`](super::TreeError::DuplicateGlobalKey).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GlobalKey(u64);
+#[derive(Clone, Copy)]
+pub struct GlobalKey(u64, Option<&'static str>);
+
+impl PartialEq for GlobalKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for GlobalKey {}
+
+impl std::hash::Hash for GlobalKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u64(self.0);
+    }
+}
 
 static NEXT_GLOBAL_KEY: IdGenerator = IdGenerator::new();
 
@@ -207,7 +221,20 @@ impl GlobalKey {
     /// Creates a new, distinct global key.
     #[must_use]
     pub fn new() -> Self {
-        Self(NEXT_GLOBAL_KEY.next())
+        Self(NEXT_GLOBAL_KEY.next(), None)
+    }
+
+    /// Creates a distinct global key with a label for diagnostics.
+    /// Labels do not participate in equality or hashing.
+    #[must_use]
+    pub fn with_debug_label(label: &'static str) -> Self {
+        Self(NEXT_GLOBAL_KEY.next(), Some(label))
+    }
+
+    /// The diagnostic label, if configured.
+    #[must_use]
+    pub const fn debug_label(self) -> Option<&'static str> {
+        self.1
     }
 
     /// The process-local identity of this key.

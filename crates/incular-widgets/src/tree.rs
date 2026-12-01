@@ -323,8 +323,12 @@ pub enum TreeError {
     DuplicateKey { key: Key, parent: Option<ElementId> },
     /// Two widgets carry the same [`GlobalKey`] in one build. Flutter
     /// reports the same as a duplicate `GlobalKey` in the widget tree.
-    #[error("duplicate global key {key:?} in one build")]
-    DuplicateGlobalKey { key: Key },
+    #[error("{}", global_keys::format_duplicate_global_key(.key, .parents.as_deref()))]
+    DuplicateGlobalKey {
+        key: Key,
+        /// Immediate owners of both declarations when known.
+        parents: Option<Box<[String; 2]>>,
+    },
     /// One controller cannot drive two mounted overlay portals, even in distinct views.
     #[error(
         "Failed to attach OverlayPortalController at {attempted:?}. It is already attached to {owner:?} in widget tree {owner_tree}."

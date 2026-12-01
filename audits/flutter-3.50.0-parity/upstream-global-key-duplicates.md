@@ -11,7 +11,16 @@ tree. The old children, global element ID, and mounted element count
 remain intact. Sixteen focused native duplicate, object-key and
 reconciliation checks passed.
 
-The three cases that assert Flutter's complete parent and key diagnostic
-text remain partial. Native errors preserve the offending key and
-conflict kind, but do not reproduce Flutter's widget-description prose.
-The two cases that require only rejection are paired.
+The distinct-parent split (:405) now matches Flutter's full diagnostic
+apart from the process-local identity hash: both Container parents
+and their keys are shown in declaration order, and the offending
+GlobalKey has its label. The previous element and render object still
+own the key when the update is rejected. The initial-mount version
+(:374) checks the same diagnostic and a reusable tree with no leaked
+claim.
+
+Same-parent sibling diagnostics (:454 and :488) are still partial:
+they preserve the offending key and typed conflict, but do not yet
+show Flutter's full Stack description. Claims across separately
+generated builder outputs may still fall back to a diagnostic without
+both parent descriptions.
