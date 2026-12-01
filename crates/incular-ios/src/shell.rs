@@ -52,12 +52,16 @@ thread_local! {
     static IN_FRAME: Cell<bool> = const { Cell::new(false) };
 }
 
+mod feedback;
+
 fn with_shell(f: impl FnOnce(&mut IosShell)) {
-    SHELL.with(|shell| {
-        if let Some(shell) = shell.borrow_mut().as_mut() {
+    let requests = SHELL.with(|shell| {
+        shell.borrow_mut().as_mut().map_or_else(Vec::new, |shell| {
             f(shell);
-        }
+            shell.engine.take_feedback()
+        })
     });
+    feedback::apply(requests);
     update_display_link();
 }
 
@@ -138,10 +142,8 @@ declare_class!(
         #[method(step:)]
         fn step(&self, _link: &CADisplayLink) {
             IN_FRAME.set(true);
-            SHELL.with(|shell| {
-                if let Some(shell) = shell.borrow_mut().as_mut() {
-                    shell.engine.frame(Instant::now());
-                }
+            with_shell(|shell| {
+                shell.engine.frame(Instant::now());
             });
             IN_FRAME.set(false);
             update_display_link();

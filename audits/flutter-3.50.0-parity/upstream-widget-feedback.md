@@ -24,3 +24,23 @@ was shared with this implementation.
 The comparison observes window-local requests with test host callbacks,
 as Flutter uses mocked platform handlers. It does not certify physical
 speaker or vibration output on either mobile embedder.
+
+## Mobile host delivery
+
+The shared mobile engine binds sound and haptic requests to the first window
+and drains them together, in submission order, after the shell releases
+its runtime borrow. The new engine test mounts an iOS-targeted widget and
+checks a silent tap, then click followed by heavy impact, then an explicit
+tick. An empty second drain and a separate engine are both unchanged.
+All six focused mobile engine tests passed without a graphics surface.
+
+The pinned Android host uses the Activity decor view for click and the
+matching haptic constant, with notification effects gated at API 30. The
+pinned iOS host uses AudioToolbox click/tick and standard vibration, plus
+the corresponding UIKit generators. Incular uses those same APIs and
+mappings. The real Rust adapters type-checked in isolation against their
+Android JNI and iOS UIKit bindings on the two ARM64 targets. The full iOS
+cross-check stops in `psm` because the cloud lacks Xcode/`xcrun`; the
+full Android build requires an NDK and Android SDK. Kotlin, application
+linking and physical feedback are not certified by these checks. No
+additional framework registration is counted.

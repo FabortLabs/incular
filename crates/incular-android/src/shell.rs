@@ -11,7 +11,7 @@ use incular_core::{
     StylusOrientation, TERTIARY_POINTER_BUTTON,
     time::{Duration, Instant},
 };
-use incular_mobile::{MobileEngine, MobileEnvironment, ScrollSample, TouchSample};
+use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, ScrollSample, TouchSample};
 use incular_platform::{
     PhysicalSize, SystemUiOverlayStyle, TextInputCommand,
     canonicalize_system_locales,
@@ -36,6 +36,7 @@ use std::{
 
 use crate::back_bridge::{self, BackOwnership};
 
+mod feedback;
 mod java;
 mod system_chrome;
 mod text_input;
@@ -107,11 +108,11 @@ extern "system" fn native_back_gesture(
     jboolean::from(handled)
 }
 
-/// The platform requests a shell drains after running the engine: text input
-/// commands and the system bar style.
+/// The platform requests a shell drains after running the engine.
 #[derive(Default)]
 struct PlatformRequests {
     text_input: Vec<TextInputCommand>,
+    feedback: Vec<MobileFeedback>,
     system_ui_overlay_style: Option<SystemUiOverlayStyle>,
     back_ownership: Option<bool>,
 }
@@ -120,6 +121,7 @@ impl PlatformRequests {
     fn take(shell: &mut AndroidShell) -> Self {
         Self {
             text_input: shell.engine.take_text_input_commands(),
+            feedback: shell.engine.take_feedback(),
             system_ui_overlay_style: shell.engine.take_system_ui_overlay_style(),
             back_ownership: None,
         }
@@ -128,6 +130,7 @@ impl PlatformRequests {
     /// Applies them outside the engine borrow: Kotlin may call back in.
     fn apply(self) {
         text_input::apply(self.text_input);
+        feedback::apply(self.feedback);
         if let Some(style) = self.system_ui_overlay_style {
             system_chrome::apply(style);
         }

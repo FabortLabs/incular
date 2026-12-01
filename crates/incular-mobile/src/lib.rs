@@ -16,10 +16,12 @@
 
 mod entry;
 mod environment;
+mod feedback;
 pub mod text_offsets;
 
 pub use entry::{install_application, take_application};
 pub use environment::MobileEnvironment;
+pub use feedback::MobileFeedback;
 
 use incular_config::Constraints;
 use incular_core::{
@@ -35,7 +37,7 @@ use incular_platform::{
 };
 use incular_runtime::{Application, NativeWindowCommand, RuntimeWake};
 use incular_wgpu::{SharedGpuContext, WindowSurfaceTarget};
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 /// The capabilities every mobile view honors. Everything else a desktop
 /// window can do (titles, moving, resizing, levels) does not exist on a phone.
@@ -123,6 +125,7 @@ pub struct MobileEngine {
     force_frame: bool,
     /// The platform clipboard, installed on the window when it arrives.
     clipboard: Option<Box<dyn Clipboard>>,
+    feedback: Rc<RefCell<Vec<MobileFeedback>>>,
 }
 
 impl MobileEngine {
@@ -144,6 +147,7 @@ impl MobileEngine {
             metrics: WindowMetrics::new(PhysicalSize::new(0, 0), 1.0),
             force_frame: false,
             clipboard: None,
+            feedback: Rc::default(),
         };
         engine.apply_window_commands();
         engine
@@ -165,6 +169,11 @@ impl MobileEngine {
     pub fn process_runtime_work(&mut self) {
         self.application.process_runtime_work();
         self.apply_window_commands();
+    }
+
+    /// Drains platform sound and haptic requests in their original order.
+    pub fn take_feedback(&mut self) -> Vec<MobileFeedback> {
+        std::mem::take(&mut *self.feedback.borrow_mut())
     }
 
     /// The native surface was created or replaced.
@@ -439,6 +448,21 @@ impl MobileEngine {
             options,
             surface: None,
         });
+        if let Some(sound) = self.application.window_system_sound(id) {
+            let pending = Rc::downgrade(&self.feedback);
+            sound.bind_host(move |effect| {
+                if let Some(pending) = pending.upgrade() {
+                    pending.borrow_mut().push(MobileFeedback::Sound(effect));
+                }
+            });
+        }
+        let pending = Rc::downgrade(&self.feedback);
+        self.application
+            .set_window_haptic_feedback_handler(id, move |effect| {
+                if let Some(pending) = pending.upgrade() {
+                    pending.borrow_mut().push(MobileFeedback::Haptic(effect));
+                }
+            });
         if let Some(clipboard) = self.clipboard.take() {
             self.application.set_window_clipboard(id, clipboard);
         }

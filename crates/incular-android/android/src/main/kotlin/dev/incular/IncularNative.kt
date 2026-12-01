@@ -6,6 +6,8 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.HapticFeedbackConstants
+import android.view.SoundEffectConstants
 import android.view.Surface
 import android.view.autofill.AutofillManager
 
@@ -112,6 +114,26 @@ internal object IncularNative {
     /** Updates the Activity's native Back registration after Rust commits a frame. */
     @JvmStatic fun setFrameworkHandlesBack(handles: Boolean) {
         activity?.setFrameworkHandlesBack(handles)
+    }
+
+    @JvmStatic fun playSystemClick() {
+        activity?.window?.decorView?.playSoundEffect(SoundEffectConstants.CLICK)
+    }
+
+    /** Ordinals are defined by the Rust JNI bridge, not by the SDK constants. */
+    @JvmStatic fun performFrameworkHaptic(kind: Int) {
+        val effect = when (kind) {
+            0 -> HapticFeedbackConstants.LONG_PRESS
+            1 -> HapticFeedbackConstants.VIRTUAL_KEY
+            2 -> HapticFeedbackConstants.KEYBOARD_TAP
+            3 -> HapticFeedbackConstants.CONTEXT_CLICK
+            4 -> HapticFeedbackConstants.CLOCK_TICK
+            5 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else return
+            6 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.KEYBOARD_TAP else return
+            7 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else return
+            else -> return
+        }
+        activity?.window?.decorView?.performHapticFeedback(effect)
     }
 
     /** Applies the style Rust asked for; see `IncularActivity.applySystemUiOverlayStyle`. */

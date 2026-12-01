@@ -1842,6 +1842,18 @@ impl Application {
             .map(|record| record.runtime.system_sound())
     }
 
+    /// Binds the owning window's haptic requests to a native host.
+    #[doc(hidden)]
+    pub fn set_window_haptic_feedback_handler(
+        &mut self,
+        window_id: WindowId,
+        handler: impl Fn(incular_platform::HapticFeedbackType) + 'static,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.set_haptic_feedback_handler(Some(std::rc::Rc::new(handler)));
+        });
+    }
+
     /// Installs a platform clipboard for one window's input/editing bridge.
     /// The clipboard service itself may be application-wide; the runtime keeps
     /// the mutable adapter at the window input boundary.

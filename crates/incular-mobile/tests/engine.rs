@@ -117,3 +117,60 @@ fn installed_application_is_taken_once() {
     assert!(take_application().is_some());
     assert!(take_application().is_none());
 }
+
+#[test]
+fn mounted_mobile_feedback_is_ordered_window_local_and_drains_once() {
+    use incular_config::{Constraints, TargetPlatform};
+    use incular_core::time::Instant;
+    use incular_mobile::MobileFeedback;
+    use incular_platform::{HapticFeedbackType, PlatformEvent, SystemSoundType, WindowEvent};
+    use incular_widgets::{Builder, Feedback};
+    use std::{cell::RefCell, rc::Rc};
+
+    let feedback = Rc::new(RefCell::new(None));
+    let app = Application::new({
+        let feedback = feedback.clone();
+        move |_| {
+            let feedback = feedback.clone();
+            let view = Builder::new(move |context| {
+                feedback.borrow_mut().replace(Feedback::of(context));
+                Widget::box_(Size::new(40., 40.), Color::WHITE)
+            });
+            Widget::environment_scope(TargetPlatform::Ios, view.into())
+        }
+    })
+    .unwrap();
+    let mut mobile = MobileEngine::new(app, Arc::new(CountingWake::default()));
+    let mut other = engine();
+    let id = mobile.window_id().unwrap();
+    let size = PhysicalSize::new(100, 100);
+    let app = mobile.application_mut();
+    app.handle_window_event(WindowEvent::platform(
+        id,
+        PlatformEvent::Metrics(WindowMetrics::new(size, 1.)),
+    ));
+    app.run_window_frame_at(
+        id,
+        Constraints::tight(Size::new(100., 100.)),
+        Instant::now(),
+    )
+    .unwrap()
+    .expect("a CPU frame mounts without a native surface");
+    let gesture = feedback.borrow_mut().take().expect("mounted gesture");
+    let sound = mobile.application_mut().window_system_sound(id).unwrap();
+
+    assert!(mobile.take_feedback().is_empty());
+    gesture.for_tap(); // Silent on iOS.
+    gesture.for_long_press();
+    sound.play(SystemSoundType::Tick);
+    assert_eq!(
+        mobile.take_feedback(),
+        [
+            MobileFeedback::Sound(SystemSoundType::Click),
+            MobileFeedback::Haptic(HapticFeedbackType::HeavyImpact),
+            MobileFeedback::Sound(SystemSoundType::Tick),
+        ]
+    );
+    assert!(mobile.take_feedback().is_empty());
+    assert!(other.take_feedback().is_empty());
+}
