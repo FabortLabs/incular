@@ -69,3 +69,20 @@ retain exactly 0.5 in the red and green output channels; the
 packed control stays below 0.5. Keeping unrounded source color is
 necessary but does not by itself fix the application pixels. The
 production framebuffer and renderer are unchanged.
+
+## WidgetStatesController
+
+All four pinned `widgets/widget_states_controller_test.dart`
+registrations passed (:10, :18, :25, :83). The Widgets crate now
+exports a controller independent of Material. It owns a copy of the
+initial state, preserves insertion order through removal, calls
+listeners synchronously only when membership changes, and shares
+one typed creation/disposal lifetime across Rust handles. Subscription
+drop removes only its registration. A mounted Reader control verifies
+that a same-state update does not rebuild, while an actual state change
+and an ordered replacement do. The additive Widgets API does not
+modify the compatibility controller in the Material crate.
+
+Five controller tests and eight neighboring state-property tests passed.
+The controller's Rust whole-value setter compares ordered contents;
+this audit does not equate Dart Set object identity with Rust copies.

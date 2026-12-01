@@ -138,7 +138,7 @@ pub use undo_history_controller::{UndoHistoryController, UndoHistoryValue};
 pub use widget_state::{
     WidgetState, WidgetStateBorderSide, WidgetStateColor, WidgetStateDiagnostic,
     WidgetStateMouseCursor, WidgetStateOutlinedBorder, WidgetStateProperty, WidgetStatePropertyAll,
-    WidgetStateTextStyle, WidgetStates, WidgetStatesConstraint,
+    WidgetStateTextStyle, WidgetStates, WidgetStatesConstraint, WidgetStatesController,
 };
 
 // Re-export only the Flutter Widgets vocabulary.  Retained-tree IDs,

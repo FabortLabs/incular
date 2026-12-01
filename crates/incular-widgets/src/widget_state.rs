@@ -1,12 +1,18 @@
 //! State-dependent widget values, without a design-system dependency.
 
 use std::{
+    cell::Cell,
     fmt,
     ops::{BitAnd, BitOr, Not},
     rc::Rc,
 };
 
-use incular_core::{Color, Lerp, debug_format_double};
+use incular_core::{
+    ChangeNotifier, ChangeNotifierSubscription, Color, Lerp, debug_format_double,
+    reactivity::assert_mutation_allowed,
+};
+#[cfg(debug_assertions)]
+use {incular_core::memory::allocations::ObjectLifetime, std::cell::RefCell};
 
 use crate::{BorderSide, MouseCursor, RoundedRectangleBorder};
 
@@ -72,6 +78,23 @@ impl WidgetStates {
         self
     }
 
+    /// Removes the state without changing the order of surviving entries.
+    #[must_use]
+    pub fn without(mut self, state: WidgetState) -> Self {
+        if self.contains(state) {
+            let len = usize::from(self.len);
+            let index = self.ordered[..len]
+                .iter()
+                .position(|candidate| *candidate == state)
+                .expect("a set bit corresponds to an ordered member");
+            self.ordered.copy_within(index + 1..len, index);
+            self.ordered[len - 1] = WidgetState::Hovered;
+            self.bits &= !(1 << state as u8);
+            self.len -= 1;
+        }
+        self
+    }
+
     pub fn iter(self) -> impl ExactSizeIterator<Item = WidgetState> {
         self.ordered.into_iter().take(usize::from(self.len))
     }
@@ -80,6 +103,107 @@ impl WidgetStates {
 impl FromIterator<WidgetState> for WidgetStates {
     fn from_iter<I: IntoIterator<Item = WidgetState>>(states: I) -> Self {
         states.into_iter().fold(Self::new(), Self::with)
+    }
+}
+
+struct WidgetStatesControllerInner {
+    states: Cell<WidgetStates>,
+    changed: ChangeNotifier,
+    #[cfg(debug_assertions)]
+    allocation: RefCell<Option<ObjectLifetime>>,
+}
+
+/// A listenable set of widget states. Cloned handles share one value,
+/// listener list and lifetime. This controller does not change the state of
+/// a widget directly; widgets can read it or listen for state changes.
+#[derive(Clone)]
+pub struct WidgetStatesController(Rc<WidgetStatesControllerInner>);
+
+impl Default for WidgetStatesController {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for WidgetStatesController {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("WidgetStatesController")
+            .field("value", &self.0.states.get())
+            .finish()
+    }
+}
+
+impl WidgetStatesController {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_value(WidgetStates::new())
+    }
+
+    #[must_use]
+    pub fn with_value(value: WidgetStates) -> Self {
+        Self(Rc::new(WidgetStatesControllerInner {
+            states: Cell::new(value),
+            changed: ChangeNotifier::new(),
+            #[cfg(debug_assertions)]
+            allocation: RefCell::new(ObjectLifetime::new_if_observed(
+                "widgets",
+                "WidgetStatesController",
+            )),
+        }))
+    }
+
+    /// Returns a snapshot and records a dependency if called during build.
+    #[must_use]
+    pub fn value(&self) -> WidgetStates {
+        self.0.changed.track();
+        self.0.states.get()
+    }
+
+    /// Inserts or removes one state. Returns whether membership changed.
+    pub fn update(&self, state: WidgetState, add: bool) -> bool {
+        let _ = self.0.changed.debug_assert_not_disposed();
+        let old = self.0.states.get();
+        if old.contains(state) == add {
+            return false;
+        }
+        self.replace(if add {
+            old.with(state)
+        } else {
+            old.without(state)
+        });
+        true
+    }
+
+    /// Replaces the value, notifying only if membership or iteration order
+    /// changes. The value is stored by copy and never aliases caller state.
+    pub fn set_value(&self, value: WidgetStates) -> bool {
+        let _ = self.0.changed.debug_assert_not_disposed();
+        if self.0.states.get().iter().eq(value.iter()) {
+            return false;
+        }
+        self.replace(value);
+        true
+    }
+
+    fn replace(&self, value: WidgetStates) {
+        assert_mutation_allowed();
+        self.0.states.set(value);
+        self.0.changed.notify_listeners();
+    }
+
+    pub fn add_listener(&self, listener: impl Fn() + 'static) -> ChangeNotifierSubscription {
+        self.0.changed.add_listener(listener)
+    }
+
+    /// Releases subscriptions and reports disposal for all shared handles.
+    pub fn dispose(&self) {
+        self.0.changed.dispose();
+        #[cfg(debug_assertions)]
+        {
+            let lifetime = self.0.allocation.borrow_mut().take();
+            drop(lifetime);
+        }
     }
 }
 
