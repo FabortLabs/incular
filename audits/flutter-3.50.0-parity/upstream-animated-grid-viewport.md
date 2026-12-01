@@ -30,3 +30,12 @@ layout, and actual scroll position attachment:
   Animating to zero with a 250 ms ease-in request completes and the
   layout remains zero-sized. Primary-controller opt-in and opt-out
   are verified separately from the mutation controller.
+
+## Ancestor state lookup
+
+The pinned :559 original passed. Native `maybe_of` returns no
+controller above the grid, and `of` reports that a descendant Builder
+is required. In a nested real grid, the lookup mutates the inner grid
+rather than its outer neighbor. This is recorded as a paired mismatch
+because native uses a Rust panic with a specific hint, not Flutter's
+four-part Dart diagnostics tree.

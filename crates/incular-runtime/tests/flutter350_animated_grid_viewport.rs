@@ -193,3 +193,46 @@ fn a_grid_can_opt_into_or_out_of_the_primary_scroll_controller() {
         assert_eq!(controller.has_clients(), primary);
     }
 }
+
+#[test]
+fn state_lookup_reports_a_missing_ancestor_and_resolves_the_nearest_mounted_grid() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let outer = incular_widgets::AnimatedGridController::new(1);
+    let inner = incular_widgets::AnimatedGridController::new(1);
+    let nearest = Rc::new(RefCell::new(None));
+    let inner_grid = AnimatedGrid::new(1, tiles(), {
+        let nearest = nearest.clone();
+        move |index| {
+            let nearest = nearest.clone();
+            Builder::new(move |context| {
+                assert!(AnimatedGrid::maybe_of(context).is_some());
+                nearest.replace(Some(AnimatedGrid::of(context)));
+                tile(index)
+            })
+        }
+    })
+    .controller(inner.clone());
+    let grid = AnimatedGrid::new(1, tiles(), move |_| inner_grid.clone()).controller(outer.clone());
+    let mut runtime = runtime(Builder::new(move |context| {
+        assert!(AnimatedGrid::maybe_of(context).is_none());
+        let problem = catch_unwind(AssertUnwindSafe(|| AnimatedGrid::of(context)))
+            .err()
+            .unwrap();
+        let message = problem
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| problem.downcast_ref::<String>().map(String::as_str))
+            .unwrap();
+        assert!(message.contains("no AnimatedGrid ancestor"));
+        assert!(message.contains("Builder below the AnimatedGrid"));
+        grid.clone().into()
+    }));
+    let at = Instant::now();
+    runtime
+        .run_frame_at(Constraints::tight(Size::new(800., 600.)), at)
+        .unwrap();
+    nearest.borrow().as_ref().unwrap().insert(0, at);
+    assert_eq!(outer.item_count(), 1);
+    assert_eq!(inner.item_count(), 2);
+}

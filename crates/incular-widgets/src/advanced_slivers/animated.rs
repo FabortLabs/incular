@@ -736,6 +736,9 @@ impl Sliver for AnimatedCollectionSliver {
 #[derive(Clone)]
 struct AnimatedListScope(AnimatedListController);
 
+#[derive(Clone)]
+struct AnimatedGridScope(AnimatedGridController);
+
 struct AnimatedCollectionRenderSliver {
     controller: AnimatedCollectionController,
     list_scope: Option<Rc<AnimatedListScope>>,
@@ -1478,6 +1481,26 @@ impl AnimatedGrid {
         self.collection.controller.clone()
     }
 
+    /// Reads the nearest enclosing animated grid's mutation controller
+    /// without subscribing to changes.
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<AnimatedGridController> {
+        context.find::<AnimatedGridScope>().map(|scope| scope.0)
+    }
+
+    /// Reads the nearest enclosing animated grid's mutation controller.
+    ///
+    /// # Panics
+    /// Panics without an enclosing grid. Use a descendant builder rather than
+    /// the context that created the grid.
+    #[track_caller]
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> AnimatedGridController {
+        Self::maybe_of(context).unwrap_or_else(|| {
+            panic!("AnimatedGrid::of was called with a context that has no AnimatedGrid ancestor. Use a Builder below the AnimatedGrid, not the context that created it.")
+        })
+    }
+
     fn viewport(&self, controller: Option<&ScrollController>) -> Widget {
         let sliver: Box<dyn Sliver> = match self.padding {
             Some(padding) => Box::new(SliverPadding::new(padding, self.clone())),
@@ -1502,7 +1525,10 @@ impl AnimatedGrid {
         if let Some(physics) = self.physics {
             viewport = viewport.physics(physics);
         }
-        viewport.into()
+        Widget::environment_scope(
+            AnimatedGridScope(self.collection.controller.clone()),
+            viewport.into(),
+        )
     }
 }
 
