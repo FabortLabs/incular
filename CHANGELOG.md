@@ -627,6 +627,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Always- and never-scrollable policies keep an explicitly supplied
+  clamping parent on platforms where the ambient policy bounces.
+
 - The semantics debugger does not draw borders or labels for zero-area
   nodes, or paint when the entire debugger has zero area. Its gestures
   now drive accessibility actions without reaching excluded controls.

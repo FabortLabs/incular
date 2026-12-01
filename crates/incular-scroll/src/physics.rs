@@ -776,6 +776,12 @@ impl ScrollPhysics {
         if self.boundary == BoundaryPhysics::Clamping {
             self.boundary = parent.boundary;
         }
+        // A scrollability-only wrapper defers its boundary to an explicit
+        // parent before considering the viewport's ambient scroll behavior.
+        // Keep inheriting when both policies are transparent wrappers.
+        self.inherit_boundary = self.inherit_boundary
+            && parent.inherit_boundary
+            && self.boundary == BoundaryPhysics::Clamping;
         if self.snap == SnapPhysics::None {
             self.snap = parent.snap;
         }

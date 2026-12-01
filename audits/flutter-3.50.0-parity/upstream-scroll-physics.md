@@ -41,3 +41,34 @@ both changes. The rows are paired mismatches, not passes.
 Flutter's :538 Dart covariant-parent case ran on the reference. The
 Rust value type currently has no subtype parent graph to exercise
 that path, so the native counterpart remains open.
+
+## Composed policies and shorthand behavior
+
+All eight remaining originals passed on pinned Flutter. The native
+`flutter350_scroll_physics_composition` target exercises the same
+policies through observable results rather than Dart subtype names.
+The :593/:605/:633/:645/:657 shorthands cover acceptance with zero
+extent, rejection of 10px past the trailing edge, normal/fast bouncing
+friction (0.52/0.26), implicit reveal, and preservation of a 20px
+overscroll when the end shrinks by 20px.
+
+The added Flutter `scroll_physics_parent_boundary_test.dart` probe
+tests an explicit clamping ancestor over ambient bounce for both
+scrollability wrappers, including two nested wrappers. Native
+previously let ambient bounce replace that clamp (boundary rejection
+0px instead of 10px). The wrapper now keeps looking to ambient
+behavior only when its parent is also transparent.
+
+At :576 both platforms detect a parent that makes an empty position
+scrollable and ignore an identical policy replacement. Flutter also
+detects adding an otherwise redundant clamping parent beneath a
+bouncing child; Incular optimizes out that replacement because the
+effective policy does not change.
+
+The native policies are flattened configuration values, so :43's
+custom subtype chain remains reference-only. :67 is partial: native
+composition keeps the fast bounce rate, but doesn't expose ordered
+subtype chains, and the legacy value composer treats bare clamping as
+its fallback boundary. The probe confirms that a direct Dart
+`ClampingScrollPhysics.applyTo(BouncingScrollPhysics())` rejects the
+10px that Incular accepts for that specific composition.
