@@ -107,6 +107,14 @@ fn mounted_layout_paint_and_semantic_parentage_keep_pipeline_order() {
         semantics.node(*child).unwrap().label.as_deref(),
         Some("child")
     );
+    let traversal = tree.semantics_debug_dump();
+    let parent_at = traversal
+        .find("label=Some(\"parent\")")
+        .expect("parent published");
+    let child_at = traversal
+        .find("label=Some(\"child\")")
+        .expect("child published");
+    assert!(parent_at < child_at);
     assert_eq!(&*log.borrow(), &["layout parent", "layout child"]);
 
     let display = tree.paint();

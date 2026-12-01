@@ -5,9 +5,9 @@ native order test and three existing runtime pipeline checks passed.
 
 Flutter makes ordering guarantees across explicit parent/child pipeline
 owners. Incular isolates native window roots and orders retained render
-nodes *within* each root. The results for callback precedence and the semantics ordering in the
-table remain partial. The added comparison below records verified
-rendering and mutation differences rather than claiming a Flutter owner API.
+nodes *within* each root. The follow-up comparisons record verified differences instead of claiming
+a Flutter owner API. The callback precedence and semantics visit results
+are in [mounted layout visits and diagnostic output](upstream-pipeline-owner-attachment.md#mounted-layout-visits-and-diagnostic-output).
 
 | Original line | Verified native behavior |
 | --- | --- |

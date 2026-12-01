@@ -3420,7 +3420,7 @@ impl Application {
         for id in self.active_window_ids() {
             if let Some(window) = self.window_diagnostics(id) {
                 lines.push(format!(
-                    "  {id} title={:?} {:.0}x{:.0} @{} focused={}\\n    root elements={} render={} semantics={} dirty={}",
+                    "  {id} title={:?} {:.0}x{:.0} @{} focused={}\n    root elements={} render={} semantics={} dirty={}",
                     window.title,
                     window.logical_size.width,
                     window.logical_size.height,
@@ -3433,7 +3433,7 @@ impl Application {
                 ));
             }
         }
-        lines.join("\\n")
+        lines.join("\n")
     }
 
     pub fn shutdown(&mut self) {

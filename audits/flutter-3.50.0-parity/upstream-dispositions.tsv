@@ -6774,11 +6774,11 @@ packages/flutter/test/rendering/pipeline_owner_tree_test.dart	482	can hold on to
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	564	attach update semanticsOwner	paired-mismatch	upstream-pipeline-owner-tree-lifetimes.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	605	adopting creates semantics owner if necessary	paired-mismatch	upstream-pipeline-owner-tree-lifetimes.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	649	dropping destroys semantics owner if necessary	paired-mismatch	upstream-pipeline-owner-tree-lifetimes.md
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	17	onNeedVisualUpdate takes precedence over manifold	partial-match	upstream-pipeline-owner-phase-order.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	17	onNeedVisualUpdate takes precedence over manifold	paired-mismatch	upstream-pipeline-owner-attachment.md#mounted-layout-visits-and-diagnostic-output
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	67	parent's render objects are laid out before child's render objects	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	123	updates compositing bits on children	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	146	parent's render objects are painted before child's render objects	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	215	parent's render objects do semantics before child's render objects	partial-match	upstream-pipeline-owner-phase-order.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	215	parent's render objects do semantics before child's render objects	paired-mismatch	upstream-pipeline-owner-attachment.md#mounted-layout-visits-and-diagnostic-output
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	97	child cannot dirty parent's render object during flushLayout	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	183	child paint cannot dirty parent's render object	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	257	child cannot mark parent's render object dirty during flushSemantics	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
@@ -6789,10 +6789,10 @@ packages/flutter/test/rendering/pipeline_owner_tree_test.dart	590	cannot adopt t
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	597	cannot adopt child of other parent	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	635	cannot drop unattached child	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	641	cannot drop child attached to other parent	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	705	can adopt/drop children during own layout	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	705	can adopt/drop children during own layout	paired-mismatch	upstream-pipeline-owner-attachment.md#mounted-layout-visits-and-diagnostic-output
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	734	cannot adopt/drop children during child layout	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	790	visitChildren visits all children	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	815	printing pipeline owner tree smoke test	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	815	printing pipeline owner tree smoke test	paired-mismatch	upstream-pipeline-owner-attachment.md#mounted-layout-visits-and-diagnostic-output
 packages/flutter/test/rendering/box_test.dart	600	getMinIntrinsicWidth error handling	paired-match	upstream-render-checked-intrinsics.md
 packages/flutter/test/rendering/box_test.dart	111	performLayout error message	partial-match	upstream-render-box-diagnostics.md
 packages/flutter/test/rendering/box_test.dart	139	applyPaintTransform error message	reference-ran-incular-open	upstream-render-box-diagnostics.md
