@@ -746,3 +746,44 @@ fn provider_fades_apply_independent_tints_and_blend_modes_to_the_two_images() {
         ))
     );
 }
+
+#[test]
+fn placeholder_high_quality_reaches_the_mounted_cubic_draw() {
+    use incular_rendering::{FilterQuality, ImageSampling};
+
+    for (target_quality, placeholder_quality, expected) in [
+        (FilterQuality::High, None, ImageSampling::MatrixCubic),
+        (
+            FilterQuality::Medium,
+            Some(FilterQuality::High),
+            ImageSampling::MatrixCubic,
+        ),
+        (
+            FilterQuality::High,
+            Some(FilterQuality::Low),
+            ImageSampling::Linear,
+        ),
+    ] {
+        let mut fade = FadeInImage::new(image(255), None)
+            .width(50.)
+            .height(30.)
+            .image_filter_quality(target_quality);
+        if let Some(placeholder_quality) = placeholder_quality {
+            fade = fade.placeholder_filter_quality(placeholder_quality);
+        }
+        let mut harness = Harness::new(fade.into());
+        let list = harness.tree.paint();
+        let sampling = list
+            .commands()
+            .iter()
+            .filter_map(|command| {
+                if let PaintCommand::Image { sampling, .. } = command {
+                    Some(*sampling)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(sampling, [expected]);
+    }
+}

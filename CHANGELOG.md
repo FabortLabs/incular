@@ -711,6 +711,9 @@ a version and date when publishing.
   dependent is evaluated with its complete aspect set, and an unconditional
   read stays unconditional until the dependent leaves the scope.
 
+- High raw-image quality now uses cubic WGPU sampling instead of
+  silently using the same linear sampling as Low.
+
 - FadeInImage supports memory and bundled-asset placeholders with the
   shared network loader. Separate decoded cache sizes can use physical
   pixels or inherit the mounted device-pixel ratio.

@@ -469,7 +469,8 @@ impl WgpuRenderer {
                             transform,
                         )
                         .with_opacity(self.content_opacity)
-                        .with_source_clamp(clamp_to_source),
+                        .with_source_clamp(clamp_to_source)
+                        .with_cubic_sampling(*sampling == ImageSampling::MatrixCubic),
                     );
                 }
                 PaintCommand::PushOpacity {

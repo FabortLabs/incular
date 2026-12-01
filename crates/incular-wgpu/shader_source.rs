@@ -4,6 +4,7 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
     let shared = match name {
         "blend_shader" | "color_matrix_shader" => include_str!("src/artistic_blend.wgsl"),
         "composite_shader" => include_str!("src/clip_math.wgsl"),
+        "image_shader" | "resample_shader" => include_str!("src/image_mitchell.wgsl"),
         _ => return base,
     };
     format!("{base}\n{shared}")

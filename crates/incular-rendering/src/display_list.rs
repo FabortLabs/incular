@@ -318,7 +318,7 @@ pub enum ImageSampling {
     Nearest,
     /// Linear filtering within and between mip levels when minifying.
     LinearMipmap,
-    /// Mitchell-Netravali sampling of an isolated matrix filter source.
+    /// Mitchell-Netravali sampling of an image or isolated matrix source.
     MatrixCubic,
 }
 /// Recorded paint commands. Cloning is a reference-count bump; the command

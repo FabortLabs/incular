@@ -1177,6 +1177,11 @@ pub(crate) fn glyph_instance(
     }
 }
 impl GpuImageInstance {
+    pub(crate) fn with_cubic_sampling(mut self, cubic: bool) -> Self {
+        self.translation[2] = if cubic { 1. } else { 0. };
+        self
+    }
+
     pub(crate) fn with_source_clamp(mut self, clamp: bool) -> Self {
         self.surface[3] = if clamp { 1. } else { 0. };
         self

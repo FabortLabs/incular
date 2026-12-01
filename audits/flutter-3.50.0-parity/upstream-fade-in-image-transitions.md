@@ -31,11 +31,11 @@ pending placeholder keeps its mounted state and draws its old decoded
 pixels until the replacement is ready. These are actual provider
 streams and retained paint commands.
 
-The upstream filter-quality cases ran but are not credited as matches.
-The placeholder uses the target's requested quality unless overridden;
-native raw image paints still map the medium/high settings to the same
-bilinear sampling mode. Memory/network convenience constructors and
-isolated semantics cases are separate.
+The upstream filter-quality cases ran but were not credited as matches.
+The placeholder uses the target's requested quality unless overridden.
+At this stage both Medium and High used native linear sampling. See
+[raw image sampling](raw-image-filter-quality.md) for the High fix and
+current minification status.
 
 ## Verification
 

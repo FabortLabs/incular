@@ -47,18 +47,6 @@ fn box_axis(start: f32, size: f32, factor: f32) -> vec2<f32> {
   }
   return vec2<f32>(0., 0.);
 }
-// Mitchell-Netravali reconstruction, B=C=1/3, as used by Flutter's
-// high quality matrix filters. The source contains premultiplied colors.
-fn mitchell(distance: f32) -> f32 {
-  let x = abs(distance);
-  if (x < 1.) {
-    return ((7. * x - 12.) * x * x + 16. / 3.) / 6.;
-  }
-  if (x < 2.) {
-    return (((-7. / 3. * x + 12.) * x - 20.) * x + 32. / 3.) / 6.;
-  }
-  return 0.;
-}
 fn cubic_matrix(px: vec2<f32>) -> vec4<f32> {
   let centred = px - vec2<f32>(0.5);
   let origin = vec2<i32>(floor(centred));
