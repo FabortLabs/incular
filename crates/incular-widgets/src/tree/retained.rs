@@ -1749,6 +1749,23 @@ impl WidgetTree {
     pub fn diagnostics(&self) -> Diagnostics {
         self.diagnostics
     }
+    /// Reports a missing mounted Title, regardless of where it is nested.
+    /// An empty tree has nothing to evaluate.
+    #[must_use]
+    pub fn evaluate_application_title(&self) -> Option<crate::MissingApplicationTitle> {
+        let mut pending = vec![self.root?];
+        while let Some(id) = pending.pop() {
+            let Some(element) = self.elements.get(id.0) else {
+                continue;
+            };
+            if element.widget.type_() == crate::tree::widget::WidgetType::Title {
+                return None;
+            }
+            pending.extend(element.children.iter().rev().copied());
+        }
+        Some(crate::MissingApplicationTitle { semantic_root: self.semantics.root() })
+    }
+
     /// Retained, renderer-independent semantic tree. It reflects meaningful
     /// controls, rather than paint commands or compositor pictures.
     #[must_use]

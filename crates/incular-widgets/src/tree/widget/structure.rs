@@ -2330,6 +2330,7 @@ pub(crate) enum WidgetType {
     ClipPath,
     LayoutBuilder,
     StatefulBuilder,
+    Title,
     Visibility,
     AspectRatio,
     SizeObserver,
@@ -2434,6 +2435,7 @@ impl WidgetType {
             Self::ClipPath => "ClipPath",
             Self::LayoutBuilder => "LayoutBuilder",
             Self::StatefulBuilder => "StatefulBuilder",
+            Self::Title => "Title",
             Self::Visibility => "Visibility",
             Self::AspectRatio => "AspectRatio",
             Self::SizeObserver => "SizeObserver",
@@ -2886,6 +2888,10 @@ impl WidgetKind {
                     slot.is_state::<crate::stateful_builder::StatefulBuilderState>()
                 }) {
                     WidgetType::StatefulBuilder
+                } else if retained.as_ref().is_some_and(|slot| {
+                    slot.is_state::<crate::app_shell::MountedTitle>()
+                }) {
+                    WidgetType::Title
                 } else {
                     WidgetType::LayoutBuilder
                 };

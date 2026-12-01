@@ -180,7 +180,7 @@ pub use app_shell::{
     ChildBackButtonDispatcher, ClosureRouteInformationParser, InitialRouteWarning,
     MemoryRouteInformationProvider,
     NavigationNotification, NavigationNotificationKind, NavigationNotificationListener,
-    NavigationNotificationSubscription, NoopAuxiliaryViewHost, NoopWindowChromeSink,
+    NavigationNotificationSubscription, NoopAuxiliaryViewHost, MissingApplicationTitle, NoopWindowChromeSink,
     PlatformRouteInformationProvider, RootBackButtonDispatcher, RouteHistoryTask, RouteInformation, RouteInformationListener, RouteInformationParser,
     RouteInformationProvider, RouteInformationReportingType, RouteInformationSubscription, RouteWork, Router,
     RouterConfig, RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,

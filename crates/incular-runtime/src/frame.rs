@@ -2034,6 +2034,12 @@ impl Runtime {
         self.system_sound.clone()
     }
 
+    /// Finds a missing mounted Title in this view for accessibility tooling.
+    #[must_use]
+    pub fn evaluate_application_title(&self) -> Option<incular_widgets::MissingApplicationTitle> {
+        self.tree.evaluate_application_title()
+    }
+
     #[must_use]
     pub fn tree(&self) -> &WidgetTree {
         &self.tree

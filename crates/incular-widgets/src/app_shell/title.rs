@@ -280,7 +280,7 @@ impl TitleController {
 }
 
 #[derive(Default)]
-struct MountedTitle {
+pub(crate) struct MountedTitle {
     last: RefCell<Option<(Rc<dyn WindowChromeSink>, TitleData)>>,
 }
 
@@ -302,6 +302,14 @@ impl MountedTitle {
         };
         sink.set_application_switcher_description(data, previous.as_ref());
     }
+}
+
+/// The mounted view has no Title widget. When semantics has published a
+/// root, tooling can attach this finding to that node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("Expected to find at least one Title widget, but none was found.")]
+pub struct MissingApplicationTitle {
+    pub semantic_root: Option<incular_semantics::SemanticNodeId>,
 }
 
 /// A retained title wrapper analogous to Flutter's `Title` widget.

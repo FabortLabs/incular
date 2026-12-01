@@ -30,8 +30,10 @@ pub use router::{
     RouterConfig, RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
     RouterError, RouterHistory, StringRouteInformationParser, normalize_route_location,
 };
+pub(crate) use title::MountedTitle;
 pub use title::{
-    NoopWindowChromeSink, Title, TitleController, TitleData, TitleError, WindowChromeSink,
+    MissingApplicationTitle, NoopWindowChromeSink, Title, TitleController, TitleData, TitleError,
+    WindowChromeSink,
 };
 pub use view::{
     AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost, AuxiliaryViewOutcome,
