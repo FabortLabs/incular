@@ -42,3 +42,19 @@ exact origins. Additional controls verify mixed measurements, chunk
 edges, insert/remove/move changing slot parity, and a seek to slot
 92,000 without recording any unmeasured rows. All 46 focused native tests
 passed.
+
+## GridView constructors
+
+The five pinned originals :99, :117, :133, :153 and :171 and
+their mounted native counterparts passed. The normal, uncounted
+builder, custom delegate, fixed column count, and maximum extent
+forms all preserve exact visible rows and coordinates at 525 px
+through restart and in-place snapshot replacement.
+
+The uncounted native builder lays out only the requested window.
+Unlike Flutter's infinite default estimate it uses a finite
+provisional fence imposed by scoped 32-bit row IDs. A nullable
+builder discovered its actual 50-tile end after a 100-million-pixel
+jump and corrected to 2,400 px with fewer than 40 callback calls.
+That fence does not change anything asserted in the pinned
+restoration case. The 20 focused native cases all passed.

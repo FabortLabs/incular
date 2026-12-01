@@ -337,23 +337,6 @@ impl FixedExtentRenderSliver {
             .clone()
     }
 
-    fn resolve_open_end(&mut self, mut lower: usize, mut upper: usize) -> usize {
-        // A distant jump may land beyond the final row. Search between
-        // the highest known child and the missing sample without building
-        // the skipped prefix or treating that distant index as the end.
-        while lower < upper {
-            let mid = lower + (upper - lower) / 2;
-            if self.widgets.contains_key(&mid) {
-                lower = mid + 1;
-            } else if let Some(widget) = self.builder.build(mid) {
-                self.widgets.insert(mid, widget);
-                lower = mid + 1;
-            } else {
-                upper = mid;
-            }
-        }
-        lower
-    }
 }
 
 impl RenderSliver for FixedExtentRenderSliver {
@@ -407,7 +390,9 @@ impl RenderSliver for FixedExtentRenderSliver {
             };
             if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
                 self.item_count = match self.open_end_lower_bound.take() {
-                    Some(known) if end == range.start => self.resolve_open_end(known.min(end), end),
+                    Some(known) if end == range.start => self.builder.resolve_contiguous_end(
+                        known.min(end), end, &mut self.widgets,
+                    ),
                     _ => end,
                 };
             } else {
@@ -683,6 +668,7 @@ impl RenderSliver for LayoutExtentRenderSliver {
 /// recomputes tile dimensions from the current sliver constraints.
 pub(super) struct GridRenderSliver {
     pub(super) item_count: usize,
+    pub(super) open_end_lower_bound: Option<usize>,
     pub(super) delegate: SliverGridDelegate,
     pub(super) builder: LazyBoxBuilder,
     pub(super) axis: Axis,
@@ -708,6 +694,7 @@ impl GridRenderSliver {
     ) -> Self {
         Self {
             item_count,
+            open_end_lower_bound: None,
             delegate,
             builder,
             axis,
@@ -738,7 +725,7 @@ impl RenderSliver for GridRenderSliver {
     }
 
     fn child_count(&self) -> Option<usize> {
-        Some(self.item_count)
+        self.open_end_lower_bound.is_none().then_some(self.item_count)
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
@@ -765,8 +752,16 @@ impl RenderSliver for GridRenderSliver {
                 .max(first);
             let range = first..last;
             if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
-                self.item_count = end;
+                self.item_count = match self.open_end_lower_bound.take() {
+                    Some(known) if end == range.start => self.builder.resolve_contiguous_end(
+                        known.min(end), end, &mut self.widgets,
+                    ),
+                    _ => end,
+                };
             } else {
+                if let Some(known) = self.open_end_lower_bound.as_mut() && !range.is_empty() {
+                    *known = (*known).max(range.end);
+                }
                 break range;
             }
         };

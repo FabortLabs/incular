@@ -118,6 +118,28 @@ impl LazyBoxBuilder {
     /// Resolves only the current lazy window, retaining ready descriptors so
     /// layout never calls the user's builder twice. A missing slot is the
     /// exclusive end. Required builders keep the single-pass layout path.
+    /// Finds the end of a contiguous optional-child prefix after a deep
+    /// indexed seek encounters a missing child. No skipped prefix walk.
+    pub(super) fn resolve_contiguous_end(
+        &self,
+        mut lower: usize,
+        mut upper: usize,
+        widgets: &mut HashMap<usize, Widget>,
+    ) -> usize {
+        while lower < upper {
+            let mid = lower + (upper - lower) / 2;
+            if widgets.contains_key(&mid) {
+                lower = mid + 1;
+            } else if let Some(widget) = self.build(mid) {
+                widgets.insert(mid, widget);
+                lower = mid + 1;
+            } else {
+                upper = mid;
+            }
+        }
+        lower
+    }
+
     pub(super) fn materialize_until_end(
         &self,
         range: Range<usize>,

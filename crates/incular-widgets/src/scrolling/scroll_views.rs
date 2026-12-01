@@ -1259,6 +1259,7 @@ enum GridViewStrategy {
     },
     Builder {
         item_count: usize,
+        unbounded: bool,
         delegate: SliverGridDelegate,
         builder: LazyBoxBuilder,
     },
@@ -1310,6 +1311,8 @@ pub struct GridView {
     /// Flutter scroll view keyed with a `PageStorageKey` does.
     #[builder(default, setter(strip_option))]
     page_storage_key: Option<crate::PageStorageKey>,
+    #[builder(default, setter(transform = |id: impl Into<String>| incular_core::RestorationKey::new(id).ok()))]
+    restoration_id: Option<incular_core::RestorationKey>,
 }
 
 impl Default for GridView {
@@ -1350,6 +1353,7 @@ impl GridView {
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
         }
     }
 
@@ -1417,6 +1421,7 @@ impl GridView {
             children: Vec::new(),
             strategy: Some(GridViewStrategy::Builder {
                 item_count,
+                unbounded: false,
                 delegate: grid_delegate,
                 builder: LazyBoxBuilder::from_items(builder),
             }),
@@ -1435,10 +1440,33 @@ impl GridView {
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
         }
     }
 
     /// Attaches a scroll controller.
+    /// Creates a lazy grid without an app-supplied count, like Flutter's
+    /// `GridView.builder(itemCount: null)`. Return `None` to terminate the
+    /// contiguous tile sequence. A distant seek does not build every tile
+    /// before the requested position. Shrink-wrapping an unbounded main
+    /// axis requires a builder that terminates.
+    #[must_use]
+    pub fn builder_unbounded<W>(
+        grid_delegate: SliverGridDelegate,
+        builder: impl Fn(usize) -> W + 'static,
+    ) -> Self
+    where
+        W: ScrollItemBuilderResult + 'static,
+    {
+        // The retained sliver identifies rows with a scoped 32-bit leaf ID.
+        const MAX_LAZY_SLOTS: usize = (u32::MAX - 65_536) as usize;
+        let mut view = Self::builder(MAX_LAZY_SLOTS, grid_delegate, builder);
+        if let Some(GridViewStrategy::Builder { unbounded, .. }) = &mut view.strategy {
+            *unbounded = true;
+        }
+        view
+    }
+
     #[must_use]
     pub fn controller(mut self, controller: ScrollController) -> Self {
         self.controller = Some(controller);
@@ -1567,6 +1595,13 @@ impl GridView {
         self
     }
 
+    /// Persists this grid's scroll offset in the nearest restoration scope.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = incular_core::RestorationKey::new(id).ok();
+        self
+    }
+
     #[must_use]
     pub fn get_scroll_direction(&self) -> Axis {
         self.scroll_direction
@@ -1615,11 +1650,13 @@ impl From<GridView> for Widget {
                 grid.padding = Some(applied);
                 media.safe_insets = leftover;
             }
+            let restoration_id = grid.restoration_id.take();
             let viewport = keep_scroll_offset(
                 inherit_physics(
                     grid_view_widget(grid)
                         .with_sliver_primary_selection(primary)
-                        .with_sliver_default_scrollability(always_scrollable),
+                        .with_sliver_default_scrollability(always_scrollable)
+                        .with_sliver_restoration_id(restoration_id),
                     inherit,
                 ),
                 &controller,
@@ -1653,14 +1690,19 @@ fn grid_view_widget(value: GridView) -> Widget {
             }
             GridViewStrategy::Builder {
                 item_count,
+                unbounded,
                 delegate,
                 builder,
-            } => Box::new(GridRenderSliver::from_builder(
-                item_count,
-                delegate,
-                builder.with_automatic_keep_alive(automatic),
-                value.scroll_direction,
-            )),
+            } => {
+                let mut sliver = GridRenderSliver::from_builder(
+                    item_count,
+                    delegate,
+                    builder.with_automatic_keep_alive(automatic),
+                    value.scroll_direction,
+                );
+                sliver.open_end_lower_bound = unbounded.then_some(0);
+                Box::new(sliver)
+            }
         };
 
     if let Some(padding) = value.padding {

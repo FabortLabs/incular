@@ -104,7 +104,7 @@ fn visible_tiles(tree: &WidgetTree) -> Vec<u64> {
         .collect()
 }
 
-fn check_round_trip(make: impl Fn(&ScrollController) -> Widget) {
+fn check_round_trip(id: &str, make: impl Fn(&ScrollController) -> Widget) {
     let storage = Rc::new(Store::default());
     let position = ScrollController::new();
     let view = make(&position);
@@ -112,12 +112,12 @@ fn check_round_trip(make: impl Fn(&ScrollController) -> Widget) {
     let root = tree.mount(scene(storage.clone(), view.clone())).unwrap();
     frame(&mut tree);
     check(&tree, &position, 0., &[0, 1]);
-    assert_eq!(storage.offset("list"), None);
+    assert_eq!(storage.offset(id), None);
 
     assert!(position.jump_to(525.));
     frame(&mut tree);
     check(&tree, &position, 525., &[10, 11, 12]);
-    assert_eq!(storage.offset("list"), Some(525.));
+    assert_eq!(storage.offset(id), Some(525.));
     let saved = storage.checkpoint();
 
     {
@@ -133,23 +133,23 @@ fn check_round_trip(make: impl Fn(&ScrollController) -> Widget) {
     assert!(position.jump_to(0.));
     frame(&mut tree);
     check(&tree, &position, 0., &[0, 1]);
-    assert_eq!(storage.offset("list"), Some(0.));
+    assert_eq!(storage.offset(id), Some(0.));
     tree.update(root, scene(saved.clone(), view)).unwrap();
     frame(&mut tree);
     check(&tree, &position, 525., &[10, 11, 12]);
-    assert_eq!(saved.offset("list"), Some(525.));
+    assert_eq!(saved.offset(id), Some(525.));
 }
 
 #[test]
 fn custom_scroll_view_restores_fresh_and_mounted_positions_with_exact_visible_rows() {
-    check_round_trip(scroll);
+    check_round_trip("list", scroll);
 }
 
 #[test]
 fn static_and_lazy_list_constructors_restore_the_same_natural_rows() {
     use incular_widgets::{ListView, SliverChildListDelegate};
     for strategy in 0..3 {
-        check_round_trip(|position| {
+        check_round_trip("list", |position| {
             let list = match strategy {
                 0 => ListView::new((0..50).map(tile)),
                 1 => ListView::builder(50, tile),
@@ -216,11 +216,66 @@ fn restored_snapshot_wins_over_an_implicit_controller_handoff() {
 #[test]
 fn separated_list_restoration_excludes_collapsed_separators_from_coordinate_spacing() {
     use incular_widgets::ListView;
-    check_round_trip(|position| {
+    check_round_trip("list", |position| {
         ListView::separated(50, tile, |_| SizedBox::shrink())
             .controller(position.clone())
             .restoration_id("list")
             .cache_extent(0.)
             .into()
     });
+}
+
+#[test]
+fn grid_constructors_restore_the_exact_rows_at_525_pixels() {
+    use incular_widgets::{GridView, SliverChildListDelegate, SliverGridDelegate};
+
+    for strategy in 0..5 {
+        check_round_trip("grid", |position| {
+            let spec = SliverGridDelegate::fixed_cross_axis_count(1);
+            let grid = match strategy {
+                0 => GridView::new(spec, (0..50).map(tile)),
+                1 => GridView::builder_unbounded(spec, tile),
+                2 => GridView::custom(spec, SliverChildListDelegate::new((0..50).map(tile))),
+                3 => GridView::count(1, (0..50).map(tile)),
+                4 => GridView::extent(50., (0..50).map(tile)),
+                _ => unreachable!(),
+            };
+            grid.controller(position.clone())
+                .restoration_id("grid")
+                .cache_extent(0.)
+                .into()
+        });
+    }
+}
+
+#[test]
+fn an_uncounted_grid_finds_its_nullable_end_after_a_distant_jump() {
+    use incular_widgets::{GridView, SliverGridDelegate};
+    let calls = Rc::new(std::cell::Cell::new(0));
+    let counter = calls.clone();
+    let position = ScrollController::new();
+    let widget = GridView::builder_unbounded(
+        SliverGridDelegate::fixed_cross_axis_count(1),
+        move |index| {
+            counter.set(counter.get() + 1);
+            (index < 50).then(|| tile(index))
+        },
+    )
+    .cache_extent(0.)
+    .controller(position.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, widget).into())
+        .unwrap();
+    frame(&mut tree);
+    assert!(position.max_offset() > 100_000_000.);
+    let initial = calls.get();
+    assert!(position.jump_to(100_000_000.));
+    frame(&mut tree);
+    assert_eq!((position.offset(), position.max_offset()), (2400., 2400.));
+    assert_eq!(visible_tiles(&tree), [48, 49]);
+    assert!(
+        calls.get() - initial < 40,
+        "builder calls: {}",
+        calls.get() - initial
+    );
 }

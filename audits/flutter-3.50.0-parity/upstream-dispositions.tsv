@@ -7497,3 +7497,8 @@ packages/flutter/test/widgets/scrollable_restoration_test.dart	31	ListView resto
 packages/flutter/test/widgets/scrollable_restoration_test.dart	48	ListView.builder restoration	partial-match	upstream-scrollable-restoration.md#static-and-custom-listview-constructors
 packages/flutter/test/widgets/scrollable_restoration_test.dart	63	ListView.separated restoration	paired-match	upstream-scrollable-restoration.md#separated-listview-restoration
 packages/flutter/test/widgets/scrollable_restoration_test.dart	80	ListView.custom restoration	paired-match	upstream-scrollable-restoration.md#static-and-custom-listview-constructors
+packages/flutter/test/widgets/scrollable_restoration_test.dart	99	GridView restoration	paired-match	upstream-scrollable-restoration.md#gridview-constructors
+packages/flutter/test/widgets/scrollable_restoration_test.dart	117	GridView.builder restoration	paired-match	upstream-scrollable-restoration.md#gridview-constructors
+packages/flutter/test/widgets/scrollable_restoration_test.dart	133	GridView.custom restoration	paired-match	upstream-scrollable-restoration.md#gridview-constructors
+packages/flutter/test/widgets/scrollable_restoration_test.dart	153	GridView.count restoration	paired-match	upstream-scrollable-restoration.md#gridview-constructors
+packages/flutter/test/widgets/scrollable_restoration_test.dart	171	GridView.extent restoration	paired-match	upstream-scrollable-restoration.md#gridview-constructors
