@@ -63,3 +63,31 @@ also remains inspectable between builds. A separate native fixture
 observes the inner of two equal-valued providers, and never confuses it
 with the outer ancestor. The query inspects existing sources without
 registering a new source or invalidating any consumer.
+
+## Static scopes and paint-only rebuilds
+
+A pinned Flutter layout probe rebuilds the same Directionality
+with a recolored child. The mounted render proxy performs no
+additional layout and keeps its identity. Changing the text
+content subsequently does remeasure it.
+
+Incular previously sent every updated static scope through its
+layout-builder's geometry pass, even if only a descendant's ink
+changed. Static wrappers that have already been laid out now
+reconcile their latest declared child before the frame consults
+its layout cache. The child decides whether layout is necessary.
+Constraint-dependent or newly mounted builders, and descriptors
+discovered during layout, keep the ordinary materialization path.
+
+The native controls batch two wrapper edits, keep the final ink
+and the exact same shaped cluster allocation, and then confirm
+that changed text still updates the measured bounds. A retained
+GlobalKey can move between two static scopes in either direction
+without losing its element. The foreground-color GPU replay
+also covers updates that reconstruct the enclosing Directionality.
+These authored lifecycle checks add no upstream registration
+credit and are not a timing benchmark.
+
+The pinned probe and 53 focused native checks passed, including
+the rebuilt-scope GPU replay, focus scope removal and topology,
+and the inherited scroll behavior regressions.

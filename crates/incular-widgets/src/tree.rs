@@ -2434,6 +2434,12 @@ struct TrackedElements {
     sliver_viewports: BTreeSet<ElementId>,
     advanced_scrollers: BTreeSet<ElementId>,
     stateful_layout_builders: BTreeSet<ElementId>,
+    /// Mounted transparent wrappers with a newer static child descriptor.
+    /// Drain before layout so paint-only updates do not dirty constraints.
+    pending_static_scope_updates: BTreeSet<ElementId>,
+    /// Only declarative updates and their pre-layout drain may defer a
+    /// static rebuild; children found inside layout still build in place.
+    batch_static_scope_updates: bool,
     sensitive_content_scopes: BTreeSet<ElementId>,
     selection_boundaries: BTreeSet<ElementId>,
     notification_listeners: BTreeSet<ElementId>,
@@ -2699,6 +2705,7 @@ impl TrackedElements {
                 set.remove(&id);
             }
         }
+        self.pending_static_scope_updates.remove(&id);
         // Filed by the subscription pass, not by `track`.
         if !self.notification_subscribers.is_empty() {
             self.notification_subscribers.remove(&id);

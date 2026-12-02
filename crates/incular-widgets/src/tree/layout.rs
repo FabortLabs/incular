@@ -486,6 +486,7 @@ impl WidgetTree {
         // retained layout caches so an environment-dependent LayoutBuilder can
         // rematerialize without forcing unrelated subtree rebuilds.
         self.apply_inherited_invalidations();
+        self.refresh_static_scope_updates()?;
         self.refresh_application_fonts();
         self.refresh_text_fields();
         self.apply_automatic_keep_alive_changes();
@@ -759,6 +760,57 @@ impl WidgetTree {
             }
         }
         Ok(())
+    }
+
+    fn refresh_static_scope_updates(&mut self) -> Result<(), TreeError> {
+        if self.tracked.pending_static_scope_updates.is_empty() {
+            return Ok(());
+        }
+        let root = self.root.and_then(|element| self.render_id(element));
+        self.with_static_scope_batch(|tree| {
+            // Updating an ancestor may queue one of its nested static
+            // wrappers; all of them must settle before consulting caches.
+            while let Some(queued) = tree.tracked.pending_static_scope_updates.pop_first() {
+                let mut id = queued;
+                if !tree.tracked.pending_static_scope_updates.is_empty() {
+                    // A moved element's arena order need not be its tree
+                    // order. Reconcile a pending ancestor first so a child
+                    // never materializes an older descriptor just before
+                    // that ancestor replaces it.
+                    let mut ancestor = tree.parent(id);
+                    while let Some(parent) = ancestor {
+                        if tree.tracked.pending_static_scope_updates.contains(&parent) {
+                            id = parent;
+                        }
+                        ancestor = tree.parent(parent);
+                    }
+                    if id != queued {
+                        tree.tracked.pending_static_scope_updates.insert(queued);
+                        tree.tracked.pending_static_scope_updates.remove(&id);
+                    }
+                }
+                let Some(element) = tree.elements.get(id.0) else {
+                    continue;
+                };
+                let render = element.render;
+                let Some(node) = tree.renders.get(render.0) else {
+                    continue;
+                };
+                if node.dirty.contains(DirtyFlags::LAYOUT) {
+                    // Geometry already invalidated; its ordinary layout
+                    // visit will materialize the newest descriptor.
+                    continue;
+                }
+                if let Some(constraints) = node.constraints
+                    && root.is_some_and(|root| tree.layout_boundary_depth(render, root).is_some())
+                {
+                    tree.reconcile_retained_builder_before_layout(render, constraints)?;
+                } else {
+                    tree.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Marks local-state layout builders dirty before the normal retained

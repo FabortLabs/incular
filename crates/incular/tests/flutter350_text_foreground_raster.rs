@@ -94,63 +94,69 @@ fn merged_and_animated_foregrounds_keep_the_chosen_glyph_color() {
         ),
     ];
     let paragraph = |style| Widget::from(Text::new("M").style(style)).with_key("ink");
-    let scene = RepaintBoundary::new(Directionality::new(
-        TextDirection::Ltr,
-        Align::new(Alignment::TOP_LEFT, Padding::all(5., paragraph(red_color))),
-    ));
-    let mut tree = WidgetTree::new();
-    let boundary = tree.mount(scene.into()).unwrap();
-    let limits = Constraints::tight(Size::new(48., 48.));
-    tree.layout(limits).unwrap();
-    let ink = tree.element_with_key(&"ink".into()).unwrap();
-    let mut shape = None;
-    let mut layouts = None;
-    for (name, style, color) in cases {
-        tree.update(ink, paragraph(style)).unwrap();
+    let scene = |style| {
+        Widget::from(RepaintBoundary::new(Directionality::new(
+            TextDirection::Ltr,
+            Align::new(Alignment::TOP_LEFT, Padding::all(5., paragraph(style))),
+        )))
+    };
+    for replace_scope in [false, true] {
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(scene(red_color.clone())).unwrap();
+        let limits = Constraints::tight(Size::new(48., 48.));
         tree.layout(limits).unwrap();
-        let layout_count = tree.diagnostics().layouts;
-        if let Some(previous) = layouts {
-            assert_eq!(
-                layout_count, previous,
-                "{name} relaid out a paint-only update"
-            );
-        }
-        layouts = Some(layout_count);
-        let _ = tree.paint();
-        let image = renderer
-            .capture_layer_image(
-                &tree
-                    .record_repaint_boundary_for_image(boundary, 1.)
-                    .unwrap(),
-            )
-            .unwrap();
-        assert_eq!((image.width, image.height), (48, 48));
-        let mut opaque = 0;
-        let mut coverage = Vec::new();
-        for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
-            coverage.push(pixel[3]);
-            if pixel[3] == 0 {
-                continue;
-            }
-            let rgb = [color.red, color.green, color.blue];
-            if pixel[3] == 255 {
-                assert_eq!(&pixel[..3], &rgb, "{name} at pixel {i}");
-                opaque += 1;
+        let ink = tree.element_with_key(&"ink".into()).unwrap();
+        let mut shape = None;
+        let initial_layouts = tree.diagnostics().layouts;
+        for (name, style, color) in &cases {
+            if replace_scope {
+                tree.update(boundary, scene(style.clone())).unwrap();
             } else {
-                let premultiply = |v: u8| (u16::from(v) * u16::from(pixel[3]) + 127) / 255;
-                assert!(
-                    pixel[..3]
-                        .iter()
-                        .zip(rgb)
-                        .all(|(&a, e)| { premultiply(a).abs_diff(premultiply(e)) <= 1 }),
-                    "{name} at fractional pixel {i}: {pixel:?}"
-                );
+                tree.update(ink, paragraph(style.clone())).unwrap();
             }
-        }
-        assert!(opaque > 0, "{name} must actually paint text");
-        match &shape {
-            Some(shape) => assert_eq!(&coverage, shape, "{name} changed glyph geometry"),
-            None => shape = Some(coverage),
+            tree.layout(limits).unwrap();
+            assert_eq!(
+                tree.diagnostics().layouts,
+                initial_layouts,
+                "{name} relaid out a paint-only update (new wrapper={replace_scope})"
+            );
+            assert_eq!(tree.element_with_key(&"ink".into()), Some(ink));
+            let _ = tree.paint();
+            let image = renderer
+                .capture_layer_image(
+                    &tree
+                        .record_repaint_boundary_for_image(boundary, 1.)
+                        .unwrap(),
+                )
+                .unwrap();
+            assert_eq!((image.width, image.height), (48, 48));
+            let mut opaque = 0;
+            let mut coverage = Vec::new();
+            for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+                coverage.push(pixel[3]);
+                if pixel[3] == 0 {
+                    continue;
+                }
+                let rgb = [color.red, color.green, color.blue];
+                if pixel[3] == 255 {
+                    assert_eq!(&pixel[..3], &rgb, "{name} at pixel {i}");
+                    opaque += 1;
+                } else {
+                    let premultiply = |v: u8| (u16::from(v) * u16::from(pixel[3]) + 127) / 255;
+                    assert!(
+                        pixel[..3]
+                            .iter()
+                            .zip(rgb)
+                            .all(|(&a, e)| { premultiply(a).abs_diff(premultiply(e)) <= 1 }),
+                        "{name} at fractional pixel {i}: {pixel:?}"
+                    );
+                }
+            }
+            assert!(opaque > 0, "{name} must actually paint text");
+            match &shape {
+                Some(shape) => assert_eq!(&coverage, shape, "{name} changed glyph geometry"),
+                None => shape = Some(coverage),
+            }
         }
     }
 }

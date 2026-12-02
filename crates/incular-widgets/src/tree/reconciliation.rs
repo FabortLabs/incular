@@ -893,7 +893,9 @@ impl WidgetTree {
             widget
         };
         let new_request = widget.explicit_keep_alive_request();
-        let changed = self.with_global_key_transaction(|tree| tree.update_existing(id, &widget))?;
+        let changed = self.with_static_scope_batch(|tree| {
+            tree.with_global_key_transaction(|tree| tree.update_existing(id, &widget))
+        })?;
         // A skipped root retains its complete subtree and existing listener
         // registrations. Rebuilding those registrations would walk unchanged
         // descendants after reconciliation had just avoided that work.
@@ -904,6 +906,13 @@ impl WidgetTree {
             self.refresh_notification_listeners();
         }
         Ok(())
+    }
+
+    pub(super) fn with_static_scope_batch<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = std::mem::replace(&mut self.tracked.batch_static_scope_updates, true);
+        let result = run(self);
+        self.tracked.batch_static_scope_updates = previous;
+        result
     }
 
     /// KeepAlive is parent data. Route a local update to its materializer
@@ -1913,6 +1922,19 @@ impl WidgetTree {
                 WidgetKind::LayoutBuilder { rebuild_key: Some(next), .. },
             ) if previous == next
         );
+        let queue_static_child = self.tracked.batch_static_scope_updates
+            && matches!(
+                (old.kind(), widget.kind()),
+                (
+                    WidgetKind::LayoutBuilder { static_child: Some(_), .. },
+                    WidgetKind::LayoutBuilder { static_child: Some(_), .. },
+                )
+            )
+            && (self.tracked.pending_static_scope_updates.contains(&id)
+                || self
+                    .element_live(id, "updated scope remains live")
+                    .layout_builder_constraints()
+                    .is_some());
         if matches!(widget.kind(), WidgetKind::LayoutBuilder { .. }) && !preserve_layout_build {
             // A new descriptor may carry a different builder closure while
             // retaining the same constraints/revision value. Force one
@@ -1920,12 +1942,17 @@ impl WidgetTree {
             if let Some(element) = self.elements.get_mut(id.0) {
                 element.reset_layout_builder_state();
             }
-            // LayoutBuilder has a stable render kind, so the normal
-            // old-kind/new-kind invalidation above does not run. Propagate the
-            // dirty bit explicitly; otherwise an unchanged parent can return
-            // from the layout cache before this builder gets a chance to
-            // materialize the new closure output.
-            self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+            if queue_static_child {
+                // The new static child is known without constraints. The
+                // pre-layout drain will reconcile it in the usual builder
+                // context and let the child state whether geometry changed.
+                self.tracked.pending_static_scope_updates.insert(id);
+                self.mark_render_dirty(render, DirtyFlags::PAINT, false);
+            } else {
+                // An arbitrary builder still needs its normal layout
+                // visit, even when the parent would hit its geometry cache.
+                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+            }
         }
         self.diagnostics.rebuilds += 1;
         #[cfg(feature = "devtools")]
