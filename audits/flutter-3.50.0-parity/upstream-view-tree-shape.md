@@ -28,3 +28,30 @@ The accepted root and nested shapes and the static side-view rejection
 are paired architectural differences; the legal root View control is
 a match. This batch does not change production code or claim coverage
 of ViewCollection and independent native-window transfer.
+
+## Transferring a child between independent windows
+
+The pinned originals :350, :431, :512 and :570 each preserve the
+same global-keyed RenderObject when moving between Flutter views.
+The tests cover both directions with both views still visible and
+with the source view removed. The two removal test titles do not
+match their literal red/green direction; both actual directions
+were exercised.
+
+Four native fixtures performed the same operations on two live
+`Application` window trees using the identical keyed descriptor.
+The destination paints the child, and the source either paints
+without the child or stops presenting when closed. In each case
+the source's mounted state is released exactly once and the
+destination necessarily creates fresh state in its independent
+tree. The original window state stays mounted if the window
+isn't closed. The native window scopes and actual display lists
+verify that no paint or application owner is accidentally shared.
+
+These are paired ownership differences, not successful transfers
+of retained native render identity. A global key can reparent
+within one native tree but does not transfer a mounted element
+between two window runtimes. No production code changed. Four
+pinned originals and eleven focused native window cases passed.
+The fixture uses application-owned window runtimes rather than
+starting desktop surfaces.

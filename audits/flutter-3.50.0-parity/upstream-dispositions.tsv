@@ -8415,3 +8415,7 @@ packages/flutter/test/widgets/tree_shape_test.dart	150	A RenderObject cannot be 
 packages/flutter/test/widgets/tree_shape_test.dart	171	ViewAnchor cannot be used at the top of the widget tree (outside of View)	paired-mismatch	upstream-view-tree-shape.md
 packages/flutter/test/widgets/tree_shape_test.dart	188	ViewAnchor cannot be moved to the top of the widget tree (outside of View) via GlobalKey	paired-mismatch	upstream-view-tree-shape.md
 packages/flutter/test/widgets/tree_shape_test.dart	212	View can be used at the top of the widget tree	paired-match	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	350	Can move stuff between views via global key: viewA -> viewB	paired-mismatch	upstream-view-tree-shape.md#transferring-a-child-between-independent-windows
+packages/flutter/test/widgets/tree_shape_test.dart	431	Can move stuff between views via global key: viewB -> viewA	paired-mismatch	upstream-view-tree-shape.md#transferring-a-child-between-independent-windows
+packages/flutter/test/widgets/tree_shape_test.dart	512	Can move stuff out of a view that is going away, viewA -> ViewB	paired-mismatch	upstream-view-tree-shape.md#transferring-a-child-between-independent-windows
+packages/flutter/test/widgets/tree_shape_test.dart	570	Can move stuff out of a view that is going away, viewB -> ViewA	paired-mismatch	upstream-view-tree-shape.md#transferring-a-child-between-independent-windows
