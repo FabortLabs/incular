@@ -58,3 +58,26 @@ virtual hooks. Disposal failure is a different registration and
 already has a native retained-state comparison.
 
 All nine selected native state and retained layout checks passed.
+
+## Custom element hooks and dirty-descendant retirement
+
+Four unchanged pinned `widgets/framework_test.dart` fixtures passed:
+:1308, :1329, :1484 and :1653. The native StatefulBuilder test wraps
+only the real build callback with a scoped decorator. On both first
+mount and an inherited update, the dependency callback runs outside the
+decorator, followed by the decorated build. The same element survives
+and the decoration flag is cleared on exit. Native closure composition
+matches the callback boundary without Dart's StatefulElement override.
+
+The native Runtime also queues a build on an actual mounted descendant,
+removes that descendant before the next frame, and never executes its
+retired build. Its stale setter rejects another turn and the tree
+invariants remain valid. This is partial evidence for :1653: Rust does
+not let a public custom Element omit visitChildren, so the malformed
+Dart subclass error itself has no direct comparison.
+
+:1308 and :1329 stay reference-only. Native widget descriptors have
+retained render proxies and do not permit attaching Flutter's deliberate
+renderless custom element under a render-object owner. Empty native box
+widgets are not evidence for that failure. The three focused native
+build-context and four StatefulBuilder tests passed.

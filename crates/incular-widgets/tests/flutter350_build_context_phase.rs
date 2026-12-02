@@ -91,3 +91,57 @@ fn dependency_effects_stay_outside_build_during_initial_and_inherited_updates() 
         ]
     );
 }
+
+#[test]
+fn a_stateful_build_decorator_never_wraps_the_dependency_callback() {
+    struct Restore<'a>(&'a Cell<bool>);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            self.0.set(false);
+        }
+    }
+
+    let active = Rc::new(Cell::new(false));
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let key = Key::from("decorated builder");
+    let builder = Widget::from(StatefulBuilder::new({
+        let (active, trace) = (active.clone(), trace.clone());
+        move |context, _| {
+            assert!(!active.replace(true));
+            let _restore = Restore(&active);
+            let value = context.depend_on::<u32>().unwrap();
+            trace.borrow_mut().push(("build", value, active.get()));
+            SizedBox::square(value as f32).into()
+        }
+    }))
+    .with_key(key.clone());
+    let child = Widget::from(DependencyEffect::new(builder, {
+        let (active, trace) = (active.clone(), trace.clone());
+        move |context| {
+            let value = context.depend_on::<u32>().unwrap();
+            trace
+                .borrow_mut()
+                .push(("dependencies", value, active.get()));
+        }
+    }));
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(Widget::environment_scope(10_u32, child.clone()))
+        .unwrap();
+    layout(&mut tree);
+    let stateful = tree.element_with_key(&key).unwrap();
+    tree.update(root, Widget::environment_scope(20_u32, child))
+        .unwrap();
+    layout(&mut tree);
+    assert_eq!(tree.element_with_key(&key), Some(stateful));
+    assert!(!active.get());
+    assert_eq!(
+        *trace.borrow(),
+        [
+            ("dependencies", 10, false),
+            ("build", 10, true),
+            ("dependencies", 20, false),
+            ("build", 20, true),
+        ]
+    );
+}
