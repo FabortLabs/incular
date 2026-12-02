@@ -16,3 +16,26 @@ settings keep their existing wire format.
 
 All three direct settings cases, 102 navigation and route-result
 controls, and 11 mounted dependency cases passed.
+
+## Neutral declarative pages and the mounted route options
+
+Both unchanged pinned `widgets/test_page_tester_test.dart:11, :25`
+fixtures passed. The native declarative navigator mounts one Page 1
+text node, and its mounted ModalRoute identifies the navigator's active
+route. The configured page carries the actual PageRouteBuilder
+presentation and transition into the declarative Page. Its mounted
+route exposes /test, maintainState=false, fullscreenDialog=true and
+allowSnapshotting=false. The new snapshot-policy getter reports
+configuration, not that a renderer captured any particular frame.
+The second pair retains a type difference: the Rust declarative
+descriptor is not a Dart PageRouteBuilder subclass.
+
+The targeted suite also exposed an incorrect expectation in an old
+opaque-push test. A new pinned Flutter probe verifies that halfway
+through a push, both the previous red marker and current green marker
+paint, while the previous page's label is absent from the actual
+semantic tree. The corrected native regression now checks the display
+list for both markers, verifies only the current semantics, and checks
+that the previous marker disappears after settling. The authored
+case adds no registration credit. All 18 targeted native route tests
+passed after correcting the assertion.

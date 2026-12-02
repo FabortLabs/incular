@@ -908,6 +908,14 @@ pub struct RouteAnimation {
 }
 
 impl RouteAnimation {
+    /// Whether this transition prefers snapshots to live route content.
+    /// This is the configured policy, not a guarantee that a snapshot
+    /// exists for the current frame.
+    #[must_use]
+    pub const fn allows_snapshotting(&self) -> bool {
+        self.allow_snapshotting
+    }
+
     /// A route animation over `duration` (and `reverse_duration` when
     /// popped) whose transition `builder` wraps the route's child.
     #[must_use]

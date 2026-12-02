@@ -64,7 +64,11 @@ impl Host {
     }
 
     fn frame(&mut self, millis: u64) {
-        RouteOutlet::present_frame_at(
+        let _ = self.frame_list(millis);
+    }
+
+    fn frame_list(&mut self, millis: u64) -> incular_rendering::DisplayList {
+        let (list, _) = RouteOutlet::present_frame_at(
             &self.outlet,
             &mut self.runtime,
             Constraints::tight(VIEW),
@@ -72,6 +76,7 @@ impl Host {
         )
         .unwrap();
         self.runtime.tree().verify_invariants().unwrap();
+        list
     }
 
     fn settle(&mut self, millis: u64) {
@@ -587,29 +592,55 @@ fn an_immediate_replacement_below_the_top_is_ready_to_occlude_its_predecessor() 
 
 #[test]
 fn opaque_page_configuration_does_not_hide_the_previous_page_during_push() {
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+    use incular_widgets::{Align, Alignment, Semantics};
+
+    let previous = Color::rgba(255, 0, 0, 255);
+    let current = Color::rgba(0, 255, 0, 255);
     let nav = Navigator::new();
-    let registry = animated_named_routes(Duration::from_millis(300));
+    let registry = RouteRegistry::new();
+    registry.set_on_generate_route(move |settings| {
+        let name = settings.name_option()?;
+        let (color, alignment) = if name == "/" {
+            (previous, Alignment::TOP_LEFT)
+        } else {
+            (current, Alignment::TOP_RIGHT)
+        };
+        let content = Align::new(
+            alignment,
+            Semantics::new(Widget::box_(Size::new(20., 20.), color))
+                .container(true)
+                .label(name),
+        );
+        Some(
+            PageRouteBuilder::new(name, Widget::from(content).with_key(name))
+                .settings(settings.clone())
+                .build(),
+        )
+    });
+    let paints = |list: &incular_rendering::DisplayList, color: Color| {
+        list.commands().iter().any(|command| {
+            matches!(command, PaintCommand::Rect { color: fill, .. } | PaintCommand::HardEdgeRect { color: fill, .. } if *fill == color)
+        })
+    };
     registry.initialize_named_routes(&nav, "/").unwrap();
     let mut host = Host::mount(&nav);
+    host.visible("/");
     registry.navigate(&nav, "/A").unwrap();
 
     host.frame(16);
     host.frame(16);
-    host.frame(166);
+    let middle = host.frame_list(166);
     assert!(host.in_page("/A", |ctx| ModalRoute::opaque_of(ctx).unwrap()));
     assert!(!host.effective_opacity("/A"));
-    let lower_visible = host
-        .runtime
-        .tree()
-        .semantics()
-        .iter()
-        .any(|(_, node)| node.label.as_deref() == Some("/"));
-    assert!(
-        lower_visible,
-        "the page behind an in-flight opaque push remains visible"
-    );
+    assert!(paints(&middle, previous) && paints(&middle, current));
+    // The prior page is still painted, but the active route's barrier
+    // suppresses its accessibility nodes during the push.
+    host.visible("/A");
     host.frame(333);
-    host.frame(349);
+    let settled = host.frame_list(349);
+    assert!(!paints(&settled, previous) && paints(&settled, current));
     assert!(host.effective_opacity("/A"));
     host.visible("/A");
 }
@@ -808,4 +839,61 @@ fn a_tap_pops_two_named_routes_before_replacing_root_with_the_new_route() {
     host.settle(40);
     host.visible("/C");
     assert_eq!(navigator.routes().len(), 1);
+}
+
+#[test]
+fn a_design_neutral_declarative_page_builds_under_the_navigator() {
+    let navigator = Navigator::new();
+    navigator.set_on_pop_page(|_, _| false);
+    navigator
+        .set_pages([Page::new(
+            "/",
+            Widget::from(Text::new("Page 1")).with_key("page-one"),
+        )])
+        .unwrap();
+    let host = Host::mount(&navigator);
+    let matches = host
+        .runtime
+        .tree()
+        .semantics()
+        .iter()
+        .filter(|(_, node)| node.label.as_deref() == Some("Page 1"))
+        .count();
+    assert_eq!(matches, 1);
+    assert_eq!(
+        host.in_page("page-one", |context| ModalRoute::of(context).unwrap().id()),
+        navigator.current().unwrap().id
+    );
+}
+
+#[test]
+fn a_declarative_page_carries_the_neutral_route_builder_options_into_its_mounted_scope() {
+    let navigator = Navigator::new();
+    navigator.set_on_pop_page(|_, _| false);
+    let descriptor =
+        PageRouteBuilder::new("/test", Widget::from(Text::new("Page")).with_key("page"))
+            .maintain_state(false)
+            .fullscreen_dialog(true)
+            .allow_snapshotting(false)
+            .build();
+    navigator
+        .set_pages([Page::new(descriptor.name, descriptor.child)
+            .presentation(descriptor.presentation)
+            .transition(descriptor.transition)])
+        .unwrap();
+    let host = Host::mount(&navigator);
+    host.in_page("page", |context| {
+        let mounted = ModalRoute::of(context).unwrap();
+        assert_eq!(mounted.settings().name(), "/test");
+        assert!(matches!(
+            mounted.route().presentation,
+            RoutePresentation::Page {
+                maintain_state: false,
+                fullscreen_dialog: true,
+                ..
+            }
+        ));
+        let animation = mounted.route().transition.route_animation().unwrap();
+        assert!(!animation.allows_snapshotting());
+    });
 }
