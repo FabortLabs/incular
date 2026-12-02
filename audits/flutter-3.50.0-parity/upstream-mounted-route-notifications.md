@@ -35,11 +35,14 @@ mode acknowledgement does not block the initial or later URI reports.
 
 The native companion also checks that duplicating the current route name
 and rebuilding the same app do not resend the latest URI. An unmounted app
-cannot report subsequent controller changes. No claim is made about a
-plain Navigator's opt-in/opt-out (:98), a nameless route moving to the top
-(:201), or wiring the explicit host messenger into every embedder by
-default. The new tests and adjacent named navigation and Router targets
-passed 24 focused tests.
+cannot report subsequent controller changes. The plain Navigator (:98)
+mounts its two declarative page configurations through a real RouteOutlet
+and remains silent, even in an app with a connected host messenger. A
+separate reentrancy probe confirms that an earlier observer which redirects
+/A to /B cannot later send an obsolete /A update. The four native history
+tests and six adjacent Router tests passed. Nameless top routes (:201)
+and wiring this host messenger into every embedder by default remain
+outside the verified behavior.
 
 ```sh
 cargo test --locked --offline -j1 -p incular-runtime \

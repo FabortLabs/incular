@@ -9,14 +9,15 @@ use std::{
 
 use incular_config::Constraints;
 use incular_core::{InputEvent, Offset, PointerPhase, Size, time::Instant};
+use incular_navigation::{Navigator, Page, PageKey};
 use incular_platform::{
     FlutterPlatformMessenger,
     message_codecs::{JsonMethodCodec, MethodCall},
 };
-use incular_runtime::Runtime;
+use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{
     GestureDetector, HitTestBehavior, RouteHistoryTask, RouteInformation, SizedBox, Stack, Widget,
-    WidgetsApp,
+    WidgetsApp, internal::Key,
 };
 use serde_json::{Value, json};
 
@@ -215,4 +216,99 @@ fn mounted_replacement_does_not_reselect_history_or_wait_for_mode_acknowledgment
         platform.calls.borrow().is_empty(),
         "an unmounted app must stay silent"
     );
+}
+
+#[test]
+fn a_reentrant_observer_cannot_report_an_obsolete_top_route_after_its_redirect() {
+    let platform = Messenger::default();
+    platform.mode_ready.set(true);
+    let app = WidgetsApp::empty()
+        .route_widget("/A", SizedBox::expand().into())
+        .route_widget("/B", SizedBox::expand().into())
+        .with_platform_route_history(
+            platform.clone(),
+            |_| panic!("ready host should not need an executor"),
+            |error| panic!("{error}"),
+        );
+    let routes = app.controller();
+    let _earlier_observer = routes.on_navigation_notification({
+        let routes = routes.clone();
+        move |event| {
+            if event
+                .route_information
+                .as_ref()
+                .map(RouteInformation::location)
+                == Some("/A")
+            {
+                routes.replace_route("/B").unwrap();
+            }
+        }
+    });
+    let mut fixture = Fixture::new(app.home(SizedBox::expand()).into());
+    fixture.frame();
+    assert_eq!(platform.calls.take(), [history_mode(), route_call("/")]);
+
+    routes.push_route("/A").unwrap();
+    fixture.frame();
+    assert_eq!(routes.current_route().location(), "/B");
+    assert_eq!(platform.calls.take(), [route_call("/B")]);
+}
+
+#[test]
+fn a_plain_declarative_navigator_inside_the_host_app_does_not_publish_history() {
+    let platform = Messenger::default();
+    platform.mode_ready.set(true);
+    let mut fixture = Fixture::new(Stack::new(Vec::<Widget>::new()).into());
+    let nav = Navigator::new();
+    let page = |name: &'static str| {
+        Page::new(name, Widget::from(SizedBox::expand()).with_key(name))
+            .key(PageKey::new(name).unwrap())
+    };
+    nav.set_pages([page("/")]).unwrap();
+    let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+        &nav,
+        &fixture.runtime.spawner().scope(),
+    )));
+    let app = WidgetsApp::empty()
+        .with_platform_route_history(
+            platform.clone(),
+            |_| panic!("the plain navigator does not schedule a host request"),
+            |error| panic!("{error}"),
+        )
+        .builder({
+            let outlet = outlet.clone();
+            move |_discarded_root_navigator| outlet.borrow().widget()
+        });
+    let root = fixture.runtime.tree().root().unwrap();
+    fixture
+        .runtime
+        .schedule_update(root, Stack::new([Widget::from(app)]).into())
+        .unwrap();
+    fixture.frame();
+    RouteOutlet::attach(&outlet, &mut fixture.runtime).unwrap();
+    assert!(
+        fixture
+            .runtime
+            .tree()
+            .element_with_key(&Key::from("/"))
+            .is_some()
+    );
+    assert!(platform.calls.borrow().is_empty());
+
+    nav.set_pages([page("/"), page("/abc")]).unwrap();
+    RouteOutlet::present_frame_at(
+        &outlet,
+        &mut fixture.runtime,
+        Constraints::tight(Size::new(800., 600.)),
+        fixture.now,
+    )
+    .unwrap();
+    assert!(
+        fixture
+            .runtime
+            .tree()
+            .element_with_key(&Key::from("/abc"))
+            .is_some()
+    );
+    assert!(platform.calls.borrow().is_empty());
 }

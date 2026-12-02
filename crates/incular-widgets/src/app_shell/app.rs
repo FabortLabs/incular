@@ -1035,10 +1035,14 @@ impl SingleEntryHistory {
                 let last_name = RefCell::new(initial_route.location().to_owned());
                 let subscription = controller.on_navigation_notification({
                     let report = report.clone();
+                    let controller = controller.clone();
                     move |event| {
-                        let Some(route) = event.route_information else {
+                        if event.route_information.is_none() {
                             return;
-                        };
+                        }
+                        // An earlier observer may already have navigated again
+                        // while the outer notification was still dispatching.
+                        let route = controller.current_route();
                         if *last_name.borrow() != route.location() {
                             last_name.replace(route.location().to_owned());
                             report(false, route);
