@@ -12,6 +12,10 @@ use incular_widgets::{Builder, LookupBoundary, View, ViewData, ViewId, ViewLifec
 
 type Observations = Rc<RefCell<Vec<Option<ViewData>>>>;
 
+fn hosted_id(window: WindowId) -> ViewId {
+    ViewId::new((u64::from(window.generation()) << 32) | u64::from(window.index()))
+}
+
 fn observer(seen: Observations) -> Widget {
     Builder::new(move |context| {
         let data = View::maybe_of(context);
@@ -46,7 +50,7 @@ fn a_native_application_supplies_both_view_lookups_on_the_first_build() {
     frame(&mut app, window);
     let first_build = seen.borrow();
     let first = first_build.first().unwrap().as_ref().unwrap();
-    assert_eq!(first.id, ViewId::PRIMARY);
+    assert_eq!(first.id, hosted_id(window));
     let metrics = app.window_diagnostics(app.primary_window()).unwrap();
     assert_eq!(first.metrics.physical_width(), metrics.physical_size.width);
     assert_eq!(
@@ -68,7 +72,7 @@ fn pumping_an_adopted_root_rebinds_view_lookup_without_a_remount() {
     frame(&mut app, window);
     let after_pump = seen.take();
     let data = after_pump.last().unwrap().as_ref().unwrap();
-    assert_eq!(data.id, ViewId::PRIMARY);
+    assert_eq!(data.id, hosted_id(window));
     assert_eq!(data.lifecycle, ViewLifecycle::Visible);
 
     let metrics = WindowMetrics::new(PhysicalSize::new(640, 400), 2.);
@@ -80,7 +84,7 @@ fn pumping_an_adopted_root_rebinds_view_lookup_without_a_remount() {
     frame(&mut app, window);
     let after_events = seen.take();
     let data = after_events.last().unwrap().as_ref().unwrap();
-    assert_eq!(data.id, ViewId::PRIMARY);
+    assert_eq!(data.id, hosted_id(window));
     assert_eq!(data.metrics.logical_size(), Size::new(320., 200.));
     assert!(data.focused);
     assert_eq!(data.lifecycle, ViewLifecycle::Focused);
@@ -204,7 +208,7 @@ fn hosted_view_and_media_query_use_the_same_fractional_metrics_without_an_explic
     frame(&mut app, window);
     assert_eq!(
         *broad.borrow(),
-        [(ViewId::PRIMARY, 2.75, 2.75, Size::new(400., 200.))]
+        [(hosted_id(window), 2.75, 2.75, Size::new(400., 200.))]
     );
     assert_eq!(*ratios.borrow(), [2.75]);
     assert_eq!(*override_ratios.borrow(), [1.25]);
@@ -213,7 +217,7 @@ fn hosted_view_and_media_query_use_the_same_fractional_metrics_without_an_explic
     frame(&mut app, window);
     assert_eq!(
         broad.borrow().last(),
-        Some(&(ViewId::PRIMARY, 2.75, 2.75, Size::new(500., 200.)))
+        Some(&(hosted_id(window), 2.75, 2.75, Size::new(500., 200.)))
     );
     assert_eq!(
         *ratios.borrow(),
@@ -226,7 +230,7 @@ fn hosted_view_and_media_query_use_the_same_fractional_metrics_without_an_explic
     frame(&mut app, window);
     assert_eq!(
         broad.borrow().last(),
-        Some(&(ViewId::PRIMARY, 2.0, 2.0, Size::new(500., 200.)))
+        Some(&(hosted_id(window), 2.0, 2.0, Size::new(500., 200.)))
     );
     assert_eq!(*ratios.borrow(), [2.75, 2.0]);
     assert_eq!(*override_ratios.borrow(), [1.25]);

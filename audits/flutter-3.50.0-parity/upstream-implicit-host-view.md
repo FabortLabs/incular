@@ -15,3 +15,13 @@ host frame rather than executing that widget synchronously as this
 Flutter test binding does. The host timing distinction is not
 papered over by the presence of a provider. All 22 focused native
 tests passed, including neighboring view focus and metrics.
+
+## Primary window identity across applications in one process
+
+Two older controls assumed every primary window was permanently ViewId(0).
+That fails after another application releases and reuses its native
+window slot. The fixtures now compare the hosted view's actual
+generation-qualified window identity. The same identity persists across
+adoption, focus, and fractional-metrics changes, while the adjacent
+slot-reuse test still requires a new ID. All five focused native view
+checks pass together; no production behavior or upstream count changed.
