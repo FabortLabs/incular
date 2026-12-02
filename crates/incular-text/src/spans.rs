@@ -65,6 +65,13 @@ impl WidgetSpan {
         }
     }
 
+    /// Adds a local style to this placeholder without changing its identity
+    /// or unit count. It inherits all style fields not supplied here.
+    #[must_use]
+    pub fn with_style(self, style: TextStyle) -> InlineSpan {
+        TextSpan::new("").style(style).child(self).into()
+    }
+
     #[must_use]
     pub const fn with_size(mut self, size: Size) -> Self {
         self.size = size;

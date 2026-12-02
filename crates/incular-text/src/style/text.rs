@@ -296,6 +296,7 @@ pub struct TextScaler {
     // factor early makes separately configured policies compare equal.
     min: f32,
     max: f32,
+    nonlinear: Option<fn(f32) -> f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -306,6 +307,8 @@ pub enum TextScalerKind {
     System,
     /// Platform preference constrained by a range.
     ClampedSystem,
+    /// A caller-provided font-size dependent scale.
+    Nonlinear,
 }
 
 /// Invalid lower or upper bound supplied to a scaler clamp.
@@ -333,8 +336,14 @@ impl std::error::Error for TextScaleBoundsError {}
 
 impl PartialEq for TextScaler {
     fn eq(&self, other: &Self) -> bool {
-        use TextScalerKind::{ClampedSystem, System};
+        use TextScalerKind::{ClampedSystem, Nonlinear, System};
         match (self.kind, other.kind) {
+            (Nonlinear, Nonlinear) => {
+                self.nonlinear.zip(other.nonlinear)
+                    .is_some_and(|(a, b)| std::ptr::fn_addr_eq(a, b))
+                    && self.min == other.min && self.max == other.max
+            }
+            (Nonlinear, _) | (_, Nonlinear) => false,
             (ClampedSystem, ClampedSystem) => {
                 self.factor == other.factor && self.min == other.min && self.max == other.max
             }
@@ -353,6 +362,7 @@ impl TextScaler {
         factor: 1.0,
         min: 0.0,
         max: f32::INFINITY,
+        nonlinear: None,
     };
 
     #[must_use]
@@ -376,14 +386,30 @@ impl TextScaler {
         }
     }
 
+    /// Creates a capture-free policy that can scale different font sizes
+    /// by different ratios. The callback should be deterministic; it may
+    /// be evaluated independently for several runs in the same paragraph.
+    #[must_use]
+    pub fn nonlinear(scale: fn(f32) -> f32) -> Self {
+        let estimate = scale(14.) / 14.;
+        Self {
+            kind: TextScalerKind::Nonlinear,
+            factor: if estimate.is_finite() { estimate.max(0.) } else { 1. },
+            nonlinear: Some(scale),
+            ..Self::NO_SCALING
+        }
+    }
+
     #[must_use]
     pub const fn no_scaling() -> Self {
         Self::NO_SCALING
     }
 
+    /// The legacy scale ratio; nonlinear policies report the ratio at a
+    /// 14 px font. Layout should use [`Self::scale`] for each actual size.
     #[must_use]
     pub const fn factor(self) -> f32 {
-        if !matches!(self.kind, TextScalerKind::ClampedSystem) {
+        if !matches!(self.kind, TextScalerKind::ClampedSystem | TextScalerKind::Nonlinear) {
             self.factor
         } else if self.factor < self.min {
             self.min
@@ -413,13 +439,28 @@ impl TextScaler {
 
     #[must_use]
     pub fn scale(self, font_size: f32) -> f32 {
-        (font_size.max(0.0) * self.effective_factor()).max(0.0)
+        let font_size = font_size.max(0.);
+        if let Some(scale) = self.nonlinear {
+            if !font_size.is_finite() {
+                return font_size;
+            }
+            let scaled = scale(font_size);
+            let scaled = if scaled.is_finite() { scaled.max(0.) } else { font_size };
+            let maximum = if self.max.is_infinite() {
+                f32::INFINITY
+            } else {
+                font_size * self.max
+            };
+            scaled.clamp(font_size * self.min, maximum)
+        } else {
+            (font_size * self.effective_factor()).max(0.)
+        }
     }
 
     /// Restricts scaled size to between these two multiples of the input.
     /// A minimum of zero and maximum of infinity leave a valid policy
     /// unchanged. Successive linear clamps act on the current factor; a
-    /// system clamp intersects the policy ranges and collapses disjoint bounds.
+    /// system or nonlinear clamp intersects policy ranges and collapses disjoint bounds.
     pub fn try_clamp(self, min: f32, max: f32) -> Result<Self, TextScaleBoundsError> {
         if min.is_nan() || max.is_nan() || max < min {
             return Err(TextScaleBoundsError::InvalidMaximum);
@@ -430,10 +471,10 @@ impl TextScaler {
         if min < 0.0 {
             return Err(TextScaleBoundsError::NegativeMinimum);
         }
-        use TextScalerKind::{ClampedSystem, System};
+        use TextScalerKind::{ClampedSystem, Nonlinear, System};
         Ok(match self.kind {
-            System | ClampedSystem if min == 0.0 && max == f32::INFINITY => self,
-            System | ClampedSystem => {
+            System | ClampedSystem | Nonlinear if min == 0.0 && max == f32::INFINITY => self,
+            System | ClampedSystem | Nonlinear => {
                 let lower = self.min.max(min);
                 let upper = self.max.min(max);
                 if upper <= lower {
@@ -441,7 +482,7 @@ impl TextScaler {
                     Self::linear(self.min.clamp(min, max))
                 } else {
                     Self {
-                        kind: ClampedSystem,
+                        kind: if self.nonlinear.is_some() { Nonlinear } else { ClampedSystem },
                         min: lower,
                         max: upper,
                         ..self

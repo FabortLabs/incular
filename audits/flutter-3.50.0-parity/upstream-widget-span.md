@@ -11,3 +11,21 @@ surrogates of an astral character, a nested empty wrapper, a Unicode
 accented character, and that accessibility speech labels do not change
 stored text offsets. All 14 focused text span and layout placeholder
 tests passed. This does not change grapheme-based cursor movement.
+
+## Per-font-size inline scaling
+
+The unchanged :26 Flutter fixture passed. Incular now accepts a
+font-size-dependent scaler and local WidgetSpan style without changing
+placeholder IDs or their text offsets. The mounted native paragraph
+uses the same quadratic scale function: explicit font size zero makes
+a zero-sized inline box, explicit size 10 wins over the parent size
+20, an unstyled child inherits 20, and a spacing-only span uses 14.
+The resulting render scales are exactly **0, 10, 20, 14**; the test
+asserts actual allocation and transformed child bounds too.
+
+Native nonlinear policies take a deterministic capture-free function.
+The legacy scalar accessor estimates at 14 px; real layout uses each
+span's font size. Clamps limit the result independently for each size,
+and a nonlinear policy does not compare equal to a linear policy with
+the same legacy estimate. All 16 focused rich-span and placeholder
+tests passed.
