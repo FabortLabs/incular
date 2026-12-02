@@ -371,3 +371,122 @@ fn a_stale_resize_failure_cannot_evict_the_replacement_pending_job() {
     complete_next_file_job(&queue);
     assert!(matches!(replacement.state(), ImageLoadState::Ready(_)));
 }
+
+#[test]
+fn hosted_direct_file_decoder_is_bypassed_for_an_empty_file() {
+    use incular_image::{BundleImageCacheStatus, EncodedImageDecoder, ImageHandle};
+    use std::sync::Arc;
+
+    let fixture = Fixture::new();
+    let path = fixture.path();
+    fs::write(&path, []).unwrap();
+    let provider = FileImage::new(&path).scale(2.);
+    let (worker, queue) = held_worker();
+    let _scope = worker.enter();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let replacement = ImageHandle::from_rgba8(1, 1, [17, 31, 73, 255].as_slice()).unwrap();
+    let replacement_id = replacement.id();
+    let decoder = EncodedImageDecoder::new({
+        let calls = calls.clone();
+        move |encoded| {
+            assert_eq!(encoded, PNG);
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(replacement.clone())
+        }
+    });
+    let empty = provider.resolve_with_decoder(decoder.clone());
+    let reported = Rc::new(RefCell::new(Vec::new()));
+    empty.set_unhandled_error_reporter({
+        let reported = reported.clone();
+        move |error| reported.borrow_mut().push(error)
+    });
+    assert!(matches!(empty.state(), ImageLoadState::Loading(_)));
+    assert_eq!(empty.debug_label().as_deref(), path.to_str());
+    assert!(reported.borrow().is_empty());
+    assert!(queue.borrow().is_empty());
+    assert_eq!(provider.cache_status(), BundleImageCacheStatus::default());
+    complete_next_file_job(&queue);
+
+    let expected = ImageError::EmptyFile { path: path.clone() };
+    assert_eq!(reported.borrow().as_slice(), std::slice::from_ref(&expected));
+    assert_eq!(empty.state(), ImageLoadState::Failed(expected));
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    // Confirm this isn't an inert decoder option, and it doesn't populate
+    // the cache used by ordinary providers for the same path.
+    fs::write(&path, PNG).unwrap();
+    let retry = provider.resolve_with_decoder(decoder);
+    assert!(matches!(retry.state(), ImageLoadState::Loading(_)));
+    complete_next_file_job(&queue);
+    let ImageLoadState::Ready(image) = retry.state() else {
+        panic!("valid bytes should reach the supplied decoder");
+    };
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(image.id(), replacement_id);
+    assert_eq!(image.scale(), 2.);
+    assert_eq!((image.decoded().width(), image.decoded().height()), (1, 1));
+    assert_eq!(provider.cache_status(), BundleImageCacheStatus::default());
+
+    let ordinary = provider.resolve(&ImageConfiguration::empty());
+    assert!(provider.cache_status().pending);
+    complete_next_file_job(&queue);
+    let ImageLoadState::Ready(ordinary) = ordinary.state() else {
+        panic!("the ordinary provider should decode independently");
+    };
+    assert_eq!((ordinary.decoded().width(), ordinary.decoded().height()), (8, 8));
+    assert_eq!(ordinary.source(), &ImageSource::FileSystem(path));
+}
+
+#[test]
+fn direct_file_decoding_without_a_host_is_immediate_and_keeps_provenance() {
+    use incular_image::EncodedImageDecoder;
+
+    let fixture = Fixture::new();
+    let path = fixture.path();
+    fs::write(&path, PNG).unwrap();
+    let provider = FileImage::new(&path).scale(3.);
+    let stream = provider.resolve_with_decoder(EncodedImageDecoder::default());
+    let ImageLoadState::Ready(image) = stream.state() else {
+        panic!("explicit headless loads should remain synchronous");
+    };
+    assert_eq!(image.source(), &ImageSource::FileSystem(path));
+    assert_eq!(image.scale(), 3.);
+}
+
+#[test]
+fn a_direct_empty_file_evicts_the_warm_key_before_reporting_the_error() {
+    use incular_image::{BundleImageCacheStatus, EncodedImageDecoder};
+
+    let fixture = Fixture::new();
+    let path = fixture.path();
+    fs::write(&path, PNG).unwrap();
+    let provider = FileImage::new(&path);
+    let (worker, queue) = held_worker();
+    let _scope = worker.enter();
+    let warm = provider.resolve(&ImageConfiguration::empty());
+    complete_next_file_job(&queue);
+    assert!(provider.cache_status().keep_alive);
+
+    fs::write(&path, []).unwrap();
+    let failing = provider.resolve_with_decoder(EncodedImageDecoder::new(|_| {
+        panic!("a missing payload must not reach the decoder")
+    }));
+    let reported = Rc::new(RefCell::new(None));
+    failing.set_unhandled_error_reporter({
+        let provider = provider.clone();
+        let reported = reported.clone();
+        move |error| {
+            *reported.borrow_mut() = Some((error, provider.cache_status()));
+        }
+    });
+    assert!(provider.cache_status().keep_alive);
+    complete_next_file_job(&queue);
+    assert_eq!(
+        *reported.borrow(),
+        Some((
+            ImageError::EmptyFile { path },
+            BundleImageCacheStatus::default(),
+        ))
+    );
+    assert!(matches!(warm.state(), ImageLoadState::Ready(_)));
+}

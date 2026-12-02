@@ -370,20 +370,23 @@ impl ImageStream {
 
     pub(crate) fn from_load_receiver_with_failure(
         mut receive: oneshot::Receiver<Result<ImageHandle, ImageError>>,
-        on_failure: Option<Box<dyn FnOnce()>>,
+        on_failure: Option<Box<dyn FnOnce(&ImageError)>>,
     ) -> Self {
         match receive.try_recv() {
             Ok(Some(result)) => {
-                if result.is_err() && let Some(notify) = on_failure {
-                    notify();
+                if let Err(error) = &result
+                    && let Some(notify) = on_failure
+                {
+                    notify(error);
                 }
                 return Self::from_result(result);
             }
             Err(_) => {
+                let error = abandoned_image_load();
                 if let Some(notify) = on_failure {
-                    notify();
+                    notify(&error);
                 }
-                return Self::failed(abandoned_image_load());
+                return Self::failed(error);
             }
             Ok(None) => {}
         }
@@ -397,8 +400,10 @@ impl ImageStream {
                 let result = receive
                     .await
                     .unwrap_or_else(|_| Err(abandoned_image_load()));
-                if result.is_err() && let Some(notify) = on_failure {
-                    notify();
+                if let Err(error) = &result
+                    && let Some(notify) = on_failure
+                {
+                    notify(error);
                 }
                 if let Some(cell) = owner.upgrade() {
                     let state = match result {

@@ -268,9 +268,17 @@ impl EncodedImageDecoder {
 
     /// Decodes one image without consulting or mutating a cache.
     pub fn decode_image_from_list(&self, bytes: &[u8]) -> Result<ImageHandle, ImageError> {
+        self.decode_with_source(bytes, ImageSource::Memory)
+    }
+
+    fn decode_with_source(
+        &self,
+        bytes: &[u8],
+        source: ImageSource,
+    ) -> Result<ImageHandle, ImageError> {
         match &self.0 {
             Some(decode) => decode(bytes),
-            None => ImageHandle::from_bytes(bytes),
+            None => ImageHandle::decode(bytes, source),
         }
     }
 }
@@ -539,6 +547,42 @@ impl FileImage {
         shared_bundle_image_cache().evict_file(self)
     }
 
+    /// Reads this file and decodes its buffer using a caller-supplied decoder,
+    /// without reading or populating the shared provider cache. An empty file
+    /// invalidates its cached key and fails before invoking the decoder.
+    /// The file's scale and diagnostic label are applied to the result;
+    /// custom decoders retain their image identity.
+    ///
+    /// A hosted provider starts work on the file worker and delivers the result
+    /// on the UI scheduler. Without a host, resolution is synchronous.
+    #[must_use]
+    pub fn resolve_with_decoder(&self, decoder: EncodedImageDecoder) -> ImageStream {
+        let file = self.clone();
+        let (send, receive) = futures_channel::oneshot::channel();
+        FileImageWorker::submit(
+            move || {
+                let bytes = read_nonempty_image_file(&file.path)?;
+                let scale = file.image_scale();
+                decoder
+                    .decode_with_source(&bytes, ImageSource::FileSystem(file.path))
+                    .map(|image| image.with_scale(scale))
+            },
+            Box::new(move |result| {
+                let _ = send.send(result);
+            }),
+        );
+        let file = self.clone();
+        ImageStream::from_load_receiver_with_failure(
+            receive,
+            Some(Box::new(move |error| {
+                if matches!(error, ImageError::EmptyFile { path } if path == file.path()) {
+                    file.evict();
+                }
+            })),
+        )
+        .with_debug_label(self.path.to_string_lossy().into_owned())
+    }
+
     fn resolve_with_size(&self, resize: Option<ImageResizeOptions>) -> ImageStream {
         let stream = if FileImageWorker::available() {
             shared_bundle_image_cache().resolve_file(self, resize)
@@ -750,6 +794,16 @@ pub fn live_image_stats() -> LiveImageStats {
         pixel_bytes: LIVE_IMAGE_BYTES.load(Ordering::Relaxed),
     }
 }
+fn read_nonempty_image_file(path: &Path) -> Result<Vec<u8>, ImageError> {
+    let bytes = std::fs::read(path).map_err(|error| ImageError::Io(error.to_string()))?;
+    if bytes.is_empty() {
+        return Err(ImageError::EmptyFile {
+            path: path.to_owned(),
+        });
+    }
+    Ok(bytes)
+}
+
 impl ImageHandle {
     pub fn from_bytes(bytes: impl AsRef<[u8]>) -> Result<Self, ImageError> {
         Self::decode(bytes.as_ref(), ImageSource::Memory)
@@ -759,10 +813,7 @@ impl ImageHandle {
     }
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, ImageError> {
         let path = path.as_ref();
-        let bytes = std::fs::read(path).map_err(|error| ImageError::Io(error.to_string()))?;
-        if bytes.is_empty() {
-            return Err(ImageError::EmptyFile { path: path.to_owned() });
-        }
+        let bytes = read_nonempty_image_file(path)?;
         Self::decode(&bytes, ImageSource::FileSystem(path.to_owned()))
     }
     pub fn from_rgba8(

@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- FileImage can resolve through a scoped custom decoder without populating
+  the shared provider cache. Empty files report an error before decoding.
+
 - **Breaking (`widgets`):** `SelectionEvent` includes `SelectParagraph`.
   Update exhaustive matches to handle the new command. It selects a logical
   paragraph including its line break, bounded to the addressed text fragment.

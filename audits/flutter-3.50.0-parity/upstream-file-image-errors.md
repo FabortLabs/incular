@@ -38,7 +38,7 @@ These tests distinguish failure classification, key lifetime, and what
 reaches the mounted widget, rather than inferring it from API names.
 
 The existing pinned originals at 65 and 155 now have full native matches.
-Line 87 stays partial because Flutter's pluggable low-level decoder at
+Line 87 was still partial because Flutter's pluggable low-level decoder at
 `loadBuffer` is not the native direct `load` or stream API. Explicit
 headless file loads remain synchronous. The existing authored Flutter
 recovery probe, 52 focused image-crate tests, and five focused runtime
@@ -61,3 +61,23 @@ listener, recovery after the checkpoint, preservation of the original
 file key, and a replacement job surviving stale cleanup. The authored
 Flutter probe and all 64 focused native image tests passed. This added
 behavior is not a separate upstream registration.
+
+## Direct file loads with a supplied decoder
+
+The unmodified :87 registration and :111 label control passed. The native
+`FileImage::resolve_with_decoder` now offers the same uncached read and
+decoder boundary. The hosted read first exposes a pending stream with the
+file path label. If empty, the file reports the typed error on the UI
+scheduler without calling the decoder or publishing a frame. Valid bytes
+instead reach the exact supplied decoder and preserve its frame identity;
+the provider applies its requested scale.
+
+The authored pinned warm-file probe verifies a further side effect: a
+previously cached file is evicted before the error reporter runs, while
+the frame already delivered to a consumer remains valid. Native follows
+the same ordering. Nonempty custom results are not inserted into the normal
+file cache, and explicit headless loading retains the synchronous Rust
+behavior. The :87 case is paired with a representation difference: the
+Rust method publishes one decoded image, not a Flutter multi-frame codec
+completer. Both original Flutter controls, the warm-file probe and 83
+focused native tests passed.

@@ -670,7 +670,7 @@ impl BundleImageCache {
             let ticket = Arc::downgrade(ticket);
             let cache = Arc::downgrade(&self.0);
             let key = key.clone();
-            Box::new(move || {
+            Box::new(move |_: &ImageError| {
                 // ResizeImage schedules eviction after the error listener.
                 // Match the job as well as the key so reentrant replacement
                 // cannot be removed by an old failure.
@@ -694,7 +694,7 @@ impl BundleImageCache {
                         live_streams::remove(&cache, &key);
                     }
                 });
-            }) as Box<dyn FnOnce()>
+            }) as Box<dyn FnOnce(&ImageError)>
         });
         ImageStream::from_load_receiver_with_failure(result, cleanup)
     }
