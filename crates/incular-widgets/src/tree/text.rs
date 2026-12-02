@@ -2274,6 +2274,56 @@ impl WidgetTree {
         self.selectable_text_extend_unit_drag(anchor, anchor_word, hit, point, false)
     }
 
+    /// Moves only the extent of a range that survived a held word request.
+    /// Its existing anchor may belong to a different paragraph.
+    #[doc(hidden)]
+    pub fn selectable_text_extend_held_range(
+        &mut self,
+        label: ElementId,
+        hit: Option<ElementId>,
+        point: Offset,
+    ) -> Option<ElementId> {
+        let area = self.selection_area_ancestor(label)?;
+        let selection = *self.static_selections.get(&area)?;
+        let target = self.selectable_pointer_drag_target(area, selection.extent.element, hit, point);
+        let (byte, affinity, inside) = self.selectable_text_affinity_at(target, point, true)?;
+        let entries = self.selectable_texts_in_area(area);
+        let target_index = selection_member_index(
+            &entries,
+            StaticSelectionPoint {
+                element: target,
+                byte,
+                affinity,
+            },
+        )?;
+        let anchor_index = selection_member_index(&entries, selection.anchor)?;
+        let fragment = entries[target_index].range;
+        let (extent, affinity) = if inside {
+            let (start, end) =
+                incular_text::word_boundary_at(self.selectable_text_value(target)?, byte);
+            if (target_index, byte) < (anchor_index, selection.anchor.byte) {
+                (start, TextAffinity::Downstream)
+            } else {
+                (end, TextAffinity::Upstream)
+            }
+        } else {
+            (byte, affinity)
+        };
+        self.static_selections.insert(
+            area,
+            StaticSelection {
+                extent: StaticSelectionPoint {
+                    element: target,
+                    byte: extent.clamp(fragment.start, fragment.end),
+                    affinity,
+                },
+                ..selection
+            },
+        );
+        self.sync_static_selection(area);
+        Some(target)
+    }
+
     /// Extends a triple-click drag with whole logical paragraphs.
     #[doc(hidden)]
     pub fn selectable_text_extend_paragraph_drag(

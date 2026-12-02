@@ -69,3 +69,20 @@ is retained for reveal but deliberately stops propagating. The checker
 now accepts that boundary and still checks propagation in visible
 subtrees. The affected case and 70 neighboring focused tests passed,
 including capture while hidden and paint after reveal.
+
+## A hold inside a range does not select a smaller word
+
+The authored Android reference holds on the first word of an existing
+range. Flutter keeps the complete range with no content callback. When
+the pointer then moves, only the end moves to a word boundary. The second
+probe places the original anchor in an earlier paragraph and verifies
+that it stays selected while the end moves within the later paragraph.
+Clearing the range first allows the identical hold to select just a word.
+
+Incular previously replaced the range at the hold deadline, narrowing
+offsets 0..11 to 0..5 and firing a content callback. A held existing
+range now keeps its anchor and uses the word boundary only when moving
+the extent, including when handling edge-scroll updates. Both pinned
+probes and 64 focused native checks passed. The original delegates'
+custom selectable event payloads remain partial; this is an authored
+gesture and content comparison, not additional registration credit.

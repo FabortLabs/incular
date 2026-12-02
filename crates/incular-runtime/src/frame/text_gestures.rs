@@ -1725,9 +1725,9 @@ impl Runtime {
         let Some(current) = self.captured_selectable_text else { return; };
         let target = if let Some(press) = self.text_long_press
             && press.started
-            && let (LongPressTarget::Label(anchor), Some(word)) = (press.target, press.anchor_word)
+            && let (LongPressTarget::Label(anchor), Some(held)) = (press.target, press.held_selection)
         {
-            let target = self.tree.selectable_text_extend_word_drag(anchor, word, hit, actual);
+            let target = self.extend_held_selection(anchor, held, hit, actual);
             if let Some(target) = target {
                 self.mark_selectable_gesture_changing(target);
             }
@@ -2498,6 +2498,12 @@ pub(crate) enum LongPressTarget {
     Label(ElementId),
 }
 
+#[derive(Clone, Copy, Debug)]
+enum HeldSelection {
+    Word(TextSelection),
+    ExistingRange,
+}
+
 /// A primary press that may become a long press after `LONG_PRESS_TIMEOUT`
 /// while it stays inside the touch slop.
 #[derive(Clone, Copy, Debug)]
@@ -2515,8 +2521,8 @@ pub(crate) struct TextLongPress {
     /// A long press in scroll padding hits the nearest visible paragraph.
     /// The actual down position still decides its scroll owner.
     pub(crate) word_probe: Option<Offset>,
-    /// The word a selectable-text long press selected; the drag extends it.
-    pub(crate) anchor_word: Option<TextSelection>,
+    /// A newly selected word or an existing range whose end can be dragged.
+    held_selection: Option<HeldSelection>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2585,7 +2591,7 @@ impl Runtime {
             without_focus,
             started: false,
             word_probe: None,
-            anchor_word: None,
+            held_selection: None,
         });
     }
 
@@ -2662,10 +2668,13 @@ impl Runtime {
                     return false;
                 }
                 self.tree.emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
-                press.anchor_word = self.tree.selectable_text_select_word_at(
-                    label, press.word_probe.unwrap_or(press.down_position),
-                );
-                if press.anchor_word.is_some() {
+                let probe = press.word_probe.unwrap_or(press.down_position);
+                press.held_selection = if self.tree.selectable_text_hit_is_selected(label, probe) {
+                    Some(HeldSelection::ExistingRange)
+                } else {
+                    self.tree.selectable_text_select_word_at(label, probe).map(HeldSelection::Word)
+                };
+                if press.held_selection.is_some() {
                     if press.word_probe.is_some() && let Some((device, pointer)) = self.legacy_pointer {
                         self.tree.accept_selectable_padding_long_press(self.gesture_window(), device, pointer);
                     }
@@ -2735,10 +2744,10 @@ impl Runtime {
             }
             LongPressTarget::FieldToolbar(_) => return true,
             LongPressTarget::Label(label) => {
-                if let Some(anchor) = press.anchor_word
-                    && let Some(target) = self.tree.selectable_text_extend_word_drag(
+                if let Some(held) = press.held_selection
+                    && let Some(target) = self.extend_held_selection(
                         label,
-                        anchor,
+                        held,
                         selectable_target,
                         position,
                     )
@@ -2746,13 +2755,30 @@ impl Runtime {
                     self.mark_selectable_gesture_changing(target);
                     self.set_focus(Some(target));
                 }
-                if press.anchor_word.is_some() {
+                if press.held_selection.is_some() {
                     self.arm_selection_edge_scroll(label, press.down_position, position, now);
                 }
             }
         }
         self.frame_requested = true;
         true
+    }
+
+    fn extend_held_selection(
+        &mut self,
+        label: ElementId,
+        held: HeldSelection,
+        hit: Option<ElementId>,
+        position: Offset,
+    ) -> Option<ElementId> {
+        match held {
+            HeldSelection::Word(word) => {
+                self.tree.selectable_text_extend_word_drag(label, word, hit, position)
+            }
+            HeldSelection::ExistingRange => {
+                self.tree.selectable_text_extend_held_range(label, hit, position)
+            }
+        }
     }
 
     /// Shows `field`'s selection handles at its selection, once its layout
