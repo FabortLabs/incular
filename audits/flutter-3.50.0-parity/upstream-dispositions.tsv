@@ -8349,3 +8349,7 @@ packages/flutter/test/widgets/framework_test.dart	670	GlobalKey duplication 10 -
 packages/flutter/test/widgets/framework_test.dart	706	GlobalKey duplication 11 - double sibling appearance	paired-match	upstream-global-key-duplicates.md#duplicates-that-appear-around-an-existing-owner
 packages/flutter/test/widgets/framework_test.dart	720	GlobalKey duplication 12 - all kinds of badness at once	paired-match	upstream-global-key-duplicates.md#duplicates-that-appear-around-an-existing-owner
 packages/flutter/test/widgets/framework_test.dart	772	GlobalKey duplication 13 - all kinds of badness at once	paired-match	upstream-global-key-duplicates.md#duplicates-that-appear-around-an-existing-owner
+packages/flutter/test/widgets/framework_test.dart	828	GlobalKey duplication 14 - moving during build - before	paired-match	upstream-global-key-duplicates.md#direct-to-nested-moves
+packages/flutter/test/widgets/framework_test.dart	856	GlobalKey duplication 15 - duplicating during build - before	paired-match	upstream-global-key-duplicates.md#direct-to-nested-moves
+packages/flutter/test/widgets/framework_test.dart	886	GlobalKey duplication 16 - moving during build - after	paired-match	upstream-global-key-duplicates.md#direct-to-nested-moves
+packages/flutter/test/widgets/framework_test.dart	914	GlobalKey duplication 17 - duplicating during build - after	paired-match	upstream-global-key-duplicates.md#direct-to-nested-moves

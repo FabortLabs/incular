@@ -378,3 +378,66 @@ fn simultaneous_duplicate_global_keys_report_the_first_real_identity_and_keep_li
         before
     );
 }
+
+/// framework_test.dart:828, :856, :886 and :914.
+#[test]
+fn direct_to_nested_move_preserves_identity_unless_old_ownership_is_retained() {
+    use incular_config::TextDirection;
+    for (line, old_first, duplicate) in [
+        (828, true, false),
+        (856, true, true),
+        (886, false, false),
+        (914, false, true),
+    ] {
+        let global = GlobalKey::with_debug_label("problematic");
+        let key = Key::Global(global);
+        let leaf = || Widget::from(Container::new()).with_key(global);
+        let initial = || {
+            let mut children = vec![
+                Widget::from(Container::new()).with_key(0u64),
+                Widget::from(Container::new()).with_key(1u64),
+            ];
+            children.insert(if old_first { 0 } else { 2 }, leaf());
+            Stack::new(children)
+                .text_direction(TextDirection::Ltr)
+                .into()
+        };
+        let updated = || {
+            let mut children = vec![
+                Widget::from(Container::new()).with_key(0u64),
+                Widget::from(Container::new().child(leaf())).with_key(1u64),
+            ];
+            if duplicate {
+                children.insert(if old_first { 0 } else { 2 }, leaf());
+            }
+            Stack::new(children)
+                .text_direction(TextDirection::Ltr)
+                .into()
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(initial()).unwrap();
+        layout(&mut tree);
+        let element = tree.element_with_key(&key).unwrap();
+        let render = tree.render_id(element);
+        let children = tree.children(root).unwrap().to_vec();
+        let count = tree.element_count();
+        let outcome = tree.update(root, updated());
+        if duplicate {
+            assert!(
+                matches!(&outcome, Err(TreeError::DuplicateGlobalKey { key: actual, .. }) if *actual == key),
+                "source line {line}: {outcome:?}"
+            );
+            check_old_tree(&mut tree, root, &key, element, &children, count);
+            assert_eq!(tree.parent(element), Some(root));
+        } else {
+            outcome.unwrap();
+            layout(&mut tree);
+            assert_eq!(tree.children(root).unwrap().len(), 2);
+            assert_eq!(tree.element_with_key(&key), Some(element));
+            assert_eq!(tree.parent(element), tree.element_with_key(&Key::Value(1)));
+        }
+        assert_eq!(tree.render_id(element), render);
+        assert_eq!(tree.global_key_count(), 1);
+        tree.verify_invariants().unwrap();
+    }
+}

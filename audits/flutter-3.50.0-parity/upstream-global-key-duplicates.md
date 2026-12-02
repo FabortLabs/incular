@@ -46,3 +46,14 @@ sibling order with the same Stack explanation as Flutter; it neither
 registers partial children on mount nor changes the three live owners on
 update. Seven focused duplicate-key tests and five adjacent notification
 checks passed.
+
+## Direct-to-nested moves
+
+The unchanged :828, :856, :886, and :914 cases passed. The native test
+moves an existing container from a direct Stack child into a different
+keyed sibling. It checks both declaration orders. Removing the old
+declaration preserves the same element and render slots and moves
+the element beneath the intended parent; leaving the old declaration
+rejects the update and preserves the old owner. This delivers one typed
+error for the conflicting update. All eight focused duplicate-key tests
+passed, and the retained tree still satisfies ownership invariants.
