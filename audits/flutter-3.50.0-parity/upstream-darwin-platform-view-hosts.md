@@ -1,0 +1,36 @@
+# UIKit and AppKit view creation and teardown
+
+Reference: Flutter `ab2912035e160d9cad6306df307576da6128ebdb`,
+`packages/flutter/test/widgets/platform_view_test.dart`.
+
+| Behavior | UIKit | AppKit |
+| --- | --- | --- |
+| Create one registered factory instance | :1547 | :2464 |
+| Change factory, replacing only the prior instance | :1611 | :2485 |
+| Unmount after host creation | :1642 | :2516 |
+| Unmount before the host finishes creation | :1660 | :2534 |
+| Retain identity across a compatible keyed tree rebuild | :1681 | :2555 |
+| Preserve StringCodec creation parameters | :1712 | :2586 |
+
+All twelve originals passed unchanged. The Incular fixture mounts real
+UiKitView and AppKitView widgets in a centered 200 × 100 box. Its fake
+host consumes actual typed Create, Place and Dispose commands and sends
+actual Created notifications back to the runtime. It checks that the
+host registry contains exactly the intended factory and view ID,
+placement starts only after acknowledgment, a keyed rebuild produces
+no new operations, and a replacement uses a fresh ID. A late
+acknowledgment cannot wake or restore an unmounted view. The actual
+creation bytes decode to Flutter's “creation parameters.”
+
+Flutter's message channel may defer disposal until creation completes;
+the typed Incular host accepts cancellation of an outstanding creation
+request. The same eventual empty-registry behavior is measured. This
+does not verify a physical UIKit or AppKit host or assert identical
+transport ordering. Both focused native host tests passed.
+
+## Creation failure reporting
+
+The unchanged :1568 reference passes. It also requires the framework's
+error observer to receive the original platform failure code and the
+context “while creating a Darwin platform view.” The lifecycle fixture
+above does not cover that exception path.

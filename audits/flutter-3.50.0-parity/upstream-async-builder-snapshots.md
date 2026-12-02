@@ -69,7 +69,7 @@ All 41 focused native builder and stream checks passed.
 
 The unchanged widgets/async.dart smoke originals registered in
 `async_test.dart:67,73,82` passed. In the Incular fixture a mounted
-FutureBuilder paints text with an explicit LTR direction, first mounting
+FutureBuilder builds text with an explicit LTR direction, first mounting
 the waiting child and then replacing it with `hello` on the next layout
 after completion. The completion has neither error nor stack trace.
 
