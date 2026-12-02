@@ -1,5 +1,6 @@
 use incular_core::{Lerp, Offset, Rect, Size, finite_non_negative};
 use std::{
+    borrow::Cow,
     hash::{Hash, Hasher},
     ops::{Add, AddAssign, Rem, Sub, SubAssign},
 };
@@ -120,6 +121,17 @@ impl EdgeInsets {
     #[must_use]
     pub fn lerp_optional(begin: Option<Self>, end: Option<Self>, t: f32) -> Option<Self> {
         lerp_insets(begin, end, t)
+    }
+
+    /// Preserves the original reference when both endpoints are the same
+    /// value instance. Other inputs use the ordinary nullable interpolation.
+    #[must_use]
+    pub fn lerp_ref<'a>(
+        begin: Option<&'a Self>,
+        end: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        crate::lerp_layout_ref(begin, end, t, Self::lerp_optional)
     }
 
     #[must_use]
@@ -488,6 +500,17 @@ impl EdgeInsetsDirectional {
     #[must_use]
     pub fn lerp_optional(begin: Option<Self>, end: Option<Self>, t: f32) -> Option<Self> {
         lerp_insets(begin, end, t)
+    }
+
+    /// Preserves the original reference when both endpoints are the same
+    /// value instance. Other inputs use the ordinary nullable interpolation.
+    #[must_use]
+    pub fn lerp_ref<'a>(
+        begin: Option<&'a Self>,
+        end: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        crate::lerp_layout_ref(begin, end, t, Self::lerp_optional)
     }
 
     #[must_use]

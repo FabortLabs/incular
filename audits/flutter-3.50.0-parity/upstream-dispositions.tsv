@@ -794,7 +794,7 @@ packages/flutter/test/gestures/tap_and_drag_test.dart	313	Calls tap up when the 
 packages/flutter/test/gestures/tap_and_drag_test.dart	326	Recognizer rejects pointer that is not the primary one (FILO) - before acceptance	paired-match	upstream-tap-and-drag.md
 packages/flutter/test/painting/fractional_offset_test.dart	9	FractionalOffset control test	paired-match	upstream-fractional-offset.md
 packages/flutter/test/painting/fractional_offset_test.dart	26	FractionalOffset.lerp()	paired-match	upstream-fractional-offset.md
-packages/flutter/test/painting/fractional_offset_test.dart	36	FractionalOffset.lerp identical a,b	partial-match	upstream-fractional-offset.md
+packages/flutter/test/painting/fractional_offset_test.dart	36	FractionalOffset.lerp identical a,b	paired-match	upstream-fractional-offset.md
 packages/flutter/test/painting/fractional_offset_test.dart	42	FractionalOffset.fromOffsetAndSize()	paired-match	upstream-fractional-offset.md
 packages/flutter/test/painting/fractional_offset_test.dart	50	FractionalOffset.fromOffsetAndRect()	paired-match	upstream-fractional-offset.md
 packages/flutter/test/widgets/composited_transform_test.dart	123	topLeft	paired-match	upstream-geometry-input-gestures.md#linked-affine-repair
@@ -2061,11 +2061,11 @@ packages/flutter/test/painting/edge_insets_test.dart	572	inflateRRect with zero 
 packages/flutter/test/painting/edge_insets_test.dart	586	deflateRRect with zero insets returns the same RRect	paired-match	upstream-edge-insets.md#independent-axes-in-rounded-borders
 packages/flutter/test/painting/edge_insets_test.dart	600	deflateRRect clamps radius to zero when insets are larger than radius	paired-match	upstream-edge-insets.md#independent-axes-in-rounded-borders
 packages/flutter/test/painting/edge_insets_test.dart	625	inflateRRect and deflateRRect are inverse operations	paired-match	upstream-edge-insets.md#independent-axes-in-rounded-borders
-packages/flutter/test/painting/edge_insets_test.dart	128	EdgeInsets.lerp identical a,b	partial-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
+packages/flutter/test/painting/edge_insets_test.dart	128	EdgeInsets.lerp identical a,b	paired-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
 packages/flutter/test/painting/edge_insets_test.dart	193	EdgeInsets equality	paired-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
 packages/flutter/test/painting/edge_insets_test.dart	234	EdgeInsetsGeometry.lerp(...)	paired-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
-packages/flutter/test/painting/edge_insets_test.dart	297	EdgeInsetsGeometry.lerp identical a,b	partial-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
-packages/flutter/test/painting/edge_insets_test.dart	303	EdgeInsetsDirectional.lerp identical a,b	partial-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
+packages/flutter/test/painting/edge_insets_test.dart	297	EdgeInsetsGeometry.lerp identical a,b	paired-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
+packages/flutter/test/painting/edge_insets_test.dart	303	EdgeInsetsDirectional.lerp identical a,b	paired-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
 packages/flutter/test/painting/edge_insets_test.dart	309	EdgeInsetsGeometry.lerp(normal, ...)	paired-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
 packages/flutter/test/painting/edge_insets_test.dart	322	EdgeInsetsGeometry.lerp(directional, ...)	paired-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
 packages/flutter/test/painting/edge_insets_test.dart	341	EdgeInsetsGeometry.lerp(mixed, ...)	paired-match	upstream-edge-insets.md#mixed-values-resolve-at-layout
@@ -2738,9 +2738,9 @@ packages/flutter/test/animation/listener_helpers_test.dart	17	AnimationLocalList
 packages/flutter/test/animation/animation_controller_test.dart	502	AnimationController error handling	paired-match	upstream-animation-controller-disposal.md#missing-timing-configuration-and-duplicate-disposal
 packages/flutter/test/painting/alignment_test.dart	17	Alignment control test	paired-match	upstream-alignment-geometry.md
 packages/flutter/test/painting/alignment_test.dart	28	Alignment.lerp()	paired-match	upstream-alignment-geometry.md
-packages/flutter/test/painting/alignment_test.dart	38	Alignment.lerp identical a,b	partial-match	upstream-alignment-geometry.md
-packages/flutter/test/painting/alignment_test.dart	44	AlignmentGeometry.lerp identical a,b	partial-match	upstream-alignment-geometry.md
-packages/flutter/test/painting/alignment_test.dart	50	AlignmentDirectional.lerp identical a,b	partial-match	upstream-alignment-geometry.md
+packages/flutter/test/painting/alignment_test.dart	38	Alignment.lerp identical a,b	paired-match	upstream-alignment-geometry.md
+packages/flutter/test/painting/alignment_test.dart	44	AlignmentGeometry.lerp identical a,b	paired-match	upstream-alignment-geometry.md
+packages/flutter/test/painting/alignment_test.dart	50	AlignmentDirectional.lerp identical a,b	paired-match	upstream-alignment-geometry.md
 packages/flutter/test/painting/alignment_test.dart	56	AlignmentGeometry invariants	paired-match	upstream-alignment-geometry.md
 packages/flutter/test/painting/alignment_test.dart	170	AlignmentGeometry.lerp ad hoc tests	paired-match	upstream-alignment-geometry.md
 packages/flutter/test/painting/alignment_test.dart	200	lerp commutes with resolve	paired-match	upstream-alignment-geometry.md

@@ -52,9 +52,11 @@ direction; other values return a typed missing-direction error.
 
 Ten exact pinned cases pair across equality, interpolation, mixed
 operators, diagnostics, factories, and missing direction. The three
-additional Dart identity cases are partial: Rust preserves the value
-when both endpoints match, but a Copy value has no Dart reference
-identity. The authored retained SliverPadding probe verifies that
+additional originals at :128, :297, and :303 now pair through `lerp_ref`:
+the same input reference is returned unchanged, distinct equal values
+return owned data, and two missing endpoints stay absent. Mixed insets
+still retain their physical and logical sides until LTR or RTL resolution.
+The authored retained SliverPadding probe verifies that
 LTR→RTL→LTR moves the same child across x=16,22,16 with y=22 and
 unchanged 58×50 size. The Rust checks also cover existing sliver
 corrections and implicit animations. All 15 focused configuration and

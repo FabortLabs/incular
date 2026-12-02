@@ -1,6 +1,7 @@
 //! Combined physical and direction-relative alignment.
 
 use std::{
+    borrow::Cow,
     fmt,
     hash::{Hash, Hasher},
     ops::{Add, Div, Mul, Neg, Rem, Sub},
@@ -85,6 +86,17 @@ impl AlignmentGeometry {
             (Some(a), None) => Some(a * (1. - t)),
             (Some(a), Some(b)) => Some(a.lerp(&b, t)),
         }
+    }
+
+    /// Preserves the original reference when both endpoints are the same
+    /// value instance. Other inputs use the ordinary nullable interpolation.
+    #[must_use]
+    pub fn lerp_ref<'a>(
+        begin: Option<&'a Self>,
+        end: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        crate::lerp_layout_ref(begin, end, t, Self::lerp_optional)
     }
 
     #[must_use]
@@ -239,6 +251,17 @@ impl Alignment {
         )
     }
 
+    /// Preserves the original reference when both endpoints are the same
+    /// value instance. Other inputs use the ordinary nullable interpolation.
+    #[must_use]
+    pub fn lerp_ref<'a>(
+        begin: Option<&'a Self>,
+        end: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        crate::lerp_layout_ref(begin, end, t, Self::lerp_optional)
+    }
+
     #[must_use]
     pub fn truncating_div(self, divisor: f32) -> Self {
         Self::new(
@@ -258,6 +281,17 @@ impl AlignmentDirectional {
             a.unwrap_or(Self::CENTER)
                 .lerp(&b.unwrap_or(Self::CENTER), t),
         )
+    }
+
+    /// Preserves the original reference when both endpoints are the same
+    /// value instance. Other inputs use the ordinary nullable interpolation.
+    #[must_use]
+    pub fn lerp_ref<'a>(
+        begin: Option<&'a Self>,
+        end: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        crate::lerp_layout_ref(begin, end, t, Self::lerp_optional)
     }
 
     pub fn try_resolve(

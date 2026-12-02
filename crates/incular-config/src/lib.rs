@@ -44,3 +44,19 @@ fn hash_layout_floats<const N: usize>(values: [f32; N], state: &mut impl std::ha
     let bits = values.map(|value| if value == 0. { 0 } else { value.to_bits() });
     std::hash::Hash::hash(&bits, state);
 }
+
+fn lerp_layout_ref<'a, T: Copy>(
+    begin: Option<&'a T>,
+    end: Option<&'a T>,
+    t: f32,
+    lerp: impl FnOnce(Option<T>, Option<T>, f32) -> Option<T>,
+) -> Option<std::borrow::Cow<'a, T>> {
+    use std::borrow::Cow;
+
+    if let (Some(a), Some(b)) = (begin, end)
+        && std::ptr::eq(a, b)
+    {
+        return Some(Cow::Borrowed(a));
+    }
+    lerp(begin.copied(), end.copied(), t).map(Cow::Owned)
+}
