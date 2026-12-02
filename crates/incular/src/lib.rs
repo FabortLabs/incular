@@ -444,6 +444,7 @@ pub mod prelude {
         Shortcuts, ShrinkWrappingViewport, SingleActivator, SingleChildLayoutDelegate,
         SingleChildScrollView, SizeChangedLayoutNotification, SizeChangedLayoutNotifier,
         SizeTransition, SizedBox, SizedOverflowBox, SlideTransition, Sliver, SliverAnimatedGrid,
+        StatusTransitionWidget,
         SliverAnimatedGridController, SliverAnimatedList, SliverAnimatedListController,
         SliverAnimatedOpacity, SliverChildBuilderDelegate, SliverChildDelegate,
         SliverChildListDelegate, SliverConstrainedCrossAxis, SliverConstraints,

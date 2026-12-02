@@ -34,6 +34,7 @@ mod animated_cross_fade;
 mod animated_size;
 mod animated_switcher;
 mod animation_transitions;
+mod status_transition;
 mod app_shell;
 mod asset_bundle;
 mod async_builders;
@@ -189,6 +190,7 @@ pub use animation_transitions::{
     DefaultTextStyleTransition, DualTransitionBuilder, MatrixTransition, PositionedTransition,
     RelativePositionedTransition, RelativeRect, RelativeRectTween, SizeTransition, TweenAnimation,
 };
+pub use status_transition::StatusTransitionWidget;
 pub use app_shell::{
     ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec,
     AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost, AuxiliaryViewOutcome,
