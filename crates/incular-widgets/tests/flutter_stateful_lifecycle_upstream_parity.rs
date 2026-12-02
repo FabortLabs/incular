@@ -151,3 +151,81 @@ fn unmount_releases_owned_builder_capture_and_invalidates_stale_ids() {
     );
     let _ = element(&tree, "replacement");
 }
+
+/// stateful_component_test.dart:12, real decoration output through the flip.
+#[test]
+fn stateful_widget_replaces_decorations_without_reinitializing_its_state() {
+    use incular_core::{Color, ValueNotifier, time::Instant};
+    use incular_rendering::{Brush, PaintCommand};
+    use incular_widgets::{BoxDecoration, DecoratedBox, GlobalKey, UniqueWidget};
+
+    const A: Color = Color::from_argb32(0xffff0000);
+    const B: Color = Color::from_argb32(0xff00ff00);
+    let key = GlobalKey::new();
+    let make = |left, right| {
+        UniqueWidget::new(
+            key,
+            || ValueNotifier::new(true),
+            move |state, _| {
+                let color = if state.value() { left } else { right };
+                Widget::from(DecoratedBox::empty().decoration(BoxDecoration::new().color(color)))
+                    .with_key("selected decoration")
+            },
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let initial = make(A, B);
+    let root = tree
+        .mount(SizedBox::expand().child(initial.clone()).into())
+        .unwrap();
+    let painted = |tree: &mut WidgetTree, color: Color| {
+        pump(tree);
+        tree.update_compositor(Instant::now()).unwrap();
+        let scene = tree.try_paint().unwrap();
+        let colors: Vec<_> = scene
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Rect { color, .. }
+                | PaintCommand::RRect {
+                    brush: Brush::Solid(color),
+                    ..
+                } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(colors, [color]);
+    };
+    painted(&mut tree, A);
+    let state = initial.current_state(&tree).unwrap();
+    let render = tree
+        .render_id(element(&tree, "selected decoration"))
+        .unwrap();
+
+    tree.update(root, SizedBox::expand().child(make(B, A)).into())
+        .unwrap();
+    painted(&mut tree, B);
+    assert!(initial.current_state(&tree).unwrap().same_state(&state));
+    assert_eq!(
+        tree.render_id(element(&tree, "selected decoration")),
+        Some(render)
+    );
+
+    assert!(state.value().set_value(false));
+    painted(&mut tree, A);
+    assert_eq!(
+        tree.render_id(element(&tree, "selected decoration")),
+        Some(render)
+    );
+
+    tree.update(root, SizedBox::expand().child(make(A, B)).into())
+        .unwrap();
+    painted(&mut tree, B);
+    assert!(initial.current_state(&tree).unwrap().same_state(&state));
+    assert!(!state.value().value());
+    assert_eq!(
+        tree.render_id(element(&tree, "selected decoration")),
+        Some(render)
+    );
+    tree.verify_invariants().unwrap();
+}

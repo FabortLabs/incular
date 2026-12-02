@@ -227,3 +227,13 @@ the interior value recomposes translation, rotation, and scale rather
 than interpolating perspective entries. Existing affine Incular callers
 keep their lighter tween type. Four new and 26 adjacent native tests
 passed.
+
+## Stateful widget smoke test
+
+The unchanged `widgets/stateful_component_test.dart:12` passed with
+its original FlipWidget helper. The native fixture swaps the inputs
+of a mounted stateful declaration, flips the live state's selection,
+then swaps the inputs again. Its actual decoration paint runs red,
+green, red, green in the same order. It retains the same typed state
+and decorates the same render object throughout the sequence.
+Four focused native stateful lifecycle tests passed.
