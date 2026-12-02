@@ -68,6 +68,8 @@ fn an_explicit_project_injects_its_factories_instead_of_the_invocation_project()
 
 #[test]
 fn workspace_preparation_finds_custom_library_targets_and_preserves_last_good_output() {
+    use incular_devtools::preview_manifest::PreviewScaffoldInvalidation;
+
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     put(
@@ -113,6 +115,61 @@ fn workspace_preparation_finds_custom_library_targets_and_preserves_last_good_ou
     let next = project.prepare_source_scaffold("sdk", HOST).unwrap();
     assert_eq!(next.cargo, PreviewRegeneration::None);
     assert!(!next.registry_changed);
+
+    let host_dir = project.scaffold_path();
+    // The existing host owns its entrypoint. Regenerating dependency
+    // configuration must not replace either its code or the registry.
+    let host_entry = "pub fn run_preview_host() {}";
+    put(&host_dir, "src/lib.rs", host_entry);
+    let host_manifest = host_dir.join("Cargo.toml");
+    fs::remove_file(&host_manifest).unwrap();
+    let recovered = project.prepare_source_scaffold("sdk", HOST).unwrap();
+    assert_eq!(
+        recovered.cargo,
+        PreviewRegeneration::Scaffold(PreviewScaffoldInvalidation::MissingHostManifest)
+    );
+    assert_eq!(recovered.preview_count, 1);
+    assert!(!recovered.registry_changed);
+    assert_eq!(fs::read_to_string(&recovered.registry_path).unwrap(), bytes);
+    assert_eq!(
+        fs::read_to_string(host_dir.join("src/lib.rs")).unwrap(),
+        host_entry
+    );
+    let metadata =
+        std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .args([
+                "metadata",
+                "--offline",
+                "--no-deps",
+                "--format-version",
+                "1",
+                "--manifest-path",
+            ])
+            .arg(&host_manifest)
+            .output()
+            .unwrap();
+    assert!(
+        metadata.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&metadata.stderr)
+    );
+    let metadata: serde_json::Value = serde_json::from_slice(&metadata.stdout).unwrap();
+    let host_package = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|package| package["name"] == "preview-host")
+        .unwrap();
+    let gallery = host_package["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|dependency| dependency["name"] == "gallery-example")
+        .unwrap();
+    assert_eq!(
+        Path::new(gallery["path"].as_str().unwrap()),
+        root.join("gallery")
+    );
 
     put(
         &root,

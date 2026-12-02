@@ -124,3 +124,20 @@ is not the unchanged Flutter registration or a claim about the
 original startup timeout.
 
 The four focused source-scaffold tests and six watcher tests passed.
+
+## Recover missing generated dependency configuration
+
+Pinned `widget_preview_smoke_test.dart:62` generated a scaffold,
+deleted its .dart_tool directory, and successfully started the same
+preview in Chrome again. That path requires its own package config
+to be restored rather than accidentally reading the parent project's
+config. The fixture passed and reached readiness; the tool emitted a
+temporary incremental-file warning during teardown after readiness.
+
+The native test deletes the generated Cargo manifest while retaining
+the host entrypoint and existing preview registry. Preparation restores
+the manifest without rewriting either source file. Real offline Cargo
+metadata then identifies the restored host's dependency on the correct
+workspace library. All four focused source-scaffold tests passed.
+The recovery behavior is paired, but Dart package resolution output
+and a generated Cargo dependency manifest are different contracts.
