@@ -8393,3 +8393,5 @@ packages/flutter/test/widgets/multichildobject_with_keys_test.dart	79	Building a
 packages/flutter/test/widgets/multichildobject_with_keys_test.dart	104	Updating a MultiChildRenderObjectElement to have children with duplicated keys throws	paired-match	upstream-multichild-keyed-render-order.md
 packages/flutter/test/widgets/parent_data_test.dart	51	ParentDataWidget control test	paired-match	upstream-stack-parent-data.md
 packages/flutter/test/widgets/parent_data_test.dart	373	ParentDataWidget interacts with global keys	paired-match	upstream-stack-parent-data.md
+packages/flutter/test/widgets/parent_data_test.dart	291	ParentDataWidget conflicting data	paired-mismatch	upstream-stack-parent-data.md#incorrect-parenting-and-competing-writers
+packages/flutter/test/widgets/parent_data_test.dart	425	Parent data invalid ancestor	paired-mismatch	upstream-stack-parent-data.md#incorrect-parenting-and-competing-writers

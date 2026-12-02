@@ -6,6 +6,8 @@ mod behavior;
 mod dry_baseline;
 mod flex_measure;
 mod intrinsics;
+#[cfg(debug_assertions)]
+mod parent_data_diagnostics;
 
 use super::rendering::{
     fitted_transform, resolve_transform, transform_around, transform_around_alignment,
@@ -2543,14 +2545,11 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<(), TreeError> {
         let _node_guard = self.guard_render(FramePhase::Layout, id, Some(constraints));
-        let needs = self
-            .render_live(id, "layout render must remain live")
-            .dirty
-            .contains(DirtyFlags::LAYOUT)
-            || self
-                .render_live(id, "retained render must remain live")
-                .constraints
-                != Some(constraints);
+        let node = self.render_live(id, "layout render must remain live");
+        #[cfg(debug_assertions)]
+        self.validate_parent_data_owner(id, node)?;
+        let needs = node.dirty.contains(DirtyFlags::LAYOUT)
+            || node.constraints != Some(constraints);
         #[cfg(debug_assertions)]
         let _profile = self.debug_profile_layouts.then(|| {
             tracing::trace_span!(

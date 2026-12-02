@@ -49,3 +49,25 @@ one build runs per weight update.
 
 The authored Flutter test and 41 focused Incular cases passed. This probe
 does not add an original-registration row.
+
+## Incorrect parenting and competing writers
+
+Pinned Flutter rejects conflicting Positioned writers, a Positioned under
+Row, and an Expanded under Stack even if that Stack itself is inside a Row
+(`parent_data_test.dart:291`, `:425`). The Incular baseline silently
+completed both malformed layouts instead of returning a diagnostic.
+
+Debug layout now checks the real owning render through ordinary builders and
+other parent-data proxies. It rejects both writes to the same parent-data
+type, and supplies the writer, expected type, actual owner/type and
+ownership chain in a structured error. The check precedes a cached layout
+return; the release layout path is unchanged. The mounted test recovers to
+an empty Stack after each failure. Sixty-six focused Incular cases passed,
+including animated positioning, retained decorations and live/dry Flex.
+
+The behavioral rejection now agrees. The original registrations also
+assert the entire Dart wording and Dart-specific ownership context;
+the native diagnostics intentionally use the actual Rust widget chain
+and shorter guidance, so both registrations retain a paired diagnostic
+difference. The arbitrary custom Dart ParentDataWidget subclass cases
+(:201 and :458) remain separate.

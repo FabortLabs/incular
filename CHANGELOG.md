@@ -788,6 +788,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Debug layouts now report conflicting Positioned writers and incompatible
+  Stack/Flex parents instead of silently ignoring their positioning data.
+
 - Row and Column honor a changing Expanded flex returned by an ordinary
   stateful builder without replacing the child.
 
