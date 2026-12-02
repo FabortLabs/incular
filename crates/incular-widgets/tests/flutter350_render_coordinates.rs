@@ -113,3 +113,42 @@ fn local_to_global_with_an_ancestor_excludes_its_outer_centering() {
         Offset::new(375., 275.)
     );
 }
+
+#[test]
+fn positioned_siblings_report_exact_widget_to_view_coordinates_and_inverse() {
+    use incular_config::TextDirection;
+    use incular_widgets::{GlobalKey, Positioned};
+
+    let keys = [GlobalKey::new(), GlobalKey::new()];
+    let children: [Widget; 2] = [
+        Positioned::new(Widget::from(SizedBox::square(10.)).with_key(keys[0]))
+            .top(100.)
+            .left(100.)
+            .into(),
+        Positioned::new(Widget::from(SizedBox::new().width(20.).height(10.)).with_key(keys[1]))
+            .left(100.)
+            .top(200.)
+            .into(),
+    ];
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Stack::new(children)
+            .text_direction(TextDirection::Ltr)
+            .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(BOUNDS)).unwrap();
+    let [a, b] = keys.map(|key| tree.element_with_key(&Key::Global(key)).unwrap());
+    assert_eq!(
+        tree.element_local_to_global(a, Offset::ZERO, None),
+        Ok(Offset::new(100., 100.))
+    );
+    assert_eq!(
+        tree.element_local_to_global(b, Offset::ZERO, None),
+        Ok(Offset::new(100., 200.))
+    );
+    assert_eq!(
+        tree.element_global_to_local(b, Offset::new(110., 205.), None),
+        Ok(Offset::new(10., 5.))
+    );
+}

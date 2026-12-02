@@ -9,10 +9,14 @@ const KEY: Key = Key::Value(350);
 const POINTS: [(f32, f32); 4] = [(0., 0.), (100., 100.), (25., 75.), (50., 50.)];
 
 fn mount(matrix: Matrix4, padding: bool) -> (WidgetTree, ElementId) {
+    // An empty SizedBox has no picture to retain behind a paint transform.
     let leaf = Widget::from(
         SizedBox::new()
             .width(if padding { 80. } else { 100. })
-            .height(100.),
+            .height(100.)
+            .child(incular_widgets::ColoredBox::empty(
+                incular_core::Color::WHITE,
+            )),
     )
     .with_key(KEY);
     let child = if padding {
