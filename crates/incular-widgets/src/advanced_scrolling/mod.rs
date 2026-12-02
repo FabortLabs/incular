@@ -31,7 +31,7 @@ pub use two_dimensional::{
     CacheExtentStyle, ChildVicinity, DiagonalDragBehavior, TwoDimensionalChildDelegate,
     TwoDimensionalChildLayout, TwoDimensionalConfigError, TwoDimensionalConstraints,
     TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable, TwoDimensionalScrollableState,
-    TwoDimensionalViewport, TwoDimensionalViewportLayout,
+    TwoDimensionalViewport, TwoDimensionalViewportLayout, TwoDimensionalViewportParentData,
 };
 pub use signed_wheel::{SignedWheelLayout, SignedWheelViewport};
 pub use wheel::{

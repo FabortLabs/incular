@@ -178,7 +178,7 @@ pub use advanced_scrolling::{
     ScrollbarPainter, ScrollbarPainterStyle, TwoDimensionalChildDelegate,
     TwoDimensionalChildLayout, TwoDimensionalConfigError, TwoDimensionalConstraints,
     TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable, TwoDimensionalScrollableState,
-    TwoDimensionalViewport, TwoDimensionalViewportLayout, WheelChildDelegate, WheelChildLayout,
+    TwoDimensionalViewport, TwoDimensionalViewportLayout, TwoDimensionalViewportParentData, WheelChildDelegate, WheelChildLayout,
     WheelConfigError, WheelLayout, WheelMatrix, WheelProjection,
 };
 pub use advanced_slivers::{

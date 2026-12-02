@@ -6898,7 +6898,7 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	186	throws an e
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	212	shouldRebuild	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	567	shouldRebuild	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1047	Inner Scrollables receive the correct details from TwoDimensionalScrollable	partial-match	upstream-two-dimensional-delegate-and-render-contracts.md
-packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1583	TwoDimensionalViewportParentData	partial-match	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1583	TwoDimensionalViewportParentData	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2254	asserts vicinity is valid when children are asked to build	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2286	asserts that content dimensions have been applied	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2339	asserts the layoutOffset has been set by the subclass	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md

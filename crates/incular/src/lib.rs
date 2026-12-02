@@ -476,7 +476,7 @@ pub mod prelude {
         TweenAnimation, TweenAnimationBuilder, TweenAnimationWidgetBuilder,
         TwoDimensionalChildDelegate, TwoDimensionalChildLayout, TwoDimensionalConstraints,
         TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable,
-        TwoDimensionalViewport, TwoDimensionalViewportLayout, UiCompleter, UiFuture, UiStream,
+        TwoDimensionalViewport, TwoDimensionalViewportLayout, TwoDimensionalViewportParentData, UiCompleter, UiFuture, UiStream,
         UiStreamController, UiStreamSubscription, UnconstrainedBox, UndoHistory, UndoHistoryOptions,
         UndoHistoryValue,
         UnmanagedRestorationScope, View, ViewAnchor, ViewAnchorController, ViewAnchorData,

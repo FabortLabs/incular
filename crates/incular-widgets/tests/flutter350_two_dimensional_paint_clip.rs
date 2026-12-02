@@ -2,13 +2,34 @@ use incular_config::{Clip, Constraints};
 use incular_core::{Color, Offset, Rect, Size, time::Instant};
 use incular_rendering::{LayerKind, PaintCommand};
 use incular_widgets::{
-    ChildVicinity, ScrollController, TwoDimensionalChildDelegate, TwoDimensionalViewport, Widget,
-    internal::WidgetTree,
+    ChildVicinity, ScrollController, TwoDimensionalChildDelegate, TwoDimensionalViewport,
+    TwoDimensionalViewportParentData, Widget, internal::WidgetTree,
 };
 
 const FIRST: Color = Color::BLACK;
 const PARTIAL: Color = Color::rgba(220, 0, 0, 255);
 const CACHE_ONLY: Color = Color::rgba(0, 0, 220, 255);
+
+#[test]
+fn unlaid_parent_data_is_unassigned_and_formats_explicit_offsets() {
+    let empty = TwoDimensionalViewportParentData::default();
+    assert_eq!(empty.vicinity, None);
+    assert_eq!(
+        (empty.layout_offset, empty.paint_offset, empty.visible),
+        (None, None, None)
+    );
+    let data = TwoDimensionalViewportParentData {
+        vicinity: Some(ChildVicinity::new(10, 10)),
+        layout_offset: Some(Offset::new(20., 20.)),
+        paint_offset: Some(Offset::new(20., 20.)),
+        ..empty
+    };
+    assert_eq!(
+        data.to_string(),
+        "vicinity=(xIndex: 10, yIndex: 10); layoutOffset=Offset(20.0, 20.0); paintOffset=Offset(20.0, 20.0); not visible; "
+    );
+    assert_eq!(data.visible, None);
+}
 
 #[test]
 fn viewport_clips_partial_pixels_and_does_not_paint_fully_cached_children() {
@@ -52,6 +73,20 @@ fn viewport_clips_partial_pixels_and_does_not_paint_fully_cached_children() {
             .two_dimensional_child(root, ChildVicinity::new(0, 1))
             .unwrap();
         assert!(tree.render_compositing_layer(cached).is_none());
+        let layout = tree.two_dimensional_layout(root).unwrap();
+        let first_data = layout
+            .child(ChildVicinity::new(0, 0))
+            .unwrap()
+            .parent_data();
+        assert_eq!(first_data.visible, Some(true));
+        assert_eq!(first_data.paint_offset, Some(Offset::ZERO));
+        let cache_data = layout
+            .child(ChildVicinity::new(0, 1))
+            .unwrap()
+            .parent_data();
+        assert_eq!(cache_data.visible, Some(false));
+        assert_eq!(cache_data.paint_offset, Some(Offset::new(0., 200.)));
+        assert_eq!(cache_data.layout_offset, cache_data.paint_offset);
         let commands = display.commands();
         assert_eq!(
             commands.iter().any(

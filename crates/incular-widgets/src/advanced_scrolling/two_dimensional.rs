@@ -822,6 +822,52 @@ pub struct TwoDimensionalChildLayout<T> {
     pub visible: bool,
 }
 
+/// A two-dimensional child's assigned position, or an unlaid snapshot.
+/// Missing coordinates and visibility are represented without a sentinel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TwoDimensionalViewportParentData {
+    pub vicinity: Option<ChildVicinity>,
+    pub layout_offset: Option<Offset>,
+    pub paint_offset: Option<Offset>,
+    pub visible: Option<bool>,
+}
+
+impl std::fmt::Display for TwoDimensionalViewportParentData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("vicinity=")?;
+        match self.vicinity {
+            Some(vicinity) => write!(f, "{vicinity}")?,
+            None => f.write_str("<unassigned>")?,
+        }
+        for (name, offset) in [("layoutOffset", self.layout_offset), ("paintOffset", self.paint_offset)] {
+            write!(f, "; {name}=")?;
+            match offset {
+                Some(offset) => write!(f, "Offset({:.1}, {:.1})", offset.x, offset.y)?,
+                None => f.write_str("null")?,
+            }
+        }
+        if self.visible == Some(true) {
+            f.write_str("; visible; ")
+        } else {
+            f.write_str("; not visible; ")
+        }
+    }
+}
+
+impl<T> TwoDimensionalChildLayout<T> {
+    /// Snapshots the actual layout and paint offsets and whether this child
+    /// intersects the viewport. This does not remeasure or build the child.
+    #[must_use]
+    pub fn parent_data(&self) -> TwoDimensionalViewportParentData {
+        TwoDimensionalViewportParentData {
+            vicinity: Some(self.vicinity),
+            layout_offset: Some(self.layout_offset),
+            paint_offset: Some(self.paint_offset),
+            visible: Some(self.visible),
+        }
+    }
+}
+
 /// A two-dimensional viewport layout result.
 pub struct TwoDimensionalViewportLayout<T> {
     /// Viewport size.
