@@ -405,6 +405,12 @@ the app already owned also keeps its release if selection starts
 mid-gesture. All 34 focused desktop inspector tests passed after this
 authored regression; it adds no upstream registration credit.
 
+The other originals verify moving the controls horizontally in both
+writing directions (:1121/:1166), changing tap behavior while
+selection remains active (:1215), and keeping the buttons above the
+system navigation inset (:1297). Incular has no corresponding
+in-window toolbar, so these four remain reference-only.
+
 ## Invalid window identifiers do not resolve to an inspector tree
 
 The native read-only diagnostics now share one checked window lookup.
@@ -415,17 +421,11 @@ Padding and its child, and that neither failed nor successful reads
 schedule a frame. Eight focused native diagnostics and selection tests
 passed. This is a native boundary regression, not a paired Dart case.
 
-The other originals verify moving the controls horizontally in both
-writing directions (:1121/:1166), changing tap behavior while
-selection remains active (:1215), and keeping the buttons above the
-system navigation inset (:1297). Incular has no corresponding
-in-window toolbar, so these four remain reference-only.
-
 ## Child details follow the live subtree
 
 The pinned :3593 child-details case passed with creation tracking
 disabled. With tracking enabled it failed at :3623 because a Flutter
-property had no valueId. The native authenticated protocol returns
+property had no `valueId`. The native authenticated protocol returns
 the four visible children in order and can read each one's real
 text, explicit direction and laid-out width. It returns typed
 properties on a separate request, not Dart object references.
@@ -443,3 +443,19 @@ has no native counterpart, so the mounted child-detail comparison is
 partial. Pinned :3689 also passed; the Dart fixture walks a cyclic
 custom diagnostic object graph, which Incular's typed property
 transport does not expose. That case remains reference-only.
+
+## Widget identities belong to one live tree
+
+Two simultaneously mounted auxiliary windows can have the same
+retained slots and generations. Their inspector widget tokens now
+also include the complete tree identity without changing the
+two-field wire shape. Details and work counters resolve to the
+selected window; a window's hierarchy rejects another tree's
+widget; closing one window retires only its tokens. The visible
+profiling slot label remains local and unchanged.
+
+The actual two-window regression failed against the baseline and
+passed after the fix. The protocol round trip also preserves the
+full tree and local generation ranges. All 74 focused inspector,
+runtime, property editor and protocol tests passed. This is a native
+window isolation regression, not an extra Flutter registration.

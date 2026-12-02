@@ -1703,6 +1703,56 @@ fn alternating_inspector_picks_are_scoped_to_the_window_that_owns_each_text() {
 }
 
 #[test]
+fn inspector_ids_keep_same_shape_window_trees_distinct() {
+    use incular_devtools_protocol::ErrorCode;
+    use incular_platform::WindowOptions;
+    use incular_widgets::{Center, Text, TextDirection};
+
+    let mut app = Application::new(|_| Widget::box_(Size::new(1., 1.), Color::BLACK)).unwrap();
+    let mut open = |name| {
+        let widget = Center::new(Text::new(name).text_direction(TextDirection::Ltr));
+        let id = app
+            .open_window(WindowOptions::default(), widget.into())
+            .unwrap()
+            .id();
+        frame(&mut app, id);
+        id
+    };
+    let first = open("first auxiliary");
+    let second = open("second auxiliary");
+    let a = label_id(&app, first, "first auxiliary");
+    let b = label_id(&app, second, "second auxiliary");
+    assert_ne!(a, b, "simultaneous trees assign disjoint inspector ids");
+    for (window, node, other, label) in [
+        (first, a, b, "first auxiliary"),
+        (second, b, a, "second auxiliary"),
+    ] {
+        let window = protocol_window(window);
+        let details = app.devtools_node_details(node).unwrap();
+        assert_eq!(details.window, window);
+        assert!(details.properties.iter().any(|property| {
+            property.name == "text" && property.value == DebugValue::Str(label.into())
+        }));
+        assert!(
+            app.devtools_work_counts(window, 32)
+                .unwrap()
+                .iter()
+                .any(|entry| entry.id == node)
+        );
+        assert_eq!(
+            app.devtools_parent_chain(window, other),
+            Err(ErrorCode::StaleId)
+        );
+    }
+    assert!(app.close_window(second));
+    assert_eq!(app.devtools_node_details(b), Err(ErrorCode::StaleId));
+    assert_eq!(
+        app.devtools_node_details(a).unwrap().window,
+        protocol_window(first)
+    );
+}
+
+#[test]
 fn explicit_selection_repeats_without_new_paint_and_rejects_an_invalid_id() {
     use incular_devtools_protocol::{DevWidgetId, ErrorCode};
     use incular_widgets::{Column, Directionality, SizedBox, Text, TextDirection};

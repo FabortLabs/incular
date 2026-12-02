@@ -114,7 +114,7 @@ impl WidgetTree {
         // An element arena slot and generation are already a stable opaque
         // identity.  Reusing a snapshot counter here made every refresh look
         // like a completely new tree and rendered incremental deltas useless.
-        let widget_id = dev_id(id);
+        let widget_id = dev_id(self.tree_id(), id);
 
         if !include_internal && element_is_internal(element) {
             for &child in &element.children {
@@ -134,7 +134,7 @@ impl WidgetTree {
             type_name: element.widget.kind().dev_type_name_widget(),
             key: element.widget.key().map(key_display),
             label: leaf_label(element.widget.kind()),
-            child_ids: children.iter().map(|&child| dev_id(child)).collect(),
+            child_ids: children.iter().map(|&child| dev_id(self.tree_id(), child)).collect(),
             revision: dev_revision(element),
         });
 
@@ -199,11 +199,11 @@ impl WidgetTree {
                 .iter()
                 .map(|&child| {
                     let element = self.dev_elements().get(child.0).ok_or(ErrorCode::StaleId)?;
-                    Ok(inspector_node(child, element))
+                    Ok(inspector_node(self.tree_id(), child, element))
                 })
                 .collect::<Result<_, ErrorCode>>()?;
             path.push(InspectorPathNode {
-                node: inspector_node(id, element),
+                node: inspector_node(self.tree_id(), id, element),
                 children,
                 child_index,
             });
@@ -244,7 +244,7 @@ impl WidgetTree {
                 if result.len() == MAX_SNAPSHOT_NODES {
                     return Err(ErrorCode::InternalError);
                 }
-                result.push(inspector_node(child, element));
+                result.push(inspector_node(self.tree_id(), child, element));
             }
         }
         Ok(result)
@@ -253,16 +253,17 @@ impl WidgetTree {
     /// Resolves an opaque DevTools id to a currently mounted element.  The
     /// generation check rejects stale arena slots after unmount/reuse.
     pub fn devtools_resolve_id(&self, target: DevWidgetId) -> Option<ElementId> {
-        let raw = ArenaId::from_parts(
-            u32::try_from(target.index()).ok()?,
-            u32::try_from(target.generation()).ok()?,
-        );
+        let (tree, slot, generation) = target.retained_tree_parts();
+        if tree != self.tree_id() {
+            return None;
+        }
+        let raw = ArenaId::from_parts(slot, generation);
         self.dev_elements().get(raw).map(|_| ElementId(raw))
     }
 
     /// Opaque DevTools identity for a currently mounted element.
     pub fn devtools_id_for_element(&self, id: ElementId) -> Option<DevWidgetId> {
-        self.element_exists(id).then_some(dev_id(id))
+        self.element_exists(id).then_some(dev_id(self.tree_id(), id))
     }
 
     /// Bounded world bounds from existing retained geometry. The caller owns
@@ -410,7 +411,7 @@ impl WidgetTree {
             .filter_map(|(raw, element)| {
                 let id = ElementId(raw);
                 Some(DevPhaseNode {
-                    id: dev_id(id),
+                    id: dev_id(self.tree_id(), id),
                     bounds: self.element_bounds(id).map(rect_array)?,
                     builds: element.dev.builds,
                     layouts: element.dev.layouts,
@@ -547,8 +548,8 @@ impl WidgetTree {
         );
         let details = self.devtools_layout_details(id, element, constraints, size, content);
         Some(LayoutInspection {
-            node: dev_id(id),
-            parent: element.parent.map(dev_id),
+            node: dev_id(self.tree_id(), id),
+            parent: element.parent.map(|parent| dev_id(self.tree_id(), parent)),
             incoming_constraints: constraints.map(debug_constraints),
             resolved_size: [size.width, size.height],
             local_offset: [offset.x, offset.y],
@@ -725,7 +726,7 @@ impl WidgetTree {
                     })
                     .filter(|extent| extent.is_finite());
                 Some(FlexChildInspection {
-                    node: dev_id(*child_id),
+                    node: dev_id(self.tree_id(), *child_id),
                     index,
                     type_name: child.widget.kind().dev_type_name_widget(),
                     size: [render.size.width, render.size.height],
@@ -808,7 +809,7 @@ impl WidgetTree {
                     _ => (None, None, None, None, None, None),
                 };
                 Some(StackChildInspection {
-                    node: dev_id(*child_id),
+                    node: dev_id(self.tree_id(), *child_id),
                     index,
                     type_name: child.widget.kind().dev_type_name_widget(),
                     bounds: [
@@ -902,8 +903,8 @@ fn property_changes(
     Vec::new()
 }
 
-pub(crate) fn dev_id(id: ElementId) -> DevWidgetId {
-    DevWidgetId::new(u64::from(id.0.index()), u64::from(id.0.generation()))
+pub(crate) fn dev_id(tree: u64, id: ElementId) -> DevWidgetId {
+    DevWidgetId::from_retained_tree(tree, id.0.index(), id.0.generation())
 }
 
 fn per_node_builds(element: &crate::tree::Element) -> u64 {
@@ -1059,10 +1060,10 @@ fn dev_revision(element: &crate::tree::Element) -> u64 {
     }
 }
 
-fn inspector_node(id: ElementId, element: &crate::tree::Element) -> InspectorNode {
+fn inspector_node(tree: u64, id: ElementId, element: &crate::tree::Element) -> InspectorNode {
     let widget = &element.widget;
     InspectorNode {
-        id: dev_id(id),
+        id: dev_id(tree, id),
         type_name: match widget.environment_value::<InspectorScope>() {
             Some(scope) => scope.type_name().into(),
             None => widget.kind().dev_type_name_widget(),

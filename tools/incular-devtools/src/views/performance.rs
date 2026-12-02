@@ -865,7 +865,7 @@ fn ranked_table(
                 gap(8., 1.),
                 ui_text(
                     if known {
-                        format!("#{}", node.index())
+                        format!("#{}", node.arena_slot())
                     } else {
                         String::new()
                     },

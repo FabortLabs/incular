@@ -8,7 +8,7 @@ use crate::tree::WidgetTree;
 use crate::util::truncate;
 use incular_core::{Rect, Transform};
 use incular_devtools_protocol::{
-    CompositorCounters, DevWidgetId, LayerNodeWire, RuntimeDiagnosticsWire, SemanticsCounters,
+    CompositorCounters, LayerNodeWire, RuntimeDiagnosticsWire, SemanticsCounters,
     SemanticsNodeWire, TextCacheCounters, WidgetPipelineCounters, WorkCountEntry,
 };
 use incular_rendering::{LayerId, LayerKind};
@@ -288,7 +288,7 @@ impl WidgetTree {
             .into_iter()
             .take(limit)
             .map(|(raw, element)| WorkCountEntry {
-                id: DevWidgetId::new(u64::from(raw.index()), u64::from(raw.generation())),
+                id: crate::devtools::dev_id(self.tree_id(), crate::tree::ElementId(raw)),
                 type_name: element.widget.kind().dev_type_name_widget(),
                 builds: element.dev.builds,
                 layouts: element.dev.layouts,

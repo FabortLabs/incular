@@ -1,6 +1,24 @@
 use incular_devtools_protocol::*;
 
 #[test]
+fn widget_token_preserves_the_full_tree_and_local_address_on_the_wire() {
+    let tree = u64::MAX - 23;
+    let slot = u32::MAX - 5;
+    let generation = u32::MAX - 11;
+    let id = DevWidgetId::from_retained_tree(tree, slot, generation);
+    let content = serde_json::to_value(id).unwrap();
+    let fields = content.as_object().unwrap();
+    assert_eq!(fields.len(), 2);
+    assert!(fields["index"].is_u64() && fields["generation"].is_u64());
+    let decoded: DevWidgetId = serde_json::from_value(content).unwrap();
+    assert_eq!(decoded.retained_tree_parts(), (tree, slot, generation));
+    assert_eq!(decoded.arena_slot(), slot);
+    assert_eq!(DevWidgetId::new(17, 3).arena_slot(), 17);
+    assert_ne!(id, DevWidgetId::from_retained_tree(tree - (1 << 32), slot, generation));
+    assert_ne!(id, DevWidgetId::from_retained_tree(tree, slot, generation - 1));
+}
+
+#[test]
 fn unbounded_constraints_round_trip_and_decode_existing_target_json() {
     let constraints = DebugValue::Constraints {
         min_width: 0.,

@@ -106,6 +106,31 @@ opaque_id!(DevLayerId);
 opaque_id!(DevSemanticsId);
 opaque_id!(DevSignalId);
 
+impl DevWidgetId {
+    /// Encodes a live tree and its arena address in the existing two-field
+    /// token. The low halves remain the local slot and generation.
+    #[must_use]
+    pub const fn from_retained_tree(tree: u64, slot: u32, generation: u32) -> Self {
+        let high_half = !(u32::MAX as u64);
+        Self::new((tree << 32) | slot as u64, (tree & high_half) | generation as u64)
+    }
+
+    /// Recovers the owning tree, local slot and generation for the target.
+    #[must_use]
+    pub const fn retained_tree_parts(self) -> (u64, u32, u32) {
+        let high_half = !(u32::MAX as u64);
+        let tree = (self.index >> 32) | (self.generation & high_half);
+        (tree, self.arena_slot(), self.generation as u32)
+    }
+
+    /// Local display label only; use the whole token when identifying a
+    /// widget. This also displays an unscoped legacy token's slot correctly.
+    #[must_use]
+    pub const fn arena_slot(self) -> u32 {
+        self.index as u32
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Structured diagnostic values (closed set; no arbitrary JSON).
 // ---------------------------------------------------------------------------

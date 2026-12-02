@@ -1770,11 +1770,8 @@ impl WidgetTree {
         id: ElementId,
         phase: TracePhase,
     ) -> Option<u32> {
-        let raw = id.0;
-        self.deep_trace.as_mut()?.begin(
-            DevWidgetId::new(u64::from(raw.index()), u64::from(raw.generation())),
-            phase,
-        )
+        let target = crate::devtools::dev_id(self.tree_id(), id);
+        self.deep_trace.as_mut()?.begin(target, phase)
     }
 
     #[cfg(feature = "devtools")]
@@ -3244,7 +3241,7 @@ impl WidgetTree {
         if self.dev_overrides.is_empty() {
             return None;
         }
-        let list = self.dev_overrides.get(&crate::devtools::dev_id(id))?;
+        let list = self.dev_overrides.get(&crate::devtools::dev_id(self.tree_id(), id))?;
         let mut widget = incoming.clone();
         let mut changed = false;
         for (name, value) in list {
