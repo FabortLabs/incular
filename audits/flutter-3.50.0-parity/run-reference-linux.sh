@@ -130,6 +130,36 @@ PY
 esac
 [[ -f "$fixture" ]] || { printf 'Unknown test: %s\n' "$fixture" >&2; exit 1; }
 
+# A pre-resolved project avoids package solving for a shallow SDK
+# checkout. Never accept a package config pointing at a different SDK.
+if [[ "$mode" == probe && -v INCULAR_REFERENCE_PROBE_PROJECT ]]; then
+  reference=$(cd -- "$INCULAR_REFERENCE_PROBE_PROJECT" && pwd -P)
+  python3 - "$reference/.dart_tool/package_config.json" "$flutter_root" <<'CONFIG'
+import json
+from pathlib import Path
+import sys
+from urllib.parse import unquote, urljoin, urlsplit
+
+config = Path(sys.argv[1]).resolve()
+root = Path(sys.argv[2]).resolve()
+packages = {p["name"]: p for p in json.loads(config.read_bytes())["packages"]}
+for name in ("flutter", "flutter_test"):
+    uri = urlsplit(urljoin(config.as_uri(), packages[name]["rootUri"]))
+    resolved = Path(unquote(uri.path)).resolve()
+    if uri.scheme != "file" or resolved != root / "packages" / name:
+        raise SystemExit(f"{name} does not point to pinned Flutter: {resolved}")
+CONFIG
+  if [[ -d "$audit/reference-probes/fixtures/${test_file%.dart}" ]]; then
+    printf '%s\n' 'Pre-resolved probe projects do not yet support extra fixture assets.' >&2
+    exit 1
+  fi
+  mkdir -p "$reference/test"
+  cp -- "$fixture" "$reference/test/$test_file"
+  cd "$reference"
+  CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=1 \
+    exec nice -n 12 "$flutter_root/bin/flutter" test --no-pub --concurrency=1 --reporter expanded "test/$test_file"
+fi
+
 scratch_root="$root/.tmp/flutter350-full-audit"
 mkdir -p "$scratch_root"
 scratch=$(mktemp -d "$scratch_root/linux-${mode}-XXXXXXXX")

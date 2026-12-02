@@ -12,35 +12,9 @@ INCULAR_FILTER_ISOLATION_DIR=$(cd -- "$INCULAR_FILTER_ISOLATION_DIR" && pwd -P)
 export INCULAR_FILTER_ISOLATION_DIR WGPU_BACKEND=vulkan
 probe=image_filter_identical_input_test.dart
 if [[ -v INCULAR_FILTER_REFERENCE_PROJECT ]]; then
-  # Reuse an already-resolved Flutter test project, but only if its two
-  # framework packages come from this exact pinned checkout.
-  flutter="$root/.tmp/flutter"
-  [[ $(git -C "$flutter" rev-parse HEAD) == ab2912035e160d9cad6306df307576da6128ebdb ]]
-  reference=$(cd -- "$INCULAR_FILTER_REFERENCE_PROJECT" && pwd -P)
-  python3 - "$reference/.dart_tool/package_config.json" "$flutter" <<'CONFIG'
-import json
-from pathlib import Path
-import sys
-from urllib.parse import unquote, urljoin, urlsplit
-
-config = Path(sys.argv[1]).resolve()
-root = Path(sys.argv[2]).resolve()
-packages = {p["name"]: p for p in json.loads(config.read_bytes())["packages"]}
-for name in ("flutter", "flutter_test"):
-    uri = urlsplit(urljoin(config.as_uri(), packages[name]["rootUri"]))
-    resolved = Path(unquote(uri.path)).resolve()
-    assert uri.scheme == "file" and resolved == root / "packages" / name, (name, resolved)
-CONFIG
-  mkdir -p "$reference/test"
-  cp "$audit/reference-probes/test/$probe" "$reference/test/$probe"
-  (
-    cd "$reference"
-    CI=true FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=1 \
-      nice -n 12 "$flutter/bin/flutter" test --no-pub --concurrency=1 --reporter expanded "test/$probe"
-  )
-else
-  bash "$audit/run-reference-linux.sh" probe "$probe"
+  export INCULAR_REFERENCE_PROBE_PROJECT="$INCULAR_FILTER_REFERENCE_PROJECT"
 fi
+bash "$audit/run-reference-linux.sh" probe "$probe"
 cd "$root"
 nice -n 12 cargo test --locked --offline -j1 -p incular --no-default-features --features vulkan \
   --test flutter350_image_filter_original_pixels capture_filters_with_identical_source_alpha \

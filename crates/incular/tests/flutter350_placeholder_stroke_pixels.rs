@@ -75,3 +75,40 @@ fn placeholder_stroke_crossings_do_not_change_an_isolated_diagonal_span() {
         );
     }
 }
+
+#[test]
+fn capture_the_full_unfiltered_placeholder_images() {
+    use incular_core::Transform as Affine;
+    use incular_widgets::Transform;
+
+    let Some(directory) = std::env::var_os("INCULAR_PLACEHOLDER_RASTER_DIR") else {
+        return;
+    };
+    let directory = std::path::PathBuf::from(directory);
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    for (name, stroke, offset) in [
+        ("thin", 2., Offset::ZERO),
+        ("thick", 4., Offset::ZERO),
+        ("offset", 2., Offset::new(50., 50.)),
+    ] {
+        let root = RepaintBoundary::new(Transform::new(
+            Affine::translation(offset),
+            Placeholder::new().stroke_width(stroke),
+        ));
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(root.into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let image = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!((image.width, image.height), (800, 600));
+        std::fs::write(directory.join(format!("incular_{name}.rgba")), image.rgba8).unwrap();
+    }
+}

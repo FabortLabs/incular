@@ -326,3 +326,35 @@ that the broad cases still downsample once. The comparison establishes
 the center profile, not all pixels near the long stripe's ends.
 All ten focused Vulkan filter tests passed. This authored control
 adds no registration-site credit.
+
+### The original Placeholder's source draw is already different
+
+`replay-placeholder-raster-linux.sh` renders the same 800 × 600
+Placeholder, stroke widths, clip and translation as the original
+scenes, but removes the filter. It compares every raw straight-RGBA
+pixel. The border region excludes diagonal endpoints; the isolated
+diagonal region excludes the border and central crossing.
+
+| Source | Isolated border exact | Diagonal differs / nonzero union | Diagonal support differs | Max diagonal alpha delta |
+| --- | ---: | ---: | ---: | ---: |
+| Width 2 | 2,772 / 2,772 | 4,724 / 6,304 | 788 | 18 |
+| Width 4 | 5,512 / 5,512 | 4,695 / 10,184 | 454 | 16 |
+| Width 2 at (50, 50) | 2,588 / 2,588 | 4,197 / 5,619 | 699 | 27 |
+
+The center crossing adds separate errors, but is not their main
+source. For width 2 and a pixel center 1.5 px from the diagonal,
+Flutter produces alpha 8–11 in the unshifted scene and wgpu produces
+zero. The current wgpu fringe ends 0.5 px outside an isolated edge,
+while a unit pixel's projection onto this diagonal spans 1.4 px.
+An ideal area-integrated strip predicts alpha about 11 there. This
+explains the missing support and suggests where to investigate; it
+does not model the remaining variation in Flutter's measured alpha.
+
+Both engines use the same Placeholder dimensions, path, and default
+color; the axis-aligned rails match byte for byte. Do not tune the
+filter or the widget's border defaults to compensate for this
+diagonal raster differential. The replay requires actual Vulkan
+capture and leaves the original four registrations partial. To use
+an existing package configuration, point
+`INCULAR_REFERENCE_PROBE_PROJECT` to a resolved project using the
+pinned checkout for both Flutter packages.
