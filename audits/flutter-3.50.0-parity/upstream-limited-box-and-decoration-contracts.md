@@ -59,9 +59,8 @@ identity while its delegate switches between rectangle, rounded rectangle,
 oval, and an arbitrary path, then back to rectangle. Thirty-three selected
 native decoration, clipper, and hit-test checks passed.
 
-The original shadow golden (:767) remains partial: see the independent
-WGPU comparison below for actual clip isolation and measured boundary
-differences rather than a claim of full golden equivalence.
+See the WGPU comparisons below for both actual clip isolation and
+measured boundary differences on the original :767 golden.
 
 ## BoxDecoration blend equality and validation repair
 
@@ -208,4 +207,26 @@ golden binding and with production blur enabled. The center red and
 the sharp exterior blue are exact on both renderers; the sampled
 blurred exterior remains translucent and blue. This compares the
 shadow isolation behavior, not full binary identity between different
-blur implementations. The original golden registration remains partial.
+blur implementations. The exact original comparison follows below.
+
+### Original 800×600 Container golden
+
+Ran the unchanged `widgets/container_test.dart:767` on pinned Flutter
+with `--update-goldens`, then again without it. The original viewport
+gives the padded Container a tight 740×540 box; the declared 50×50
+child does not make this the same as the earlier 110×110 control.
+The [generated reference](reference-probes/fixtures/container.clipBehaviour.with.shadow.png)
+was compared against the entire WGPU Vulkan readback with the same
+debug shadow-mask switch. On Incular, toggling the child clip changes
+**zero of 480,000 pixels**, and there is no border or clipped shadow.
+
+Across implementations, **479,559 pixels are exact** and 441 differ.
+Every difference lies within 0.71 device pixels of one of the eight
+rounded antialias arcs; no straight edge, solid interior, or exterior
+region differs. The maximum difference is 51 in a premultiplied channel
+and total absolute premultiplied channel error is 16,618. Unpremultiplied
+RGB can differ by 255 at nearly transparent points, so it is not used
+as the perceptible-error bound. The regression asserts exact equality
+outside the arcs and bounds the remaining corner difference. This is a
+paired raster mismatch, not an unperformed comparison and not an
+exact golden match. All three focused WGPU Container tests passed.

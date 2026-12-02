@@ -25,7 +25,17 @@ fn renderer() -> Option<WgpuRenderer> {
 }
 
 fn capture(renderer: &mut WgpuRenderer, size: (u32, u32), contents: impl Into<Widget>) -> Vec<u8> {
+    capture_with_box_shadow_debug(renderer, size, contents, false)
+}
+
+fn capture_with_box_shadow_debug(
+    renderer: &mut WgpuRenderer,
+    size: (u32, u32),
+    contents: impl Into<Widget>,
+    disable_blur: bool,
+) -> Vec<u8> {
     let mut tree = WidgetTree::new();
+    tree.set_debug_disable_box_shadow_blur(disable_blur);
     let boundary = tree.mount(RepaintBoundary::new(contents).into()).unwrap();
     tree.layout(Constraints::tight(Size::new(size.0 as f32, size.1 as f32)))
         .unwrap();
@@ -173,4 +183,87 @@ fn child_clip_leaves_every_decoration_shadow_pixel_unchanged() {
                 .count()
         );
     }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn original_container_child_clip_keeps_its_whole_shadow() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let scene = |clip| {
+        Padding::all(
+            30.,
+            Container::new()
+                .clip_behavior(clip)
+                .decoration(
+                    BoxDecoration::new()
+                        .border_radius(BorderRadius::circular(30.))
+                        .color(Color::from_argb32(0xfff44336))
+                        .box_shadow([BoxShadow::new(
+                            Color::from_argb32(0xff2196f3),
+                            Offset::ZERO,
+                            20.,
+                            10.,
+                        )]),
+                )
+                .child(SizedBox::square(50.)),
+        )
+    };
+    let clipped =
+        capture_with_box_shadow_debug(&mut renderer, (800, 600), scene(Clip::HardEdge), true);
+    let unclipped =
+        capture_with_box_shadow_debug(&mut renderer, (800, 600), scene(Clip::None), true);
+    assert_eq!(clipped, unclipped, "the empty child's clip altered its decoration");
+    if let Some(path) = std::env::var_os("INCULAR_CONTAINER_ORIGINAL_CAPTURE") {
+        std::fs::write(path, &clipped).unwrap();
+    }
+    let reference = incular_image::ImageHandle::embedded(include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/container.clipBehaviour.with.shadow.png"
+    ))
+    .unwrap();
+    let decoded = reference.decoded();
+    let expected = decoded.pixels();
+    assert_eq!(clipped.len(), expected.len());
+    let near_arc = |x: f32, y: f32, inset: f32| {
+        let radius = 30.;
+        let dx = (x - 400.).abs() - (400. - inset - radius);
+        let dy = (y - 300.).abs() - (300. - inset - radius);
+        dx > 0. && dy > 0. && (dx.hypot(dy) - radius).abs() <= 0.71
+    };
+    let premultiplied = |rgba: &[u8], channel: usize| {
+        if channel == 3 {
+            u32::from(rgba[3])
+        } else {
+            (u32::from(rgba[channel]) * u32::from(rgba[3]) + 127) / 255
+        }
+    };
+    let mut differing = 0;
+    let mut maximum = 0;
+    let mut total = 0;
+    for (index, (actual, expected)) in clipped
+        .chunks_exact(4)
+        .zip(expected.chunks_exact(4))
+        .enumerate()
+    {
+        if actual == expected {
+            continue;
+        }
+        let (x, y) = (index % 800, index / 800);
+        let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+        // No difference is allowed in either shape's solid interior,
+        // along any straight edge, or outside the corner AA fringe.
+        assert!(
+            near_arc(cx, cy, 20.) || near_arc(cx, cy, 30.),
+            "unexpected change at ({x}, {y}): actual {actual:?}, Flutter {expected:?}"
+        );
+        differing += 1;
+        for channel in 0..4 {
+            let diff = premultiplied(actual, channel).abs_diff(premultiplied(expected, channel));
+            maximum = maximum.max(diff);
+            total += diff;
+        }
+    }
+    eprintln!("corner discrepancies: {differing} pixels, premultiplied max {maximum}, sum {total}");
+    assert!(differing <= 480 && maximum <= 54 && total <= 18_000);
 }
