@@ -8530,3 +8530,5 @@ packages/flutter/test/widgets/multi_view_tree_updates_test.dart	12	Widgets in vi
 packages/flutter/test/widgets/multi_view_tree_updates_test.dart	38	Views in ViewCollection update as expected	paired-mismatch	upstream-view-tree-shape.md#retained-text-updates-across-views
 packages/flutter/test/widgets/multi_view_tree_updates_test.dart	92	Views in ViewAnchor update as expected	paired-mismatch	upstream-view-tree-shape.md#retained-text-updates-across-views
 packages/flutter/test/widgets/decorated_sliver_test.dart	117	DecoratedSliver golden test	paired-match	upstream-decorated-sliver.md#original-background-and-foreground-pixels
+packages/flutter/test/widgets/reparent_state_with_layout_builder_test.dart	68	reparent state with layout builder	paired-match	upstream-layout-builder-global-reparent.md
+packages/flutter/test/widgets/reparent_state_with_layout_builder_test.dart	78	Clean then reparent with dependencies	paired-match	upstream-layout-builder-global-reparent.md

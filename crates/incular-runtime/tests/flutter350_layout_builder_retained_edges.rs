@@ -139,3 +139,131 @@ fn a_dirty_stateful_child_keeps_its_identity_when_flipped_in_and_out_of_a_layout
         runtime.tree().verify_invariants().unwrap();
     }
 }
+
+#[test]
+fn a_layout_built_global_child_keeps_mount_state_when_its_parent_is_wrapped() {
+    let created = Rc::new(Cell::new(0));
+    let wrapper = incular_runtime::Signal::new(false);
+    let key = Key::Global(GlobalKey::new());
+    let child = Widget::with_mounted_value(
+        {
+            let created = created.clone();
+            move || created.set(created.get() + 1)
+        },
+        |_, _| SizedBox::new().into(),
+    )
+    .with_key(key.clone());
+    let root = Builder::new({
+        let wrapper = wrapper.clone();
+        move |_| {
+            let child = child.clone();
+            let layout = LayoutBuilder::new(move |_, _| child.clone());
+            if wrapper.get() {
+                SizedBox::new().child(layout).into()
+            } else {
+                layout.into()
+            }
+        }
+    });
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    frame(&mut runtime);
+    let child = runtime.tree().element_with_key(&key).unwrap();
+    let render = runtime.tree().render_id(child).unwrap();
+    assert_eq!(created.get(), 1);
+    for next in [true, false] {
+        wrapper.set(next);
+        frame(&mut runtime);
+        assert_eq!(created.get(), 1);
+        assert_eq!(runtime.tree().element_with_key(&key), Some(child));
+        assert_eq!(runtime.tree().render_id(child), Some(render));
+        runtime.tree().verify_invariants().unwrap();
+    }
+}
+
+#[test]
+fn a_dirty_dependent_moves_out_before_the_layout_builder_runs_again() {
+    use incular_core::Color;
+    use incular_widgets::{ColoredBox, MediaQuery, MediaQueryData};
+
+    let leaf_handle = Rc::<RefCell<Option<StateSetter>>>::default();
+    let layout_handle = Rc::<RefCell<Option<StateSetter>>>::default();
+    let deep_handle = Rc::<RefCell<Option<StateSetter>>>::default();
+    let key = Key::Global(GlobalKey::new());
+    let layout_reads = Rc::new(Cell::new(0));
+    let media_seen = Rc::new(RefCell::new(Vec::new()));
+    let keyed = Widget::from(StatefulBuilder::new({
+        let leaf_handle = leaf_handle.clone();
+        let media_seen = media_seen.clone();
+        move |context, state| {
+            leaf_handle.replace(Some(state));
+            media_seen.borrow_mut().push(MediaQuery::size_of(context));
+            SizedBox::square(10.).into()
+        }
+    }))
+    .with_key(key.clone());
+    let layout_child = Rc::new(RefCell::new(keyed.clone()));
+    let deep_child = Rc::new(RefCell::new(Widget::from(SizedBox::shrink())));
+    let layout: Widget = StatefulBuilder::new({
+        let layout_handle = layout_handle.clone();
+        let layout_reads = layout_reads.clone();
+        let layout_child = layout_child.clone();
+        move |_, state| {
+            layout_handle.replace(Some(state));
+            let child = layout_child.clone();
+            let reads = layout_reads.clone();
+            LayoutBuilder::new(move |_, _| {
+                reads.set(reads.get() + 1);
+                child.borrow().clone()
+            })
+            .into()
+        }
+    })
+    .into();
+    let deep: Widget = StatefulBuilder::new({
+        let deep_handle = deep_handle.clone();
+        let deep_child = deep_child.clone();
+        move |_, state| {
+            deep_handle.replace(Some(state));
+            deep_child.borrow().clone()
+        }
+    })
+    .into();
+    let green = Color::rgba(0, 255, 0, 255);
+    let deep = (0..6).fold(deep, |child, _| ColoredBox::new(green, child).into());
+    let media = MediaQueryData {
+        viewport: Size::new(800., 600.),
+        ..Default::default()
+    };
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        MediaQuery::new(media, Column::new([layout, deep])),
+    );
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    frame(&mut runtime);
+    assert_eq!(layout_reads.get(), 1);
+    let element = runtime.tree().element_with_key(&key).unwrap();
+    let render = runtime.tree().render_id(element).unwrap();
+    let previous_parent = runtime.tree().parent(element).unwrap();
+    let original = leaf_handle.borrow().clone().unwrap();
+    assert!(original.set_state(|| {}));
+    assert!(deep_handle.borrow().as_ref().unwrap().set_state(|| {
+        deep_child.replace(keyed);
+    }));
+    assert!(layout_handle.borrow().as_ref().unwrap().set_state(|| {
+        layout_child.replace(Widget::from(SizedBox::shrink()));
+    }));
+    frame(&mut runtime);
+    assert_eq!(layout_reads.get(), 2);
+    assert_eq!(runtime.tree().element_with_key(&key), Some(element));
+    assert_eq!(runtime.tree().render_id(element), Some(render));
+    assert_ne!(runtime.tree().parent(element), Some(previous_parent));
+    assert!(original.is_mounted());
+    assert!(media_seen.borrow().len() >= 2);
+    assert!(
+        media_seen
+            .borrow()
+            .iter()
+            .all(|size| *size == Size::new(800., 600.))
+    );
+    runtime.tree().verify_invariants().unwrap();
+}
