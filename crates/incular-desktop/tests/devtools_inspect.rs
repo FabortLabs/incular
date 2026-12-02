@@ -573,3 +573,95 @@ fn inspector_pick_keeps_visible_overlaps_and_discards_offstage_and_stale_candida
         "explicit selection still draws its highlight"
     );
 }
+
+#[test]
+fn a_defunct_pick_is_removed_after_rebuild_and_its_id_cannot_reselect_a_replacement() {
+    use incular_devtools_protocol::ErrorCode;
+    use incular_runtime::Signal;
+    use incular_widgets::{Builder, Center};
+
+    let changed = Signal::new(false);
+    let mut app = Application::new({
+        let changed = changed.clone();
+        move |_| {
+            let changed = changed.clone();
+            Center::new(Builder::new(move |_| {
+                let replacement = changed.get();
+                Widget::box_(
+                    Size::new(40., 30.),
+                    if replacement {
+                        Color::BLACK
+                    } else {
+                        Color::WHITE
+                    },
+                )
+                .with_key(if replacement { "b" } else { "a" })
+            }))
+            .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    let point = Offset::new(100., 60.);
+    let old = app.devtools_inspector_candidates(window, point)[0].0;
+    let mut picker = DevToolsState::new(None);
+    picker.begin_inspection(window);
+    assert!(picker.inspect_pointer(&app, window, point, PRESS));
+    assert!(picker.inspect_pointer(&app, window, point, RELEASE));
+    assert!(picker.inspection_candidates().contains(&old));
+
+    let mut selected = DevToolsState::new(None);
+    selected.highlight_node(&app, window, Some(old)).unwrap();
+    assert!(changed.set(true));
+    frame(&mut app, window);
+    picker.frame_update(&app, window);
+    selected.frame_update(&app, window);
+    assert!(!picker.inspection_candidates().contains(&old));
+    assert!(app.devtools_node_details(old).is_err());
+    let mut paint = DisplayList::new();
+    selected.paint_overlay(window, Size::new(200., 120.), &mut paint);
+    assert!(
+        paint.is_empty(),
+        "there is no stale selected-widget outline"
+    );
+    assert_eq!(
+        selected.highlight_node(&app, window, Some(old)),
+        Err(ErrorCode::UnknownId)
+    );
+    let new = app.devtools_inspector_candidates(window, point)[0].0;
+    assert_ne!(new, old);
+    selected.highlight_node(&app, window, Some(new)).unwrap();
+    selected.paint_overlay(window, Size::new(200., 120.), &mut paint);
+    assert!(!paint.is_empty());
+}
+
+#[test]
+fn a_deep_painted_pick_preserves_live_bounds_through_ancestor_transform() {
+    use incular_core::Transform as Affine;
+    use incular_widgets::{Center, Padding, Transform};
+
+    let mut app = Application::new(|_| {
+        let mut scene = Widget::from(Transform::new(
+            Affine::translation(Offset::new(9., 11.)),
+            Center::new(Widget::box_(Size::new(40., 30.), Color::WHITE)),
+        ));
+        for _ in 0..128 {
+            scene = Padding::all(0., scene).into();
+        }
+        scene
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    let results = app.devtools_inspector_candidates(window, Offset::new(100., 67.));
+    assert!(results.len() > 128);
+    let (id, bounds) = results[0];
+    assert_eq!(bounds, [89., 56., 40., 30.]);
+    assert_eq!(
+        app.devtools_window_node_overlay_geometry(window, id)
+            .unwrap()
+            .bounds,
+        bounds,
+    );
+}

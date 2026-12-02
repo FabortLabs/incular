@@ -1723,6 +1723,34 @@ impl WidgetTree {
         }
     }
 
+    /// Composes the paint placement of one child during a top-down
+    /// diagnostic traversal. The ordinary single-node lookup walks upward.
+    #[cfg(feature = "devtools")]
+    pub(super) fn inspector_child_paint_matrix(
+        &self,
+        parent: RenderObjectId,
+        child: RenderObjectId,
+        parent_content_world: incular_core::Matrix4,
+    ) -> incular_core::Matrix4 {
+        use incular_core::Matrix4;
+        if self.view_space_overlay_roots.contains(&child) {
+            return self.render_world_paint_matrix(child);
+        }
+        let node = self.render_live(child, "child of an inspector paint node");
+        if self.sliver_child_has_zero_paint_transform(node, parent) {
+            return Matrix4::ZERO;
+        }
+        parent_content_world.multiply(Matrix4::from_affine(self.render_placement(child, node)))
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(super) fn inspector_content_paint_matrix(
+        &self,
+        id: RenderObjectId,
+    ) -> incular_core::Matrix4 {
+        self.child_content_paint_matrix(id)
+    }
+
     pub(super) fn render_paint_matrix_relative_to_ancestor(
         &self,
         mut id: RenderObjectId,

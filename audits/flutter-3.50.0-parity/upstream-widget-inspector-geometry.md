@@ -87,3 +87,26 @@ sort ahead of larger ones. Normal application input and the quick
 hover path are unchanged. All 15 focused desktop inspector tests passed.
 This does not claim Flutter's modal-route candidate filtering or its
 inspector-specific raster goldens.
+
+## Destroyed candidates and deep paint paths
+
+The unchanged :1818 reference selection test passed. In the native
+fixture, replacing a selected keyed widget removes its old outline
+after layout, removes the dead ID from the on-device candidate list,
+and does not let a request for that ID select its replacement. The
+new widget can be selected normally. The picker checks only the
+candidates belonging to the current window, using the retained arena's
+generational lookup, without reading each candidate's geometry again.
+
+The explicit-pick traversal now passes the composed world matrix down
+each paint edge and carries each result's bounds with its ID. It no
+longer reconstructs the ancestor transform for each visited node or
+each published candidate. An actual 128-wrapper scene verifies the
+picked leaf's dimensions and translated bounds against the individual
+geometry lookup. Hover remains on the cheap existing hit path.
+
+This is partial parity for :1818. Flutter lets the test retain the
+defunct Element and serialize a diagnostic about it; Incular's
+over-the-wire generational ID deliberately stops resolving after the
+element is destroyed. The native test checks safe rejection, but
+does not claim after-disposal diagnostic serialization.

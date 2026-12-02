@@ -8328,3 +8328,4 @@ packages/flutter/test/widgets/slider_tester_test.dart	118	TestSlider clamps valu
 packages/flutter/test/widgets/slider_tester_test.dart	145	TestSlider semantics reflect boundary values correctly	paired-match	upstream-design-neutral-checkbox-slider.md
 packages/flutter/test/widgets/widget_inspector_test.dart	727	WidgetInspector offstage	paired-match	upstream-widget-inspector-geometry.md#offstage-overlays-and-explicit-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	3401	setSelection clears stale overlay candidates	paired-match	upstream-widget-inspector-geometry.md#offstage-overlays-and-explicit-selection
+packages/flutter/test/widgets/widget_inspector_test.dart	1818	defunct selection regression test	partial-match	upstream-widget-inspector-geometry.md#destroyed-candidates-and-deep-paint-paths

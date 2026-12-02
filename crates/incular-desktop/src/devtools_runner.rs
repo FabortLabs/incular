@@ -74,6 +74,7 @@ pub struct DevToolsState {
     pick_capture: Option<incular_platform::WindowId>,
     /// Paint-visible alternatives from the most recent explicit pick.
     inspection_candidates: Vec<DevWidgetId>,
+    inspection_candidate_window: Option<WindowId>,
     /// Hovered element while selecting.
     hover: Option<(DevWidgetId, [f32; 4])>,
     hover_content: Option<[f32; 4]>,
@@ -141,6 +142,7 @@ impl DevToolsState {
     /// Enters Select Widget mode for a platform window.
     pub fn begin_inspection(&mut self, window: incular_platform::WindowId) {
         self.inspection_candidates.clear();
+        self.inspection_candidate_window = None;
         self.select_window = Some(window);
         self.pick_capture = None;
         self.clear_inspection_hover();
@@ -595,6 +597,7 @@ impl DevToolsState {
                 .devtools_window_node_type_name(window, id)
                 .ok_or(ErrorCode::UnknownId)?;
             self.inspection_candidates.clear();
+            self.inspection_candidate_window = None;
             self.highlight = Some(NodeHighlight {
                 window,
                 id,
@@ -651,6 +654,12 @@ impl DevToolsState {
         application: &incular_runtime::Application,
         window: incular_platform::WindowId,
     ) {
+        if self.inspection_candidate_window == Some(window) {
+            application.devtools_retain_live_candidates(window, &mut self.inspection_candidates);
+            if self.inspection_candidates.is_empty() {
+                self.inspection_candidate_window = None;
+            }
+        }
         self.refresh_highlight(application, window);
         self.refresh_layout_bounds(application);
         self.refresh_auxiliary_overlays(application);
@@ -1156,6 +1165,7 @@ impl DevToolsState {
                 let candidates = application.devtools_inspector_candidates(window, point);
                 self.inspection_candidates.clear();
                 self.inspection_candidates.extend(candidates.iter().map(|(id, _)| *id));
+                self.inspection_candidate_window = (!candidates.is_empty()).then_some(window);
                 candidates.first().copied()
             } else {
                 application.devtools_hit_test(window, point)

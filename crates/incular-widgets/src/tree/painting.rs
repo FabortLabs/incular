@@ -2564,15 +2564,16 @@ impl WidgetTree {
     /// This is deliberately separate from pointer hit testing: an ignored
     /// gesture target can still draw and should be inspectable.
     #[cfg(feature = "devtools")]
-    pub fn devtools_inspector_candidates(&self, point: Offset) -> Vec<ElementId> {
-        use incular_core::Point64;
+    pub fn devtools_inspector_candidates(&self, point: Offset) -> Vec<(ElementId, Rect)> {
+        use incular_core::{Matrix4, Point64, Rect64};
 
         enum Walk {
-            Enter(RenderObjectId),
+            Enter(RenderObjectId, Matrix4),
             Exit {
                 element: Option<ElementId>,
                 start: usize,
-                area: f64,
+                size: Size,
+                paint: Matrix4,
                 own_hit: bool,
                 edge: bool,
             },
@@ -2582,11 +2583,11 @@ impl WidgetTree {
             return Vec::new();
         };
         let point = Point64::new(f64::from(point.x), f64::from(point.y));
-        let mut work = vec![Walk::Enter(root)];
+        let mut work = vec![Walk::Enter(root, self.render_world_paint_matrix(root))];
         let mut candidates = Vec::new();
         while let Some(work_item) = work.pop() {
             match work_item {
-                Walk::Enter(id) => {
+                Walk::Enter(id, world) => {
                     let Some(node) = self.renders.get(id.0) else {
                         continue;
                     };
@@ -2599,8 +2600,7 @@ impl WidgetTree {
                     {
                         continue;
                     }
-                    let Some(inverse) = self.render_world_paint_matrix(id).inverse_xy_plane()
-                    else {
+                    let Some(inverse) = world.inverse_xy_plane() else {
                         continue;
                     };
                     let projected = inverse.transform_point(point);
@@ -2626,47 +2626,78 @@ impl WidgetTree {
                     work.push(Walk::Exit {
                         element: self.element_for_render(id),
                         start: candidates.len(),
-                        area: f64::from(node.size.width) * f64::from(node.size.height),
+                        size: node.size,
+                        paint: world,
                         own_hit,
                         edge,
                     });
+                    let parent_content = world.multiply(self.inspector_content_paint_matrix(id));
+                    let child = |child| {
+                        Walk::Enter(
+                            child,
+                            self.inspector_child_paint_matrix(id, child, parent_content),
+                        )
+                    };
                     if let Some(slots) = self.viewport_paint_slots(id, node) {
                         work.extend(
                             slots
                                 .into_iter()
                                 .filter_map(|slot| node.children.get(slot))
                                 .copied()
-                                .map(Walk::Enter),
+                                .map(child),
                         );
                     } else {
                         // Stack traversal is last-in, first-out: topmost
                         // paint children are considered first.
-                        work.extend(
-                            visible_paint_children(node)
-                                .iter()
-                                .copied()
-                                .map(Walk::Enter),
-                        );
+                        work.extend(visible_paint_children(node).iter().copied().map(child));
                     }
                 }
                 Walk::Exit {
                     element,
                     start,
-                    area,
+                    size,
+                    paint,
                     own_hit,
                     edge,
                 } => {
                     if let Some(element) = element
                         && (own_hit || start != candidates.len())
                     {
-                        candidates.push((element, edge, area));
+                        let (width, height) = (f64::from(size.width), f64::from(size.height));
+                        let coefficients = paint.columns();
+                        let w = coefficients[15];
+                        if [
+                            w,
+                            w + coefficients[3] * width,
+                            w + coefficients[7] * height,
+                            w + coefficients[3] * width + coefficients[7] * height,
+                        ]
+                        .iter()
+                        .any(|&weight| !weight.is_finite() || weight <= 0.)
+                        {
+                            continue;
+                        }
+                        let rect = paint.transform_rect(Rect64::new(0., 0., width, height));
+                        let origin = Offset::new(rect.x0 as f32, rect.y0 as f32);
+                        if origin.x.is_finite()
+                            && origin.y.is_finite()
+                            && let Some(size) =
+                                Size::maybe_new(rect.width() as f32, rect.height() as f32)
+                        {
+                            candidates.push((
+                                element,
+                                edge,
+                                width * height,
+                                Rect::from_origin_size(origin, size),
+                            ));
+                        }
                     }
                 }
             }
         }
         // Stable sort retains paint traversal among edges and among equal
         // areas. The primary key is edge priority; other hits sort by area.
-        candidates.sort_by(|(_, edge_a, area_a), (_, edge_b, area_b)| {
+        candidates.sort_by(|(_, edge_a, area_a, _), (_, edge_b, area_b, _)| {
             edge_b.cmp(edge_a).then_with(|| {
                 if *edge_a && *edge_b {
                     std::cmp::Ordering::Equal
@@ -2677,7 +2708,7 @@ impl WidgetTree {
         });
         candidates
             .into_iter()
-            .map(|(element, _, _)| element)
+            .map(|(element, _, _, bounds)| (element, bounds))
             .collect()
     }
 

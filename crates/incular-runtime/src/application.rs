@@ -1206,9 +1206,8 @@ impl Application {
         let tree = record.runtime.tree();
         tree.devtools_inspector_candidates(point)
             .into_iter()
-            .filter_map(|element| {
+            .filter_map(|(element, rect)| {
                 let id = tree.devtools_id_for_element(element)?;
-                let rect = tree.element_bounds(element)?;
                 Some((
                     id,
                     [
@@ -1220,6 +1219,22 @@ impl Application {
                 ))
             })
             .collect()
+    }
+
+    /// Removes destroyed generations from one window's inspector candidates.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_retain_live_candidates(
+        &self,
+        window: WindowId,
+        candidates: &mut Vec<incular_devtools_protocol::DevWidgetId>,
+    ) {
+        let registry = self.registry.borrow();
+        let Some(record) = registry.get(window) else {
+            candidates.clear();
+            return;
+        };
+        let tree = record.runtime.tree();
+        candidates.retain(|&id| tree.devtools_resolve_id(id).is_some());
     }
 
     /// Framework-owned memory/resource inventory.  This is deliberately a
