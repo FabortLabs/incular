@@ -77,3 +77,15 @@ or regeneration. All seven focused project tests passed.
 This is a paired difference for reuse of generated artifacts:
 Flutter runs the actual browser both times; Incular's native
 project scaffold is Cargo-based and has no corresponding launcher.
+
+## HTTP-only web-server startup
+
+The exact pinned :54 integration fixture passed with
+`--web-server`. It selected Web Server, compiled the generated
+preview app, and reported that the entrypoint was being served on
+a loopback HTTP port before orderly exit. This checks actual serving,
+not a mock device-selection line, and does not claim the browser
+debug extension was connected.
+
+Incular has no corresponding preview startup option. This result is
+reference-only and is independent of the real Chrome smoke comparison.
