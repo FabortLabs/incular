@@ -2362,10 +2362,12 @@ impl Sliver for SliverFillViewport {
 
 /// A sliver builder that receives the current sliver constraints during
 /// layout, matching Flutter's `SliverLayoutBuilder` contract.
+#[derive(Clone)]
 pub struct SliverLayoutBuilder {
     builder: SliverLayoutCallback,
 }
 
+#[derive(Clone)]
 enum SliverLayoutCallback {
     Box(SliverLayoutBuilderFn),
     Sliver(NestedSliverLayoutBuilderFn),

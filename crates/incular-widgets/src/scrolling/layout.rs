@@ -4156,6 +4156,7 @@ pub(super) struct NestedLayoutBuilderRenderSliver {
     axis: Axis,
     reverse: bool,
     inner: Box<dyn RenderSliver>,
+    inner_key: Option<WidgetKey>,
     last_constraints: Option<SliverConstraints>,
     revision: u64,
     reduced_motion: bool,
@@ -4175,6 +4176,7 @@ impl NestedLayoutBuilderRenderSliver {
             axis,
             reverse,
             inner: Box::new(EmptyRenderSliver),
+            inner_key: None,
             last_constraints: None,
             revision: 0,
             reduced_motion: false,
@@ -4187,6 +4189,7 @@ impl NestedLayoutBuilderRenderSliver {
             return;
         }
         self.inner = std::mem::replace(&mut previous.inner, Box::new(EmptyRenderSliver));
+        self.inner_key = previous.inner_key.take();
         self.revision = previous.revision;
         if self.controller == previous.controller && Rc::ptr_eq(&self.builder, &previous.builder) {
             self.last_constraints = previous.last_constraints;
@@ -4208,19 +4211,20 @@ impl RenderSliver for NestedLayoutBuilderRenderSliver {
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         if self.last_constraints != Some(constraints) {
-            let mut next = (self.builder)(constraints).create_render_sliver(
-                &self.controller,
-                self.axis,
-                self.reverse,
+            let descriptor = (self.builder)(constraints);
+            let next_key = descriptor.sliver_key().cloned();
+            let mut next = descriptor.create_render_sliver(
+                &self.controller, self.axis, self.reverse,
             );
-            transfer_retained_sliver_state(
-                &mut *next,
-                &mut *self.inner,
-                &mut 0,
-                std::mem::take(&mut self.preserve_anchor_on_rebuild),
-            );
+            let preserve_anchor = std::mem::take(&mut self.preserve_anchor_on_rebuild);
+            // Position alone cannot identify a newly keyed render sliver.
+            // An unrelated key must start with its own geometry and state.
+            if next_key == self.inner_key {
+                transfer_retained_sliver_state(&mut *next, &mut *self.inner, &mut 0, preserve_anchor);
+            }
             next.set_reduced_motion(self.reduced_motion);
             self.inner = next;
+            self.inner_key = next_key;
             self.last_constraints = Some(constraints);
             self.revision = self.revision.checked_add(1).expect("revision exhausted");
         }

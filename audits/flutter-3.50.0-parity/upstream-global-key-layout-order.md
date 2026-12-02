@@ -51,3 +51,15 @@ render slivers, not their box descendants. Incular's existing sliver keys
 identify direct viewport entries for centering; nested render-sliver
 builder results currently have no equivalent mounted GlobalKey handoff.
 A no-throw rendering check that ignores those keys would not validate it.
+
+## Replacing a nested sliver key
+
+A custom pinned Flutter probe confirms that rebuilding with the same
+nested SliverLayoutBuilder key keeps the same render object and cached
+callback result, while replacing the key recreates both. The native
+test reproduced an unwanted cache transfer on the key change, then the
+fix made adoption conditional on compatible nested keys. It preserves
+the viewport attachment, the size of the real child, and the unchanged
+key's cache. All 13 focused native sliver-builder checks passed. The
+upstream :81 cross-builder GlobalKey case remains open; this narrower
+custom comparison does not increment the upstream count.

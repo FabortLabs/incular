@@ -532,3 +532,43 @@ fn changing_the_real_scroll_position_does_not_change_the_sliver_prefix_sum() {
     let third = tree.element_with_key(&Key::Value(2)).unwrap();
     assert_eq!(tree.element_bounds(third).unwrap().origin.y, 200.);
 }
+
+#[test]
+fn a_nested_sliver_builder_reuses_matching_keys_but_rebuilds_a_replacement_key() {
+    let controller = ScrollController::new();
+    let calls = Rc::new(Cell::new(0));
+    let inner = SliverLayoutBuilder::sliver({
+        let calls = calls.clone();
+        move |_| {
+            calls.set(calls.get() + 1);
+            adapter(fixed(210, 100.))
+        }
+    });
+    let scene = |key: u64| {
+        let inner = inner.clone();
+        let outer: Box<dyn Sliver> = Box::new(SliverLayoutBuilder::sliver(move |_| {
+            Box::new(inner.clone().with_key(key))
+        }));
+        viewport(&controller, [outer], false)
+    };
+
+    let mut host = Host::new(scene(1));
+    let settled = calls.get();
+    assert!(settled >= 1);
+    assert_eq!(host.bounds(210).size.height, 100.);
+    let lease = controller.attachment_id();
+    host.change(scene(1));
+    assert_eq!(
+        calls.get(),
+        settled,
+        "a compatible key keeps the cached result"
+    );
+    host.change(scene(2));
+    assert!(
+        calls.get() > settled,
+        "a new key must not inherit the old builder state"
+    );
+    assert_eq!(host.bounds(210).size.height, 100.);
+    assert_eq!(controller.attachment_id(), lease);
+    host.runtime.tree().verify_invariants().unwrap();
+}
