@@ -6,6 +6,8 @@ mod behavior;
 mod dry_baseline;
 mod flex_measure;
 mod intrinsics;
+#[cfg(test)]
+mod layout_builder_invalidation_tests;
 #[cfg(debug_assertions)]
 mod parent_data_diagnostics;
 

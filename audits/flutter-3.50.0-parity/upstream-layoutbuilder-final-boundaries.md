@@ -6,12 +6,24 @@ All six named originals below passed with the pinned Flutter 3.50.0 snapshot via
 | --- | --- |
 | :452 | Paired. The callback reads MediaQuery despite the test title. The native context-aware sliver builder reruns once for the change from 400×300 to 300×400 at unchanged real SliverConstraints. |
 | :490 | Paired. Two native sliver-returning builders receive the same 800×600 constraints and delegate the complete geometry of empty asymmetric padding, including its 6-pixel scroll extent. |
-| :698 | Partial match. Resizing the host ancestor from 800x600 to 700x500 with identical inner 10x10 constraints does not rerun the builder. Replacing the descriptor reruns it even with identical constraints, and a later 20x20 size updates the measured geometry. This does not reproduce manually marking the Flutter render box or count the low-level child layout/resize hooks. |
+| :698 | Paired difference. Direct native parent and leaf layout invalidation, descriptor replacement, and changed constraints reproduce builder counts 1/1/2/2/3 and child layout counts 1/1/1/2/3. Rust's measured leaf does not have Flutter's separate `performResize` hook. |
 | :779 | Paired. A rebuilding layout callback can inspect its still-retained descendant's prior measured size. First build has no such size; second build at the same constraints reads 10×10. |
 | :864 | Paired. The same unbounded Overlay retains a never-laid-out LayoutBuilder entry behind an opaque sizing entry, while two successive runtime hot reassemblies and frames complete without error. |
 | :1007 | Paired. The globally keyed parent and its focused editor survive the same frame that changes the preceding item from 60 to 6000 pixels. Removing focus allows eviction. |
 
 Focused Incular targets: incular-widgets / flutter350_layoutbuilder_dependencies (9 passed); incular-runtime / flutter350_sliver_layoutbuilder_parity (6 passed). No framework changes.
+
+### Direct layout invalidation at equal constraints
+
+The unchanged :698 original passed. The native test uses the real dirty
+queue and records a mounted custom layout callback, not a simulated
+revision. Dirtying the LayoutBuilder at 10×10 reuses the generated child
+and its cached measurement. Replacing the descriptor at 10×10 invokes
+the builder without remeasuring the child. Dirtying just that child lays
+it out once without rebuilding. At 20×20 both run once and its same
+element and render object now measure 20×20. Unlike Flutter's separate
+sized-by-parent resize hook, the native callback measures as part of the
+leaf's requested layout, even when the size is unchanged.
 
 ### Reassemble a never-laid-out entry
 

@@ -5,10 +5,12 @@ use incular_core::{
     PointerSampleMetadata, Rect, Size, time::Instant,
 };
 use incular_runtime::Runtime;
+use incular_scroll::{SliverConstraints, SliverGeometry};
 use incular_widgets::{
     CustomScrollView, Directionality, GestureDetector, MediaQuery, MediaQueryData, Padding,
     ScrollController, SizedBox, Sliver, SliverLayoutBuilder, SliverPadding, SliverToBoxAdapter,
-    TextDirection, Widget, internal::Key,
+    TextDirection, Widget,
+    internal::{Key, RenderSliver, SliverChildId, SliverLayout, SliverScrollDependency},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -20,6 +22,54 @@ const VIEW: Size = Size {
     width: 800.,
     height: 600.,
 };
+
+type GeometrySample = Rc<Cell<Option<(SliverConstraints, SliverGeometry)>>>;
+
+struct RecordGeometry<S>(S, GeometrySample);
+
+impl<S: Sliver> Sliver for RecordGeometry<S> {
+    fn build(&self, scroll: &ScrollController) -> Widget {
+        self.0.build(scroll)
+    }
+
+    fn create_render_sliver(
+        &self,
+        scroll: &ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Box<dyn RenderSliver> {
+        Box::new(RecordLayout(
+            self.0.create_render_sliver(scroll, axis, reverse),
+            self.1.clone(),
+        ))
+    }
+}
+
+struct RecordLayout(Box<dyn RenderSliver>, GeometrySample);
+
+impl RenderSliver for RecordLayout {
+    fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+        let result = self.0.perform_layout(constraints);
+        self.1.set(Some((constraints, result.geometry)));
+        result
+    }
+
+    fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
+        self.0.set_child_extent(child, extent)
+    }
+
+    fn invalidate_child_measurement(&mut self, child: SliverChildId) {
+        self.0.invalidate_child_measurement(child);
+    }
+
+    fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+
+    fn scroll_layout_dependency(&self) -> SliverScrollDependency {
+        self.0.scroll_layout_dependency()
+    }
+}
 fn fixed(key: u64, h: f32) -> Widget {
     Widget::from(SizedBox::new().height(h)).with_key(Key::Value(key))
 }
@@ -185,25 +235,37 @@ fn nested_builder_switches_sliver_type_on_new_constraints_and_skips_identical_on
 
 #[test]
 fn consecutive_builders_see_reduced_remaining_viewport_extent() {
-    let capture = Rc::new(RefCell::new([None, None]));
-    let slivers: Vec<Box<dyn Sliver>> = [6., 20.]
-        .into_iter()
-        .enumerate()
-        .map(|(which, extent)| {
-            let log = capture.clone();
-            Box::new(SliverLayoutBuilder::new(move |c| {
-                log.borrow_mut()[which] = Some((c.cross_axis_extent, c.remaining_paint_extent));
-                fixed(which as u64, extent)
-            })) as Box<dyn Sliver>
-        })
-        .collect();
+    let first = (GeometrySample::default(), GeometrySample::default());
+    let second = (GeometrySample::default(), GeometrySample::default());
+    let make_builder = |insets, samples: &(GeometrySample, GeometrySample)| -> Box<dyn Sliver> {
+        let child_record = samples.1.clone();
+        let builder = SliverLayoutBuilder::sliver(move |_| {
+            Box::new(RecordGeometry(
+                SliverPadding::empty(insets),
+                child_record.clone(),
+            ))
+        });
+        Box::new(RecordGeometry(builder, samples.0.clone()))
+    };
+    let slivers = [
+        make_builder(EdgeInsets::only(1., 2., 3., 4.), &first),
+        make_builder(EdgeInsets::only(5., 7., 11., 13.), &second),
+        adapter(fixed(2, 10.)),
+    ];
     let host = Host::new(viewport(&ScrollController::new(), slivers, false));
-    assert_eq!(*capture.borrow(), [Some((800., 600.)), Some((800., 594.))]);
-    assert_eq!(
-        [host.bounds(0).size.height, host.bounds(1).size.height],
-        [6., 20.]
-    );
-    assert_eq!(host.bounds(1).origin.y, 6.);
+    for ((parent, child), available, extent) in [(first, 600., 6.), (second, 594., 20.)] {
+        let (constraints, geometry) = parent.get().unwrap();
+        assert_eq!(
+            (
+                constraints.cross_axis_extent,
+                constraints.remaining_paint_extent
+            ),
+            (800., available)
+        );
+        assert_eq!(geometry.scroll_extent, extent);
+        assert_eq!(child.get().unwrap(), (constraints, geometry));
+    }
+    assert_eq!(host.bounds(2).origin.y, 26.);
 }
 
 #[test]
@@ -219,21 +281,43 @@ fn stateful_box_adapter_updates_measured_extent_and_scroll_range() {
         }
     });
     let scroll = ScrollController::new();
-    let sliver: Box<dyn Sliver> = Box::new(SliverLayoutBuilder::new(move |_| child.clone()));
+    let geometry = GeometrySample::default();
+    let sliver: Box<dyn Sliver> = Box::new(RecordGeometry(
+        SliverLayoutBuilder::sliver(move |_| adapter(child.clone())),
+        geometry.clone(),
+    ));
     let mut host = Host::new(viewport(&scroll, [sliver], false));
-    let mut results = vec![(host.bounds(1).size, scroll.max_offset())];
-    for (tick, geometry) in [(1, Size::new(100., 200.)), (2, Size::new(900., 900.))] {
-        value.set(geometry);
+    let read = |host: &Host| {
+        let (_, layout) = geometry.get().unwrap();
+        (
+            host.bounds(1).size,
+            layout.scroll_extent,
+            layout.paint_extent,
+            scroll.max_offset(),
+        )
+    };
+    let leaf = host
+        .runtime
+        .tree()
+        .element_with_key(&Key::Value(1))
+        .unwrap();
+    let mut results = vec![read(&host)];
+    for (tick, size) in [(1, Size::new(100., 200.)), (2, Size::new(900., 900.))] {
+        value.set(size);
         revision.set(tick);
         host.frame();
-        results.push((host.bounds(1).size, scroll.max_offset()));
+        results.push(read(&host));
+        assert_eq!(
+            host.runtime.tree().element_with_key(&Key::Value(1)),
+            Some(leaf)
+        );
     }
     assert_eq!(
         results,
         [
-            (Size::new(800., 20.), 0.),
-            (Size::new(800., 200.), 0.),
-            (Size::new(800., 900.), 300.)
+            (Size::new(800., 20.), 20., 20., 0.),
+            (Size::new(800., 200.), 200., 200., 0.),
+            (Size::new(800., 900.), 900., 600., 300.)
         ]
     );
 }
@@ -491,7 +575,11 @@ fn measurable_prefixes(
 #[test]
 fn the_first_laid_out_sliver_observes_zero_preceding_scroll_extent() {
     let record = Rc::new(RefCell::new(vec![None]));
-    let host = Host::new(viewport(&ScrollController::new(), measurable_prefixes(&record), false));
+    let host = Host::new(viewport(
+        &ScrollController::new(),
+        measurable_prefixes(&record),
+        false,
+    ));
     let first = record.borrow()[0].unwrap();
     assert_eq!(first.preceding_scroll_extent, 0.);
     assert_eq!(first.scroll_offset, 0.);
@@ -501,10 +589,17 @@ fn the_first_laid_out_sliver_observes_zero_preceding_scroll_extent() {
 #[test]
 fn three_slivers_accumulate_their_full_preceding_scroll_extents() {
     let record = Rc::new(RefCell::new(vec![None; 3]));
-    let host = Host::new(viewport(&ScrollController::new(), measurable_prefixes(&record), false));
+    let host = Host::new(viewport(
+        &ScrollController::new(),
+        measurable_prefixes(&record),
+        false,
+    ));
     let record = record.borrow();
     assert_eq!(
-        record.iter().map(|item| item.unwrap().preceding_scroll_extent).collect::<Vec<_>>(),
+        record
+            .iter()
+            .map(|item| item.unwrap().preceding_scroll_extent)
+            .collect::<Vec<_>>(),
         [0., 150., 300.],
     );
     assert_eq!(host.bounds(2).origin.y, 300.);
