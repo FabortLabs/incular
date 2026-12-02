@@ -15,6 +15,11 @@ unrequested border when focused. The diagnostics are off by default
 and inert in release builds. They do not change layout, focus, or
 semantic annotations.
 
+A focused release compile exposed a reference to the debug-only
+focus state in the public getter. It now returns `false` in release
+without compiling in or allocating that state. Verified with
+`cargo check --locked --offline -j1 --release -p incular-widgets --lib`.
+
 An authored nested FocusScope control verifies that its regular
 Focus child paints the green primary outline, but the scope itself
 does not paint a second blue outline over it. The pinned reference
