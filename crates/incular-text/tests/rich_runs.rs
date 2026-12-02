@@ -134,3 +134,51 @@ fn a_large_first_span_does_not_inflate_later_lines() {
     assert_eq!(third.top, first.height + second.height);
     assert!((second.baseline - second.top - small_line.lines[0].baseline).abs() < 0.001);
 }
+
+#[test]
+fn direct_rich_layout_scales_each_resolved_font_size_once() {
+    use incular_text::TextScaler;
+
+    fn policy(size: f32) -> f32 {
+        size * size / 10.
+    }
+
+    fn span(root: f32, local: f32) -> TextSpan {
+        TextSpan::new("A")
+            .style(TextStyle::default().font_size(root))
+            .child(TextSpan::new("B"))
+            .child(TextSpan::new("C").style(TextStyle::default().font_size(local)))
+    }
+
+    let mut engine = TextEngine::new();
+    for (scaler, sizes) in [
+        (TextScaler::nonlinear(policy), [10., 10., 40.]),
+        (TextScaler::linear(2.), [20., 20., 40.]),
+    ] {
+        let configured = RichText::new(span(10., 20.)).text_scaler(scaler);
+        let actual = configured.layout(&mut engine, Some(220.));
+        let control = RichText::new(span(sizes[0], sizes[2])).layout(&mut engine, Some(220.));
+        assert_eq!(actual.metrics, control.metrics, "{scaler:?}");
+        assert_eq!(actual.lines.len(), control.lines.len());
+        let actual_line = &actual.lines[0];
+        let control_line = &control.lines[0];
+        assert_eq!(actual_line.width, control_line.width);
+        assert_eq!(actual_line.baseline, control_line.baseline);
+        for offset in 0..3 {
+            assert_eq!(
+                actual_line.selection_spans(offset, offset + 1),
+                control_line.selection_spans(offset, offset + 1),
+                "run {offset} with {scaler:?}",
+            );
+        }
+        assert_eq!(actual.line_caret_positions(0), control.line_caret_positions(0));
+        assert_eq!(
+            configured
+                .flatten()
+                .iter()
+                .map(|run| run.style.size)
+                .collect::<Vec<_>>(),
+            sizes,
+        );
+    }
+}

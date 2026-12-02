@@ -983,10 +983,14 @@ impl RichText {
         self.text.plain_text()
     }
 
+    /// Resolves style inheritance before scaling each run's effective size.
     #[must_use]
     pub fn flatten(&self) -> Vec<StyledTextRun> {
-        self.text
-            .flatten(&TextStyle::default().scaled(self.text_scaler))
+        let mut runs = self.text.flatten(&TextStyle::default());
+        for run in &mut runs {
+            run.style.size = self.text_scaler.scale(run.style.size);
+        }
+        runs
     }
 
     #[must_use]

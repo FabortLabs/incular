@@ -44,3 +44,19 @@ identities and offsets (UTF-8 byte 4 corresponds to Flutter UTF-16 offset 2).
 Typing after the change still inserts at that caret, after the placeholder.
 This is an additional behavioral check for the existing scaling entry,
 not another upstream registration.
+
+## Direct measurement scales resolved text runs
+
+The authored [TextPainter control](reference-probes/test/rich_text_run_scaling_reference_test.dart)
+checks the line size, selection boxes, and caret positions of an explicit
+10 px run, an inheriting run, and an explicit 20 px override. Quadratic
+scaling by size²/10 equals unscaled runs sized 10/10/40; linear 2× equals
+20/20/40. Both controls pass on the pinned Flutter reference.
+
+The public Incular `RichText::layout` previously scaled the default style
+before inheritance, so explicit or inherited sizes overwrote it. In the
+nonlinear regression that measured 25.53×27 instead of 38.17×54 on the
+same native font. Each fully resolved run now scales once, without
+modifying style inheritance. Direct and mounted controls verify the
+resulting selection and caret geometry. All 25 focused native tests
+passed; this adds no upstream registration to the count.

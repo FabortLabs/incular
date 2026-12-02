@@ -147,3 +147,40 @@ fn editable_inline_child_rescales_without_remounting_or_losing_its_editor_select
     let _ = runtime.handle_input(InputEvent::Text("x".into()));
     assert_eq!(controller.text(), "A\u{fffc}xB");
 }
+
+#[test]
+fn mounted_rich_paragraph_scales_text_runs_once() {
+    fn scaler(size: f32) -> f32 {
+        size * size / 10.
+    }
+
+    let span = |large| {
+        TextSpan::new("A")
+            .style(TextStyle::default().font_size(10.))
+            .child(TextSpan::new("B"))
+            .child(TextSpan::new("C").style(TextStyle::default().font_size(large)))
+    };
+    let paragraph = |span, scaler| -> Widget {
+        RichParagraph::new(RichText::new(span).text_scaler(scaler))
+            .text_direction(TextDirection::Ltr)
+            .into()
+    };
+    let measure = |widget| {
+        let mut runtime = Runtime::new(widget).unwrap();
+        runtime
+            .run_frame(Constraints::tight(Size::new(220., 150.)))
+            .unwrap();
+        let tree = runtime.tree();
+        let render = tree.render_id(tree.root().unwrap()).unwrap();
+        let layout = tree.text_layout(render).unwrap();
+        (
+            layout.metrics,
+            (0..3).map(|i| layout.lines[0].selection_spans(i, i + 1)).collect::<Vec<_>>(),
+            layout.line_caret_positions(0).to_vec(),
+        )
+    };
+    assert_eq!(
+        measure(paragraph(span(20.), TextScaler::nonlinear(scaler))),
+        measure(paragraph(span(40.), TextScaler::no_scaling())),
+    );
+}
