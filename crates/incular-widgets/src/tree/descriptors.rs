@@ -71,7 +71,8 @@ impl Default for ImageOptions {
             fit: None,
             repeat: ImageRepeat::NoRepeat,
             alignment: Alignment::CENTER.into(),
-            sampling: ImageSampling::Linear,
+            // Flutter Image, RawImage and RenderImage default to medium.
+            sampling: ImageSampling::LinearMipmap,
             is_anti_alias: false,
             center_slice: None,
             match_text_direction: false,

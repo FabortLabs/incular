@@ -791,6 +791,8 @@ a version and date when publishing.
 
 ### Fixed
 
+- Images default to Medium filtering, matching Flutter when downscaled.
+
 - Declarative application windows can change their root widget type
   without replacing the window or its reactive builder.
 

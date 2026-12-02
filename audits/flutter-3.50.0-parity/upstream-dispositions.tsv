@@ -8431,3 +8431,6 @@ packages/flutter/test/widgets/view_test.dart	305	ancestors of a ViewAnchor see t
 packages/flutter/test/widgets/default_colors_test.dart	24	Default background	paired-match	upstream-default-color-pixels.md
 packages/flutter/test/widgets/default_colors_test.dart	56	Default text color	paired-match	upstream-default-color-pixels.md
 packages/flutter/test/widgets/default_colors_test.dart	91	Default text selection color	paired-match	upstream-default-color-pixels.md
+packages/flutter/test/widgets/image_filter_quality_test.dart	17	Image at default filterQuality	paired-match	upstream-image-filter-quality-pixels.md
+packages/flutter/test/widgets/image_filter_quality_test.dart	21	Image at high filterQuality	paired-match	upstream-image-filter-quality-pixels.md
+packages/flutter/test/widgets/image_filter_quality_test.dart	25	Image at none filterQuality	paired-match	upstream-image-filter-quality-pixels.md
