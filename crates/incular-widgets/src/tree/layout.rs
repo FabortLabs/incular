@@ -673,6 +673,8 @@ impl WidgetTree {
                     RenderKind::Text { .. }
                     | RenderKind::SelectableText { .. }
                     | RenderKind::TextField(_) => true,
+                    RenderKind::CustomLayout { delegate }
+                        if delegate.uses_system_fonts_for_layout() => true,
                     RenderKind::Banner { .. } | RenderKind::SemanticsDebugger { .. } => false,
                     _ => return None,
                 };

@@ -159,6 +159,7 @@ pub struct DelegateCell<D: ?Sized> {
     changed: fn(&dyn Any, &dyn Any) -> bool,
     relayout: Option<LayoutRelayout>,
     relayout_revision: u64,
+    relayout_on_system_font_change: bool,
 }
 
 impl<D: ?Sized> Clone for DelegateCell<D> {
@@ -169,6 +170,7 @@ impl<D: ?Sized> Clone for DelegateCell<D> {
             changed: self.changed,
             relayout: self.relayout.clone(),
             relayout_revision: self.relayout_revision,
+            relayout_on_system_font_change: self.relayout_on_system_font_change,
         }
     }
 }
@@ -202,6 +204,7 @@ impl<D: ?Sized> PartialEq for DelegateCell<D> {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.concrete, &other.concrete)
             && self.relayout_revision == other.relayout_revision
+            && self.relayout_on_system_font_change == other.relayout_on_system_font_change
     }
 }
 
@@ -392,6 +395,14 @@ impl CustomLayoutDelegate {
             Self::ChildSized(layout) => layout.overflow_clip(),
             Self::Flow(delegate) => Some(delegate.clip_behavior),
             _ => None,
+        }
+    }
+
+    pub(crate) fn uses_system_fonts_for_layout(&self) -> bool {
+        match self {
+            Self::Single(delegate) => delegate.relayout_on_system_font_change,
+            Self::Multi(delegate) => delegate.relayout_on_system_font_change,
+            _ => false,
         }
     }
 
@@ -791,9 +802,18 @@ impl CustomSingleChildLayout {
                 concrete: delegate,
                 changed: single_changed::<D>,
                 relayout_revision: 0,
+                relayout_on_system_font_change: false,
             },
             child,
         }
+    }
+    /// Opts in when the delegate sizes content using system fonts. A
+    /// font notification preserves the current layout until the next
+    /// frame's transient phase, then reruns this delegate without rebuilding.
+    #[must_use]
+    pub fn relayout_on_system_font_change(mut self, enabled: bool) -> Self {
+        self.delegate.relayout_on_system_font_change = enabled;
+        self
     }
 }
 
@@ -836,9 +856,18 @@ impl CustomMultiChildLayout {
                 concrete: delegate,
                 changed: multi_changed::<D>,
                 relayout_revision: 0,
+                relayout_on_system_font_change: false,
             },
             children: children.into_iter().map(Into::into).collect(),
         }
+    }
+    /// Opts in when the delegate sizes content using system fonts. A
+    /// font notification preserves the current layout until the next
+    /// frame's transient phase, then reruns this delegate without rebuilding.
+    #[must_use]
+    pub fn relayout_on_system_font_change(mut self, enabled: bool) -> Self {
+        self.delegate.relayout_on_system_font_change = enabled;
+        self
     }
 }
 
@@ -904,6 +933,7 @@ impl Flow {
                     concrete: delegate,
                     changed: flow_paint_changed::<D>,
                     relayout_revision: 0,
+                    relayout_on_system_font_change: false,
                 },
                 relayout: flow_layout_changed::<D>,
                 repaint: None,
