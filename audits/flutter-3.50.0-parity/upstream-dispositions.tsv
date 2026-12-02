@@ -8480,3 +8480,7 @@ packages/flutter/test/widgets/set_state_5_test.dart	30	setState() catches being 
 packages/flutter/test/widgets/did_update_widget_test.dart	9	Can call setState from didUpdateWidget	paired-mismatch	upstream-mounted-state-lifecycle.md
 packages/flutter/test/widgets/init_state_test.dart	31	initState() is called when we are in the tree	paired-mismatch	upstream-mounted-state-lifecycle.md
 packages/flutter/test/widgets/mark_needs_build_test.dart	9	setState can be called from build, initState, didChangeDependencies, and didUpdateWidget	paired-mismatch	upstream-mounted-state-lifecycle.md
+packages/flutter/test/widgets/global_keys_duplicated_test.dart	12	GlobalKey children of one node	paired-match	upstream-global-key-duplicates.md#duplicate-globalobjectkeys-under-identical-and-different-parents
+packages/flutter/test/widgets/global_keys_duplicated_test.dart	30	GlobalKey children of two nodes - A	paired-match	upstream-global-key-duplicates.md#duplicate-globalobjectkeys-under-identical-and-different-parents
+packages/flutter/test/widgets/global_keys_duplicated_test.dart	52	GlobalKey children of two different nodes - B	paired-match	upstream-global-key-duplicates.md#duplicate-globalobjectkeys-under-identical-and-different-parents
+packages/flutter/test/widgets/global_keys_duplicated_test.dart	81	GlobalKey children of two nodes - C	paired-mismatch	upstream-global-key-duplicates.md#duplicate-globalobjectkeys-under-identical-and-different-parents

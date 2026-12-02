@@ -90,3 +90,26 @@ both native StatefulBuilder parents (Dart's fixture calls them _Stateful).
 Ownership invariants still hold after the error. Thirty focused native
 checks passed across duplicate, layout order, generated-subtree and
 ordinary global key cases.
+
+## Duplicate GlobalObjectKeys under identical and different parents
+
+All four unchanged `widgets/global_keys_duplicated_test.dart` registrations
+passed. The native test uses two declarations carrying one allocation
+identity rather than two merely equal values.
+
+- **12:** duplicate siblings are rejected as an ordinary sibling-key
+  conflict, with the Stack and the offending object key in the message.
+- **30:** distinct owners with the same description now produce one
+  shared parent description, instead of two identical list items.
+- **52:** giving just the second parent the key “x” keeps both separate
+  owner descriptions in declaration order.
+- **81:** a real mounted setter cannot acquire a key from a branch that
+  did not relinquish it. The native error names the key, but rejects it
+  before stealing the child. Flutter reports the previous parent did
+  not update after its child was moved. The native owner, parent and
+  render IDs remain intact, and a subsequent valid setter update works.
+
+Native fixture type names and object identity hashes differ from the
+Dart fixture. The printed key now uses its public GlobalObjectKey
+description rather than the internal Rust enum wrapper. All 31 selected
+native checks passed.

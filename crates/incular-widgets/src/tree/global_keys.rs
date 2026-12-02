@@ -424,6 +424,7 @@ fn key_description(key: &Key) -> String {
                 None => format!("[GlobalKey#{short:05x}]"),
             }
         }
+        Key::GlobalObject(key) => key.to_string(),
         Key::Value(value) => format!("[<{value}>]"),
         Key::String(value) => format!("[<'{value}'>]"),
         _ => format!("{key:?}"),
@@ -454,6 +455,9 @@ pub(super) fn static_duplicate_global_key(
 pub(super) fn format_duplicate_global_key(key: &Key, parents: Option<&[String; 2]>) -> String {
     let key = key_description(key);
     match parents {
+        Some([first, second]) if first == second => format!(
+            "Multiple widgets used the same GlobalKey.\nThe key {key} was used by multiple widgets. The parents of those widgets were different widgets that both had the following description:\n  {first}\nA GlobalKey can only be specified on one widget at a time in the widget tree."
+        ),
         Some([first, second]) => format!(
             "Multiple widgets used the same GlobalKey.\nThe key {key} was used by multiple widgets. The parents of those widgets were:\n- {first}\n- {second}\nA GlobalKey can only be specified on one widget at a time in the widget tree."
         ),
