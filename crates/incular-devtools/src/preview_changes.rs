@@ -4,7 +4,10 @@ use std::{
     collections::BTreeSet,
     env, io,
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
+
+use tokio::sync::watch;
 
 /// One preview invalidation delivered by a host file watcher.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,9 +20,16 @@ pub enum PreviewChange {
 
 /// Scope of files that may affect a preview. This handles both new paths and
 /// deletions without reading the changed file. A host supplies actual watch
-/// events; constructing a router does not start a watcher.
+/// events; constructing a router does not start a watcher. Clones can follow
+/// a shared host's refreshed metadata. Explicit configuration on a clone
+/// creates an independent scope.
 #[derive(Clone, Debug)]
 pub struct PreviewChangeRouter {
+    scope: watch::Sender<Arc<PreviewChangeScope>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PreviewChangeScope {
     root: PathBuf,
     manifests: BTreeSet<PathBuf>,
     sources: BTreeSet<PathBuf>,
@@ -29,6 +39,113 @@ pub struct PreviewChangeRouter {
 
 impl PreviewChangeRouter {
     pub(crate) fn for_workspace(
+        scaffold: &Path,
+        root_manifest: &Path,
+        members: &[PathBuf],
+    ) -> io::Result<Self> {
+        Ok(Self::from_scope(PreviewChangeScope::for_workspace(
+            scaffold,
+            root_manifest,
+            members,
+        )?))
+    }
+
+    fn from_scope(scope: PreviewChangeScope) -> Self {
+        Self {
+            scope: watch::channel(Arc::new(scope)).0,
+        }
+    }
+
+    // Explicit caller configuration remains value-like: configuring a clone
+    // should not silently change other consumers' allowlists.
+    fn configure(
+        &mut self,
+        update: impl FnOnce(&mut PreviewChangeScope) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut scope = self.scope.borrow().as_ref().clone();
+        update(&mut scope)?;
+        *self = Self::from_scope(scope);
+        Ok(())
+    }
+
+    // A successful metadata refresh replaces the shared session snapshot,
+    // including removals. A failed refresh never reaches publication.
+    #[cfg(feature = "preview-discovery")]
+    pub(crate) fn publish_scope(&self, router: Self) {
+        let next = router.scope.borrow().clone();
+        self.scope.send_if_modified(|current| {
+            if **current == *next {
+                return false;
+            }
+            *current = next;
+            true
+        });
+    }
+
+    #[cfg(feature = "preview-watch")]
+    pub(crate) fn subscribe(&self) -> watch::Receiver<Arc<PreviewChangeScope>> {
+        self.scope.subscribe()
+    }
+
+    /// Registers a source context for a custom Cargo target directory.
+    pub fn include_source_directory(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
+        self.include_source_directories(std::iter::once(path))
+    }
+
+    pub(crate) fn include_source_directories(
+        &mut self,
+        paths: impl IntoIterator<Item = impl AsRef<Path>>,
+    ) -> io::Result<()> {
+        self.configure(|scope| {
+            for path in paths {
+                let path = PreviewChangeScope::absolute(&scope.root, path.as_ref())?;
+                scope.source_dirs.insert(path);
+            }
+            Ok(())
+        })
+    }
+
+    /// Registers an individual source (for example a custom build script).
+    pub fn include_source_file(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
+        self.configure(|scope| {
+            scope
+                .sources
+                .insert(PreviewChangeScope::absolute(&scope.root, path.as_ref())?);
+            Ok(())
+        })
+    }
+
+    /// Excludes another generated directory, such as a custom target dir.
+    /// Exclusions take priority even within a registered source context.
+    pub fn exclude_directory(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
+        self.configure(|scope| {
+            scope
+                .excluded
+                .insert(PreviewChangeScope::absolute(&scope.root, path.as_ref())?);
+            Ok(())
+        })
+    }
+
+    /// Maps an event into the corresponding invalidation. Relative paths are
+    /// interpreted from the workspace root. The router and watcher use the
+    /// same lexical path namespace without resolving symlinks on each event.
+    #[must_use]
+    pub fn route(&self, path: impl AsRef<Path>) -> Option<PreviewChange> {
+        self.scope.borrow().route(path)
+    }
+
+    /// Delivers only an applicable source or manifest event.
+    pub fn dispatch(&self, path: impl AsRef<Path>, on_change: impl FnOnce(PreviewChange)) -> bool {
+        let Some(event) = self.route(path) else {
+            return false;
+        };
+        on_change(event);
+        true
+    }
+}
+
+impl PreviewChangeScope {
+    fn for_workspace(
         scaffold: &Path,
         root_manifest: &Path,
         members: &[PathBuf],
@@ -70,36 +187,7 @@ impl PreviewChangeRouter {
         Ok(())
     }
 
-    /// Registers a source context for an explicitly configured Cargo target
-    /// directory outside the conventional package source directories.
-    pub fn include_source_directory(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
-        self.source_dirs
-            .insert(Self::absolute(&self.root, path.as_ref())?);
-        Ok(())
-    }
-
-    /// Registers an individual source (for example a custom build script).
-    pub fn include_source_file(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
-        self.sources
-            .insert(Self::absolute(&self.root, path.as_ref())?);
-        Ok(())
-    }
-
-    /// Excludes another generated directory, such as a custom target dir.
-    /// Exclusions take priority even within a registered source context.
-    pub fn exclude_directory(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
-        self.excluded
-            .insert(Self::absolute(&self.root, path.as_ref())?);
-        Ok(())
-    }
-
-    /// Maps an event into the corresponding invalidation. Relative watcher
-    /// paths are interpreted from the workspace root, not the caller's
-    /// current directory. The router and watcher should use the same path
-    /// namespace: paths are normalized lexically, not resolved through
-    /// symlinks on every event.
-    #[must_use]
-    pub fn route(&self, path: impl AsRef<Path>) -> Option<PreviewChange> {
+    pub(crate) fn route(&self, path: impl AsRef<Path>) -> Option<PreviewChange> {
         let path = Self::absolute(&self.root, path.as_ref()).ok()?;
         if self.excluded.iter().any(|dir| path.starts_with(dir)) {
             return None;
@@ -114,15 +202,6 @@ impl PreviewChangeRouter {
             return Some(PreviewChange::Source(path));
         }
         None
-    }
-
-    /// Delivers only an applicable source or manifest event.
-    pub fn dispatch(&self, path: impl AsRef<Path>, on_change: impl FnOnce(PreviewChange)) -> bool {
-        let Some(event) = self.route(path) else {
-            return false;
-        };
-        on_change(event);
-        true
     }
 
     #[cfg(feature = "preview-watch")]

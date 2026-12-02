@@ -381,3 +381,181 @@ async fn a_new_module_is_published_before_the_host_gets_the_reload_request() {
         Some(PreviewExecutionKind::HotReload)
     );
 }
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn moving_a_custom_library_retargets_the_live_watcher_and_reload_coordinator() {
+    use std::time::Duration;
+
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{PreviewReload, PreviewReloadCoordinator, PreviewReloadError},
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use tokio::time::timeout;
+
+    async fn next_matching(
+        watcher: &mut PreviewWatcher,
+        matches: impl Fn(&PreviewWatchUpdate) -> bool,
+    ) -> PreviewWatchUpdate {
+        loop {
+            let update = watcher.next_update().await.unwrap().unwrap();
+            if matches(&update) {
+                return update;
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let manifest = root.join("Cargo.toml");
+    let old_source = root.join("custom_a/lib.rs");
+    let new_source = root.join("custom_b/lib.rs");
+    let unrelated = root.join("src/control.rs");
+    let cargo = |folder| {
+        format!("[package]\nname='moved-preview'\nversion='0.1.0'\n[lib]\npath='{folder}/lib.rs'\n")
+    };
+    let preview = |title| {
+        format!("incular::widget_preview! {{ \"{title}\"; pub fn sample() {{ todo!() }} }}")
+    };
+    put(&root, "Cargo.toml", &cargo("custom_a"));
+    put(&root, "custom_a/lib.rs", &preview("Old location"));
+    put(&root, "custom_b/lib.rs", &preview("New location"));
+    put(&root, "src/control.rs", "pub fn ordinary() {}");
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let (host, startup) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+    let registry = startup.registry_path;
+    assert!(
+        fs::read_to_string(&registry)
+            .unwrap()
+            .contains("Old location")
+    );
+
+    let router = host.change_router().unwrap();
+    let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+    let mut execution = PreviewExecution::new();
+    let requests = execution.requests();
+    assert!(requests.connected());
+    let coordinator = PreviewReloadCoordinator::new(router, host).with_execution_requests(requests);
+
+    put(&root, "replacement.toml", &cargo("custom_b"));
+    fs::rename(root.join("replacement.toml"), &manifest).unwrap();
+    timeout(
+        Duration::from_secs(5),
+        next_matching(&mut watcher, |update| {
+            update == &PreviewWatchUpdate::Change(PreviewChange::Manifest(manifest.clone()))
+        }),
+    )
+    .await
+    .expect("existing watcher reports atomic manifest replacement");
+    assert_eq!(
+        coordinator.handle(&manifest).await.unwrap(),
+        PreviewReload::ManifestRefreshed(manifest.clone())
+    );
+    assert_eq!(
+        timeout(
+            Duration::from_secs(2),
+            execution.perform_next(|operation| {
+                let contents = fs::read_to_string(&registry).unwrap();
+                assert!(contents.contains("New location"));
+                assert!(!contents.contains("Old location"));
+                std::future::ready(operation)
+            }),
+        )
+        .await
+        .unwrap(),
+        Some(PreviewExecutionKind::HotRestart),
+    );
+
+    let applied = timeout(
+        Duration::from_secs(1),
+        next_matching(&mut watcher, |update| {
+            update == &PreviewWatchUpdate::RescanRequired
+        }),
+    )
+    .await
+    .is_ok();
+    put(&root, "custom_b/lib.rs", &preview("Updated new location"));
+    let inspected = coordinator
+        .inspect(&new_source)
+        .await
+        .unwrap()
+        .preview_count();
+    let observed = timeout(
+        Duration::from_secs(2),
+        next_matching(&mut watcher, |update| {
+            update == &PreviewWatchUpdate::Change(PreviewChange::Source(new_source.clone()))
+        }),
+    )
+    .await
+    .is_ok();
+    assert_eq!(
+        (applied, inspected, observed),
+        (true, 1, true),
+        "watch plan revision, coordinator admission, and native filesystem notification",
+    );
+
+    assert!(matches!(
+        coordinator.handle(&new_source).await.unwrap(),
+        PreviewReload::Reloaded { previews, .. } if previews.preview_count() == 1
+    ));
+    assert_eq!(
+        timeout(
+            Duration::from_secs(2),
+            execution.perform_next(|operation| {
+                let contents = fs::read_to_string(&registry).unwrap();
+                assert!(contents.contains("Updated new location"));
+                assert!(!contents.contains("Old location"));
+                std::future::ready(operation)
+            }),
+        )
+        .await
+        .unwrap(),
+        Some(PreviewExecutionKind::HotReload),
+    );
+
+    put(&root, "Cargo.toml", "[broken");
+    assert!(matches!(
+        coordinator.handle(&manifest).await,
+        Err(PreviewReloadError::Manifest(_))
+    ));
+    assert_eq!(
+        coordinator
+            .inspect(&new_source)
+            .await
+            .unwrap()
+            .preview_count(),
+        1,
+        "an invalid replacement must not discard the last good route"
+    );
+    put(&root, "custom_a/lib.rs", &preview("Retired location"));
+    assert_eq!(
+        coordinator.handle(&old_source).await.unwrap(),
+        PreviewReload::Ignored
+    );
+    put(&root, "src/control.rs", "pub fn still_watched() {}");
+    timeout(
+        Duration::from_secs(5),
+        next_matching(&mut watcher, |update| {
+            assert_ne!(
+                update,
+                &PreviewWatchUpdate::Change(PreviewChange::Source(old_source.clone())),
+                "retired custom directories no longer admit source events",
+            );
+            update == &PreviewWatchUpdate::Change(PreviewChange::Source(unrelated.clone()))
+        }),
+    )
+    .await
+    .expect("ordinary source directories remain watched");
+    assert!(
+        timeout(
+            Duration::from_millis(75),
+            execution.perform_next(std::future::ready)
+        )
+        .await
+        .is_err(),
+        "an invalid manifest and the retired path must not request reload or restart",
+    );
+}

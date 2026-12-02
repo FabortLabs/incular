@@ -14,9 +14,9 @@ use notify::{
     Config, ErrorKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
     event::{CreateKind, ModifyKind, RemoveKind},
 };
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 
-use crate::preview_changes::{PreviewChange, PreviewChangeRouter};
+use crate::preview_changes::{PreviewChange, PreviewChangeRouter, PreviewChangeScope};
 
 /// An accepted filesystem notification or a request for a full refresh.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,7 +47,8 @@ struct Overflow {
 /// Watches only registered preview source directories and manifest parents.
 /// There is no application polling loop. Dropping it releases the backend.
 pub struct PreviewWatcher {
-    router: PreviewChangeRouter,
+    scope: Arc<PreviewChangeScope>,
+    routing: watch::Receiver<Arc<PreviewChangeScope>>,
     watcher: RecommendedWatcher,
     installed: BTreeMap<PathBuf, bool>,
     source_directories: BTreeSet<PathBuf>,
@@ -62,8 +63,11 @@ impl PreviewWatcher {
         let (sender, events) = mpsc::channel(128);
         let overflow = Arc::new(Overflow::default());
         let signal = overflow.clone();
+        let mut routing = router.subscribe();
+        let scope = routing.borrow_and_update().clone();
         let mut stream = Self {
-            router,
+            scope,
+            routing,
             watcher: RecommendedWatcher::new(
                 move |event| {
                     if matches!(
@@ -91,6 +95,27 @@ impl PreviewWatcher {
     /// any caller treats the pending event stream as a complete history.
     pub async fn next_update(&mut self) -> Result<Option<PreviewWatchUpdate>, PreviewWatchError> {
         loop {
+            let new_scope = {
+                let scope = self.routing.borrow_and_update();
+                (!Arc::ptr_eq(&self.scope, &scope)).then(|| scope.clone())
+            };
+            if let Some(scope) = new_scope {
+                let old_scope = std::mem::replace(&mut self.scope, scope);
+                if let Err(error) = self.refresh_after_gap() {
+                    self.scope = old_scope;
+                    return Err(error);
+                }
+                self.pending.retain(|change| {
+                    let path = match change {
+                        PreviewChange::Source(path) | PreviewChange::Manifest(path) => path,
+                    };
+                    self.scope.route(path.as_path()).as_ref() == Some(change)
+                });
+                // Files may have changed between metadata publication and
+                // installation of the new OS watches; use the existing
+                // rescan boundary instead of claiming a complete stream.
+                return Ok(Some(PreviewWatchUpdate::RescanRequired));
+            }
             if self.overflow.dropped.swap(false, Ordering::AcqRel) {
                 self.refresh_after_gap()?;
                 return Ok(Some(PreviewWatchUpdate::RescanRequired));
@@ -98,8 +123,10 @@ impl PreviewWatcher {
             if let Some(change) = self.pending.pop_front() {
                 return Ok(Some(PreviewWatchUpdate::Change(change)));
             }
+            let routing_open = self.routing.has_changed().is_ok();
             let event = tokio::select! {
                 biased;
+                _ = self.routing.changed(), if routing_open => continue,
                 _ = self.overflow.signal.notified() => continue,
                 event = self.events.recv() => event,
             };
@@ -142,7 +169,7 @@ impl PreviewWatcher {
             ) {
                 for path in event.paths {
                     if !path.is_dir()
-                        && let Some(change) = self.router.route(path)
+                        && let Some(change) = self.scope.route(path)
                         && !self.pending.contains(&change)
                     {
                         self.pending.push_back(change);
@@ -162,7 +189,7 @@ impl PreviewWatcher {
         let stack = self
             .installed
             .iter()
-            .filter(|(path, _)| self.router.is_source_directory(path))
+            .filter(|(path, _)| self.scope.is_source_directory(path))
             .map(|(path, recursive)| (path.clone(), *recursive))
             .collect();
         self.source_directories = self.collect_source_directories(stack)?;
@@ -170,7 +197,7 @@ impl PreviewWatcher {
     }
 
     fn refresh_source_subtree(&mut self, path: &Path) -> io::Result<bool> {
-        if !self.router.is_source_directory(path) {
+        if !self.scope.is_source_directory(path) {
             return Ok(false);
         }
         let current = self
@@ -221,7 +248,7 @@ impl PreviewWatcher {
                     match entry.file_type() {
                         Ok(kind) if kind.is_dir() => {
                             let child = entry.path();
-                            if self.router.is_source_directory(&child) {
+                            if self.scope.is_source_directory(&child) {
                                 stack.push((child, true));
                             }
                         }
@@ -237,7 +264,7 @@ impl PreviewWatcher {
     }
 
     fn refresh_scope(&mut self) -> Result<bool, PreviewWatchError> {
-        let next = self.router.watch_plan()?;
+        let next = self.scope.watch_plan()?;
         if self.installed == next {
             return Ok(false);
         }

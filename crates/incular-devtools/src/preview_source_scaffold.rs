@@ -194,6 +194,7 @@ pub struct PreviewSourceReloadHost {
     sdk_version: String,
     host_cargo_template: String,
     inputs: SourceInputs,
+    router: PreviewChangeRouter,
 }
 
 impl PreviewSourceReloadHost {
@@ -207,6 +208,7 @@ impl PreviewSourceReloadHost {
         let sdk_version = sdk_version.into();
         let host_cargo_template = host_cargo_template.into();
         let inputs = project.source_inputs(&sdk_version)?;
+        let router = inputs.change_router()?;
         let registry = inputs.registry()?;
         let prepared = inputs.prepare(&host_cargo_template, &registry)?;
         Ok((
@@ -215,30 +217,17 @@ impl PreviewSourceReloadHost {
                 sdk_version,
                 host_cargo_template,
                 inputs,
+                router,
             },
             prepared,
         ))
     }
 
     /// Source and manifest locations for a coordinator or a native watcher.
-    /// Includes custom Cargo library directories in addition to `src`.
-    /// Rebuild the router if a manifest edit changes the watched locations.
+    /// Copies follow successful manifest refreshes for this source host,
+    /// including moves of custom Cargo library directories.
     pub fn change_router(&self) -> Result<PreviewChangeRouter, PreviewSourceScaffoldError> {
-        let mut router = self
-            .inputs
-            .manifest
-            .change_router()
-            .map_err(PreviewSourceScaffoldError::WatchScope)?;
-        for library in self.inputs.libraries.iter() {
-            let directory = library
-                .source
-                .parent()
-                .ok_or(PreviewSourceScaffoldError::InvalidMetadata)?;
-            router
-                .include_source_directory(directory)
-                .map_err(PreviewSourceScaffoldError::WatchScope)?;
-        }
-        Ok(router)
+        Ok(self.router.clone())
     }
 }
 
@@ -270,14 +259,16 @@ impl PreviewReloadHost for PreviewSourceReloadHost {
     async fn refresh_manifest(&mut self, _manifest: &Path) -> Result<(), Self::Error> {
         let project = self.project.clone();
         let sdk_version = self.sdk_version.clone();
-        let (inputs, registry) = tokio::task::spawn_blocking(move || {
+        let (inputs, router, registry) = tokio::task::spawn_blocking(move || {
             let inputs = project.source_inputs(sdk_version)?;
+            let router = inputs.change_router()?;
             let registry = inputs.registry()?;
-            Ok::<_, PreviewSourceScaffoldError>((inputs, registry))
+            Ok::<_, PreviewSourceScaffoldError>((inputs, router, registry))
         })
         .await??;
         inputs.prepare(&self.host_cargo_template, &registry)?;
         self.inputs = inputs;
+        self.router.publish_scope(router);
         Ok(())
     }
 }
@@ -297,6 +288,27 @@ struct SourceInputs {
 }
 
 impl SourceInputs {
+    fn change_router(&self) -> Result<PreviewChangeRouter, PreviewSourceScaffoldError> {
+        let mut router = self
+            .manifest
+            .change_router()
+            .map_err(PreviewSourceScaffoldError::WatchScope)?;
+        let directories = self
+            .libraries
+            .iter()
+            .map(|library| {
+                library
+                    .source
+                    .parent()
+                    .ok_or(PreviewSourceScaffoldError::InvalidMetadata)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        router
+            .include_source_directories(directories)
+            .map_err(PreviewSourceScaffoldError::WatchScope)?;
+        Ok(router)
+    }
+
     fn registry(&self) -> Result<PreviewRegistrySnapshot, PreviewSourceScaffoldError> {
         let mut previews = Vec::new();
         for library in self.libraries.iter() {

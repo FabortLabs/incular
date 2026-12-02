@@ -49,5 +49,28 @@ passed.
 
 This verifies the filesystem-to-registry-to-reload-request path, not
 completion of native host recompilation or appearance of the widget
-in a live window. Watch topology changes, such as moving a custom
-library entry to a new directory, require rebuilding the router.
+in a live window.
+
+## Follow a moved custom Cargo library without restarting the watcher
+
+An authored native test changes the manifest atomically from
+`custom_a/lib.rs` to `custom_b/lib.rs`. The old implementation
+published the new registry and requested `HotRestart`, but the running
+watcher and reload coordinator still admitted only the old path.
+Neither a direct lookup nor a real filesystem edit found the new
+preview.
+
+A successful metadata refresh now publishes one shared routing
+snapshot with the new registry. Source events and inspection recheck
+that snapshot when their serialized request can run. The native
+watcher installs the updated directories, removes retired ones, and
+issues its normal rescan notification to cover the handoff interval.
+A malformed manifest leaves the last good scope in force.
+
+The test observes the new title before `HotRestart`, edits the new
+source through the live watcher, and checks the changed title before
+`HotReload`. An edit in the old directory does not request a reload,
+while conventional source paths stay watched. All 42 focused tests
+across source scaffolding, discovery, reload, IDE, and watcher
+passed. This is native authored coverage only; it does not claim the
+Dart browser restart original or compilation of the new host.
