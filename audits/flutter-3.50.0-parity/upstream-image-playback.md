@@ -108,14 +108,14 @@ last-listener callbacks, explicit removal, and last-good-image
 retention during a later decode failure. All 30 scoped native
 listener/playback tests passed.
 
-The keep-alive original remains partial: both lanes fire the last
-listener callback and keep the decoder without publishing more
-frames. Flutter nevertheless schedules a no-op transient callback
-for a decode already underway; Incular drops its stale completion
-without waking the host. Native deferred initialization, transport,
-and frame errors reach listeners or can be replayed, but the three
-originals testing Flutter's app-global uncaught-error reporter
-remain partial.
+The exact :909 keep-alive original now pairs as a measured difference.
+Both lanes fire the last-listener callback and keep the decoder without
+publishing more frames. Flutter schedules one no-op transient callback
+for a decode already underway; Incular drops its stale completion,
+releases the decoded pixels, and has neither a transient callback nor
+a pending host frame. It requests no third decode. Dropping the final
+keep-alive releases the decoder. The exact Flutter original and 39
+focused native playback and listener cases passed.
 
 Matching live animated memory keys now share one decoder and the same
 image handles across mounts in a window. The active index stores only

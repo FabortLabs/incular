@@ -2936,7 +2936,7 @@ packages/flutter/test/painting/image_stream_test.dart	297	Chunk errors are repor
 packages/flutter/test/painting/image_stream_test.dart	325	getNextFrame future fails	paired-match	upstream-image-playback.md#unhandled-animated-playback-failures
 packages/flutter/test/painting/image_stream_test.dart	771	error handlers can intercept errors	paired-match	upstream-image-playback.md#callback-and-error-lifecycle
 packages/flutter/test/painting/image_stream_test.dart	806	remove and add listener 	paired-match	upstream-image-playback.md#callback-and-error-lifecycle
-packages/flutter/test/painting/image_stream_test.dart	909	Keep alive handles do not drive frames or prevent last listener callbacks	partial-match	upstream-image-playback.md#callback-and-error-lifecycle
+packages/flutter/test/painting/image_stream_test.dart	909	Keep alive handles do not drive frames or prevent last listener callbacks	paired-mismatch	upstream-image-playback.md#callback-and-error-lifecycle
 packages/flutter/test/painting/image_stream_test.dart	985	MultiFrameImageStreamCompleter - one frame image should only be decoded once	paired-match	upstream-image-playback.md#callback-and-error-lifecycle
 packages/flutter/test/semantics/semantics_binding_set_semantics_tree_enabled_1_test.dart	10	setSemanticsTreeEnabled calls when the semantics is enabled before binding initialized	paired-match	upstream-semantics-binding.md#native-tree-activation-handshake
 packages/flutter/test/semantics/semantics_binding_set_semantics_tree_enabled_test.dart	10	SemanticsHandle ensureSemantics calls setSemanticsTreeEnabled	paired-match	upstream-semantics-binding.md#native-tree-activation-handshake
