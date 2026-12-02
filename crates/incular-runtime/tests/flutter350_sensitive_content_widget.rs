@@ -504,3 +504,108 @@ fn replacement_native_baseline_withdraws_queued_and_dispatched_replies() {
     );
     assert!(display_list_paints_text(&pump(&mut app)));
 }
+
+/// sensitive_content_host_test.dart:1787, :1829, :1871, :1914.
+/// Two scopes that mount in the same retained transaction contribute their
+/// policies atomically. Flutter briefly sends NotSensitive before the
+/// second registration; Incular does not issue that weaker operation.
+#[test]
+fn simultaneous_siblings_skip_the_intermediate_weaker_native_policy() {
+    use ContentSensitivity::{AutoSensitive as A, NotSensitive as N, Sensitive as S};
+    use incular_core::Color;
+    use incular_text::TextStyle;
+    use incular_widgets::Column;
+
+    const EDITED: Color = Color::rgba(90, 120, 230, 255);
+    const UNCHANGED: Color = Color::rgba(210, 80, 110, 255);
+    let leaf = |text: &'static str, ink| {
+        Widget::from(
+            Text::new(text)
+                .text_direction(TextDirection::Ltr)
+                .style(TextStyle::new().color(ink)),
+        )
+    };
+    let paints = |list: &DisplayList, ink| {
+        list.commands()
+            .iter()
+            .any(|command| matches!(command, PaintCommand::GlyphRun { color, .. } if *color == ink))
+    };
+    for (line, sibling, changed) in [(1787, S, S), (1829, S, A), (1871, A, S), (1914, A, A)] {
+        let policy = Signal::new(N);
+        let app = Application::new({
+            let policy = policy.clone();
+            move |_| {
+                Builder::new({
+                    let policy = policy.clone();
+                    move |_| {
+                        Column::new([
+                            Widget::from(SensitiveContent::with_sensitivity(
+                                policy.get(),
+                                leaf("edited", EDITED),
+                            ))
+                            .with_key(101u64),
+                            Widget::from(SensitiveContent::with_sensitivity(
+                                sibling,
+                                leaf("unchanged", UNCHANGED),
+                            ))
+                            .with_key(102u64),
+                        ])
+                        .into()
+                    }
+                })
+                .into()
+            }
+        })
+        .unwrap();
+        let (mut app, mut backend) = configure_supported_policy_window(app);
+        let initial = pump(&mut app);
+        assert!(paints(&initial, EDITED), "line {line}, neutral first child");
+        if sibling == S {
+            assert!(
+                !paints(&initial, UNCHANGED),
+                "line {line}, await protection"
+            );
+            let request = one_request(&mut app, S);
+            backend.apply(S);
+            assert_eq!(
+                acknowledge(&mut app, &request, Ok(())),
+                NativeOperationCompletionStatus::Completed
+            );
+            assert!(paints(&pump(&mut app), UNCHANGED));
+        } else {
+            assert!(
+                paints(&initial, UNCHANGED),
+                "line {line}, baseline already matches"
+            );
+        }
+        assert!(native_requests(&mut app).is_empty(), "line {line}");
+
+        policy.set(changed);
+        let update = pump(&mut app);
+        assert!(
+            paints(&update, UNCHANGED),
+            "line {line}, established child stays"
+        );
+        if sibling == A && changed == S {
+            assert!(
+                !paints(&update, EDITED),
+                "line {line}, upgraded child must wait"
+            );
+            let request = one_request(&mut app, S);
+            backend.apply(S);
+            assert_eq!(
+                acknowledge(&mut app, &request, Ok(())),
+                NativeOperationCompletionStatus::Completed
+            );
+        } else {
+            assert!(paints(&update, EDITED), "line {line}");
+        }
+        let final_frame = pump(&mut app);
+        assert!(paints(&final_frame, EDITED) && paints(&final_frame, UNCHANGED));
+        assert_eq!(backend.current(), sibling.max(changed));
+        assert!(
+            native_requests(&mut app).is_empty(),
+            "line {line}, no duplicate"
+        );
+    }
+}

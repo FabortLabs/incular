@@ -32,10 +32,9 @@ unsupported responses for explicitly requested operations.
 
 The second original-matrix run covers all 18 keyed changes at lines
 1343–1995, with one unchanged sibling in each mounted case. Four cases
-(1787, 1829, 1871, 1914) are partial because Flutter briefly emits its
-first weaker registration on initial mount, whereas Incular sends only
-the final window policy. The other 14 were paired, checking both the
-resulting policy and the complete command sequence.
+(1787, 1829, 1871, 1914) originally compared only a subset of the managed
+behavior; the exact command and visibility comparison is now below. The
+other 14 matched both the policy and the command sequence.
 
 Incular now maintains policy counts at mount, update, and unmount instead
 of scanning every live element during frame submission. A focused regression
@@ -91,3 +90,18 @@ its caller drops the future. Replacing a native baseline retires the old
 queued or dispatched registration; a late reply cannot unhide the child.
 The 12 widget cases, six supporting runtime cases and seven general
 native-operation cases passed.
+
+## Atomic managed siblings
+
+Four unchanged originals (:1787, :1829, :1871, :1914) passed. The
+supporting-host Incular fixture mounts the same ordered pair
+(NotSensitive first) and applies the same keyed update with AutoSensitive
+as the starting window policy. Flutter emits NotSensitive before registering
+the second sibling; Incular instead commits the two mounted siblings'
+most protective setting as one transaction. Its command sequence is
+Sensitive, Sensitive, Sensitive (only after the update), and no command,
+respectively. The final settings agree, the unchanged sibling stays visible
+during each policy update, and the upgraded child's glyphs are absent while
+new protection is pending. No duplicate or transient weaker command is
+sent. These are paired mismatches for the exact native command sequence,
+not regressions to reproduce by adding a weaker transient policy.
