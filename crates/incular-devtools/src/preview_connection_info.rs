@@ -67,6 +67,7 @@ impl PreviewConnectionInfo<'_> {
 
     /// Writes the complete generated module under this scaffold. Readers
     /// never observe a partially written source file when settings change.
+    /// Managed scaffold paths may not be symlinks or unexpected file kinds.
     pub fn write(&self, scaffold: &Path) -> Result<PathBuf, PreviewConnectionInfoError> {
         let source = self.render()?;
         let path = scaffold.join(Self::RELATIVE_PATH);
@@ -75,6 +76,38 @@ impl PreviewConnectionInfo<'_> {
             path: path.clone(),
             source,
         };
+        let source_dir = scaffold.join("src");
+        for (entry, directory) in [
+            (scaffold, true),
+            (source_dir.as_path(), true),
+            (parent, true),
+            (path.as_path(), false),
+        ] {
+            match fs::symlink_metadata(entry) {
+                Ok(metadata)
+                    if if directory {
+                        metadata.is_dir()
+                    } else {
+                        metadata.is_file()
+                    } => {}
+                Ok(_) => {
+                    return Err(PreviewConnectionInfoError::Io {
+                        path: entry.to_path_buf(),
+                        source: io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "preview connection paths must not be symlinks or unexpected file types",
+                        ),
+                    });
+                }
+                Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+                Err(source) => {
+                    return Err(PreviewConnectionInfoError::Io {
+                        path: entry.to_path_buf(),
+                        source,
+                    });
+                }
+            }
+        }
         fs::create_dir_all(parent).map_err(&failed)?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(&failed)?;
         temporary.write_all(source.as_bytes()).map_err(&failed)?;

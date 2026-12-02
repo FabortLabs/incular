@@ -141,3 +141,17 @@ metadata then identifies the restored host's dependency on the correct
 workspace library. All four focused source-scaffold tests passed.
 The recovery behavior is paired, but Dart package resolution output
 and a generated Cargo dependency manifest are different contracts.
+
+## Connect to an existing tooling daemon
+
+The exact pinned :99 integration case passed. The fixture starts
+its own DTD instance before the preview, subscribes to the scaffold
+stream, and receives the real Connected event after Chrome startup.
+
+Incular writes connection metadata for an already-configured local
+transport; it does not perform the Dart daemon connection. The
+original is reference-only. The native companion tests verified
+that generated metadata compiles, that invalid input leaves the
+previous output intact, and that writes reject linked or unexpected
+managed paths instead of treating them as ordinary scaffold files.
+All three focused native metadata tests passed.
