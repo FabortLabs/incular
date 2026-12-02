@@ -8458,3 +8458,5 @@ packages/flutter/test/widgets/box_sliver_mismatch_test.dart	11	Sliver in a box	p
 packages/flutter/test/widgets/box_sliver_mismatch_test.dart	31	Box in a sliver	paired-mismatch	upstream-box-sliver-contract.md
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	864	do not update the editable text content when triggered on web	paired-match	upstream-linux-web-numpad-caret.md
 packages/flutter/test/widgets/key_test.dart	22	Keys	paired-mismatch	upstream-typed-widget-keys.md
+packages/flutter/test/widgets/semantics_zero_surface_size_test.dart	11	has only root node if surface size is 0x0	paired-match	upstream-retained-semantics-edges.md
+packages/flutter/test/widgets/text_semantics_test.dart	13	SemanticsNode ids are stable	paired-match	upstream-retained-semantics-edges.md

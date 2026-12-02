@@ -2423,10 +2423,14 @@ impl Application {
                 if !record.runtime.first_frame.can_publish_semantics() {
                     return None;
                 }
-                projection.sync(
-                    record.runtime.tree().semantics(),
-                    record.metrics.scale_factor,
-                )
+                if record.metrics.physical_size.is_zero() {
+                    projection.sync_zero_surface(record.metrics.scale_factor)
+                } else {
+                    projection.sync(
+                        record.runtime.tree().semantics(),
+                        record.metrics.scale_factor,
+                    )
+                }
             })
             .flatten();
         let diagnostics = projection.diagnostics();
@@ -2449,7 +2453,11 @@ impl Application {
                 if !record.runtime.first_frame.can_publish_semantics() {
                     return None;
                 }
-                projection.sync(record.runtime.tree().semantics())
+                if record.metrics.physical_size.is_zero() {
+                    projection.sync_zero_surface()
+                } else {
+                    projection.sync(record.runtime.tree().semantics())
+                }
             })
             .flatten();
         let diagnostics = projection.diagnostics();
@@ -2468,9 +2476,8 @@ impl Application {
         request: SemanticActionRequest,
     ) -> bool {
         self.with_window_mut(window_id, |record| {
-            record
-                .runtime
-                .dispatch_semantic_action(request.node, request.action)
+            !record.metrics.physical_size.is_zero()
+                && record.runtime.dispatch_semantic_action(request.node, request.action)
         })
         .unwrap_or(false)
     }

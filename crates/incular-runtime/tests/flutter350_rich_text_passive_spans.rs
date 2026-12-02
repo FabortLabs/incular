@@ -163,3 +163,91 @@ fn hyperlink_taps_go_only_to_the_run_hit_by_the_pointer() {
     tap(&mut runtime, rect.size.width + 2.);
     assert!(taps.lock().unwrap().is_empty());
 }
+
+#[test]
+fn rich_text_semantic_ids_keep_surviving_spans_and_retire_removed_spans() {
+    use incular_semantics::SemanticNodeId;
+    use incular_widgets::{Directionality, Text};
+    use std::collections::BTreeMap;
+
+    let run = |text| {
+        TextSpan::new(text).recognizer(TextSpanGesture::new(TextSpanGestureKind::Tap, || {}))
+    };
+    let scene = |last| {
+        let mut span = run("Hallo ").child(run("Welt "));
+        if last {
+            span = span.child(run("!!!"));
+        }
+        Directionality::new(
+            TextDirection::Ltr,
+            Widget::from(Text::rich(span)).with_key("semantic text"),
+        )
+        .into()
+    };
+    let snapshot = |runtime: &Runtime| {
+        let graph = runtime.tree().semantics();
+        let [root] = graph.roots() else {
+            panic!("one retained rich-text semantic root is required");
+        };
+        let children = graph
+            .node(*root)
+            .unwrap()
+            .children
+            .iter()
+            .map(|&id| (graph.node(id).unwrap().label.clone().unwrap(), id))
+            .collect::<BTreeMap<String, SemanticNodeId>>();
+        (*root, children)
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    runtime.run_frame(bounds()).unwrap();
+    let widget_root = runtime.tree().root().unwrap();
+    let text = runtime
+        .tree()
+        .element_with_key(&"semantic text".into())
+        .unwrap();
+    let render = runtime.tree().render_id(text).unwrap();
+    let first = snapshot(&runtime);
+    assert_eq!(first.1.len(), 3);
+    let mut projection = incular_accessibility::AccessKitProjection::new();
+    projection.activate();
+    assert!(projection.sync(runtime.tree().semantics(), 3.).is_some());
+    assert_eq!(projection.native_node_id(first.0), Some(1));
+    for (label, native_id) in [("Hallo ", 2), ("Welt ", 3), ("!!!", 4)] {
+        assert_eq!(projection.native_node_id(first.1[label]), Some(native_id));
+    }
+
+    assert!(runtime.tree_mut().mark_needs_semantics_update(render));
+    runtime.run_frame(bounds()).unwrap();
+    assert_eq!(snapshot(&runtime), first);
+    assert!(projection.sync(runtime.tree().semantics(), 3.).is_none());
+
+    runtime.schedule_update(widget_root, scene(false)).unwrap();
+    runtime.run_frame(bounds()).unwrap();
+    let removed = snapshot(&runtime);
+    assert_eq!(removed.0, first.0);
+    assert_eq!(removed.1.len(), 2);
+    assert!(!removed.1.contains_key("!!!"));
+    assert!(runtime.tree().semantics().node(first.1["!!!"]).is_none());
+    assert!(projection.sync(runtime.tree().semantics(), 3.).is_some());
+    assert_eq!(projection.native_node_id(first.1["!!!"]), None);
+    for key in ["Hallo ", "Welt "] {
+        assert_eq!(removed.1[key], first.1[key]);
+    }
+
+    runtime.schedule_update(widget_root, scene(true)).unwrap();
+    runtime.run_frame(bounds()).unwrap();
+    let returned = snapshot(&runtime);
+    assert_eq!(returned.0, first.0);
+    assert_eq!(returned.1.len(), 3);
+    for key in ["Hallo ", "Welt "] {
+        assert_eq!(returned.1[key], first.1[key]);
+    }
+    assert_ne!(returned.1["!!!"], first.1["!!!"]);
+    assert!(projection.sync(runtime.tree().semantics(), 3.).is_some());
+    assert_eq!(projection.native_node_id(returned.0), Some(1));
+    assert_eq!(projection.native_node_id(returned.1["Hallo "]), Some(2));
+    assert_eq!(projection.native_node_id(returned.1["Welt "]), Some(3));
+    let reissued = projection.native_node_id(returned.1["!!!"]).unwrap();
+    assert_ne!(reissued, 4);
+}

@@ -1240,6 +1240,35 @@ impl DesktopHost {
             state.window.request_redraw();
             self.application.note_frame_requested(id);
         }
+        if resized.metrics_changed && size.is_zero() {
+            // A collapsed native surface may not receive a redraw event.
+            // Withdraw accessibility children without scheduling GPU work.
+            self.sync_window_accessibility(id, native_id);
+        }
+    }
+
+    fn sync_window_accessibility(&mut self, id: IncularWindowId, native_id: NativeWindowId) {
+        let Some(state) = self.windows.get_mut(&native_id) else {
+            return;
+        };
+        if state.accessibility.active
+            && let Some(update) = self
+                .application
+                .sync_accessibility(id, &mut state.accessibility.projection)
+        {
+            state
+                .accessibility
+                .adapter
+                .update_if_active(|| update.into_accesskit());
+        }
+        if let Some(projection) = state.accessibility.service.projection()
+            && let Some(update) = self.application.sync_semantics_projection(id, projection)
+        {
+            self.platform_services
+                .publish_semantics(&state.window, update);
+        }
+        self.application
+            .set_accessibility_diagnostics(id, state.accessibility.projection.diagnostics());
     }
 
     /// Releases shared-evicted image textures held by idle renderers.
@@ -1459,27 +1488,10 @@ impl DesktopHost {
                         });
             }
         }
+        self.sync_window_accessibility(id, native_id);
         let Some(state) = self.windows.get_mut(&native_id) else {
             return;
         };
-        if state.accessibility.active
-            && let Some(update) = self
-                .application
-                .sync_accessibility(id, &mut state.accessibility.projection)
-        {
-            state
-                .accessibility
-                .adapter
-                .update_if_active(|| update.into_accesskit());
-        }
-        if let Some(projection) = state.accessibility.service.projection()
-            && let Some(update) = self.application.sync_semantics_projection(id, projection)
-        {
-            self.platform_services
-                .publish_semantics(&state.window, update);
-        }
-        self.application
-            .set_accessibility_diagnostics(id, state.accessibility.projection.diagnostics());
         if let Some(cursor) = self.application.window_mouse_cursor(id)
             && let Some(native) = state.native_cursor.update(cursor)
         {

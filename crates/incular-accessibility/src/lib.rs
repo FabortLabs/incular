@@ -20,6 +20,12 @@ pub use incular_semantics::*;
 
 const HOST_NODE_ID: NodeId = NodeId(0);
 
+thread_local! {
+    // The window keeps its retained nodes while a zero-area surface cannot
+    // expose them. Share the empty projection input on this UI thread.
+    static ZERO_SURFACE_SEMANTICS: SemanticsTree = SemanticsTree::new();
+}
+
 /// An owned semantic tree snapshot suitable for a platform bridge.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SemanticsSnapshot {
@@ -211,6 +217,11 @@ impl MobileAccessibilityProjection {
             .iter()
             .filter_map(|id| self.semantic_to_native.get(id).copied())
             .collect()
+    }
+
+    /// Withdraws the projected nodes while no surface pixels are available.
+    pub fn sync_zero_surface(&mut self) -> Option<MobileAccessibilityUpdate> {
+        ZERO_SURFACE_SEMANTICS.with(|tree| self.sync(tree))
     }
 
     /// Produces a full update on activation and only changed nodes afterwards.
@@ -582,6 +593,7 @@ struct HostProjection {
     roots: Vec<SemanticNodeId>,
     bounds: Option<Rect>,
     scale_factor: f64,
+    zero_surface: bool,
 }
 
 /// Stateful, generation-safe projection from one Incular tree to one native
@@ -675,6 +687,20 @@ impl AccessKitProjection {
         tree: &SemanticsTree,
         scale_factor: f64,
     ) -> Option<NativeAccessibilityUpdate> {
+        self.sync_surface(tree, scale_factor, false)
+    }
+
+    /// Keeps the host root but withdraws descendants without requesting layout.
+    pub fn sync_zero_surface(&mut self, scale_factor: f64) -> Option<NativeAccessibilityUpdate> {
+        ZERO_SURFACE_SEMANTICS.with(|tree| self.sync_surface(tree, scale_factor, true))
+    }
+
+    fn sync_surface(
+        &mut self,
+        tree: &SemanticsTree,
+        scale_factor: f64,
+        zero_surface: bool,
+    ) -> Option<NativeAccessibilityUpdate> {
         let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
             scale_factor
         } else {
@@ -685,7 +711,11 @@ impl AccessKitProjection {
             .host
             .as_ref()
             .is_some_and(|host| host.scale_factor != scale_factor);
-        if !self.force_full_update && !rescaled && self.synced_revision == Some(revision) {
+        let visibility_changed = self.host.as_ref()
+            .is_some_and(|host| host.zero_surface != zero_surface);
+        if !self.force_full_update && !rescaled && !visibility_changed
+            && self.synced_revision == Some(revision)
+        {
             self.diagnostics.semantic_updates_skipped_unchanged = self
                 .diagnostics
                 .semantic_updates_skipped_unchanged
@@ -722,7 +752,11 @@ impl AccessKitProjection {
                 changed.push(id);
             }
         }
-        let host_bounds = roots_bounds(tree);
+        let host_bounds = if zero_surface {
+            Some(Rect::from_origin_size(Offset::ZERO, Size::ZERO))
+        } else {
+            roots_bounds(tree)
+        };
         let removed: Vec<_> =
             if !regressed && self.synced_removals == tree.diagnostics().nodes_removed {
                 Vec::new()
@@ -737,6 +771,7 @@ impl AccessKitProjection {
         // root must hang off the window node, or AccessKit rejects the
         // update for publishing nodes unreachable from the tree root.
         let host_changed = full
+            || visibility_changed
             || self.host.as_ref().is_none_or(|host| {
                 host.roots != tree.roots()
                     || host.bounds != host_bounds
@@ -759,6 +794,7 @@ impl AccessKitProjection {
                 roots: tree.roots().to_vec(),
                 bounds: host_bounds,
                 scale_factor,
+                zero_surface,
             };
             nodes.push((HOST_NODE_ID, self.host_node(&host)));
             self.host = Some(host);
