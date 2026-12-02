@@ -173,6 +173,10 @@ impl OpacityRenderSliver {
 }
 
 impl RenderSliver for OpacityRenderSliver {
+    fn has_open_trailing_extent(&self) -> bool {
+        self.inner.borrow().has_open_trailing_extent()
+    }
+
     fn append_padding_hit_path(
         &self,
         child: SliverChildId,

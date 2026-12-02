@@ -27,3 +27,19 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_sliver_unknown_prefix --test flutter350_sliver_layoutbuilder_parity \
   --test flutter350_list_view_open_end_metrics -- --test-threads=1
 ```
+
+## Layout wrappers preserve an unresolved extent
+
+An authored probe on pinned Flutter observes infinity through a
+LayoutBuilder and decoration, then 15,300 px after seeking to the real
+end. When the list is hidden with retained state but without retained
+size, only the two fixed leading adapters contribute: 300 px.
+
+The native comparison exercises the same behavior plus ordinary clips,
+zero opacity, and hidden widgets that explicitly retain their size.
+Before the fix those wrappers could turn the internal estimate into a
+reported bound. Rebuilding a sliver descriptor through an unchanged
+lazy callback now retains its learned seek scale, so the real end can
+still be discovered after a jump. It does not retain a guessed terminal
+row across that rebuild. All 66 focused runtime and neighboring paint
+checks passed. Wrapper results add no upstream registration credit.

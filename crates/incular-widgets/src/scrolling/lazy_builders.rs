@@ -35,6 +35,14 @@ pub(super) enum LazyBoxBuilder {
 }
 
 impl LazyBoxBuilder {
+    pub(super) fn same_source(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Required(left), Self::Required(right)) => Rc::ptr_eq(left, right),
+            (Self::Nullable(left), Self::Nullable(right)) => Rc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
+
     pub(super) fn from_items<W: ScrollItemBuilderResult>(
         build: impl Fn(usize) -> W + 'static,
     ) -> Self {

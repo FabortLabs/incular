@@ -4249,6 +4249,10 @@ impl NestedLayoutBuilderRenderSliver {
 }
 
 impl RenderSliver for NestedLayoutBuilderRenderSliver {
+    fn has_open_trailing_extent(&self) -> bool {
+        self.inner.has_open_trailing_extent()
+    }
+
     fn append_padding_hit_path(
         &self,
         child: SliverChildId,
@@ -4531,6 +4535,10 @@ impl RenderSliver for OverlapInjectorRenderSliver {
 }
 
 impl RenderSliver for WidgetWrapRenderSliver {
+    fn has_open_trailing_extent(&self) -> bool {
+        !self.hidden && self.inner.borrow().has_open_trailing_extent()
+    }
+
     fn append_padding_hit_path(
         &self,
         child: SliverChildId,
@@ -5445,7 +5453,16 @@ fn adopt_variable_extent_measurements(
         probes,
     );
     let fresh_len = fresh.index.len();
-    if preserve_anchor && fresh.sample_scroll_extent && retained.sample_scroll_extent {
+    // A constraints-dependent wrapper can construct a fresh render
+    // descriptor around the very same uncounted child builder. Keep its
+    // learned seek scale in that case, even without a requested anchor.
+    // The end itself stays provisional and is checked against live rows.
+    let same_open_source = fresh.open_end_lower_bound.is_some()
+        && fresh.builder.same_source(&retained.builder);
+    if (preserve_anchor || same_open_source)
+        && fresh.sample_scroll_extent
+        && retained.sample_scroll_extent
+    {
         fresh.last_sampled_extent = retained.last_sampled_extent;
         fresh.last_sampled_scroll_extent = retained.last_sampled_scroll_extent;
         // A sampled startup position belongs to the retained viewport,
