@@ -8740,3 +8740,4 @@ packages/flutter/test/widgets/state_setting_in_scrollables_test.dart	84	Can anim
 packages/flutter/test/widgets/slivers_protocol_test.dart	20	Sliver protocol	paired-match	upstream-custom-sliver-protocol.md
 packages/flutter/test/widgets/unique_widget_test.dart	21	Unique widget control test	paired-match	upstream-unique-widget.md
 packages/flutter/test/widgets/stateful_component_test.dart	12	Stateful widget smoke test	paired-match	upstream-tween-transform-and-lifecycle.md#stateful-widget-smoke-test
+packages/flutter/test/widgets/slivers_block_global_key_test.dart	66	Viewport+SliverBlock with GlobalKey reparenting	paired-match	upstream-custom-sliver-protocol.md#object-keyed-rows-through-seven-viewport-changes
