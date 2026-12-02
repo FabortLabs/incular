@@ -8545,3 +8545,12 @@ packages/flutter/test/widgets/shadow_test.dart	241	Shadows with PhysicalLayer	pa
 packages/flutter/test/widgets/shadow_test.dart	294	'elevation $elevation'	paired-mismatch	upstream-box-shadow-debug.md#physical-model-and-path-shadows
 packages/flutter/test/widgets/widget_span_test.dart	9	WidgetSpan codeUnitAt	paired-match	upstream-widget-span.md
 packages/flutter/test/widgets/widget_span_test.dart	26	WidgetSpan.extractFromInlineSpan applies the correct scaling factor	paired-match	upstream-widget-span.md#per-font-size-inline-scaling
+packages/flutter/test/widgets/tree_shape_test.dart	218	View can be moved to the top of the widget tree view GlobalKey	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
+packages/flutter/test/widgets/tree_shape_test.dart	246	ViewCollection can be used at the top of the widget tree	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
+packages/flutter/test/widgets/tree_shape_test.dart	259	ViewCollection cannot be used inside a View	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
+packages/flutter/test/widgets/tree_shape_test.dart	278	ViewCollection can be used as ViewAnchor.view	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
+packages/flutter/test/widgets/tree_shape_test.dart	291	ViewCollection cannot have render object widgets as children	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
+packages/flutter/test/widgets/tree_shape_test.dart	311	Views can be moved in and out of ViewCollections via GlobalKey	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
+packages/flutter/test/widgets/tree_shape_test.dart	628	Can move stuff out of a view that is moving itself, stuff ends up before view	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
+packages/flutter/test/widgets/tree_shape_test.dart	700	Can move stuff out of a view that is moving itself, stuff ends up after view	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
+packages/flutter/test/widgets/tree_shape_test.dart	772	Can globalkey move down the tree from a view that is going away	paired-mismatch	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors

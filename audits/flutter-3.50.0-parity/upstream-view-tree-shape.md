@@ -193,3 +193,39 @@ Flutter does. This original remains a paired mismatch at its earlier
 ViewCollection step: replacing the auxiliary content's local ancestor
 is not the same operation as wrapping an independent ViewCollection node,
 and the locally keyed content still remounts there.
+
+## Promoting a side view and moving two anchors
+
+The unchanged pinned :218 case displays one colored child, moves the
+side view to the top, and then displays one colored child with the old
+body absent. The native test does the same through real application
+frames: the parent initially does not paint the sample; the auxiliary
+window does. Promoting its descriptor puts precisely one sample in the
+parent, drops the old body, and sends exactly one close and no creates
+on the native command drain. The test pairs the original's visible
+behavior, not cross-window element identity (the original doesn't assert
+that identity).
+
+The unchanged :628 and :700 cases move the side view to a second keyed
+anchor, move the leaf into the ordinary view, then reverse both moves.
+Both native cases finish each update without an error, paint the leaf
+in exactly the intended window, and preserve the same live auxiliary
+window with no create or close. The native leaf remounts at each
+cross-window move; these registrations do not assert leaf identity.
+
+The :772 case does assert identity. Flutter retains one render object
+while deleting the side view and moving its leaf into the parent.
+Incular closes that auxiliary window once and paints the leaf in the
+parent. Its mounted-value counter records two starts and one live
+instance, so this is a paired ownership difference.
+
+## ViewCollection reference-only topology
+
+Pinned :246, :259, :278, :291, and :311 all executed successfully.
+They respectively verify a collection at the root, reject it under a
+rendering View, allow it in the anchor's non-rendering side slot, reject
+a render-object child, and move keyed views across nested collections.
+The current native ViewAnchor takes one typed View; independent native
+windows are not one non-rendering collection subtree. These five are
+reference-only rather than implied matches or failures of some other
+native widget. All 27 focused native view/tree/window tests passed.

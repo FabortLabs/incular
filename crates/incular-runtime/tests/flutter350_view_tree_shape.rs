@@ -312,3 +312,262 @@ fn wrapping_a_view_keeps_the_published_semantics_node_and_its_real_action() {
         assert_eq!(taps.get(), index + 1);
     }
 }
+
+#[test]
+fn moving_the_anchored_view_to_the_root_keeps_its_content_visible_once() {
+    use incular_core::time::Instant;
+    use incular_platform::WindowOperation;
+    use incular_runtime::{Application, NativeWindowCommand, Signal};
+
+    let root_is_view = Signal::new(false);
+    let view = View::new(SECONDARY, named_box("promoted view"));
+    let mut app = Application::new({
+        let root_is_view = root_is_view.clone();
+        let view = view.clone();
+        move |_| -> Widget {
+            if root_is_view.get() {
+                view.clone().into()
+            } else {
+                View::primary(ViewAnchor::with_view(
+                    view.clone(),
+                    Widget::from(ColoredBox::empty(Color::BLACK)).with_key("old body"),
+                ))
+                .into()
+            }
+        }
+    })
+    .unwrap();
+    let root = app.primary_window();
+    let layout = Constraints::tight(BOUNDS);
+    let _ = app.take_native_window_commands();
+    let (initial, _) = app
+        .run_window_frame_at(root, layout, Instant::now())
+        .unwrap()
+        .unwrap();
+    assert!(!initial.commands().iter().any(|operation| matches!(
+        operation, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. }
+        if *color == SAMPLE
+    )));
+    let side_windows = app.auxiliary_window_ids(root);
+    let [auxiliary] = side_windows.as_slice() else {
+        panic!("the view starts as the anchor's single auxiliary surface");
+    };
+    let auxiliary = *auxiliary;
+    let (side, _) = app
+        .run_window_frame_at(auxiliary, layout, Instant::now())
+        .unwrap()
+        .unwrap();
+    paint_is_live(&side);
+    let _ = app.take_native_window_commands();
+
+    root_is_view.set(true);
+    let (promoted, _) = app
+        .run_window_frame_at(root, layout, Instant::now())
+        .unwrap()
+        .unwrap();
+    paint_is_live(&promoted);
+    assert_eq!(promoted.commands().iter().filter(|operation| matches!(
+        operation, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. }
+        if *color == SAMPLE
+    )).count(), 1);
+    assert!(!promoted.commands().iter().any(|operation| matches!(
+        operation, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. }
+        if *color == Color::BLACK
+    )));
+    let commands = app.take_native_window_commands();
+    assert_eq!(app.active_window_ids(), [root]);
+    assert!(app.auxiliary_window_ids(root).is_empty());
+    assert_eq!(
+        commands.iter().filter(|event| matches!(
+            event, NativeWindowCommand::Operate(command)
+            if command.window_id == auxiliary && matches!(command.operation, WindowOperation::Close)
+        )).count(),
+        1
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|event| matches!(event, NativeWindowCommand::Create { .. }))
+    );
+}
+
+fn move_anchor_and_leaf_in_one_update(leaf_before_anchors: bool) {
+    use incular_core::time::Instant;
+    use incular_runtime::{Application, NativeWindowCommand, Signal};
+    use incular_widgets::Column;
+    use std::{cell::Cell, rc::Rc};
+
+    let moved = Signal::new(false);
+    let identity = View::new(SECONDARY, SizedBox::new()).controller();
+    let leaf_mounts = Rc::new(Cell::new(0));
+    let leaf = Widget::with_mounted_value(
+        {
+            let leaf_mounts = leaf_mounts.clone();
+            move || leaf_mounts.set(leaf_mounts.get() + 1)
+        },
+        |_, _| named_box("transferring leaf"),
+    )
+    .with_key(GlobalKey::new());
+    let mut app = Application::new({
+        let moved = moved.clone();
+        move |_| {
+            let moved = moved.get();
+            let slot = |key, content| Widget::from(SizedBox::new().child(content)).with_key(key);
+            let anchor = |key, present, show_leaf| {
+                let body = SizedBox::new();
+                let anchor = if present {
+                    let content = if show_leaf {
+                        leaf.clone()
+                    } else {
+                        SizedBox::new().into()
+                    };
+                    ViewAnchor::with_view(View::with_controller(identity.clone(), content), body)
+                } else {
+                    ViewAnchor::new(body)
+                };
+                Widget::from(anchor).with_key(key)
+            };
+            let body_slot = |before| {
+                if moved && before == leaf_before_anchors {
+                    leaf.clone()
+                } else {
+                    SizedBox::new().into()
+                }
+            };
+            Column::new([
+                slot("before", body_slot(true)),
+                anchor("source anchor", !moved, true),
+                anchor("destination anchor", moved, false),
+                slot("after", body_slot(false)),
+            ])
+            .into()
+        }
+    })
+    .unwrap();
+    let parent = app.primary_window();
+    let layout = Constraints::tight(BOUNDS);
+    let painted = |app: &mut Application, window| {
+        app.run_window_frame_at(window, layout, Instant::now())
+            .unwrap().unwrap().0
+            .commands().iter().any(|op| {
+                matches!(op, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. }
+                    if *color == SAMPLE)
+            })
+    };
+    let _ = app.take_native_window_commands();
+    assert!(!painted(&mut app, parent));
+    let side = app.auxiliary_window_ids(parent)[0];
+    assert!(painted(&mut app, side));
+    let _ = app.take_native_window_commands();
+    assert_eq!(leaf_mounts.get(), 1);
+
+    for (value, expected_mounts) in [(true, 2), (false, 3)] {
+        moved.set(value);
+        assert_eq!(painted(&mut app, parent), value);
+        let commands = app.take_native_window_commands();
+        assert_eq!(
+            app.auxiliary_window_ids(parent),
+            [side],
+            "moving the anchor must not lose its view"
+        );
+        assert!(!commands.iter().any(|command| {
+            matches!(command, NativeWindowCommand::Create { .. })
+                || matches!(command, NativeWindowCommand::Operate(operation)
+                    if matches!(operation.operation, incular_platform::WindowOperation::Close))
+        }));
+        assert_eq!(painted(&mut app, side), !value);
+        assert_eq!(
+            leaf_mounts.get(),
+            expected_mounts,
+            "separate window trees still remount the leaf"
+        );
+    }
+}
+
+#[test]
+fn moving_an_anchor_and_reparenting_its_leaf_before_the_views() {
+    move_anchor_and_leaf_in_one_update(true);
+}
+
+#[test]
+fn moving_an_anchor_and_reparenting_its_leaf_after_the_views() {
+    move_anchor_and_leaf_in_one_update(false);
+}
+
+#[test]
+fn a_global_key_from_a_closing_side_view_remounts_in_the_parent_tree() {
+    use incular_core::time::Instant;
+    use incular_runtime::{Application, Signal};
+    use std::{cell::Cell, rc::Rc};
+
+    struct Live(Rc<Cell<usize>>);
+    impl Drop for Live {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() - 1);
+        }
+    }
+
+    let inline = Signal::new(false);
+    let starts = Rc::new(Cell::new(0));
+    let live = Rc::new(Cell::new(0));
+    let leaf = Widget::with_mounted_value(
+        {
+            let starts = starts.clone();
+            let live = live.clone();
+            move || {
+                starts.set(starts.get() + 1);
+                live.set(live.get() + 1);
+                Live(live.clone())
+            }
+        },
+        |_, _| named_box("keyed paint"),
+    )
+    .with_key(GlobalKey::new());
+    let view = View::new(SECONDARY, leaf.clone());
+    let mut app = Application::new({
+        let inline = inline.clone();
+        move |_| {
+            let anchor = if inline.get() {
+                ViewAnchor::new(ColoredBox::new(Color::BLACK, leaf.clone()))
+            } else {
+                ViewAnchor::with_view(view.clone(), ColoredBox::empty(Color::BLACK))
+            };
+            ColoredBox::new(Color::WHITE, anchor).into()
+        }
+    })
+    .unwrap();
+    let parent = app.primary_window();
+    let layout = Constraints::tight(BOUNDS);
+    let _ = app.take_native_window_commands();
+    let _ = app
+        .run_window_frame_at(parent, layout, Instant::now())
+        .unwrap()
+        .unwrap();
+    let side = app.auxiliary_window_ids(parent)[0];
+    let _ = app.take_native_window_commands();
+    let (original, _) = app
+        .run_window_frame_at(side, layout, Instant::now())
+        .unwrap()
+        .unwrap();
+    paint_is_live(&original);
+    assert_eq!((starts.get(), live.get()), (1, 1));
+
+    inline.set(true);
+    let (destination, _) = app
+        .run_window_frame_at(parent, layout, Instant::now())
+        .unwrap()
+        .unwrap();
+    paint_is_live(&destination);
+    let _ = app.take_native_window_commands();
+    assert!(
+        app.run_window_frame_at(side, layout, Instant::now())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(app.active_window_ids(), [parent]);
+    assert_eq!(
+        (starts.get(), live.get()),
+        (2, 1),
+        "the source dropped and its destination mounted once"
+    );
+}
