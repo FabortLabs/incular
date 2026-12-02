@@ -163,7 +163,10 @@ impl fmt::Debug for WidgetsAppController {
         let state = self.inner.borrow();
         formatter
             .debug_struct("WidgetsAppController")
-            .field("current_route", &state.stack.last().map(|entry| &entry.information))
+            .field(
+                "current_route",
+                &state.stack.last().and_then(|entry| entry.information.as_ref()),
+            )
             .field("stack_depth", &state.stack.len())
             .field("route_count", &state.routes.len())
             .finish()
@@ -173,7 +176,7 @@ impl fmt::Debug for WidgetsAppController {
 #[derive(Clone)]
 struct AppRouteEntry {
     key: UniqueKey,
-    information: RouteInformation,
+    information: Option<RouteInformation>,
     generated: Option<Widget>,
     named_widget: Rc<OnceCell<Widget>>,
     primary_scroll_controller: ScrollController,
@@ -182,7 +185,7 @@ struct AppRouteEntry {
 }
 
 impl AppRouteEntry {
-    fn new(information: RouteInformation, generated: Option<Widget>) -> Self {
+    fn new(information: Option<RouteInformation>, generated: Option<Widget>) -> Self {
         Self {
             key: UniqueKey::new(),
             information,
@@ -195,7 +198,7 @@ impl AppRouteEntry {
     }
 
     fn named(information: RouteInformation) -> Self {
-        Self::new(information, None)
+        Self::new(Some(information), None)
     }
 
     fn mounted_back_scope(
@@ -228,7 +231,11 @@ impl AppRouteEntry {
             return widget.clone();
         }
         self.named_widget
-            .get_or_init(|| controller.build_route(&self.information))
+            .get_or_init(|| {
+                let information = self.information.as_ref()
+                    .expect("an entry without a widget has a route name");
+                controller.build_route(information)
+            })
             .clone()
     }
 }
@@ -244,6 +251,7 @@ struct WidgetsAppState {
     initial_route: Option<String>,
     stack: Vec<AppRouteEntry>,
     initialized: bool,
+    last_reported_location: Option<String>,
     revision: Rc<Cell<u64>>,
     listeners: Vec<Weak<dyn Fn(NavigationNotification)>>,
     restoration: Option<AppRestoration>,
@@ -287,6 +295,7 @@ impl WidgetsAppController {
             initial_route: None,
             stack: Vec::new(),
             initialized: false,
+            last_reported_location: None,
             revision: Rc::new(Cell::new(0)),
             listeners: Vec::new(),
             restoration: None,
@@ -374,7 +383,7 @@ impl WidgetsAppController {
         self.inner.borrow_mut().generate_initial_routes = Some(Rc::new(move |location| {
             builder(location)
                 .into_iter()
-                .map(|(information, widget)| AppRouteEntry::new(information, Some(widget)))
+                .map(|(information, widget)| AppRouteEntry::new(Some(information), Some(widget)))
                 .collect()
         }));
         self.reset_initialization();
@@ -422,19 +431,33 @@ impl WidgetsAppController {
         }
     }
 
-    /// Returns the current route, initializing the platform route on demand.
+    /// Returns the latest named route in the current stack. An unnamed entry
+    /// does not supply route information of its own.
     #[must_use]
     pub fn current_route(&self) -> RouteInformation {
         Self::ensure_initialized(&self.inner);
         self.inner
             .borrow()
             .stack
-            .last()
-            .map(|entry| entry.information.clone())
+            .iter()
+            .rev()
+            .find_map(|entry| entry.information.clone())
             .unwrap_or_default()
     }
 
-    /// Returns a copy of the current route stack.
+    /// The actual top route name, or `None` for an unnamed route.
+    #[must_use]
+    pub fn current_route_name(&self) -> Option<String> {
+        self.top_route_information().map(|route| route.location().to_owned())
+    }
+
+    fn top_route_information(&self) -> Option<RouteInformation> {
+        Self::ensure_initialized(&self.inner);
+        self.inner.borrow().stack.last().and_then(|entry| entry.information.clone())
+    }
+
+    /// Returns the named route information in stack order. Unnamed entries
+    /// still take part in back navigation but have no URL to return.
     #[must_use]
     pub fn route_stack(&self) -> Vec<RouteInformation> {
         Self::ensure_initialized(&self.inner);
@@ -442,7 +465,7 @@ impl WidgetsAppController {
             .borrow()
             .stack
             .iter()
-            .map(|entry| entry.information.clone())
+            .filter_map(|entry| entry.information.clone())
             .collect()
     }
 
@@ -457,6 +480,23 @@ impl WidgetsAppController {
     pub fn push_route(&self, location: impl Into<RouteInformation>) -> Result<(), RouterError> {
         Self::ensure_initialized(&self.inner);
         Self::push_inner(&self.inner, location.into(), true)
+    }
+
+    /// Pushes a transient, unnamed route. It is mounted and can be popped,
+    /// but it does not change host URL history or serialize into restoration.
+    pub fn push_unnamed_route(&self, child: impl Into<Widget>) {
+        Self::ensure_initialized(&self.inner);
+        let entry = AppRouteEntry::new(None, Some(child.into()));
+        {
+            let mut state = self.inner.borrow_mut();
+            state.stack.push(entry);
+            state.bump_revision();
+        }
+        Self::notify(
+            &self.inner,
+            None,
+            NavigationNotificationKind::RouteInformationChanged,
+        );
     }
 
     /// Replaces the current route and reports it without growing the stack.
@@ -488,9 +528,10 @@ impl WidgetsAppController {
         Self::ensure_initialized(&self.inner);
         let entry = self.inner.borrow().stack.last().cloned();
         if let Some(entry) = entry {
-            entry
-                .generated
-                .unwrap_or_else(|| self.build_route(&entry.information))
+            entry.generated.unwrap_or_else(|| {
+                self.build_route(entry.information.as_ref()
+                    .expect("an entry without a widget has a route name"))
+            })
         } else {
             self.build_route(&RouteInformation::default())
         }
@@ -607,7 +648,7 @@ impl WidgetsAppController {
         let widget = generator
             .and_then(|generator| generator(&information))
             .or_else(|| unknown.and_then(|unknown| unknown(&information)))?;
-        Some(AppRouteEntry::new(information, Some(widget)))
+        Some(AppRouteEntry::new(Some(information), Some(widget)))
     }
 
     fn ensure_initialized(inner: &Rc<RefCell<WidgetsAppState>>) {
@@ -658,7 +699,7 @@ impl WidgetsAppController {
                     .map(|information| {
                         if still_initial {
                             if let Some(entry) = custom.next()
-                                && entry.information == information
+                                && entry.information.as_ref() == Some(&information)
                             {
                                 return entry;
                             }
@@ -667,6 +708,9 @@ impl WidgetsAppController {
                         AppRouteEntry::named(information)
                     })
                     .collect();
+                state.last_reported_location = state.stack.last()
+                    .and_then(|entry| entry.information.as_ref())
+                    .map(|route| route.location().to_owned());
                 state.initialized = true;
                 state.bump_revision();
                 return;
@@ -680,6 +724,9 @@ impl WidgetsAppController {
         {
             let mut state = inner.borrow_mut();
             state.stack = stack;
+            state.last_reported_location = state.stack.last()
+                .and_then(|entry| entry.information.as_ref())
+                .map(|route| route.location().to_owned());
             state.initialized = true;
             state.bump_revision();
         }
@@ -759,18 +806,12 @@ impl WidgetsAppController {
             state.bump_revision();
         }
         if platform {
-            let _ = inner
-                .borrow()
-                .provider
-                .router_reports_new_route_information(
-                    information.clone(),
-                    RouteInformationReportingType::Navigate,
-                );
+            Self::report_named(inner, information.clone(), RouteInformationReportingType::Navigate);
         }
         Self::persist(inner);
         Self::notify(
             inner,
-            information,
+            Some(information),
             NavigationNotificationKind::RouteInformationChanged,
         );
         Ok(())
@@ -792,18 +833,12 @@ impl WidgetsAppController {
             state.bump_revision();
         }
         if platform {
-            let _ = inner
-                .borrow()
-                .provider
-                .router_reports_new_route_information(
-                    information.clone(),
-                    RouteInformationReportingType::Neglect,
-                );
+            Self::report_named(inner, information.clone(), RouteInformationReportingType::Neglect);
         }
         Self::persist(inner);
         Self::notify(
             inner,
-            information,
+            Some(information),
             NavigationNotificationKind::RouteInformationChanged,
         );
         Ok(())
@@ -820,49 +855,58 @@ impl WidgetsAppController {
             state.stack = stack;
             state.bump_revision();
         }
-        if platform {
-            let _ = inner
-                .borrow()
-                .provider
-                .router_reports_new_route_information(
-                    information,
-                    RouteInformationReportingType::Neglect,
-                );
-        }
-        Self::persist(inner);
         let current = inner
             .borrow()
             .stack
             .last()
-            .map(|entry| entry.information.clone())
-            .unwrap_or_default();
+            .and_then(|entry| entry.information.clone());
+        if platform {
+            // Preserve the provider's explicit deep-link request; history
+            // tracks the actually resolved top route, which may be a fallback.
+            Self::report_named(inner, information, RouteInformationReportingType::Neglect);
+            inner.borrow_mut().last_reported_location =
+                current.as_ref().map(|route| route.location().to_owned());
+        }
+        Self::persist(inner);
         Self::notify(inner, current, NavigationNotificationKind::RouteInformationChanged);
         Ok(())
     }
 
+    fn report_named(
+        inner: &Rc<RefCell<WidgetsAppState>>,
+        information: RouteInformation,
+        reporting: RouteInformationReportingType,
+    ) {
+        let provider = {
+            let mut state = inner.borrow_mut();
+            state.last_reported_location = Some(information.location().to_owned());
+            state.provider.clone()
+        };
+        let _ = provider.router_reports_new_route_information(information, reporting);
+    }
+
     fn pop_inner(inner: &Rc<RefCell<WidgetsAppState>>) -> bool {
-        let popped = {
+        let (revealed, report, popped_named) = {
             let mut state = inner.borrow_mut();
             if state.stack.len() <= 1 {
                 return false;
             }
-            state.stack.pop();
+            let popped = state.stack.pop().expect("a nonroot entry exists");
             state.bump_revision();
-            state
-                .stack
-                .last()
-                .map(|entry| entry.information.clone())
-                .unwrap_or_default()
+            let revealed = state.stack.last().and_then(|entry| entry.information.clone());
+            let popped_named = popped.information.is_some();
+            let report = revealed.as_ref().is_some_and(|route| {
+                popped_named || state.last_reported_location.as_deref() != Some(route.location())
+            });
+            (revealed, report, popped_named)
         };
-        let _ = inner
-            .borrow()
-            .provider
-            .router_reports_new_route_information(
-                popped.clone(),
-                RouteInformationReportingType::Neglect,
-            );
-        Self::persist(inner);
-        Self::notify(inner, popped, NavigationNotificationKind::BackHandled);
+        if report && let Some(route) = &revealed {
+            Self::report_named(inner, route.clone(), RouteInformationReportingType::Neglect);
+        }
+        if popped_named {
+            Self::persist(inner);
+        }
+        Self::notify(inner, revealed, NavigationNotificationKind::BackHandled);
         true
     }
 
@@ -874,7 +918,7 @@ impl WidgetsAppController {
         let value = state
             .stack
             .iter()
-            .map(|entry| entry.information.to_json())
+            .filter_map(|entry| entry.information.as_ref().map(RouteInformation::to_json))
             .collect::<Vec<_>>();
         // Release the borrow first: `set_json` can re-enter the controller.
         drop(state);
@@ -883,7 +927,7 @@ impl WidgetsAppController {
 
     fn notify(
         inner: &Rc<RefCell<WidgetsAppState>>,
-        information: RouteInformation,
+        information: Option<RouteInformation>,
         kind: NavigationNotificationKind,
     ) {
         let (listeners, can_pop) = {
@@ -902,7 +946,7 @@ impl WidgetsAppController {
         };
         let notification = NavigationNotification {
             kind,
-            route_information: Some(information),
+            route_information: information,
             can_handle_pop: can_pop,
             error: None,
         };
@@ -915,7 +959,9 @@ impl WidgetsAppController {
         let mut state = self.inner.borrow_mut();
         for entry in &mut state.stack {
             if entry.generated.is_none()
-                && path.is_none_or(|path| route_path(entry.information.location()) == path)
+                && entry.information.as_ref().is_some_and(|route| {
+                    path.is_none_or(|path| route_path(route.location()) == path)
+                })
             {
                 entry.named_widget = Rc::default();
             }
@@ -1053,7 +1099,9 @@ impl SingleEntryHistory {
                         }
                         // An earlier observer may already have navigated again
                         // while the outer notification was still dispatching.
-                        let route = controller.current_route();
+                        let Some(route) = controller.top_route_information() else {
+                            return;
+                        };
                         if *last_name.borrow() != route.location() {
                             last_name.replace(route.location().to_owned());
                             report(false, route);

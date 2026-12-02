@@ -312,3 +312,151 @@ fn a_plain_declarative_navigator_inside_the_host_app_does_not_publish_history() 
     );
     assert!(platform.calls.borrow().is_empty());
 }
+
+/// route_notification_messages_test.dart:201.
+#[test]
+fn mounting_and_dismissing_an_unnamed_route_keeps_the_announced_url() {
+    let platform = Messenger::default();
+    platform.mode_ready.set(true);
+    let app = WidgetsApp::empty().with_platform_route_history(
+        platform.clone(),
+        |_| panic!("ready host should not need an executor"),
+        |error| panic!("{error}"),
+    );
+    let routes = app.controller();
+    let provider = routes.route_information_provider();
+    let unnamed_taps = Rc::new(Cell::new(0));
+    let app = app
+        .home(SizedBox::shrink())
+        .initial_route("/home")
+        .route_widget(
+            "/home",
+            screen({
+                let routes = routes.clone();
+                let unnamed_taps = unnamed_taps.clone();
+                move || {
+                    let routes_to_pop = routes.clone();
+                    let unnamed_taps = unnamed_taps.clone();
+                    routes.push_unnamed_route(screen(move || {
+                        unnamed_taps.set(unnamed_taps.get() + 1);
+                        assert!(routes_to_pop.dispatch_back());
+                    }));
+                }
+            }),
+        );
+    let mut fixture = Fixture::new(app.into());
+    fixture.frame();
+    assert_eq!(platform.calls.take(), [history_mode(), route_call("/home")]);
+    assert_eq!(routes.current_route_name().as_deref(), Some("/home"));
+    let initial_stack = routes.route_stack();
+
+    fixture.tap();
+    assert!(routes.can_pop());
+    assert_eq!(routes.current_route_name(), None);
+    assert_eq!(routes.current_route().location(), "/home");
+    assert_eq!(routes.route_stack(), initial_stack);
+    assert!(platform.calls.borrow().is_empty());
+    assert!(provider.reports().is_empty());
+
+    // A tap must reach the newly mounted route, not the named screen below it.
+    fixture.tap();
+    assert_eq!(unnamed_taps.get(), 1);
+    assert_eq!(routes.current_route_name().as_deref(), Some("/home"));
+    assert!(platform.calls.borrow().is_empty());
+    assert!(provider.reports().is_empty());
+}
+
+#[test]
+fn returning_through_an_unnamed_route_only_announces_the_next_named_top() {
+    let platform = Messenger::default();
+    platform.mode_ready.set(true);
+    let app = WidgetsApp::new(SizedBox::shrink())
+        .with_platform_route_history(
+            platform.clone(),
+            |_| panic!("ready host should not need an executor"),
+            |error| panic!("{error}"),
+        )
+        .route_widget("/named", SizedBox::shrink().into());
+    let routes = app.controller();
+    let provider = routes.route_information_provider();
+    let mut fixture = Fixture::new(app.into());
+    fixture.frame();
+    assert_eq!(platform.calls.take(), [history_mode(), route_call("/")]);
+
+    routes.push_unnamed_route(SizedBox::expand());
+    routes.push_route("/named").unwrap();
+    fixture.frame();
+    assert_eq!(platform.calls.take(), [route_call("/named")]);
+    assert_eq!(provider.report_count(), 1);
+    assert!(routes.dispatch_back());
+    fixture.frame();
+    assert_eq!(routes.current_route_name(), None);
+    assert!(platform.calls.borrow().is_empty());
+    assert_eq!(provider.report_count(), 1);
+
+    assert!(routes.dispatch_back());
+    fixture.frame();
+    assert_eq!(routes.current_route_name().as_deref(), Some("/"));
+    assert_eq!(platform.calls.take(), [route_call("/")]);
+    assert_eq!(provider.report_count(), 2);
+}
+
+#[test]
+fn unnamed_routes_never_change_the_restoration_snapshot() {
+    use incular_core::{RestorationBackend, RestorationKey, RestorationScope};
+
+    #[derive(Default)]
+    struct Store {
+        value: RefCell<Option<Value>>,
+        writes: Cell<usize>,
+    }
+    impl RestorationBackend for Store {
+        fn read_value(&self, _: &[RestorationKey]) -> Option<Value> {
+            self.value.borrow().clone()
+        }
+        fn write_value(&self, _: &[RestorationKey], value: Value) {
+            self.value.replace(Some(value));
+            self.writes.set(self.writes.get() + 1);
+        }
+        fn remove_value(&self, _: &[RestorationKey]) {
+            self.value.take();
+        }
+    }
+
+    let store = Rc::new(Store::default());
+    let make_app = || {
+        let app = WidgetsApp::new(SizedBox::shrink())
+            .route_widget("/document", SizedBox::expand().into());
+        app.controller().set_restoration_scope(
+            RestorationScope::root(store.clone()),
+            RestorationKey::new("named-navigation").unwrap(),
+        );
+        app
+    };
+    let app = make_app();
+    let routes = app.controller();
+    let mut fixture = Fixture::new(app.into());
+    fixture.frame();
+    routes.push_route("/document").unwrap();
+    fixture.frame();
+    let checkpoint = store.value.borrow().clone().unwrap();
+    let writes = store.writes.get();
+    routes.push_unnamed_route(SizedBox::expand());
+    fixture.frame();
+    assert!(routes.dispatch_back());
+    routes.push_unnamed_route(SizedBox::expand());
+    fixture.frame();
+    assert_eq!(routes.current_route_name(), None);
+    assert_eq!(store.writes.get(), writes);
+    assert_eq!(store.value.borrow().as_ref(), Some(&checkpoint));
+
+    drop(fixture);
+    let restored_app = make_app();
+    let restored = restored_app.controller();
+    let mut fixture = Fixture::new(restored_app.into());
+    fixture.frame();
+    assert_eq!(restored.current_route_name().as_deref(), Some("/document"));
+    assert!(restored.dispatch_back());
+    assert_eq!(restored.current_route_name().as_deref(), Some("/"));
+    assert!(!restored.can_pop());
+}

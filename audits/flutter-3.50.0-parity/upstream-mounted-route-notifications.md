@@ -40,12 +40,31 @@ mounts its two declarative page configurations through a real RouteOutlet
 and remains silent, even in an app with a connected host messenger. A
 separate reentrancy probe confirms that an earlier observer which redirects
 /A to /B cannot later send an obsolete /A update. The four native history
-tests and six adjacent Router tests passed. Nameless top routes (:201)
-and wiring this host messenger into every embedder by default remain
-outside the verified behavior.
+tests and six adjacent Router tests passed. Wiring this host messenger
+into every embedder by default remains outside the verified behavior.
 
 ```sh
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_single_entry_route_history \
   --test flutter350_widgets_app_router_reporting -- --test-threads=1
 ```
+
+## Unnamed routes do not publish a URL
+
+The unchanged pinned :201 original passed: launching at `/home`
+sends mode selection and exactly one URI message, then tapping to
+push an anonymous route sends no further host messages.
+
+Incular's mounted WidgetsApp now supports pushing an unnamed widget
+above the current route without manufacturing a route name. The
+native fixture taps the actual home screen to open it, observes no
+new navigation messages, and taps the newly mounted screen to pop it
+again without changing the host URL. Programmatic back through an
+unnamed intermediate route suppresses the intermediate report, then
+sends the correct named URI when it is revealed. A restart preserves
+the named stack and never persists an unnamed entry; opening and
+dismissing it does not write a new checkpoint.
+
+The original pairs for platform messages. This does not claim the
+anonymous Flutter PageRouteBuilder's transition API. All 16 focused
+native history, initial-route, and Router reporting tests passed.
