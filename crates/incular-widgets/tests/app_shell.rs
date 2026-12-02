@@ -1935,3 +1935,39 @@ fn mounted_platform_menu_install_and_disposal_failures_report_framework_context(
     assert!(errors[0].2.contains("rejected installing menus"));
     assert!(errors[1].2.contains("rejected clearing menus"));
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn platform_menu_diagnostics_describe_the_model_not_the_visual_child() {
+    use incular_core::DiagnosticLevel;
+    use incular_widgets::{PlatformMenuShortcut, Text};
+
+    let leaf = PlatformMenuItem::new("label2")
+        .tooltip("tooltip2")
+        .shortcut(PlatformMenuShortcut::new("A"));
+    let enabled = PlatformMenuItem::new("enabled").on_selected(|| {});
+    let blocked = PlatformMenuItem::new("blocked").on_selected(|| {}).disabled();
+    let menu = PlatformMenu::with_items("label", [leaf, enabled, blocked]);
+    let bar = PlatformMenuBar::new([menu], Text::new("visual child"));
+    let diagnostic = bar.diagnostics();
+    assert_eq!(diagnostic.node_type(), "PlatformMenuBar");
+    let [menu] = diagnostic.children() else {
+        panic!("the bar describes its menus, not its visual child");
+    };
+    assert_eq!(
+        menu.to_string_shallow(DiagnosticLevel::Info),
+        "PlatformMenu(label: \"label\")"
+    );
+    let [leaf, enabled, blocked] = menu.children() else {
+        panic!("the submenu describes each configured item");
+    };
+    assert_eq!(leaf.node_type(), "PlatformMenuItem");
+    assert_eq!(
+        leaf.to_string_shallow(DiagnosticLevel::Info),
+        "PlatformMenuItem(label2)(label: \"label2\", tooltip: \"tooltip2\", shortcut: A, DISABLED)"
+    );
+    assert!(!enabled.to_string_shallow(DiagnosticLevel::Info).contains("DISABLED"));
+    assert!(blocked.to_string_shallow(DiagnosticLevel::Info).contains("DISABLED"));
+    let outline = diagnostic.to_string_deep(DiagnosticLevel::Info);
+    assert!(outline.contains("label2") && !outline.contains("visual child"));
+}

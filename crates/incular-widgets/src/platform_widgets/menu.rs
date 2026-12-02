@@ -9,7 +9,10 @@
 //! unsupported capability without pretending that menus were installed.
 
 use super::{SizedBox, Widget};
-use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, IdGenerator};
+use incular_core::{
+    DiagnosticsNode, DiagnosticsProperty, ErrorDescription, FlutterError, FlutterErrorDetails,
+    IdGenerator,
+};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -159,6 +162,44 @@ impl PlatformMenuItem {
             enabled: true,
             on_selected: None,
         }
+    }
+
+    /// Describes the command that the developer configured, including
+    /// whether the backend can dispatch it.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        let mut properties = vec![menu_string("label", &self.label)];
+        if let Some(tooltip) = &self.tooltip {
+            properties.push(menu_string("tooltip", tooltip));
+        }
+        if let Some(shortcut) = &self.shortcut {
+            let mut keys = Vec::new();
+            for (flag, name) in [
+                (ShortcutModifiers::CONTROL, "Control"),
+                (ShortcutModifiers::ALT, "Alt"),
+                (ShortcutModifiers::META, "Meta"),
+                (ShortcutModifiers::SHIFT, "Shift"),
+            ] {
+                if shortcut.modifiers.contains(flag) {
+                    keys.push(name);
+                }
+            }
+            keys.push(&shortcut.key);
+            properties.push(DiagnosticsNode::property(&DiagnosticsProperty::new(
+                "shortcut",
+                Some(keys.join(" + ")),
+            )));
+        }
+        properties.push(disabled_menu_flag(self.can_dispatch()));
+        DiagnosticsNode::new(
+            format!("PlatformMenuItem({})", self.label),
+            "PlatformMenuItem",
+        )
+        .with_properties(properties)
+    }
+
+    fn can_dispatch(&self) -> bool {
+        self.enabled && self.on_selected.is_some()
     }
 
     #[must_use]
@@ -318,6 +359,34 @@ impl PlatformMenu {
         )
     }
 
+    /// Describes this submenu and its configured children before native
+    /// separators and IDs are generated.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        let children = self
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                PlatformMenuEntry::Menu(menu) => menu.diagnostics(),
+                PlatformMenuEntry::Item(item) => item.diagnostics(),
+                PlatformMenuEntry::Group(group) => DiagnosticsNode::new(
+                    "PlatformMenuItemGroup",
+                    "PlatformMenuItemGroup",
+                )
+                .with_children(group.items.iter().map(PlatformMenuItem::diagnostics).collect()),
+                PlatformMenuEntry::Divider => {
+                    DiagnosticsNode::new("PlatformMenuDivider", "PlatformMenuDivider")
+                }
+            })
+            .collect();
+        DiagnosticsNode::new("PlatformMenu", "PlatformMenu")
+            .with_properties(vec![
+                menu_string("label", &self.label),
+                disabled_menu_flag(!self.entries.is_empty()),
+            ])
+            .with_children(children)
+    }
+
     #[must_use]
     pub fn id(mut self, id: impl Into<MenuItemId>) -> Self {
         self.id = Some(id.into());
@@ -351,6 +420,19 @@ impl PlatformMenu {
     pub fn menu_id(&self) -> Option<&MenuItemId> {
         self.id.as_ref()
     }
+}
+
+fn menu_string(name: &str, value: &str) -> DiagnosticsNode {
+    DiagnosticsNode::property(&DiagnosticsProperty::string(name, Some(value.to_owned())))
+}
+
+fn disabled_menu_flag(enabled: bool) -> DiagnosticsNode {
+    DiagnosticsNode::property(&DiagnosticsProperty::flag(
+        "enabled",
+        Some(enabled),
+        None,
+        Some("DISABLED"),
+    ))
 }
 
 /// A callback-free menu snapshot sent across the platform boundary.
@@ -876,6 +958,13 @@ impl PlatformMenuBar {
         }
     }
 
+    /// Describes the configured native menu tree, not the bar's visual child.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        DiagnosticsNode::new("PlatformMenuBar", "PlatformMenuBar")
+            .with_children(self.menus.iter().map(PlatformMenu::diagnostics).collect())
+    }
+
     #[must_use]
     pub fn controller(&self) -> PlatformMenuBarController {
         self.controller.clone()
@@ -1208,7 +1297,7 @@ fn build_item_node(
         label: item.label.clone(),
         tooltip: item.tooltip.clone(),
         shortcut: item.shortcut.clone(),
-        enabled: item.enabled && item.on_selected.is_some(),
+        enabled: item.can_dispatch(),
         selectable: true,
         separator: false,
         children: Vec::new(),

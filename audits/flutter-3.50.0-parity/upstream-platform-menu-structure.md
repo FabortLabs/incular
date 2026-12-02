@@ -64,3 +64,21 @@ focused platform-menu tests in `app_shell` passed. The host deliberately
 does not send the extra initial clear, and its typed backend result does
 not preserve an arbitrary exception object, so this remains a paired
 mismatch.
+
+## Developer menu tree
+
+Both pinned diagnostics registrations passed. The native diagnostic
+tree omits the bar's visual child, lists its configured menu descriptors
+and their children, and reports each leaf's label, configured tooltip,
+portable shortcut and disabled state. The same effective enabled rule
+drives both the diagnostic and the delegate snapshot, including a leaf
+whose callback exists but whose explicit enabled flag is false.
+The enabled submenu has only the original's visible label property, so
+the :201 assertion matches.
+
+The :133 original places a leaf directly in the top-level array and
+prints Dart `SingleActivator` identity and logical key metadata. The
+native top-level array accepts submenus, so the equivalent command is
+nested, and the portable shortcut is shown as `A` rather than as a Dart
+object identifying `Key A`. Those are measured output differences.
+All 16 focused `app_shell` platform-menu tests passed.
