@@ -44,6 +44,7 @@ pub use geometry::{
 pub(crate) use images::RasterPaintSources;
 pub use images::{ImageFiltered, ImageIcon, RawImage};
 pub(crate) use layers::SnapshotConfig;
+pub(crate) use layers::DebugDisablePhysicalShadows;
 pub use layers::{
     ClipRSuperellipse, GridPaper, PhysicalModel, PhysicalShape, SnapshotMode, SnapshotWidget,
 };

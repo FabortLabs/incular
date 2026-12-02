@@ -8540,3 +8540,5 @@ packages/flutter/test/widgets/multichild_test.dart	225	MultiChildRenderObjectEle
 packages/flutter/test/widgets/composited_transform_test.dart	388	`FollowerLayer` (`CompositedTransformFollower`) has null pointer error when using with some kinds of `Layer`s	paired-mismatch	upstream-layer-composition-observers.md#nested-follower-coordinate-lookup
 packages/flutter/test/widgets/shadow_test.dart	182	Shadows on BoxDecoration	paired-mismatch	upstream-box-shadow-debug.md
 packages/flutter/test/widgets/shadow_test.dart	229	'elevation $elevation'	paired-mismatch	upstream-box-shadow-debug.md#beveled-shapedecoration-images
+packages/flutter/test/widgets/shadow_test.dart	241	Shadows with PhysicalLayer	paired-mismatch	upstream-box-shadow-debug.md#physical-model-and-path-shadows
+packages/flutter/test/widgets/shadow_test.dart	294	'elevation $elevation'	paired-mismatch	upstream-box-shadow-debug.md#physical-model-and-path-shadows

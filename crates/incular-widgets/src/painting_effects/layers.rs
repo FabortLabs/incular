@@ -194,6 +194,82 @@ impl From<ClipRSuperellipse> for Widget {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DebugDisablePhysicalShadows(pub(crate) bool);
+
+#[derive(Clone, PartialEq)]
+enum PhysicalShadowOutline {
+    Model { shape: BoxShape, corners: CornerRadii },
+    Path(Arc<Path>),
+}
+
+#[derive(Clone, PartialEq)]
+struct PhysicalShadowStroke {
+    outline: PhysicalShadowOutline,
+    color: Color,
+    width: f32,
+}
+
+impl CustomPainter for PhysicalShadowStroke {
+    fn paint(&self, size: Size) -> DisplayList {
+        if self.color.alpha == 0 || size.width <= 0. || size.height <= 0. {
+            return DisplayList::default();
+        }
+        let path = match &self.outline {
+            PhysicalShadowOutline::Path(path) => path.clone(),
+            PhysicalShadowOutline::Model { shape, corners } => {
+                let rect = Rect::from_origin_size(Offset::ZERO, size);
+                match shape {
+                    BoxShape::Circle => Arc::new(OvalBorder::new(BorderSide::NONE).outer_path(rect)),
+                    BoxShape::Rectangle => {
+                        let mut path = Path::builder();
+                        path.rounded_rect(rect, *corners);
+                        Arc::new(path.build())
+                    }
+                }
+            }
+        };
+        let mut canvas = Canvas::default();
+        canvas.stroke_path(path, self.color, Stroke { width: self.width, ..Stroke::default() });
+        canvas.finish()
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self != old
+    }
+
+    fn hit_test(&self, _: Offset) -> Option<bool> {
+        Some(false)
+    }
+}
+
+fn physical_debug_shadow(
+    normal: Widget,
+    fill: impl FnOnce() -> Widget,
+    outline: PhysicalShadowOutline,
+    elevation: f32,
+    color: Color,
+) -> Widget {
+    if !cfg!(debug_assertions) || elevation <= 0. || color.alpha == 0 {
+        return normal;
+    }
+    let stroke = CustomPaint::from_painter(
+        Size::ZERO,
+        PhysicalShadowStroke { outline, color, width: 2. * elevation },
+    ).into();
+    let hard: Widget = Stack::new([stroke, fill()])
+        .fit(StackFit::Passthrough)
+        .clip_behavior(Clip::None)
+        .into();
+    crate::Builder::new(move |context| {
+        if context.depend_on::<DebugDisablePhysicalShadows>().is_some_and(|setting| setting.0) {
+            hard.clone()
+        } else {
+            normal.clone()
+        }
+    }).into()
+}
+
 /// A physical layer widget with elevation, shadow, and corner radius.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct PhysicalModel {
@@ -296,6 +372,13 @@ impl From<PhysicalModel> for Widget {
         } else {
             surface(fill)
         };
+        let background = physical_debug_shadow(
+            background,
+            || surface(fill),
+            PhysicalShadowOutline::Model { shape: value.shape, corners: value.border_radius },
+            value.elevation,
+            value.shadow_color,
+        );
         Stack::new([Positioned::fill(background).into(), child])
             .fit(StackFit::Passthrough)
             .clip_behavior(Clip::None)
@@ -459,7 +542,7 @@ impl From<PhysicalShape> for Widget {
         // CustomPaint adopts the Stack size without a fresh layout closure.
         let surface: Widget = CustomPaint::from_painter(
             Size::ZERO,
-            PhysicalPathSurface { path: clipper, color: fill_outside },
+            PhysicalPathSurface { path: clipper.clone(), color: fill_outside },
         ).into();
         let fill = if shadow_mask_only {
             // The mask casts a shadow only. The real fill is inside the
@@ -470,6 +553,21 @@ impl From<PhysicalShape> for Widget {
         } else {
             surface
         };
+        let fill = physical_debug_shadow(
+            fill,
+            || {
+                CustomPaint::from_painter(
+                    Size::ZERO,
+                    PhysicalPathSurface {
+                        path: clipper.clone(),
+                        color: if inside { Color::TRANSPARENT } else { color },
+                    },
+                ).into()
+            },
+            PhysicalShadowOutline::Path(clipper.clone()),
+            elevation,
+            shadow_color,
+        );
         Stack::new([Positioned::fill(fill).into(), child])
             .fit(StackFit::Passthrough)
             .clip_behavior(Clip::None)

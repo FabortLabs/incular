@@ -1161,6 +1161,18 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_disable_box_shadow_blur(disabled);
     }
 
+    /// Whether physical elevations use debug outlines instead of blurred shadows.
+    #[must_use]
+    pub fn debug_disable_physical_shadows(&self) -> bool {
+        self.tree.debug_disable_physical_shadows()
+    }
+
+    /// Draws a centered stroke of twice the elevation instead of the
+    /// blurred shadow for physical models and paths. Does not act in release.
+    pub fn set_debug_disable_physical_shadows(&mut self, disabled: bool) {
+        self.frame_requested |= self.tree.set_debug_disable_physical_shadows(disabled);
+    }
+
     /// Whether this debug scene bypasses retained clip layers.
     #[must_use]
     pub fn debug_disable_clip_layers(&self) -> bool {

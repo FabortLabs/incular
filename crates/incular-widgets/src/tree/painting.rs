@@ -547,6 +547,26 @@ impl WidgetTree {
         }
     }
 
+    /// Gets the debug switch for physical elevation shadows.
+    #[must_use]
+    pub fn debug_disable_physical_shadows(&self) -> bool {
+        cfg!(debug_assertions)
+            && self
+                .dependency_root
+                .read::<crate::painting_effects::DebugDisablePhysicalShadows>()
+                .is_some_and(|setting| setting.0)
+    }
+
+    /// Replaces physical shadows with hard strokes on the next debug frame.
+    pub fn set_debug_disable_physical_shadows(&mut self, disabled: bool) -> bool {
+        if cfg!(debug_assertions) {
+            self.dependency_root
+                .set(crate::painting_effects::DebugDisablePhysicalShadows(disabled))
+        } else {
+            false
+        }
+    }
+
     /// Changes the debug scene's fractional opacity bypass without
     /// rebuilding, laying out, or repainting retained children.
     pub fn set_debug_disable_opacity_layers(&mut self, disabled: bool) -> bool {
