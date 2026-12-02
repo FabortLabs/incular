@@ -65,3 +65,24 @@ opt-in Rust call sites and typed native node details, not Dart's
 compiler-generated constructor names or VM service extension payload.
 Fourteen focused tests passed with DevTools enabled, and nine project
 root tests also passed with the default features.
+
+## Inspector selection notifications
+
+Pinned `widgets/widget_inspector_test.dart:3198, :3230` passed. With two
+mounted text renders, candidate assignment, index changes, clearing all
+state, choosing a render, and then choosing its distinct transparent
+logical ancestor notify exactly once each (1–5). The fifth change keeps
+the same effective render, but changes the logical element, so it is not
+a duplicate. Native notifications are synchronous; no frame or layout
+is required to project the identities.
+
+Clearing only candidates leaves the selected render and element
+unchanged without a notification. An out-of-range index clears the
+projection. Removing the selected subtree makes its old IDs stop
+resolving. Foreign runtimes cannot query or mutate another runtime's
+selection. The native registry uses retained IDs instead of Dart
+`RenderObject` references; the desktop picker and Dart VM transport
+are separate layers.
+
+Six focused native tests passed. :3230 is a recheck of an existing
+entry, not additional credit.

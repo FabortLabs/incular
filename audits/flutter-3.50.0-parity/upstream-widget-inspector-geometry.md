@@ -333,10 +333,11 @@ event for an external client; with no client the highlight disappeared.
 A successful local pick now commits the same window-specific highlight
 as an explicit selection, but does not clear alternatives until the
 next inspection. Hover is cleared without releasing the consumed
-contact early. The original five-notification sequence (:3198) remains
-reference-only: desktop emits a user-pick event but does not expose
-Flutter's separate render-object and element setters with a shared
-listener contract. All 31 focused desktop Inspector checks passed,
+contact early. Desktop emits a user-pick event rather than exposing
+Flutter's shared setter listener. The separate mounted runtime
+[selection comparison](upstream-inspector-object-groups.md#inspector-selection-notifications)
+now verifies the original five notifications (:3198) without changing
+the desktop controller. All 31 focused desktop Inspector checks passed,
 including the live session round-trip.
 
 ```sh
