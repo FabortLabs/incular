@@ -837,22 +837,11 @@ impl From<DecoratedBox> for Widget {
         if let Some(decoration) = &value.decoration
             && decoration.needs_full_painter()
         {
-            let child = match (value.size, value.child) {
-                (Some(size), child) => {
-                    crate::SizedBox::from_dimensions(Some(size.width), Some(size.height), child)
-                        .into()
-                }
-                (None, Some(child)) => child,
-                // The full painter uses a stack sized by its non-positioned
-                // content. A zero-size layout anchor supplies its empty case.
-                (None, None) => crate::SizedBox::new().into(),
-            };
-            return crate::painting_effects::decorated(
-                value
-                    .decoration
-                    .expect("description of the full decoration"),
+            return crate::painting_effects::decorated_box(
+                value.decoration.expect("description of the full decoration"),
                 value.position,
-                child,
+                value.size,
+                value.child,
             );
         }
         let decoration = value.decoration.as_ref();

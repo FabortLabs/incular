@@ -896,6 +896,8 @@ pub enum RenderKind {
         border: Option<Border>,
         radius: CornerRadii,
         paint_position: crate::DecorationPosition,
+        has_content: bool,
+        has_paint_child: bool,
         /// Flutter BoxDecoration's opaque inside outline covers this inset.
         background_inset: f32,
     },

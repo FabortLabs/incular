@@ -785,14 +785,40 @@ pub(crate) fn decorated(
     child: Widget,
 ) -> Widget {
     let decoration = Rc::new(decoration);
-    decorated_with_source(decoration.clone(), decoration, position, child)
+    decorated_with_source(decoration.clone(), decoration, position, PainterContent::Stack(child))
+}
+
+pub(crate) fn decorated_box(
+    decoration: BoxDecoration,
+    position: DecorationPosition,
+    size: Option<Size>,
+    child: Option<Widget>,
+) -> Widget {
+    let decoration = Rc::new(decoration);
+    decorated_with_source(
+        decoration.clone(),
+        decoration,
+        position,
+        PainterContent::Direct { size, child },
+    )
+}
+
+#[derive(Clone)]
+enum PainterContent {
+    Stack(Widget),
+    Direct { size: Option<Size>, child: Option<Widget> },
+}
+
+thread_local! {
+    // This local key belongs only to the internal painter, never to app content.
+    static DECORATION_PAINTER_KEY: incular_core::UniqueKey = incular_core::UniqueKey::new();
 }
 
 fn decorated_with_source(
     decoration: Rc<BoxDecoration>,
     source: Rc<BoxDecoration>,
     position: DecorationPosition,
-    child: Widget,
+    content: PainterContent,
 ) -> Widget {
     if let Some(requirement) = decoration.direction_requirement(false) {
         return crate::Builder::new(move |context| {
@@ -808,7 +834,7 @@ fn decorated_with_source(
                 ),
                 source.clone(),
                 position,
-                child.clone(),
+                content.clone(),
             )
         })
         .require_directionality(requirement)
@@ -821,8 +847,8 @@ fn decorated_with_source(
         decoration
     };
     let hit_decoration = decoration.clone();
-    // Filling the stack, which takes the child's size, the builder sees
-    // tight constraints of exactly that size.
+    // Whether hosted by a stack or the decorated render object, painting
+    // gets tight constraints of exactly the content box's final size.
     let has_aligned_gradient = decoration.has_aligned_gradient();
     let build_paint = move |cache: Option<&DecorationGradientCache>,
                             context: &crate::BuildContext<'_>,
@@ -886,14 +912,30 @@ fn decorated_with_source(
         LayoutBuilder::new(move |context, constraints| build_paint(None, context, constraints))
             .into()
     };
-    Widget::decorated_with_hit(
-        None,
-        None,
-        None,
-        CornerRadii::ZERO,
-        Some(retained_paint_order_stack(painted, child, position)),
-        Some(hit_decoration),
-    )
+    match content {
+        PainterContent::Stack(child) => Widget::decorated_with_hit(
+            None,
+            None,
+            None,
+            CornerRadii::ZERO,
+            Some(retained_paint_order_stack(painted, child, position)),
+            Some(hit_decoration),
+        ),
+        PainterContent::Direct { size, child } => {
+            let painter = Widget::from(IgnorePointer::new(painted))
+                .with_key(DECORATION_PAINTER_KEY.with(|key| *key));
+            let mut widget = Widget::decorated_with_hit(
+                size, None, None, CornerRadii::ZERO, child, Some(hit_decoration),
+            );
+            if let crate::tree::WidgetKind::Decorated { paint_child, paint_position, .. } =
+                widget.kind_mut()
+            {
+                *paint_child = Some(painter);
+                *paint_position = position;
+            }
+            widget
+        }
+    }
 }
 
 /// The paint and content slots belong to this private stack. Stable slot

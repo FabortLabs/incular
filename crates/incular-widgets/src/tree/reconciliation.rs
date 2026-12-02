@@ -4588,6 +4588,16 @@ impl WidgetTree {
                     wheel.projected_rows.iter().find(|row| row.render == *id).map(|row| row.layer)
                 })
                 .collect()
+        } else if matches!(
+            self.render_live(render, "decorated render must remain live").object.kind(),
+            RenderKind::Decorated {
+                paint_position: crate::DecorationPosition::Background,
+                has_content: true,
+                has_paint_child: true,
+                ..
+            },
+        ) {
+            [1, 0].into_iter().filter_map(layer_for_child).collect()
         } else if let Some(slots) = paint_slots {
             slots
                 .into_iter()

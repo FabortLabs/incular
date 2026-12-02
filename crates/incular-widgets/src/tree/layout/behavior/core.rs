@@ -216,36 +216,45 @@ impl WidgetTree {
                     ChildOffsets::default(),
                 )
             }
-            RenderKind::Colored { .. } | RenderKind::Decorated { .. } => {
-                let desired = match kind {
-                    RenderKind::Decorated { desired, .. } => *desired,
-                    _ => None,
-                };
+            RenderKind::Colored { .. } => {
                 if let Some(&child) = children.first() {
-                    // Flutter's `RenderDecoratedBox` is a proxy: the child gets the
-                    // box's constraints, so a tight parent sizes the child too.
-                    // Only a sized surface lets a smaller child sit inside it.
-                    let child_constraints = if desired.is_some() {
-                        constraints.loosen()
-                    } else {
-                        constraints
-                    };
-                    self.layout_render(child, child_constraints)?;
-                    let child_size = self
-                        .render_live(child, "retained render must remain live")
-                        .size;
-                    let wanted = desired.unwrap_or(child_size);
-                    let size = constraints.constrain(Size::new(
-                        wanted.width.max(child_size.width),
-                        wanted.height.max(child_size.height),
-                    ));
-                    (size, ChildOffsets::One(Offset::ZERO))
+                    self.layout_render(child, constraints)?;
+                    let size = self.render_live(child, "colored child must remain live").size;
+                    (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
                 } else {
-                    (
-                        constraints.constrain(desired.unwrap_or(Size::ZERO)),
-                        ChildOffsets::default(),
-                    )
+                    (constraints.smallest(), ChildOffsets::default())
                 }
+            }
+            RenderKind::Decorated { desired, has_content, has_paint_child, .. } => {
+                let mut offsets = ChildOffsets::default();
+                let mut children = children.iter().copied();
+                // The content alone determines the geometry of the proxy box.
+                let child_size = if has_content && let Some(child) = children.next() {
+                    let bounds = match desired {
+                        Some(size) if has_paint_child => {
+                            Constraints::tight(constraints.constrain(size))
+                        }
+                        Some(_) => constraints.loosen(),
+                        None => constraints,
+                    };
+                    self.layout_render(child, bounds)?;
+                    offsets.push(Offset::ZERO);
+                    self.render_live(child, "decorated content must remain live").size
+                } else {
+                    Size::ZERO
+                };
+                let wanted = desired.unwrap_or(child_size);
+                let size = constraints.constrain(Size::new(
+                    wanted.width.max(child_size.width),
+                    wanted.height.max(child_size.height),
+                ));
+                // The painter can extend its paint bounds, but does not
+                // contribute to layout or change the content slot.
+                if has_paint_child && let Some(painter) = children.next() {
+                    self.layout_render(painter, Constraints::tight(size))?;
+                    offsets.push(Offset::ZERO);
+                }
+                (size, offsets)
             }
             RenderKind::Banner {
                 ref message,

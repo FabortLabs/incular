@@ -46,13 +46,16 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             radius,
             paint_position,
             hit_decoration,
-            ..
+            child,
+            paint_child,
         } => RenderKind::Decorated {
             desired: *size,
             background: background.clone(),
             border: *border,
             radius: *radius,
             paint_position: *paint_position,
+            has_content: child.is_some(),
+            has_paint_child: paint_child.is_some(),
             // Only the canonical Flutter decoration path has the opaque
             // outline fill adjustment. Keep the low-level brush API intact.
             background_inset: if hit_decoration.is_some() {

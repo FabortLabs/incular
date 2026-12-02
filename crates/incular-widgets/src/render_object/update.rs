@@ -212,9 +212,10 @@ fn visual_paint_only_change(old: &RenderKind, new: &RenderKind) -> bool {
         (RenderKind::Box { desired: a, .. }, RenderKind::Box { desired: b, .. })
         | (RenderKind::Shape { desired: a, .. }, RenderKind::Shape { desired: b, .. }) => a == b,
         (RenderKind::Colored { .. }, RenderKind::Colored { .. }) => true,
-        (RenderKind::Decorated { desired: a, .. }, RenderKind::Decorated { desired: b, .. }) => {
-            a == b
-        }
+        (
+            RenderKind::Decorated { desired: a, has_content: ac, has_paint_child: ap, .. },
+            RenderKind::Decorated { desired: b, has_content: bc, has_paint_child: bp, .. },
+        ) => a == b && ac == bc && ap == bp,
         (
             RenderKind::Button {
                 desired: old_size,

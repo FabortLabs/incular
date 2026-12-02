@@ -25,9 +25,16 @@ class _CounterState extends State<_Counter> {
 }
 
 void main() {
-  for (final shape in BoxShape.values) {
+  for (final (label, shapes) in [
+    ('rectangle', List<BoxShape>.filled(3, BoxShape.rectangle)),
+    ('circle', List<BoxShape>.filled(3, BoxShape.circle)),
+    (
+      'circle/rectangle/circle',
+      [BoxShape.circle, BoxShape.rectangle, BoxShape.circle],
+    ),
+  ]) {
     testWidgets(
-      'switching ${shape.name} decoration position repaints without replacing child state',
+      'switching $label decoration position repaints without replacing child state',
       (tester) async {
         final capture = GlobalKey();
         _CounterState? initial;
@@ -44,7 +51,7 @@ void main() {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: const Color(0x80FF0000),
-                    shape: shape,
+                    shape: shapes[index],
                   ),
                   position: position,
                   child: const _Counter(),

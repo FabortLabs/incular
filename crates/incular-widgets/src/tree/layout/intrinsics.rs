@@ -14,7 +14,7 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
     matches!(
         kind,
         RenderKind::Colored { .. }
-            | RenderKind::Decorated { desired: None, .. }
+            | RenderKind::Decorated { desired: None, has_content: true, .. }
             | RenderKind::Opacity { .. }
             | RenderKind::BackdropFilter { .. }
             | RenderKind::Transform { .. }
@@ -262,6 +262,7 @@ impl WidgetTree {
             RenderKind::Box { desired, .. } | RenderKind::Shape { desired, .. } => {
                 Some(axis.main_extent(*desired))
             }
+            RenderKind::Decorated { desired: None, has_content: false, .. } => Some(0.),
             RenderKind::Stack { .. } | RenderKind::IndexedStack { .. } => {
                 let mut extent = 0.0_f32;
                 for &child in &node.children {
@@ -530,6 +531,9 @@ impl WidgetTree {
                 constraints: additional,
                 fill_axes,
             } => child(fitted_additional_constraints(constraints, *additional, *fill_axes)),
+            RenderKind::Decorated { desired: None, has_content: false, .. } => {
+                Some(constraints.smallest())
+            }
             RenderKind::Limited { max_width, max_height } => {
                 child(limited_child_constraints(constraints, *max_width, *max_height))
                     .map(|size| constraints.constrain(size))

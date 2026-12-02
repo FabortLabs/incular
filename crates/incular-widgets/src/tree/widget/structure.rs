@@ -1247,6 +1247,7 @@ impl PartialEq for WidgetKind {
                     border: c,
                     radius: d,
                     child: e,
+                    paint_child: source_painter,
                     paint_position: source_position,
                     hit_decoration: source_hit,
                 },
@@ -1256,11 +1257,13 @@ impl PartialEq for WidgetKind {
                     border: h,
                     radius: i,
                     child: j,
+                    paint_child: target_painter,
                     paint_position: target_position,
                     hit_decoration: target_hit,
                 },
             ) => {
                 a == f && b == g && c == h && d == i && e == j
+                    && source_painter == target_painter
                     && source_position == target_position && source_hit == target_hit
             }
             (
@@ -2523,6 +2526,7 @@ pub(crate) enum WidgetChildren<'a> {
     None,
     Optional(Option<&'a Widget>),
     Single(&'a Widget),
+    Pair(&'a Widget, &'a Widget),
     Many(&'a [Widget]),
     ManyWithTail(&'a [Widget], &'a Widget),
     Dynamic,
@@ -2534,7 +2538,7 @@ impl WidgetChildren<'_> {
             Self::None => ChildShape::None,
             Self::Optional(_) => ChildShape::Optional,
             Self::Single(_) => ChildShape::Single,
-            Self::Many(_) | Self::ManyWithTail(..) => ChildShape::Many,
+            Self::Pair(..) | Self::Many(_) | Self::ManyWithTail(..) => ChildShape::Many,
             Self::Dynamic => ChildShape::Dynamic,
         }
     }
@@ -2548,6 +2552,7 @@ impl WidgetChildren<'_> {
             Self::None | Self::Dynamic => 0,
             Self::Optional(child) => usize::from(child.is_some()),
             Self::Single(_) => 1,
+            Self::Pair(..) => 2,
             Self::Many(children) => children.len(),
             Self::ManyWithTail(children, _) => children.len() + 1,
         }
@@ -2557,6 +2562,7 @@ impl WidgetChildren<'_> {
 pub(crate) enum WidgetChildrenIter<'a> {
     None,
     One(Option<&'a Widget>),
+    Pair(Option<&'a Widget>, Option<&'a Widget>),
     Many(std::slice::Iter<'a, Widget>),
     ManyWithTail(std::slice::Iter<'a, Widget>, Option<&'a Widget>),
 }
@@ -2568,6 +2574,7 @@ impl<'a> Iterator for WidgetChildrenIter<'a> {
         match self {
             Self::None => None,
             Self::One(child) => child.take(),
+            Self::Pair(first, second) => first.take().or_else(|| second.take()),
             Self::Many(children) => children.next(),
             Self::ManyWithTail(children, tail) => children.next().or_else(|| tail.take()),
         }
@@ -2577,6 +2584,7 @@ impl<'a> Iterator for WidgetChildrenIter<'a> {
         let len = match self {
             Self::None => 0,
             Self::One(child) => usize::from(child.is_some()),
+            Self::Pair(first, second) => usize::from(first.is_some()) + usize::from(second.is_some()),
             Self::Many(children) => children.len(),
             Self::ManyWithTail(children, tail) => children.len() + usize::from(tail.is_some()),
         };
@@ -2589,6 +2597,7 @@ impl DoubleEndedIterator for WidgetChildrenIter<'_> {
         match self {
             Self::None => None,
             Self::One(child) => child.take(),
+            Self::Pair(first, second) => second.take().or_else(|| first.take()),
             Self::Many(children) => children.next_back(),
             Self::ManyWithTail(children, tail) => tail.take().or_else(|| children.next_back()),
         }
@@ -2606,6 +2615,7 @@ impl<'a> IntoIterator for WidgetChildren<'a> {
             Self::None | Self::Dynamic => WidgetChildrenIter::None,
             Self::Optional(child) => WidgetChildrenIter::One(child),
             Self::Single(child) => WidgetChildrenIter::One(Some(child)),
+            Self::Pair(first, second) => WidgetChildrenIter::Pair(Some(first), Some(second)),
             Self::Many(children) => WidgetChildrenIter::Many(children.iter()),
             Self::ManyWithTail(children, tail) => WidgetChildrenIter::ManyWithTail(children.iter(), Some(tail)),
         }
@@ -2636,12 +2646,13 @@ impl WidgetKind {
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),
             ),
-            WidgetKind::Decorated { child, .. } => (
-                WidgetType::Decorated,
-                Visual,
-                Optional,
-                WidgetChildren::Optional(child.as_ref()),
-            ),
+            WidgetKind::Decorated { child, paint_child, .. } => {
+                let children = match (child.as_ref(), paint_child.as_ref()) {
+                    (Some(child), Some(painter)) => WidgetChildren::Pair(child, painter),
+                    (child, painter) => WidgetChildren::Optional(child.or(painter)),
+                };
+                (WidgetType::Decorated, Visual, children.shape(), children)
+            },
             WidgetKind::Banner { child, .. } => (
                 WidgetType::Banner,
                 Visual,

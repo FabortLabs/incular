@@ -822,6 +822,8 @@ pub(crate) enum WidgetKind {
         paint_position: crate::DecorationPosition,
         hit_decoration: Option<DecorationHitGeometry>,
         child: Option<Widget>,
+        /// A complex painter shares the content's bounds without sizing it.
+        paint_child: Option<Widget>,
     },
     Banner {
         message: String,

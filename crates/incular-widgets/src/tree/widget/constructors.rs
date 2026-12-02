@@ -727,6 +727,7 @@ impl Widget {
                 paint_position: crate::DecorationPosition::Background,
                 hit_decoration,
                 child,
+                paint_child: None,
             },
             semantics: None,
         })

@@ -791,8 +791,8 @@ a version and date when publishing.
 - Replacing a BoxDecoration clears omitted fill, border, and corner settings
   instead of drawing parts of the previous decoration.
 
-- Moving a simple DecoratedBox fill between background and foreground
-  preserves the child and its local state.
+- Changing a DecoratedBox's paint order or switching between rectangular and
+  circular decoration preserves the child, its local state, and editor focus.
 
 - SizedBox keeps its retained child slot when dimensions are omitted or
   changed. A childless box no longer allocates a transparent drawable.

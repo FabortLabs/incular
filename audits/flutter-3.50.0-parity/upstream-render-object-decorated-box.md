@@ -13,9 +13,9 @@ on pinned Flutter 3.50.0.
 | :235 | Reference-only. The original custom RenderObject intentionally skips its child during visitor traversal. Incular's compact decorated renderer has a framework-owned child slot and does not expose that overridable visitor. |
 
 `DecoratedBox::empty()` supplies the real optional slot without
-requiring an authored filler. The existing full painting path uses a
-layout-only size anchor when it has no actual content; explicit
-foreground paint is exercised at 30×20. These comparisons inspect the
+requiring an authored filler. A complex painter is laid out separately at
+the content box's own size; a childless decoration needs no dummy content.
+Explicit foreground paint is exercised at 30×20. These comparisons inspect the
 rendered display list and retained identity, not a WGPU bitmap.
 
 All 26 focused Incular render, decoration, container, and hit tests passed.
@@ -43,9 +43,27 @@ paint stack now reconciles stable painter and content slots,
 without touching an app-authored key. The circle keeps its actual
 tap count, and a focused editable child still receives text after
 both position updates without refocusing. Flutter's circle and
-rectangle capture probes and 35 focused Incular cases passed. This
-does not compare a descriptor switching between the compact and
-multi-stage painter, which is a separate update case.
+rectangle capture probes and 35 focused Incular cases passed in that
+batch. The private stack still serves other layered-decoration users.
+
+### Changing between a compact fill and a layered painter
+
+A tapped editor in rectangle/background → circle/foreground →
+rectangle/background keeps the same Flutter element and primary
+focus and accepts both real test-input updates. The Incular baseline
+changed both the live focus owner and the editable element when
+switching painters, even though the external focus node could still
+report focus.
+
+Both painter modes now keep the authored content as the same direct
+child. When needed, a private painter is placed at the resolved size
+of the box; changing paint order changes the compositor order, not
+the element order. The reverse circle → rectangle → circle loop
+checks the actual red/blue painted order and three cumulative taps
+without remounting unkeyed content. Tests with and without real
+content check live size, dry size, and both intrinsic axes under
+nonzero minimum constraints. These are authored probes and do not
+increase the upstream registration count.
 
 ## Replacing a decoration removes its old border
 
@@ -65,3 +83,7 @@ The capture is an authored comparison, not an additional upstream
 registration.
 
 All 29 focused native paint, hit, and lifecycle checks passed.
+
+Five focused Flutter probes and 60 focused Incular decoration, hit,
+image, and lifecycle tests passed. Flutter probes read actual pixels;
+Incular tests inspect painted commands and the live input client.

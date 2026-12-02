@@ -28,7 +28,7 @@ mod value_hash;
 pub use table_border::TableBorder;
 
 pub use box_painter::DecorationPosition;
-pub(crate) use box_painter::{ImagePaint, decorated, paint_image, rrect_path};
+pub(crate) use box_painter::{ImagePaint, decorated, decorated_box, paint_image, rrect_path};
 pub use custom_paint::{CustomPainter, CustomPainterSemantics, SemanticsBuilder};
 pub use decoration::{
     BlurStyle, Border, BorderDirectional, BorderSide, BorderStyle, BoxBorder, BoxDecoration,

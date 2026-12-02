@@ -194,16 +194,56 @@ fn an_empty_foreground_painter_respects_an_explicit_size_without_painting_a_bord
 }
 
 #[test]
+fn a_layered_decoration_does_not_contribute_to_dry_or_real_content_geometry() {
+    use incular_widgets::BoxShape::Circle;
+
+    let child_size = Size::new(41., 24.);
+    let minimum = Size::new(12., 10.);
+    let bounds = Constraints::new(12., 80., 10., 60.);
+    let scene = |has_child| {
+        let mut described = DecoratedBox::empty()
+            .decoration(BoxDecoration::new().color(RED).shape(Circle));
+        if has_child {
+            described = described.child(Widget::box_(child_size, BLUE));
+        }
+        Widget::from(described).with_key(PARENT)
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let render = runtime.tree().render_id(root).unwrap();
+    for (has_child, expected, intrinsic) in [
+        (false, minimum, Size::ZERO),
+        (true, child_size, child_size),
+        (false, minimum, Size::ZERO),
+    ] {
+        runtime.schedule_update(root, scene(has_child)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        let tree = runtime.tree();
+        assert_eq!(tree.render_id(root), Some(render));
+        assert_eq!(tree.element_layout_size(root), Some(expected));
+        assert_eq!(tree.dry_layout_size(render, bounds), Some(expected));
+        assert_eq!(tree.max_intrinsic_width(render, 60.), Some(intrinsic.width));
+        assert_eq!(tree.min_intrinsic_height(render, 80.), Some(intrinsic.height));
+    }
+}
+
+#[test]
 fn changing_paint_position_does_not_remount_the_unkeyed_child() {
-    check_position_with_shape(incular_widgets::BoxShape::Rectangle);
+    check_position_with_shapes([incular_widgets::BoxShape::Rectangle; 3]);
 }
 
 #[test]
 fn changing_circle_paint_position_keeps_the_unkeyed_child_and_real_hits() {
-    check_position_with_shape(incular_widgets::BoxShape::Circle);
+    check_position_with_shapes([incular_widgets::BoxShape::Circle; 3]);
 }
 
-fn check_position_with_shape(shape: incular_widgets::BoxShape) {
+#[test]
+fn changing_painters_and_positions_keeps_native_paint_order_and_real_hits() {
+    use incular_widgets::BoxShape::{Circle, Rectangle};
+    check_position_with_shapes([Circle, Rectangle, Circle]);
+}
+
+fn check_position_with_shapes(shapes: [incular_widgets::BoxShape; 3]) {
     use incular_core::{InputEvent, Offset, PointerPhase};
     use incular_widgets::{DecorationPosition, GestureDetector};
     use std::{cell::Cell, rc::Rc};
@@ -235,7 +275,7 @@ fn check_position_with_shape(shape: incular_widgets::BoxShape) {
             }
         },
     );
-    let scene = |position| {
+    let scene = |shape, position| {
         Widget::from(
             DecoratedBox::new(stateful.clone())
                 .decoration(BoxDecoration::new().color(TINT).shape(shape))
@@ -243,7 +283,7 @@ fn check_position_with_shape(shape: incular_widgets::BoxShape) {
         )
         .with_key(PARENT)
     };
-    let mut runtime = Runtime::new(scene(DecorationPosition::Background)).unwrap();
+    let mut runtime = Runtime::new(scene(shapes[0], DecorationPosition::Background)).unwrap();
     let root = runtime.tree().root().unwrap();
     let mut child = None;
     for (index, position) in [
@@ -255,7 +295,7 @@ fn check_position_with_shape(shape: incular_widgets::BoxShape) {
     .enumerate()
     {
         if index != 0 {
-            runtime.schedule_update(root, scene(position)).unwrap();
+            runtime.schedule_update(root, scene(shapes[index], position)).unwrap();
         }
         let picture = layout(&mut runtime);
         let tree = runtime.tree();
@@ -272,6 +312,7 @@ fn check_position_with_shape(shape: incular_widgets::BoxShape) {
             .iter()
             .filter_map(|op| match op {
                 PaintCommand::Rect { color, .. }
+                | PaintCommand::HardEdgeRect { color, .. }
                 | PaintCommand::RRect {
                     brush: Brush::Solid(color),
                     ..
@@ -300,10 +341,20 @@ fn check_position_with_shape(shape: incular_widgets::BoxShape) {
 
 #[test]
 fn switching_a_circle_decoration_keeps_a_tapped_editor_focused() {
+    check_editor_focus_across_painters([incular_widgets::BoxShape::Circle; 3]);
+}
+
+#[test]
+fn moving_between_compact_and_layered_decoration_keeps_the_editor_focused() {
+    use incular_widgets::BoxShape::{Circle, Rectangle};
+    check_editor_focus_across_painters([Rectangle, Circle, Rectangle]);
+}
+
+fn check_editor_focus_across_painters(shapes: [incular_widgets::BoxShape; 3]) {
     use incular_core::{InputEvent, Offset, PointerPhase};
     use incular_platform::{PlatformEvent, TextInputState};
     use incular_text::TextEditingController;
-    use incular_widgets::{BoxShape, DecorationPosition, EditableText, FocusNode, TextDirection};
+    use incular_widgets::{DecorationPosition, EditableText, FocusNode, TextDirection};
 
     let controller = TextEditingController::with_text("a");
     let focus = FocusNode::new();
@@ -314,19 +365,19 @@ fn switching_a_circle_decoration_keeps_a_tapped_editor_focused() {
             .focus_node(focus.clone()),
     )
     .with_key(CHILD);
-    let scene = |position| {
+    let scene = |shape, position| {
         Widget::from(
             DecoratedBox::new(editor.clone())
                 .decoration(
                     BoxDecoration::new()
                         .color(Color::rgba(255, 0, 0, 128))
-                        .shape(BoxShape::Circle),
+                        .shape(shape),
                 )
                 .position(position),
         )
         .with_key(PARENT)
     };
-    let mut runtime = Runtime::new(scene(DecorationPosition::Background)).unwrap();
+    let mut runtime = Runtime::new(scene(shapes[0], DecorationPosition::Background)).unwrap();
     let viewport = Constraints::tight(Size::new(180., 40.));
     runtime.run_frame(viewport).unwrap();
     let root = runtime.tree().root().unwrap();
@@ -342,11 +393,13 @@ fn switching_a_circle_decoration_keeps_a_tapped_editor_focused() {
     runtime.run_frame(viewport).unwrap();
     assert!(focus.has_primary_focus());
     assert_eq!(runtime.focused_element(), Some(child));
-    for (position, text) in [
-        (DecorationPosition::Foreground, "ab"),
-        (DecorationPosition::Background, "abc"),
+    for (shape, position, text) in [
+        (shapes[1], DecorationPosition::Foreground, "ab"),
+        (shapes[2], DecorationPosition::Background, "abc"),
     ] {
-        runtime.schedule_update(root, scene(position)).unwrap();
+        runtime
+            .schedule_update(root, scene(shape, position))
+            .unwrap();
         runtime.run_frame(viewport).unwrap();
         assert!(focus.has_primary_focus());
         assert_eq!(runtime.focused_element(), Some(child));
