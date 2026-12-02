@@ -3,7 +3,7 @@
 //! Select Widget input interception.
 
 use crate::devtools_overlay::{self, FrameSample};
-use incular_core::time::Instant;
+use incular_core::{PRIMARY_POINTER_BUTTON, PointerPhase, time::Instant};
 use incular_devtools::AgentHandle;
 use incular_devtools::commands::UiCommand;
 use incular_devtools_protocol::{
@@ -61,6 +61,14 @@ struct PropertyOverride {
     original: DebugValue,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct InspectionPress {
+    window: WindowId,
+    /// Device and contact identifiers. None represents the direct picker API.
+    pointer: Option<(u64, u64)>,
+    button: Option<u32>,
+}
+
 /// Overlay + inspect-mode state for the whole application.
 #[derive(Default)]
 pub struct DevToolsState {
@@ -69,9 +77,8 @@ pub struct DevToolsState {
     window_map: std::collections::HashMap<DevWindowId, incular_platform::WindowId>,
     /// Window id currently in Select Widget mode.
     select_window: Option<incular_platform::WindowId>,
-    /// Window whose selection press was consumed: pointer input stays captured
-    /// until the matching release so the app never sees an unpaired Up.
-    pick_capture: Option<incular_platform::WindowId>,
+    /// Presses withheld from the app, independent of visual selection mode.
+    inspection_presses: Vec<InspectionPress>,
     /// Paint-visible alternatives from the most recent explicit pick.
     inspection_candidates: Vec<DevWidgetId>,
     inspection_candidate_window: Option<WindowId>,
@@ -136,7 +143,11 @@ impl DevToolsState {
     /// True while pointer input for `window` belongs to the picker: either
     /// Select Widget mode is active or a consumed pick has not been released.
     pub fn captures_pointer(&self, window: incular_platform::WindowId) -> bool {
-        self.is_selecting(window) || self.pick_capture == Some(window)
+        self.is_selecting(window)
+            || self
+                .inspection_presses
+                .iter()
+                .any(|press| press.window == window)
     }
 
     /// Enters Select Widget mode for a platform window.
@@ -187,14 +198,9 @@ impl DevToolsState {
     /// A closed or unfocused native window will not finish this selection
     /// gesture normally and must not retain it into the next activation.
     pub(crate) fn abandon_window_inspection(&mut self, window: WindowId) -> bool {
-        self.release_inspection_press(window);
+        self.inspection_presses
+            .retain(|press| press.window != window);
         self.cancel_inspection(window)
-    }
-
-    fn release_inspection_press(&mut self, window: WindowId) {
-        if self.pick_capture == Some(window) {
-            self.pick_capture = None;
-        }
     }
 
     /// Enables or disables one debug overlay.
@@ -1103,129 +1109,195 @@ impl DevToolsState {
         }
     }
 
-    /// Routes one translated host input event to Select Widget. A contact
-    /// can be far from the last mouse cursor position, so use its own point.
+    /// Routes one translated host input to Select Widget. Contacts carry
+    /// their own positions and keep their input ownership through release.
     pub fn inspect_platform_input<'a>(
         &mut self,
         application: &incular_runtime::Application,
         window: WindowId,
-        mut point: incular_core::Offset,
+        cursor: incular_core::Offset,
         moved: bool,
         events: impl IntoIterator<Item = &'a incular_platform::PlatformEvent>,
     ) -> bool {
-        use incular_core::{InputEvent, PRIMARY_POINTER_BUTTON, PointerPhase};
+        use incular_core::InputEvent;
         use incular_platform::PlatformEvent;
 
         if !self.captures_pointer(window) {
             return false;
         }
-        let mut facts = InspectInput {
-            moved,
-            ..InspectInput::default()
-        };
-        let mut pointer_event = false;
-        for packet in events {
-            let event = match packet {
+        let mut consumed = false;
+        let mut saw_pointer = false;
+        for event in events {
+            let event = match event {
                 PlatformEvent::Input(event) | PlatformEvent::InputAt { input: event, .. } => event,
                 _ => continue,
             };
-            match event {
+            let (pointer, button, phase, position) = match event {
                 InputEvent::PointerWithMetadata {
+                    pointer,
+                    device,
                     phase,
                     button,
                     position,
                     ..
-                } => {
-                    point = *position;
-                    pointer_event = true;
-                    facts.pressed |=
-                        *phase == PointerPhase::Down && *button == Some(PRIMARY_POINTER_BUTTON);
-                    facts.released |= matches!(phase, PointerPhase::Up | PointerPhase::Cancel);
+                } => (Some((*device, *pointer)), *button, *phase, *position),
+                InputEvent::PointerWithId {
+                    pointer,
+                    phase,
+                    position,
+                } => (Some((0, *pointer)), None, *phase, *position),
+                InputEvent::Pointer { phase, position } => (Some((0, 0)), None, *phase, *position),
+                InputEvent::Scroll { .. }
+                | InputEvent::ScrollAt { .. }
+                | InputEvent::TrackpadGesture(_)
+                | InputEvent::PointerPanZoom(_) => {
+                    consumed |= self.is_selecting(window);
+                    continue;
                 }
-                InputEvent::Pointer { phase, position }
-                | InputEvent::PointerWithId { phase, position, .. } => {
-                    point = *position;
-                    pointer_event = true;
-                    facts.released |= matches!(phase, PointerPhase::Up | PointerPhase::Cancel);
-                }
-                InputEvent::Scroll { .. } | InputEvent::ScrollAt { .. }
-                | InputEvent::TrackpadGesture(_) | InputEvent::PointerPanZoom(_) => {
-                    pointer_event = true;
-                }
-                _ => {}
-            }
+                _ => continue,
+            };
+            saw_pointer = true;
+            consumed |= self.route_inspection_pointer(
+                application,
+                InspectionPress {
+                    window,
+                    pointer,
+                    button,
+                },
+                phase,
+                position,
+                moved,
+            );
         }
-        (pointer_event || moved) && self.inspect_pointer(application, window, point, facts)
+        if !saw_pointer && moved && self.is_selecting(window) {
+            self.inspect_at(application, window, cursor, false);
+            return true;
+        }
+        consumed
     }
 
-    /// Intercepts Select Widget pointer input before normal dispatch. Hover
-    /// never alters app state. A primary press over a retained widget reports
-    /// it and ends the mode, but the whole gesture stays captured until the
-    /// matching release so the app never sees an unpaired Up. While the mode
-    /// is active every pointer event is swallowed, including presses over
-    /// empty space, which keep the mode running.
-    ///
-    /// Returns true when the event must not reach application widgets.
+    /// Routes the picker without a native contact identity. Real host input
+    /// should use [Self::inspect_platform_input] for per-contact ownership.
     pub fn inspect_pointer(
         &mut self,
         application: &incular_runtime::Application,
-        window: incular_platform::WindowId,
+        window: WindowId,
         point: incular_core::Offset,
         input: InspectInput,
     ) -> bool {
-        if !self.captures_pointer(window) {
-            return false;
-        }
-        if input.released {
-            self.release_inspection_press(window);
-            return true;
-        }
-        if !self.is_selecting(window) {
-            // A consumed pick: swallow the remaining drag/move events.
-            return true;
-        }
-        if input.pressed || input.moved {
-            let target = if input.pressed {
-                // Even a press over empty space was withheld from the app.
-                self.pick_capture = Some(window);
-                let candidates = application.devtools_inspector_candidates(window, point);
-                self.inspection_candidates.clear();
-                self.inspection_candidates.extend(candidates.iter().map(|(id, _)| *id));
-                self.inspection_candidate_window = (!candidates.is_empty()).then_some(window);
-                candidates.first().copied()
-            } else {
-                application.devtools_hit_test(window, point)
-            };
-            let Some((id, bounds)) = target else {
-                self.clear_inspection_hover();
-                return true;
-            };
-            if input.pressed {
-                // Commit the local selection even without an attached
-                // DevTools client. Candidate maintenance and hover cleanup
-                // must not remove the selected widget.
-                let Ok(highlight) = Self::node_highlight(application, window, id) else {
-                    self.clear_inspection_hover();
+        let phase = if input.released {
+            PointerPhase::Up
+        } else if input.pressed {
+            PointerPhase::Down
+        } else {
+            PointerPhase::Move
+        };
+        self.route_inspection_pointer(
+            application,
+            InspectionPress {
+                window,
+                pointer: None,
+                button: Some(PRIMARY_POINTER_BUTTON),
+            },
+            phase,
+            point,
+            input.moved,
+        )
+    }
+
+    fn route_inspection_pointer(
+        &mut self,
+        application: &incular_runtime::Application,
+        press: InspectionPress,
+        phase: PointerPhase,
+        point: incular_core::Offset,
+        moved: bool,
+    ) -> bool {
+        let same_contact = |entry: &InspectionPress| {
+            entry.window == press.window && entry.pointer == press.pointer
+        };
+        let selecting = self.is_selecting(press.window);
+        match phase {
+            PointerPhase::Up | PointerPhase::Cancel => {
+                // An unrelated release belongs to whatever received its
+                // press, even if a different contact started inspection.
+                let before = self.inspection_presses.len();
+                self.inspection_presses.retain(|entry| {
+                    !same_contact(entry)
+                        || (phase == PointerPhase::Up
+                            && press.button.is_some()
+                            && entry.button != press.button)
+                });
+                before != self.inspection_presses.len()
+            }
+            PointerPhase::Down => {
+                if self.inspection_presses.contains(&press) {
                     return true;
-                };
-                self.highlight = Some(highlight);
-                self.last_layout_bounds_sample = None;
-                self.clear_inspection_hover();
-                self.emit_selection(window, id);
-                self.select_window = None;
-                return true;
+                }
+                if !selecting {
+                    return false;
+                }
+                // Empty and non-primary presses also need a balanced release.
+                self.inspection_presses.push(press);
+                if press.button == Some(PRIMARY_POINTER_BUTTON) {
+                    self.inspect_at(application, press.window, point, true);
+                }
+                true
             }
-            if self.hover != Some((id, bounds)) {
-                self.hover_label = application
-                    .devtools_window_node_type_name(window, id)
-                    .map(|name| chip_text(&name, bounds));
+            _ if selecting => {
+                if moved {
+                    self.inspect_at(application, press.window, point, false);
+                }
+                true
             }
-            self.note_hover(id, bounds);
-            self.hover_content = application
-                .devtools_window_node_overlay_geometry(window, id)
-                .and_then(|geometry| geometry.content_bounds);
+            _ => self.inspection_presses.iter().any(same_contact),
         }
-        true
+    }
+
+    fn inspect_at(
+        &mut self,
+        application: &incular_runtime::Application,
+        window: WindowId,
+        point: incular_core::Offset,
+        pressed: bool,
+    ) {
+        let target = if pressed {
+            let candidates = application.devtools_inspector_candidates(window, point);
+            self.inspection_candidates.clear();
+            self.inspection_candidates
+                .extend(candidates.iter().map(|(id, _)| *id));
+            self.inspection_candidate_window = (!candidates.is_empty()).then_some(window);
+            candidates.first().copied()
+        } else {
+            application.devtools_hit_test(window, point)
+        };
+        let Some((id, bounds)) = target else {
+            self.clear_inspection_hover();
+            return;
+        };
+        if pressed {
+            // Commit the local selection even without an attached client.
+            // Hover cleanup must not remove the selected widget.
+            let Ok(highlight) = Self::node_highlight(application, window, id) else {
+                self.clear_inspection_hover();
+                return;
+            };
+            self.highlight = Some(highlight);
+            self.last_layout_bounds_sample = None;
+            self.clear_inspection_hover();
+            self.emit_selection(window, id);
+            self.select_window = None;
+            return;
+        }
+        if self.hover != Some((id, bounds)) {
+            self.hover_label = application
+                .devtools_window_node_type_name(window, id)
+                .map(|name| chip_text(&name, bounds));
+        }
+        self.note_hover(id, bounds);
+        self.hover_content = application
+            .devtools_window_node_overlay_geometry(window, id)
+            .and_then(|geometry| geometry.content_bounds);
     }
 }
 

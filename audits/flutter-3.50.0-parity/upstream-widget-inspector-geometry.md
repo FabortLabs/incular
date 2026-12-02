@@ -393,8 +393,17 @@ leaking to the application when Stop arrived between press and
 release. The picker now finishes a press it consumed, including one
 over empty space, before handing back later gestures. A window that
 closes or loses focus abandons its old capture. All 33 focused desktop
-inspector tests passed. This comparison covers a single translated
-touch sequence, not lifetime arbitration between multiple contacts.
+inspector tests passed.
+
+A separate native regression found a second issue: while the picker
+drained a consumed press, it also swallowed a later touch and let that
+touch's release end the earlier capture. Ownership is now recorded by
+window, device, contact and button. A touch that starts after selection
+ends reaches the app in full. If two contacts were consumed while
+selection was active, the picker drains both independently. A touch
+the app already owned also keeps its release if selection starts
+mid-gesture. All 34 focused desktop inspector tests passed after this
+authored regression; it adds no upstream registration credit.
 
 The other originals verify moving the controls horizontally in both
 writing directions (:1121/:1166), changing tap behavior while

@@ -1387,13 +1387,25 @@ fn dispatch_inspected_touch(
     position: Offset,
     time: Instant,
 ) -> bool {
+    dispatch_inspected_touch_id(picker, app, window, 1, phase, position, time)
+}
+
+fn dispatch_inspected_touch_id(
+    picker: &mut DevToolsState,
+    app: &mut Application,
+    window: WindowId,
+    pointer: u64,
+    phase: incular_core::PointerPhase,
+    position: Offset,
+    time: Instant,
+) -> bool {
     use incular_core::{
         InputEvent, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
     };
     use incular_platform::{PlatformEvent, WindowEvent};
     let event = PlatformEvent::InputAt {
         input: InputEvent::PointerWithMetadata {
-            pointer: 1,
+            pointer,
             device: 1,
             kind: PointerDeviceKind::Touch,
             buttons: if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
@@ -1415,6 +1427,57 @@ fn dispatch_inspected_touch(
         app.handle_window_event(WindowEvent::platform(window, event));
     }
     captured
+}
+
+#[test]
+fn inspector_drains_only_the_contacts_it_consumed() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    let (mut app, window) = application();
+    frame(&mut app, window);
+    let mut state = DevToolsState::new(None);
+    let t = Instant::now();
+    let hit = Offset::new(20., 20.);
+    let miss = Offset::new(250., 20.);
+    let mut send = |state: &mut DevToolsState, id, phase, position, ms| {
+        dispatch_inspected_touch_id(
+            state,
+            &mut app,
+            window,
+            id,
+            phase,
+            position,
+            t + Duration::from_millis(ms),
+        )
+    };
+    state.begin_inspection(window);
+    assert!(send(&mut state, 1, Down, hit, 0));
+    assert!(!state.is_selecting(window));
+    // A later, unrelated contact belongs to the application in full.
+    assert!(!send(&mut state, 2, Down, hit, 10));
+    assert!(!send(&mut state, 2, Up, hit, 20));
+    assert!(send(&mut state, 1, Move, hit, 25));
+    assert!(send(&mut state, 1, Up, hit, 30));
+    assert!(!state.captures_pointer(window));
+
+    state.begin_inspection(window);
+    assert!(send(&mut state, 3, Down, miss, 100));
+    assert!(state.is_selecting(window));
+    assert!(send(&mut state, 4, Down, hit, 110));
+    assert!(!state.is_selecting(window));
+    assert!(send(&mut state, 4, Up, hit, 120));
+    assert!(state.captures_pointer(window));
+    assert!(send(&mut state, 3, Up, miss, 130));
+    assert!(!state.captures_pointer(window));
+
+    // Starting selection must not steal the release of an existing app touch.
+    assert!(!send(&mut state, 5, Down, hit, 200));
+    state.begin_inspection(window);
+    assert!(!send(&mut state, 5, Up, hit, 210));
+    assert!(state.is_selecting(window));
+    assert!(send(&mut state, 6, Down, hit, 220));
+    assert!(send(&mut state, 6, Up, hit, 230));
+    assert!(!state.captures_pointer(window));
 }
 
 #[test]
