@@ -64,3 +64,22 @@ after the stream handle leaves scope. The regression previously delivered
 neither data nor Done and now delivers both in order; the stream holds
 only weak listeners and the forwarder holds a weak stream reference.
 All 41 focused native builder and stream checks passed.
+
+## Delivering a completed future and an iterable stream
+
+The unchanged widgets/async.dart smoke originals registered in
+`async_test.dart:67,73,82` passed. In the Incular fixture a mounted
+FutureBuilder paints text with an explicit LTR direction, first mounting
+the waiting child and then replacing it with `hello` on the next layout
+after completion. The completion has neither error nor stack trace.
+
+The same two values as Flutter's iterable source, `hello` and `world`,
+arrive before another frame, followed by completion. The ordinary
+StreamBuilder observes a Done snapshot whose data is `world`; the
+custom StreamBuilderBase retains both values in order, along with the
+initial connection and final done event. All nine focused
+`flutter350_stream_builder_snapshots` tests passed.
+
+The separate :235 reference also passed, but the Rust future smoke
+fixture does not implement or test Flutter's global debugRethrowError
+switch or its error-zone delivery. That case remains open.

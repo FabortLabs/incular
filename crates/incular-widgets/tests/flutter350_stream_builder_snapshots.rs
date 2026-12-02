@@ -266,3 +266,71 @@ fn custom_stream_folds_keep_connection_order_reject_stale_events_and_receive_tra
         "conn, data:1, error:bad stackTrace:trace, data:2, done"
     );
 }
+
+/// async_test.dart:67: a value delivered before the second pump reaches the
+/// FutureBuilder child, without remaining on the waiting fallback.
+#[test]
+fn future_smoke_finishes_hello_in_the_next_frame() {
+    use incular_widgets::{FutureBuilder, Text, TextDirection, UiFuture, internal::Key};
+
+    let view = Constraints::tight(Size::new(100., 100.));
+    let (future, completer) = UiFuture::<&'static str, &'static str>::pending();
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        FutureBuilder::new(Some(future), |_, snapshot| {
+            let label = match snapshot.connection_state {
+                ConnectionState::Waiting => "waiting",
+                ConnectionState::Done => {
+                    assert_eq!(snapshot.error, None);
+                    assert_eq!(snapshot.stack_trace(), None);
+                    *snapshot.require_data().unwrap()
+                }
+                other => panic!("unexpected connection: {other:?}"),
+            };
+            Widget::from(Text::new(label).text_direction(TextDirection::Ltr)).with_key(label)
+        })
+        .into(),
+    )
+    .unwrap();
+    tree.layout(view).unwrap();
+    assert!(tree.element_with_key(&Key::from("waiting")).is_some());
+    assert!(completer.complete("hello"));
+    tree.layout(view).unwrap();
+    assert!(tree.element_with_key(&Key::from("waiting")).is_none());
+    assert!(tree.element_with_key(&Key::from("hello")).is_some());
+}
+
+/// async_test.dart:73 and :82: deliver the two reference source values and
+/// completion before the next frame. An ordinary builder shows the last
+/// value; a custom collector must keep both events in order.
+#[test]
+fn iterable_stream_smoke_delivers_done_and_all_ordered_fold_values() {
+    let view = Constraints::tight(Size::new(100., 100.));
+    let source = Controller::new();
+    let mut ordinary = Builder::mount(Some(source.stream()), None);
+    let observed = Rc::new(RefCell::new(String::new()));
+    let mut folded = WidgetTree::new();
+    folded
+        .mount(
+            Collector {
+                stream: Some(source.stream()),
+                observed: observed.clone(),
+            }
+            .into_widget(),
+        )
+        .unwrap();
+    folded.layout(view).unwrap();
+    assert_eq!(&*observed.borrow(), "conn");
+    assert_eq!(ordinary.last(), Snapshot::waiting());
+
+    source.add("hello");
+    source.add("world");
+    source.close();
+    ordinary.frame();
+    folded.layout(view).unwrap();
+    assert_eq!(
+        ordinary.last(),
+        Snapshot::with_data(ConnectionState::Done, "world")
+    );
+    assert_eq!(&*observed.borrow(), "conn, data:hello, data:world, done");
+}
