@@ -476,3 +476,12 @@ A stale-ID reply for the actual current selection does retire its
 details. The baseline kept the removed child selected; the fixed
 transport, tree and connection targets passed all 11 focused
 tests. This is authored native regression evidence.
+
+A further transport regression returned newer details before older
+replies for the same still-selected widget. Previously the older
+success could overwrite fresh data and the older stale-ID reply
+could clear the selection. The client now accepts detail responses
+only for its latest request in the current selection revision. Old
+successes and errors cannot change the panel, while a stale result
+for the current request still retires it. All 11 focused client
+tests passed; no additional Flutter registration was counted.

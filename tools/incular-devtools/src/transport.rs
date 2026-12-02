@@ -486,6 +486,7 @@ async fn run_connection(
         state.connect_pid = Some(record.pid);
         state.connect_app = Some(record.app_name.clone());
         state.target_protocol = Some(record.protocol_version);
+        state.details_request = None;
         state.diagnostics.clear();
         state.work_counts.clear();
         state.semantics = Default::default();
@@ -869,9 +870,16 @@ async fn apply_message<S>(
             }
         }
         Message::Response {
+            request_id,
             payload: Ok(ResponsePayload::NodeDetails(details)),
-            ..
         } => {
+            if !model.lock().is_ok_and(|state| {
+                state.owns_details_request(request_id, details.id)
+                    && state.active_window == Some(details.window)
+            }) {
+                notify(model, updates, Change::Content);
+                return;
+            }
             if !payload_fits(&details, InspectorModel::MAX_DETAILS_PAYLOAD_BYTES) {
                 note_request_error(
                     model,
@@ -881,7 +889,7 @@ async fn apply_message<S>(
                 return;
             }
             if let Ok(mut state) = model.lock()
-                && state.selected == Some(details.id)
+                && state.owns_details_request(request_id, details.id)
                 && state.active_window == Some(details.window)
             {
                 state.details = Some(*details);
@@ -1237,7 +1245,7 @@ async fn apply_message<S>(
                 && let Some(RequestMethod::GetNodeDetails { id }) = request.as_ref()
             {
                 let obsolete = model.lock().is_ok_and(|mut state| {
-                    if state.selected != Some(*id) {
+                    if !state.owns_details_request(request_id, *id) {
                         return true;
                     }
                     state.remove_subtree(*id);
@@ -1349,6 +1357,11 @@ where
     let activity_id = model
         .lock()
         .map(|mut state| {
+            if let RequestMethod::GetNodeDetails { id } = &body
+                && state.selected == Some(*id)
+            {
+                state.details_request = Some((request_id, state.selection_revision, *id));
+            }
             state
                 .activity
                 .begin(request_id, request_kind(&body), text.len())
@@ -1722,7 +1735,7 @@ mod tests {
             reply!(obsolete, Err(ErrorCode::StaleId));
             {
                 let state = model.lock().unwrap();
-                assert_eq!(state.details, Some(root_details));
+                assert_eq!(state.details, Some(root_details.clone()));
                 assert!(state.error.is_none());
             }
 
@@ -1730,6 +1743,23 @@ mod tests {
             tree_reply!(2, true, false);
             assert_eq!(next, before + 1, "an older snapshot does not reschedule details");
             assert_eq!(model.lock().unwrap().selected, Some(root_id));
+
+            // Concurrent detail requests may complete out of order even
+            // when sent for the same still-mounted widget.
+            let older = request!(RequestMethod::GetNodeDetails { id: root_id });
+            let older_failure = request!(RequestMethod::GetNodeDetails { id: root_id });
+            let newer = request!(RequestMethod::GetNodeDetails { id: root_id });
+            let mut fresh = root_details.clone();
+            fresh.state.builds += 1;
+            reply!(newer, Ok(ResponsePayload::NodeDetails(Box::new(fresh.clone()))));
+            reply!(older, Ok(ResponsePayload::NodeDetails(Box::new(root_details))));
+            reply!(older_failure, Err(ErrorCode::StaleId));
+            {
+                let state = model.lock().unwrap();
+                assert_eq!(state.selected, Some(root_id));
+                assert_eq!(state.details, Some(fresh));
+                assert!(state.error.is_none());
+            }
 
             let current = request!(RequestMethod::GetNodeDetails { id: root_id });
             reply!(current, Err(ErrorCode::StaleId));

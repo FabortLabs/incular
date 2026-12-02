@@ -227,6 +227,7 @@ pub struct InspectorModel {
     pub(crate) rows: Vec<TreeRow>,
     pub(crate) selected: Option<DevWidgetId>,
     pub(crate) selection_revision: u64,
+    pub(crate) details_request: Option<(u64, u64, DevWidgetId)>,
     pub(crate) picked_revision: u64,
     pub(crate) selection_history: VecDeque<DevWidgetId>,
     pub(crate) history_cursor: Option<usize>,
@@ -456,6 +457,11 @@ impl InspectorModel {
     /// Returns the currently selected widget, if any.
     pub fn selected_node(&self) -> Option<DevWidgetId> {
         self.selected
+    }
+
+    pub(crate) fn owns_details_request(&self, request: u64, id: DevWidgetId) -> bool {
+        self.selected == Some(id)
+            && self.details_request == Some((request, self.selection_revision, id))
     }
 
     /// Reports whether a widget's descendants are currently visible.
