@@ -5601,7 +5601,7 @@ packages/flutter/test/foundation/assertions_test.dart	53	FlutterErrorDetails.toS
 packages/flutter/test/foundation/assertions_test.dart	109	FlutterErrorDetails.toStringShort	paired-match	upstream-foundation-error-details.md
 packages/flutter/test/foundation/assertions_test.dart	123	FlutterError default constructor	paired-match	upstream-foundation-error-details.md
 packages/flutter/test/foundation/assertions_test.dart	341	Identifies user fault	paired-match	upstream-foundation-error-details.md#assertion-stack-attribution
-packages/flutter/test/foundation/assertions_test.dart	372	Identifies our fault	partial-match	upstream-foundation-error-details.md#assertion-stack-attribution
+packages/flutter/test/foundation/assertions_test.dart	372	Identifies our fault	paired-mismatch	upstream-foundation-error-details.md#assertion-stack-attribution
 packages/flutter/test/foundation/error_reporting_test.dart	178	Error reporting - NoSuchMethodError	reference-ran-incular-open	upstream-foundation-error-details.md#console-reports
 packages/flutter/test/foundation/error_reporting_test.dart	205	Error reporting - NoSuchMethodError	paired-match	upstream-foundation-error-details.md#console-reports
 packages/flutter/test/foundation/error_reporting_test.dart	225	Error reporting - empty stack	paired-match	upstream-foundation-error-details.md#console-reports
@@ -5611,7 +5611,7 @@ packages/flutter/test/foundation/error_reporting_test.dart	96	Error reporting - 
 packages/flutter/test/foundation/error_reporting_test.dart	133	Error reporting - assert with no message	paired-match	upstream-foundation-error-details.md#assertion-source-coordinates-and-message-ordering
 packages/flutter/test/foundation/assertions_test.dart	11	debugPrintStack	paired-match	upstream-foundation-error-details.md#live-stack-capture
 packages/flutter/test/foundation/assertions_test.dart	27	debugPrintStack	paired-match	upstream-foundation-error-details.md#live-stack-capture
-packages/flutter/test/foundation/assertions_test.dart	206	Malformed FlutterError objects	partial-match	upstream-foundation-error-details.md#typed-summaries-and-malformed-diagnostic-parts
+packages/flutter/test/foundation/assertions_test.dart	206	Malformed FlutterError objects	paired-mismatch	upstream-foundation-error-details.md#typed-summaries-and-malformed-diagnostic-parts
 packages/flutter/test/foundation/assertions_test.dart	317	User-thrown exceptions have ErrorSummary properties	paired-match	upstream-foundation-error-details.md#typed-summaries-and-malformed-diagnostic-parts
 packages/flutter/test/widgets/list_view_correction_test.dart	9	ListView can handle shrinking top elements	paired-match	upstream-list-view-corrections.md#preserving-the-retained-window
 packages/flutter/test/widgets/list_view_correction_test.dart	70	ListView can handle shrinking top elements with cache extent	paired-match	upstream-list-view-corrections.md#preserving-the-retained-window

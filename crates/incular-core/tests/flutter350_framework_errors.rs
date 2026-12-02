@@ -145,6 +145,18 @@ fn two_initial_framework_frames_add_a_report_hint_before_the_retained_stack() {
     let diagnostics = details.to_diagnostics_node();
     let items = diagnostics.properties();
     assert_eq!(items.len(), 6);
+    assert_eq!(items[0].to_string(), "The following assertion was thrown:");
+    assert_eq!(items[1].to_string(), r#"Assertion failed: "Test assertion""#);
+    assert_eq!(
+        items[3].to_string(),
+        concat!(
+            "Either the assertion indicates an error in the framework itself, or we should ",
+            "provide substantially more information in this error message to help you determine ",
+            "and fix the underlying cause.\n",
+            "In either case, please report this assertion by filing a bug on GitHub:\n",
+            "  https://github.com/FabortLabs/incular/issues/new",
+        ),
+    );
     assert_eq!(items[2].node_type(), "ErrorSpacer");
     assert_eq!(items[3].node_type(), "ErrorHint");
     assert_eq!(items[4].node_type(), "ErrorSpacer");
@@ -303,5 +315,67 @@ fn nested_reporting_scopes_restore_the_handler_even_after_unwind() {
     assert_eq!(
         *seen.borrow(),
         ["outer before", "inner nested", "outer after"]
+    );
+}
+
+#[test]
+fn malformed_construction_formats_all_four_complete_assertion_reports() {
+    use incular_core::ErrorDiagnostic;
+
+    let summary = |text| ErrorDiagnostic::new(text, DiagnosticLevel::Summary);
+    let description = |text| -> ErrorDiagnostic { ErrorDescription::new(text).into() };
+    let format = |parts: Vec<ErrorDiagnostic>| {
+        FlutterError::try_from_parts(parts)
+            .unwrap_err()
+            .details()
+            .to_string()
+    };
+    let report = |body: &str| format!("{DEFAULT}The following assertion was thrown:\n{body}{RULE}");
+    const MISSING: &str = concat!(
+        "FlutterError is missing a summary.\n",
+        "All FlutterError objects should start with a short (one line)\n",
+        "summary description of the problem that was detected.\n",
+        "Malformed FlutterError:\n",
+    );
+    const MULTIPLE: &str = concat!(
+        "FlutterError contained multiple error summaries.\n",
+        "All FlutterError objects should have only a single short (one\n",
+        "line) summary description of the problem that was detected.\n",
+        "Malformed FlutterError:\n",
+    );
+    const REPORT: &str = concat!(
+        "\nThis error should still help you solve your problem, however\n",
+        "please also report this malformed error in the framework by\n",
+        "filing a bug on GitHub:\n",
+        "  https://github.com/FabortLabs/incular/issues/new\n",
+    );
+
+    assert_eq!(format(vec![]), report("Empty FlutterError\n"));
+    assert_eq!(
+        format(vec![description("Error description without a summary")]),
+        report(&format!(
+            "{MISSING}  Error description without a summary\n{REPORT}"
+        )),
+    );
+    assert_eq!(
+        format(vec![
+            description("Some description"),
+            summary("Error summary")
+        ]),
+        report(&format!(
+            "{MISSING}  Some description\n  Error summary\n{REPORT}"
+        )),
+    );
+    assert_eq!(
+        format(vec![
+            summary("Error Summary A"),
+            description("Some descriptionA"),
+            summary("Error Summary B"),
+            description("Some descriptionB"),
+        ]),
+        report(&format!(
+            "{MULTIPLE}  Error Summary A\n  Some descriptionA\n  Error Summary B\n  Some descriptionB\n\n\
+             The malformed error has 2 summaries.\nSummary 1: Error Summary A\nSummary 2: Error Summary B\n{REPORT}"
+        )),
     );
 }
