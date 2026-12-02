@@ -49,7 +49,7 @@ pub mod scroll {
         PageMetrics, PageMetricsUpdate, RedundantBoundaryRequest, ScrollDecelerationRate,
         ScrollAnimation, ScrollAnimationCompletion, ScrollDeferredLoadingHeuristic,
         ScrollDriveMove, ScrollDriveSample,
-        ScrollController, ScrollControllerError, ScrollMetrics, ScrollNotification, ScrollNotificationSubscription,
+        ScrollController, ScrollControllerError, ScrollMetrics, ScrollNotification, ScrollNotificationContext, ScrollNotificationSubscription,
         ScrollNotificationType, ScrollPhysics, ScrollViewKeyboardDismissBehavior, Scrollability,
         SliverGeometryValidationError, SnapPhysics, apply_growth_direction_to_axis_direction,
     };
@@ -438,7 +438,7 @@ pub mod prelude {
         RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
         RouterError, RouterHistory, Row, SafeArea, ScaleTransition, ScrollAwareContext, ScrollAwareImageProvider,
         ScopedActionDispatcher, ScrollAxisModifier, ScrollBehavior, ScrollCacheExtent, ScrollConfiguration, ScrollController, ScrollControllerError, ScrollMetrics,
-        ScrollNotification,
+        ScrollNotification, ScrollNotificationContext,
         ScrollNotificationObserver, ScrollNotificationSubscription, ScrollNotificationType,
         ScrollPhysics, ScrollViewKeyboardDismissBehavior, SelectableRegion, Semantics,
         SemanticsAnnouncementError, SemanticsAnnouncementHost,

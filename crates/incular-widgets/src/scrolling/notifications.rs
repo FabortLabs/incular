@@ -78,6 +78,7 @@ impl From<NotificationListener> for Widget {
                     let metrics = ScrollMetricsNotification {
                         metrics: scroll.metrics,
                         depth: scroll.depth,
+                        context: scroll.context,
                     };
                     return scroll_handlers
                         .iter()
@@ -177,6 +178,7 @@ impl ScrollNotificationObserverState {
             ScrollMetricsNotification {
                 metrics: notification.metrics,
                 depth: notification.depth,
+                context: notification.context,
             }
             .as_scroll_update()
         } else {

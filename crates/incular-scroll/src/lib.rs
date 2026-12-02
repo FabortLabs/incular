@@ -39,7 +39,7 @@ pub use extent_index::{ExtentIndexMetrics, MeasuredExtentIndex};
 pub use fixed_extent::FixedExtentSliverMetrics;
 pub use metrics::{PageMetrics, PageMetricsUpdate, ScrollMetrics};
 pub use notifications::{
-    ScrollDragDetails, ScrollMetricsNotification, ScrollNotification, ScrollNotificationSubscription,
+    ScrollDragDetails, ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext, ScrollNotificationSubscription,
     ScrollNotificationType,
 };
 pub use physics::{

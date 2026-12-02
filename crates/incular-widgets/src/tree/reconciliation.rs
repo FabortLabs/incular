@@ -3381,10 +3381,14 @@ impl WidgetTree {
             self.collect_scroll_sources(listener, 0, &mut sources, &mut work);
             let subscriptions = sources
                 .drain(..)
-                .map(|(controller, depth)| {
+                .map(|(controller, depth, viewport)| {
                     let callback = callback.clone();
+                    let context = incular_scroll::ScrollNotificationContext::from_viewport(
+                        self.tree_id(), viewport.0,
+                    );
                     controller.add_listener(move |mut notification| {
                         notification.depth = depth;
+                        notification.context = Some(context);
                         callback(notification)
                     })
                 })
@@ -4086,7 +4090,7 @@ impl WidgetTree {
         &self,
         id: ElementId,
         viewport_depth: usize,
-        out: &mut Vec<(ScrollController, usize)>,
+        out: &mut Vec<(ScrollController, usize, ElementId)>,
         work: &mut Vec<(ElementId, usize)>,
     ) {
         work.clear();
@@ -4096,8 +4100,8 @@ impl WidgetTree {
                 continue;
             };
             let mut add = |controller: &ScrollController| {
-                if !out.iter().any(|(existing, _)| existing == controller) {
-                    out.push((controller.clone(), depth));
+                if !out.iter().any(|(existing, _, _)| existing == controller) {
+                    out.push((controller.clone(), depth, current));
                 }
             };
             let rendered = self.renders.get(element.render.0).map(|node| node.object.kind());

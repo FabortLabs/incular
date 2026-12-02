@@ -15,9 +15,12 @@ use incular_config::{Axis, AxisDirection};
 use incular_image::{
     AnyImageProvider, ImageConfiguration, ImageError, ImageHandle, ImageProvider, ImageStream,
 };
-use incular_scroll::{ScrollController, ScrollPhysics};
+use incular_scroll::{ScrollController, ScrollNotification, ScrollPhysics};
 
-use crate::{BuildContext, Scrollable, tree::ElementId};
+use crate::{
+    BuildContext, Scrollable,
+    tree::{ElementId, RenderKind, WidgetTree},
+};
 
 /// The position and direction resolved from a mounted scroll view.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +31,44 @@ pub struct ScrollableState {
 }
 
 impl ScrollableState {
+    pub(crate) fn for_viewport(
+        tree: &WidgetTree,
+        viewport: ElementId,
+        axis: Option<Axis>,
+    ) -> Option<Self> {
+        let render = tree.render_id(viewport)?;
+        let (controller, found_axis, reverse, physics) = match tree.render_object_kind(render)? {
+            RenderKind::Scroll {
+                controller,
+                axis,
+                reverse,
+                physics,
+                ..
+            } => (controller, *axis, *reverse, *physics),
+            RenderKind::SliverViewport { config } => (
+                &config.controller,
+                config.axis,
+                config.reverse,
+                config.physics,
+            ),
+            RenderKind::ListWheelViewport { config }
+            | RenderKind::ListWheelScrollView { config } => {
+                let (controller, physics) = config.scroll_interaction();
+                (controller, Axis::Vertical, false, physics)
+            }
+            RenderKind::TwoDimensionalViewport { config }
+            | RenderKind::TwoDimensionalScrollView { config } => config
+                .scroll_interactions()
+                .into_iter()
+                .find(|(_, found, _, _)| *found == axis.unwrap_or_else(|| config.main_axis()))?,
+            _ => return None,
+        };
+        if axis.is_some_and(|axis| axis != found_axis) {
+            return None;
+        }
+        Some(Self::new(controller.clone(), found_axis, reverse, physics))
+    }
+
     pub(crate) fn new(
         controller: ScrollController,
         axis: Axis,
@@ -124,6 +165,19 @@ fn physical_longest_side(context: &BuildContext<'_>) -> f32 {
 }
 
 impl Scrollable {
+    /// Resolves the originating scroll position from a bubbling notification.
+    /// Returns `None` for controller-only events, removed viewports, or a
+    /// notification from another retained tree. No inherited dependency is
+    /// registered by this event-time lookup.
+    #[must_use]
+    pub fn maybe_of_notification(
+        tree: &WidgetTree,
+        notification: &ScrollNotification,
+    ) -> Option<ScrollableState> {
+        let viewport = ElementId(notification.context?.viewport_in(tree.tree_id())?);
+        ScrollableState::for_viewport(tree, viewport, Some(notification.metrics.axis))
+    }
+
     /// Subscribes to the nearest enclosing scroll position.
     #[must_use]
     pub fn maybe_of(context: &BuildContext<'_>) -> Option<ScrollableState> {

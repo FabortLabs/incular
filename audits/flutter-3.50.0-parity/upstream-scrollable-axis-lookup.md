@@ -24,5 +24,18 @@ axis-specific loading query does not register a position dependency.
 The three new tests and 29 adjacent primary-controller, lazy loading
 and scroll-aware image checks passed.
 
-:172 remains reference-only. Typed Incular scroll notifications do not
-carry a Flutter BuildContext that a listener can pass to `Scrollable.of`.
+## Lookup from a scroll notification
+
+The unchanged :172 touch-down test passed. A mounted listener now receives
+the actual viewport's context on its activity and metrics notifications.
+Calling `Scrollable::maybe_of_notification` returns the same position as
+the descendant build lookup, without establishing a build dependency.
+Nested events resolve their own viewport, not the view nearest the listener.
+The normalized geometry update preserves the origin, and two-axis events
+resolve the controller for the axis that emitted each event.
+
+:172 is a paired difference: Flutter carries a `BuildContext` while Incular
+carries a tree-qualified generational handle and takes the live tree at
+lookup. A saved notification does not keep its sender alive or resolve to
+another tree or to a recycled slot. Direct controller listeners do not
+receive widget context.

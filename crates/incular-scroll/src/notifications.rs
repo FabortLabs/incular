@@ -3,7 +3,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use incular_core::{Offset, PointerDeviceKind, time::Instant};
+use incular_core::{ArenaId, Offset, PointerDeviceKind, time::Instant};
 
 use crate::{
     controller::{ScrollController, ScrollState},
@@ -52,6 +52,28 @@ pub enum ScrollDragDetails {
     },
 }
 
+/// The retained viewport that dispatched a bubbling scroll notification.
+/// It does not keep the viewport alive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ScrollNotificationContext {
+    tree: u64,
+    viewport: ArenaId,
+}
+
+impl ScrollNotificationContext {
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn from_viewport(tree: u64, viewport: ArenaId) -> Self {
+        Self { tree, viewport }
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn viewport_in(self, tree: u64) -> Option<ArenaId> {
+        if self.tree == tree { Some(self.viewport) } else { None }
+    }
+}
+
 /// A scroll event paired with the complete current viewport metrics.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollNotification {
@@ -72,6 +94,9 @@ pub struct ScrollNotification {
     /// Nested viewport depth. Direct controller subscriptions observe depth
     /// zero; a widget bubbling adapter can increase it while forwarding.
     pub depth: usize,
+    /// Source of the event when delivered through the widget tree. Direct
+    /// controller listeners have no widget context.
+    pub context: Option<ScrollNotificationContext>,
 }
 
 /// A geometry change from a viewport, not a scroll activity notification.
@@ -80,6 +105,7 @@ pub struct ScrollNotification {
 pub struct ScrollMetricsNotification {
     pub metrics: ScrollMetrics,
     pub depth: usize,
+    pub context: Option<ScrollNotificationContext>,
 }
 
 impl ScrollMetricsNotification {
@@ -95,6 +121,7 @@ impl ScrollMetricsNotification {
             drag_position: None,
             drag_details: None,
             depth: self.depth,
+            context: self.context,
         }
     }
 }
@@ -347,6 +374,7 @@ impl ScrollController {
             drag_position,
             drag_details,
             depth: 0,
+            context: None,
         });
     }
 

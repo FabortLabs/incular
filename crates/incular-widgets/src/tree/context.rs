@@ -749,16 +749,7 @@ impl<'a> BuildContext<'a> {
     ) -> Option<crate::scroll_aware_image_provider::ScrollableState> {
         use crate::scroll_aware_image_provider::ScrollableState;
 
-        let tree = self.location?.tree;
-        let render = tree.render_id(owner)?;
-        let (controller, axis, reverse, physics) = match tree.render_object_kind(render)? {
-            RenderKind::Scroll { controller, axis, reverse, physics, .. } =>
-                (controller, *axis, *reverse, *physics),
-            RenderKind::SliverViewport { config } =>
-                (&config.controller, config.axis, config.reverse, config.physics),
-            _ => return None,
-        };
-        Some(ScrollableState::new(controller.clone(), axis, reverse, physics))
+        ScrollableState::for_viewport(self.location?.tree, owner, None)
     }
 
     pub(crate) fn visit_inherited_scopes<T: Any>(
