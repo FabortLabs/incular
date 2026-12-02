@@ -6002,10 +6002,10 @@ packages/flutter/test/widgets/autocomplete_test.dart	348	'when not enough room f
 packages/flutter/test/widgets/autocomplete_test.dart	1061	down	paired-match	upstream-raw-autocomplete-window-geometry.md#physical-option-taps-viewport-edges-and-split-anchors
 packages/flutter/test/widgets/autocomplete_test.dart	1101	up	paired-match	upstream-raw-autocomplete-window-geometry.md#physical-option-taps-viewport-edges-and-split-anchors
 packages/flutter/test/rendering/mouse_tracker_test.dart	353	should correctly handle when the annotation appears or disappears on the pointer	paired-match	upstream-mouse-tracker-callbacks.md#an-annotation-appears-and-disappears-under-a-stationary-device
-packages/flutter/test/widgets/mouse_region_test.dart	767	needsCompositing set when parent class needsCompositing is set	partial-match	upstream-mouse-region-local-motion.md#compositing-and-diagnostics
-packages/flutter/test/widgets/mouse_region_test.dart	855	needsCompositing is always false	partial-match	upstream-mouse-region-local-motion.md#compositing-and-diagnostics
+packages/flutter/test/widgets/mouse_region_test.dart	767	needsCompositing set when parent class needsCompositing is set	paired-mismatch	upstream-mouse-region-local-motion.md#compositing-and-diagnostics
+packages/flutter/test/widgets/mouse_region_test.dart	855	needsCompositing is always false	paired-mismatch	upstream-mouse-region-local-motion.md#compositing-and-diagnostics
 packages/flutter/test/widgets/mouse_region_test.dart	1915	RenderMouseRegion's debugFillProperties when default	paired-match	upstream-mouse-region-local-motion.md#compositing-and-diagnostics
-packages/flutter/test/widgets/mouse_region_test.dart	1937	RenderMouseRegion's debugFillProperties when full	partial-match	upstream-mouse-region-local-motion.md#compositing-and-diagnostics
+packages/flutter/test/widgets/mouse_region_test.dart	1937	RenderMouseRegion's debugFillProperties when full	paired-mismatch	upstream-mouse-region-local-motion.md#compositing-and-diagnostics
 packages/flutter/test/painting/image_provider_test.dart	184	ImageProvider toStrings	paired-match	upstream-image-provider-display.md
 packages/flutter/test/painting/gradient_test.dart	1102	'$gradient'	partial-mismatch	upstream-gradient-transform-goldens.md
 packages/flutter/test/painting/gradient_test.dart	1110	'$gradient'	partial-mismatch	upstream-gradient-transform-goldens.md

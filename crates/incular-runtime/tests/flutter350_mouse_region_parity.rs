@@ -452,7 +452,10 @@ fn mouse_region_preserves_a_childs_independent_repaint_boundary() {
         } else {
             child
         };
-        top_left(MouseRegion::new(child.with_key("child")).on_enter(|_| {}))
+        top_left(
+            Widget::from(MouseRegion::new(child.with_key("child")).on_enter(|_| {}))
+                .with_key("region"),
+        )
     };
     let mut runtime = Runtime::new(scene(true)).unwrap();
     frame(&mut runtime);
@@ -460,9 +463,14 @@ fn mouse_region_preserves_a_childs_independent_repaint_boundary() {
         let tree = runtime.tree();
         tree.render_compositing_layer(tree.element_with_key(&"child".into()).unwrap())
     };
+    let region = runtime.tree().element_with_key(&"region".into()).unwrap();
+    let region_render = runtime.tree().render_id(region).unwrap();
+    assert_eq!(runtime.tree().render_compositing_layer(region), None);
     assert!(child_layer(&runtime).is_some());
     update(&mut runtime, scene(false));
     assert!(child_layer(&runtime).is_none());
+    assert_eq!(runtime.tree().render_id(region), Some(region_render));
+    assert_eq!(runtime.tree().render_compositing_layer(region), None);
 }
 
 #[test]
@@ -489,6 +497,9 @@ fn changing_a_scaled_empty_regions_hover_callback_never_creates_a_layer_it_owns(
     };
     assert_eq!(region_layer(&runtime), None);
     let before = runtime.tree().compositor_debug_tree();
+    // Incular retains three logical transforms; unlike a Flutter
+    // TransformLayer count, this includes coordinate-space nodes.
+    assert_eq!(before.matches("Transform(local=").count(), 3);
     update(&mut runtime, scene(true));
     assert_eq!(region_layer(&runtime), None);
     assert_eq!(runtime.tree().compositor_debug_tree(), before);
@@ -535,7 +546,10 @@ fn region_diagnostics_report_real_handler_flags_cursor_and_geometry() {
         ],
     );
 
-    let root = Padding::all(5., Widget::from(region).with_key("diagnosed region"));
+    let root = Padding::all(
+        5.,
+        Widget::from(region.clone()).with_key("diagnosed region"),
+    );
     let mut runtime = Runtime::new(root.into()).unwrap();
     frame(&mut runtime);
     let tree = runtime.tree();
@@ -553,4 +567,25 @@ fn region_diagnostics_report_real_handler_flags_cursor_and_geometry() {
     move_mouse(&mut runtime, 21., 21.);
     move_mouse(&mut runtime, 2., 2.);
     assert_eq!(*seen.borrow(), ["enter", "hover", "exit"]);
+
+    // A live pointer is still over the render object when it retires. The
+    // old identity must not report diagnostics or receive a late exit.
+    move_mouse(&mut runtime, 20., 20.);
+    seen.borrow_mut().clear();
+    update(&mut runtime, Padding::all(5., SizedBox::shrink()).into());
+    assert!(runtime.tree().mouse_region_diagnostics(element).is_none());
+    move_mouse(&mut runtime, 21., 21.);
+    assert!(seen.borrow().is_empty());
+
+    update(
+        &mut runtime,
+        Padding::all(5., Widget::from(region).with_key("diagnosed region")).into(),
+    );
+    let remounted = runtime
+        .tree()
+        .element_with_key(&"diagnosed region".into())
+        .unwrap();
+    assert_ne!(remounted, element);
+    assert!(runtime.tree().mouse_region_diagnostics(remounted).is_some());
+    assert_eq!(*seen.borrow(), ["enter"]);
 }
