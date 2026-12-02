@@ -201,6 +201,23 @@ fn page_mapping_matches_flutter_with_viewport_fraction() {
     assert!((page_for_pixels(700., 400., 1.5) - 1.).abs() < 1e-6);
 }
 
+#[test]
+fn integral_pages_normalize_a_rounding_ulp_without_hiding_fractional_motion() {
+    let viewport = 411.428_571_428_571_44_f64 as f32;
+    for fraction in [0.5, 1., 1.5] {
+        let anchor = pixels_for_page(2., viewport, fraction);
+        for pixels in [anchor.next_down(), anchor, anchor.next_up()] {
+            assert_eq!(page_for_pixels(pixels, viewport, fraction), 2.);
+        }
+        for page in [1.999, 2.001, 2.25] {
+            let pixels = pixels_for_page(page, viewport, fraction);
+            let actual = page_for_pixels(pixels, viewport, fraction);
+            assert_ne!(actual, 2.);
+            assert!((actual - page).abs() < 1e-6);
+        }
+    }
+}
+
 /// Defers a page-based starting position until a viewport exists, then
 /// resolves it against that viewport (Flutter `initialPage`).
 #[test]

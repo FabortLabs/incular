@@ -6,7 +6,7 @@ All six associated pinned Flutter originals passed. The focused Rust target now 
 - :953 partially matches. Page 2 is restored, an independent keep-offset-disabled controller starts on 0, and a detached controller exposes no page. Flutter asserts where Incular returns None. A fresh controller reads page 2 from the same bucket.
 - :1030 fully matches. At selected pages 0, 1, 2 the genuine framework semantics tree exposes only the corresponding Page # label.
 - :1069 matches. A PageMetrics snapshot yields page 6; copying it with pixels reduced from 150 to 50 yields page 4 after clamping to [100,200]. The original stays unchanged.
-- :1084 partially matches; converting the exact Dart 799.99999999999 input to Rust's f32 coalesces to 800, so the retained controller reports 1. This does not independently verify Flutter's f64 near-boundary tolerance.
+- :1084 matches. Dart jumps to 799.99999999999 and reads page 1. The exact decimal would already be 800 in f32, so the mounted Incular control uses the representable value immediately below 800. The physical offset remains distinct from 800 while the logical page reports exactly 1. At 799 the page remains genuinely fractional.
 - :1104 matches. The scroll semantics node advertises implicit scrolling. The visible page, hidden adjacent labels, and absence of uncached labels agree at pages 0, 1, and 2 after two 150ms Ease animations. This is a framework semantics check, not a native screen reader run.
 
 Run cargo test --locked -p incular-runtime --test flutter350_upstream_page_storage_semantics -- --nocapture.

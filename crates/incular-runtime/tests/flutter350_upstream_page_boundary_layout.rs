@@ -226,3 +226,118 @@ fn fractional_width_jump_to_last_of_366_pages_does_not_throw() {
         );
     }
 }
+
+/// Compare the painted geometry behind Flutter's fractional-width golden.
+#[test]
+fn animated_last_page_keeps_its_natural_paint_at_pixel_six_width() {
+    use incular_animation::Curve;
+    use incular_config::TargetPlatform;
+    use incular_core::{Offset, time::Instant};
+    use incular_scroll::ScrollPhysics;
+    use incular_text::{FontWeight, TextDecoration, TextDecorationStyle, TextStyle};
+    use incular_widgets::{DefaultTextStyle, ScrollBehavior, ScrollConfiguration};
+    use std::time::Duration;
+
+    const WIDTH: f32 = 411.428_571_428_571_44_f64 as f32;
+    const TEXT: Key = Key::Value(83);
+    const RED: Color = Color::rgba(255, 0, 0, 208);
+    const YELLOW: Color = Color::rgba(255, 255, 0, 255);
+
+    for width in [WIDTH.next_down(), WIDTH, WIDTH.next_up()] {
+        let controller = PageController::new();
+        let style = TextStyle::new()
+            .font_family("monospace")
+            .font_size(48.)
+            .font_weight(FontWeight::W900)
+            .color(RED)
+            .decoration(TextDecoration::UNDERLINE)
+            .decoration_color(YELLOW)
+            .decoration_style(TextDecorationStyle::Double);
+        let third = Widget::from(Text::new("Third Page")).with_key(TEXT);
+        let pages = PageView::new([
+            Widget::from(Center::new(Text::new("First Page"))),
+            Widget::from(Center::new(Text::new("Second Page"))),
+            Widget::from(Center::new(third)).with_key(PAGE),
+        ])
+        .controller(controller.clone())
+        .physics(ScrollPhysics::CLAMPING);
+        let child = Center::new(
+            SizedBox::new()
+                .width(width)
+                .child(Widget::from(pages).with_key(VIEW)),
+        );
+        let behavior = ScrollBehavior::new()
+            .platform(TargetPlatform::Android)
+            .overscroll(false);
+        let root = dir(DefaultTextStyle::new(
+            style,
+            ScrollConfiguration::new(child).behavior(behavior),
+        ));
+        let mut runtime = Runtime::new(root).unwrap();
+        let constraints = Constraints::tight(Size::new(800., 600.));
+        let start = Instant::now();
+        runtime.run_frame_at(constraints, start).unwrap();
+        assert!(controller.animate_to_page(2, Duration::from_millis(300), Curve::Ease));
+        let mut list = None;
+        for i in 1..=40 {
+            let (commands, _) = runtime
+                .run_frame_at(constraints, start + Duration::from_millis(i * 16))
+                .unwrap();
+            list = Some(commands);
+        }
+        assert_eq!(controller.page(), Some(2.));
+        let tree = runtime.tree();
+        let bounds = |key| {
+            tree.element_bounds(tree.element_with_key(&key).unwrap())
+                .unwrap()
+        };
+        let view = bounds(VIEW);
+        let page = bounds(PAGE);
+        let text = bounds(TEXT);
+        let close = |value: f32, expected: f32| {
+            assert!(
+                (value - expected).abs() < 0.000_15,
+                "width {width}: {value} vs {expected}"
+            );
+        };
+        assert_eq!(view.size, Size::new(width, 600.));
+        assert_eq!(page.size, view.size);
+        close(page.origin.x, view.origin.x);
+        close(
+            page.origin.x + page.size.width,
+            view.origin.x + view.size.width,
+        );
+        close(text.origin.x + text.size.width * 0.5, 400.);
+        close(text.origin.y + text.size.height * 0.5, 300.);
+        let (text_transform, _) = tree
+            .element_geometry(tree.element_with_key(&TEXT).unwrap())
+            .unwrap();
+        assert_eq!(
+            text_transform.transform_vector(Offset::new(1., 0.)),
+            Offset::new(1., 0.)
+        );
+        assert_eq!(
+            text_transform.transform_vector(Offset::new(0., 1.)),
+            Offset::new(0., 1.)
+        );
+
+        let list = list.unwrap();
+        let commands = list.commands();
+        assert!(
+            commands
+                .iter()
+                .any(|draw| matches!(draw, PaintCommand::GlyphRun { color: RED, .. }))
+        );
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|draw| matches!(draw, PaintCommand::Rect { color: YELLOW, .. }))
+                .count(),
+            2,
+        );
+        assert!(commands.iter().all(|draw| match draw {
+            PaintCommand::PushTransform { transform } => transform.is_translation(),
+            _ => true,
+        }));
+    }
+}

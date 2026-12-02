@@ -254,3 +254,24 @@ Both pinned Flutter probe controls and all 56 focused native tests
 passed, including oversized rows in both axes and directions, clipped
 portal semantics, and the default and opt-in page cases. These are
 regression controls, not additional original-suite credit.
+
+## Last page at the fractional Pixel 6 width
+
+The unchanged `:1253` reaches its golden assertion, but the checkout
+does not contain `page_view_no_stretch_precision_error.png`. This is
+a partial comparison, not a claim that Incular matched the upstream
+golden bitmap. The pinned
+[`page_precision_reference_test.dart`](reference-probes/test/page_precision_reference_test.dart)
+checks the same three pages, 411.42857142857144px width, 300ms ease
+animation, disabled overscroll decoration, and styled double-underlined
+text. At rest, page 2 fills the viewport and the text is centered under
+a translation-only transform.
+
+The native frame test covers the nearest f32 width and both adjacent
+representable widths. It checks the final page rectangle, text center,
+the retained transform, visible red glyphs, two yellow underline
+stripes, and absence of a non-translation paint transform. It found
+a separate numeric defect: a fully settled PageController sometimes
+reported 1.9999999 instead of 2. Normalizing the logical read at the
+nearest representable pixel avoids changing the physical offset or
+hiding fractional motion. Native paint commands are not WGPU bitmap output.

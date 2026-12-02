@@ -170,7 +170,10 @@ fn page_metrics_copy_clamps_pixels_before_converting_without_mutating_the_origin
 #[test]
 fn controller_resolves_the_reference_rounding_input_to_page_one() {
     let c = PageController::new();
-    let input = 799.99999999999f64 as f32;
+    // Dart's original value rounds to exactly 800 in f32, so use the
+    // adjacent representable value to exercise the normalization itself.
+    let input = 800_f32.next_down();
+    assert!(input < 800.);
     let pages = (0..3).map(|i| Semantics::new(Text::new(format!("Page #{i}"))).container(true));
     let mut r = Runtime::new(
         Directionality::new(
@@ -182,7 +185,10 @@ fn controller_resolves_the_reference_rounding_input_to_page_one() {
     .unwrap();
     frame(&mut r);
     assert!(c.jump_to(input));
+    assert_eq!(c.offset(), input);
     assert_eq!(c.page(), Some(1.));
+    assert!(c.jump_to(799.));
+    assert_eq!(c.page(), Some(799. / 800.));
 }
 
 #[test]

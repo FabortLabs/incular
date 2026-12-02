@@ -782,6 +782,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- PageController reports an exact integral page after an animation settles
+  at a fractional viewport width, without masking real fractional movement.
+
 - On a supporting host, SensitiveContent no longer mounts or paints newly
   protected content before the required native policy is acknowledged.
 

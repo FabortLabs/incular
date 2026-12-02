@@ -48,7 +48,20 @@ pub(crate) fn page_for_resized_viewport(
     if extent.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater) {
         return 0.;
     }
-    (pixels - initial_page_pixel_offset(new_viewport, viewport_fraction)).max(0.) / extent
+    let origin = initial_page_pixel_offset(new_viewport, viewport_fraction);
+    let page = (pixels - origin).max(0.) / extent;
+    let nearest = page.round();
+    // Flutter normalizes floating-point noise at integral pages. The
+    // sliver's f32 total can round before subtracting the viewport from
+    // it, so even a clamped, fully settled page can be one pixel ULP
+    // away from its canonical offset. Use the local numeric resolution,
+    // not a fixed pixel tolerance that can hide genuine motion.
+    let canonical = nearest * old_viewport * viewport_fraction + origin;
+    if canonical.is_finite() && (canonical.next_down()..=canonical.next_up()).contains(&pixels) {
+        nearest
+    } else {
+        page
+    }
 }
 
 /// A starting position applied on the first extent publication, below any
