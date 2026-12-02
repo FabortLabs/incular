@@ -44,3 +44,26 @@ moves a live global key between parents without remounting, removes it,
 then replaces a sensitivity scope with an unrelated environment value.
 The six sensitivity tests, seven adjacent native-operations tests, and two
 autofill-lifecycle neighbors passed.
+
+## SensitiveContent before the native reply
+
+All four unchanged pinned registrations in `sensitive_content_test.dart`
+passed. The Incular fixture separately verified that a real sensitive
+widget mounts and paints without a platform handler (:23), and that the
+scope under a Center lays out to zero in a zero-sized surface (:138).
+
+Initial registration (:33) and a keyed policy change (:74) diverge.
+Flutter keeps the child out of the tree behind a zero-size placeholder
+while the native protection request is unresolved. Incular emits the
+correct requests, once each, but its presentable display list already
+contains the child's glyphs. The native comparison delays application to
+the in-memory backend and inspects the actual generated display list before
+applying the request. It demonstrates an acknowledgement gap at the
+framework boundary, not a verified screen-capture leak on a shipping OS.
+
+Next fix: distinguish policy requested from policy applied. Supported
+hosts should acknowledge the exact window and request generation; pending
+and rejected requests should not publish newly sensitive content.
+Unsupported hosts should retain today's usable fallback. Verify that
+replacement requests, repeated values and disposal cannot release stale
+content or send duplicate native operations.
