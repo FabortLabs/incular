@@ -8534,3 +8534,6 @@ packages/flutter/test/widgets/reparent_state_with_layout_builder_test.dart	68	re
 packages/flutter/test/widgets/reparent_state_with_layout_builder_test.dart	78	Clean then reparent with dependencies	paired-match	upstream-layout-builder-global-reparent.md
 packages/flutter/test/widgets/slivers_evil_test.dart	222	Removing offscreen items above and rescrolling does not crash	paired-match	upstream-sliver-prefix-removal.md
 packages/flutter/test/widgets/slivers_evil_test.dart	60	Evil test of sliver features - 1	paired-match	upstream-sliver-prefix-removal.md#centered-mixed-sliver-stress-sequence
+packages/flutter/test/widgets/multichild_test.dart	35	MultiChildRenderObjectElement control test	paired-match	upstream-multichild-stack.md
+packages/flutter/test/widgets/multichild_test.dart	114	MultiChildRenderObjectElement with stateless widgets	paired-match	upstream-multichild-stack.md
+packages/flutter/test/widgets/multichild_test.dart	225	MultiChildRenderObjectElement with stateful widgets	paired-match	upstream-multichild-stack.md
