@@ -1,10 +1,13 @@
 # Audit continuation checkpoint
 
-Status: **open**. This is audit and evidence only, not authorization to change
-framework behavior. Pinned Flutter 3.50.0 and Incular source are listed in
-[README](README.md); report the implementation revision actually tested if it
-changes. Read [coverage ledger](coverage-ledger.md), [contract review](contract-review.md),
-and [focused comparisons](focused-comparisons.md) before duplicating a probe.
+Status: **open**. The initial registration ledger review now covers all
+cataloged scenarios; behavioral verification and implementation fixes continue.
+See the dated baseline in [README](README.md) and run the coverage validator
+for live results. Report which implementation revision and platform actually
+ran. Read the [coverage ledger](coverage-ledger.md),
+[contract review](contract-review.md), and
+[focused comparisons](focused-comparisons.md) before duplicating a probe.
+The historical checkpoints below retain the state at each recorded slice.
 
 ## Verification backlog
 
