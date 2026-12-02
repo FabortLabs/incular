@@ -284,3 +284,17 @@ eight Vulkan snapshot or visibility cases passed. Five old tests in
 the independent Visibility matrix were also red on the unmodified
 baseline; their failures and values are identical before and after
 this repair. The authored probe adds no upstream registration.
+
+### Existing visibility tests rechecked
+
+The five older failures were confirmed on the baseline, not introduced
+by the boundary repair. The matrix now measures the actual keyed
+child rather than treating an internal wrapper as the child. Changing
+maintain-animation or maintain-size remounts local state as the
+reference does; equivalent configuration and semantics-only changes
+retain it. A separately keyed wrapper with a statically known child
+no longer schedules an unnecessary layout just to return that child.
+The regenerated valid-flags matrix still exercises both constructors,
+size, focus, paint, hit testing, and semantics. All 24 focused native
+checks and the pinned global-key retention probe passed. No new
+upstream registration was added.

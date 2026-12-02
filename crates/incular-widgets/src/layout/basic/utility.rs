@@ -32,13 +32,9 @@ impl From<KeyedSubtree> for Widget {
             child.set_key(Some(value.key));
             return child;
         }
-        // Flutter's `KeyedSubtree` keeps the child's own key and adds the
-        // wrapper key on an outer element. A transparent builder carries the
-        // outer key, so the child's key is never overwritten.
-        let inner = child;
-        let mut wrapper: Widget = crate::Builder::new(move |_| inner.clone()).into();
-        wrapper.set_key(Some(value.key));
-        wrapper
+        // Keep both keys without a dynamic builder: this child's descriptor
+        // is already known before layout.
+        Widget::with_separate_identity(child).with_key(value.key)
     }
 }
 

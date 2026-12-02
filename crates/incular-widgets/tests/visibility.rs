@@ -2,7 +2,7 @@
 
 use incular_config::{Constraints, EdgeInsets};
 use incular_core::{Color, Offset, Size};
-use incular_widgets::internal::{ActionId, ScaleController, WidgetTree, action};
+use incular_widgets::internal::{ActionId, ElementId, Key, ScaleController, WidgetTree, action};
 use incular_widgets::{Offstage, OverlayPortal, Padding, ScaleTransition, Visibility, Widget};
 use std::time::{Duration, Instant};
 
@@ -12,14 +12,26 @@ fn child() -> Widget {
         .with_key("child")
 }
 
+fn retained_child(tree: &WidgetTree) -> ElementId {
+    tree.element_with_key(&Key::from("child"))
+        .expect("retained test child")
+}
+
 #[test]
-fn every_preservation_combination_has_the_same_builder_and_fluent_behavior() {
+fn every_valid_preservation_combination_has_the_same_builder_and_fluent_behavior() {
     for flags in 0..32 {
         let state = flags & 1 != 0;
         let size = flags & 2 != 0;
         let animation = flags & 4 != 0;
         let semantics = flags & 8 != 0;
         let focusability = flags & 16 != 0;
+        if (size && !animation)
+            || (animation && !state)
+            || (semantics && !size)
+            || (focusability && !state)
+        {
+            continue; // The reference declares these combinations invalid.
+        }
         for generated in [false, true] {
             let make = |visible| -> Widget {
                 let visibility: Widget = if generated {
@@ -50,9 +62,9 @@ fn every_preservation_combination_has_the_same_builder_and_fluent_behavior() {
             let mut tree = WidgetTree::new();
             let root = tree.mount(make(true)).unwrap();
             let wrapper = tree.children(root).unwrap()[0];
-            let retained = tree.children(wrapper).unwrap()[0];
             let constraints = Constraints::loose(Size::new(100., 100.));
             tree.layout(constraints).unwrap();
+            let retained = retained_child(&tree);
             let visible_paint = tree.paint();
             tree.update(root, make(false)).unwrap();
             tree.layout(constraints).unwrap();
@@ -74,7 +86,7 @@ fn every_preservation_combination_has_the_same_builder_and_fluent_behavior() {
                 semantics
             );
             if flags != 0 {
-                assert_eq!(tree.children(wrapper).unwrap()[0], retained);
+                assert_eq!(retained_child(&tree), retained);
                 assert_eq!(
                     tree.render_size(tree.render_id(retained).unwrap()),
                     Some(Size::new(20., 30.))
@@ -96,7 +108,7 @@ fn every_preservation_combination_has_the_same_builder_and_fluent_behavior() {
                 );
                 tree.update(root, make(true)).unwrap();
                 tree.layout(constraints).unwrap();
-                assert_eq!(tree.children(wrapper).unwrap()[0], retained);
+                assert_eq!(retained_child(&tree), retained);
                 assert_eq!(tree.focusable_elements(), [retained]);
                 assert_eq!(tree.paint(), visible_paint);
                 assert!(tree.hit_test(Offset::new(5., 5.)).is_some());
@@ -210,7 +222,7 @@ fn offstage_measures_without_occupying_space_and_keeps_ticking() {
 }
 
 #[test]
-fn changing_maintain_animation_while_hidden_takes_effect_without_layout_or_paint() {
+fn changing_maintain_animation_remounts_local_state_and_enables_ticks_without_visible_paint() {
     let controller = ScaleController::new();
     let make = |animation: bool| -> Widget {
         Visibility::new(ScaleTransition::new(controller.clone(), child()))
@@ -223,7 +235,7 @@ fn changing_maintain_animation_while_hidden_takes_effect_without_layout_or_paint
     let root = tree.mount(make(false)).unwrap();
     tree.layout(Constraints::loose(Size::new(100., 100.)))
         .unwrap();
-    let retained = tree.children(root).unwrap()[0];
+    let retained = retained_child(&tree);
     let start = Instant::now();
     controller.animate_to(3., Duration::from_secs(1), start);
     tree.update_compositor(start).unwrap();
@@ -238,7 +250,8 @@ fn changing_maintain_animation_while_hidden_takes_effect_without_layout_or_paint
     tree.update(root, make(true)).unwrap();
     tree.layout(Constraints::loose(Size::new(100., 100.)))
         .unwrap();
-    assert_eq!(tree.children(root).unwrap()[0], retained);
+    assert_ne!(retained_child(&tree), retained);
+    assert!(tree.render_id(retained).is_none());
     assert!(
         tree.update_compositor(start + Duration::from_millis(500))
             .unwrap()
@@ -246,7 +259,7 @@ fn changing_maintain_animation_while_hidden_takes_effect_without_layout_or_paint
     );
     assert_eq!(controller.scale(), 2.);
     let after = tree.diagnostics();
-    assert_eq!(after.layouts, before.layouts);
+    assert!(after.layouts > before.layouts);
     assert_eq!(after.paints, before.paints);
     assert!(tree.paint().is_empty());
     assert!(tree.hit_test(Offset::new(5., 5.)).is_none());
@@ -258,6 +271,8 @@ fn changing_maintain_semantics_while_hidden_toggles_semantics_without_paint() {
         Visibility::new(child())
             .visible(false)
             .maintain_state(true)
+            .maintain_animation(true)
+            .maintain_size(true)
             .maintain_semantics(semantics)
             .into()
     };
@@ -265,14 +280,14 @@ fn changing_maintain_semantics_while_hidden_toggles_semantics_without_paint() {
     let root = tree.mount(make(false)).unwrap();
     tree.layout(Constraints::loose(Size::new(100., 100.)))
         .unwrap();
-    let retained = tree.children(root).unwrap()[0];
+    let retained = retained_child(&tree);
     tree.update_semantics();
     assert!(!tree.semantics_debug_dump().contains("retained child"));
     let before = tree.diagnostics();
     tree.update(root, make(true)).unwrap();
     tree.layout(Constraints::loose(Size::new(100., 100.)))
         .unwrap();
-    assert_eq!(tree.children(root).unwrap()[0], retained);
+    assert_eq!(retained_child(&tree), retained);
     tree.update_semantics();
     assert!(tree.semantics_debug_dump().contains("retained child"));
     let after = tree.diagnostics();
@@ -283,17 +298,18 @@ fn changing_maintain_semantics_while_hidden_toggles_semantics_without_paint() {
     tree.update(root, make(false)).unwrap();
     tree.layout(Constraints::loose(Size::new(100., 100.)))
         .unwrap();
-    assert_eq!(tree.children(root).unwrap()[0], retained);
+    assert_eq!(retained_child(&tree), retained);
     tree.update_semantics();
     assert!(!tree.semantics_debug_dump().contains("retained child"));
 }
 
 #[test]
-fn changing_maintain_size_while_hidden_resizes_through_layout_only() {
+fn changing_maintain_size_remounts_local_state_and_resizes_without_visible_paint() {
     let make = |size: bool| -> Widget {
         Visibility::new(child())
             .visible(false)
             .maintain_state(true)
+            .maintain_animation(true)
             .maintain_size(size)
             .into()
     };
@@ -301,7 +317,7 @@ fn changing_maintain_size_while_hidden_resizes_through_layout_only() {
     let root = tree.mount(make(false)).unwrap();
     let constraints = Constraints::loose(Size::new(100., 100.));
     tree.layout(constraints).unwrap();
-    let retained = tree.children(root).unwrap()[0];
+    let retained = retained_child(&tree);
     assert_eq!(
         tree.render_size(tree.render_id(root).unwrap()),
         Some(Size::ZERO)
@@ -309,13 +325,14 @@ fn changing_maintain_size_while_hidden_resizes_through_layout_only() {
     let before = tree.diagnostics();
     tree.update(root, make(true)).unwrap();
     tree.layout(constraints).unwrap();
-    assert_eq!(tree.children(root).unwrap()[0], retained);
+    assert_ne!(retained_child(&tree), retained);
+    assert!(tree.render_id(retained).is_none());
     assert_eq!(
         tree.render_size(tree.render_id(root).unwrap()),
         Some(Size::new(20., 30.))
     );
     assert_eq!(
-        tree.render_size(tree.render_id(retained).unwrap()),
+        tree.render_size(tree.render_id(retained_child(&tree)).unwrap()),
         Some(Size::new(20., 30.))
     );
     let after = tree.diagnostics();
@@ -325,7 +342,7 @@ fn changing_maintain_size_while_hidden_resizes_through_layout_only() {
     assert!(tree.hit_test(Offset::new(5., 5.)).is_none());
     tree.update(root, make(false)).unwrap();
     tree.layout(constraints).unwrap();
-    assert_eq!(tree.children(root).unwrap()[0], retained);
+    assert_ne!(retained_child(&tree), retained);
     assert_eq!(
         tree.render_size(tree.render_id(root).unwrap()),
         Some(Size::ZERO)
@@ -338,6 +355,7 @@ fn reapplying_identical_hidden_configuration_schedules_no_phases() {
         Visibility::new(child())
             .visible(false)
             .maintain_state(true)
+            .maintain_animation(true)
             .maintain_size(true)
             .into()
     };
@@ -345,13 +363,13 @@ fn reapplying_identical_hidden_configuration_schedules_no_phases() {
     let root = tree.mount(make()).unwrap();
     let constraints = Constraints::loose(Size::new(100., 100.));
     tree.layout(constraints).unwrap();
-    let retained = tree.children(root).unwrap()[0];
+    let retained = retained_child(&tree);
     let _ = tree.paint();
     let before = tree.diagnostics();
     tree.update(root, make()).unwrap();
     tree.layout(constraints).unwrap();
     let _ = tree.paint();
-    assert_eq!(tree.children(root).unwrap()[0], retained);
+    assert_eq!(retained_child(&tree), retained);
     let after = tree.diagnostics();
     assert_eq!(after.layouts, before.layouts);
     assert_eq!(after.paints, before.paints);
