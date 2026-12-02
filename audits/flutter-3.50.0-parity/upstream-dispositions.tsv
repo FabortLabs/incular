@@ -5135,9 +5135,9 @@ packages/flutter/test/painting/text_painter_test.dart	1007	TextPainter intrinsic
 packages/flutter/test/rendering/paragraph_test.dart	578	toStringDeep	reference-ran-incular-open	upstream-render-paragraph-debug-hooks.md
 packages/flutter/test/rendering/paragraph_test.dart	1622	asserts when boxes length exceeds childCount	reference-ran-incular-open	upstream-render-paragraph-debug-hooks.md
 packages/flutter/test/rendering/paragraph_test.dart	1657	does not assert when boxes length is less than or equal to childCount	partial-match	upstream-render-paragraph-debug-hooks.md
-packages/flutter/test/painting/star_border_test.dart	112	StarBorder basic geometry	partial-match	upstream-star-border-raster.md#basic-geometry-and-parameter-scenes
-packages/flutter/test/painting/star_border_test.dart	117	StarBorder parameters	partial-match	upstream-star-border-raster.md#basic-geometry-and-parameter-scenes
-packages/flutter/test/painting/star_border_test.dart	166	StarBorder.polygon parameters	partial-match	upstream-star-border-raster.md#basic-geometry-and-parameter-scenes
+packages/flutter/test/painting/star_border_test.dart	112	StarBorder basic geometry	paired-match	upstream-star-border-raster.md#original-star-and-polygon-parameter-frames-at-3
+packages/flutter/test/painting/star_border_test.dart	117	StarBorder parameters	paired-mismatch	upstream-star-border-raster.md#original-star-and-polygon-parameter-frames-at-3
+packages/flutter/test/painting/star_border_test.dart	166	StarBorder.polygon parameters	paired-match	upstream-star-border-raster.md#original-star-and-polygon-parameter-frames-at-3
 packages/flutter/test/widgets/implicit_semantics_test.dart	11	Implicit Semantics merge behavior	paired-match	upstream-implicit-semantics.md
 packages/flutter/test/widgets/implicit_semantics_test.dart	153	Do not merge with conflicts	paired-match	upstream-implicit-semantics.md
 packages/flutter/test/widgets/simple_semantics_test.dart	11	Simple tree is simple	paired-match	upstream-simple-semantics-tree.md

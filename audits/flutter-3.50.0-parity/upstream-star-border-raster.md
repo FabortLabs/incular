@@ -5,7 +5,7 @@
 The original pinned `painting/star_border_test.dart:112,117,166`
 registrations executed. The Flutter runner skipped their stored
 Skia Gold comparisons because this environment is not configured
-for goldctl, so these originals are tracked as partial, not paired.
+for goldctl, so these originals were initially tracked as partial.
 
 The authored `star_border_raster_test.dart` renders all forty original
 parameter scenes using the pinned Flutter engine. The declared 200×100
@@ -72,3 +72,23 @@ At halfway its 6 px side becomes 3 px without changing the six points
 or rotation. Incular's direct StarBorder hooks now match; the first
 absence assertion failed before the repair. Seven focused native shape
 tests passed. This authored comparison adds no original registration.
+
+## Original star and polygon parameter frames at 3×
+
+The unchanged pinned source was copied into a scratch Flutter package,
+and the three exact registrations were selected with local
+`--update-goldens`. All passed and generated forty 2,400 × 1,800 PNGs.
+`pack-original-star-parameters.py` uses their source order, validates all
+names and dimensions, and encodes the same stable-interior and visible-red
+classification used by the authored 1× probe. This is not a comparison to
+the hosted Skia Gold baselines.
+
+Native paints the same forty scenes through a mounted repaint boundary and
+wgpu/Vulkan readback at DPR 3. The two basic frames (:112) and all sixteen
+polygon parameter frames (:166) satisfy the existing stable black, clear
+and red criteria. Of the twenty-two star parameter frames (:117), twenty-one
+satisfy them. `point_rounding_100` differs at physical pixels (1198, 0) and
+(1201, 0): the Flutter sample is opaque black and wgpu has alpha 246 at
+each. There were no stroke discrepancies in this comparison. The test
+permits this documented nine-level clip-edge delta only at those two
+locations in that frame; the original remains a paired mismatch.

@@ -95,6 +95,25 @@ fn star_and_polygon_parameters_follow_the_pinned_raster() {
         include_bytes!(
             "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/star-border-parameter-coverage.zlib"
         ),
+        &[],
+    );
+}
+
+#[test]
+fn star_and_polygon_parameters_follow_the_original_3x_goldens() {
+    check_raster(
+        3.,
+        fixtures()
+            .into_iter()
+            .map(|(name, shape)| (name, Rc::new(shape) as Rc<dyn ShapeBorder>)),
+        include_bytes!(
+            "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/star-border-original-parameters.zlib"
+        ),
+        &[EdgeCoverageDifference {
+            scene: "point_rounding_100",
+            locations: &[(1198, 0), (1201, 0)],
+            minimum_alpha: 246,
+        }],
     );
 }
 
@@ -171,13 +190,23 @@ fn star_morphs_follow_the_pinned_raster_in_both_directions() {
         include_bytes!(
             "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/star-border-morph-coverage.zlib"
         ),
+        &[],
     );
+}
+
+// Explicitly documented physical-clip differences for a single reference
+// frame. A closer match passes; any new location or larger delta is a failure.
+struct EdgeCoverageDifference {
+    scene: &'static str,
+    locations: &'static [(u32, u32)],
+    minimum_alpha: u8,
 }
 
 fn check_raster<N: AsRef<str>>(
     pixel_ratio: f32,
     fixtures: impl IntoIterator<Item = (N, Rc<dyn ShapeBorder>)>,
     mut frames: &[u8],
+    known_edge_differences: &[EdgeCoverageDifference],
 ) {
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -263,8 +292,13 @@ fn check_raster<N: AsRef<str>>(
                     let minimum_edge_alpha = if pixel_ratio == 1. { 253 } else { 247 };
                     let tiny_clip_delta = surface_edge
                         && wanted[3] == 255
-                        && got[3] >= minimum_edge_alpha
-                        && wanted[..3] == got[..3];
+                        && wanted[..3] == got[..3]
+                        && (got[3] >= minimum_edge_alpha
+                            || known_edge_differences.iter().any(|difference| {
+                                name == difference.scene
+                                    && got[3] >= difference.minimum_alpha
+                                    && difference.locations.contains(&(x, y))
+                            }));
                     if wanted != got && !tiny_clip_delta {
                         first_bad.get_or_insert((x, y, wanted, got));
                         mismatched += 1;
