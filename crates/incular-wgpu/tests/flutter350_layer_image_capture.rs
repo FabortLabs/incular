@@ -106,6 +106,93 @@ fn cropped_subtree_keeps_a_follower_linked_to_an_external_leader() {
     assert_eq!(tree.flattened_pictures(), before);
 }
 
+/// Authored companion to widget_inspector_test.dart:6000.
+#[test]
+fn rotated_follower_capture_keeps_its_local_pixels_without_capturing_the_leader() {
+    use incular_rendering::{FollowerLayer, LayerAnchor, LayerLink};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for rotated linked subtree readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let mut tree = LayerTree::new();
+    let window = tree.create_transform(Transform::IDENTITY);
+    let leader_branch =
+        tree.create_transform(Transform::from_coefficients([0., 1., -1., 0., 30., 50.]));
+    let follower_branch =
+        tree.create_transform(Transform::from_coefficients([0., -1., 1., 0., 90., 20.]));
+    let capture = tree.create_transform(Transform::IDENTITY);
+    let ink = |tree: &mut LayerTree, rgba: [u8; 4], width, height| {
+        let area = rect(0., 0., width, height);
+        let [r, g, b, a] = rgba;
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect {
+            rect: area,
+            color: Color::rgba(r, g, b, a),
+        });
+        tree.create_picture(list, area)
+    };
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    let red = ink(&mut tree, RED, 16., 16.);
+    let green = ink(&mut tree, GREEN, 8., 6.);
+    let blue = ink(&mut tree, BLUE, 12., 12.);
+
+    let link = LayerLink::new();
+    let leader = tree.create_leader(link.clone(), Size::new(16., 16.));
+    let follower = tree.create_follower(FollowerLayer {
+        link,
+        show_when_unlinked: false,
+        offset: Offset::ZERO,
+        target_anchor: LayerAnchor::TOP_LEFT,
+        follower_anchor: LayerAnchor::TOP_LEFT,
+        size: Size::new(8., 6.),
+    });
+    tree.set_children(leader, vec![red]);
+    tree.set_children(follower, vec![green]);
+    tree.set_children(leader_branch, vec![leader]);
+    tree.set_children(capture, vec![blue, follower]);
+    tree.set_children(follower_branch, vec![capture]);
+    tree.set_children(window, vec![leader_branch, follower_branch]);
+    tree.set_root(window);
+    let _ = tree.flatten();
+    let settled_placements = tree.flattened_pictures().to_vec();
+
+    let mut read = |tree: &mut LayerTree, layer, bounds| {
+        let recording = tree.record_offset_layer_for_image(layer, bounds, 1.).unwrap();
+        renderer.capture_layer_image(&recording).unwrap()
+    };
+    let whole = rect(0., 0., 120., 75.);
+    let before = read(&mut tree, window, whole);
+    assert_eq!((before.width, before.height), (120, 75));
+    assert_eq!(pixel(&before, 24, 50), GREEN);
+    assert_eq!(pixel(&before, 23, 50), RED);
+    assert_eq!(pixel(&before, 90, 8), BLUE);
+
+    let crop = read(&mut tree, capture, rect(-40., -68., 54., 82.));
+    assert_eq!((crop.width, crop.height), (54, 82));
+    for y in 0..crop.height {
+        for x in 0..crop.width {
+            let expected = match (x, y) {
+                (2..=9, 2..=7) => GREEN,
+                (40..=51, 68..=79) => BLUE,
+                _ => [0; 4],
+            };
+            assert_eq!(pixel(&crop, x, y), expected, "pixel ({x}, {y})");
+        }
+    }
+    let after = read(&mut tree, window, whole);
+    assert_eq!(after.rgba8, before.rgba8);
+    let _ = tree.flatten();
+    assert_eq!(tree.flattened_pictures(), settled_placements);
+}
+
 #[test]
 fn rasterizes_the_retained_boundary_with_local_origin_and_independent_dpr() {
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
