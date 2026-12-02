@@ -157,3 +157,20 @@ edge differences and verifies exact solid fill and background samples.
 
 All three focused native GPU tests passed via Vulkan/SwiftShader.
 Keep this recorded as a golden difference, not a byte-perfect match.
+
+## Filtering a genuinely optional transform child
+
+Pinned :693 passed again. A native Transform may now have no child,
+including a center-pivot rotation. The mounted regression goes from
+filtered to unfiltered with the same child, then removes the child
+while filtering is enabled, then inserts a new child. The stable
+transform render has no child or sampled paint command at the empty
+step; the retired child receives a fresh element on reinsertion.
+A childless rotation has size zero under loose constraints and the
+incoming minimum under tight constraints.
+
+The native resampling fixture paints a solid 100 × 100 box to verify
+an actual emitted stage. Flutter's fixture tracks layer allocation
+even for a child that paints no artwork, whereas the native display
+list can omit an empty raster stage. That distinction is recorded.
+All 29 selected native filter, transform and pivot checks passed.

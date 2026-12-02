@@ -3036,8 +3036,8 @@ impl WidgetKind {
             WidgetKind::Transform { child, .. } => (
                 WidgetType::Transform,
                 Effects,
-                Single,
-                WidgetChildren::Single(child),
+                Optional,
+                WidgetChildren::Optional(child.as_ref()),
             ),
             WidgetKind::InlineScale { child, .. } => (
                 WidgetType::InlineScale,

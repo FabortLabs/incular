@@ -90,6 +90,7 @@ pub(crate) fn install_listener(
         | WidgetKind::ClipRect { child, .. }
         | WidgetKind::ClipRRect { child, .. }
         | WidgetKind::FittedBox { child, .. }
+        | WidgetKind::Transform { child, .. }
         | WidgetKind::Colored { child, .. }
         | WidgetKind::Decorated { child, .. }
         | WidgetKind::Limited { child, .. }
@@ -131,7 +132,6 @@ pub(crate) fn install_listener(
         | WidgetKind::NotificationListener { child, .. }
         | WidgetKind::Translate { child, .. }
         | WidgetKind::InlineScale { child, .. }
-        | WidgetKind::Transform { child, .. }
         | WidgetKind::Scale { child, .. }
         | WidgetKind::Affine { child, .. }
         | WidgetKind::Rotation { child, .. }

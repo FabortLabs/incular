@@ -2057,36 +2057,19 @@ impl Widget {
             semantics: None,
         })
     }
-    /// Applies an arbitrary Kurbo-backed affine transform after layout.
-    /// The transform is compositor-only and pivots about the child's center.
-    #[must_use]
-    pub(crate) fn transform(transform: CoreTransform, child: Self) -> Self {
+    /// Applies an arbitrary affine transform after layout, with a center
+    /// pivot unless the caller supplies an origin.
+    pub(crate) fn transform_optional(
+        transform: CoreTransform,
+        origin: Option<Offset>,
+        child: Option<Self>,
+    ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::Transform {
                 transform,
                 source_matrix: None,
-                origin: None,
-                alignment: None,
-                fraction: None,
-                transform_hit_tests: true,
-                slot: None,
-                filter_quality: None,
-                child,
-            },
-            semantics: None,
-        })
-    }
-    /// Applies an arbitrary Kurbo-backed affine transform after layout,
-    /// about `origin`. The transform is compositor-only.
-    #[must_use]
-    pub(crate) fn transform_around(transform: CoreTransform, origin: Offset, child: Self) -> Self {
-        Self::from_node(WidgetNode {
-            key: None,
-            kind: WidgetKind::Transform {
-                transform,
-                source_matrix: None,
-                origin: Some(Offset::finite_or_zero(origin)),
+                origin: origin.map(Offset::finite_or_zero),
                 alignment: None,
                 fraction: None,
                 transform_hit_tests: true,
@@ -2117,7 +2100,7 @@ impl Widget {
                 transform_hit_tests,
                 slot: None,
                 filter_quality: None,
-                child,
+                child: Some(child),
             },
             semantics: None,
         })

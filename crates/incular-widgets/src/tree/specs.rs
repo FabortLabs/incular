@@ -1264,7 +1264,7 @@ pub(crate) enum WidgetKind {
         /// Flutter `filterQuality`: when set, the child is rasterized and
         /// resampled through the transform (`ImageFilter.matrix`).
         filter_quality: Option<incular_rendering::FilterQuality>,
-        child: Widget,
+        child: Option<Widget>,
     },
     /// A WidgetSpan child's layout and paint are both scaled.
     InlineScale {

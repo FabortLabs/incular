@@ -6408,7 +6408,6 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
         | WidgetKind::DropShadow { child, .. }
         | WidgetKind::Blend { child, .. }
         | WidgetKind::Translate { child, .. }
-        | WidgetKind::Transform { child, .. }
         | WidgetKind::Scale { child, .. }
         | WidgetKind::Affine { child, .. }
         | WidgetKind::Rotation { child, .. } => widget_main_extent_hint(child, axis),
@@ -6426,6 +6425,7 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
         | WidgetKind::ClipRect { child, .. }
         | WidgetKind::ClipRRect { child, .. }
         | WidgetKind::FittedBox { child, .. }
+        | WidgetKind::Transform { child, .. }
         | WidgetKind::ProxyLayout { child, .. }
         | WidgetKind::ClipPath { child, .. } => child
             .as_ref()

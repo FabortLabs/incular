@@ -1,7 +1,7 @@
 use incular_config::Constraints;
-use incular_core::{Offset, Size, Transform as Affine};
+use incular_core::{Color, Offset, Size};
 use incular_rendering::{DisplayList, FilterQuality, ImageSampling, PaintCommand};
-use incular_widgets::{Center, SizedBox, Transform, Widget, internal::WidgetTree};
+use incular_widgets::{Center, ColoredBox, SizedBox, Transform, Widget, internal::WidgetTree};
 use std::f32::consts::FRAC_PI_4;
 
 fn mount(widget: impl Into<Widget>) -> (WidgetTree, incular_widgets::internal::ElementId) {
@@ -55,7 +55,10 @@ fn assert_matrix(widget: impl Into<Widget>, expected: [f64; 6]) {
 }
 
 fn sized() -> SizedBox {
-    SizedBox::new().width(100.).height(100.)
+    SizedBox::new()
+        .width(100.)
+        .height(100.)
+        .child(ColoredBox::empty(Color::WHITE))
 }
 
 #[test]
@@ -90,21 +93,51 @@ fn rotated_filters_resample_about_the_same_world_pivot_when_offset() {
 }
 
 #[test]
-fn filter_is_removed_and_recreated_when_the_widget_option_changes() {
-    let scene = |quality| {
-        let widget = Transform::new(Affine::rotation(FRAC_PI_4), sized());
-        if quality {
-            widget.filter_quality(FilterQuality::Low).into()
-        } else {
-            widget.into()
+fn filter_is_removed_without_quality_or_a_child_and_recreated_after_insertion() {
+    let scene = |quality, child| -> Widget {
+        let mut widget = Transform::rotation_without_child(FRAC_PI_4);
+        if child {
+            widget = widget.child(sized());
         }
+        if quality {
+            widget = widget.filter_quality(FilterQuality::Low);
+        }
+        widget.into()
     };
-    let (mut tree, root) = mount(scene(true));
+    let (mut tree, root) = mount(scene(true, true));
     assert_eq!(matrix_stages(&paint(&mut tree)).len(), 1);
-    tree.update(root, scene(false)).unwrap();
+    let mounted = tree.render_id(root).unwrap();
+    let old_child = tree.children(root).unwrap()[0];
+
+    tree.update(root, scene(false, true)).unwrap();
     assert!(matrix_stages(&paint(&mut tree)).is_empty());
-    tree.update(root, scene(true)).unwrap();
+    assert_eq!(tree.children(root).unwrap(), [old_child]);
+
+    tree.update(root, scene(true, false)).unwrap();
+    assert!(matrix_stages(&paint(&mut tree)).is_empty());
+    assert!(tree.children(root).unwrap().is_empty());
+    assert!(!tree.element_exists(old_child));
+    assert_eq!(tree.render_id(root), Some(mounted));
+    assert_eq!(tree.element_layout_size(root), Some(Size::new(800., 600.)));
+
+    tree.update(root, scene(true, true)).unwrap();
     assert_eq!(matrix_stages(&paint(&mut tree)).len(), 1);
+    assert_ne!(tree.children(root).unwrap()[0], old_child);
+    assert_eq!(tree.render_id(root), Some(mounted));
+    tree.verify_invariants().unwrap();
+}
+
+#[test]
+fn a_genuinely_childless_filtered_rotation_shrink_wraps_and_emits_no_filter() {
+    let transform = Widget::from(
+        Transform::rotation_without_child(FRAC_PI_4).filter_quality(FilterQuality::Low),
+    )
+    .with_key("empty transform");
+    let (mut tree, _) = mount(Center::new(transform));
+    assert!(matrix_stages(&paint(&mut tree)).is_empty());
+    let empty = tree.element_with_key(&"empty transform".into()).unwrap();
+    assert_eq!(tree.element_layout_size(empty), Some(Size::ZERO));
+    assert!(tree.children(empty).unwrap().is_empty());
 }
 
 #[test]

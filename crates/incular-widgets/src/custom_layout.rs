@@ -736,7 +736,7 @@ impl FlowSlot {
             transform_hit_tests: true,
             slot: Some(self.clone()),
             filter_quality: None,
-            child: Opacity::controlled(self.0.opacity.clone(), child).into(),
+            child: Some(Opacity::controlled(self.0.opacity.clone(), child).into()),
         })
     }
 }

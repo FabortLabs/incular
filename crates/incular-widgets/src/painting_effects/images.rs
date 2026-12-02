@@ -573,7 +573,7 @@ impl From<ImageFiltered> for Widget {
                             // A matrix samples an isolated child image,
                             // not the individual transformed draws.
                             filter_quality: Some(quality),
-                            child,
+                            child: Some(child),
                         })
                     }
                     // `new` refuses these and flattens compositions.

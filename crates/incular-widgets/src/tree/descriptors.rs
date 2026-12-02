@@ -3199,13 +3199,20 @@ pub struct Transform {
     alignment: Option<crate::AlignmentGeometry>,
     transform_hit_tests: bool,
     filter_quality: Option<incular_rendering::FilterQuality>,
-    child: Widget,
+    child: Option<Widget>,
 }
 impl Transform {
     /// Flutter's `Transform(transform: ...)`: without an origin the matrix is
     /// applied about the top-left corner.
     #[must_use]
     pub fn new(transform: CoreTransform, child: impl Into<Widget>) -> Self {
+        Self::without_child(transform).child(child)
+    }
+
+    /// Creates a transform with no render child. The empty proxy has its
+    /// incoming minimum size and emits neither a child picture nor a filter.
+    #[must_use]
+    pub const fn without_child(transform: CoreTransform) -> Self {
         Self {
             transform,
             source_matrix: None,
@@ -3214,9 +3221,25 @@ impl Transform {
             alignment: None,
             transform_hit_tests: true,
             filter_quality: None,
-            child: child.into(),
+            child: None,
         }
     }
+    /// Attaches a child to an empty transform or replaces the existing one.
+    #[must_use]
+    pub fn child(mut self, child: impl Into<Widget>) -> Self {
+        self.child = Some(child.into());
+        self
+    }
+
+    /// A center-pivot rotation with no child.
+    #[must_use]
+    pub fn rotation_without_child(radians: f32) -> Self {
+        Self {
+            centered: true,
+            ..Self::without_child(CoreTransform::rotation(radians))
+        }
+    }
+
     /// Projects the child's local XY plane through the supplied matrix.
     /// Paint transform queries retain the original matrix, including its depth. A plane whose
     /// homogeneous denominator is zero everywhere has no visible area,
@@ -3370,11 +3393,8 @@ impl From<Transform> for Widget {
             }
             None => None,
         };
-        match value.origin {
-            Some(origin) => Widget::transform_around(value.transform, origin, value.child),
-            None if value.centered => Widget::transform(value.transform, value.child),
-            None => Widget::transform_around(value.transform, Offset::ZERO, value.child),
-        }
+        let origin = value.origin.or_else(|| (!value.centered).then_some(Offset::ZERO));
+        Widget::transform_optional(value.transform, origin, value.child)
         .with_transform_filter_quality(value.filter_quality)
         .with_transform_source_matrix(value.source_matrix)
         .with_transform_hit_geometry(alignment, value.transform_hit_tests)
