@@ -109,3 +109,84 @@ fn toolbar_toggles_the_real_inspector_pane_without_replacing_the_preview() {
     assert!((tree.element_bounds(reopened).unwrap().origin.x - 712.).abs() < 0.001);
     assert_eq!(tree.element_with_key(&content), Some(before));
 }
+
+#[test]
+fn a_preview_owned_inspector_keeps_its_editor_callback_through_runtime_startup_and_rebuilds() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use incular_widgets::{
+        Builder,
+        widget_previews::{PreviewBuilder, PreviewInspectorSelection, PreviewSourceLocation},
+    };
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    // The preview host chooses its editor route before starting any widget runtime.
+    let mut selection = PreviewInspectorSelection::new({
+        let events = events.clone();
+        move |source: &PreviewSourceLocation| events.borrow_mut().push(source.clone())
+    });
+    let preview = ValueNotifier::new(false);
+    let annotation = PreviewSourceLocation {
+        uri: "file:///project/src/preview.rs".into(),
+        line: Some(123),
+        column: Some(456),
+    };
+    let scene = |preview: ValueNotifier<bool>, source: PreviewSourceLocation| {
+        Directionality::new(
+            TextDirection::Ltr,
+            Builder::new(move |_| {
+                if !preview.value() {
+                    return Widget::from(SizedBox::square(30.)).with_key("ordinary");
+                }
+                let mut description = PreviewBuilder::new();
+                description.source_location = Some(source.clone());
+                description
+                    .build()
+                    .compose(SizedBox::square(30.))
+                    .with_key("preview declaration")
+            }),
+        )
+        .into()
+    };
+
+    let mut runtime = Runtime::new(scene(preview.clone(), annotation.clone())).unwrap();
+    layout(&mut runtime);
+    let ordinary = runtime.tree().element_with_key(&"ordinary".into()).unwrap();
+    assert!(selection.select(runtime.tree(), ordinary));
+    assert!(
+        events.borrow().is_empty(),
+        "the regular root has no source override"
+    );
+
+    preview.set_value(true);
+    layout(&mut runtime);
+    let selected = runtime
+        .tree()
+        .element_with_key(&"preview declaration".into())
+        .unwrap();
+    assert!(
+        !selection.select(runtime.tree(), ordinary),
+        "stale ordinary node"
+    );
+    assert!(selection.select(runtime.tree(), selected));
+    assert!(!selection.select(runtime.tree(), selected));
+    assert_eq!(events.borrow().as_slice(), &[annotation.clone()]);
+
+    preview.set_value(false);
+    layout(&mut runtime);
+    assert!(
+        !selection.select(runtime.tree(), selected),
+        "closed preview node"
+    );
+    let mut another = Runtime::new(scene(ValueNotifier::new(true), annotation.clone())).unwrap();
+    layout(&mut another);
+    let live = another
+        .tree()
+        .element_with_key(&"preview declaration".into())
+        .unwrap();
+    assert!(selection.select(another.tree(), live));
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[annotation.clone(), annotation]
+    );
+}

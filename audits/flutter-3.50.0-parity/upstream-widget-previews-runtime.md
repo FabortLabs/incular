@@ -492,3 +492,29 @@ cargo test --locked --offline -j1 -p incular-widgets --features devtools \
   --test flutter350_preview_inspector --test flutter350_preview_gallery \
   --test flutter350_preview_diagnostic -- --test-threads=1
 ```
+
+## Inspector startup and platform-only tooling
+
+The pinned registration `widget_inspector_service_override_test.dart:12`
+passes: the scaffold installs its process-wide inspector before widget
+binding initialization and keeps it through extension registration.
+Incular keeps the preview's caller-owned selection handler through real
+runtime startup, mounting, removal, and a second runtime. A live pick
+reports the exact annotated URI, line 123 and column 456; an ordinary root
+and stale elements produce no editor callback. This is a paired mismatch:
+Incular doesn't replace a process-global inspector or register Dart VM
+extensions. It does not launch an editor in this test.
+
+The exact `preview_pubspec_builder_test.dart:51` passed and retains the
+root project's deferred-component configuration in the generated pubspec.
+Incular's Cargo preview manifest has no deferred-component counterpart;
+the case remains reference-only. The Windows watcher regression at
+`preview_detector_regression_173895_test.dart:63` was skipped by the pinned
+test's platform guard on Linux, so no Windows behavior is claimed.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold widget_inspector_service_override_test.dart \
+  'Ensure WidgetPreviewScaffoldInspectorService is initialized correctly'
+cargo test --locked --offline -j1 -p incular-runtime --test flutter350_preview_inspector_pane \
+  --test flutter350_preview_soft_restart -- --test-threads=1
+```
