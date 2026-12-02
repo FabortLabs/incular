@@ -33,6 +33,19 @@ pub enum WidgetSpanAlignment {
 }
 
 impl WidgetSpan {
+    /// Object replacement character in the paragraph's UTF-16 stream.
+    pub const PLACEHOLDER_CODE_UNIT: u16 = 0xfffc;
+
+    /// Returns the single placeholder unit at offset zero.
+    #[must_use]
+    pub const fn code_unit_at(&self, index: isize) -> Option<u16> {
+        if index == 0 {
+            Some(Self::PLACEHOLDER_CODE_UNIT)
+        } else {
+            None
+        }
+    }
+
     #[must_use]
     pub const fn new(id: u64) -> Self {
         Self {
@@ -96,6 +109,24 @@ pub enum InlineSpanComparison {
 }
 
 impl InlineSpan {
+    /// Reads a UTF-16 code unit without flattening the span tree. Widget
+    /// placeholders occupy one unit, and negative indices are out of range.
+    #[must_use]
+    pub fn code_unit_at(&self, index: isize) -> Option<u16> {
+        self.take_code_unit_at(&mut usize::try_from(index).ok()?)
+    }
+
+    fn take_code_unit_at(&self, remaining: &mut usize) -> Option<u16> {
+        match self {
+            Self::Text(text) => text.take_code_unit_at(remaining),
+            Self::Widget(_) if *remaining == 0 => Some(WidgetSpan::PLACEHOLDER_CODE_UNIT),
+            Self::Widget(_) => {
+                *remaining -= 1;
+                None
+            }
+        }
+    }
+
     #[must_use]
     pub fn compare_to(&self, other: &Self) -> InlineSpanComparison {
         use InlineSpanComparison::{Identical, Layout};
@@ -551,6 +582,25 @@ impl TextSpan {
             }
         }
         result
+    }
+
+    /// Reads a UTF-16 code unit from the literal text and its children.
+    /// Speech labels are not part of this address space.
+    #[must_use]
+    pub fn code_unit_at(&self, index: isize) -> Option<u16> {
+        self.take_code_unit_at(&mut usize::try_from(index).ok()?)
+    }
+
+    fn take_code_unit_at(&self, remaining: &mut usize) -> Option<u16> {
+        for unit in self.text.encode_utf16() {
+            if *remaining == 0 {
+                return Some(unit);
+            }
+            *remaining -= 1;
+        }
+        self.children
+            .iter()
+            .find_map(|child| child.take_code_unit_at(remaining))
     }
 
     /// The literal laid-out text, preserving widget positions and ignoring

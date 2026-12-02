@@ -8542,3 +8542,4 @@ packages/flutter/test/widgets/shadow_test.dart	182	Shadows on BoxDecoration	pair
 packages/flutter/test/widgets/shadow_test.dart	229	'elevation $elevation'	paired-mismatch	upstream-box-shadow-debug.md#beveled-shapedecoration-images
 packages/flutter/test/widgets/shadow_test.dart	241	Shadows with PhysicalLayer	paired-mismatch	upstream-box-shadow-debug.md#physical-model-and-path-shadows
 packages/flutter/test/widgets/shadow_test.dart	294	'elevation $elevation'	paired-mismatch	upstream-box-shadow-debug.md#physical-model-and-path-shadows
+packages/flutter/test/widgets/widget_span_test.dart	9	WidgetSpan codeUnitAt	paired-match	upstream-widget-span.md
