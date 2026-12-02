@@ -51,6 +51,9 @@ pub enum ActivityOrigin {
     /// A programmatic [`ScrollController::animate_to`] owns the bracket
     /// (Flutter's `DrivenScrollActivity`).
     Animation,
+    /// A custom position driven from outside its own pointer stream.
+    /// It explicitly interrupts any earlier contact on this position.
+    External,
 }
 
 /// Flutter's one ScrollDragController serves every accepted touch contact
@@ -306,6 +309,9 @@ impl ScrollController {
             }
             let started = !state.activity_active;
             let notify = !state.reports_scrolling();
+            if origin == ActivityOrigin::External && state.activity_active {
+                state.interrupted_drag_generation = Some(state.activity_generation);
+            }
             state.activity_active = true;
             state.activity_has_drag_contact = details.is_some();
             state.activity_is_driven = driven;
@@ -829,10 +835,10 @@ impl OwnedActivity {
         Some(committed)
     }
 
-    /// Whether this drag belongs to a pointer stream invalidated by jumpTo.
+    /// Whether a jump or an explicit external driver retired this drag contact.
     #[doc(hidden)]
     #[must_use]
-    pub fn was_interrupted_by_jump(&self) -> bool {
+    pub fn was_contact_interrupted(&self) -> bool {
         self.origin == ActivityOrigin::Drag
             && self.controller.state.borrow().interrupted_drag_generation
                 .is_some_and(|generation| self.generation <= generation)

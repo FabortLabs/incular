@@ -8639,3 +8639,5 @@ packages/flutter/test/widgets/widget_inspector_test.dart	1683	does nothing if th
 packages/flutter/test/widgets/widget_inspector_test.dart	2278	creationLocation	paired-mismatch	upstream-inspector-object-groups.md#creation-location-of-a-selected-widget
 packages/flutter/test/widgets/widget_inspector_test.dart	3150	ext.flutter.inspector creationLocation	paired-mismatch	upstream-inspector-object-groups.md#creation-location-of-a-selected-widget
 packages/flutter/test/widgets/widget_inspector_test.dart	3198	receives notifications when selection changes	paired-match	upstream-inspector-object-groups.md#inspector-selection-notifications
+packages/flutter/test/widgets/linked_scroll_view_test.dart	386	LinkedScrollController - 1	paired-match	upstream-linked-scroll-positions.md
+packages/flutter/test/widgets/linked_scroll_view_test.dart	464	LinkedScrollController - 2	paired-match	upstream-linked-scroll-positions.md

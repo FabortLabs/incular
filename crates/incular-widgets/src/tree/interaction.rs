@@ -3659,16 +3659,16 @@ impl WidgetTree {
         }
         if self.input.scroll_brackets.get(&key).is_some_and(|bracket| {
             bracket.member == member
-                && (bracket.activity.as_ref().is_some_and(OwnedActivity::was_interrupted_by_jump)
+                && (bracket.activity.as_ref().is_some_and(OwnedActivity::was_contact_interrupted)
                     || bracket.parallel_grid.as_ref().is_some_and(|parallel| {
                         bracket.outer.iter().any(|link| {
                             link.attachment == parallel.attachment
-                                && link.activity.as_ref().is_some_and(OwnedActivity::was_interrupted_by_jump)
+                                && link.activity.as_ref().is_some_and(OwnedActivity::was_contact_interrupted)
                         })
                     }))
         }) {
-            // The same physical contact is still down, but jumpTo already
-            // disposed the drag. Do not arm a new activity from its moves.
+            // The contact is still down, but a jump or external driver
+            // disposed its drag. Do not arm an activity from its moves.
             self.cancel_gesture_stream(key, false);
             return;
         }
