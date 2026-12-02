@@ -57,3 +57,15 @@ the element beneath the intended parent; leaving the old declaration
 rejects the update and preserves the old owner. This delivers one typed
 error for the conflicting update. All eight focused duplicate-key tests
 passed, and the retained tree still satisfies ownership invariants.
+
+## State-only conflicts with an unchanged owner
+
+Both unchanged pinned references (:951 and :990) reject the conflict.
+The native tests mount the same three sibling branches, then update only
+the first stateful builder to request a key still used by the last
+branch. The last branch is either a compatible Container or a SizedBox
+inside a colored wrapper. The captured setter proves that the first
+builder ran again, but both native layout calls unexpectedly succeed.
+These are intentionally red regression tests pending the fix. A valid
+fix must not steal or replace the original retained element, its render
+object, or the old parent's state.
