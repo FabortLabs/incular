@@ -1009,7 +1009,16 @@ fn default_app_shortcuts() -> Rc<incular_gestures::ErasedShortcutScope> {
     if !cfg!(target_arch = "wasm32") {
         // The portable logical Enter covers the main and keypad positions.
         bind(KeyboardKey::Named(NamedKey::Enter));
+    }
+    if !cfg!(any(target_arch = "wasm32", target_os = "ios", target_os = "macos")) {
         bind(KeyboardKey::Named(NamedKey::Select));
+        bindings.bind_activator(
+            incular_gestures::ShortcutActivator::platform_logical(
+                incular_core::LogicalKeyboardKey::GAME_BUTTON_A,
+                Modifiers::empty(),
+            ),
+            crate::ActivateIntent,
+        );
     }
     let mut dismiss = crate::Shortcuts::<crate::DismissIntent>::typed();
     dismiss.bind_activator(

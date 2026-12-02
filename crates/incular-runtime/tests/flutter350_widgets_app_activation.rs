@@ -91,21 +91,95 @@ fn custom_app_shortcuts_and_actions_replace_the_default_activation_map() {
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
-fn logical_native_activation_distinguishes_modifier_chords_and_supports_select() {
+fn logical_native_activation_distinguishes_modifier_chords_and_platform_defaults() {
     let checked = Rc::new(Cell::new(false));
     let body = checkbox(checked.clone());
     let mut runtime = mount(WidgetsApp::empty().builder(move |_| body.clone()));
-    for (key, code) in [
-        (space(), Code::Space),
-        (KeyboardKey::Named(NamedKey::Enter), Code::Enter),
-        (KeyboardKey::Named(NamedKey::Enter), Code::NumpadEnter),
-        (KeyboardKey::Named(NamedKey::Select), Code::Select),
+    for (key, code, active) in [
+        (space(), Code::Space, true),
+        (KeyboardKey::Named(NamedKey::Enter), Code::Enter, true),
+        (KeyboardKey::Named(NamedKey::Enter), Code::NumpadEnter, true),
+        (
+            KeyboardKey::Named(NamedKey::Select),
+            Code::Select,
+            !cfg!(any(target_os = "macos", target_os = "ios")),
+        ),
     ] {
         checked.set(false);
         assert!(!press(&mut runtime, key.clone(), code, Modifiers::CONTROL));
         assert!(!checked.get());
-        assert!(press(&mut runtime, key, code, Modifiers::empty()));
+        assert_eq!(press(&mut runtime, key, code, Modifiers::empty()), active);
+        assert_eq!(checked.get(), active);
+    }
+}
+
+#[test]
+#[cfg(not(any(target_arch = "wasm32", target_os = "macos", target_os = "ios")))]
+fn game_button_a_uses_the_supplied_logical_key_in_all_packet_paths() {
+    use incular_core::KeyState;
+    use incular_runtime::{FlutterEngineKeyData, FlutterEngineKeyEvent, FlutterKeyTransit};
+    use incular_widgets::AndroidRawKeyData;
+
+    let raw = |key_code, scan_code, meta_state, state, repeat: bool| {
+        let mut event = AndroidRawKeyData {
+            key_code,
+            scan_code,
+            meta_state,
+            ..AndroidRawKeyData::default()
+        }
+        .into_event(state, None);
+        event.set_repeat(repeat);
+        event
+    };
+    for dual_stream in [false, true] {
+        let checked = Rc::new(Cell::new(false));
+        let body = checkbox(checked.clone());
+        let mut runtime = mount(WidgetsApp::empty().builder(move |_| body.clone()));
+        let portable = raw(96, 304, 0, KeyState::Down, false);
+        assert!(!runtime.dispatch_keyboard_event(portable.portable().clone()));
+        let portable = raw(96, 304, 0, KeyState::Up, false);
+        assert!(!runtime.dispatch_keyboard_event(portable.portable().clone()));
+        assert!(!checked.get());
+        let mut transit = FlutterKeyTransit::default();
+        let mut send = |raw: incular_widgets::RawKeyEvent| {
+            if dual_stream {
+                let typed = FlutterEngineKeyEvent::new(raw.portable().clone(), false);
+                assert!(
+                    !transit.handle_key_data(FlutterEngineKeyData::Event(typed), |message| {
+                        runtime.dispatch_key_message(message)
+                    })
+                );
+            }
+            transit.handle_raw_key(raw, |message| runtime.dispatch_key_message(message))
+        };
+
+        // Equal scan code, but GameButtonB must not invoke the action.
+        assert!(!send(raw(97, 304, 0, KeyState::Down, false)));
+        assert!(!send(raw(97, 304, 0, KeyState::Up, false)));
+        assert!(!checked.get());
+
+        assert!(send(raw(96, 304, 0, KeyState::Down, false)));
         assert!(checked.get());
+        assert!(send(raw(96, 304, 0, KeyState::Down, true)));
+        assert!(!checked.get());
+        assert!(!send(raw(96, 304, 0, KeyState::Up, false)));
+        assert!(!checked.get());
+
+        assert!(!send(raw(
+            96,
+            304,
+            AndroidRawKeyData::CONTROL,
+            KeyState::Down,
+            false
+        )));
+        assert!(!send(raw(
+            96,
+            304,
+            AndroidRawKeyData::CONTROL,
+            KeyState::Up,
+            false
+        )));
+        assert!(!checked.get());
     }
 }
 

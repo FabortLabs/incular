@@ -1913,7 +1913,7 @@ impl WidgetTree {
             callbacks
                 .shortcut_scope
                 .as_ref()
-                .and_then(|scope| scope.find_with_keyboard(event, keyboard))
+                .and_then(|scope| scope.find_with_raw_keyboard(event, keyboard, raw_delivery))
         };
         let retained_match = (callbacks.on_shortcut.is_none()
             && callbacks.on_shortcut_with_lock_modes.is_none()

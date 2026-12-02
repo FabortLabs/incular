@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use std::rc::{Rc, Weak};
 
-use incular_core::{Code, HardwareKeyboardState, KeyboardEvent, KeyboardKey, Modifiers};
+use incular_core::{Code, HardwareKeyboardState, KeyboardEvent, KeyboardKey, LogicalKeyboardKey, Modifiers};
 
 use crate::details::{FocusKeyHandlerOwner, GestureCallbacks};
 
@@ -71,6 +71,21 @@ impl RawKeyEvent {
     #[must_use]
     pub const fn logical_key(&self) -> &KeyboardKey {
         &self.portable.key
+    }
+
+    /// Logical identity before conversion into the portable key vocabulary.
+    /// Events without supplied platform data have no such identity.
+    #[must_use]
+    pub fn platform_logical_key(&self) -> Option<LogicalKeyboardKey> {
+        use crate::RawKeyPlatformData::*;
+        Some(match self.data()? {
+            Android(data) => data.flutter_logical_key(),
+            Apple(data) => data.flutter_logical_key(),
+            Fuchsia(data) => data.flutter_logical_key(),
+            Linux(data) => data.flutter_logical_key(),
+            Web(data) => data.flutter_logical_key(),
+            Windows(data) => data.flutter_logical_key(),
+        })
     }
 
     #[must_use]
@@ -1235,7 +1250,7 @@ pub use shortcut_diagnostics::ShortcutBindingDiagnostic;
 pub use shortcut_manager::ShortcutManager;
 
 type ScopedShortcutFinder =
-    dyn Fn(&KeyboardEvent, Option<&HardwareKeyboardState>) -> Option<ShortcutMatch>;
+    dyn Fn(&KeyboardEvent, Option<&HardwareKeyboardState>, RawKeyDelivery<'_>) -> Option<ShortcutMatch>;
 
 /// Type-erased retained shortcut scope used by the widget tree to resolve
 /// local shortcut precedence before walking to an ancestor scope.
@@ -1248,7 +1263,7 @@ impl ErasedShortcutScope {
     #[must_use]
     pub fn from_shortcuts<C: CommandId>(shortcuts: Rc<Shortcuts<C>>) -> Rc<Self> {
         Rc::new(Self {
-            finder: Rc::new(move |event, keyboard| shortcuts.find_match(event, keyboard)),
+            finder: Rc::new(move |event, keyboard, raw| shortcuts.find_match(event, keyboard, raw)),
             modal: None,
         })
     }
@@ -1262,10 +1277,10 @@ impl ErasedShortcutScope {
         fallback: Shortcuts<B>,
     ) -> Rc<Self> {
         Rc::new(Self {
-            finder: Rc::new(move |event, keyboard| {
+            finder: Rc::new(move |event, keyboard, raw| {
                 primary
-                    .find_match(event, keyboard)
-                    .or_else(|| fallback.find_match(event, keyboard))
+                    .find_match(event, keyboard, raw)
+                    .or_else(|| fallback.find_match(event, keyboard, raw))
             }),
             modal: None,
         })
@@ -1279,8 +1294,8 @@ impl ErasedShortcutScope {
         fallback: Rc<Shortcuts<B>>,
     ) -> Rc<Self> {
         Rc::new(Self {
-            finder: Rc::new(move |event, keyboard| {
-                primary.find_match(event, keyboard).or_else(|| fallback.find_match(event, keyboard))
+            finder: Rc::new(move |event, keyboard, raw| {
+                primary.find_match(event, keyboard, raw).or_else(|| fallback.find_match(event, keyboard, raw))
             }),
             modal: None,
         })
@@ -1298,7 +1313,18 @@ impl ErasedShortcutScope {
         event: &KeyboardEvent,
         keyboard: Option<&HardwareKeyboardState>,
     ) -> Option<ShortcutMatch> {
-        (self.finder)(event, keyboard)
+        self.find_with_raw_keyboard(event, keyboard, RawKeyDelivery::Absent)
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn find_with_raw_keyboard(
+        &self,
+        event: &KeyboardEvent,
+        keyboard: Option<&HardwareKeyboardState>,
+        raw: RawKeyDelivery<'_>,
+    ) -> Option<ShortcutMatch> {
+        (self.finder)(event, keyboard, raw)
     }
 
     #[doc(hidden)]
@@ -2045,6 +2071,12 @@ pub enum ShortcutActivator {
         key: LogicalShortcutKey,
         trigger: ShortcutTrigger,
     },
+    /// A logical key that needs an explicitly supplied platform identity.
+    #[doc(hidden)]
+    PlatformLogical {
+        key: LogicalKeyboardKey,
+        modifiers: Modifiers,
+    },
     Single(SingleActivator),
     Character(CharacterActivator),
     LogicalSet(LogicalKeySet),
@@ -2081,6 +2113,15 @@ impl ShortcutActivator {
     #[must_use]
     pub fn single(trigger: KeyboardKey, modifiers: Modifiers) -> Self {
         Self::Single(SingleActivator::new(trigger, modifiers))
+    }
+
+    /// A retained intent-scope binding for a down or repeat with the exact
+    /// shortcut modifiers and platform logical identity. No key is inferred
+    /// from a scan code or from an unidentified portable event.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn platform_logical(key: LogicalKeyboardKey, modifiers: Modifiers) -> Self {
+        Self::PlatformLogical { key, modifiers: shortcut_modifiers(modifiers) }
     }
 
     /// Creates an application-defined match predicate. In a typed map,
@@ -2139,12 +2180,31 @@ impl ShortcutActivator {
         lock_modes: Modifiers,
         keyboard: Option<&HardwareKeyboardState>,
     ) -> bool {
+        self.accepts_with_key_context(event, lock_modes, keyboard, RawKeyDelivery::Absent)
+    }
+
+    fn accepts_with_key_context(
+        &self,
+        event: &KeyboardEvent,
+        lock_modes: Modifiers,
+        keyboard: Option<&HardwareKeyboardState>,
+        raw: RawKeyDelivery<'_>,
+    ) -> bool {
         match self {
             Self::Physical { key, trigger } => {
                 key.code == event.code && key.modifiers == event.modifiers && trigger.matches(event)
             }
             Self::Logical { key, trigger } => {
                 key.key == event.key && key.modifiers == event.modifiers && trigger.matches(event)
+            }
+            Self::PlatformLogical { key, modifiers } => {
+                event.state.is_down()
+                    && shortcut_modifiers(event.modifiers) == *modifiers
+                    && matches!(raw, RawKeyDelivery::Supplied(raw)
+                        if raw.portable().state == event.state
+                            && raw.portable().code == event.code
+                            && raw.portable().key == event.key
+                            && raw.platform_logical_key() == Some(*key))
             }
             Self::Single(activator) => activator.accepts_with_lock_modes(event, lock_modes),
             Self::Character(activator) => activator.accepts(event),
@@ -2608,7 +2668,7 @@ impl<C: CommandId> Shortcuts<C> {
             }) || scope.logical.get(&logical).is_some_and(|registrations| {
                 Self::dispatch_registrations(registrations, &event, actions)
             }) || actions.is_some_and(|actions| {
-                Self::find_activator(scope, &event, keyboard)
+                Self::find_activator(scope, &event, keyboard, RawKeyDelivery::Absent)
                     .is_some_and(|intent| actions.invoke_intent(intent))
             }) {
                 return true;
@@ -2621,6 +2681,7 @@ impl<C: CommandId> Shortcuts<C> {
         &self,
         event: &KeyboardEvent,
         keyboard: Option<&HardwareKeyboardState>,
+        raw: RawKeyDelivery<'_>,
     ) -> Option<ShortcutMatch> {
         let physical = ShortcutKey::new(event.code, event.modifiers);
         let logical = LogicalShortcutKey::new(event.key.clone(), event.modifiers);
@@ -2639,7 +2700,7 @@ impl<C: CommandId> Shortcuts<C> {
             }) {
                 return Some(Self::erase_binding(&registration.binding));
             }
-            if let Some(intent) = Self::find_activator(scope, event, keyboard) {
+            if let Some(intent) = Self::find_activator(scope, event, keyboard, raw) {
                 return Some(ShortcutMatch::Intent(ErasedIntent::from_intent(intent)));
             }
         }
@@ -2650,12 +2711,13 @@ impl<C: CommandId> Shortcuts<C> {
         scope: &'a ShortcutScope<C>,
         event: &KeyboardEvent,
         keyboard: Option<&HardwareKeyboardState>,
+        raw: RawKeyDelivery<'_>,
     ) -> Option<&'a Intent<C>> {
         let lock_modes = event.modifiers
             | keyboard.map_or_else(Modifiers::empty, HardwareKeyboardState::lock_modes_enabled);
         let eligible = |activator: &ShortcutActivator| {
             activator.accepts_trigger(&event.key)
-                && activator.accepts_with_keyboard_state(event, lock_modes, keyboard)
+                && activator.accepts_with_key_context(event, lock_modes, keyboard, raw)
         };
         scope
             .activators

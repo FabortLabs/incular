@@ -129,7 +129,7 @@ impl<C: CommandId> ShortcutManager<C> {
         let manager = self.clone();
         let modal = self.clone();
         Rc::new(ErasedShortcutScope {
-            finder: Rc::new(move |event, keyboard| {
+            finder: Rc::new(move |event, keyboard, raw| {
                 if manager.0.disposed.get() {
                     return None;
                 }
@@ -138,7 +138,7 @@ impl<C: CommandId> ShortcutManager<C> {
                     observer(event);
                 }
                 let bindings = manager.0.shortcuts.borrow().clone();
-                bindings.find_match(event, keyboard)
+                bindings.find_match(event, keyboard, raw)
             }),
             modal: Some(Rc::new(move || modal.0.modal.get())),
         })

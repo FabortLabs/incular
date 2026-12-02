@@ -3477,7 +3477,7 @@ packages/flutter/test/widgets/app_test.dart	694	WidgetsApp has correct default S
 packages/flutter/test/widgets/app_test.dart	1008	WidgetsApp does not crash at zero area	paired-match	upstream-widgets-app-focus-scope.md#builder-only-defaults-and-zero-area-layout
 packages/flutter/test/widgets/app_test.dart	43	WidgetsApp default key bindings	paired-match	upstream-widgets-app-focus-scope.md#default-and-custom-app-activation
 packages/flutter/test/widgets/app_test.dart	68	WidgetsApp can override default key bindings	paired-match	upstream-widgets-app-focus-scope.md#default-and-custom-app-activation
-packages/flutter/test/widgets/app_test.dart	101	WidgetsApp default activation key mappings work	partial-match	upstream-widgets-app-focus-scope.md#default-and-custom-app-activation
+packages/flutter/test/widgets/app_test.dart	101	WidgetsApp default activation key mappings work	paired-mismatch	upstream-widgets-app-focus-scope.md#default-and-custom-app-activation
 packages/flutter/test/widgets/app_test.dart	230	WidgetsApp can customize initial routes	paired-match	upstream-widgets-app-focus-scope.md#caller-generated-startup-stack
 packages/flutter/test/widgets/app_test.dart	286	WidgetsApp.router works	paired-match	upstream-widgets-app-focus-scope.md#platform-back-reaches-the-root-router
 packages/flutter/test/widgets/app_test.dart	322	WidgetsApp.router route information parser is optional	paired-match	upstream-widgets-app-focus-scope.md#platform-back-reaches-the-root-router
