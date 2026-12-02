@@ -203,3 +203,88 @@ fn changing_the_main_axis_moves_the_existing_primary_lease() {
     assert_eq!(vertical.offset(), 0.);
     assert_eq!(vertical.max_offset(), 19400.);
 }
+
+#[test]
+fn an_animated_grid_handoff_keeps_the_outgoing_axis_snapshot_in_both_layout_orders() {
+    use std::time::Duration;
+
+    use incular_core::{ValueNotifier, time::Instant};
+    use incular_widgets::{AnimatedSwitcher, Stack};
+
+    for incoming_first in [false, true] {
+        let owner = ScrollController::new();
+        let departing = Seen::default();
+        let arriving = Seen::default();
+        let switch = ValueNotifier::new(false);
+        let outgoing = Widget::from(
+            TwoDimensionalScrollView::new(observed_grid(departing.clone()), 200., 200.)
+                .primary(true),
+        )
+        .with_key("departing-grid");
+        let incoming = Widget::from(
+            TwoDimensionalScrollView::new(observed_grid(arriving.clone()), 200., 200.)
+                .primary(true),
+        )
+        .with_key("arriving-grid");
+        let scene = Builder::new({
+            let switch = switch.clone();
+            move |_| {
+                let child = if switch.value() {
+                    incoming.clone()
+                } else {
+                    outgoing.clone()
+                };
+                let mut animation = AnimatedSwitcher::new(Duration::from_millis(500), Some(child));
+                if incoming_first {
+                    animation = animation.layout_builder(|current, outgoing| {
+                        Stack::new(current.into_iter().chain(outgoing)).into()
+                    });
+                }
+                animation.into()
+            }
+        });
+        let mut runtime =
+            Runtime::new(mounting_shell(&owner, scene, TargetPlatform::Linux)).unwrap();
+        let viewport = Constraints::tight(Size::new(800., 600.));
+        let base = Instant::now();
+        let draw = |runtime: &mut Runtime, ms| {
+            runtime
+                .run_frame_at(viewport, base + Duration::from_millis(ms))
+                .unwrap();
+        };
+        draw(&mut runtime, 0);
+        let departing = departing.borrow().as_ref().unwrap().0.clone();
+        let orthogonal = departing.horizontal_controller();
+        assert_eq!(departing.vertical_controller(), owner);
+        assert!(owner.jump_to(120.));
+        assert!(orthogonal.jump_to(61.));
+        draw(&mut runtime, 16);
+        let departing_key = "departing-grid".into();
+        let departing_id = runtime.tree().element_with_key(&departing_key).unwrap();
+
+        switch.set_value(true);
+        draw(&mut runtime, 32);
+        assert_eq!(
+            runtime.tree().element_with_key(&departing_key),
+            Some(departing_id)
+        );
+        let arriving = arriving.borrow().as_ref().unwrap().0.clone();
+        assert_eq!(arriving.vertical_controller(), owner);
+        let snapshot = departing.vertical_controller();
+        assert_ne!(snapshot, owner);
+        assert_eq!(snapshot.offset(), 120.);
+        assert_eq!(departing.horizontal_controller(), orthogonal);
+        assert_eq!(orthogonal.offset(), 61.);
+        assert!(owner.jump_to(220.));
+        draw(&mut runtime, 48);
+        assert_eq!(snapshot.offset(), 120.);
+        assert_eq!(arriving.vertical_controller().offset(), 220.);
+
+        draw(&mut runtime, 650);
+        assert!(runtime.tree().element_with_key(&departing_key).is_none());
+        assert!(!snapshot.has_clients());
+        assert!(!orthogonal.has_clients());
+        assert!(owner.has_clients());
+        assert_eq!(owner.offset(), 220.);
+    }
+}

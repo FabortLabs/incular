@@ -3502,10 +3502,10 @@ impl WidgetTree {
         if conflict.owner_tree() != self.tree_id {
             return false;
         }
-        let Some(owner) = self.scroll_attachments.iter().find_map(|(&owner, leases)| {
-            leases.iter().any(|lease| {
+        let Some((owner, slot)) = self.scroll_attachments.iter().find_map(|(&owner, leases)| {
+            leases.iter().position(|lease| {
                 lease.id() == conflict.attachment_id() && lease.controller() == controller
-            }).then_some(owner)
+            }).map(|slot| (owner, slot))
         }) else {
             return false;
         };
@@ -3524,19 +3524,47 @@ impl WidgetTree {
         };
         let shadow = &outgoing.local;
         let render = self.render_live(element.render, "outgoing viewport render must remain live");
-        let page = match render.object.kind() {
-            RenderKind::Scroll { controller: resolved, .. } if resolved == shadow => None,
+        let (page, two_dimensional) = match render.object.kind() {
+            RenderKind::Scroll { controller: resolved, .. } if resolved == shadow => (None, false),
             RenderKind::SliverViewport { config } if &config.controller == shadow => {
-                config.physics.page_geometry_fraction().map(|_| true)
+                (config.physics.page_geometry_fraction().map(|_| true), false)
             }
+            RenderKind::TwoDimensionalScrollView { config }
+                if config.scroll_interactions().get(slot).is_some_and(
+                    |(resolved, ..)| *resolved == shadow
+                ) => (None, true),
             _ => return false,
         };
         let Ok(replacement) = shadow.try_attach_position(MetricOwner::of_tree(self.tree_id), page)
         else {
             return false;
         };
-        self.install_replacement_viewport_lease(owner, replacement, page.is_none(), false);
+        if two_dimensional {
+            // The other axis still belongs to the outgoing viewport. Do
+            // not replace the complete pair or disturb its scroll state.
+            let previous = std::mem::replace(
+                &mut self.scroll_attachments.get_mut(&owner).expect("outgoing lease owner")[slot],
+                replacement,
+            );
+            previous.detach();
+            self.announce_viewport_attachments(owner);
+        } else {
+            self.install_replacement_viewport_lease(owner, replacement, page.is_none(), false);
+        }
         true
+    }
+
+    fn claim_2d_axis(
+        &mut self,
+        owner: MetricOwner,
+        controller: &ScrollController,
+    ) -> Result<MetricAttachment, AttachmentConflict> {
+        match controller.try_attach(owner) {
+            Err(conflict) if self.yield_outgoing_primary(conflict, controller) => {
+                controller.try_attach(owner)
+            }
+            result => result,
+        }
     }
 
     /// Retain all mounted vertical bodies for outer controller commands;
@@ -3817,7 +3845,7 @@ impl WidgetTree {
                 used[index] = true;
                 None
             }
-            None => match horizontal.try_attach(owner) {
+            None => match self.claim_2d_axis(owner, horizontal) {
                 Ok(attachment) => Some(attachment),
                 Err(conflict) => return Err(self.attachment_conflict(conflict, element)),
             },
@@ -3831,7 +3859,7 @@ impl WidgetTree {
                 used[index] = true;
                 None
             }
-            None => match vertical.try_attach(owner) {
+            None => match self.claim_2d_axis(owner, vertical) {
                 Ok(attachment) => Some(attachment),
                 Err(conflict) => {
                     // Release a horizontal newcomer acquired above (a

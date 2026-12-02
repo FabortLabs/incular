@@ -31,3 +31,22 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_two_dimensional_primary --test flutter350_two_dimensional_positions \
   --test flutter350_two_dimensional_scroll_contact -- --test-threads=1
 ```
+
+## Animated handoff with an outgoing grid
+
+An authored Flutter probe passed with either child order in AnimatedSwitcher.
+The outgoing grid stays on its vertical 120 px and horizontal 61 px
+positions while the incoming grid starts at zero. Both vertical positions
+are attached until the outgoing child finishes fading. Jumping the
+incoming position to 220 px does not move the outgoing grid.
+
+Before the native fix, laying out the incoming grid first failed with
+`DuplicateScrollAttachment`. Incular's retained single-writer controller
+now takes the same handoff path as a one-dimensional viewport. Only the
+outgoing primary axis gets a private snapshot, leaving its orthogonal
+lease and pixels intact. The incoming grid receives the live primary
+controller at its existing 120 px rather than Flutter's fresh zero;
+from then on it can move to 220 px without moving the outgoing grid.
+After the transition both private leases are released. The authored
+comparison adds no upstream registration credit. Four focused native
+targets passed 14 tests, including the one-dimensional sheet handoff.
