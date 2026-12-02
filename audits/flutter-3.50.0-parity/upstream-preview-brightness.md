@@ -21,3 +21,20 @@ adopts its new default only while the interactive value matches the previous
 default (or, when adding an explicit value, the current platform default).
 There is no permanent override bit. Switching back to the default allows
 a later descriptor to change the mode.
+
+## Theme wrapper order and absent-theme fallback
+
+All four unchanged scaffold originals passed. The original assertions at
+:126 and :160 compare concrete Material and Cupertino theme objects. The
+neutral portion matches, but those original sites remain partial because
+design-system theme objects and their default colors are not targets.
+
+The authored `reference-probes/scaffold/preview_neutral_theme_reference_test.dart`
+uses the pinned scaffold and two independent inherited values. Each theme's
+`apply` sees the same ambient starting context. Once mounted, the outside
+witness sees only the outer wrapper's accent; the preview child sees both
+the accent and the inner wrapper's density. A sibling preview without a
+theme factory still sees the ambient defaults rather than either override.
+Light/dark values and darkness at the leaf are asserted on retained
+rebuilds in both engines. The authored Flutter test and all nine Incular
+`flutter350_preview_zoom_controls` tests pass.

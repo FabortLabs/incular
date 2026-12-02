@@ -449,3 +449,118 @@ fn preview_brightness_toggle_and_hot_reload_retain_the_same_neutral_preview() {
     configure(&mut runtime, &mut now, None, Light);
     check(&runtime, Light);
 }
+
+#[test]
+fn neutral_preview_theme_wrappers_preserve_order_defaults_and_brightness() {
+    use std::rc::Rc;
+
+    use incular_config::Brightness::{Dark, Light};
+    use incular_widgets::{
+        BuildContext, Builder, Column, MediaQuery, Text, Widget,
+        widget_previews::{MultiPreviewThemeData, PreviewBuilder, PreviewThemeData},
+    };
+
+    #[derive(Clone, PartialEq, Debug)]
+    struct Accent(&'static str);
+    #[derive(Clone, PartialEq, Debug)]
+    struct Density(&'static str);
+
+    let label = |context: &BuildContext<'_>, name| {
+        let accent = context.depend_on::<Accent>().unwrap().0;
+        let density = context.depend_on::<Density>().unwrap().0;
+        let mode = match context.media_query_platform_brightness().unwrap() {
+            Light => "light",
+            Dark => "dark",
+        };
+        Widget::from(Text::new(format!("{name}: {accent}, {density}, {mode}")))
+    };
+    let mut themed = PreviewBuilder::new();
+    themed.theme = Some(Rc::new(move || {
+        let outer: Rc<dyn PreviewThemeData> =
+            Rc::new(move |context: &BuildContext<'_>, child: Widget| {
+                assert_eq!(context.depend_on::<Accent>(), Some(Accent("ambient")));
+                assert_eq!(context.depend_on::<Density>(), Some(Density("normal")));
+                let accent = match context.media_query_platform_brightness().unwrap() {
+                    Light => "blue",
+                    Dark => "gold",
+                };
+                let witness = Builder::new(move |context| label(context, "Outer witness")).into();
+                Widget::environment_scope(Accent(accent), Column::new([witness, child]).into())
+            });
+        let inner: Rc<dyn PreviewThemeData> =
+            Rc::new(|context: &BuildContext<'_>, child: Widget| {
+                // Both wrappers apply against the same outer context, not each
+                // other's new inherited scopes. Those take effect on mount.
+                assert_eq!(context.depend_on::<Accent>(), Some(Accent("ambient")));
+                let density = match context.media_query_platform_brightness().unwrap() {
+                    Light => "compact",
+                    Dark => "roomy",
+                };
+                Widget::environment_scope(Density(density), child)
+            });
+        Rc::new(MultiPreviewThemeData::new([outer, inner]))
+    }));
+    let themed = themed.build();
+    let plain = PreviewBuilder::new().build();
+    let root = |brightness| {
+        let contents = Column::new([
+            themed.compose(Builder::new(move |context| label(context, "Themed"))),
+            plain.compose(Builder::new(move |context| label(context, "Plain"))),
+        ]);
+        let media = incular_widgets::MediaQueryData {
+            brightness,
+            ..Default::default()
+        };
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            MediaQuery::new(
+                media,
+                Widget::environment_scope(
+                    Accent("ambient"),
+                    Widget::environment_scope(Density("normal"), contents.into()),
+                ),
+            ),
+        ))
+    };
+
+    let mut runtime = Runtime::new(root(Light)).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    let mut now = Instant::now();
+    for (brightness, labels) in [
+        (
+            Light,
+            [
+                "Outer witness: blue, normal, light",
+                "Themed: blue, compact, light",
+                "Plain: ambient, normal, light",
+            ],
+        ),
+        (
+            Dark,
+            [
+                "Outer witness: gold, normal, dark",
+                "Themed: gold, roomy, dark",
+                "Plain: ambient, normal, dark",
+            ],
+        ),
+    ] {
+        let root_id = runtime.tree().root().unwrap();
+        runtime.schedule_update(root_id, root(brightness)).unwrap();
+        now += Duration::from_millis(20);
+        runtime
+            .run_frame_at(Constraints::tight(Size::new(520., 400.)), now)
+            .unwrap();
+        for label in labels {
+            assert_eq!(
+                runtime
+                    .tree()
+                    .semantics()
+                    .iter()
+                    .filter(|(_, node)| node.label.as_deref() == Some(label))
+                    .count(),
+                1,
+                "{label}"
+            );
+        }
+    }
+}
