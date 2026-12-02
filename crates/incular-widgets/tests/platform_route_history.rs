@@ -209,3 +209,80 @@ fn construction_and_final_release_report_exactly_one_allocation_lifetime() {
     assert_eq!(events[1].kind, ObjectEventKind::Disposed);
     assert_eq!(events[0].id, events[1].id);
 }
+
+/// route_notification_messages_test.dart:254.
+#[test]
+fn mounted_router_reports_initial_uri_and_delegate_uri_state_through_the_platform_channel() {
+    use incular_animation::scheduler;
+    use incular_config::Constraints;
+    use incular_core::{Size, time::Instant};
+    use incular_widgets::internal::{Key, WidgetTree};
+    use incular_widgets::{
+        BasicRouterDelegate, ClosureRouteInformationParser, Router, RouterDelegate, Text, Widget,
+        WidgetsApp,
+    };
+    use std::{rc::Weak, time::Duration};
+
+    let fixture = Fixture::new("initial", true, true);
+    let delegate = Rc::new_cyclic(|weak: &Weak<BasicRouterDelegate<RouteInformation>>| {
+        let weak = weak.clone();
+        BasicRouterDelegate::new(move || {
+            let route = weak
+                .upgrade()
+                .expect("fixture keeps the delegate alive")
+                .current_configuration()
+                .expect("route is set before its content builds");
+            Widget::from(Text::new(route.uri())).with_key(route.uri())
+        })
+    });
+    let parser = ClosureRouteInformationParser::new(
+        |route: &RouteInformation| Ok(route.clone()),
+        |route: &RouteInformation| Ok(route.clone()),
+    );
+    let router =
+        Router::with_provider_parser((*delegate).clone(), fixture.provider.clone(), parser);
+    let mut tree = WidgetTree::new();
+    tree.mount(WidgetsApp::router(router).into()).unwrap();
+    let viewport = Constraints::tight(Size::new(800., 600.));
+    let expected = |uri: &str, state: Value| {
+        [
+            MethodCall {
+                method: "selectMultiEntryHistory".into(),
+                arguments: Value::Null,
+            },
+            MethodCall {
+                method: "routeInformationUpdated".into(),
+                arguments: json!({"uri": uri, "state": state, "replace": false}),
+            },
+        ]
+    };
+
+    let start = Instant::now();
+    scheduler::begin_frame(start);
+    tree.layout(viewport).unwrap();
+    assert!(tree.element_with_key(&Key::from("initial")).is_some());
+    assert!(fixture.messenger.calls.borrow().is_empty());
+    scheduler::end_frame(start);
+    assert_eq!(
+        fixture.messenger.calls.take(),
+        expected("initial", Value::Null)
+    );
+
+    delegate.set_configuration(RouteInformation::with_uri_state(
+        "update",
+        Some(json!("state")),
+    ));
+    let next = start + Duration::from_millis(16);
+    scheduler::begin_frame(next);
+    tree.layout(viewport).unwrap();
+    assert!(tree.element_with_key(&Key::from("initial")).is_none());
+    assert!(tree.element_with_key(&Key::from("update")).is_some());
+    assert!(fixture.messenger.calls.borrow().is_empty());
+    scheduler::end_frame(next);
+    assert_eq!(
+        fixture.messenger.calls.take(),
+        expected("update", json!("state"))
+    );
+    assert!(fixture.tasks.borrow().is_empty());
+    assert!(fixture.errors.borrow().is_empty());
+}
