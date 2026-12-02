@@ -883,7 +883,7 @@ pub struct TwoDimensionalViewport<T> {
     rows: MeasuredExtentIndex,
     columns: MeasuredExtentIndex,
     cache: BTreeMap<ChildVicinity, T>,
-    window_offset: Option<Offset>,
+    last_layout: Option<(Size, Offset)>,
 }
 
 /// Immutable two-dimensional viewport configuration captured by a widget
@@ -1036,19 +1036,19 @@ impl<T> TwoDimensionalViewport<T> {
             row_estimate,
             column_estimate,
             cache: BTreeMap::new(),
-            window_offset: None,
+            last_layout: None,
         })
     }
 
-    /// Returns the horizontal controller for attachment claiming.
+    /// Returns the shared controller for the horizontal position.
     #[must_use]
-    pub(crate) fn horizontal_controller(&self) -> ScrollController {
+    pub fn horizontal_controller(&self) -> ScrollController {
         self.horizontal_controller.clone()
     }
 
-    /// Returns the vertical controller for attachment claiming.
+    /// Returns the shared controller for the vertical position.
     #[must_use]
-    pub(crate) fn vertical_controller(&self) -> ScrollController {
+    pub fn vertical_controller(&self) -> ScrollController {
         self.vertical_controller.clone()
     }
 
@@ -1082,6 +1082,35 @@ impl<T> TwoDimensionalViewport<T> {
     pub fn set_physics(&mut self, horizontal: ScrollPhysics, vertical: ScrollPhysics) {
         self.horizontal_physics = horizontal;
         self.vertical_physics = vertical;
+    }
+
+    /// The delegate owned by this viewport. Reading it does not build cells.
+    #[must_use]
+    pub const fn delegate(&self) -> &TwoDimensionalChildDelegate<T> {
+        &self.delegate
+    }
+
+    #[must_use]
+    pub const fn main_axis(&self) -> Axis {
+        self.main_axis
+    }
+
+    #[must_use]
+    pub const fn cache_extent(&self) -> f32 {
+        self.cache_extent
+    }
+
+    #[must_use]
+    pub const fn clip_behavior(&self) -> Clip {
+        self.clip_behavior
+    }
+
+    /// The size published by the last successful layout. A newly created
+    /// viewport has no geometry yet, even when both controllers have
+    /// configured startup offsets.
+    #[must_use]
+    pub fn viewport_dimension(&self) -> Option<Size> {
+        self.last_layout.map(|(size, _)| size)
     }
 
     /// The viewport's configured horizontal and vertical directions.
@@ -1197,7 +1226,8 @@ impl<T> TwoDimensionalViewport<T> {
     }
 
     pub(crate) fn scroll_window_is_dirty(&self) -> bool {
-        self.window_offset.is_some_and(|offset| offset != self.controller_offsets())
+        self.last_layout
+            .is_some_and(|(_, offset)| offset != self.controller_offsets())
     }
 
     /// Performs a layout pass with each child constrained by its independent
@@ -1506,7 +1536,7 @@ impl<T> TwoDimensionalViewport<T> {
             size.height + cache_y * 2.0,
             -cache_y,
         );
-        self.window_offset = Some(window_offset);
+        self.last_layout = Some((size, window_offset));
         Ok(TwoDimensionalViewportLayout {
             size,
             content_size,
@@ -1633,7 +1663,7 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
             rows: MeasuredExtentIndex::new(self.delegate.row_count(), self.row_estimate),
             columns: MeasuredExtentIndex::new(self.delegate.column_count(), self.column_estimate),
             cache: BTreeMap::new(),
-            window_offset: None,
+            last_layout: None,
         }
     }
 

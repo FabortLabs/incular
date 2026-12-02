@@ -16,13 +16,20 @@ display list. The cached child remains available for a lookup or reveal,
 but has no active paint layer.
 
 The pinned original `widgets/two_dimensional_viewport_test.dart:1708`
-passed on all six target platforms. It is **partial**: the native
-viewport agrees on hard-edge clipping, a default 250 px cache,
-vertical main axis, right and down directions, independent startup
-offsets, bounded dry sizing, repaint isolation, and the laid-out size.
-Unlaid native geometry returns no value instead of exposing the
-Dart subclass's `hasSize` assertion. Fixed offsets in that detached
-subclass are not the same native API as values applied at attachment.
+passed on all six target platforms. The native getters expose the actual
+hard-edge clip, 250 px cache, vertical main axis, right and down
+directions, delegate and independent controllers before building any
+cells. The successful 800×600 layout applies startup offsets 20 and 10
+and paints its first cell at (-20, -10). Resizing publishes the new
+dimension; a subsequent rejected layout with a controller owned by a
+different viewport leaves the last accepted dimension intact. Retained
+mounted checks also verify dry sizing, actual offset and repaint isolation.
+
+This is a paired mismatch. Before layout, Flutter's special detached
+offsets already report 20 and 10, and reading the viewport dimension
+asserts. The native controllers expose those as unapplied startup values
+while their live offset is zero, and the dimension is `None` until a
+layout commits. All eleven targeted native checks passed.
 
 Targeted paint, hit, reveal, keep-alive, child-geometry and Runtime
 hover tests passed with one offline Cargo job and serial tests.

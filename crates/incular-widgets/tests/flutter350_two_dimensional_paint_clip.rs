@@ -111,3 +111,66 @@ fn the_live_viewport_exposes_its_default_clip_axis_and_size_contract() {
     assert_eq!(tree.two_dimensional_layout(root).unwrap().size, size);
     assert!(tree.render_compositing_layer(root).is_some());
 }
+
+#[test]
+fn viewport_reports_configured_startup_offsets_and_only_committed_geometry() {
+    use std::{cell::Cell, rc::Rc};
+
+    use incular_config::{Axis, AxisDirection};
+    let builds = Rc::new(Cell::new(0));
+    let data = TwoDimensionalChildDelegate::new(6, 6, {
+        let builds = builds.clone();
+        move |vicinity| {
+            builds.set(builds.get() + 1);
+            Some(vicinity)
+        }
+    });
+    let h = ScrollController::new().with_initial_scroll_offset(20.);
+    let v = ScrollController::new().with_initial_scroll_offset(10.);
+    let mut view = TwoDimensionalViewport::new(data, h.clone(), v.clone(), 200., 200.);
+    assert_eq!(view.clip_behavior(), Clip::HardEdge);
+    assert_eq!(view.cache_extent(), 250.);
+    assert_eq!(view.main_axis(), Axis::Vertical);
+    assert_eq!(
+        view.axis_directions(),
+        (AxisDirection::Right, AxisDirection::Down)
+    );
+    assert_eq!(view.horizontal_controller(), h);
+    assert_eq!(view.vertical_controller(), v);
+    assert_eq!(h.pending_initial_pixel_offset(), Some(20.));
+    assert_eq!(v.pending_initial_pixel_offset(), Some(10.));
+    assert_eq!((h.offset(), v.offset()), (0., 0.));
+    assert_eq!(
+        (view.delegate().row_count(), view.delegate().column_count()),
+        (6, 6)
+    );
+    assert_eq!(view.viewport_dimension(), None);
+    assert_eq!(builds.get(), 0);
+
+    let size = Size::new(800., 600.);
+    let layout = view.layout(size).unwrap();
+    assert_eq!(view.viewport_dimension(), Some(size));
+    assert_eq!((h.offset(), v.offset()), (20., 10.));
+    assert_eq!(
+        layout.child(ChildVicinity::new(0, 0)).unwrap().paint_offset,
+        Offset::new(-20., -10.)
+    );
+    assert!(builds.get() > 0);
+
+    let smaller = Size::new(320., 240.);
+    assert_eq!(view.layout(smaller).unwrap().size, smaller);
+    assert_eq!(view.viewport_dimension(), Some(smaller));
+
+    let mut host = WidgetTree::new();
+    let owner = TwoDimensionalViewport::new(
+        TwoDimensionalChildDelegate::new(1, 1, move |_| Some(Widget::box_(smaller, FIRST))),
+        h.clone(),
+        ScrollController::new(),
+        200.,
+        200.,
+    );
+    host.mount(owner.into()).unwrap();
+    host.layout(Constraints::tight(size)).unwrap();
+    assert!(view.layout(Size::new(300., 300.)).is_err());
+    assert_eq!(view.viewport_dimension(), Some(smaller));
+}
