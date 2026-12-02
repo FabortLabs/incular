@@ -8622,3 +8622,4 @@ packages/flutter/test/widgets/scroll_delegate_test.dart	20	TwoDimensionalChildLi
 packages/flutter/test/widgets/syncing_test.dart	50	no change	paired-match	upstream-widget-state-sync.md
 packages/flutter/test/widgets/syncing_test.dart	82	remove one	paired-match	upstream-widget-state-sync.md
 packages/flutter/test/widgets/syncing_test.dart	113	swap instances around	paired-match	upstream-widget-state-sync.md
+packages/flutter/test/widgets/framework_test.dart	2153	widget is unmounted if throw in dispose	paired-match	upstream-widget-state-sync.md#a-failure-while-disposing-widget-state

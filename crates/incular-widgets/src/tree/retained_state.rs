@@ -9,8 +9,11 @@
 use std::{
     any::{Any, TypeId},
     cell::{Cell, RefCell},
+    panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
 };
+
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
 
 /// State kept by a retained builder across descriptor updates.
 pub(crate) trait RetainedState: Any {
@@ -50,6 +53,28 @@ pub(crate) struct RetainedSlot {
     rebuild_before_layout: bool,
     rebuild_on_reactivation: bool,
     flush_dependencies_after_build: bool,
+}
+
+impl Drop for RetainedSlot {
+    fn drop(&mut self) {
+        let Some(value) = self.value.get_mut().take() else {
+            return;
+        };
+        // Reconciliation owns this reference. A panic in the last state
+        // destructor must not strand descendants or abort the frame.
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(value))) {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("mounted widget state cleanup panicked");
+            FlutterError::report_error(
+                &FlutterErrorDetails::new(message).library("widgets library").context(
+                    ErrorDescription::new("while disposing mounted widget state"),
+                ),
+            );
+        }
+    }
 }
 
 impl RetainedSlot {

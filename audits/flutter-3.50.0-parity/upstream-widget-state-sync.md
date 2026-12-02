@@ -23,3 +23,22 @@ The source uses Dart `didUpdateWidget`; the native fixture captures
 descriptor changes in a mount-scoped builder, observing actual
 updates and retirement rather than matching API names. Eight
 focused native state and inherited-dependency tests passed.
+
+## A failure while disposing widget state
+
+Pinned `widgets/framework_test.dart:2153` passed. Flutter installs an
+error handler and verifies that a child is defunct when its parent
+throws in `dispose`. The native mounted-value fixture panics in the
+framework-owned state's destructor. Before the fix, that panic unwound
+the frame rather than allowing the teardown to finish.
+
+The retained slot now reports the original error through the framework
+handler before teardown continues. The old global key and its render
+object are gone, the neighboring cleanup runs once, and the replacement
+appears in published semantics. The next frame still runs without
+repeating either disposal. This compares the unmount behavior, not
+Dart's virtual dispose API or dropping a separate application-owned
+state handle.
+
+Nine focused native checks passed across disposal, inherited removal,
+mounted state and state synchronization.
