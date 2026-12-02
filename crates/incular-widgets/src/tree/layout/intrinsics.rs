@@ -8,6 +8,39 @@ pub(super) enum IntrinsicKind {
     Max,
 }
 
+pub(super) enum LayoutBuilderMeasure {
+    Intrinsic,
+    DryLayout,
+}
+
+impl LayoutBuilderMeasure {
+    pub(super) fn diagnostic(self) -> incular_core::FlutterError {
+        use incular_core::{DiagnosticLevel, ErrorDiagnostic, FlutterError};
+
+        let (summary, measurement) = match self {
+            Self::Intrinsic => (
+                "LayoutBuilder does not support returning intrinsic dimensions.",
+                "intrinsic dimensions",
+            ),
+            Self::DryLayout => (
+                "The _RenderLayoutBuilder class does not support dry layout.",
+                "dry layout",
+            ),
+        };
+        FlutterError::try_from_parts([
+            ErrorDiagnostic::new(summary, DiagnosticLevel::Summary),
+            ErrorDiagnostic::new(
+                format!(
+                    "Calculating the {measurement} would require running the layout callback \
+                     speculatively, which might mutate the live render object tree."
+                ),
+                DiagnosticLevel::Info,
+            ),
+        ])
+        .expect("LayoutBuilder measurements have one leading diagnostic summary")
+    }
+}
+
 /// Paint and hit-test proxies have no intrinsic extent of their own. Keep
 /// this classification shared by the dry API and the layout-time probe.
 pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
@@ -88,7 +121,7 @@ impl WidgetTree {
     }
 
     /// Like [Self::min_intrinsic_width], with diagnostics for invalid
-    /// arguments and unsupported direct lazy-viewport measurements.
+    /// arguments and unsupported direct viewport or LayoutBuilder measurements.
     pub fn try_min_intrinsic_width(
         &self,
         id: RenderObjectId,
@@ -135,6 +168,11 @@ impl WidgetTree {
 
         if !cross.is_nan() && cross >= 0. {
             match self.render_object_kind(id) {
+                Some(RenderKind::LayoutBuilder)
+                    if self.layout_builder_uses_constraints(id) == Some(true) =>
+                {
+                    return Err(LayoutBuilderMeasure::Intrinsic.diagnostic());
+                }
                 Some(
                     RenderKind::TwoDimensionalScrollView { .. }
                     | RenderKind::TwoDimensionalViewport { .. },
@@ -493,13 +531,17 @@ impl WidgetTree {
         }
     }
 
-    /// Checked dry layout. A two-dimensional viewport with unbounded
-    /// input reports the unsupported axis rather than guessing a size.
+    /// Checked dry layout. Reports a constraint-dependent LayoutBuilder as
+    /// unsupported and identifies an unbounded axis on a two-dimensional
+    /// viewport instead of guessing a size.
     pub fn try_dry_layout_size(
         &self,
         id: RenderObjectId,
         constraints: Constraints,
     ) -> Result<Option<Size>, incular_core::FlutterError> {
+        if self.layout_builder_uses_constraints(id) == Some(true) {
+            return Err(LayoutBuilderMeasure::DryLayout.diagnostic());
+        }
         if matches!(
             self.render_object_kind(id),
             Some(RenderKind::TwoDimensionalScrollView { .. } | RenderKind::TwoDimensionalViewport { .. })

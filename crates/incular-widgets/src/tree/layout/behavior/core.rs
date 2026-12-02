@@ -1,4 +1,4 @@
-use super::super::{intrinsics::{IntrinsicKind, forwards_intrinsic_child}, *};
+use super::super::{intrinsics::{IntrinsicKind, LayoutBuilderMeasure, forwards_intrinsic_child}, *};
 use crate::tree::widget::aligned_child_offset;
 
 fn invalid_constraint_transform(error: incular_config::ConstraintError) -> TreeError {
@@ -16,6 +16,17 @@ impl WidgetTree {
         probe: Constraints,
     ) -> Result<f32, TreeError> {
         let node = self.render_live(child, "intrinsic child remains live");
+        if matches!(node.object.kind(), RenderKind::LayoutBuilder)
+            && self.layout_builder_uses_constraints(child) == Some(true)
+        {
+            // The callback can alter the retained tree. Only real layout
+            // may run it, not a probe with artificial constraints.
+            return if cfg!(debug_assertions) {
+                Err(TreeError::LayoutDiagnostics(LayoutBuilderMeasure::Intrinsic.diagnostic()))
+            } else {
+                Ok(0.)
+            };
+        }
         if matches!(node.object.kind(), RenderKind::LayoutBuilder | RenderKind::AnimationTicker { .. }) {
             let effective = self.parent_data_render(child, probe)?;
             if effective != child {

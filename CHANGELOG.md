@@ -788,6 +788,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Intrinsic sizing no longer runs constraint-dependent LayoutBuilder
+  callbacks with speculative constraints.
+
 - IntrinsicWidth and IntrinsicHeight size Expanded Rows and Columns
   without sending an unbounded flex layout to the child.
 

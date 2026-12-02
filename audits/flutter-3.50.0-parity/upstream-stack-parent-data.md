@@ -93,3 +93,24 @@ retained child identity and one build per update are verified.
 Four authored Flutter comparisons and 32 focused native layout,
 intrinsic, and builder cases passed. This does not add any original
 registration credit.
+
+### Constraint-dependent builder boundary
+
+An ordinary Builder can disclose its retained child before layout.
+A real LayoutBuilder, by contrast, must not be executed to guess an
+intrinsic size. In the native baseline, the mounted intrinsic wrapper
+accepted such a composition and ran the callback, while checked queries
+only reported a missing result. Pinned Flutter reports a diagnostic
+before invoking the callback.
+
+An intrinsic probe now rejects the constraint-dependent form in debug,
+both directly and under a flexible child. Checked native intrinsic and
+dry layout APIs return the two exact reference diagnostics; unchecked
+queries still report no result. A tight width that skips the intrinsic
+probe continues to call the builder once with its real 100 × 20
+constraints, and none of the four intrinsic queries or dry layout runs
+it again. This leaves ordinary Builder and retained StatefulBuilder
+measurement intact.
+
+Two authored Flutter comparisons and 34 focused native tests passed.
+These probes are not additional registrations.
