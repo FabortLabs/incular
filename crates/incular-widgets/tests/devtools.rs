@@ -588,3 +588,52 @@ fn layout_details_for_an_unmounted_generation_return_none_without_aliasing_new_c
         28.
     );
 }
+
+#[test]
+fn flex_inspection_counts_spacing_and_treats_zero_factor_as_fixed() {
+    use incular_widgets::{Row, SizedBox, TextDirection};
+    for (width, factor, excess, remainder) in [(100., 1, 0., 35.), (60., 0, 5., 0.)] {
+        let first = Flexible::new(SizedBox::new().width(20.).height(10.)).flex(0);
+        let second = Flexible::new(SizedBox::new().width(30.).height(10.)).flex(factor);
+        let mut tree = WidgetTree::new();
+        let row = tree
+            .mount(
+                Row::new([first, second])
+                    .text_direction(TextDirection::Ltr)
+                    .spacing(15.)
+                    .into(),
+            )
+            .unwrap();
+        tree.layout(Constraints::tight(Size::new(width, 30.)))
+            .unwrap();
+        let details = tree
+            .devtools_node_details(row, dev_id(&tree, row), DevWindowId::new(1, 1))
+            .unwrap()
+            .layout
+            .unwrap();
+        let LayoutDetails::Flex {
+            non_flex_extent,
+            flexible_extent,
+            used_extent,
+            remaining_extent,
+            overflow,
+            children,
+            ..
+        } = details.details
+        else {
+            panic!("expected inspector flex details");
+        };
+        assert_eq!(children[1].offset[0], 35.);
+        assert_eq!(children[0].flex, Some(0), "retain the explicit factor");
+        assert_eq!(children[0].allocated_main_extent, None);
+        assert_eq!(
+            children[1].allocated_main_extent,
+            (factor > 0).then_some(65.)
+        );
+        assert_eq!(non_flex_extent, if factor == 0 { 50. } else { 20. });
+        assert_eq!(flexible_extent, if factor == 0 { 0. } else { 30. });
+        assert_eq!(used_extent, 65.);
+        assert_eq!(remaining_extent, remainder);
+        assert_eq!(overflow, excess);
+    }
+}

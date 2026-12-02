@@ -573,8 +573,8 @@ impl WidgetTree {
             WidgetKind::Box { .. } | WidgetKind::Decorated { .. } | WidgetKind::Button(_) => {
                 LayoutDetails::Box
             }
-            WidgetKind::Flex { axis, .. } => {
-                self.devtools_flex_details(element, *axis, constraints, size)
+            WidgetKind::Flex { axis, spacing, .. } => {
+                self.devtools_flex_details(element, *axis, *spacing, constraints, size)
             }
             kind @ (WidgetKind::Stack { .. } | WidgetKind::IndexedStack { .. }) => {
                 let indexed = matches!(kind, WidgetKind::IndexedStack { .. });
@@ -694,6 +694,7 @@ impl WidgetTree {
         &self,
         element: &crate::tree::Element,
         axis: Axis,
+        spacing: f32,
         constraints: Option<incular_config::Constraints>,
         size: Size,
     ) -> LayoutDetails {
@@ -708,10 +709,12 @@ impl WidgetTree {
                     (None, None),
                     |(_, flex, fit)| (Some(flex), Some(format!("{fit:?}"))),
                 );
-                let allocated_main_extent = render.constraints.map(|constraints| match axis {
-                    Axis::Horizontal => constraints.max_width(),
-                    Axis::Vertical => constraints.max_height(),
-                });
+                let allocated_main_extent = render.constraints
+                    .map(|constraints| match axis {
+                        Axis::Horizontal => constraints.max_width(),
+                        Axis::Vertical => constraints.max_height(),
+                    })
+                    .filter(|extent| extent.is_finite());
                 Some(FlexChildInspection {
                     node: dev_id(*child_id),
                     index,
@@ -726,17 +729,6 @@ impl WidgetTree {
                 })
             })
             .collect::<Vec<_>>();
-        let non_flex_extent = children
-            .iter()
-            .filter(|child| child.flex.is_none())
-            .map(|child| child.actual_main_extent)
-            .sum();
-        let flexible_extent = children
-            .iter()
-            .filter(|child| child.flex.is_some())
-            .map(|child| child.actual_main_extent)
-            .sum();
-        let used_extent = non_flex_extent + flexible_extent;
         let available_main = constraints.and_then(|constraints| {
             let value = match axis {
                 Axis::Horizontal => constraints.max_width(),
@@ -744,7 +736,25 @@ impl WidgetTree {
             };
             value.is_finite().then_some(value)
         });
+        let (mut non_flex_extent, mut flexible_extent) = (0.0, 0.0);
+        for child in &children {
+            let extent = f64::from(child.actual_main_extent);
+            if available_main.is_some() && child.flex.is_some_and(|factor| factor > 0) {
+                flexible_extent += extent;
+            } else {
+                non_flex_extent += extent;
+            }
+        }
+        let gaps = f64::from(spacing) * children.len().saturating_sub(1) as f64;
+        let fixed_occupancy = non_flex_extent + gaps;
+        let used_extent = (fixed_occupancy + flexible_extent) as f32;
         let resolved_main = axis.main_extent(size);
+        // As in flex layout, independently rounded flexible shares do not
+        // constitute an overflow. Only fixed children and gaps can exceed
+        // the bounded main-axis budget.
+        let overflow = available_main.map_or(0., |maximum| {
+            (fixed_occupancy as f32 - maximum).max(0.)
+        });
         LayoutDetails::Flex {
             axis: if axis.is_horizontal() {
                 "horizontal"
@@ -753,11 +763,11 @@ impl WidgetTree {
             }
             .into(),
             available_main,
-            non_flex_extent,
-            flexible_extent,
+            non_flex_extent: non_flex_extent as f32,
+            flexible_extent: flexible_extent as f32,
             used_extent,
             remaining_extent: (resolved_main - used_extent).max(0.),
-            overflow: (used_extent - resolved_main).max(0.),
+            overflow,
             children,
         }
     }

@@ -301,3 +301,20 @@ cargo test --locked --offline -j1 -p incular-widgets --features devtools \
   --test devtools_edit --test devtools --test flutter350_widget_inspector_layout_depth \
   -- --test-threads=1
 ```
+
+## Flex occupancy includes gaps and fixed slots
+
+An authored probe on pinned Flutter measures 20 px and 30 px children
+separated by a 15 px gap. The second child starts at 35 px in both
+layouts. In a 100 px row there are 35 px free; in a 60 px row the
+Flutter paint diagnostic reports exactly 5 px of overflow. A factor of
+zero is fixed, not an allocated flex share.
+
+The native row previously placed the children correctly but gave the
+Inspector incorrect totals. The Inspector retains the explicit zero
+factor, includes the minimum gaps in occupied extent, distinguishes
+unbounded fixed constraints from an allocated share, and checks overflow
+against fixed occupancy like the actual layout. Independently rounded
+flex shares cannot create a false overflow. All 31 focused native
+Inspector checks passed. This authored comparison adds no upstream
+registration credit.
