@@ -81,3 +81,15 @@ retained render proxies and do not permit attaching Flutter's deliberate
 renderless custom element under a render-object owner. Empty native box
 widgets are not evidence for that failure. The three focused native
 build-context and four StatefulBuilder tests passed.
+
+### An invalidation error does not undo a state closure
+
+The unchanged :161 registration and the authored pinned
+`build_scope_parent_setter_test.dart` passed. The latter distinguishes
+the two effects of the parent setter. Its closure runs once and changes
+the captured value, then Flutter rejects the ancestor's invalidation.
+The already built label stays at the old value through an idle frame.
+An ordinary update after build is still accepted and the parent rebuilds
+exactly once. The earlier Incular comparison still accepts the
+invalidation. Matching the diagnostic must not suppress or repeat the
+already run closure.
