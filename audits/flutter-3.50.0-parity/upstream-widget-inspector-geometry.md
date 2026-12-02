@@ -183,3 +183,23 @@ All 27 focused desktop inspector tests passed, including the protocol
 round trip with a writable temporary discovery directory. Two older
 overlay fixtures now edit the actual mounted Padding node rather than
 assuming the app root is the editable node.
+
+## Explicit selection and typed property requests
+
+Pinned :1779, :1910, and :3551 passed. The native tests exercise the
+same observable selection transitions by stable ID: an invalid request
+does not change the highlight; A to B changes its geometry; selecting A
+again and repeating A does not wake application build, layout, or paint.
+Flutter also accepts raw Elements and RenderObjects and exposes a
+selection-changed callback. Native remote requests accept neither raw
+object and report invalid IDs as typed errors.
+
+The native direct and authenticated protocol requests return actual
+text and explicit LTR direction for matching mounted Text descriptors.
+The tests compare typed scalar values, check unique property names and
+read live layout geometry without waking the application. Flutter
+returns a detached Diagnosticable's full property list, whose values
+are referenced by VM object-group IDs. This is a paired API difference
+for both property paths, not an assertion that native has those object
+lifetimes or full property inventory. All 29 desktop inspector tests
+passed.

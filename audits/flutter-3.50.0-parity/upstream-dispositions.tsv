@@ -8497,3 +8497,6 @@ packages/flutter/test/widgets/widget_inspector_test.dart	433	WidgetInspector int
 packages/flutter/test/widgets/widget_inspector_test.dart	616	WidgetInspector scroll test	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
 packages/flutter/test/widgets/widget_inspector_test.dart	862	Multiple widget inspectors	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
 packages/flutter/test/widgets/widget_inspector_test.dart	1818	defunct selection regression test	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
+packages/flutter/test/widgets/widget_inspector_test.dart	1779	maybeSetSelection	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests
+packages/flutter/test/widgets/widget_inspector_test.dart	1910	getProperties	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests
+packages/flutter/test/widgets/widget_inspector_test.dart	3551	ext.flutter.inspector.getProperties	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests

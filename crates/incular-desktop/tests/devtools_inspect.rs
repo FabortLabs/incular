@@ -964,7 +964,7 @@ fn hierarchy_round_trips_through_the_live_target_service() {
     use incular_desktop::devtools_runner::RendererMemory;
     use incular_devtools::{discovery::list_sessions, session::SessionConfig};
     use incular_devtools_protocol::{
-        DEVTOOLS_VERSION, Hello, Message, PROTOCOL_VERSION, PeerKind, RequestMethod,
+        DEVTOOLS_VERSION, DebugValue, Hello, Message, PROTOCOL_VERSION, PeerKind, RequestMethod,
         ResponsePayload,
     };
     use std::{
@@ -1082,6 +1082,21 @@ fn hierarchy_round_trips_through_the_live_target_service() {
                 ["a", "b", "c", "visible"],
             );
             assert_eq!(nodes[1], target.node);
+            let ResponsePayload::NodeDetails(details) =
+                request(3, RequestMethod::GetNodeDetails { id: b })
+            else {
+                panic!("expected mounted widget properties");
+            };
+            assert_eq!(details.id, b);
+            assert_eq!(details.window, window);
+            assert_eq!(details.type_name, "Text");
+            let props = details.properties.iter()
+                .map(|prop| (prop.name.as_str(), &prop.value))
+                .collect::<std::collections::HashMap<_, _>>();
+            assert_eq!(props.len(), details.properties.len());
+            assert_eq!(props.get("text"), Some(&&DebugValue::Str("b".into())));
+            assert_eq!(props.get("textDirection"), Some(&&DebugValue::Enum("Ltr".into())));
+            assert!(details.layout.as_ref().unwrap().resolved_size[0] > 0.);
             done.send(()).unwrap();
         });
 
@@ -1284,8 +1299,8 @@ fn inspection_consumes_taps_and_pans_but_selects_the_press_target_once() {
 
 #[test]
 fn a_picker_gesture_never_scrolls_a_mounted_list_but_later_app_input_does() {
-    use incular_core::PointerPhase::{Down, Move, Up};
     use incular_core::DragStartBehavior;
+    use incular_core::PointerPhase::{Down, Move, Up};
     use incular_widgets::{Column, Directionality, ListView, ScrollController, TextDirection};
     let scroll = ScrollController::new();
     let mut app = Application::new({
@@ -1374,4 +1389,83 @@ fn alternating_inspector_picks_are_scoped_to_the_window_that_owns_each_text() {
         assert_eq!(picker.inspection_candidates()[0], target);
         assert_eq!(selected_label(&app, window, &picker), label);
     }
+}
+
+#[test]
+fn explicit_selection_repeats_without_new_paint_and_rejects_an_invalid_id() {
+    use incular_devtools_protocol::{DevWidgetId, ErrorCode};
+    use incular_widgets::{Column, Directionality, SizedBox, Text, TextDirection};
+    let mut app = Application::new(|_| {
+        Directionality::new(
+            TextDirection::Ltr,
+            Column::new([
+                Widget::from(Text::new("a")),
+                SizedBox::new().height(24.).into(),
+                Text::new("b").into(),
+            ]),
+        )
+        .into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    let [a, b] = ["a", "b"].map(|name| label_id(&app, window, name));
+    let bad = DevWidgetId::new(u64::MAX, 1);
+    let diagnostics = app.window_diagnostics(window);
+    let mut state = DevToolsState::new(None);
+    let overlay = |state: &DevToolsState| {
+        let mut list = DisplayList::new();
+        state.paint_overlay(window, Size::new(200., 120.), &mut list);
+        list
+    };
+    assert_eq!(
+        state.highlight_node(&app, window, Some(bad)),
+        Err(ErrorCode::UnknownId)
+    );
+    assert!(overlay(&state).is_empty());
+
+    state.highlight_node(&app, window, Some(a)).unwrap();
+    let a_paint = overlay(&state);
+    assert!(!a_paint.is_empty());
+    state.highlight_node(&app, window, Some(b)).unwrap();
+    let b_paint = overlay(&state);
+    assert_ne!(a_paint.commands(), b_paint.commands());
+
+    assert_eq!(
+        state.highlight_node(&app, window, Some(bad)),
+        Err(ErrorCode::UnknownId)
+    );
+    assert_eq!(overlay(&state).commands(), b_paint.commands());
+    for _ in 0..2 {
+        state.highlight_node(&app, window, Some(a)).unwrap();
+        assert_eq!(overlay(&state).commands(), a_paint.commands());
+        assert_eq!(app.window_diagnostics(window), diagnostics);
+    }
+}
+
+#[test]
+fn mounted_text_diagnostics_report_declared_values_without_waking_layout() {
+    use incular_widgets::{Text, TextDirection};
+    let mut app =
+        Application::new(|_| Text::new("a").text_direction(TextDirection::Ltr).into()).unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    let id = label_id(&app, window, "a");
+    let before = app.window_diagnostics(window);
+    let details = app.devtools_node_details(id).unwrap();
+    assert_eq!(details.type_name, "Text");
+    assert!(!details.properties.is_empty());
+    assert!(
+        details
+            .properties
+            .iter()
+            .any(|prop| prop.name == "text" && prop.value == DebugValue::Str("a".into()))
+    );
+    assert!(
+        details.properties.iter().any(
+            |prop| prop.name == "textDirection" && prop.value == DebugValue::Enum("Ltr".into())
+        )
+    );
+    assert_eq!(details, app.devtools_node_details(id).unwrap());
+    assert_eq!(app.window_diagnostics(window), before);
 }
