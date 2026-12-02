@@ -102,3 +102,34 @@ custom error builders still win, and build-without-debug still uses
 the empty image. This also retains existing error handling for an
 already disposed widget. The native widget and precache controls and
 both required software Vulkan raster checks passed.
+
+## Why the rotated reference fringe differs
+
+A separate pinned Flutter readback sweeps 20 combinations of 2, 7, 19,
+and 100 px images and rotations from -33° to 90°. It checks that the
+visible source remains blue and emits each actual 160 × 160 alpha crop.
+For the default pinned reference backend, the [analytic edge setup](
+https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.cpp#L151-L192)
+and [convex walk](
+https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L1112-L1176)
+snap vertical edges' endpoints to quarter rows and round horizontal
+scanline intersections to sixteenths. This is distinct from integrating
+the mathematically exact inverse image of the entire device pixel.
+
+An independent numerical model samples every actual alpha byte. For the
+100 px, 1° case, pure polygon area gives 6,520 total absolute byte levels
+of error (max 35). The snapped-row model gives 118 (max 6), leaving 106
+pixels differing. It lowers total error for all 18 non-axis-aligned
+cases and preserves the two exact axis-aligned controls. The nearest
+quarter-turn of a 2 px or 7 px image is exact in this model. This does
+not fully reproduce the reference's fixed-point trapezoid/blitter
+rounding: at 19 px and 45°, 83 pixels differ with snapping instead of 77,
+even though total absolute error falls from 452 to 87.
+
+This is a measured CPU model, not a candidate WGPU shader result.
+No rendering default or coverage count changes. Before shipping such a
+change, verify it against translated and sheared images, other filter
+modes, and actual WGPU readbacks, alongside the current exact-area
+controls. To repeat, set `INCULAR_IMAGE_EDGE_SWEEP_DIR` to an absolute
+writable directory, run `rotated_image_coverage_sweep_test.dart` on the
+pinned reference, then run `python3 compare-rotated-image-scanlines.py DIR`.
