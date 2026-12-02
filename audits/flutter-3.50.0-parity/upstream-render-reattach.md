@@ -9,4 +9,20 @@ The native fixtures move the same globally keyed retained render subtree between
 - A move with no change in accessible geometry preserves both the semantic node and publication revision.
 - A width change from 20 to 30 while detached leaves the old semantic graph unpublished until the attached semantics pass. That pass updates the existing node; one more clean frame does not publish again.
 
-The `compositingBits` original is reference-only: the native tests do not model a raw RenderProxyBox subclass that mutates `alwaysNeedsCompositing` while unowned. In particular, ordinary dirty paint is not evidence of the compositing-bits behavior.
+## Compositing change during detachment
+
+The exact :107 `compositingBits` original passed. Flutter sets a mutable
+render subclass's compositing bit while the subtree has no owner, marks
+the child, then paints on reattachment.
+
+The mounted Incular counterpart turns paint isolation on while a
+globally keyed subtree is parked between real parents. Its child does
+not paint while detached. On reattachment the same child and boundary
+render IDs produce exactly one repaint and a new independent translation
+layer, with the same 20×20 painted bounds. Turning isolation off during
+the return move produces one repaint and retires that layer without
+recreating either render object. All eight focused Rust checks passed.
+
+This is a paired API mismatch: Incular changes a checked isolation
+descriptor and uses its retained compositor; it has no separate mutable
+RenderProxyBox compositing bit or flush entry point.

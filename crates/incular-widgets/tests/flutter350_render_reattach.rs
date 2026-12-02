@@ -194,3 +194,94 @@ fn dirty_parked_geometry_publishes_changed_semantic_bounds_on_reattachment() {
     harness.flush();
     assert_eq!(harness.tree.semantics().revision(), after);
 }
+
+#[test]
+fn a_detached_compositing_change_repaints_the_same_child_only_after_attachment() {
+    use incular_core::time::Instant;
+    use incular_rendering::{LayerKind, PaintCommand};
+
+    let key = GlobalKey::new();
+    let painter = Rc::new(Cell::new(0));
+    let boundary = |enabled| {
+        let painted = Widget::from(CustomPaint::from_painter(
+            Size::new(20., 20.),
+            PaintCounter(painter.clone()),
+        ))
+        .with_key("paint");
+        Widget::from(RepaintBoundary::new(painted).enabled(enabled)).with_key(key)
+    };
+    let parent = |key: &'static str, child: Option<Widget>| {
+        Widget::from(child.map_or_else(Center::empty, Center::new)).with_key(key)
+    };
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        tree.try_paint().unwrap()
+    };
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Stack::new([
+            parent("before", Some(boundary(false))),
+            parent("after", None),
+        ])
+        .fit(StackFit::Expand)
+        .into(),
+    )
+    .unwrap();
+    let before = tree.element_with_key(&Key::from("before")).unwrap();
+    let after = tree.element_with_key(&Key::from("after")).unwrap();
+    let retained = tree.element_with_key(&Key::from(key)).unwrap();
+    let paint = tree.element_with_key(&Key::from("paint")).unwrap();
+    let boundary_render = tree.render_id(retained).unwrap();
+    let child_render = tree.render_id(paint).unwrap();
+    let initial = frame(&mut tree);
+    let paint_count = painter.get();
+    assert_eq!(paint_count, 1);
+    assert!(tree.render_compositing_layer(retained).is_none());
+
+    tree.update(before, parent("before", None)).unwrap();
+    assert!(tree.awaiting_global_reattachment(retained));
+    tree.update(retained, boundary(true)).unwrap();
+    tree.mark_paint(paint).unwrap();
+    assert_eq!(painter.get(), paint_count);
+    tree.update(after, parent("after", Some(boundary(true))))
+        .unwrap();
+    let adopted = frame(&mut tree);
+
+    assert_eq!(painter.get(), paint_count + 1);
+    assert_eq!(tree.render_id(retained), Some(boundary_render));
+    assert_eq!(tree.render_id(paint), Some(child_render));
+    assert!(!tree.awaiting_global_reattachment(retained));
+    let layer = tree.render_compositing_layer(retained).unwrap();
+    assert!(matches!(
+        tree.compositor_layers().layer(layer),
+        Some((LayerKind::Transform { transform, sampling: None }, _)) if transform.is_translation()
+    ));
+    for list in [initial, adopted] {
+        assert_eq!(
+            list.commands()
+                .iter()
+                .filter(|command| matches!(
+                    command, PaintCommand::Rect { rect, color: Color::WHITE, .. }
+                    if rect.size == Size::new(20., 20.)
+                ))
+                .count(),
+            1
+        );
+    }
+
+    tree.update(after, parent("after", None)).unwrap();
+    assert!(tree.awaiting_global_reattachment(retained));
+    tree.update(retained, boundary(false)).unwrap();
+    assert_eq!(painter.get(), paint_count + 1);
+    tree.update(before, parent("before", Some(boundary(false))))
+        .unwrap();
+    let _ = frame(&mut tree);
+    assert_eq!(painter.get(), paint_count + 2);
+    assert!(tree.render_compositing_layer(retained).is_none());
+    assert!(tree.compositor_layers().layer(layer).is_none());
+    assert_eq!(tree.render_id(retained), Some(boundary_render));
+    assert_eq!(tree.render_id(paint), Some(child_render));
+    tree.verify_invariants().unwrap();
+}

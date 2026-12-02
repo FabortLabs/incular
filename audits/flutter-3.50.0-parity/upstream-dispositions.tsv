@@ -5574,7 +5574,7 @@ packages/flutter/test/rendering/slivers_block_test.dart	262	SliverList - no zero
 packages/flutter/test/rendering/slivers_block_test.dart	293	SliverList - no correction when tiny double precision error	paired-match	upstream-sliver-list-blocks.md
 packages/flutter/test/rendering/slivers_block_test.dart	327	SliverMultiBoxAdaptorParentData.toString	paired-match	upstream-sliver-list-blocks.md
 packages/flutter/test/rendering/reattach_test.dart	93	objects can be detached and re-attached: layout	paired-match	upstream-render-reattach.md
-packages/flutter/test/rendering/reattach_test.dart	107	objects can be detached and re-attached: compositingBits	reference-ran-incular-open	upstream-render-reattach.md
+packages/flutter/test/rendering/reattach_test.dart	107	objects can be detached and re-attached: compositingBits	paired-mismatch	upstream-render-reattach.md
 packages/flutter/test/rendering/reattach_test.dart	123	objects can be detached and re-attached: paint	paired-match	upstream-render-reattach.md
 packages/flutter/test/rendering/reattach_test.dart	138	objects can be detached and re-attached: semantics (no change)	paired-match	upstream-render-reattach.md
 packages/flutter/test/rendering/reattach_test.dart	160	objects can be detached and re-attached: semantics (with change)	paired-match	upstream-render-reattach.md
