@@ -167,7 +167,7 @@ pub use widget_state::{
 // the facade's `internal` module is the sole explicitly documented bridge for
 // sibling implementation crates.
 pub use advanced_scrolling::{
-    CacheExtentStyle, ChangeReportingBehavior, ChildVicinity, DiagonalDragBehavior,
+    CacheExtentStyle, ChangeReportingBehavior, ChildVicinity, DiagonalDragBehavior, InvalidChildVicinity,
     DraggableAnimationStep, DraggableControllerInUse, DraggableExtentError, DraggableNotificationSubscription,
     DraggableScrollableActuator, DraggableScrollableController, DraggableScrollableNotification,
     DraggableScrollableSheet, DraggableScrollableState, DraggableSheetDelta, DraggableSheetExtent,

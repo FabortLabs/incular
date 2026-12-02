@@ -28,7 +28,7 @@ pub use raw_scrollbar::{
 };
 pub(crate) use raw_scrollbar::{RawScrollbarPart, ScrollbarFade, ScrollbarFadeCommand};
 pub use two_dimensional::{
-    CacheExtentStyle, ChildVicinity, DiagonalDragBehavior, TwoDimensionalChildDelegate,
+    CacheExtentStyle, ChildVicinity, DiagonalDragBehavior, InvalidChildVicinity, TwoDimensionalChildDelegate,
     TwoDimensionalChildLayout, TwoDimensionalConfigError, TwoDimensionalConstraints,
     TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable, TwoDimensionalScrollableState,
     TwoDimensionalViewport, TwoDimensionalViewportLayout, TwoDimensionalViewportParentData,

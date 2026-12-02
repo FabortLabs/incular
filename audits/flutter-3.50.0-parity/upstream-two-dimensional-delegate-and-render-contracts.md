@@ -10,7 +10,7 @@ passed unchanged in 49 expansions.
 | 567 | The eager rebuild hook returns false for the same immutable row list and true for a different list. A new descriptor over the shared rows keeps the mounted cell and its builder count; replacing the rows with an empty list removes the cell. |
 | 1047 | Partial. Both mounted positions are independently attached, and axis validation, default clip, wheel direction, and restoration IDs have live tests. Native does not construct Flutter's two nested Scrollable widgets or provide the same per-axis decoration, increment-calculator, and semantic-exclusion configuration. |
 | 1583 | Paired mismatch. Default native data leaves vicinity, offsets and visibility unassigned rather than using a signed invalid sentinel. Assigning offsets produces the same diagnostic line as Flutter. Mounted snapshots take real paint/layout offsets and visibility from each child; a cache-only cell stays not visible even with clipping disabled. |
-| 2254 | Reference only. Native delegates use unsigned bounded indices and the retained layout owns the iteration. There is no public subclass method permitting the invalid-vicinity call in the fixture. |
+| 2254 | Paired mismatch. Flutter allows the signed invalid sentinel and asserts at the render builder boundary. Incular rejects a negative coordinate on either axis through checked ChildVicinity conversion, before any delegate callback. A huge nonnegative bounded index yields no child and a valid cell invokes the builder exactly once. There is no native subclass hook that bypasses this guard. |
 | 2286 | Reference only. Native owns both metric publications; there is no custom layout subclass callback with discretion to omit them. |
 | 2339 | Reference only. Native computes each layout offset internally; user code does not supply the per-child offset in a custom sequence callback. |
 | 2363 | Reference only. The native layout drives its mounted children under measured constraints; there is no equivalent public hook that can return a child without giving it layout. |
@@ -42,3 +42,6 @@ builder, decoration, layout and scroll-owner checks passed.
 
 The exact parent-data original, seven focused native cases and the
 default-feature-free facade build passed for the typed snapshot.
+
+The updated axis and signed-input probes passed all seven selected pinned
+expansions and all ten focused native guard and bounds tests.

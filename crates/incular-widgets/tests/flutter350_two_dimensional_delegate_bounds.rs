@@ -4,8 +4,8 @@ use incular_config::Constraints;
 use incular_core::{Color, Size};
 use incular_scroll::ScrollController;
 use incular_widgets::{
-    ChildVicinity, TwoDimensionalChildDelegate, TwoDimensionalConfigError, TwoDimensionalViewport,
-    Widget, internal::WidgetTree,
+    ChildVicinity, InvalidChildVicinity, TwoDimensionalChildDelegate, TwoDimensionalConfigError,
+    TwoDimensionalViewport, Widget, internal::WidgetTree,
 };
 
 #[test]
@@ -32,6 +32,30 @@ fn bounded_builder_requests_past_either_maximum_never_invoke_the_callback() {
     let only = ChildVicinity::new(0, 0);
     assert_eq!(delegate.build(only), Some(only));
     assert_eq!(&*calls.borrow(), &[only]);
+}
+
+#[test]
+fn signed_cell_requests_cannot_turn_invalid_vicinities_into_large_indices() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let delegate = TwoDimensionalChildDelegate::new(1, 1, {
+        let calls = calls.clone();
+        move |vicinity| {
+            calls.borrow_mut().push(vicinity);
+            Some(vicinity)
+        }
+    });
+    let request = |indices| ChildVicinity::try_from(indices).map(|cell| delegate.build(cell));
+    for (x_index, y_index) in [(-1, -1), (-1, 0), (0, -1), (isize::MIN, 0)] {
+        assert_eq!(
+            request((x_index, y_index)),
+            Err(InvalidChildVicinity { x_index, y_index })
+        );
+    }
+    assert_eq!(request((isize::MAX, 0)), Ok(None));
+    assert!(calls.borrow().is_empty());
+    let valid = ChildVicinity::new(0, 0);
+    assert_eq!(request((0, 0)), Ok(Some(valid)));
+    assert_eq!(calls.borrow().as_slice(), [valid]);
 }
 
 #[test]

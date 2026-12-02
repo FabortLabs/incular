@@ -373,7 +373,7 @@ pub mod prelude {
         BoxBorderStack, BoxDecoration, BoxFit,
         BoxLinearGradient, BoxShadow, BoxShape, Builder, CacheExtentStyle, CallbackAction, CallbackShortcuts,
         Center, ChangeReportingBehavior, CheckedModeBanner, ChildBackButtonDispatcher,
-        ChildVicinity, ClipOval, ClipPath, ClipRRect, ClipRSuperellipse, ClipRect, ClipShape,
+        ChildVicinity, ClipOval, ClipPath, ClipRRect, ClipRSuperellipse, ClipRect, ClipShape, InvalidChildVicinity,
         ClosureRouteInformationParser, ColorFiltered, ColoredBox, Column, Command, CommandId,
         ConnectionState, ConstrainedBox, ConstraintsTransformBox, ConstraintsTransformPreset, Container, CreateRectTween,
         CrossFadeState, CustomClipper, CustomFocusTraversalPolicy, CustomMultiChildLayout, CustomPaint, CustomPaintCacheHintError, CustomPainter,

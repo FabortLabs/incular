@@ -87,6 +87,25 @@ pub struct ChildVicinity {
     pub y_index: usize,
 }
 
+/// A signed coordinate pair cannot identify a two-dimensional child.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("child vicinity indices must be nonnegative: ({x_index}, {y_index})")]
+pub struct InvalidChildVicinity {
+    pub x_index: isize,
+    pub y_index: isize,
+}
+
+impl TryFrom<(isize, isize)> for ChildVicinity {
+    type Error = InvalidChildVicinity;
+
+    fn try_from((x_index, y_index): (isize, isize)) -> Result<Self, Self::Error> {
+        if x_index < 0 || y_index < 0 {
+            return Err(InvalidChildVicinity { x_index, y_index });
+        }
+        Ok(Self::new(x_index as usize, y_index as usize))
+    }
+}
+
 impl ChildVicinity {
     /// Creates a child vicinity.
     #[must_use]
@@ -1163,6 +1182,18 @@ impl<T> TwoDimensionalViewport<T> {
     #[must_use]
     pub const fn axis_directions(&self) -> (AxisDirection, AxisDirection) {
         (self.horizontal_axis_direction, self.vertical_axis_direction)
+    }
+
+    /// Configures both directions before installing or laying out this
+    /// viewport. Invalid horizontal or vertical directions are rejected
+    /// without touching either shared controller.
+    pub fn with_axis_directions(
+        mut self,
+        horizontal: AxisDirection,
+        vertical: AxisDirection,
+    ) -> Result<Self, TwoDimensionalConfigError> {
+        self.try_set_axis_directions(horizontal, vertical)?;
+        Ok(self)
     }
 
     /// Configures physical directions as local configuration, published

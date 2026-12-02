@@ -6847,7 +6847,7 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	467	repaintBoun
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1482	TwoDimensionalScrollable does not crash at zero area	paired-match	upstream-two-dimensional-viewport-guards.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1503	TwoDimensionalViewport asserts against axes mismatch	paired-match	upstream-two-dimensional-viewport-guards.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1600	ChildVicinity comparable	paired-match	upstream-two-dimensional-viewport-guards.md
-packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1625	asserts against axes mismatch	partial-match	upstream-two-dimensional-viewport-guards.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1625	asserts against axes mismatch	paired-mismatch	upstream-two-dimensional-viewport-guards.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2841	Does not throw when no child is laid out	paired-match	upstream-two-dimensional-viewport-guards.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1987	use cacheExtentStyle	paired-match	upstream-two-dimensional-viewport-resize.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2086	correctly resizes dimensions	paired-match	upstream-two-dimensional-viewport-resize.md
@@ -6899,7 +6899,7 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	212	shouldRebui
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	567	shouldRebuild	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1047	Inner Scrollables receive the correct details from TwoDimensionalScrollable	partial-match	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1583	TwoDimensionalViewportParentData	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md
-packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2254	asserts vicinity is valid when children are asked to build	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2254	asserts vicinity is valid when children are asked to build	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2286	asserts that content dimensions have been applied	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2339	asserts the layoutOffset has been set by the subclass	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2363	asserts the children have a size after layoutChildSequence	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md

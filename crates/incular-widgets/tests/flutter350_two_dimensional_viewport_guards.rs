@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use incular_config::{AxisDirection, Constraints};
 use incular_core::{Color, Size, time::Instant};
@@ -75,6 +78,56 @@ fn both_axis_config_entry_points_reject_each_mismatch_without_mutation() {
         tree.element_bounds(children[3]).unwrap().origin,
         incular_core::Offset::new(20.0, 20.0)
     );
+}
+
+#[test]
+fn a_fresh_viewport_validates_axis_pair_before_the_factory_or_controllers_are_used() {
+    use AxisDirection::{Down, Left, Right, Up};
+    use TwoDimensionalConfigError::{HorizontalNotHorizontal, VerticalNotVertical};
+
+    let h = ScrollController::new().with_initial_scroll_offset(7.);
+    let v = ScrollController::new().with_initial_scroll_offset(11.);
+    let calls = Rc::new(Cell::new(0));
+    let make = || {
+        TwoDimensionalViewport::new(
+            TwoDimensionalChildDelegate::new(2, 2, {
+                let calls = calls.clone();
+                move |vicinity| {
+                    calls.set(calls.get() + 1);
+                    Some(vicinity)
+                }
+            }),
+            h.clone(),
+            v.clone(),
+            20.,
+            20.,
+        )
+    };
+    for (horizontal, vertical, error) in [
+        (Right, Left, VerticalNotVertical),
+        (Down, Up, HorizontalNotHorizontal),
+        (Down, Left, HorizontalNotHorizontal),
+    ] {
+        assert!(
+            matches!(make().with_axis_directions(horizontal, vertical), Err(actual) if actual == error)
+        );
+    }
+    assert_eq!(calls.get(), 0);
+    assert_eq!(
+        (
+            h.pending_initial_pixel_offset(),
+            v.pending_initial_pixel_offset()
+        ),
+        (Some(7.), Some(11.))
+    );
+    assert_eq!((h.offset(), v.offset()), (0., 0.));
+
+    let mut valid = make().with_axis_directions(Left, Up).unwrap();
+    assert_eq!(valid.axis_directions(), (Left, Up));
+    let result = valid.layout(Size::new(40., 40.)).unwrap();
+    let first = result.child(ChildVicinity::new(0, 0)).unwrap();
+    assert_eq!(first.paint_offset, incular_core::Offset::new(20., 20.));
+    assert_eq!(calls.get(), 4);
 }
 
 #[test]
