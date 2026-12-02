@@ -17,6 +17,16 @@ Incular does not expose that independent nullable-pixels position.
 Revealing and detaching the mounted viewport is a different case and
 does not count as a comparison for the standalone object.
 
+The separate pinned `discard_hidden_scroll_position_test.dart` probe and
+mounted Rust fixture discard the lower entry without ever revealing it.
+Flutter creates a position before dimensions are known; Incular has no
+attachment before layout. Neither reports activity when the hidden view
+is discarded. The same controller then attaches to a visible replacement
+at zero and emits exactly Start, Update and End for a 60-pixel jump. Flutter
+reports geometry separately; Incular's direct controller subscriber
+receives one initial Metrics event. The authored check adds no original
+registration.
+
 ## Cancelled sibling contact
 
 Pinned `widgets/gesture_disambiguation_test.dart:9` and the mounted
