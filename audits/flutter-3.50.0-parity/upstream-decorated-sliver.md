@@ -99,3 +99,19 @@ wrapper orders and axes: a capped 120 px child in a 300 px viewport
 has one centered border around its actual cross extent. Before this
 fix the native child and border could both use the full viewport.
 Fifteen focused native tests passed across the three affected targets.
+
+## Original background and foreground pixels
+
+The exact :117 golden test passed on pinned Flutter after locally
+generating both images from that unchanged source. The
+[fixture provenance](reference-probes/fixtures/decorated-sliver/README.md)
+records the commands and image hashes.
+
+Incular mounts the same three rows, 16 px sliver padding and opaque
+blue decoration and captures the mounted RepaintBoundary through the
+real WGPU backend (headless Vulkan). Both 800 × 600 images match every
+RGBA pixel: **0 of 480,000 differences in each image**. Background
+paint leaves all three rows visible; foreground paint fully covers
+them. Neither mode paints an extra border or pixel after y=331. The
+focused `decorated_sliver_original_images` test passed with
+`INCULAR_WGPU_REQUIRE_GPU=1`. No production rendering code changed.
