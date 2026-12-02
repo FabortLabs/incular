@@ -614,4 +614,49 @@ mod tracked_project_roots {
             (before.layouts, before.rebuilds)
         );
     }
+
+    #[test]
+    fn either_kind_of_selection_reports_the_actual_local_or_foreign_creation_site_once() {
+        let (foreign, foreign_file) = other_project::paragraph();
+        let (local, local_file) = local_project::stack(foreign);
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, local).into()).unwrap();
+        frame(&mut runtime);
+        let local = element(&runtime, "tracked-local-stack");
+        let foreign = element(&runtime, "foreign-paragraph");
+        let mut roots = FlutterInspectorProjectRoots::default();
+        roots.reset();
+        roots.add([local_file.rsplit_once('/').unwrap().0]);
+        for (target, file, should_be_local) in
+            [(local, local_file, true), (foreign, foreign_file, false)]
+        {
+            let render = runtime.tree().render_id(target).unwrap();
+            let site = runtime.tree().element_creation_site(target).unwrap();
+            for handle in [
+                FlutterInspectorTarget::for_element(&runtime, target).unwrap(),
+                FlutterInspectorTarget::for_render(&runtime, render).unwrap(),
+            ] {
+                let mut selection = FlutterInspectorSelection::new(&runtime);
+                let notifications = Rc::new(Cell::new(0));
+                let _listener = selection.add_listener({
+                    let notifications = notifications.clone();
+                    move || notifications.set(notifications.get() + 1)
+                });
+                assert!(selection.set_selection(&runtime, Some(handle)).unwrap());
+                assert_eq!(notifications.get(), 1);
+                assert_eq!(selection.current_element(&runtime), Some(target));
+                assert_eq!(selection.current_render(&runtime), Some(render));
+                let json = details(&runtime, &selection, &roots);
+                assert_eq!(json["creationLocation"]["file"], file);
+                assert_eq!(json["creationLocation"]["line"], site.line());
+                assert_eq!(json["creationLocation"]["column"], site.column());
+                assert_eq!(
+                    json.get("createdByLocalProject")
+                        .and_then(|value| value.as_bool()),
+                    should_be_local.then_some(true)
+                );
+                assert_eq!(notifications.get(), 1);
+            }
+        }
+    }
 }

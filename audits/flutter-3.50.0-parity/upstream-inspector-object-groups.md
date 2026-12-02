@@ -284,3 +284,19 @@ independently classified; the child changes status only when its
 own root matches. Neither layout nor builds are repeated. These
 are paired differences: Incular uses typed operations with no
 Dart VM isolate payload and explicit source sites.
+
+## Programmatic selection retains the actual origin
+
+Four pinned source-notification originals (:2382, :2397, :2413
+and :2433) passed with creation tracking enabled. They select both
+Elements and RenderObjects on either side of the project boundary
+and verify the object passed to Dart inspection and its navigation
+location.
+
+The native fixture mounts a local Stack and a foreign RichParagraph
+from two source directories. All four element/render combinations
+notify once and resolve to the correct retained element, render,
+file, line and column. Only the local component receives the
+project marker. All ten focused native tests passed. The comparison
+is paired with a transport difference: Rust exposes the retained
+selection and its diagnostics, not a Dart VM navigation event.
