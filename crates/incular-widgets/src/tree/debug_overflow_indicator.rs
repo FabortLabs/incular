@@ -187,9 +187,12 @@ impl WidgetTree {
             TextLayoutOptions::new(None, TextAlign::Left),
         );
         let origin = Offset::new(-layout.metrics.size.width * 0.5, 0.);
-        let transform = CoreTransform::translation(origin)
+        // A label is centered in its own local coordinates before it is
+        // rotated around the marker's anchor. `then` applies its argument
+        // first; reversing this order moves vertical labels off the canvas.
+        let transform = CoreTransform::translation(label_offset)
             .then(CoreTransform::rotation(rotation))
-            .then(CoreTransform::translation(label_offset));
+            .then(CoreTransform::translation(origin));
         out.push(PaintCommand::PushTransform { transform });
         out.push(PaintCommand::Rect {
             rect: Rect::from_origin_size(Offset::ZERO, layout.metrics.size),

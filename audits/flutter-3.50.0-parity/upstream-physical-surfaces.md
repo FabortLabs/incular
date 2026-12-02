@@ -44,3 +44,36 @@ partial: Incular supplies precomputed path geometry instead of
 retaining a ShapeBorderClipper as the render-object property, and
 uses a non-painting child to supply layout. No shadow pixel
 equivalence is claimed. All ten focused native tests passed.
+
+## Zero-elevation overflow
+
+The unchanged `widgets/physical_model_test.dart:70` ran with the
+pinned Linux tester and regenerated its 2400 × 1800 golden. A
+separate reference probe verifies the actual geometry: the
+700 × 500 Row starts at (50, 50), four 602 × 14 surfaces are
+centered at y = 293–307, and none introduces a clip or shadow.
+The Row reports a nonfatal summary for 1,708 logical pixels of
+right overflow. Incular matches that geometry and diagnostic.
+
+The complete Vulkan capture exposed a separate paint issue:
+the right-edge diagnostic label was invisible because the
+translation and rotation were composed backwards. The label now
+centers locally and rotates around the marker's anchor. The real
+capture has 12,474 opaque red label pixels where the previous
+capture had none; pinned Flutter has 14,030. A non-GPU regression
+also checks the four side anchors and the local orientation of
+each label. No PhysicalModel border or clip default changed.
+
+The full raster is still different. The fix reduces differing
+RGBA pixels from 318,324 to 304,010 of 4,320,000. All but 3,324
+remaining differences are in the debug stripe/label band. Outside
+it, the regular text differs by one physical pixel at the top
+and bottom of certain glyphs. The debug stripe phase and diagnostic
+text raster are not claimed equivalent. The original registration
+is counted as a compared mismatch, not a match.
+
+`replay-physical-model-overflow-linux.sh` runs this single original,
+the authored geometry probe, the production wgpu readback, and the
+complete RGBA comparison. It accepts a verified pre-resolved
+`INCULAR_REFERENCE_PROBE_PROJECT`. The Flutter tester's embedded
+font is extracted from the pinned checkout, not vendored.

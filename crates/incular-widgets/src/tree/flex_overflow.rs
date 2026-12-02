@@ -15,6 +15,12 @@ pub struct FlexOverflowDiagnostic {
 }
 
 impl FlexOverflowDiagnostic {
+    /// The severity of this nonfatal paint-time overflow report.
+    #[must_use]
+    pub const fn level(&self) -> incular_core::DiagnosticLevel {
+        incular_core::DiagnosticLevel::Summary
+    }
+
     /// The edge used by Flutter's simulated overflow rectangle.
     #[must_use]
     pub const fn edge(&self) -> &'static str {

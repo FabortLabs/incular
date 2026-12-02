@@ -8733,3 +8733,4 @@ packages/flutter/test/widgets/platform_view_test.dart	1461	AndroidViewSurface de
 packages/flutter/test/widgets/platform_view_test.dart	1479	AndroidViewSurface uses view-based rendering when initially required	reference-ran-incular-open	upstream-embedded-view-composition.md
 packages/flutter/test/widgets/platform_view_test.dart	1499	AndroidViewSurface can switch to view-based rendering after creation	reference-ran-incular-open	upstream-embedded-view-composition.md
 packages/flutter/test/widgets/platform_view_test.dart	4389	HtmlElementView can be instantiated	reference-ran-incular-open	upstream-embedded-view-composition.md
+packages/flutter/test/widgets/physical_model_test.dart	70	PhysicalModel - clips when overflows and elevation is 0	paired-mismatch	upstream-physical-surfaces.md#zero-elevation-overflow

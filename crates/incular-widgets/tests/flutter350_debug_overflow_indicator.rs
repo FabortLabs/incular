@@ -435,3 +435,47 @@ fn constraints_transform_reports_max_finite_overflow_only_without_a_clip() {
         }
     }
 }
+
+#[test]
+fn every_label_rotates_around_its_own_marker_anchor() {
+    let mut host = Host::new(
+        Center::new(SizedBox::square(200.).child(UnconstrainedBox::new(SizedBox::square(400.))))
+            .into(),
+    );
+    let scene = host.paint();
+    let transforms: Vec<_> = scene
+        .commands()
+        .windows(3)
+        .filter_map(|ops| match ops {
+            [
+                PaintCommand::RRect {
+                    brush: Brush::LinearGradient(_),
+                    ..
+                },
+                PaintCommand::PushTransform { transform },
+                PaintCommand::Rect {
+                    rect,
+                    color: Color::WHITE,
+                },
+            ] => Some((*transform, *rect)),
+            _ => None,
+        })
+        .collect();
+    let anchors = [
+        (Offset::new(8.5, 100.), Offset::new(-1., 0.)),
+        (Offset::new(191.5, 100.), Offset::new(1., 0.)),
+        (Offset::new(100., 1.), Offset::new(0., 1.)),
+        (Offset::new(100., 191.5), Offset::new(0., 1.)),
+    ];
+    assert_eq!(transforms.len(), anchors.len());
+    for ((transform, rect), (anchor, local_down)) in transforms.into_iter().zip(anchors) {
+        assert!(rect.size.width > 0.);
+        let top_center = Offset::new(rect.size.width * 0.5, 0.);
+        let transformed = transform.transform_point(top_center);
+        assert!((transformed.x - anchor.x).abs() < 0.0001, "{transformed:?}");
+        assert!((transformed.y - anchor.y).abs() < 0.0001, "{transformed:?}");
+        let down = transform.transform_point(top_center + Offset::new(0., 1.)) - transformed;
+        assert!((down.x - local_down.x).abs() < 0.0001);
+        assert!((down.y - local_down.y).abs() < 0.0001);
+    }
+}
