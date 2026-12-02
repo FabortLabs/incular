@@ -58,3 +58,14 @@ Before the fix the initial flex case reported approximately 644 billion
 pixels instead of infinity. The cross-axis wrapper now relays its child's
 extent status, and the group stays open while any lane is open. All 24
 focused native tests passed. These controls add no registration credit.
+
+## Animated opacity, semantics, and overlap wrappers
+
+Three authored pinned Flutter controls repeat the resize-free jump through
+a fully transparent animated-opacity wrapper, a semantic annotation, and
+an overlap absorber whose child reports no pinned obstruction. All three
+preserve infinity before discovery and publish 15,300 px afterward.
+All three native controls initially leaked the seek estimate and now
+match. Sixty-four focused native checks passed across the prefix,
+sliver semantics, and nested scroll targets. These controls add no
+registration credit.

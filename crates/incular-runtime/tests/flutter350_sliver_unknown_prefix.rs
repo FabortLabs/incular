@@ -1,13 +1,14 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::Size;
 use incular_runtime::Runtime;
 use incular_widgets::{
-    BoxDecoration, CustomScrollView, DecoratedSliver, Directionality, ScrollController, SizedBox,
-    Sliver, SliverClipRect, SliverConstrainedCrossAxis, SliverCrossAxisExpanded,
-    SliverCrossAxisGroup, SliverLayoutBuilder, SliverList, SliverMainAxisGroup, SliverOpacity,
-    SliverToBoxAdapter, SliverVisibility,
+    BoxDecoration, CustomScrollView, DecoratedSliver, Directionality, ScrollController, Semantics,
+    SizedBox, Sliver, SliverAnimatedOpacity, SliverClipRect, SliverConstrainedCrossAxis,
+    SliverCrossAxisExpanded, SliverCrossAxisGroup, SliverLayoutBuilder, SliverList,
+    SliverMainAxisGroup, SliverOpacity, SliverOverlapAbsorber, SliverSemantics, SliverToBoxAdapter,
+    SliverVisibility,
 };
 
 /// Flutter sliver_constraints_test.dart:10.
@@ -94,6 +95,38 @@ fn parallel_finite_lanes_contribute_their_maximum_not_their_sum() {
         1_200.,
         None,
     );
+}
+
+#[test]
+fn animated_opacity_preserves_unknown_prefix_even_at_zero_opacity() {
+    check_prefix(
+        |lazy| {
+            Box::new(SliverAnimatedOpacity::new(
+                0.,
+                Duration::from_millis(100),
+                lazy,
+            ))
+        },
+        true,
+    );
+}
+
+#[test]
+fn semantic_annotations_preserve_unknown_prefix() {
+    check_prefix(
+        |lazy| {
+            Box::new(SliverSemantics::new(
+                || Semantics::new(SizedBox::shrink()).label("Rows"),
+                lazy,
+            ))
+        },
+        true,
+    );
+}
+
+#[test]
+fn overlap_absorber_preserves_unknown_prefix_when_no_obstruction_is_reported() {
+    check_prefix(|lazy| Box::new(SliverOverlapAbsorber::new(lazy)), true);
 }
 
 fn parallel_lanes(first: Box<dyn Sliver>) -> Box<dyn Sliver> {
