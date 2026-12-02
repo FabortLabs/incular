@@ -8328,7 +8328,6 @@ packages/flutter/test/widgets/slider_tester_test.dart	118	TestSlider clamps valu
 packages/flutter/test/widgets/slider_tester_test.dart	145	TestSlider semantics reflect boundary values correctly	paired-match	upstream-design-neutral-checkbox-slider.md
 packages/flutter/test/widgets/widget_inspector_test.dart	727	WidgetInspector offstage	paired-match	upstream-widget-inspector-geometry.md#offstage-overlays-and-explicit-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	3401	setSelection clears stale overlay candidates	paired-match	upstream-widget-inspector-geometry.md#offstage-overlays-and-explicit-selection
-packages/flutter/test/widgets/widget_inspector_test.dart	1818	defunct selection regression test	partial-match	upstream-widget-inspector-geometry.md#destroyed-candidates-and-deep-paint-paths
 packages/flutter/test/widgets/widget_inspector_test.dart	3246	inspector selection candidates are scoped to the active modal route	paired-match	upstream-widget-inspector-geometry.md#current-and-nested-modal-route-scopes
 packages/flutter/test/widgets/widget_inspector_test.dart	3317	inspector selection scopes to nested navigator inside overlay route	paired-match	upstream-widget-inspector-geometry.md#current-and-nested-modal-route-scopes
 packages/flutter/test/widgets/widget_inspector_test.dart	1862	getParentChain	paired-match	upstream-widget-inspector-geometry.md#mounted-element-paths-and-inspector-visible-children
@@ -8493,3 +8492,8 @@ packages/flutter/test/widgets/draggable_test.dart	3422	Drag and drop - DragTarge
 packages/flutter/test/widgets/draggable_test.dart	3458	Drag and drop - DragTarget<int> can accept Draggable<Object> data when runtime type is int	paired-mismatch	upstream-drag-type-admission.md
 packages/flutter/test/widgets/draggable_test.dart	3495	Drag and drop - DragTarget<int> should not accept Draggable<Object> data when runtime type null	paired-match	upstream-drag-type-admission.md
 packages/flutter/test/widgets/draggable_test.dart	3540	Drag and drop can contribute semantics	paired-mismatch	upstream-drag-scroll-semantics.md
+packages/flutter/test/widgets/widget_inspector_test.dart	397	WidgetInspector smoke test	paired-match	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
+packages/flutter/test/widgets/widget_inspector_test.dart	433	WidgetInspector interaction test	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
+packages/flutter/test/widgets/widget_inspector_test.dart	616	WidgetInspector scroll test	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
+packages/flutter/test/widgets/widget_inspector_test.dart	862	Multiple widget inspectors	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
+packages/flutter/test/widgets/widget_inspector_test.dart	1818	defunct selection regression test	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch

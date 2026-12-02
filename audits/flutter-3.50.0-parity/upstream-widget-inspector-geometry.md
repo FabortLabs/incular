@@ -152,3 +152,34 @@ caller to tree updates. This batch does not cover subtree serialization,
 creation-location metadata, or selection subscriptions.
 
 Focused checks: 23 desktop tests and 18 protocol tests passed.
+
+## Mounted picker sessions and application dispatch
+
+Five unchanged pinned `widgets/widget_inspector_test.dart`
+registrations passed: :397, :433, :616, :862 and :1818.
+
+- **397:** enabling and leaving native inspection is safe and does not
+  replace the three mounted text elements.
+- **433:** the actual desktop interception path consumes both taps and
+  pans without invoking an application tap. The native picker selects
+  on press and stops after that pick; Flutter stays active and selects
+  the pan's endpoint. Explicitly starting each native pick works, and
+  the next ordinary tap reaches the application.
+- **616:** vertical and horizontal inspector gestures leave the 5,000 px
+  list at offset zero. Once the picker releases capture, actual
+  application gestures move it by 200 px and back. Native mode ends
+  with the consumed pick, not Flutter's in-app exit button.
+- **862:** native alternating selections resolve their target labels
+  in two actual retained windows, and capture never intercepts the
+  other window. Flutter's fixture instead mounts two inspector widgets
+  inside one application tree with a shared selection service.
+- **1818:** a defunct selection clears, cannot acquire a reused ID, and
+  returns an explicit lookup error. An invalid later request does not
+  clear a separate valid selection. Flutter accepts the retained
+  defunct object for serialization and clears selection if explicitly
+  asked to select it again.
+
+All 27 focused desktop inspector tests passed, including the protocol
+round trip with a writable temporary discovery directory. Two older
+overlay fixtures now edit the actual mounted Padding node rather than
+assuming the app root is the editable node.

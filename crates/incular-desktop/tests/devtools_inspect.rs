@@ -53,6 +53,18 @@ fn root_id(application: &Application, window: WindowId) -> incular_devtools_prot
     root.id
 }
 
+fn padding_id(app: &Application, window: WindowId) -> incular_devtools_protocol::DevWidgetId {
+    let snapshot = app.devtools_widget_tree(protocol_window(window)).unwrap();
+    let TreeDelta::Snapshot { root, nodes, .. } = &snapshot[0] else {
+        panic!("live snapshot");
+    };
+    std::iter::once(root.as_ref())
+        .chain(nodes)
+        .find(|node| node.type_name == "Padding")
+        .expect("the editable mounted padding")
+        .id
+}
+
 const PRESS: InspectInput = InspectInput {
     moved: false,
     pressed: true,
@@ -159,7 +171,7 @@ fn flashes_fade_out_and_request_redraws_until_done() {
     state.frame_update(&application, window);
     assert!(!state.wants_redraw(window), "nothing changed yet");
 
-    let id = root_id(&application, window);
+    let id = padding_id(&application, window);
     assert!(application.devtools_edit_property(id, "padding", &DebugValue::Insets([30.; 4])));
     frame(&mut application, window);
     state.frame_update(&application, window);
@@ -186,7 +198,7 @@ fn repaint_rainbow_outlines_persist_and_rotate() {
     let mut state = DevToolsState::new(None);
     state.set_option(DebugOption::RepaintRainbow, true);
     state.frame_update(&application, window);
-    let id = root_id(&application, window);
+    let id = padding_id(&application, window);
     let size = Size::new(200., 120.);
     let mut commands = Vec::new();
     for edge in [12., 14., 16.] {
@@ -634,6 +646,16 @@ fn a_defunct_pick_is_removed_after_rebuild_and_its_id_cannot_reselect_a_replacem
     selected.highlight_node(&app, window, Some(new)).unwrap();
     selected.paint_overlay(window, Size::new(200., 120.), &mut paint);
     assert!(!paint.is_empty());
+
+    // Rejecting a stale remote request is non-destructive: it does not
+    // clear a different valid explicit selection made in the meantime.
+    assert_eq!(
+        selected.highlight_node(&app, window, Some(old)),
+        Err(ErrorCode::UnknownId)
+    );
+    let mut after = DisplayList::new();
+    selected.paint_overlay(window, Size::new(200., 120.), &mut after);
+    assert_eq!(after.commands(), paint.commands());
 }
 
 #[test]
@@ -1072,4 +1094,284 @@ fn hierarchy_round_trips_through_the_live_target_service() {
         }
         client.join().unwrap();
     });
+}
+
+fn label_id(
+    app: &Application,
+    window: WindowId,
+    label: &str,
+) -> incular_devtools_protocol::DevWidgetId {
+    let snapshot = app.devtools_widget_tree(protocol_window(window)).unwrap();
+    let TreeDelta::Snapshot { root, nodes, .. } = &snapshot[0] else {
+        panic!("live snapshot");
+    };
+    std::iter::once(root.as_ref())
+        .chain(nodes)
+        .find(|node| node.label.as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("no live label {label}"))
+        .id
+}
+
+fn label_center(app: &Application, window: WindowId, name: &str) -> Offset {
+    let id = label_id(app, window, name);
+    let [x, y, width, height] = app
+        .devtools_node_details(id)
+        .unwrap()
+        .layout
+        .unwrap()
+        .world_bounds;
+    Offset::new(x + width / 2., y + height / 2.)
+}
+
+fn selected_label(app: &Application, window: WindowId, picker: &DevToolsState) -> String {
+    let id = *picker
+        .inspection_candidates()
+        .first()
+        .expect("picked a widget");
+    app.devtools_parent_chain(protocol_window(window), id)
+        .unwrap()
+        .last()
+        .unwrap()
+        .node
+        .label
+        .clone()
+        .unwrap()
+}
+
+#[test]
+fn inspector_smoke_preserves_the_three_mounted_text_nodes() {
+    use incular_widgets::{Directionality, Stack, Text, TextDirection};
+    let mut app = Application::new(|_| {
+        Directionality::new(
+            TextDirection::Ltr,
+            Stack::new([Text::new("a"), Text::new("b"), Text::new("c")]),
+        )
+        .into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    let ids = |app: &Application| {
+        let snapshot = app.devtools_widget_tree(protocol_window(window)).unwrap();
+        let TreeDelta::Snapshot { nodes, .. } = &snapshot[0] else {
+            panic!("live snapshot");
+        };
+        ["a", "b", "c"].map(|label| {
+            nodes
+                .iter()
+                .find(|node| node.label.as_deref() == Some(label))
+                .unwrap()
+                .id
+        })
+    };
+    let before = ids(&app);
+    let mut picker = DevToolsState::new(None);
+    picker.begin_inspection(window);
+    picker.frame_update(&app, window);
+    assert_eq!(ids(&app), before);
+    assert!(picker.cancel_inspection(window));
+    frame(&mut app, window);
+    assert_eq!(ids(&app), before);
+}
+
+fn dispatch_inspected_touch(
+    picker: &mut DevToolsState,
+    app: &mut Application,
+    window: WindowId,
+    phase: incular_core::PointerPhase,
+    position: Offset,
+    time: Instant,
+) -> bool {
+    use incular_core::{
+        InputEvent, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
+    };
+    use incular_platform::{PlatformEvent, WindowEvent};
+    let event = PlatformEvent::InputAt {
+        input: InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 1,
+            kind: PointerDeviceKind::Touch,
+            buttons: if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
+                0
+            } else {
+                PRIMARY_POINTER_BUTTON
+            },
+            button: matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                .then_some(PRIMARY_POINTER_BUTTON),
+            sample: PointerSampleMetadata::EMPTY,
+            phase,
+            position,
+        },
+        time,
+    };
+    let captured =
+        picker.inspect_platform_input(app, window, position, phase == PointerPhase::Move, [&event]);
+    if !captured {
+        app.handle_window_event(WindowEvent::platform(window, event));
+    }
+    captured
+}
+
+#[test]
+fn inspection_consumes_taps_and_pans_but_selects_the_press_target_once() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+    use incular_widgets::{
+        Column, Directionality, GestureDetector, HitTestBehavior, SizedBox, Text, TextDirection,
+    };
+    use std::{cell::RefCell, rc::Rc};
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let mut app = Application::new({
+        let taps = taps.clone();
+        move |_| {
+            let row = |name| {
+                let taps = taps.clone();
+                Widget::from(
+                    GestureDetector::new(
+                        SizedBox::new()
+                            .width(200.)
+                            .height(48.)
+                            .child(Text::new(name)),
+                    )
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap(move || taps.borrow_mut().push(name)),
+                )
+            };
+            Directionality::new(TextDirection::Ltr, Column::new([row("TOP"), row("BOTTOM")])).into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    let top = label_center(&app, window, "TOP");
+    let bottom = label_center(&app, window, "BOTTOM");
+    let mut picker = DevToolsState::new(None);
+    let t = Instant::now();
+    let send = |p: &mut DevToolsState, a: &mut Application, phase, point, elapsed| {
+        dispatch_inspected_touch(
+            p,
+            a,
+            window,
+            phase,
+            point,
+            t + Duration::from_millis(elapsed),
+        )
+    };
+    for (i, (from, to, expected)) in [
+        (top, top, "TOP"),
+        (bottom, bottom, "BOTTOM"),
+        (bottom, top, "BOTTOM"),
+        (top, bottom, "TOP"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let time = 100 * i as u64;
+        picker.begin_inspection(window);
+        assert!(send(&mut picker, &mut app, Down, from, time));
+        assert!(!picker.is_selecting(window) && picker.captures_pointer(window));
+        if from != to {
+            assert!(send(&mut picker, &mut app, Move, to, time + 16));
+        }
+        assert!(send(&mut picker, &mut app, Up, to, time + 32));
+        assert!(!picker.captures_pointer(window));
+        assert_eq!(selected_label(&app, window, &picker), expected);
+        assert!(taps.borrow().is_empty());
+    }
+    assert!(!send(&mut picker, &mut app, Down, top, 500));
+    assert!(!send(&mut picker, &mut app, Up, top, 516));
+    assert_eq!(*taps.borrow(), ["TOP"]);
+}
+
+#[test]
+fn a_picker_gesture_never_scrolls_a_mounted_list_but_later_app_input_does() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+    use incular_core::DragStartBehavior;
+    use incular_widgets::{Column, Directionality, ListView, ScrollController, TextDirection};
+    let scroll = ScrollController::new();
+    let mut app = Application::new({
+        let scroll = scroll.clone();
+        move |_| {
+            let row = Widget::box_(Size::new(800., 5000.), Color::WHITE).with_key("tall child");
+            let list = ListView::new([row])
+                .controller(scroll.clone())
+                .drag_start_behavior(DragStartBehavior::Down);
+            Directionality::new(
+                TextDirection::Ltr,
+                Column::new([Widget::from(incular_widgets::Expanded::new(list))]),
+            )
+            .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let size = Size::new(800., 600.);
+    let base = Instant::now();
+    app.run_window_frame_at(window, Constraints::tight(size), base)
+        .unwrap();
+    let mut picker = DevToolsState::new(None);
+    let point = Offset::new(300., 300.);
+    let mut send = |picker: &mut DevToolsState, phase, pos, ms| {
+        let time = base + Duration::from_millis(ms);
+        dispatch_inspected_touch(picker, &mut app, window, phase, pos, time)
+    };
+    assert_eq!(scroll.max_offset(), 4400.);
+    for (i, delta) in [Offset::new(0., -200.), Offset::new(200., 0.)]
+        .into_iter()
+        .enumerate()
+    {
+        let t = i as u64 * 100 + 16;
+        picker.begin_inspection(window);
+        assert!(send(&mut picker, Down, point, t));
+        assert!(send(&mut picker, Move, point + delta, t + 16));
+        assert!(send(&mut picker, Up, point + delta, t + 64));
+        assert_eq!(scroll.offset(), 0.);
+    }
+    for (i, delta) in [Offset::new(0., -200.), Offset::new(0., 200.)]
+        .into_iter()
+        .enumerate()
+    {
+        let t = i as u64 * 500 + 300;
+        assert!(!send(&mut picker, Down, point, t));
+        assert!(!send(&mut picker, Move, point + delta, t + 32));
+        assert_eq!(scroll.offset(), if i == 0 { 200. } else { 0. });
+        assert!(!send(&mut picker, Up, point + delta, t + 300));
+    }
+}
+
+#[test]
+fn alternating_inspector_picks_are_scoped_to_the_window_that_owns_each_text() {
+    use incular_platform::WindowOptions;
+    use incular_widgets::{Center, Text, TextDirection};
+
+    let text = |label| {
+        Widget::from(Center::new(
+            Text::new(label).text_direction(TextDirection::Ltr),
+        ))
+    };
+    let mut app = Application::new(move |_| text("Child 1")).unwrap();
+    let first = app.primary_window();
+    let second = app
+        .open_window(WindowOptions::default(), text("Child 2"))
+        .unwrap()
+        .id();
+    frame(&mut app, first);
+    frame(&mut app, second);
+
+    let mut picker = DevToolsState::new(None);
+    let first_target = label_id(&app, first, "Child 1");
+    let second_target = label_id(&app, second, "Child 2");
+    assert_ne!(first_target, second_target);
+    for (window, sibling, label, target) in [
+        (first, second, "Child 1", first_target),
+        (second, first, "Child 2", second_target),
+        (first, second, "Child 1", first_target),
+    ] {
+        let point = label_center(&app, window, label);
+        picker.begin_inspection(window);
+        assert!(!picker.inspect_pointer(&app, sibling, point, PRESS));
+        assert!(picker.inspect_pointer(&app, window, point, PRESS));
+        assert!(picker.inspect_pointer(&app, window, point, RELEASE));
+        assert_eq!(picker.inspection_candidates()[0], target);
+        assert_eq!(selected_label(&app, window, &picker), label);
+    }
 }
