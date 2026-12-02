@@ -298,3 +298,63 @@ fn a_custom_empty_error_message_draws_its_surface_without_any_glyphs() {
         },
     );
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn recovered_builds_report_the_actual_builder_callsite_without_a_native_stack_dump() {
+    use incular_core::FlutterStructuredErrorReporter;
+    use incular_widgets::{LayoutBuilder, Opacity};
+
+    let report_line = line!() + 1;
+    let builder = Builder::new(|_| panic!("nested widget build failed"));
+    let layout_line = line!() + 1;
+    let layout_builder = LayoutBuilder::new(|_, _| panic!("nested layout build failed"));
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_presenter(
+        {
+            let reports = reports.clone();
+            let reporter = FlutterStructuredErrorReporter::new();
+            move |details| {
+                let event = reporter.event(details);
+                reports.borrow_mut().push(event);
+            }
+        },
+        || {
+            for child in [Widget::from(builder), Widget::from(layout_builder)] {
+                let mut tree = WidgetTree::new();
+                tree.mount(scene_with_content(Opacity::new(0.5, child).into()))
+                    .unwrap();
+                let frame = layout(&mut tree);
+                assert!(rgb(&frame, GREEN), "the healthy sibling remains painted");
+                tree.verify_invariants().unwrap();
+            }
+        },
+    );
+    let reports = reports.borrow();
+    assert_eq!(reports.len(), 2);
+    for (event, (line, message)) in reports.iter().zip([
+        (report_line, "nested widget build failed"),
+        (layout_line, "nested layout build failed"),
+    ]) {
+        let properties = event["properties"].as_array().unwrap();
+        let source = format!("The builder was created at {}:{line}:", file!());
+        let descriptions: Vec<_> = properties
+            .iter()
+            .filter_map(|property| property["description"].as_str())
+            .collect();
+        assert_eq!(
+            descriptions
+                .iter()
+                .filter(|text| text.starts_with(&source))
+                .count(),
+            1,
+            "{descriptions:?}"
+        );
+        assert!(descriptions.contains(&message), "{descriptions:?}");
+        assert!(
+            !properties
+                .iter()
+                .any(|property| property["type"] == "DiagnosticsStackTrace")
+        );
+    }
+}

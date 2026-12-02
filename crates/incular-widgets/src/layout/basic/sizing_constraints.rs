@@ -544,17 +544,22 @@ impl From<UnconstrainedBox> for Widget {
 pub struct LayoutBuilder {
     builder: Rc<crate::tree::LayoutBuilderCallback>,
     rebuild_key: Option<crate::tree::Key>,
+    #[cfg(debug_assertions)]
+    source: &'static std::panic::Location<'static>,
 }
 
 impl LayoutBuilder {
     /// Creates a LayoutBuilder with a constraint builder closure.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(
         builder: impl for<'a> Fn(&crate::BuildContext<'a>, Constraints) -> Widget + 'static,
     ) -> Self {
         Self {
             builder: Rc::new(builder),
             rebuild_key: None,
+            #[cfg(debug_assertions)]
+            source: std::panic::Location::caller(),
         }
     }
 
@@ -582,6 +587,8 @@ impl From<LayoutBuilder> for Widget {
             retained: None,
             static_child: None,
             direction_requirement: None,
+            #[cfg(debug_assertions)]
+            build_source: Some(value.source),
         })
     }
 }
@@ -597,15 +604,20 @@ impl From<LayoutBuilder> for Widget {
 pub struct Builder {
     builder: Rc<crate::tree::LayoutBuilderCallback>,
     direction_requirement: Option<&'static crate::tree::DirectionRequirement>,
+    #[cfg(debug_assertions)]
+    source: &'static std::panic::Location<'static>,
 }
 
 impl Builder {
     /// Creates a Builder with a context builder closure.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(builder: impl for<'a> Fn(&crate::BuildContext<'a>) -> Widget + 'static) -> Self {
         Self {
             builder: Rc::new(move |context, _| builder(context)),
             direction_requirement: None,
+            #[cfg(debug_assertions)]
+            source: std::panic::Location::caller(),
         }
     }
 
@@ -632,6 +644,8 @@ impl From<Builder> for Widget {
             retained: None,
             static_child: None,
             direction_requirement: value.direction_requirement,
+            #[cfg(debug_assertions)]
+            build_source: Some(value.source),
         })
     }
 }

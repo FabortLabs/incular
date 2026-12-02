@@ -97,7 +97,7 @@ impl ErrorWidget {
 
     pub(crate) fn recover_build(
         build: impl FnOnce() -> Widget,
-        describe: impl FnOnce() -> ErrorDescription,
+        describe: impl FnOnce() -> (ErrorDescription, Option<&'static std::panic::Location<'static>>),
     ) -> Widget {
         Self::recover_build_result(build, describe, |fallback| fallback)
     }
@@ -106,21 +106,35 @@ impl ErrorWidget {
         build: impl FnOnce() -> Option<Widget>,
         describe: impl FnOnce() -> ErrorDescription,
     ) -> Option<Widget> {
-        Self::recover_build_result(build, describe, Some)
+        Self::recover_build_result(build, || (describe(), None), Some)
     }
 
     fn recover_build_result<T>(
         build: impl FnOnce() -> T,
-        describe: impl FnOnce() -> ErrorDescription,
+        describe: impl FnOnce() -> (ErrorDescription, Option<&'static std::panic::Location<'static>>),
         wrap_fallback: impl FnOnce(Widget) -> T,
     ) -> T {
         match catch_unwind(AssertUnwindSafe(build)) {
             Ok(result) => result,
             Err(payload) => {
                 let message = widget_panic_message(payload.as_ref(), "widget builder failed");
+                let (context, source) = describe();
                 let details = FlutterErrorDetails::new(message)
                     .library("widgets library")
-                    .context(describe());
+                    .context(context);
+                let details = if let Some(source) = source {
+                    details.information_collector(move || {
+                        vec![ErrorDescription::new(format!(
+                            "The builder was created at {}:{}:{}.",
+                            source.file(),
+                            source.line(),
+                            source.column(),
+                        ))
+                        .into()]
+                    })
+                } else {
+                    details
+                };
                 FlutterError::report_error(&details);
                 wrap_fallback(Self::from_build_error(&details, message))
             }

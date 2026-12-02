@@ -1161,6 +1161,10 @@ pub(crate) enum WidgetKind {
         /// A composed widget that resolves ambient direction before it can
         /// safely build its render subtree.
         direction_requirement: Option<&'static DirectionRequirement>,
+        /// Rust user-code attribution for a failed builder. This is
+        /// diagnostic metadata, not part of retained descriptor identity.
+        #[cfg(debug_assertions)]
+        build_source: Option<&'static std::panic::Location<'static>>,
     },
     Visibility {
         visible: bool,

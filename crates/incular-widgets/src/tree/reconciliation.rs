@@ -2885,11 +2885,21 @@ impl WidgetTree {
             Ok(crate::ErrorWidget::recover_build(
                 || builder(&context, constraints),
                 || {
-                    let name = self
+                    let widget = &self
                         .element_live(element_id, "layout-builder owner remains live")
-                        .widget
-                        .ancestry_diagnostic_name();
-                    incular_core::ErrorDescription::new(format!("while building {name}"))
+                        .widget;
+                    let name = widget.ancestry_diagnostic_name();
+                    #[cfg(debug_assertions)]
+                    let source = match widget.kind() {
+                        WidgetKind::LayoutBuilder { build_source, .. } => *build_source,
+                        _ => None,
+                    };
+                    #[cfg(not(debug_assertions))]
+                    let source = None;
+                    (
+                        incular_core::ErrorDescription::new(format!("while building {name}")),
+                        source,
+                    )
                 },
             ))
         })?;

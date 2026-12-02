@@ -1324,6 +1324,8 @@ impl Widget {
                 retained: None,
                 static_child: None,
                 direction_requirement: None,
+                #[cfg(debug_assertions)]
+                build_source: None,
             },
             semantics: None,
         })
@@ -1378,6 +1380,8 @@ impl Widget {
                 retained: None,
                 static_child: Some(child),
                 direction_requirement: None,
+                #[cfg(debug_assertions)]
+                build_source: None,
             },
             semantics: None,
         })
@@ -1443,6 +1447,8 @@ impl Widget {
                 retained: None,
                 static_child: Some(child),
                 direction_requirement: None,
+                #[cfg(debug_assertions)]
+                build_source: None,
             },
             semantics: None,
         })
@@ -1464,6 +1470,8 @@ impl Widget {
             retained: None,
             static_child: Some(child),
             direction_requirement: None,
+            #[cfg(debug_assertions)]
+            build_source: None,
         })
     }
 
@@ -1498,6 +1506,8 @@ impl Widget {
                 retained: None,
                 static_child: Some(child),
                 direction_requirement: None,
+                #[cfg(debug_assertions)]
+                build_source: None,
             },
             semantics: None,
         })
@@ -1526,6 +1536,8 @@ impl Widget {
                 retained: None,
                 static_child: None,
                 direction_requirement: None,
+                #[cfg(debug_assertions)]
+                build_source: None,
             },
             semantics: None,
         })
@@ -1577,6 +1589,8 @@ impl Widget {
                 retained: Some(slot),
                 static_child: None,
                 direction_requirement,
+                #[cfg(debug_assertions)]
+                build_source: None,
             },
             semantics: None,
         })
@@ -1625,6 +1639,8 @@ impl Widget {
                 retained: Some(slot),
                 static_child: None,
                 direction_requirement: None,
+                #[cfg(debug_assertions)]
+                build_source: None,
             },
             semantics: None,
         })
@@ -1672,6 +1688,8 @@ impl Widget {
                 retained: None,
                 static_child: None,
                 direction_requirement: None,
+                #[cfg(debug_assertions)]
+                build_source: None,
             },
             semantics: None,
         })

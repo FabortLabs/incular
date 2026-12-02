@@ -8779,3 +8779,4 @@ packages/flutter/test/widgets/parent_data_test.dart	458	ParentDataWidget can be 
 packages/flutter/test/widgets/multi_view_no_implicit_view_binding_test.dart	15	NoImplicitViewWidgetsBinding self-test	reference-ran-incular-open	upstream-view-tree-shape.md#starting-without-an-implicit-view
 packages/flutter/test/widgets/multi_view_no_implicit_view_binding_test.dart	27	null implicitView - runApp throws assertion, suggests to use `runWidget`.	paired-mismatch	upstream-view-tree-shape.md#starting-without-an-implicit-view
 packages/flutter/test/widgets/automatic_keep_alive_test.dart	557	AutomaticKeepAlive with SliverKeepAliveWidget	paired-mismatch	upstream-automatic-keep-alive.md#keep-alive-on-a-custom-render-sliver
+packages/flutter/test/widgets/binding_test.dart	808	defaultStackFilter elides framework Element mounting stacks	partial-match	upstream-error-widget-build-boundary.md#narrow-source-attribution-for-failed-builders

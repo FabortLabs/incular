@@ -43,3 +43,22 @@ its full paint rect but emits no glyphs. The native override is scoped to
 the UI thread, and a Rust panic supplies the original report instead of a
 Dart thrown string. This comparison is about the observable replacement
 and paint, not the signature or global lifetime of Dart's override.
+
+## Narrow source attribution for failed builders
+
+The unchanged pinned `widgets/binding_test.dart:808` passed. Flutter
+shortens a nested failing build's Dart framework-mount frames to
+one diagnostic marker. The native Rust recovery boundary now carries
+the application call site captured when a Builder or LayoutBuilder
+was created. A failure includes the correct file, line and column
+once as a distinct diagnostic property. It does not change the
+reported panic message, substitute a misleading post-unwind stack,
+or need a process-wide panic hook. Metadata stays outside descriptor
+equality and release builds do not store it.
+
+A test runs actual nested ordinary and constraint-dependent builders
+through recovery. Their structured JSON contains the corresponding
+exact construction line, and the unaffected sibling still paints.
+All 15 focused error recovery, builder and preview controls passed.
+This comparison is partial: native constructor attribution is not
+Flutter's compression of the original Dart call stack.
