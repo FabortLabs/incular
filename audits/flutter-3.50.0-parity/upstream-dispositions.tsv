@@ -8645,3 +8645,4 @@ packages/flutter/test/widgets/keep_alive_test.dart	42	KeepAlive debugTypicalAnce
 packages/flutter/test/widgets/keep_alive_test.dart	196	KeepAlive render tree description	paired-mismatch	upstream-keep-alive-diagnostics.md
 packages/flutter/test/widgets/widget_inspector_test.dart	6332	devToolsInspectorUri test	paired-match	upstream-inspector-object-groups.md#devtools-inspector-deep-links
 packages/flutter/test/widgets/widget_inspector_test.dart	6343	DevToolsDeepLinkProperty test	paired-match	upstream-inspector-object-groups.md#devtools-inspector-deep-links
+packages/flutter/test/widgets/widget_inspector_test.dart	6200	InspectorSerializationDelegate addAdditionalPropertiesCallback	paired-match	upstream-inspector-object-groups.md#custom-inspector-serialization

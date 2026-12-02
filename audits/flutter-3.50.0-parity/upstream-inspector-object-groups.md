@@ -97,3 +97,14 @@ from the typed URL in JSON. Three focused native tests passed, with an
 additional control for nested URL escapes, spaces and Unicode. This
 checks link construction and serialization, not a live Dart VM service
 or an active DevTools session.
+
+## Custom inspector serialization
+
+Pinned widgets/widget_inspector_test.dart:6200 passed. A delegate adds
+a callback marker and the real RenderFlex snapshot to a mounted
+Column's serialized element. The nested render uses the same delegate
+with zero child depth; an empty callback leaves default JSON unchanged.
+The native snapshot also follows layout changes on the same retained
+render ID, omits unmeasured geometry, and rejects stale and non-Flex
+IDs. Eight focused native tests passed in the batch. Native size and
+constraint property strings use Rust formatting.

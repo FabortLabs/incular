@@ -2254,6 +2254,51 @@ impl WidgetTree {
         )
     }
 
+    /// Captures the current mounted Flex render state for inspection.
+    /// The snapshot does not perform layout and rejects stale or non-Flex IDs.
+    #[must_use]
+    pub fn render_flex_diagnostics(
+        &self,
+        id: RenderObjectId,
+    ) -> Option<incular_core::DiagnosticsNode> {
+        use incular_core::{DiagnosticsNode, DiagnosticsProperty};
+
+        let node = self.renders.get(id.0)?;
+        let RenderKind::Flex { flex, clip_behavior, text_baseline } = node.object.kind() else {
+            return None;
+        };
+        let describe = |name, value| {
+            DiagnosticsNode::property(
+                &DiagnosticsProperty::message_property(name, value).show_name(true),
+            )
+        };
+        let mut properties = Vec::with_capacity(11);
+        if let Some(constraints) = node.constraints {
+            properties.push(describe("constraints", format!("{constraints:?}")));
+            properties.push(describe("size", format!("{:?}", node.size)));
+        }
+        properties.extend([
+            describe("direction", format!("{:?}", flex.direction)),
+            describe("mainAxisAlignment", format!("{:?}", flex.main_axis_alignment)),
+            describe("mainAxisSize", format!("{:?}", flex.main_axis_size)),
+            describe("crossAxisAlignment", format!("{:?}", flex.cross_axis_alignment)),
+            describe("textDirection", format!("{:?}", flex.text_direction)),
+            describe("verticalDirection", format!("{:?}", flex.vertical_direction)),
+            describe("clipBehavior", format!("{clip_behavior:?}")),
+            DiagnosticsNode::property(
+                &DiagnosticsProperty::double("spacing", Some(f64::from(flex.spacing))),
+            ),
+        ]);
+        if let Some(baseline) = text_baseline {
+            properties.push(describe("textBaseline", format!("{baseline:?}")));
+        }
+        let short_id = (id.0.index() ^ id.0.generation().rotate_left(10)) & 0xfffff;
+        Some(
+            DiagnosticsNode::new(format!("RenderFlex#{short_id:05x}"), "RenderFlex")
+                .with_properties(properties),
+        )
+    }
+
     /// Distinguishes an anchor that can be transformed from one that is
     /// currently painted. An offscreen kept-alive editor still owns its
     /// focus and overlay controller and may return without being remounted.
