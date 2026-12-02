@@ -94,6 +94,9 @@ pub struct CompositorDiagnostics {
     pub clip_updates: u64,
     pub layers_culled: u64,
     pub opacity_updates: u64,
+    /// Single-child identity placements bypassed while recording drawing
+    /// commands. Their retained IDs still own children and lifecycle state.
+    pub identity_placements_elided: u64,
     /// Leader-publication passes executed (every `flatten` and every
     /// pre-semantics republish runs one, unconditionally).
     pub leader_publish_passes: u64,
@@ -3044,15 +3047,43 @@ impl LayerTree {
 
     fn flatten_layer(
         &mut self,
-        id: LayerId,
+        mut id: LayerId,
         world_transform: Transform,
         clip: Option<Rect>,
         out: &mut DisplayList,
     ) {
-        let partition = self
-            .layers
-            .get(id.0)
-            .and_then(|layer| layer.surface_partition);
+        let Some(mut layer) = self.layers.get(id.0) else {
+            return;
+        };
+        // Keep retained ownership and observer identity without processing
+        // an extra transform in the drawing walk. Sampling and partitions
+        // are observable even when the transform itself is identity.
+        let mut elided = 0;
+        while layer.surface_partition.is_none()
+            && matches!(layer.kind,
+                LayerKind::Transform { transform, sampling: None }
+                    if transform == Transform::IDENTITY)
+            && let [child] = layer.children.as_slice()
+        {
+            if elided == 0 && !world_transform.has_drawable_area() {
+                self.diagnostics.layers_culled += 1;
+                return;
+            }
+            elided += 1;
+            if elided >= self.layers.len() {
+                // A bypass chain cannot outlive the number of live layers.
+                return;
+            }
+            id = *child;
+            let Some(next) = self.layers.get(id.0) else {
+                return;
+            };
+            layer = next;
+        }
+        if elided > 0 {
+            self.diagnostics.identity_placements_elided += elided as u64;
+        }
+        let partition = layer.surface_partition;
         // A surface partition (an open popup) is lifted out of its ancestors'
         // paint context after flattening, so ancestor clips never apply to it
         // or its descendants. Ancestor clipping restarts at the partition.

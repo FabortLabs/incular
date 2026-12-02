@@ -197,8 +197,8 @@ packages/flutter/test/widgets/clip_test.dart	225	ClipRect	paired-match	upstream-
 packages/flutter/test/widgets/visibility_test.dart	406	Visibility with maintain* false excludes focus of child when not visible	paired-match	upstream-clip-visibility-focus.md
 packages/flutter/test/widgets/visibility_test.dart	434	Visibility with maintain* true does not exclude focus of child when not visible	paired-match	upstream-clip-visibility-focus.md
 packages/flutter/test/widgets/visibility_test.dart	461	Visibility with maintain* true except maintainFocusability which is false excludes focus of child when not visible	paired-match	upstream-clip-visibility-focus.md
-packages/flutter/test/widgets/visibility_test.dart	507	Visibility does not force compositing when visible and maintain*	partial-match	upstream-clip-visibility-focus.md#visibility-ancestor-scope-and-owned-focus
-packages/flutter/test/widgets/visibility_test.dart	525	SliverVisibility does not force compositing when visible and maintain*	partial-match	upstream-clip-visibility-focus.md#visibility-ancestor-scope-and-owned-focus
+packages/flutter/test/widgets/visibility_test.dart	507	Visibility does not force compositing when visible and maintain*	paired-mismatch	upstream-clip-visibility-focus.md#visibility-identity-placement-bypass
+packages/flutter/test/widgets/visibility_test.dart	525	SliverVisibility does not force compositing when visible and maintain*	paired-mismatch	upstream-clip-visibility-focus.md#visibility-identity-placement-bypass
 packages/flutter/test/widgets/visibility_test.dart	555	Visibility.of returns correct value	paired-match	upstream-clip-visibility-focus.md#visibility-ancestor-scope-and-owned-focus
 packages/flutter/test/widgets/visibility_test.dart	578	Visibility.of works when multiple Visibility widgets are in hierarchy	paired-match	upstream-clip-visibility-focus.md#visibility-ancestor-scope-and-owned-focus
 packages/flutter/test/widgets/visibility_test.dart	625	Visibility does not crash at zero area	paired-match	upstream-clip-visibility-focus.md#visibility-focus-state-prerequisite-and-zero-physical-size

@@ -492,3 +492,49 @@ fn a_nested_follower_publication_can_read_coordinates_on_dirty_and_clean_scenes(
     }
     assert_eq!(seen.borrow().len(), 4);
 }
+
+#[test]
+fn neutral_placement_chain_bypasses_paint_but_keeps_ids_live_for_movement() {
+    use incular_rendering::{ImageSampling, SurfacePartitionId};
+
+    let mut tree = LayerTree::new();
+    let [root, anchor, inner] = std::array::from_fn(|_| tree.create_transform(Transform::IDENTITY));
+    let content = picture(&mut tree);
+    tree.set_root(root);
+    tree.set_children(root, vec![anchor]);
+    tree.set_children(anchor, vec![inner]);
+    tree.set_children(inner, vec![content]);
+
+    let before = tree.flatten();
+    assert_eq!(tree.diagnostics().identity_placements_elided, 3);
+    assert_eq!(tree.depth_first_children(root), [anchor, inner, content]);
+    assert_eq!(tree.flattened_pictures()[0].world_bounds, unit());
+    assert!(tree.flatten().shares_buffer(&before));
+    assert_eq!(tree.diagnostics().identity_placements_elided, 3);
+
+    let translation = Offset::new(17., 9.);
+    assert!(tree.update_transform(anchor, Transform::translation(translation)));
+    let moved = tree.flatten();
+    assert_eq!(tree.diagnostics().identity_placements_elided, 5);
+    assert!(!moved.shares_buffer(&before));
+    assert_eq!(tree.flattened_pictures()[0].layer, content);
+    assert_eq!(
+        tree.flattened_pictures()[0].world_bounds.origin,
+        translation
+    );
+
+    assert!(tree.update_transform(anchor, Transform::IDENTITY));
+    assert!(tree.update_transform_sampling(anchor, Some(ImageSampling::Nearest)));
+    let filtered = tree.flatten();
+    assert_eq!(tree.diagnostics().identity_placements_elided, 7);
+    assert!(filtered.commands().iter().any(|op| matches!(op,
+        PaintCommand::PushMatrixFilter { layer, .. } if *layer == anchor)));
+
+    assert!(tree.update_transform_sampling(anchor, None));
+    let partition = SurfacePartitionId::from_parts(1, 1);
+    tree.set_surface_partition(inner, Some(partition));
+    let partitioned = tree.flatten();
+    assert_eq!(tree.diagnostics().identity_placements_elided, 9);
+    assert!(partitioned.commands().iter().any(|op| matches!(op,
+        PaintCommand::PushSurfacePartition { id } if *id == partition)));
+}

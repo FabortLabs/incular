@@ -189,9 +189,8 @@ latter continues to invalidate this reader. Incular now tracks exactly
 those providers until rebind or detach. A replacement sees false but
 still paints normally, and Offstage does not supply a Visibility scope.
 
-:507 and :525 both retain a single text draw with no opacity group on
-the native renderer. This checks the compositing behavior but does not
-compare the total Flutter layer count with Incular's wgpu layer tree.
+The :507 and :525 follow-up compares the actual retained topology and
+drawing traversal. See [identity placement bypass](#visibility-identity-placement-bypass).
 The broad :33 matrix and :495 invalid-flag behavior remain separate.
 
 ### Visibility and inherited ticker mode
@@ -249,3 +248,30 @@ topology as their bare controls. Each maintained Visibility also
 retains one additional identity placement link compared with its own
 bare control. This is not an additional offscreen paint pass, but it
 does prevent an exact structural layer-count pairing.
+
+
+## Visibility identity placement bypass
+
+Both unchanged `visibility_test.dart:507,525` originals passed. The
+visible maintain-size/state/animation fixtures retain one text picture,
+no opacity stage, and no extra transform stage in the drawing traversal
+relative to the corresponding bare box or sliver. A prior topology check
+found two extra identity placements on the box and one on the sliver.
+The compositor now bypasses such single-child placements while
+recording, without discarding the retained anchors. Hide/show keeps
+the same child and bounds, clears its paint while hidden, and restores
+the original composition. A direct control verifies that a nonzero
+translation resumes normal placement and that sampled transforms and
+surface partition markers cannot be bypassed.
+
+The original exact layer counts still differ (Flutter 2 and 6, Incular
+4 and 8); the counts are for different retained scene architectures.
+These are paired mismatches, not claims of identical raw layer trees.
+All 81 focused compositor and widget tests passed.
+
+The required wgpu Vulkan readback also scanned every pixel of four
+presented 16×12 frames. The maintained child shows at the original
+location, leaves a fully black frame while hidden, and shows at two
+new locations without stale pixels or a border. An adjacent fractional
+SnapshotWidget test fails with the same 17 channel-level pixel
+differences before and after placement bypass; it is tracked separately.
