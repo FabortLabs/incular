@@ -334,3 +334,80 @@ fn live_performance_overlay_override_preserves_the_focused_route_and_does_not_wa
         assert!(!WidgetsApp::update_show_performance_overlay_override(enabled));
     }
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn live_debug_banner_only_changes_opted_in_apps_and_does_not_intercept_clicks() {
+    use std::{cell::Cell, rc::Rc};
+
+    use incular_core::{InputEvent, Offset, PointerPhase};
+    use incular_platform::{PlatformEvent, WindowEvent};
+    use incular_widgets::{GestureDetector, WidgetsApp};
+
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            WidgetsApp::update_debug_allow_banner_override(self.0);
+        }
+    }
+    let _reset = Reset(WidgetsApp::debug_allow_banner_override());
+    WidgetsApp::update_debug_allow_banner_override(true);
+
+    let taps = Rc::new(Cell::new(0));
+    let mounts = Rc::new(Cell::new(0));
+    let body = Widget::with_mounted_value(
+        {
+            let mounts = mounts.clone();
+            move || mounts.set(mounts.get() + 1)
+        },
+        {
+            let taps = taps.clone();
+            move |_, _| {
+                GestureDetector::new(Widget::box_(SIZE, Color::WHITE))
+                    .on_tap({
+                        let taps = taps.clone();
+                        move || taps.set(taps.get() + 1)
+                    })
+                    .into()
+            }
+        },
+    );
+    let mut app = Application::new(move |_| WidgetsApp::new(body.clone()).into()).unwrap();
+    let mut opted_out = Application::new(|_| {
+        WidgetsApp::new(Widget::box_(SIZE, Color::WHITE))
+            .checked_mode_banner(false)
+            .into()
+    })
+    .unwrap();
+    let mut standalone = Application::new(|_| {
+        CheckedModeBanner::new(Widget::box_(SIZE, Color::WHITE)).into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    assert_eq!(fills(&frame(&mut app), BANNER_COLOR), 1);
+    assert_eq!(fills(&frame(&mut opted_out), BANNER_COLOR), 0);
+    assert_eq!(fills(&frame(&mut standalone), BANNER_COLOR), 1);
+    assert!(!WidgetsApp::update_debug_allow_banner_override(true));
+    assert!(!app.frame_requested(window));
+
+    for (allow, count) in [(false, 0), (true, 1)] {
+        assert!(WidgetsApp::update_debug_allow_banner_override(allow));
+        assert!(app.frame_requested(window));
+        assert!(!opted_out.frame_requested(opted_out.primary_window()));
+        assert!(!standalone.frame_requested(standalone.primary_window()));
+        let image = frame(&mut app);
+        assert_eq!(fills(&image, BANNER_COLOR), count);
+        assert_eq!(fills(&image, Color::WHITE), 1);
+        assert_eq!(mounts.get(), 1);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            app.handle_window_event(WindowEvent::platform(
+                window,
+                PlatformEvent::Input(InputEvent::Pointer {
+                    phase,
+                    position: Offset::new(SIZE.width - 18., 7.),
+                }),
+            ));
+        }
+    }
+    assert_eq!(taps.get(), 2);
+}

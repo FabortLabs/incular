@@ -24,4 +24,24 @@ void main() {
       expect(find.byType(PerformanceOverlay), enabled ? findsOneWidget : findsNothing);
     }
   });
+
+  testWidgets('the banner override changes a mounted WidgetsApp on reassemble', (tester) async {
+    final old = WidgetsApp.debugAllowBannerOverride;
+    addTearDown(() => WidgetsApp.debugAllowBannerOverride = old);
+    WidgetsApp.debugAllowBannerOverride = true;
+    const body = ValueKey('visible content');
+    await tester.pumpWidget(WidgetsApp(
+      color: const Color(0xff000000),
+      builder: (_, _) => const SizedBox(key: body, width: 60, height: 40),
+    ));
+    expect(find.byType(CheckedModeBanner), findsOneWidget);
+
+    for (final enabled in [false, true]) {
+      WidgetsApp.debugAllowBannerOverride = enabled;
+      tester.binding.buildOwner!.reassemble(tester.binding.rootElement!);
+      await tester.pump();
+      expect(find.byKey(body), findsOneWidget);
+      expect(find.byType(CheckedModeBanner), enabled ? findsOneWidget : findsNothing);
+    }
+  });
 }

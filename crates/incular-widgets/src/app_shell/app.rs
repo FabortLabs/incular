@@ -31,11 +31,36 @@ use std::{
     rc::{Rc, Weak},
 };
 
+struct AppVisualOverride {
+    enabled: Cell<bool>,
+    changes: incular_core::reactivity::DependencySource,
+}
+
+impl AppVisualOverride {
+    fn new(enabled: bool) -> Self {
+        Self {
+            enabled: Cell::new(enabled),
+            changes: Default::default(),
+        }
+    }
+
+    fn tracked(&self) -> bool {
+        let _ = self.changes.track();
+        self.enabled.get()
+    }
+
+    fn update(&self, enabled: bool) -> bool {
+        if self.enabled.replace(enabled) == enabled {
+            return false;
+        }
+        self.changes.notify();
+        true
+    }
+}
+
 thread_local! {
-    static DEBUG_ALLOW_BANNER_OVERRIDE: Cell<bool> = const { Cell::new(true) };
-    static SHOW_PERFORMANCE_OVERLAY_OVERRIDE: Cell<bool> = const { Cell::new(false) };
-    static PERFORMANCE_OVERLAY_OVERRIDE_CHANGES: incular_core::reactivity::DependencySource =
-        incular_core::reactivity::DependencySource::default();
+    static DEBUG_ALLOW_BANNER_OVERRIDE: AppVisualOverride = AppVisualOverride::new(true);
+    static SHOW_PERFORMANCE_OVERLAY_OVERRIDE: AppVisualOverride = AppVisualOverride::new(false);
 }
 
 type HomeBuilder = Rc<dyn Fn() -> Widget>;
@@ -1277,38 +1302,40 @@ impl WidgetsApp {
     /// even when the individual WidgetsApp does not request one.
     #[must_use]
     pub fn show_performance_overlay_override() -> bool {
-        SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(Cell::get)
+        SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(|setting| setting.enabled.get())
     }
 
     /// Sets the app-wide overlay override for subsequent builds, without
     /// scheduling a rebuild by itself.
     pub fn set_show_performance_overlay_override(show: bool) {
-        SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(|setting| setting.set(show));
+        SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(|setting| setting.enabled.set(show));
     }
 
     /// Applies the performance override to running apps on this UI thread.
     /// Like Flutter's native service toggle, a repeated value is a no-op.
     /// Apps that explicitly request an overlay do not need another frame.
     pub fn update_show_performance_overlay_override(show: bool) -> bool {
-        let changed = SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(|setting| setting.replace(show) != show);
-        if changed {
-            PERFORMANCE_OVERLAY_OVERRIDE_CHANGES.with(incular_core::reactivity::DependencySource::notify);
-        }
-        changed
+        SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(|setting| setting.update(show))
     }
 
     /// Whether checked-mode banners may be included by WidgetsApp on this
     /// UI thread. Like Flutter's debug override, it defaults to true.
     #[must_use]
     pub fn debug_allow_banner_override() -> bool {
-        DEBUG_ALLOW_BANNER_OVERRIDE.with(Cell::get)
+        DEBUG_ALLOW_BANNER_OVERRIDE.with(|setting| setting.enabled.get())
     }
 
     /// Controls whether subsequently built WidgetsApp roots include the
     /// debug banner. It does not affect directly constructed banners or
     /// schedule a rebuild of an existing root.
     pub fn set_debug_allow_banner_override(allow: bool) {
-        DEBUG_ALLOW_BANNER_OVERRIDE.with(|setting| setting.set(allow));
+        DEBUG_ALLOW_BANNER_OVERRIDE.with(|setting| setting.enabled.set(allow));
+    }
+
+    /// Updates the debug banner on mounted WidgetsApps without rebuilding
+    /// their body. Apps that opt out and directly mounted banners ignore it.
+    pub fn update_debug_allow_banner_override(allow: bool) -> bool {
+        DEBUG_ALLOW_BANNER_OVERRIDE.with(|setting| setting.update(allow))
     }
 
     #[must_use]
@@ -1423,16 +1450,15 @@ impl WidgetsApp {
             .map_or(environment.text_direction, LocaleResolver::text_direction);
         child = crate::WidgetsLocalizations::for_app(locale, self.catalog.clone()).wrap(child);
         let overlay_requested = self.show_performance_overlay;
+        let banner_requested = cfg!(debug_assertions) && self.show_checked_mode_banner;
         child = crate::Builder::new(move |_| {
-            let show = overlay_requested || {
-                PERFORMANCE_OVERLAY_OVERRIDE_CHANGES.with(|changes| {
-                    let _ = changes.track();
-                });
-                Self::show_performance_overlay_override()
-            };
+            let show = overlay_requested
+                || SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(AppVisualOverride::tracked);
+            let banner = banner_requested
+                && DEBUG_ALLOW_BANNER_OVERRIDE.with(AppVisualOverride::tracked);
             // The body remains in the same slot across a debug toggle;
             // it keeps its focus, constraints, and mounted local state.
-            let mut children = Vec::with_capacity(1 + usize::from(show));
+            let mut children = Vec::with_capacity(1 + usize::from(show) + usize::from(banner));
             children.push(child.clone());
             if show {
                 children.push(crate::Positioned::new(
@@ -1442,6 +1468,10 @@ impl WidgetsApp {
                 .left(0.)
                 .right(0.)
                 .into());
+            }
+            if banner {
+                let ribbon = CheckedModeBanner::new(SizedBox::expand());
+                children.push(crate::Positioned::fill(crate::IgnorePointer::new(ribbon)).into());
             }
             crate::Stack::new(children)
                 .fit(StackFit::Passthrough)
@@ -1463,12 +1493,6 @@ impl WidgetsApp {
                 title
             }
             .into_widget();
-        }
-        if cfg!(debug_assertions)
-            && self.show_checked_mode_banner
-            && Self::debug_allow_banner_override()
-        {
-            child = CheckedModeBanner::new(child).into();
         }
         crate::SharedAppData::new(child).into()
     }

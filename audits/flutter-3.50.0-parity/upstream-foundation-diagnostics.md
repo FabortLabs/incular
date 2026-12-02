@@ -271,3 +271,13 @@ paint and an editor's focus, caret, and unchanged mount count across both
 toggles. The older static setter remains non-scheduling. All 20 focused
 native visual, overlay, app-context and text-focus tests passed. The Dart
 VM service response encoding is not a Rust API, so :1309 remains partial.
+
+The isolated :241 debug-banner extension and a mounted Flutter
+override/reassembly probe also pass. Incular uses the same live
+override path for the ribbon, with a passive layer after the
+performance display. The native test toggles it in an already
+mounted app, verifies real paint, and clicks through its painted
+corner. The route mounts only once. Neither an opted-out root nor
+a standalone CheckedModeBanner wakes or changes when the app override
+changes. Both mounted Flutter overrides and nine focused native debug
+paint/overlay tests passed; the :241 VM extension remains partial.
