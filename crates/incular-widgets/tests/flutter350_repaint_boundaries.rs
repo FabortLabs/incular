@@ -153,3 +153,95 @@ fn a_dirty_repaint_boundary_keeps_its_render_identity_after_reparenting() {
         }
     )));
 }
+
+#[test]
+fn a_painter_failure_cannot_replace_the_live_boundary_or_its_child_effect() {
+    use incular_core::{FlutterError, Rect};
+    use incular_rendering::DisplayList;
+    use incular_widgets::{CustomPaint, CustomPainter};
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Copy, Clone, PartialEq)]
+    struct Painter {
+        color: Color,
+        malformed: bool,
+    }
+
+    impl CustomPainter for Painter {
+        fn paint(&self, size: Size) -> DisplayList {
+            let mut commands = DisplayList::new();
+            if self.malformed {
+                commands.push(PaintCommand::PopOpacity);
+            }
+            commands.push(PaintCommand::Rect {
+                rect: Rect::from_origin_size(Offset::ZERO, size),
+                color: self.color,
+            });
+            commands
+        }
+
+        fn should_repaint(&self, previous: &Self) -> bool {
+            self != previous
+        }
+    }
+
+    let boundary_key = GlobalKey::new();
+    let effect_key = GlobalKey::new();
+    let effect_color = Color::rgba(39, 142, 72, 255);
+    let scene = |color, malformed| {
+        let child = Widget::from(Opacity::new(
+            50. / 255.,
+            Widget::box_(Size::new(20., 20.), effect_color),
+        ))
+        .with_key(effect_key);
+        let painted = CustomPaint::from_painter(Size::new(20., 20.), Painter { color, malformed })
+            .child(child);
+        let boundary = Widget::from(RepaintBoundary::new(painted)).with_key(boundary_key);
+        Opacity::new(1., boundary).into()
+    };
+    let has_color = |list: &DisplayList, color| {
+        list.commands().iter().any(|command|
+        matches!(command, PaintCommand::Rect { color: actual, .. } if *actual == color)
+    )
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(Color::WHITE, false)).unwrap();
+    assert!(has_color(&frame(&mut tree), Color::WHITE));
+    let boundary = tree.element_with_key(&boundary_key.into()).unwrap();
+    let effect = tree.element_with_key(&effect_key.into()).unwrap();
+    let layer = tree.render_compositing_layer(boundary).unwrap();
+    let effect_layer = tree.render_compositing_layer(effect).unwrap();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+
+    tree.update(root, scene(Color::BLACK, true)).unwrap();
+    let invalid = FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| reports.borrow_mut().push(details.to_string())
+        },
+        || frame(&mut tree),
+    );
+    assert_eq!(reports.borrow().len(), 1);
+    assert!(reports.borrow()[0].contains("during paint()"));
+    assert!(!has_color(&invalid, Color::BLACK));
+    assert!(!has_color(&invalid, Color::WHITE));
+    assert!(has_color(&invalid, effect_color));
+    assert!(invalid.commands().iter().any(|command| matches!(
+        command,
+        PaintCommand::PushOpacity { layer, alpha, .. } if *layer == effect_layer && *alpha == 50. / 255.
+    )));
+
+    tree.update(root, scene(Color::BLACK, false)).unwrap();
+    let valid = frame(&mut tree);
+    assert!(has_color(&valid, Color::BLACK));
+    assert!(has_color(&valid, effect_color));
+    assert_eq!(tree.element_with_key(&boundary_key.into()), Some(boundary));
+    assert_eq!(tree.render_compositing_layer(boundary), Some(layer));
+    assert_eq!(tree.render_compositing_layer(effect), Some(effect_layer));
+    assert!(matches!(
+        tree.compositor_layers().layer(layer),
+        Some((LayerKind::Transform { transform, sampling: None }, _)) if transform.is_translation()
+    ));
+    tree.verify_invariants().unwrap();
+}

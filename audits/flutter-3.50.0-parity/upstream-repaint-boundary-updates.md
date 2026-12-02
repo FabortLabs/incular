@@ -27,9 +27,23 @@ owns that Opacity layer, not a translation boundary.
 
 The native tests inspect the real published layer kinds and the
 0–255 opacity quantization. All five focused native repaint tests
-passed. The fourth original, the assertion against a custom
-RenderBox replacing a repaint boundary's own layer, ran on Flutter
-only. The Rust inspection API does not let a painter replace that layer.
+passed. The fourth original compares the ownership guard below.
+
+### Boundary ownership when a painter fails
+
+The exact :68 original and the authored pinned
+`repaint_boundary_layer_ownership_test.dart` both passed: assigning
+an OpacityLayer to a boundary fails, the framework OffsetLayer remains
+owned, and the corrected painter succeeds on that same layer.
+
+Incular's painter cannot assign a render object's layer; it returns a
+display list. The mounted counterpart returns an invalid opacity pop,
+which is reported once and removes only that painter's draw. The
+child's separate alpha-50 effect still paints, the old picture does
+not leak, and a valid retry draws the new color with the original
+boundary and effect layer IDs. All 11 focused native checks passed.
+This is a paired mismatch of the extension and error APIs, not a claim
+that the Rust painter can attempt Flutter's direct assignment.
 
 ## Changing paint isolation on a live render
 
