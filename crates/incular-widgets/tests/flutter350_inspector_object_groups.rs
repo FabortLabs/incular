@@ -17,6 +17,45 @@ fn null_id_does_not_create_a_lookup_or_disposal_error() {
 }
 
 #[test]
+fn heterogeneous_inspector_values_remain_weak_including_rust_tuples() {
+    use std::{
+        any::Any,
+        time::{Duration, SystemTime},
+    };
+
+    let cases: [Rc<dyn Any>; 9] = [
+        Rc::new(1_i32),
+        Rc::new(1.0_f64),
+        Rc::new(String::from("hello")),
+        Rc::new(true),
+        Rc::new(false),
+        Rc::new(()),
+        Rc::new(vec![3_i32, 4]),
+        Rc::new(SystemTime::UNIX_EPOCH + Duration::from_secs(1_672_531_200)),
+        Rc::new((1_i32, 2_i32)),
+    ];
+    let mut registry: FlutterInspectorObjects = FlutterInspectorObjects::default();
+    for value in cases {
+        let id = registry.to_id(Some(&value), "first");
+        assert_eq!(registry.to_id(Some(&value), "second"), id);
+        assert_eq!(Rc::strong_count(&value), 1);
+        assert!(Rc::ptr_eq(
+            &registry.to_object(id).unwrap().unwrap(),
+            &value
+        ));
+        registry.dispose_group("first");
+        assert!(Rc::ptr_eq(
+            &registry.to_object(id).unwrap().unwrap(),
+            &value
+        ));
+        drop(value);
+        assert!(registry.to_object(id).unwrap().is_none());
+        registry.dispose_group("second");
+        assert!(matches!(registry.to_object(id), Err(Error::UnknownId)));
+    }
+}
+
+#[test]
 fn a_reference_survives_until_its_last_group_is_disposed() {
     let mut registry = FlutterInspectorObjects::default();
     let a = Rc::new(vec![1, 2]);

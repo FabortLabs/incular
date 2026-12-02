@@ -8804,3 +8804,8 @@ packages/flutter_tools/test/integration.shard/widget_preview_smoke_test.dart	50	
 packages/flutter/test/widgets/widget_inspector_test.dart	3079	ext.flutter.inspector.getSelectedSummaryWidget	paired-mismatch	upstream-inspector-object-groups.md#summary-selection-stays-separate-from-the-actual-selection
 packages/flutter_tools/test/integration.shard/widget_preview_smoke_test.dart	91	does not recreate project on subsequent runs	paired-mismatch	upstream-preview-startup-web-targets.md#repeat-startup-reuses-the-generated-scaffold
 packages/flutter_tools/test/integration.shard/widget_preview_smoke_test.dart	54	--web-server starts a web server instance	reference-ran-incular-open	upstream-preview-startup-web-targets.md#http-only-web-server-startup
+packages/flutter/test/widgets/widget_inspector_test.dart	254	'can be created for any type but $Record, $item'	paired-mismatch	upstream-inspector-object-groups.md#weak-references-for-mixed-inspector-values
+packages/flutter/test/widgets/widget_inspector_test.dart	260	'throws for $Record'	paired-mismatch	upstream-inspector-object-groups.md#weak-references-for-mixed-inspector-values
+packages/flutter/test/widgets/widget_inspector_test.dart	267	'assigns and removes value, $item'	reference-ran-incular-open	upstream-inspector-object-groups.md#weak-references-for-mixed-inspector-values
+packages/flutter/test/widgets/widget_inspector_test.dart	277	'returns null for absent value, $item'	reference-ran-incular-open	upstream-inspector-object-groups.md#weak-references-for-mixed-inspector-values
+packages/flutter/test/widgets/widget_inspector_test.dart	378	objectToDiagnosticsNode returns null for non-diagnosticable	reference-ran-incular-open	upstream-inspector-object-groups.md#weak-references-for-mixed-inspector-values

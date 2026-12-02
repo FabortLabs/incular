@@ -229,3 +229,23 @@ Eight tracked native tests and the one focused untracked test passed.
 This is a paired architecture difference: Rust uses opted-in call
 sites and retained IDs, not compiler-created Dart RichText and VM
 object-group references.
+
+## Weak references for mixed inspector values
+
+All 26 selected Flutter test executions passed across five
+registration sites (:254, :260, :267, :277 and :378). These include
+eight value types, the Dart Record rejection, assigning and removing
+weak-map values, absent keys, and a non-diagnosticable Alignment.
+
+The native group registry round-trips the same nine value shapes
+through one heterogeneous interface. Both groups resolve the same
+live object; neither owns it, and after the caller drops it the
+registry returns no object. Removing the last group retires the
+token. All seven focused native tests passed.
+
+The reference-data cases are paired differences. Flutter retains
+primitive values directly and rejects records; Incular uses weak
+Rust allocations for primitives too and accepts tuples. Flutter's
+generic WeakMap value API and dynamic object-to-diagnostics conversion
+have no corresponding native contract, so their three original
+registrations are reference-only.
