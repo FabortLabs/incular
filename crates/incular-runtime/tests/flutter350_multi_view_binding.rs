@@ -261,3 +261,114 @@ fn a_view_from_another_application_cannot_resize_or_close_the_matching_slot() {
     assert!(!local.close_window(local_second));
     assert_eq!(local.active_window_ids(), [local_first, replacement]);
 }
+
+#[test]
+fn a_tap_can_replace_the_application_root_without_reopening_the_window() {
+    use incular_config::TextDirection;
+    use incular_runtime::Signal;
+    use incular_widgets::{Center, Directionality, Text};
+
+    let done = Signal::new(false);
+    let mut app = Application::new({
+        let done = done.clone();
+        move |_| {
+            if done.get() {
+                Center::new(Text::new("Done").text_direction(TextDirection::Ltr)).into()
+            } else {
+                let activate = done.clone();
+                Directionality::new(
+                    TextDirection::Ltr,
+                    GestureDetector::new(Text::new("GO")).on_tap(move || {
+                        let _ = activate.set(true);
+                    }),
+                )
+                .into()
+            }
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    metrics(&mut app, window, 800, 600, 1.);
+    app.set_semantics_enabled(window, true);
+    let mut projection = MobileAccessibilityProjection::new();
+    let _ = frame(&mut app, window);
+    let first = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    let go = first
+        .nodes
+        .iter()
+        .find(|node| node.semantic.label.as_deref() == Some("GO"))
+        .expect("mounted trigger");
+    let position = go.semantic.bounds.origin
+        + Offset::new(
+            go.semantic.bounds.size.width / 2.,
+            go.semantic.bounds.size.height / 2.,
+        );
+    let _ = app.take_native_window_commands();
+
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        app.handle_window_event(WindowEvent::platform(
+            window,
+            PlatformEvent::Input(InputEvent::Pointer { position, phase }),
+        ));
+    }
+    assert!(done.get());
+    let _ = frame(&mut app, window);
+    let update = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    assert!(update.removed.contains(&go.native_id));
+    let finished = update
+        .nodes
+        .iter()
+        .find(|node| node.semantic.label.as_deref() == Some("Done"))
+        .expect("replacement text");
+    let bounds = finished.semantic.bounds;
+    assert_eq!(bounds.origin.x + bounds.size.width / 2., 400.);
+    assert_eq!(bounds.origin.y + bounds.size.height / 2., 300.);
+    assert_eq!(app.active_window_ids(), [window]);
+    assert!(app.take_native_window_commands().is_empty());
+}
+
+#[test]
+fn native_startup_mounts_immediately_but_only_paints_when_the_first_warm_up_runs() {
+    use std::cell::Cell;
+
+    use incular_config::TextDirection;
+    use incular_widgets::Text;
+
+    let root_builds = Rc::new(Cell::new(0));
+    let mut app = Application::new({
+        let root_builds = root_builds.clone();
+        move |_| {
+            root_builds.set(root_builds.get() + 1);
+            Text::new("test").text_direction(TextDirection::Ltr).into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let before = app.window_diagnostics(window).unwrap();
+    assert_eq!(root_builds.get(), 1);
+    assert!(before.elements > 0 && before.render_objects > 0);
+    assert_eq!(before.presented_frames, 0);
+
+    app.set_semantics_enabled(window, true);
+    assert!(app.schedule_window_warm_up_frame(window));
+    assert!(!app.schedule_window_warm_up_frame(window));
+    let first_paint = frame(&mut app, window);
+    assert!(first_paint.commands().iter().any(|paint| {
+        matches!(paint, PaintCommand::GlyphRun { run, .. } if !run.glyphs.is_empty())
+    }));
+    let projection = app
+        .sync_semantics_projection(window, &mut MobileAccessibilityProjection::new())
+        .unwrap();
+    assert!(
+        projection
+            .nodes
+            .iter()
+            .any(|node| node.semantic.label.as_deref() == Some("test"))
+    );
+    assert_eq!(root_builds.get(), 1);
+    assert_eq!(app.window_diagnostics(window).unwrap().presented_frames, 0);
+}
