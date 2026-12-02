@@ -10,6 +10,103 @@ fn pixel(image: &CapturedFrame, x: u32, y: u32) -> [u8; 4] {
 }
 
 #[test]
+fn cropped_subtree_keeps_a_follower_linked_to_an_external_leader() {
+    use incular_rendering::{FollowerLayer, LayerAnchor, LayerLink};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for linked subtree readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let mut tree = LayerTree::new();
+    let window = tree.create_transform(Transform::IDENTITY);
+    let target = tree.create_transform(Transform::translation(Offset::new(30., 50.)));
+    let capture = tree.create_transform(Transform::translation(Offset::new(90., 20.)));
+    let picture = |tree: &mut LayerTree, color, side| {
+        let rect = Rect::from_origin_size(Offset::ZERO, Size::new(side, side));
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect { rect, color });
+        tree.create_picture(list, rect)
+    };
+    const CLEAR: [u8; 4] = [0, 0, 0, 0];
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    let red = picture(&mut tree, Color::rgba(255, 0, 0, 255), 16.);
+    let green = picture(&mut tree, Color::rgba(0, 255, 0, 255), 8.);
+    let blue = picture(&mut tree, Color::rgba(0, 0, 255, 255), 12.);
+    let link = LayerLink::new();
+    let leader = tree.create_leader(link.clone(), Size::new(16., 16.));
+    let follower = tree.create_follower(FollowerLayer {
+        link,
+        show_when_unlinked: false,
+        offset: Offset::ZERO,
+        target_anchor: LayerAnchor::TOP_LEFT,
+        follower_anchor: LayerAnchor::TOP_LEFT,
+        size: Size::new(8., 8.),
+    });
+    tree.set_children(leader, vec![red]);
+    tree.set_children(follower, vec![green]);
+    tree.set_children(target, vec![leader]);
+    tree.set_children(capture, vec![blue, follower]);
+    tree.set_children(window, vec![target, capture]);
+    tree.set_root(window);
+    let _ = tree.flatten();
+    let before = tree.flattened_pictures().to_vec();
+
+    let local = Rect::from_origin_size(Offset::new(-62., -2.), Size::new(76., 42.));
+    let scene = tree
+        .record_offset_layer_for_image(capture, local, 1.)
+        .unwrap();
+    let image = renderer.capture_layer_image(&scene).unwrap();
+    assert_eq!((image.width, image.height), (76, 42));
+    assert_eq!(pixel(&image, 2, 32), GREEN);
+    assert_eq!(pixel(&image, 9, 39), GREEN);
+    assert_eq!(
+        pixel(&image, 10, 32),
+        CLEAR,
+        "the external target must not leak into the image"
+    );
+    assert_eq!(pixel(&image, 62, 2), BLUE);
+    assert_eq!(pixel(&image, 74, 2), CLEAR);
+
+    let crop = Rect::from_origin_size(Offset::new(28., 48.), Size::new(14., 14.));
+    let scene = tree
+        .record_offset_layer_for_image(window, crop, 1.)
+        .unwrap();
+    let crop = renderer.capture_layer_image(&scene).unwrap();
+    assert_eq!(pixel(&crop, 2, 2), GREEN);
+    assert_eq!(pixel(&crop, 10, 10), RED);
+    assert_eq!(pixel(&crop, 1, 2), CLEAR);
+
+    let _ = tree.flatten();
+    assert_eq!(tree.flattened_pictures(), before);
+
+    let scaled_parent = tree.create_transform(Transform::scale_non_uniform(2., 1.));
+    tree.set_children(window, vec![target, scaled_parent]);
+    tree.set_children(scaled_parent, vec![capture]);
+    let _ = tree.flatten();
+    let before = tree.flattened_pictures().to_vec();
+
+    // The capture excludes its ancestors' transforms but still needs
+    // their inverse to place a link expressed in the containing scene.
+    let local = Rect::from_origin_size(Offset::new(-77., -2.), Size::new(91., 42.));
+    let scene = tree
+        .record_offset_layer_for_image(capture, local, 1.)
+        .unwrap();
+    let image = renderer.capture_layer_image(&scene).unwrap();
+    assert_eq!(pixel(&image, 2, 32), GREEN);
+    assert_eq!(pixel(&image, 5, 39), GREEN);
+    assert_eq!(pixel(&image, 6, 32), CLEAR);
+    assert_eq!(pixel(&image, 77, 2), BLUE);
+    let _ = tree.flatten();
+    assert_eq!(tree.flattened_pictures(), before);
+}
+
+#[test]
 fn rasterizes_the_retained_boundary_with_local_origin_and_independent_dpr() {
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => renderer,

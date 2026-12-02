@@ -2570,7 +2570,7 @@ impl LayerTree {
 
     fn annotation_subtree(&self, layer: LayerId) -> AnnotationScene {
         let origin = (self.follower_layers > 0)
-            .then(|| self.annotation_parent_transform(layer))
+            .then(|| self.layer_parent_world_transform(layer))
             .flatten()
             .and_then(|to_world| Some((to_world, to_world.inverse()?)));
         let mut annotations = AnnotationScene::for_subtree(origin);
@@ -2580,7 +2580,7 @@ impl LayerTree {
         annotations
     }
 
-    fn annotation_parent_transform(&self, layer: LayerId) -> Option<Transform> {
+    fn layer_parent_world_transform(&self, layer: LayerId) -> Option<Transform> {
         let mut ancestors = Vec::new();
         let mut current = layer;
         while Some(current) != self.root {
@@ -2618,8 +2618,11 @@ impl LayerTree {
         pixel_ratio: f64,
     ) -> Option<LayerImageScene> {
         let (kind, _) = self.layer(id)?;
-        if !matches!(kind, LayerKind::Transform { transform, sampling: None }
-            if transform.is_translation())
+        let LayerKind::Transform { transform, sampling: None } = kind else {
+            return None;
+        };
+        let layer_to_parent = *transform;
+        if !layer_to_parent.is_translation()
             || !bounds.origin.x.is_finite()
             || !bounds.origin.y.is_finite()
             || !pixel_ratio.is_finite()
@@ -2641,12 +2644,24 @@ impl LayerTree {
         // own coordinates, picture placements and transient matrix stages.
         let old_pictures = std::mem::take(&mut self.flattened_pictures);
         let old_matrix_stages = std::mem::take(&mut self.matrix_stages);
+        let old_raster_to_world = self.raster_to_world;
         let diagnostics = self.diagnostics;
+        if self.follower_layers > 0 {
+            // A leader's publication belongs to the containing scene,
+            // even if only its follower is in the recording. Map that
+            // placement back into the crop without moving either layer.
+            self.raster_to_world = self.layer_parent_world_transform(id).map(|parent_to_world| {
+                parent_to_world
+                    .then(layer_to_parent)
+                    .then(Transform::translation(bounds.origin))
+            });
+        }
         self.recording_layer_image = true;
         self.visit_children(id, false, |tree, child| {
             tree.flatten_layer(child, translation, Some(image_bounds), &mut display_list);
         });
         self.recording_layer_image = false;
+        self.raster_to_world = old_raster_to_world;
         self.flattened_pictures = old_pictures;
         self.matrix_stages = old_matrix_stages;
         self.diagnostics = diagnostics;
