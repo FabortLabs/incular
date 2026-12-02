@@ -1316,6 +1316,61 @@ impl WidgetTree {
         })
     }
 
+    /// UIKit's interceptor receives a native down even when another
+    /// framework surface covers the view. Decline that addressed contact
+    /// before it can reach the native gesture recognizer behind the cover.
+    #[doc(hidden)]
+    pub fn reject_unrouted_platform_view_touches(
+        &self,
+        hit: &PointerHitTest,
+        event: incular_gestures::RawPointerEvent,
+    ) {
+        if event.phase != incular_core::PointerPhase::Down
+            || event.kind != incular_core::PointerDeviceKind::Touch
+            || event.embedder_id == 0
+        {
+            return;
+        }
+        let point = incular_core::Point64::new(f64::from(event.position.x), f64::from(event.position.y));
+        for &id in &self.tracked.platform_views {
+            let Some(element) = self.elements.get(id.0) else { continue };
+            // A transparent view can leave metadata in the raw path without
+            // owning a gesture arena member or buffering the down.
+            if hit.raw().contains(&id)
+                && matches!(
+                    element.widget.kind(),
+                    WidgetKind::RawInput { kind, .. }
+                        if matches!(
+                            &**kind,
+                            RawInputKind::MetaData { behavior, .. }
+                                if *behavior != crate::gestures::HitTestBehavior::DeferToChild
+                        )
+                )
+            {
+                continue;
+            }
+            let Some(marker) = crate::platform_view::platform_view_marker(element.widget.kind()) else {
+                continue;
+            };
+            if !marker.presentation || !marker.controller.intercepts_native_touches() {
+                continue;
+            }
+            let Some(render) = self.renders.get(element.render.0) else { continue };
+            if render.geometry.constraints.is_none() || !render.participates_in_paint() {
+                continue;
+            }
+            if self
+                .render_world_paint_matrix(element.render)
+                .unproject_xy_plane(point)
+                .is_some_and(|local| {
+                    half_open_hit(render.size, Offset::new(local.x as f32, local.y as f32))
+                })
+            {
+                marker.controller.reject_gesture(event.embedder_id);
+            }
+        }
+    }
+
     /// Typed annotations on an already computed pointer route.
     #[doc(hidden)]
     pub fn pointer_hit_metadata<'a, T: std::any::Any>(
@@ -1696,6 +1751,11 @@ impl WidgetTree {
                 }
             };
             result.blocks_siblings |= scroll_behavior.is_some() && result.accepts_hit;
+            // RenderColoredBox uses an opaque hit surface, even at zero
+            // paint alpha. A filled primitive Box is the same; a layout-only
+            // transparent Box does not claim a hit in the first place.
+            result.blocks_siblings |= self_hit
+                && matches!(kind, Some(WidgetKind::Colored { .. } | WidgetKind::Box { .. }));
         }
         // Flutter's rule for overlays: leaves hit themselves, and a widget
         // with children only through them unless its hit-test behavior

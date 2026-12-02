@@ -3716,6 +3716,7 @@ impl Runtime {
         // Reuse the actual hit path, including nested route outlets, to
         // absorb only input over stale mounted navigation.
         let hit = self.hit_for_pointer_event(gesture_window, raw_event, hover_capable);
+        self.tree.reject_unrouted_platform_view_touches(&hit, raw_event);
         let selectable_handle = if phase == PointerPhase::Down {
             self.selectable_region_handle_hit(position, kind)
                 .filter(|_| !self.tree.hits_text_toolbar(&hit))

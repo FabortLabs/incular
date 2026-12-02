@@ -57,6 +57,7 @@ struct ControllerState {
     creation_error: RefCell<Option<PlatformOperationError>>,
     create_without_layout: Cell<bool>,
     focus_protocol: Cell<PlatformFocusProtocol>,
+    intercepts_native_touches: Cell<bool>,
     on_created: RefCell<Option<PlatformViewCreatedCallback>>,
     created_listeners: RefCell<BTreeMap<u64, PlatformViewCreatedCallback>>,
     next_created_listener: Cell<u64>,
@@ -131,6 +132,7 @@ impl PlatformViewController {
                 creation_error: RefCell::new(None),
                 create_without_layout: Cell::new(false),
                 focus_protocol: Cell::new(PlatformFocusProtocol::Android),
+                intercepts_native_touches: Cell::new(false),
                 on_created: RefCell::new(None),
                 created_listeners: RefCell::new(BTreeMap::new()),
                 next_created_listener: Cell::new(0),
@@ -340,6 +342,10 @@ impl PlatformViewController {
             id: self.state.id,
             event,
         });
+    }
+
+    pub(crate) fn intercepts_native_touches(&self) -> bool {
+        self.state.intercepts_native_touches.get() && self.is_created()
     }
 
     /// Rejects a host gesture whose Down packet supplied a nonzero embedder
@@ -927,6 +933,7 @@ impl OwnedPlatformView {
                         value.creation_params.clone(),
                         direction,
                     );
+                    controller.state.intercepts_native_touches.set(KIND == UIKIT_VIEW);
                     let on_created = value.on_platform_view_created.clone();
                     if let Some(changed) = mounted.creation_changed.clone() {
                         controller.state.focus_protocol.set(PlatformFocusProtocol::Darwin);

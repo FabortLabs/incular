@@ -31,3 +31,30 @@ revision. Incular's AppKit mock controls pass, but do not count as
 reference comparisons or prove physical AppKit routing. These are
 framework and normalized host-boundary checks, not real-device
 validation. All 16 focused native tests passed.
+
+## Recognizer deadlines, mounted replacement, and occlusion
+
+All 18 additional unchanged UIKit cases passed. Nine of these are
+duplicates in the AppKit group, but still mount UiKitView with the
+iOS fake controller. The native cases use the actual mounted
+UiKitView, not a substitute recognizer on a bare controller.
+
+- The native gesture wins on down with Eager, on the 100 px move with
+  VerticalDrag, at the 600 ms observed deadline with LongPress, and
+  on release for a tap and for default fallback after the parent
+  recognizers decline. The competing parent does not claim the touch.
+- Rebuilding a default view mid-stream forwards the original up and
+  never creates another native view. Changing only the hit policy
+  constructs the Eager factory once and does not reset its active
+  touch. These comparisons distinguish the label in the source test
+  from the actual configured recognizer.
+- Before the fix a solid sibling still let UIKit's metadata enter the
+  pointer route. ColoredBox and filled Box now stop the sibling search
+  on an actual hit. A presented UIKit view whose local bounds contain
+  an addressed native down, but whose gesture did not enter the hit
+  route, receives one explicit rejection. Both the simple painted
+  cover and the translated (150,550) case reject only the original
+  native identity. A half-open right edge and a missing native ID
+  produce no rejection. Non-UIKit hosts do not run this interceptor
+  rule. The frame-space behavior is checked through actual typed
+  packets, not an iOS-device assertion.
