@@ -41,3 +41,19 @@ its frontmost hit: an actual toolbar hit wins, while empty toolbar
 space still lets handles drag. The authored comparison adds no
 registration to the denominator. Thirty-two focused native
 selection and overlay tests passed.
+
+## Desktop mouse reanchors an existing selection
+
+The authored `selectable_mouse_reanchor_test.dart` uses a real mounted
+paragraph. On Linux the first unmodified mouse press sends absent content
+and then the empty caret range, before release. Shift-click moves only the
+extent and does not emit a clear. With the same mouse on Android, down
+leaves the old range intact and up reports the empty caret range once.
+
+Incular skipped the cleared-content notification on Linux
+(`[Some("")]` instead of `[None, Some("")]`). The desktop mouse path now
+clears the old range before placing the new caret, without clearing on
+Shift-click or changing Android's release behavior. Both pinned variants
+and the focused native regression passed. The seven source-side pointer
+dispatch registrations reran unchanged and passed; this authored callback
+comparison does not add upstream registration credit.

@@ -258,3 +258,123 @@ fn a_declarative_page_can_cover_a_selectable_region_without_layout_errors() {
     );
     runtime.tree().verify_invariants().unwrap();
 }
+
+#[test]
+fn desktop_mouse_reanchor_clears_then_collapses_but_android_waits_for_release() {
+    use incular_config::TargetPlatform;
+    use incular_core::{
+        Code, KeyboardEvent, KeyboardKey, NamedKey, PRIMARY_POINTER_BUTTON, time::Instant,
+    };
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    for platform in [TargetPlatform::Linux, TargetPlatform::Android] {
+        let controller = SelectionAreaController::new();
+        let log = Rc::new(RefCell::new(Vec::<Option<String>>::new()));
+        controller.set_selection_changed_listener({
+            let log = log.clone();
+            move |content| log.borrow_mut().push(content.map(|value| value.plain_text))
+        });
+        let mut runtime = mounted(Directionality::new(
+            TextDirection::Ltr,
+            Center::new(
+                SelectableRegion::new(
+                    Widget::from(Text::new("Hello world").style(TextStyle::new().font_size(30.)))
+                        .with_key("reanchor-text"),
+                )
+                .controller(controller.clone()),
+            ),
+        ));
+        runtime.set_text_target_platform(platform);
+        let label = runtime
+            .tree()
+            .element_with_key(&Key::from("reanchor-text"))
+            .unwrap();
+        assert!(runtime.tree_mut().selectable_text_select_all(label));
+        assert_eq!(&*log.borrow(), &[Some("Hello world".to_owned())]);
+        log.borrow_mut().clear();
+
+        let bounds = runtime.tree().element_bounds(label).unwrap();
+        let position = bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
+        let now = Instant::now();
+        let hit = |runtime: &mut Runtime, phase, at| {
+            let _ = runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer: 5,
+                    device: 2,
+                    kind: PointerDeviceKind::Mouse,
+                    position,
+                    phase,
+                    buttons: if phase == PointerPhase::Down {
+                        PRIMARY_POINTER_BUTTON
+                    } else {
+                        0
+                    },
+                    button: Some(PRIMARY_POINTER_BUTTON),
+                    sample: PointerSampleMetadata::default(),
+                },
+                at,
+            );
+        };
+        let desktop = [None, Some(String::new())];
+        let mobile = [Some(String::new())];
+        hit(&mut runtime, PointerPhase::Down, now);
+        if platform == TargetPlatform::Linux {
+            assert_eq!(&*log.borrow(), &desktop);
+        } else {
+            assert!(log.borrow().is_empty());
+            assert_eq!(controller.selected_text(), "Hello world");
+        }
+
+        hit(
+            &mut runtime,
+            PointerPhase::Up,
+            now + Duration::from_millis(20),
+        );
+        assert_eq!(
+            &*log.borrow(),
+            if platform == TargetPlatform::Linux {
+                desktop.as_slice()
+            } else {
+                mobile.as_slice()
+            }
+        );
+        let selection = controller.selection();
+        assert_eq!(selection.status, SelectionStatus::Collapsed);
+        assert!(
+            selection
+                .range
+                .is_some_and(SelectedContentRange::is_collapsed)
+        );
+        assert!(controller.selected_text().is_empty());
+
+        if platform == TargetPlatform::Linux {
+            assert!(runtime.tree_mut().selectable_text_select_all(label));
+            log.borrow_mut().clear();
+            let press = now + Duration::from_millis(500);
+            runtime.handle_input_at(
+                InputEvent::Key(KeyboardEvent::key_down(
+                    KeyboardKey::Named(NamedKey::Shift),
+                    Code::ShiftLeft,
+                )),
+                press,
+            );
+            hit(
+                &mut runtime,
+                PointerPhase::Down,
+                press + Duration::from_millis(1),
+            );
+            hit(
+                &mut runtime,
+                PointerPhase::Up,
+                press + Duration::from_millis(25),
+            );
+            assert_eq!(log.borrow().len(), 1);
+            assert!(
+                log.borrow()[0]
+                    .as_ref()
+                    .is_some_and(|text| !text.is_empty())
+            );
+            assert_eq!(controller.selection().range.unwrap().start_offset, 0);
+        }
+    }
+}

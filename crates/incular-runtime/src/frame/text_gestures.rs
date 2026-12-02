@@ -1543,9 +1543,16 @@ impl Runtime {
         if deferred || inert_touch || delayed_word {
             return true;
         }
-        let extend = effective == 1
-            && self.is_desktop_text_platform()
-            && self.keyboard_modifiers.shift();
+        let desktop_first_press = effective == 1
+            && kind == PointerDeviceKind::Mouse
+            && self.is_desktop_text_platform();
+        let extend = desktop_first_press && self.keyboard_modifiers.shift();
+        if desktop_first_press && !extend {
+            // Clearing and placing a caret are distinct Flutter selection
+            // changes. In particular, listeners see absent content before
+            // the new collapsed range reports an empty string.
+            self.tree.selectable_text_clear_selection(label);
+        }
         let selected = unit.is_some()
             || self.tree.selectable_text_set_selection(label, position, extend);
         if selected {
