@@ -1,20 +1,36 @@
 use incular_config::Constraints;
 use incular_core::{DiagnosticLevel, Size};
 use incular_widgets::{
-    Builder, Column, Container, Padding, Widget, debug_widget_builder_value,
-    internal::{TreeError, WidgetTree},
+    Builder, Column, Container, Padding, Widget, debug_widget_builder_value, internal::WidgetTree,
 };
 
 const SELF_SUMMARY: &str = "A build function returned context.widget.";
 
 #[test]
 fn mounted_builder_rejects_own_descriptor_before_installing_children() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use incular_core::FlutterError;
+    use incular_rendering::PaintCommand;
+
     let constraints = Constraints::tight(Size::new(20., 20.));
-    for wrapped in [false, true] {
-        let mut tree = WidgetTree::new();
-        let root = tree
-            .mount(
-                Builder::new(move |context| {
+    for (wrapped, constraint_dependent) in [(false, false), (true, false), (false, true)] {
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        FlutterError::with_error_handler(
+            {
+                let reports = reports.clone();
+                move |details| {
+                    reports.borrow_mut().push(
+                        details
+                            .flutter_error()
+                            .expect("structured Flutter error")
+                            .clone(),
+                    );
+                }
+            },
+            || {
+                let mut tree = WidgetTree::new();
+                let build = move |context: &incular_widgets::BuildContext<'_>| {
                     let own = context.current_widget().unwrap().clone();
                     if wrapped {
                         Column::new([
@@ -25,30 +41,58 @@ fn mounted_builder_rejects_own_descriptor_before_installing_children() {
                     } else {
                         own
                     }
-                })
-                .into(),
-            )
-            .unwrap();
-        let TreeError::LayoutDiagnostics(error) = tree.layout(constraints).unwrap_err() else {
-            panic!("recursive builder must return structured diagnostics");
-        };
-        assert_eq!(error.diagnostics().len(), 3);
-        assert_eq!(error.diagnostics()[0].as_str(), SELF_SUMMARY);
-        assert_eq!(
-            error.diagnostics()[1].as_str(),
-            "The offending widget is: Builder"
-        );
-        assert_eq!(tree.root(), Some(root));
-        assert_eq!(tree.element_count(), 1);
+                };
+                let bad: Widget = if constraint_dependent {
+                    incular_widgets::LayoutBuilder::new(move |context, _| build(context)).into()
+                } else {
+                    Builder::new(build).into()
+                };
+                let root = tree.mount(bad).unwrap();
+                tree.layout(constraints).unwrap();
+                let report = reports.borrow()[0].clone();
+                let expected = if constraint_dependent {
+                    "LayoutBuilder"
+                } else {
+                    "Builder"
+                };
+                assert_eq!(report.diagnostics().len(), 3);
+                assert_eq!(report.diagnostics()[0].as_str(), SELF_SUMMARY);
+                assert_eq!(
+                    report.diagnostics()[1].as_str(),
+                    format!("The offending widget is: {expected}"),
+                );
+                assert_eq!(tree.root(), Some(root));
+                assert_eq!(
+                    tree.element_count(),
+                    2,
+                    "only the builder and fallback mount"
+                );
+                let error_color = if cfg!(debug_assertions) {
+                    0xf0900000
+                } else {
+                    0xf0c0c0c0
+                };
+                assert!(tree.paint().commands().iter().any(|command| matches!(
+                    command, PaintCommand::Rect { color, .. } if color.to_argb32() == error_color
+                )));
+                tree.layout(constraints).unwrap();
+                assert_eq!(reports.borrow().len(), 1);
 
-        tree.update(
-            root,
-            Builder::new(|_| Builder::new(|_| Container::empty().into()).into()).into(),
-        )
-        .unwrap();
-        tree.layout(constraints).unwrap();
-        assert_eq!(tree.root(), Some(root));
-        assert!(tree.element_count() >= 3);
+                let good: Widget = if constraint_dependent {
+                    incular_widgets::LayoutBuilder::new(|_, _| Container::empty().into()).into()
+                } else {
+                    Builder::new(|_| Builder::new(|_| Container::empty().into()).into()).into()
+                };
+                tree.update(root, good).unwrap();
+                tree.layout(constraints).unwrap();
+                assert_eq!(tree.root(), Some(root));
+                assert_eq!(reports.borrow().len(), 1);
+                assert!(!tree.paint().commands().iter().any(|command| matches!(
+                    command, PaintCommand::Rect { color, .. } if color.to_argb32() == error_color
+                )));
+                tree.verify_invariants().unwrap();
+            },
+        );
     }
 }
 

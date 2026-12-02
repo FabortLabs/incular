@@ -2876,7 +2876,26 @@ impl WidgetTree {
         let owner = &self
             .element_live(element_id, "layout-builder element must remain live")
             .widget;
-        super::builder_diagnostics::validate_layout_builder_child(owner, &child)?;
+        let child = match super::builder_diagnostics::validate_layout_builder_child(owner, &child)
+        {
+            Ok(()) => child,
+            Err(error) if preview_constraint_callback => {
+                return Err(TreeError::LayoutDiagnostics(error));
+            }
+            Err(error) => {
+                use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+
+                // A recursive descriptor is invalid user output, not a
+                // reconciliation invariant. Never mount that output.
+                let message = error.to_string();
+                let name = owner.ancestry_diagnostic_name();
+                let details = FlutterErrorDetails::from_flutter_error(error)
+                    .library("widgets library")
+                    .context(ErrorDescription::new(format!("while building {name}")));
+                FlutterError::report_error(&details);
+                crate::ErrorWidget::from_build_error(&details, &message)
+            }
+        };
         if let Some(error) = child.environment_value::<super::context::LayoutConfigurationFailure>()
         {
             return Err(error.to_tree_error());

@@ -5,7 +5,7 @@ use incular_core::{
     FlutterError,
 };
 
-use super::{TreeError, Widget, WidgetKind};
+use super::{Widget, WidgetKind};
 
 /// Checks a builder's result for the two Flutter debug assertions: a missing
 /// widget or the exact widget that is building. Equal but separately
@@ -28,9 +28,9 @@ pub fn debug_widget_builder_value(
 pub(super) fn validate_layout_builder_child(
     owner: &Widget,
     child: &Widget,
-) -> Result<(), TreeError> {
+) -> Result<(), FlutterError> {
     if owner.ptr_eq(child) {
-        return Err(TreeError::LayoutDiagnostics(builder_error(owner, false)));
+        return Err(builder_error(owner, false));
     }
     // A static child was supplied before its own shell existed and cannot hold
     // that same shell. For arbitrary callbacks, also inspect the declarative
@@ -49,7 +49,7 @@ pub(super) fn validate_layout_builder_child(
     loop {
         if let Some(child) = children.next() {
             if owner.ptr_eq(child) {
-                return Err(TreeError::LayoutDiagnostics(builder_error(owner, false)));
+                return Err(builder_error(owner, false));
             }
             let descendants = child.children_refs().into_iter();
             if descendants.len() != 0 {

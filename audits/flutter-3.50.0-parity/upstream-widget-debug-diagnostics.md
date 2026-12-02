@@ -49,6 +49,24 @@ out distinct nested builders. The public Container diagnostic name survives
 its lowering without adding a render node. All 37 selected native builder,
 layout-builder, container, and global-key tests passed.
 
+### A recursive result does not abort the frame
+
+The unchanged pinned `widgets/build_fail_test.dart:9` reports a typed
+`FlutterError` when a Builder returns its own widget. Two authored Flutter
+controls verify ordinary Builder and LayoutBuilder mount an ErrorWidget,
+leave a healthy sibling mounted, report once while unchanged, and recover
+when the owner next returns a valid child.
+
+The native frame previously returned a layout error instead of drawing.
+The cycle check still rejects the invalid descriptor before mounting
+anything from it. Now it delivers the structured error to the regular
+scoped handler and installs just the fallback. The native fixtures check
+actual fallback paint, preserved parent identity and recovery for both
+builder types, with an extra nested-cycle control. A constraint-dependent
+builder inside a preview still uses the preview layout error boundary.
+Other layout and reconciliation errors are unaffected. All 24 focused
+native checks passed.
+
 ## Table and MediaQuery scope checks
 
 Both pinned originals (`widgets/debug_test.dart:58,89`) and three
