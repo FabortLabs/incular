@@ -1,0 +1,119 @@
+//! Mounted grid and page builders must keep a throwing slot distinct from null.
+#![cfg(panic = "unwind")]
+
+use std::{cell::RefCell, rc::Rc};
+
+use incular_config::{Constraints, TextDirection};
+use incular_core::{Color, FlutterError, Size};
+use incular_rendering::PaintCommand;
+use incular_widgets::{
+    Directionality, GridView, PageController, PageView, SliverGridDelegate, Widget,
+    internal::{Key, WidgetTree},
+};
+
+const VIEW: Size = Size {
+    width: 400.,
+    height: 160.,
+};
+
+fn frame(tree: &mut WidgetTree) {
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+}
+
+fn item(index: usize) -> Widget {
+    Widget::box_(Size::new(40., 40.), Color::WHITE).with_key(index as u64)
+}
+
+fn fallback_drawn(tree: &mut WidgetTree) -> bool {
+    let fallback = if cfg!(debug_assertions) {
+        0xf0900000
+    } else {
+        0xf0c0c0c0
+    };
+    tree.paint().commands().iter().any(|command| {
+        matches!(command, PaintCommand::Rect { color, .. } if color.to_argb32() == fallback)
+    })
+}
+
+fn watch(operation: impl FnOnce(&RefCell<Vec<String>>)) {
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || operation(&reports),
+    );
+}
+
+#[test]
+fn a_grid_panic_paints_a_middle_fallback_but_none_still_ends_the_sequence() {
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let grid = GridView::builder_unbounded(SliverGridDelegate::fixed_cross_axis_count(4), {
+        let built = built.clone();
+        move |index| {
+            built.borrow_mut().push(index);
+            match index {
+                1 => panic!("grid callback failed"),
+                3 => None,
+                index => Some(item(index)),
+            }
+        }
+    });
+    watch(|reports| {
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, grid).into())
+            .unwrap();
+        frame(&mut tree);
+        assert_eq!(*reports.borrow(), ["grid callback failed"]);
+        assert!(fallback_drawn(&mut tree));
+        let first = tree.element_with_key(&Key::from(0_u64)).unwrap();
+        let third = tree.element_with_key(&Key::from(2_u64)).unwrap();
+        let first_bounds = tree.element_bounds(first).unwrap();
+        let third_bounds = tree.element_bounds(third).unwrap();
+        assert_eq!(third_bounds.origin.x - first_bounds.origin.x, 200.);
+        assert_eq!(*built.borrow(), [0, 1, 2, 3]);
+        frame(&mut tree);
+        assert_eq!(*reports.borrow(), ["grid callback failed"]);
+        assert_eq!(tree.element_with_key(&Key::from(2_u64)), Some(third));
+    });
+}
+
+#[test]
+fn a_page_panic_paints_the_fallback_and_does_not_block_later_navigation() {
+    let page = PageController::new();
+    let pages = PageView::builder(3, |index| {
+        if index == 1 {
+            panic!("page callback failed");
+        }
+        item(index)
+    })
+    .controller(page.clone());
+    watch(|reports| {
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, pages).into())
+            .unwrap();
+        frame(&mut tree);
+        assert!(reports.borrow().is_empty());
+        assert!(tree.element_with_key(&Key::from(0_u64)).is_some());
+
+        assert!(page.jump_to_page(1));
+        frame(&mut tree);
+        assert_eq!(page.page(), Some(1.));
+        assert_eq!(*reports.borrow(), ["page callback failed"]);
+        assert!(fallback_drawn(&mut tree));
+        frame(&mut tree);
+        assert_eq!(*reports.borrow(), ["page callback failed"]);
+
+        assert!(page.jump_to_page(2));
+        frame(&mut tree);
+        assert_eq!(page.page(), Some(2.));
+        assert!(tree.element_with_key(&Key::from(2_u64)).is_some());
+        assert!(!fallback_drawn(&mut tree));
+        assert_eq!(*reports.borrow(), ["page callback failed"]);
+    });
+}

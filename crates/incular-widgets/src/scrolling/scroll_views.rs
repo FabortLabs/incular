@@ -1437,12 +1437,8 @@ impl GridView {
         let children: Rc<dyn SliverChildDelegate> = Rc::new(children_delegate);
         let lookup = lazy_grid_key_lookup(&children);
         let (count, builder) = lazy_delegate_builder(children);
-        let build = move |index| builder.build(index);
-        let mut view = match count {
-            Some(count) => Self::builder(count, grid_delegate, build),
-            None => Self::builder_unbounded(grid_delegate, build),
-        }
-        .add_automatic_keep_alives(false);
+        let mut view = Self::from_lazy_builder(count, grid_delegate, builder)
+            .add_automatic_keep_alives(false);
         view.find_child_index = lookup;
         view
     }
@@ -1496,13 +1492,25 @@ impl GridView {
     where
         W: ScrollItemBuilderResult + 'static,
     {
+        Self::from_lazy_builder(
+            Some(item_count),
+            grid_delegate,
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
+    }
+
+    fn from_lazy_builder(
+        item_count: Option<usize>,
+        grid_delegate: SliverGridDelegate,
+        builder: LazyBoxBuilder,
+    ) -> Self {
         Self {
             children: Vec::new(),
             strategy: Some(GridViewStrategy::Builder {
-                item_count,
-                unbounded: false,
+                item_count: item_count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS),
+                unbounded: item_count.is_none(),
                 delegate: grid_delegate,
-                builder: LazyBoxBuilder::from_items(builder),
+                builder,
             }),
             find_child_index: None,
             grid_delegate: SliverGridDelegate::default(),
@@ -1539,11 +1547,11 @@ impl GridView {
         W: ScrollItemBuilderResult + 'static,
     {
         // The retained sliver identifies rows with a scoped 32-bit leaf ID.
-        let mut view = Self::builder(SliverChildId::MAX_LAZY_SLOTS, grid_delegate, builder);
-        if let Some(GridViewStrategy::Builder { unbounded, .. }) = &mut view.strategy {
-            *unbounded = true;
-        }
-        view
+        Self::from_lazy_builder(
+            None,
+            grid_delegate,
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
     }
 
     /// Looks up the new index of a keyed tile when the grid delegate changes.
@@ -2228,12 +2236,19 @@ impl PageView {
     where
         W: ScrollItemBuilderResult + 'static,
     {
+        Self::from_lazy_builder(
+            Some(page_count),
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
+    }
+
+    fn from_lazy_builder(page_count: Option<usize>, builder: LazyBoxBuilder) -> Self {
         Self {
             children: Vec::new(),
             strategy: Some(PageViewStrategy::Builder {
-                page_count,
-                unbounded: false,
-                builder: LazyBoxBuilder::from_items(builder),
+                page_count: page_count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS),
+                unbounded: page_count.is_none(),
+                builder,
                 find_child_index: None,
             }),
             layout_observer: None,
@@ -2262,11 +2277,10 @@ impl PageView {
     where
         W: ScrollItemBuilderResult + 'static,
     {
-        let mut view = Self::builder(SliverChildId::MAX_LAZY_SLOTS, builder);
-        if let Some(PageViewStrategy::Builder { unbounded, .. }) = &mut view.strategy {
-            *unbounded = true;
-        }
-        view
+        Self::from_lazy_builder(
+            None,
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
     }
 
     /// Uses a custom child delegate to build pages and retain keyed identity.
@@ -2274,11 +2288,7 @@ impl PageView {
     pub fn custom(delegate: impl SliverChildDelegate + 'static) -> Self {
         let delegate: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
         let (count, builder) = lazy_delegate_builder(delegate.clone());
-        let build = move |index| builder.build(index);
-        let mut view = match count {
-            Some(count) => Self::builder(count, build),
-            None => Self::builder_unbounded(build),
-        };
+        let mut view = Self::from_lazy_builder(count, builder);
         view.layout_observer = Some(delegate.clone());
         view.find_child_index_callback(move |key| delegate.find_index_by_key(key))
     }

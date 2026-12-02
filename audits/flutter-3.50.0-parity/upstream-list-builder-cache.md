@@ -156,6 +156,27 @@ same 31 older failures. The boundary does not catch layout or
 reconciliation invariants, and applies when Rust is built to unwind.
 
 
+### GridView and PageView use the same indexed boundary
+
+Pinned Flutter's `SliverChildBuilderDelegate.build` turns a throwing builder
+into an `ErrorWidget` at the same index; a null result instead terminates
+the sequence. The authored grid reference built indices 0 through 3 once:
+index 1 reported and occupied one tile, index 2 was 200 pixels after index
+0, and null at index 3 stopped the unbounded grid. The page reference
+visited 0, then the failing page 1, then healthy page 2, without repeating
+the error on an unchanged frame.
+
+Both native counterparts used to unwind out of layout. They now draw the
+fallback while preserving the later tile or page and report once while
+the fallback is retained. Counted and unbounded constructors reuse the
+indexed recovery helper. Custom delegates retain their existing boundary
+without wrapping the same callback twice. Static children, slot geometry,
+and genuine nullable exhaustion are unchanged. The two authored Flutter
+references do not add upstream registrations. Six new and adjacent narrow
+grid/page checks passed. Wider controls matched the unchanged parent:
+15 grid, 18 page/reorder, and 8 page/wheel passes, with the same 7 grid
+and 1 reorder failures on both revisions.
+
 ## Constructor validation
 
 Flutter rejects incompatible fixed, prototype, and callback sizing
