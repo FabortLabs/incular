@@ -16,7 +16,7 @@ use incular_scroll::{
 use typed_builder::TypedBuilder;
 
 use crate::drag_drop::DragDropContext;
-use crate::tree::{Key as WidgetKey, WidgetKind};
+use crate::tree::{Key as WidgetKey, RetainedState, WidgetKind};
 use crate::{Column, Draggable, Padding, Row, SizedBox, Widget};
 
 mod edge_drag_auto_scroll;
@@ -189,6 +189,25 @@ pub(crate) use sliver_semantics::{in_semantics_group, is_semantics_anchor};
 /// scope rather than inferred from the mounted PageStorageKey ancestors.
 pub(crate) struct ExplicitScrollStorage;
 
+type ExplicitStorageRegistration = (
+    crate::PageStorageBucket,
+    ScrollController,
+    ScrollNotificationSubscription,
+);
+
+#[derive(Default)]
+struct MountedExplicitScrollStorage(RefCell<Option<ExplicitStorageRegistration>>);
+
+impl RetainedState for MountedExplicitScrollStorage {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
+
+    fn dispose(&self) {
+        self.0.borrow_mut().take();
+    }
+}
+
 /// Flutter `ScrollPosition.restoreScrollOffset`/`saveScrollOffset` for a
 /// scroll view keyed by `key`: with `keepScrollOffset`, the offset is read
 /// from the nearest [`PageStorage`](crate::PageStorage) when the view is
@@ -209,10 +228,11 @@ fn keep_scroll_offset(
         return view;
     };
     let controller = controller.clone();
-    let subscription: Rc<
-        RefCell<Option<(crate::PageStorageBucket, ScrollController, ScrollNotificationSubscription)>>,
-    > = Rc::new(RefCell::new(None));
-    Widget::stateful_builder(Rc::new(Cell::new(0)), move |context| {
+    // A route can keep the descriptor after its body has unmounted.
+    // Own the listener with the mounted position so reusing the descriptor
+    // restores saved pixels and never inherits a detached subscription.
+    Widget::mount_scoped_builder(|_| MountedExplicitScrollStorage::default(), move |state, context| {
+        let subscription = &state.0;
         let selected = (selection != PrimaryScrollSelection::Local)
             .then(|| context.depend_on::<crate::environment::PrimaryScrollScope>())
             .flatten()

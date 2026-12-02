@@ -34,3 +34,33 @@ descriptor key likewise switches destinations without jumping to an
 old value. Both pinned controls and all eight targeted native tests
 pass. This strengthens the existing storage pairing without adding
 another upstream registration.
+
+## Returning to a retained or unmounted route
+
+The pinned `widgets/scroll_position_test.dart:168` original passed
+unchanged. The mounted native comparison starts with exactly rows 1–7
+visible at 110 px, jumps to 1,000 px (rows 10–15), opens a different route
+with the same storage key at its own 110 px, and pops. The home viewport
+is already at 1,000 px on its first returning frame. When
+`maintainState` is false its old body was actually unmounted and the
+returning row has a new element identity; with maintained state it keeps
+the same element. A later visit to an identically named, newly pushed
+route starts from its own initial value, not the popped route's saved
+position.
+
+Before the fix, a returning unmounted body reset to 110 px. RouteOutlet
+now supplies a separate bucket for each route lifetime, and the explicit
+storage subscription belongs to the mounted body rather than a reusable
+widget descriptor. Remounting restores the offset; retirement removes the
+old subscription and eventually the route bucket.
+
+The native fixture uses one controller per route because Incular's metric
+writer is exclusive. Flutter's original shares one controller across
+independent positions; the comparison is paired with that distinction.
+
+```sh
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_route_scroll_memory --test flutter350_scroll_page_storage \
+  --test flutter350_navigation_initial_focus --test flutter350_navigator_named_settings \
+  -- --test-threads=1
+```

@@ -384,6 +384,8 @@ pub struct RouteOutlet {
     tags: Rc<RefCell<HashMap<RouteId, Key>>>,
     route_focus_scopes: RefCell<HashMap<RouteId, MountedRouteFocusScope>>,
     route_back_scopes: RefCell<HashMap<RouteId, Rc<incular_widgets::NavigationBackButtonDispatcher>>>,
+    // Stored with the route identity, not its possibly unmounted body.
+    route_page_storage: RefCell<HashMap<RouteId, incular_widgets::PageStorageBucket>>,
     /// Directly nested outlets, weakest first. Elements inside a nested
     /// outlet belong to it even when an outer tag sits above them;
     /// transitivity follows containment, so only direct children register.
@@ -541,6 +543,7 @@ impl RouteOutlet {
             tags,
             route_focus_scopes: RefCell::default(),
             route_back_scopes: RefCell::default(),
+            route_page_storage: RefCell::default(),
             nested,
             modal_route_scopes: true,
             host_overlay_routes: true,
@@ -1273,7 +1276,16 @@ impl RouteOutlet {
         covered_by_hero_preparation: bool,
     ) -> Widget {
         // `ModalRoute.of` for everything the route presents, when enabled.
-        let body = self.route_body(route, is_current);
+        let bucket = self
+            .route_page_storage
+            .borrow_mut()
+            .entry(route.id)
+            .or_default()
+            .clone();
+        let body = Widget::from(incular_widgets::PageStorage::with_bucket(
+            bucket,
+            self.route_body(route, is_current),
+        ));
         let mut content = if self.modal_route_scopes {
             Widget::environment_scope(TapRegionRouteCurrent(is_current), body)
         } else {
@@ -2119,6 +2131,9 @@ impl RouteOutlet {
             .get_mut()
             .retain(|id, _| tags.contains_key(id));
         self.route_back_scopes
+            .get_mut()
+            .retain(|id, _| tags.contains_key(id));
+        self.route_page_storage
             .get_mut()
             .retain(|id, _| tags.contains_key(id));
     }
