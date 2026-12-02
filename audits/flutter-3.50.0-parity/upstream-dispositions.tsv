@@ -8801,3 +8801,4 @@ packages/flutter/test/widgets/widget_inspector_test.dart	3630	WidgetInspectorSer
 packages/flutter/test/widgets/widget_inspector_test.dart	3689	cyclic diagnostics regression test	reference-ran-incular-open	upstream-widget-inspector-geometry.md#child-details-follow-the-live-subtree
 packages/flutter/test/widgets/widget_inspector_test.dart	6129	getChildrenDetailsSubtree	paired-mismatch	upstream-widget-inspector-geometry.md#child-details-follow-the-live-subtree
 packages/flutter_tools/test/integration.shard/widget_preview_smoke_test.dart	50	smoke test	reference-ran-incular-open	upstream-preview-startup-web-targets.md#real-browser-startup
+packages/flutter/test/widgets/widget_inspector_test.dart	3079	ext.flutter.inspector.getSelectedSummaryWidget	paired-mismatch	upstream-inspector-object-groups.md#summary-selection-stays-separate-from-the-actual-selection

@@ -30,6 +30,30 @@ fn mounted() -> Runtime {
     runtime
 }
 
+#[cfg(not(feature = "devtools"))]
+#[test]
+fn summary_without_creation_tracking_uses_the_regular_selection() {
+    use incular_runtime::FlutterInspectorTarget;
+    use incular_widgets::FlutterInspectorProjectRoots;
+
+    let runtime = mounted();
+    let mut selection = FlutterInspectorSelection::new(&runtime);
+    let a = element(&runtime, "a");
+    let target = FlutterInspectorTarget::for_element(&runtime, a).unwrap();
+    assert!(selection.set_selection(&runtime, Some(target)).unwrap());
+    let mut roots = FlutterInspectorProjectRoots::default();
+    roots.reset();
+    assert_eq!(
+        selection.selected_summary_element(&runtime, &roots),
+        Some(a)
+    );
+    assert!(
+        selection
+            .selected_summary_diagnostics(&runtime, &roots)
+            .is_some()
+    );
+}
+
 fn element(runtime: &Runtime, key: &str) -> ElementId {
     runtime.tree().element_with_key(&key.into()).unwrap()
 }
@@ -461,5 +485,74 @@ mod tracked_project_roots {
                 );
             }
         }
+    }
+
+    #[test]
+    fn summary_selection_finds_a_local_ancestor_without_changing_the_live_selection() {
+        let (child, child_file) = other_project::paragraph();
+        let (parent, parent_file) = local_project::parent(child);
+        let parent_root = parent_file.rsplit_once('/').unwrap().0;
+        let child_root = child_file.rsplit_once('/').unwrap().0;
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, parent).into()).unwrap();
+        frame(&mut runtime);
+        let parent = element(&runtime, "tracked-parent");
+        let child = element(&runtime, "foreign-paragraph");
+        let mut selection = FlutterInspectorSelection::new(&runtime);
+        let target = FlutterInspectorTarget::for_element(&runtime, child).unwrap();
+        assert!(selection.set_selection(&runtime, Some(target)).unwrap());
+        let notifications = Rc::new(Cell::new(0));
+        let _listener = selection.add_listener({
+            let notifications = notifications.clone();
+            move || notifications.set(notifications.get() + 1)
+        });
+        let mut roots = FlutterInspectorProjectRoots::default();
+        roots.reset();
+        assert_eq!(selection.selected_summary_element(&runtime, &roots), None);
+        assert!(
+            selection
+                .selected_summary_diagnostics(&runtime, &roots)
+                .is_none()
+        );
+        let before = runtime.tree().diagnostics();
+        let render = selection.current_render(&runtime);
+        let assert_projection = |roots: &FlutterInspectorProjectRoots, expected, file| {
+            assert_eq!(
+                selection.selected_summary_element(&runtime, roots),
+                Some(expected)
+            );
+            let json = selection
+                .selected_summary_diagnostics(&runtime, roots)
+                .unwrap()
+                .to_json(
+                    incular_core::DiagnosticsSerializationOptions::default(),
+                    &(),
+                );
+            assert_eq!(json["creationLocation"]["file"], file);
+            assert_eq!(json["createdByLocalProject"], true);
+            assert_eq!(
+                details(&runtime, &selection, roots)["creationLocation"]["file"],
+                child_file
+            );
+            assert_eq!(selection.current_element(&runtime), Some(child));
+        };
+        roots.add([parent_root]);
+        assert_projection(&roots, parent, parent_file);
+        roots.add([child_root]);
+        assert_projection(&roots, child, child_file);
+        roots.remove([child_root]);
+        assert_eq!(
+            selection.selected_summary_element(&runtime, &roots),
+            Some(parent)
+        );
+        roots.remove([parent_root]);
+        assert_eq!(selection.selected_summary_element(&runtime, &roots), None);
+        assert_eq!(selection.current_render(&runtime), render);
+        assert_eq!(notifications.get(), 0);
+        let after = runtime.tree().diagnostics();
+        assert_eq!(
+            (after.layouts, after.rebuilds),
+            (before.layouts, before.rebuilds)
+        );
     }
 }

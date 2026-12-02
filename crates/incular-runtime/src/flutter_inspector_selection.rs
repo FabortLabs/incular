@@ -181,7 +181,50 @@ impl FlutterInspectorSelection {
         runtime: &Runtime,
         roots: &FlutterInspectorProjectRoots,
     ) -> Option<DiagnosticsNode> {
-        let selected = self.current_element(runtime)?;
+        Self::element_diagnostics(runtime, roots, self.current_element(runtime)?)
+    }
+
+    /// Resolves a summary selection to the closest source-local ancestor,
+    /// including the selection itself if it belongs to the project. This
+    /// does not replace the user's full-tree selection. Builds without
+    /// DevTools source tracking return the same element as the full tree.
+    #[must_use]
+    pub fn selected_summary_element(
+        &self,
+        runtime: &Runtime,
+        roots: &FlutterInspectorProjectRoots,
+    ) -> Option<ElementId> {
+        let mut current = self.current_element(runtime)?;
+        if !cfg!(feature = "devtools") {
+            return Some(current);
+        }
+        let tree = runtime.tree();
+        while !tree.is_element_local_creation(current, roots) {
+            current = tree.parent(current)?;
+        }
+        Some(current)
+    }
+
+    /// Captures diagnostics for the live summary selection, without
+    /// scheduling new work or emitting another selection notification.
+    #[must_use]
+    pub fn selected_summary_diagnostics(
+        &self,
+        runtime: &Runtime,
+        roots: &FlutterInspectorProjectRoots,
+    ) -> Option<DiagnosticsNode> {
+        Self::element_diagnostics(
+            runtime,
+            roots,
+            self.selected_summary_element(runtime, roots)?,
+        )
+    }
+
+    fn element_diagnostics(
+        runtime: &Runtime,
+        roots: &FlutterInspectorProjectRoots,
+        selected: ElementId,
+    ) -> Option<DiagnosticsNode> {
         let tree = runtime.tree();
         let mut node = tree.element_diagnostics(selected)?;
         if let Some(site) = tree.element_creation_site(selected) {
