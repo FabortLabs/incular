@@ -6082,19 +6082,27 @@ impl WidgetTree {
             }
             incular_core::PointerPhase::Move => {
                 if let Some(drag) = &self.input.scrollbar_drag {
-                    let (controller, geometry) = self
-                        .scrollbar_local_geometry(drag.render)
-                        .expect("live drag");
-                    let point = self
-                        .scrollbar_local_point(drag.render, point)
-                        .expect("invertible scrollbar");
+                    let render = drag.render;
+                    let grab_offset = drag.grab_offset;
+                    // Policy can change between hover/press and a later
+                    // packet, before the next fade tick retires the thumb.
+                    let geometry = self
+                        .scrollbar_local_geometry(render)
+                        .filter(|(_, geometry)| geometry.visible);
+                    let local_point = geometry
+                        .as_ref()
+                        .and_then(|_| self.scrollbar_local_point(render, point));
+                    let (Some((controller, geometry)), Some(point)) = (geometry, local_point) else {
+                        self.finish_automatic_scrollbar_drag();
+                        return false;
+                    };
                     let (_, _, along) = geometry.main_axis(point);
-                    let offset = geometry.offset_for_thumb_start(along - drag.grab_offset);
+                    let offset = geometry.offset_for_thumb_start(along - grab_offset);
                     let changed = controller.jump_to(offset);
                     if changed {
                         self.diagnostics.scroll_events += 1;
                     }
-                    self.mark_render_paint(drag.render);
+                    self.mark_render_paint(render);
                     return true;
                 }
                 let hovered = self.scrollbar_at(point, kind, true);
@@ -6122,21 +6130,11 @@ impl WidgetTree {
                 changed || hovered.is_some()
             }
             incular_core::PointerPhase::Up | incular_core::PointerPhase::Cancel => {
-                let Some(drag) = self.input.scrollbar_drag.take() else {
-                    return false;
-                };
-                // Close the press-time bracket, and only it: moves may
-                // have driven a replacement controller since, and a
-                // takeover may have superseded this token — a stale
-                // finish stays silent instead of ending the newer
-                // activity.
-                drag.activity.finish();
-                let scroll = self.scroll_state_live_mut(drag.render);
-                scroll.dragging = false;
-                // handleThumbPressEnd.
-                scroll.fade.queue(ScrollbarFadeCommand::StartTimer);
-                self.mark_render_paint(drag.render);
-                true
+                let visible = self.input.scrollbar_drag.as_ref().is_some_and(|drag| {
+                    self.scrollbar_local_geometry(drag.render)
+                        .is_some_and(|(_, geometry)| geometry.visible)
+                });
+                self.finish_automatic_scrollbar_drag() && visible
             }
             incular_core::PointerPhase::Exit => {
                 let mut changed = false;
@@ -6157,6 +6155,25 @@ impl WidgetTree {
             }
         }
     }
+    fn finish_automatic_scrollbar_drag(&mut self) -> bool {
+        let Some(drag) = self.input.scrollbar_drag.take() else {
+            return false;
+        };
+        // Close only this press's activity. A stale token stays silent
+        // instead of ending a newer activity or a replacement controller.
+        drag.activity.finish();
+        if let Some(scroll) = self
+            .renders
+            .get_mut(drag.render.0)
+            .and_then(RenderNode::scroll_state_mut)
+        {
+            scroll.dragging = false;
+            scroll.fade.queue(ScrollbarFadeCommand::StartTimer);
+            self.mark_render_paint(drag.render);
+        }
+        true
+    }
+
     /// Steps every scroll view's overlay-scrollbar fade to `now`, the way
     /// Flutter's `RawScrollbarState` reacts to scroll notifications: moving
     /// content reveals the scrollbar and holds it, and `timeToFade` after
@@ -6192,6 +6209,17 @@ impl WidgetTree {
             let Some((controller, geometry)) = self.scrollbar_local_geometry(render) else {
                 continue;
             };
+            if !geometry.visible
+                && self
+                    .input
+                    .scrollbar_drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.render == render)
+            {
+                // Hiding a desktop decorator removes its input ownership,
+                // even when the scroll viewport remains mounted.
+                self.finish_automatic_scrollbar_drag();
+            }
             let offset = controller.offset();
             let active = controller.current_activity_id().is_some();
             let scrollable = controller.max_offset() > 0.;
@@ -6205,6 +6233,7 @@ impl WidgetTree {
                 // keep the window animating after scrolling has settled.
                 scroll.last_offset = Some(offset);
                 scroll.was_active = false;
+                scroll.hovered = false;
                 if scroll.fade.reset_hidden() {
                     self.mark_render_paint(render);
                 }

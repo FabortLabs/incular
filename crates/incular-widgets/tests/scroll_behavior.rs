@@ -762,3 +762,72 @@ fn scroll_behavior_clones_keep_scrollbar_and_glow_opt_outs() {
         assert_eq!(controller.offset(), 0.);
     }
 }
+
+#[test]
+fn disabling_an_inherited_scrollbar_retires_its_active_drag() {
+    for (retire_on_frame, release_first) in [(true, false), (false, false), (false, true)] {
+        let controller = ScrollController::new();
+        let view = list(&controller);
+        let make = |show| {
+            Widget::from(
+                ScrollConfiguration::new(view.clone())
+                    .behavior(on(TargetPlatform::Linux).scrollbars(show)),
+            )
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(make(true)).unwrap();
+        let limits = Constraints::tight(Size::new(100., 100.));
+        tree.layout(limits).unwrap();
+        let time = Instant::now();
+        tree.pump_scrollbar_fades(time);
+        assert!(controller.jump_to(100.));
+        tree.pump_scrollbar_fades(time + Duration::from_millis(16));
+        tree.pump_scrollbar_fades(time + Duration::from_millis(316));
+
+        let geometry = tree.scrollbar_diagnostics().into_iter().next().unwrap();
+        assert!(geometry.visible);
+        let thumb = geometry.thumb.origin
+            + Offset::new(
+                geometry.thumb.size.width * 0.5,
+                geometry.thumb.size.height * 0.5,
+            );
+        let point = thumb + Offset::new(0., 25.);
+        assert!(tree.scrollbar_pointer(PointerPhase::Down, thumb));
+        assert!(tree.scrollbar_pointer(PointerPhase::Move, point));
+        let dragged = controller.offset();
+        assert!(dragged > 100.);
+        assert!(controller.current_activity_id().is_some());
+
+        tree.update(root, make(false)).unwrap();
+        tree.layout(limits).unwrap();
+        if retire_on_frame {
+            tree.pump_scrollbar_fades(time + Duration::from_millis(332));
+            assert!(controller.current_activity_id().is_none());
+        }
+        assert!(!tree.scrollbar_diagnostics()[0].visible);
+        if release_first {
+            assert!(!tree.scrollbar_pointer(PointerPhase::Up, point));
+        }
+        let moved = tree.scrollbar_pointer(PointerPhase::Move, point + Offset::new(0., 35.));
+        assert_eq!(
+            controller.offset(),
+            dragged,
+            "a removed thumb must not move the viewport"
+        );
+        assert!(!moved, "a removed thumb must release pointer input");
+        assert!(!tree.scrollbar_pointer(PointerPhase::Up, point));
+        assert!(controller.current_activity_id().is_none());
+
+        tree.update(root, make(true)).unwrap();
+        tree.layout(limits).unwrap();
+        assert!(controller.jump_to(110.));
+        tree.pump_scrollbar_fades(time + Duration::from_millis(348));
+        tree.pump_scrollbar_fades(time + Duration::from_millis(648));
+        let new_thumb = tree.scrollbar_diagnostics()[0].thumb;
+        let new_grab = new_thumb.origin
+            + Offset::new(new_thumb.size.width * 0.5, new_thumb.size.height * 0.5);
+        assert!(tree.scrollbar_pointer(PointerPhase::Down, new_grab));
+        assert!(tree.scrollbar_pointer(PointerPhase::Up, new_grab));
+        assert!(controller.current_activity_id().is_none());
+    }
+}

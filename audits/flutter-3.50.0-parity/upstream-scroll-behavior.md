@@ -59,3 +59,23 @@ opt-outs have neither enabled thumb geometry nor pointer response
 both disabled copies paint none (:515). The Incular tests do not
 force thumb visibility or substitute getter checks for painting and
 hit testing. All 12 original registrations now have paired evidence.
+
+## Turning off a held desktop scrollbar
+
+A pinned neutral Flutter probe starts with the ordinary desktop
+RawScrollbar and uses a real mouse drag, not a direct controller
+update. Turning off inherited scrollbars removes the decoration.
+Further movement and release do not scroll the retained viewport.
+Re-enabling the policy keeps its position.
+
+Before the native fix, disabling the decoration hid its geometry
+but kept the press alive. Another move silently jumped the viewport
+from 200 to 300 px. The viewport now releases only that thumb's
+owned activity when the decoration disappears. The mounted controls
+exercise retirement in the usual frame, a move before the next
+fade tick, and a release before the next tick. All keep the offset,
+and a new drag works after re-enabling the decoration. This authored
+lifecycle comparison adds no upstream registration credit.
+
+The pinned probe and 38 focused native scroll-policy, pointer and
+painting checks passed.
