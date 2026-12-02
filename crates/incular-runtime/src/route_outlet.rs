@@ -101,6 +101,16 @@ pub enum OutletPlacement {
 }
 
 impl OutletPlacement {
+    fn of_route(route: &Route, visible: bool) -> Self {
+        if route.presentation.is_overlay() {
+            return Self::ExternalOverlay;
+        }
+        Self::Stacked {
+            visible,
+            barrier: route.modal_barrier().cloned(),
+        }
+    }
+
     /// Classifies `presentation` given whether any opaque route above
     /// covers it. Only opaque pages occlude, so translucent veils dim
     /// painted content rather than blackness.
@@ -1134,7 +1144,7 @@ impl RouteOutlet {
             // validation — never half-mounted, never silent.
             // Hosted overlay routes mount like stacked content; their
             // entries carry their own barriers (see `route_body`).
-            let (visible, barrier) = match OutletPlacement::of(&route.presentation, visible) {
+            let (visible, barrier) = match OutletPlacement::of_route(route, visible) {
                 OutletPlacement::Stacked { visible, barrier } => (visible, barrier),
                 OutletPlacement::ExternalOverlay if self.host_overlay_routes => (visible, None),
                 OutletPlacement::ExternalOverlay => continue,
@@ -1418,7 +1428,7 @@ impl RouteOutlet {
     fn append_exiting_widgets(&self, children: &mut Vec<Widget>, leaving: &Exiting) {
         let route = &leaving.route;
         if leaving.visible && matches!(route.transition, RouteTransition::Animated(_))
-            && let Some(barrier) = route.presentation.barrier()
+            && let Some(barrier) = route.modal_barrier()
         {
             children.push(self.route_veil_widget(route, barrier, true));
         }
@@ -1732,9 +1742,10 @@ impl RouteOutlet {
                     let primary = route_animation.primary_animation();
                     let curve = route.modal_barrier_curve();
                     OptionalColorAnimation::from_sample(controller, move || {
-                        Some(incular_core::Color::interpolate(
+                        let color = incular_core::Color::interpolate(
                             transparent, color, curve.transform(primary.value()),
-                        ))
+                        );
+                        (color.alpha != 0).then_some(color)
                     })
                 });
                 (animation, builder, ignoring)
@@ -1742,6 +1753,18 @@ impl RouteOutlet {
             _ => (None, None, exiting),
         };
         self.veil_widget(route.id, barrier, animation, builder, ignoring, true)
+            .with_key(self.route_barrier_key(route.id))
+    }
+
+    fn route_barrier_key(&self, route: RouteId) -> Key {
+        Key::String(format!("route-veil-{}-{route:?}", self.namespace))
+    }
+
+    /// Finds the mounted barrier for this route in this outlet only.
+    /// Covered retained pages do not retain an active barrier.
+    #[must_use]
+    pub fn mounted_route_barrier(&self, tree: &WidgetTree, route: RouteId) -> Option<ElementId> {
+        tree.element_with_key(&self.route_barrier_key(route))
     }
 
     fn veil_widget(

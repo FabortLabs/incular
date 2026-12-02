@@ -9,12 +9,22 @@ crossover, keeps the returning page visible, and removes that page
 when a completed opaque route covers it with maintainState=false.
 The comparison checks both mounted identities and actual paint output.
 
-For :210, an explicit native popup barrier starts without yellow ink,
-paints alpha 174 at 60 of 150 ms on the default eased curve, then reaches
-opaque yellow. The underlying page still paints because a native popup
-is not an opaque page. Flutter allows the barrier directly on its opaque
-page and mounts an implicit transparent one on the initial route; native
-ordinary Page presentation currently has no such veil. This comparison
-is a paired difference, not a parity claim for that route topology.
+For :210, PageRouteBuilder now mounts a transparent, nondismissible
+barrier by default and can put a colored barrier on an opaque page.
+The first frame mounts both barriers with no yellow ink; the lower
+barrier drops out when the incoming page completes. The colored barrier
+has alpha 174 at 60 of 150 ms on the default eased curve and reaches
+opaque yellow. Native nullable color is represented by no paint, not
+a transparent paint command. The plain native Route constructor still
+has no implicit barrier, and Popup remains non-opaque.
 
-All 25 selected native checks passed.
+The pinned authored transparent_page_barrier_reference_test.dart
+and its native pair confirm that a transparent barrier blocks real
+taps and accessibility from the lower page while that page still
+paints. Neither tapping outside the incoming content nor omitting
+barrier color dismisses the default page. Two earlier visual control
+fixtures now inspect actual colored paint instead of using
+accessibility labels as a proxy for pixels.
+
+Eighty-seven selected native checks passed, including route focus,
+reverse endpoints, Hero preparation, and dialog input.

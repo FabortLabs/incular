@@ -6,11 +6,12 @@ use std::{
 
 use incular_animation::{Curve, CurvedAnimation, DoubleAnimation, LinearTween};
 use incular_config::{Constraints, TextDirection};
-use incular_core::{InputEvent, Offset, PointerPhase, Size, time::Instant};
+use incular_core::{Color, InputEvent, Offset, PointerPhase, Size, time::Instant};
 use incular_navigation::{Navigator, PageRouteBuilder, Route};
+use incular_rendering::PaintCommand;
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{
-    Center, Directionality, GestureDetector, HitTestBehavior, Offstage, SizedBox, SlideTransition,
+    Center, ColoredBox, Directionality, GestureDetector, HitTestBehavior, Offstage, SizedBox, SlideTransition,
     Stack, Text, Widget,
 };
 
@@ -19,6 +20,10 @@ const VIEW: Size = Size {
     height: 240.,
 };
 
+fn marker_color(label: &str) -> Color {
+    Color::rgba(250, label.as_bytes()[0], 173, 255)
+}
+
 fn page(
     name: &'static str,
     label: &'static str,
@@ -26,7 +31,7 @@ fn page(
     on_tap: impl Fn() + 'static,
 ) -> Route {
     let target = Widget::from(Center::new(
-        GestureDetector::new(SizedBox::square(60.).child(Center::new(Text::new(label))))
+        GestureDetector::new(SizedBox::square(60.).child(ColoredBox::new(marker_color(label), Center::new(Text::new(label)))))
             .behavior(HitTestBehavior::Opaque)
             .on_tap(on_tap),
     ));
@@ -62,13 +67,12 @@ fn tap(runtime: &mut Runtime) {
     }
 }
 
-fn visible(runtime: &Runtime) -> [bool; 2] {
+fn visible(runtime: &mut Runtime) -> [bool; 2] {
+    let painted = runtime.tree_mut().paint();
     ["X", "Y"].map(|label| {
-        runtime
-            .tree()
-            .semantics()
-            .iter()
-            .any(|(_, node)| node.label.as_deref() == Some(label))
+        painted.commands().iter().any(|command| {
+            matches!(command, PaintCommand::Rect { color, .. } if *color == marker_color(label))
+        })
     })
 }
 
@@ -116,7 +120,7 @@ fn stateful_pages_are_visible_and_retained_at_the_exact_push_and_pop_frames() {
     let [x, y] = ["X", "Y"].map(Into::into);
     draw(&mut runtime, 1);
     let home_element = runtime.tree().element_with_key(&x).unwrap();
-    assert_eq!(visible(&runtime), [true, false]);
+    assert_eq!(visible(&mut runtime), [true, false]);
     assert!(runtime.tree().element_with_key(&y).is_none());
 
     tap(&mut runtime);
@@ -126,29 +130,29 @@ fn stateful_pages_are_visible_and_retained_at_the_exact_push_and_pop_frames() {
         .tree()
         .element_with_key(&y)
         .expect("first frame mounts Y offstage");
-    assert_eq!(visible(&runtime), [true, false]);
+    assert_eq!(visible(&mut runtime), [true, false]);
     for elapsed in [12, 22, 32] {
         draw(&mut runtime, elapsed);
-        assert_eq!(visible(&runtime), [true, true], "push at {elapsed} ms");
+        assert_eq!(visible(&mut runtime), [true, true], "push at {elapsed} ms");
         assert_eq!(runtime.tree().element_with_key(&y), Some(second_element));
     }
 
     draw(&mut runtime, 1032);
-    assert_eq!(visible(&runtime), [false, true]);
+    assert_eq!(visible(&mut runtime), [false, true]);
     assert_eq!(runtime.tree().element_with_key(&x), Some(home_element));
 
     tap(&mut runtime);
     assert_eq!(navigator.current().unwrap().id, home_route);
-    assert_eq!(visible(&runtime), [false, true], "before the next build");
+    assert_eq!(visible(&mut runtime), [false, true], "before the next build");
     draw(&mut runtime, 1033);
     draw(&mut runtime, 1033);
-    assert_eq!(visible(&runtime), [true, true]);
+    assert_eq!(visible(&mut runtime), [true, true]);
     draw(&mut runtime, 1043);
-    assert_eq!(visible(&runtime), [true, true]);
+    assert_eq!(visible(&mut runtime), [true, true]);
     assert_eq!(runtime.tree().element_with_key(&y), Some(second_element));
 
     draw(&mut runtime, 2043);
-    assert_eq!(visible(&runtime), [true, false]);
+    assert_eq!(visible(&mut runtime), [true, false]);
     assert_eq!(runtime.tree().element_with_key(&x), Some(home_element));
     assert!(runtime.tree().element_with_key(&y).is_none());
     assert_eq!([x_builds.get(), y_builds.get()], [1, 1]);

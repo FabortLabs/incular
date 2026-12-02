@@ -334,6 +334,8 @@ pub struct Route {
     #[builder(default, setter(skip))]
     pub(crate) barrier_builder: Option<RouteBarrierBuilder>,
     #[builder(default, setter(skip))]
+    pub(crate) page_barrier: Option<ModalBarrier>,
+    #[builder(default, setter(skip))]
     pub(crate) page_pop_policy: PagePopPolicy,
     #[builder(default, setter(skip))]
     pub(crate) restoration_id: Option<RouteRestorationId>,
@@ -363,6 +365,7 @@ impl Route {
             transition_content_key: None,
             barrier_curve: None,
             barrier_builder: None,
+            page_barrier: None,
             page_pop_policy: PagePopPolicy::default(),
             restoration_id: None,
             page_restoration_key: None,
@@ -455,6 +458,17 @@ impl Route {
     pub fn requests_focus(&self) -> bool {
         self.request_focus
             .unwrap_or(self.general_dialog || matches!(self.presentation, RoutePresentation::Page { .. }))
+    }
+
+    /// The veil this route actually presents, including PageRouteBuilder's
+    /// modal barrier on a page. A transparent color has no ink but retains
+    /// the barrier's input and lifecycle behavior.
+    #[must_use]
+    pub fn modal_barrier(&self) -> Option<&ModalBarrier> {
+        match &self.presentation {
+            RoutePresentation::Page { .. } => self.page_barrier.as_ref(),
+            other => other.barrier(),
+        }
     }
 
     /// Sets the curve for the animated barrier of a popup or modal route.
@@ -582,11 +596,21 @@ pub struct PageRouteBuilder {
     allow_snapshotting: bool,
     #[builder(default, setter(skip))]
     transitions_builder: Option<PageTransitionBuilder>,
+    #[builder(default = default_page_route_barrier(), setter(skip))]
+    barrier: ModalBarrier,
 }
 
 /// Flutter `PageRouteBuilder.transitionDuration` and
 /// `reverseTransitionDuration` default (`widgets/pages.dart:96-97`).
 const DEFAULT_PAGE_TRANSITION_DURATION: Duration = Duration::from_millis(300);
+
+fn default_page_route_barrier() -> ModalBarrier {
+    ModalBarrier {
+        color: Color::TRANSPARENT,
+        dismissible: false,
+        label: None,
+    }
+}
 
 impl PageRouteBuilder {
     #[must_use]
@@ -607,6 +631,7 @@ impl PageRouteBuilder {
             delegated_transition: None,
             allow_snapshotting: true,
             transitions_builder: None,
+            barrier: default_page_route_barrier(),
         }
     }
 
@@ -721,6 +746,28 @@ impl PageRouteBuilder {
         self
     }
 
+    /// Flutter PageRouteBuilder.barrierColor. None is a transparent
+    /// barrier, not a switch that makes input fall through to lower routes.
+    #[must_use]
+    pub fn barrier_color(mut self, color: impl Into<Option<Color>>) -> Self {
+        self.barrier.color = color.into().unwrap_or(Color::TRANSPARENT);
+        self
+    }
+
+    /// Flutter PageRouteBuilder.barrierDismissible (default false).
+    #[must_use]
+    pub fn barrier_dismissible(mut self, dismissible: bool) -> Self {
+        self.barrier.dismissible = dismissible;
+        self
+    }
+
+    /// Accessibility label used by a dismissible page barrier.
+    #[must_use]
+    pub fn barrier_label(mut self, label: impl Into<String>) -> Self {
+        self.barrier.label = Some(label.into());
+        self
+    }
+
     /// Flutter `PageRouteBuilder.maintainState` (default true): a covered
     /// route keeps its state. Applies to page and popup presentations.
     #[must_use]
@@ -776,6 +823,7 @@ impl PageRouteBuilder {
             .transition(transition)
             .presentation(self.presentation);
         route.diagnostic_kind = "PageRouteBuilder";
+        route.page_barrier = Some(self.barrier);
         route.request_focus = self.request_focus;
         route.directional_traversal_edge_behavior = self.directional_traversal_edge_behavior;
         route

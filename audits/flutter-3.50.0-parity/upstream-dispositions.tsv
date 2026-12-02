@@ -8654,4 +8654,4 @@ packages/flutter/test/widgets/inherited_dependencies_test.dart	10	InheritedWidge
 packages/flutter/test/widgets/list_view_misc_test.dart	136	SliverBlockChildListDelegate.estimateMaxScrollOffset hits end	paired-match	upstream-sliver-list-end-estimate.md
 packages/flutter/test/widgets/magnifier_test.dart	45	should render with correct focal point and decoration	paired-mismatch	upstream-editable-magnifier.md#styled-rawmagnifier-golden
 packages/flutter/test/widgets/page_forward_transitions_test.dart	60	Check onstage/offstage handling around transitions	paired-match	upstream-forward-route-transitions.md
-packages/flutter/test/widgets/page_forward_transitions_test.dart	210	Check onstage/offstage handling of barriers around transitions	paired-mismatch	upstream-forward-route-transitions.md
+packages/flutter/test/widgets/page_forward_transitions_test.dart	210	Check onstage/offstage handling of barriers around transitions	paired-match	upstream-forward-route-transitions.md

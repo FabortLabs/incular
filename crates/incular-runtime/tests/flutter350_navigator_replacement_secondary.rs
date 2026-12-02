@@ -4,13 +4,14 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use incular_animation::{AnimationSource, LinearTween};
 use incular_config::{Constraints, TextDirection};
-use incular_core::{InputEvent, Offset, PointerPhase, Size, time::Instant};
+use incular_core::{Color, InputEvent, Offset, PointerPhase, Size, time::Instant};
 use incular_navigation::{
     NavigationEvent, Navigator, PageRouteBuilder, RouteAnimation, RouteRegistry,
 };
+use incular_rendering::PaintCommand;
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{
-    Builder, Center, Directionality, GestureDetector, HitTestBehavior, SizedBox, SlideTransition,
+    Builder, Center, ColoredBox, Directionality, GestureDetector, HitTestBehavior, SizedBox, SlideTransition,
     Text, TextStyle, Widget, internal::Key,
 };
 
@@ -30,6 +31,10 @@ enum Action {
 
 type Recipe = (&'static str, &'static str, Action);
 
+fn marker_color(label: &str) -> Color {
+    Color::rgba(250, label.as_bytes()[0], 173, 255)
+}
+
 fn registry(recipes: &'static [Recipe], slide: bool) -> Rc<RouteRegistry> {
     let registry = Rc::new(RouteRegistry::new());
     registry.set_on_generate_route({
@@ -44,9 +49,10 @@ fn registry(recipes: &'static [Recipe], slide: bool) -> Rc<RouteRegistry> {
                     let registry = registry.clone();
                     GestureDetector::new(
                         SizedBox::expand().child(Center::new(
-                            Widget::from(
+                            Widget::from(ColoredBox::new(
+                                marker_color(label),
                                 Text::new(label).style(TextStyle::default().font_size(16.)),
-                            )
+                            ))
                             .with_key(label),
                         )),
                     )
@@ -207,12 +213,12 @@ impl Host {
             .is_some()
     }
 
-    fn is_visible(&self, label: &str) -> bool {
-        self.runtime
-            .tree()
-            .semantics()
-            .iter()
-            .any(|(_, node)| node.label.as_deref() == Some(label))
+    fn is_visible(&mut self, label: &str) -> bool {
+        // An active page barrier can hide the outgoing page from accessibility
+        // while the page is still painted under the transition.
+        self.runtime.tree_mut().paint().commands().iter().any(|command| {
+            matches!(command, PaintCommand::Rect { color, .. } if *color == marker_color(label))
+        })
     }
 
     fn animation(&self, name: &str) -> RouteAnimation {

@@ -261,3 +261,105 @@ fn a_declared_native_veil_fades_from_no_ink_to_opaque_yellow() {
         "an explicit native popup is not an opaque page"
     );
 }
+
+#[test]
+fn opaque_pages_mount_transparent_barriers_before_inking_the_new_page_barrier() {
+    let build = |name, letter| {
+        PageRouteBuilder::new(name, marker(letter))
+            .maintain_state(false)
+            .transition_duration(TRANSITION)
+            .reverse_transition_duration(TRANSITION)
+    };
+    let mut host = Host::new(build("/", 'A').build());
+    let root = host.navigator.current().unwrap().id;
+    let shown = |outlet: &Rc<RefCell<RouteOutlet>>, runtime: &Runtime, route| {
+        outlet.borrow().mounted_route_barrier(runtime.tree(), route)
+    };
+    let yellow = |paint: &DisplayList| {
+        colors(paint)
+            .into_iter()
+            .find(|c| c.red == 255 && c.green == 255 && c.blue == 0)
+    };
+    let original = shown(&host.outlet, &host.runtime, root).unwrap();
+    assert!(yellow(&host.display).is_none());
+    let next = host
+        .navigator
+        .push(build("/1", 'B').barrier_color(YELLOW).build());
+    assert!(shown(&host.outlet, &host.runtime, next).is_none());
+    assert_eq!(shown(&host.outlet, &host.runtime, root), Some(original));
+
+    host.pump(0);
+    assert_eq!(shown(&host.outlet, &host.runtime, root), Some(original));
+    let incoming = shown(&host.outlet, &host.runtime, next).unwrap();
+    assert!(yellow(&host.display).is_none());
+
+    host.pump(60);
+    assert_eq!(shown(&host.outlet, &host.runtime, next), Some(incoming));
+    assert_eq!(yellow(&host.display).unwrap().alpha, 174);
+    host.pump(1000);
+    assert_eq!(shown(&host.outlet, &host.runtime, next), Some(incoming));
+    assert!(shown(&host.outlet, &host.runtime, root).is_none());
+    assert_eq!(yellow(&host.display), Some(YELLOW));
+    assert_eq!(host.pair(), ("B".into(), "B".into()));
+}
+
+#[test]
+fn a_transparent_page_barrier_blocks_taps_on_the_still_painted_lower_page() {
+    use std::cell::Cell;
+
+    use incular_config::Alignment;
+    use incular_core::{InputEvent, Offset, PointerPhase};
+    use incular_widgets::{Align, GestureDetector, HitTestBehavior, Semantics};
+
+    let taps = Rc::new(Cell::new(0));
+    let home = GestureDetector::new(SizedBox::expand().child(Align::new(
+        Alignment::TOP_LEFT,
+        Semantics::new(marker('A')).label("lower page"),
+    )))
+    .behavior(HitTestBehavior::Opaque)
+    .on_tap({
+        let taps = taps.clone();
+        move || taps.set(taps.get() + 1)
+    });
+    let mut host = Host::new(page("/", home));
+    let tap = |host: &mut Host| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = host.runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(700., 500.),
+            });
+        }
+    };
+    let accessible = |host: &Host, label| {
+        host.runtime
+            .tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some(label))
+    };
+    tap(&mut host);
+    assert_eq!(taps.get(), 1);
+    assert!(accessible(&host, "lower page"));
+
+    let upper = host.navigator.push(page(
+        "/1",
+        Align::new(
+            Alignment::TOP_LEFT,
+            Semantics::new(marker('B')).label("upper page"),
+        ),
+    ));
+    host.pump(0);
+    host.pump(60);
+    assert_eq!(host.labels(false), "AB");
+    assert!(!accessible(&host, "lower page"));
+    assert!(accessible(&host, "upper page"));
+    assert!(
+        host.outlet
+            .borrow()
+            .mounted_route_barrier(host.runtime.tree(), upper)
+            .is_some()
+    );
+    tap(&mut host);
+    assert_eq!(taps.get(), 1);
+    assert_eq!(host.navigator.current().unwrap().id, upper);
+}
