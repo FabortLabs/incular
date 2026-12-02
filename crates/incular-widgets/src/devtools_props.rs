@@ -5,7 +5,7 @@
 //! the DevTools wire; sensitive content is excluded at the source.
 
 use crate::devtools_edit::{
-    ALIGNMENTS, CROSS_AXIS_ALIGNMENTS, MAIN_AXIS_ALIGNMENTS, MAIN_AXIS_SIZES, alignment_name,
+    ALIGNMENTS, CROSS_AXIS_ALIGNMENTS, FLEX_FITS, MAIN_AXIS_ALIGNMENTS, MAIN_AXIS_SIZES, alignment_name,
 };
 use crate::tree::WidgetKind;
 use crate::util::truncate;
@@ -208,6 +208,14 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             ));
             out.push(number("spacing", *spacing, 0., 200., 1.));
             out.push(prop("childCount", DebugValue::Uint(children.len() as u64)));
+        }
+        WidgetKind::Flexible { flex, fit, .. } => {
+            let mut factor = editable("flexFactor", DebugValue::Uint(u64::from(*flex)));
+            factor.min = Some(0.);
+            factor.max = Some(f64::from(u32::MAX));
+            factor.step = Some(1.);
+            out.push(factor);
+            out.push(choice("flexFit", format!("{fit:?}"), FLEX_FITS));
         }
         WidgetKind::Wrap {
             axis,

@@ -8595,3 +8595,6 @@ packages/flutter/test/widgets/widget_inspector_test.dart	5503	ext.flutter.inspec
 packages/flutter/test/widgets/widget_inspector_test.dart	5547	ext.flutter.inspector.getLayoutExplorerNode for RenderView	paired-mismatch	upstream-widget-inspector-geometry.md#root-and-nested-layout-queries
 packages/flutter/test/widgets/widget_inspector_test.dart	5730	ext.flutter.inspector.getLayoutExplorerNode does not throw StackOverflowError	paired-mismatch	upstream-widget-inspector-geometry.md#root-and-nested-layout-queries
 packages/flutter/test/widgets/widget_inspector_test.dart	5752	ext.flutter.inspector.getLayoutExplorerNode, on a deeply nested widget, does not throw StackOverflowError	paired-match	upstream-widget-inspector-geometry.md#root-and-nested-layout-queries
+packages/flutter/test/widgets/widget_inspector_test.dart	5594	ext.flutter.inspector.setFlexFit	paired-match	upstream-widget-inspector-geometry.md#layout-explorer-edits-fit-weight-and-alignment
+packages/flutter/test/widgets/widget_inspector_test.dart	5630	ext.flutter.inspector.setFlexFactor	paired-match	upstream-widget-inspector-geometry.md#layout-explorer-edits-fit-weight-and-alignment
+packages/flutter/test/widgets/widget_inspector_test.dart	5666	ext.flutter.inspector.setFlexProperties	paired-mismatch	upstream-widget-inspector-geometry.md#layout-explorer-edits-fit-weight-and-alignment

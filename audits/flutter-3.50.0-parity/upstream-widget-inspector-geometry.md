@@ -276,3 +276,28 @@ font metrics. All three focused checks passed.
 cargo test --locked --offline -j1 -p incular-widgets --features devtools \
   --test flutter350_widget_inspector_layout_depth -- --test-threads=1
 ```
+
+## Layout Explorer edits fit, weight and alignment
+
+Pinned :5594, :5630 and :5666 passed. The native Inspector formerly
+rejected both the fit and factor edits. Through the retained edit path,
+loose-to-tight now expands the same 14 px child to its measured 786 px
+allocation and moves its sibling to x = 786; revert restores the 14 px
+width. Changing the selected factor from 1 to 3 divides an 800 px row
+600/200 instead of 400/400. The edit keeps both keyed identities through
+a parent builder rebuild. Negative, fractional and overflowing weights
+are rejected without changing the retained result.
+
+The alignment companion changes both properties before the next layout:
+the same child moves from the left/center of the row to x = 386, y = 0
+and retains its size. Incular applies two typed property edits rather
+than Flutter's one compound service method. The fit and weight apply
+through the Inspector's ordinary choice and integer editors.
+
+The three focused targets passed 30 native tests.
+
+```sh
+cargo test --locked --offline -j1 -p incular-widgets --features devtools \
+  --test devtools_edit --test devtools --test flutter350_widget_inspector_layout_depth \
+  -- --test-threads=1
+```

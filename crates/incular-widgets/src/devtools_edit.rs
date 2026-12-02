@@ -8,7 +8,7 @@
 
 use crate::tree::WidgetKind;
 use incular_config::{
-    Alignment, Constraints, CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize,
+    Alignment, Constraints, CrossAxisAlignment, EdgeInsets, FlexFit, MainAxisAlignment, MainAxisSize,
 };
 use incular_core::Color;
 use incular_devtools_protocol::DebugValue;
@@ -36,6 +36,7 @@ pub(crate) const MAIN_AXIS_ALIGNMENTS: &[&str] = &[
 pub(crate) const CROSS_AXIS_ALIGNMENTS: &[&str] =
     &["Start", "End", "Center", "Stretch", "Baseline"];
 pub(crate) const MAIN_AXIS_SIZES: &[&str] = &["Min", "Max"];
+pub(crate) const FLEX_FITS: &[&str] = &["Loose", "Tight"];
 pub(crate) const ALIGNMENTS: &[&str] = &[
     "TopLeft",
     "TopCenter",
@@ -275,6 +276,22 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
             },
             "crossAxisAlignment",
         ) => set(cross_axis_alignment, parse_cross_axis(enum_name(value)?)?),
+        (WidgetKind::Flexible { fit, .. }, "flexFit") => {
+            let next = match enum_name(value)? {
+                "Loose" => FlexFit::Loose,
+                "Tight" => FlexFit::Tight,
+                _ => return None,
+            };
+            set(fit, next)
+        }
+        (WidgetKind::Flexible { flex, .. }, "flexFactor") => {
+            let next = match value {
+                DebugValue::Uint(value) => u32::try_from(*value).ok()?,
+                DebugValue::Int(value) => u32::try_from(*value).ok()?,
+                _ => return None,
+            };
+            set(flex, next)
+        }
         (WidgetKind::Flex { main_axis_size, .. }, "mainAxisSize") => {
             set(main_axis_size, parse_main_size(enum_name(value)?)?)
         }

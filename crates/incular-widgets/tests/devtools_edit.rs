@@ -391,3 +391,171 @@ fn stale_ids_and_read_only_properties_are_rejected() {
         DevEdit::Rejected
     );
 }
+
+/// Flutter widget_inspector_test.dart:5594.
+#[test]
+fn flex_fit_edit_tightens_the_retained_child_without_remounting() {
+    use incular_devtools_protocol::{FlexParentData, FlexParentFit};
+    use incular_widgets::{Flexible, Row, SizedBox, TextDirection};
+
+    let child = Widget::from(SizedBox::new().width(14.).height(14.)).with_key("fit-child");
+    let slot = Widget::from(Flexible::new(child)).with_key("fit-slot");
+    let fixed = Widget::from(SizedBox::new().width(14.).height(14.)).with_key("fixed");
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Row::new([slot, fixed])
+            .text_direction(TextDirection::Ltr)
+            .into(),
+    )
+    .unwrap();
+    let view = Size::new(800., 600.);
+    relayout(&mut tree, view);
+    let slot = tree.element_with_key(&"fit-slot".into()).unwrap();
+    let child = tree.element_with_key(&"fit-child".into()).unwrap();
+    let slot_id = dev_id(&tree, slot);
+    let fixed = tree.element_with_key(&"fixed".into()).unwrap();
+    assert_eq!(tree.element_bounds(child).unwrap().size.width, 14.);
+    assert_eq!(tree.element_bounds(fixed).unwrap().origin.x, 14.);
+
+    assert_eq!(
+        edit(&mut tree, slot, "flexFit", DebugValue::Enum("Tight".into())),
+        DevEdit::Applied,
+    );
+    relayout(&mut tree, view);
+    assert_eq!(tree.element_with_key(&"fit-child".into()), Some(child));
+    assert_eq!(tree.element_bounds(child).unwrap().size.width, 786.);
+    assert_eq!(tree.element_bounds(fixed).unwrap().origin.x, 786.);
+    let details = tree
+        .devtools_node_details(slot, slot_id, DevWindowId::new(1, 1))
+        .unwrap();
+    assert_eq!(
+        details.layout.unwrap().parent_flex,
+        Some(FlexParentData {
+            factor: 1,
+            fit: FlexParentFit::Tight
+        }),
+    );
+    assert_eq!(
+        tree.devtools_revert_property(slot_id, "flexFit", &DebugValue::Enum("Loose".into())),
+        DevEdit::Applied,
+    );
+    relayout(&mut tree, view);
+    assert_eq!(tree.element_bounds(child).unwrap().size.width, 14.);
+}
+
+/// Flutter widget_inspector_test.dart:5630, plus an actual weighted sibling.
+#[test]
+fn flex_factor_edit_reallocates_a_tight_row_and_rejects_invalid_values() {
+    use incular_widgets::{Builder, Flexible, Row, SizedBox, TextDirection};
+
+    let scene = || {
+        let child = Widget::from(SizedBox::new().height(14.)).with_key("weighted-child");
+        let weight = Widget::from(Flexible::new(child).tight()).with_key("weighted-slot");
+        let wrapper = Builder::new(move |_| weight.clone());
+        let remainder =
+            Widget::from(Flexible::new(SizedBox::new().height(14.)).tight()).with_key("remainder");
+        Row::new([Widget::from(wrapper), remainder])
+            .text_direction(TextDirection::Ltr)
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene()).unwrap();
+    let view = Size::new(800., 600.);
+    relayout(&mut tree, view);
+    let slot = tree.element_with_key(&"weighted-slot".into()).unwrap();
+    let child = tree.element_with_key(&"weighted-child".into()).unwrap();
+    let remainder = tree.element_with_key(&"remainder".into()).unwrap();
+    assert_eq!(tree.element_bounds(child).unwrap().size.width, 400.);
+
+    assert_eq!(
+        edit(&mut tree, slot, "flexFactor", DebugValue::Uint(3)),
+        DevEdit::Applied,
+    );
+    relayout(&mut tree, view);
+    assert_eq!(tree.element_bounds(child).unwrap().size.width, 600.);
+    assert_eq!(tree.element_bounds(remainder).unwrap().size.width, 200.);
+    assert_eq!(tree.element_bounds(remainder).unwrap().origin.x, 600.);
+
+    for value in [
+        DebugValue::Int(-1),
+        DebugValue::Uint(u64::MAX),
+        DebugValue::Float(1.5),
+    ] {
+        assert_eq!(
+            edit(&mut tree, slot, "flexFactor", value),
+            DevEdit::Rejected
+        );
+    }
+    tree.update(root, scene()).unwrap();
+    relayout(&mut tree, view);
+    assert_eq!(tree.element_with_key(&"weighted-slot".into()), Some(slot));
+    assert_eq!(tree.element_with_key(&"weighted-child".into()), Some(child));
+    assert_eq!(
+        property(&tree, slot, "flexFactor").value,
+        DebugValue::Uint(3)
+    );
+    assert_eq!(tree.element_bounds(child).unwrap().size.width, 600.);
+}
+
+/// Flutter widget_inspector_test.dart:5666. Incular sends two typed edits
+/// before the next frame instead of Dart's compound VM service method.
+#[test]
+fn editing_both_row_alignments_before_the_next_layout_preserves_the_child() {
+    use incular_widgets::{Flexible, Row, SizedBox, TextDirection};
+
+    let moving = Widget::from(SizedBox::new().width(14.).height(14.)).with_key("moving");
+    let row = Row::new([
+        Widget::from(Flexible::new(moving)),
+        Widget::from(SizedBox::new().width(14.).height(28.)),
+    ])
+    .text_direction(TextDirection::Ltr);
+    let mut tree = WidgetTree::new();
+    let row = tree.mount(row.into()).unwrap();
+    let viewport = Size::new(800., 600.);
+    relayout(&mut tree, viewport);
+    let moving = tree.element_with_key(&"moving".into()).unwrap();
+    assert_eq!(
+        property(&tree, row, "mainAxisAlignment").value,
+        DebugValue::Enum("Start".into())
+    );
+    assert_eq!(
+        property(&tree, row, "crossAxisAlignment").value,
+        DebugValue::Enum("Center".into())
+    );
+    let before = tree.element_bounds(moving).unwrap();
+    assert_eq!(before.origin.x, 0.);
+    assert!(before.origin.y > 0.);
+
+    assert_eq!(
+        edit(
+            &mut tree,
+            row,
+            "mainAxisAlignment",
+            DebugValue::Enum("Center".into())
+        ),
+        DevEdit::Applied,
+    );
+    assert_eq!(
+        edit(
+            &mut tree,
+            row,
+            "crossAxisAlignment",
+            DebugValue::Enum("Start".into())
+        ),
+        DevEdit::Applied,
+    );
+    relayout(&mut tree, viewport);
+    assert_eq!(tree.element_with_key(&"moving".into()), Some(moving));
+    let after = tree.element_bounds(moving).unwrap();
+    assert_eq!(after.origin.x, 386.);
+    assert_eq!(after.origin.y, 0.);
+    assert_eq!(after.size, before.size);
+    assert_eq!(
+        property(&tree, row, "mainAxisAlignment").value,
+        DebugValue::Enum("Center".into())
+    );
+    assert_eq!(
+        property(&tree, row, "crossAxisAlignment").value,
+        DebugValue::Enum("Start".into())
+    );
+}
