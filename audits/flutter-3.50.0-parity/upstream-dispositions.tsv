@@ -8404,4 +8404,4 @@ packages/flutter/test/widgets/async_lifecycle_test.dart	66	async didUpdateWidget
 packages/flutter/test/widgets/build_scope_test.dart	134	Legal times for setState	partial-match	upstream-build-scope-lifecycle.md
 packages/flutter/test/widgets/build_scope_test.dart	161	Setting parent state during build is forbidden	paired-mismatch	upstream-build-scope-lifecycle.md
 packages/flutter/test/widgets/build_scope_test.dart	167	Setting state during dispose is forbidden	partial-match	upstream-build-scope-lifecycle.md
-packages/flutter/test/widgets/build_scope_test.dart	179	Dirty element list sort order	reference-ran-incular-open	upstream-build-scope-lifecycle.md
+packages/flutter/test/widgets/build_scope_test.dart	179	Dirty element list sort order	paired-match	upstream-build-scope-lifecycle.md

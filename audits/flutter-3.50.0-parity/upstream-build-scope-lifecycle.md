@@ -23,8 +23,11 @@ All four originals in `widgets/build_scope_test.dart` and both in
   after their owner detaches, including delayed closures that would mutate
   state, but there is no app-overridable StatefulBuilder destructor
   matching the original Dart self-mutation during `dispose()`.
-- **BuildScope :179:** reference has run; exact reciprocal global-key
-  move coverage is separate from this lifecycle fix.
+- **BuildScope :179:** with both outer and inner states dirty, two
+  globally keyed branches swap ancestor/descendant depth before the next
+  layout. Both real build stamps change, both element/render identities
+  remain intact, and neither branch retains a stale parent direction.
+  The native exact nested scenario passes without a production change.
 - **Async lifecycle :55 and :66:** both Dart hooks reject a returned
   Future at runtime. Standalone Rust controls compiled against the actual
   widget crate for a synchronous mount observer and synchronous setter.
