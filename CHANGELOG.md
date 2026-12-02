@@ -788,6 +788,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A StatefulBuilder can update its own state synchronously while building
+  without scheduling a redundant rebuild.
+
 - Debug layouts now report conflicting Positioned writers and incompatible
   Stack/Flex parents instead of silently ignoring their positioning data.
 

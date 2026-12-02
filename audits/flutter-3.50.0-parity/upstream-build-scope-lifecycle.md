@@ -1,0 +1,36 @@
+# Stateful build scope and lifecycle hooks
+
+All four originals in `widgets/build_scope_test.dart` and both in
+`widgets/async_lifecycle_test.dart` passed on pinned Flutter 3.50.0.
+
+- **BuildScope :134:** the same visible mount/flip sequence checks build
+  counts 0 → 1 → 2 → 2 → 3 → 3 → 3. A native build that calls its own
+  setter was building again on a quiet frame (4, not 3). Its synchronous
+  callback now runs without requeuing that same builder while it is active.
+  A pinned supplemental widget test confirms a self-update from width 4
+  to 8 is visible during the build, no second build is scheduled, and a
+  later external update to 12 is still delivered exactly once. This is a
+  partial pairing because Dart's separate initState/didUpdateWidget hooks
+  are not part of the native functional builder API.
+- **BuildScope :161:** a child calling its mounted parent's empty setter
+  during build is rejected in Flutter. Incular currently accepts the
+  request, executes the closure once and rebuilds the parent. The native
+  test prevents incidental repetition and checks that the parent actually
+  rebuilds. This is an open paired difference, not addressed by suppressing
+  redundant *self* notifications. Legal descendant updates in existing box
+  and sliver builder GlobalKey handoffs still work.
+- **BuildScope :167:** partial. Rust setters already reject late calls
+  after their owner detaches, including delayed closures that would mutate
+  state, but there is no app-overridable StatefulBuilder destructor
+  matching the original Dart self-mutation during `dispose()`.
+- **BuildScope :179:** reference has run; exact reciprocal global-key
+  move coverage is separate from this lifecycle fix.
+- **Async lifecycle :55 and :66:** both Dart hooks reject a returned
+  Future at runtime. Standalone Rust controls compiled against the actual
+  widget crate for a synchronous mount observer and synchronous setter.
+  Substituting an async block was rejected in both cases by the unit return
+  contract. These are partial comparisons, since a mount observer and a
+  state setter do not expose the exact Dart virtual hooks.
+
+Fourteen focused native lifecycle, retained layout, inherited state, and
+GlobalKey handoff tests passed after the fix.
