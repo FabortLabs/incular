@@ -252,3 +252,27 @@ have a Flutter-style non-rendering ViewCollection to instantiate empty,
 or a switch between deprecated and newly allocated engine pipeline
 owners. The pinned runApp :18 was rechecked without changing its
 previous partial disposition.
+
+## Binding entry points and adopting a root
+
+All six pinned `widgets/multi_view_binding_test.dart` fixtures passed.
+One native Application entry point accepts a bare painted root and an
+explicit View scope. Both produce a real 800 × 600 child in the primary
+window, with the explicit ID visible to that child. The enclosing native
+render tree has no independent engine RenderView/PipelineOwner owned by
+a Dart binding, and nesting the native View does not create a second
+window. This pairs the root-ownership and explicit-view cases :11,
+:41 and :70 as architecture differences.
+
+For :25, a native Runtime already holding the explicit view is adopted
+into an Application. It paints the original child without remounting
+its state, retains both root and child element IDs and the render
+object, and preserves the explicit view ID when inspected after
+extracting the same runtime again. Flutter instead attaches a new
+RootWidget to an existing BuildOwner. This is a paired difference.
+
+:58 and :75 remain reference-only. Incular exposes no distinct
+Flutter-style runWidget entry point requiring a View and cannot fire
+it with an empty ViewCollection. A valid single native host root is
+not evidence of either contract. All 23 selected native root and
+multi-window tests passed.

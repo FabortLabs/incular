@@ -571,3 +571,78 @@ fn a_global_key_from_a_closing_side_view_remounts_in_the_parent_tree() {
         "the source dropped and its destination mounted once"
     );
 }
+
+#[test]
+fn one_application_entry_point_presents_bare_and_explicit_view_roots() {
+    use incular_core::time::Instant;
+    use incular_runtime::Application;
+
+    for explicit in [false, true] {
+        let color = Widget::from(ColoredBox::empty(SAMPLE)).with_key("owned paint");
+        let root = if explicit {
+            View::new(SECONDARY, color).into()
+        } else {
+            color
+        };
+        let mut app = Application::new(move |_| root.clone()).unwrap();
+        let primary = app.primary_window();
+        assert_eq!(app.active_window_ids(), [primary]);
+        let (list, _) = app
+            .run_window_frame_at(primary, Constraints::tight(BOUNDS), Instant::now())
+            .unwrap()
+            .unwrap();
+        paint_is_live(&list);
+
+        let runtime = app.into_runtime();
+        let tree = runtime.tree();
+        let child = tree.element_with_key(&"owned paint".into()).unwrap();
+        let mut ancestor = child;
+        while let Some(parent) = tree.parent(ancestor) {
+            ancestor = parent;
+        }
+        assert_eq!(Some(ancestor), tree.root());
+        assert_eq!(tree.element_layout_size(child), Some(BOUNDS));
+        if explicit {
+            assert_eq!(scoped(&runtime, child), Some(SECONDARY));
+        }
+        tree.verify_invariants().unwrap();
+    }
+}
+
+#[test]
+fn manually_adopting_the_attached_native_root_does_not_remount_its_child() {
+    use incular_core::time::Instant;
+    use incular_runtime::Application;
+    use std::{cell::Cell, rc::Rc};
+
+    let mounted = Rc::new(Cell::new(0));
+    let observed = Widget::with_mounted_value(
+        {
+            let mounted = mounted.clone();
+            move || mounted.set(mounted.get() + 1)
+        },
+        |_, _| Widget::from(ColoredBox::empty(SAMPLE)).with_key("adopted paint"),
+    );
+    let mut runtime = Runtime::new(View::new(SECONDARY, observed).into()).unwrap();
+    paint_is_live(&frame(&mut runtime));
+    let key = "adopted paint".into();
+    let root = runtime.tree().root();
+    let child = runtime.tree().element_with_key(&key).unwrap();
+    let render = runtime.tree().render_id(child);
+    assert_eq!(mounted.get(), 1);
+
+    let mut app = Application::from_runtime(runtime, |_| {});
+    let primary = app.primary_window();
+    let (list, _) = app
+        .run_window_frame_at(primary, Constraints::tight(BOUNDS), Instant::now())
+        .unwrap()
+        .unwrap();
+    paint_is_live(&list);
+    let runtime = app.into_runtime();
+    assert_eq!(mounted.get(), 1);
+    assert_eq!(runtime.tree().root(), root);
+    assert_eq!(runtime.tree().element_with_key(&key), Some(child));
+    assert_eq!(runtime.tree().render_id(child), render);
+    assert_eq!(scoped(&runtime, child), Some(SECONDARY));
+    runtime.tree().verify_invariants().unwrap();
+}

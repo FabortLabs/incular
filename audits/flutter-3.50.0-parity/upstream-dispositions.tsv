@@ -8700,3 +8700,13 @@ packages/flutter/test/widgets/framework_test.dart	2052	reparenting Element to an
 packages/flutter/test/widgets/framework_test.dart	2089	Calling scheduleBuildFor on an Element already in dirty list throws	paired-mismatch	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
 packages/flutter/test/widgets/framework_test.dart	2109	widget is not active if throw in deactivated	reference-ran-incular-open	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
 packages/flutter/test/widgets/framework_test.dart	2130	widget is not active if throw in activated	reference-ran-incular-open	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
+packages/flutter/test/widgets/multi_view_binding_test.dart	11	runApp uses deprecated pipelineOwner and renderView	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
+packages/flutter/test/widgets/multi_view_binding_test.dart	25	can manually attach RootWidget to build owner	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
+packages/flutter/test/widgets/multi_view_binding_test.dart	41	runApp throws if given a View	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
+packages/flutter/test/widgets/multi_view_binding_test.dart	58	runWidget throws if not given a View	reference-ran-incular-open	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
+packages/flutter/test/widgets/multi_view_binding_test.dart	70	runWidget does not throw if given a View	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
+packages/flutter/test/widgets/multi_view_binding_test.dart	75	can call runWidget with an empty ViewCollection	reference-ran-incular-open	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
+packages/flutter/test/widgets/texture_test.dart	10	Texture with freeze set to true	reference-ran-incular-open	upstream-external-texture-widget.md
+packages/flutter/test/widgets/texture_test.dart	37	Texture with default FilterQuality	reference-ran-incular-open	upstream-external-texture-widget.md
+packages/flutter/test/widgets/texture_test.dart	64	Texture with FilterQuality.none	reference-ran-incular-open	upstream-external-texture-widget.md
+packages/flutter/test/widgets/texture_test.dart	93	Texture with FilterQuality.low	reference-ran-incular-open	upstream-external-texture-widget.md
