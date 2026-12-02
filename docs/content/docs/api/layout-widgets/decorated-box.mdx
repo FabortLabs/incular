@@ -5,7 +5,9 @@ icon: PaintBucket
 ---
 
 [`DecoratedBox`](/docs/api/layout-widgets/decorated-box) paints background/border around its child without clipping
-(pair with an explicit clip widget when needed).
+(pair with an explicit clip widget when needed). It paints behind the child
+by default. Use `DecoratedBox::empty()` when there is no child. Without a
+child or explicit size it takes the smallest size allowed by its parent.
 
 ```rust
 use incular::prelude::*;
@@ -37,9 +39,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 <TypeTable
   type={{
     child: {
-      description: 'Decorated content',
-      type: <a className="underline" href="/docs/api/layout-widgets/widget">Widget</a>,
-      default: 'required',
+      description: 'Optional decorated content',
+      type: <>Option&lt;<a className="underline" href="/docs/api/layout-widgets/widget">Widget</a>&gt;</>,
+      default: 'None with empty()',
     },
     size: {
       description: 'Fixed size; None shrink-wraps',

@@ -91,6 +91,7 @@ pub(crate) fn install_listener(
         | WidgetKind::ClipRRect { child, .. }
         | WidgetKind::FittedBox { child, .. }
         | WidgetKind::Colored { child, .. }
+        | WidgetKind::Decorated { child, .. }
         | WidgetKind::Limited { child, .. }
         | WidgetKind::Placeholder { child, .. }
         | WidgetKind::Fractional { child, .. }
@@ -109,7 +110,6 @@ pub(crate) fn install_listener(
         | WidgetKind::SelectionListener { child, .. }
         | WidgetKind::IndexedSemantics { child, .. }
         | WidgetKind::SemanticsDebugger { child, .. }
-        | WidgetKind::Decorated { child, .. }
         | WidgetKind::Baseline { child, .. }
         | WidgetKind::RepaintBoundary { child, .. }
         | WidgetKind::AnimationTicker { child, .. }

@@ -2634,8 +2634,8 @@ impl WidgetKind {
             WidgetKind::Decorated { child, .. } => (
                 WidgetType::Decorated,
                 Visual,
-                Single,
-                WidgetChildren::Single(child),
+                Optional,
+                WidgetChildren::Optional(child.as_ref()),
             ),
             WidgetKind::Banner { child, .. } => (
                 WidgetType::Banner,

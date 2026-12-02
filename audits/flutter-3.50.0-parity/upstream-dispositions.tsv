@@ -8374,3 +8374,8 @@ packages/flutter/test/widgets/framework_test.dart	1794	LayerLink can be swapped 
 packages/flutter/test/widgets/framework_test.dart	1284	MultiChildRenderObjectElement.children	paired-match	upstream-align-sized-box.md#retained-child-slots-on-multi-child-updates
 packages/flutter/test/widgets/framework_test.dart	1979	MultiChildRenderObjectElement.updateChildren test	paired-match	upstream-align-sized-box.md#retained-child-slots-on-multi-child-updates
 packages/flutter/test/widgets/framework_test.dart	1684	Can create BuildOwner that does not interfere with pointer router or raw key event handler	paired-match	upstream-pointer-router.md#an-independent-build-owner-does-not-replace-input-routes
+packages/flutter/test/widgets/render_object_widget_test.dart	73	RenderObjectWidget smoke test	paired-match	upstream-render-object-decorated-box.md
+packages/flutter/test/widgets/render_object_widget_test.dart	93	RenderObjectWidget can add and remove children	partial-match	upstream-render-object-decorated-box.md
+packages/flutter/test/widgets/render_object_widget_test.dart	170	Detached render tree is intact	paired-mismatch	upstream-render-object-decorated-box.md
+packages/flutter/test/widgets/render_object_widget_test.dart	209	Can watch inherited widgets	paired-match	upstream-render-object-decorated-box.md
+packages/flutter/test/widgets/render_object_widget_test.dart	235	RenderObject not visiting children provides helpful error message	reference-ran-incular-open	upstream-render-object-decorated-box.md

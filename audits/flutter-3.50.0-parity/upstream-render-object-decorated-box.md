@@ -1,0 +1,21 @@
+# DecoratedBox render ownership and paint
+
+All five original registrations in
+`packages/flutter/test/widgets/render_object_widget_test.dart` passed
+on pinned Flutter 3.50.0.
+
+| Registration | Native evidence |
+| --- | --- |
+| :73 | A childless DecoratedBox has a real decorated render and no child. Updating the decor retains the same render. Native color controls verify actual background paint and no implicit border. |
+| :93 | The same parent render survives the six direct, wrapped and empty child configurations. A wrapped nested decoration paints after its parent, and removal retires its stale element identity and paint. Partial: Flutter's stateless wrappers do not introduce a render-object parent; Incular's Builder uses a retained proxy. |
+| :170 | The parent stays mounted while its removed descendant render IDs stop resolving in both directions. This is an intentional lifetime difference: Dart references can still inspect the old detached subtree, while Incular exposes generational handles tied to the live tree. |
+| :209 | A mounted Builder reads inherited orientation and changes a childless decoration from green at 400×300 to blue at 300×400, without replacing that render or emitting a border. Incular's dependency lives at the Builder rather than a Dart render-widget subclass. |
+| :235 | Reference-only. The original custom RenderObject intentionally skips its child during visitor traversal. Incular's compact decorated renderer has a framework-owned child slot and does not expose that overridable visitor. |
+
+`DecoratedBox::empty()` supplies the real optional slot without
+requiring an authored filler. The existing full painting path uses a
+layout-only size anchor when it has no actual content; explicit
+foreground paint is exercised at 30×20. These comparisons inspect the
+rendered display list and retained identity, not a WGPU bitmap.
+
+All 26 focused Incular render, decoration, container, and hit tests passed.

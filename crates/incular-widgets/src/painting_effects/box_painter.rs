@@ -900,7 +900,7 @@ fn decorated_with_source(
         None,
         None,
         CornerRadii::ZERO,
-        stack.into(),
+        Some(stack.into()),
         Some(hit_decoration),
     )
 }

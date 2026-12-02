@@ -724,7 +724,7 @@ pub mod icons {
 /// child.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DecoratedBox {
-    child: Widget,
+    child: Option<Widget>,
     size: Option<Size>,
     background: Option<Brush>,
     border: Option<Border>,
@@ -737,16 +737,30 @@ pub struct DecoratedBox {
 impl DecoratedBox {
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
+        Self::empty().child(child)
+    }
+
+    /// A decorated box with no child. Without an explicit size it uses the
+    /// smallest size allowed by its constraints, like Flutter.
+    #[must_use]
+    pub const fn empty() -> Self {
         Self {
-            child: child.into(),
+            child: None,
             size: None,
             background: None,
             border: None,
-            radius: CornerRadii::default(),
+            radius: CornerRadii::ZERO,
             decoration: None,
             position: crate::DecorationPosition::Background,
         }
     }
+    /// Supplies the optional widget painted behind or in front of the decoration.
+    #[must_use]
+    pub fn child(mut self, child: impl Into<Widget>) -> Self {
+        self.child = Some(child.into());
+        self
+    }
+
     /// Flutter `DecoratedBox.position` for the decoration given with
     /// [`DecoratedBox::decoration`]. Defaults to
     /// [`DecorationPosition::Background`](crate::DecorationPosition::Background).
@@ -837,13 +851,15 @@ impl From<DecoratedBox> for Widget {
             && (value.position == crate::DecorationPosition::Foreground
                 || decoration.needs_full_painter())
         {
-            let child = match value.size {
-                Some(size) => crate::SizedBox::new()
-                    .width(size.width)
-                    .height(size.height)
-                    .child(value.child)
-                    .into(),
-                None => value.child,
+            let child = match (value.size, value.child) {
+                (Some(size), child) => {
+                    crate::SizedBox::from_dimensions(Some(size.width), Some(size.height), child)
+                        .into()
+                }
+                (None, Some(child)) => child,
+                // The full painter uses a stack sized by its non-positioned
+                // content. A zero-size layout anchor supplies its empty case.
+                (None, None) => crate::SizedBox::new().into(),
             };
             return crate::painting_effects::decorated(
                 value

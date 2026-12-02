@@ -693,7 +693,7 @@ impl Widget {
         radius: CornerRadii,
         child: Widget,
     ) -> Self {
-        Self::decorated_with_hit(size, background, border, radius, child, None)
+        Self::decorated_with_hit(size, background, border, radius, Some(child), None)
     }
 
     pub(crate) fn decorated_with_hit(
@@ -701,7 +701,7 @@ impl Widget {
         background: Option<Brush>,
         border: Option<Border>,
         radius: CornerRadii,
-        child: Widget,
+        child: Option<Widget>,
         hit_decoration: Option<Rc<crate::BoxDecoration>>,
     ) -> Self {
         Self::decorated_with_geometry(
@@ -714,7 +714,7 @@ impl Widget {
         background: Option<Brush>,
         border: Option<Border>,
         radius: CornerRadii,
-        child: Widget,
+        child: Option<Widget>,
         hit_decoration: Option<DecorationHitGeometry>,
     ) -> Self {
         Self::from_node(WidgetNode {

@@ -820,7 +820,7 @@ pub(crate) enum WidgetKind {
         border: Option<Border>,
         radius: CornerRadii,
         hit_decoration: Option<DecorationHitGeometry>,
-        child: Widget,
+        child: Option<Widget>,
     },
     Banner {
         message: String,

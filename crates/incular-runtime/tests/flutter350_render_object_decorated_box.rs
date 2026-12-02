@@ -1,0 +1,194 @@
+//! Flutter 3.50.0 render_object_widget_test.dart: real decorated render lifecycle.
+
+use incular_config::{Constraints, RuntimeEnvironment};
+use incular_core::{Color, Size};
+use incular_rendering::{Brush, DisplayList, PaintCommand};
+use incular_runtime::Runtime;
+use incular_widgets::{
+    BoxDecoration, Builder, DecoratedBox, MediaQuery, Orientation, Widget,
+    internal::{Key, RenderKind},
+};
+
+const PARENT: u64 = 1;
+const CHILD: u64 = 2;
+const GREEN: Color = Color::rgba(0, 255, 0, 255);
+const BLUE: Color = Color::rgba(0, 0, 255, 255);
+const RED: Color = Color::rgba(255, 0, 0, 255);
+
+fn decoration(color: Color) -> DecoratedBox {
+    DecoratedBox::empty().decoration(BoxDecoration::new().color(color))
+}
+
+fn layout(runtime: &mut Runtime) -> DisplayList {
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap()
+        .0
+}
+
+fn fills(frame: &DisplayList) -> Vec<Color> {
+    let mut colors = Vec::new();
+    for command in frame.commands() {
+        match command {
+            PaintCommand::RRect {
+                brush: Brush::Solid(color),
+                ..
+            } if [RED, BLUE, GREEN].contains(color) => {
+                colors.push(*color);
+            }
+            PaintCommand::Rect { color, .. } if [RED, BLUE, GREEN].contains(color) => {
+                colors.push(*color);
+            }
+            PaintCommand::Border { .. } => panic!("a fill-only decoration must not paint a border"),
+            _ => {}
+        }
+    }
+    colors
+}
+
+#[test]
+fn a_childless_decorated_render_keeps_its_identity_across_background_updates() {
+    let make = |color| Widget::from(decoration(color)).with_key(PARENT);
+    let mut runtime = Runtime::new(make(RED)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let source = runtime.tree().render_id(root).unwrap();
+    for color in [RED, BLUE] {
+        runtime.schedule_update(root, make(color)).unwrap();
+        assert_eq!(fills(&layout(&mut runtime)), [color]);
+        let tree = runtime.tree();
+        assert_eq!(tree.render_id(root), Some(source));
+        assert!(tree.children(root).unwrap().is_empty());
+        let Some(RenderKind::Decorated { background, .. }) = tree.render_object_kind(source) else {
+            panic!("a real decorated render is required");
+        };
+        assert_eq!(*background, Some(Brush::Solid(color)));
+    }
+}
+
+#[test]
+fn a_retained_decorated_parent_adds_and_removes_real_children() {
+    let make = |wrappers| {
+        let parent = decoration(RED);
+        let Some(wrappers) = wrappers else {
+            return Widget::from(parent).with_key(PARENT);
+        };
+        let mut branch = Widget::from(decoration(BLUE)).with_key(CHILD);
+        for _ in 0..wrappers {
+            let inner = branch;
+            branch = Builder::new(move |_| inner.clone()).into();
+        }
+        Widget::from(parent.child(branch)).with_key(PARENT)
+    };
+    let mut runtime = Runtime::new(make(Some(0))).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let parent_render = runtime.tree().render_id(root).unwrap();
+    let mut previous_removed = None;
+    for wrappers in [Some(0), Some(1), Some(0), None, Some(2), None] {
+        runtime.schedule_update(root, make(wrappers)).unwrap();
+        let paint = layout(&mut runtime);
+        let tree = runtime.tree();
+        assert_eq!(tree.render_id(root), Some(parent_render));
+        assert_eq!(
+            tree.children(root).unwrap().len(),
+            usize::from(wrappers.is_some())
+        );
+        if let Some(wrappers) = wrappers {
+            let leaf = tree.element_with_key(&Key::from(CHILD)).unwrap();
+            assert!(tree.children(leaf).unwrap().is_empty());
+            let mut ancestor = tree.parent(leaf).unwrap();
+            for _ in 0..wrappers {
+                ancestor = tree.parent(ancestor).unwrap();
+            }
+            assert_eq!(ancestor, root);
+            assert_eq!(fills(&paint), [RED, BLUE]);
+            previous_removed = Some(leaf);
+        } else {
+            assert!(tree.element_with_key(&Key::from(CHILD)).is_none());
+            assert!(!tree.element_exists(previous_removed.take().unwrap()));
+            assert_eq!(fills(&paint), [RED]);
+        }
+    }
+}
+
+#[test]
+fn a_media_dependency_repaints_the_same_childless_decoration() {
+    let widget = Widget::from(Builder::new(|context| {
+        let color = match MediaQuery::orientation_of(context) {
+            Orientation::Landscape => GREEN,
+            Orientation::Portrait => BLUE,
+        };
+        Widget::from(decoration(color)).with_key(PARENT)
+    }));
+    let make = |width, height| {
+        Widget::from(MediaQuery::new(
+            RuntimeEnvironment {
+                viewport: Size::new(width, height),
+                ..Default::default()
+            },
+            widget.clone(),
+        ))
+    };
+    let mut runtime = Runtime::new(make(400., 300.)).unwrap();
+    assert_eq!(fills(&layout(&mut runtime)), [GREEN]);
+    let root = runtime.tree().root().unwrap();
+    let id = runtime.tree().element_with_key(&Key::from(PARENT)).unwrap();
+    let same = runtime.tree().render_id(id);
+    runtime.schedule_update(root, make(300., 400.)).unwrap();
+    assert_eq!(fills(&layout(&mut runtime)), [BLUE]);
+    assert_eq!(
+        runtime.tree().element_with_key(&Key::from(PARENT)),
+        Some(id)
+    );
+    assert_eq!(runtime.tree().render_id(id), same);
+}
+
+#[test]
+fn removing_a_render_branch_invalidates_its_ids_not_the_parent_render() {
+    // Flutter callers holding old RenderObject references can still see the
+    // detached descendants. Incular's render lookups are generational:
+    // removing a branch retires its old handles instead of exporting it.
+    let scene = Widget::from(
+        decoration(RED).child(
+            Widget::from(decoration(BLUE).child(Widget::from(decoration(GREEN)).with_key(3_u64)))
+                .with_key(CHILD),
+        ),
+    )
+    .with_key(PARENT);
+    let mut runtime = Runtime::new(scene).unwrap();
+    assert_eq!(fills(&layout(&mut runtime)), [RED, BLUE, GREEN]);
+    let tree = runtime.tree();
+    let root = tree.root().unwrap();
+    let child = tree.element_with_key(&Key::from(CHILD)).unwrap();
+    let grandchild = tree.element_with_key(&Key::from(3_u64)).unwrap();
+    let old = [root, child, grandchild].map(|id| tree.render_id(id).unwrap());
+    assert_eq!(tree.parent(child), Some(root));
+    assert_eq!(tree.parent(grandchild), Some(child));
+    runtime
+        .schedule_update(root, Widget::from(decoration(RED)).with_key(PARENT))
+        .unwrap();
+    assert_eq!(fills(&layout(&mut runtime)), [RED]);
+    let tree = runtime.tree();
+    assert_eq!(tree.render_id(root), Some(old[0]));
+    assert!(tree.children(root).unwrap().is_empty());
+    for (element, render) in [(child, old[1]), (grandchild, old[2])] {
+        assert!(!tree.element_exists(element));
+        assert!(tree.render_object_kind(render).is_none());
+        assert!(tree.element_for_render(render).is_none());
+    }
+}
+
+#[test]
+fn an_empty_foreground_painter_respects_an_explicit_size_without_painting_a_border() {
+    use incular_widgets::{Center, DecorationPosition};
+
+    let decorated = decoration(RED)
+        .position(DecorationPosition::Foreground)
+        .size(Size::new(30., 20.));
+    let mut runtime =
+        Runtime::new(Center::new(Widget::from(decorated).with_key(PARENT)).into()).unwrap();
+    let draw = layout(&mut runtime);
+    let tree = runtime.tree();
+    let box_id = tree.element_with_key(&Key::from(PARENT)).unwrap();
+    assert_eq!(tree.element_layout_size(box_id), Some(Size::new(30., 20.)));
+    assert_eq!(fills(&draw), [RED]);
+}

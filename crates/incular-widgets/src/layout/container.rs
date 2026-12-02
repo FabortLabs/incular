@@ -394,7 +394,7 @@ impl Container {
                     background,
                     border,
                     radius,
-                    current,
+                    Some(current),
                     Some(Rc::new(box_)),
                 );
             }
@@ -403,7 +403,7 @@ impl Container {
             }
             None if background.is_some() || border.is_some() || !radius.is_zero() => {
                 current =
-                    Widget::decorated_with_hit(None, background, border, radius, current, None);
+                    Widget::decorated_with_hit(None, background, border, radius, Some(current), None);
             }
             None => {}
         }

@@ -677,7 +677,7 @@ impl From<DecoratedShapeBox> for Widget {
                 None,
                 None,
                 CornerRadii::ZERO,
-                stack.into(),
+                Some(stack.into()),
                 Some(hit),
             )
         });

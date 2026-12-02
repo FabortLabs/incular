@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- DecoratedBox can paint without a child and retains its background
+  render when a child is added or removed.
+
 - EdgeDraggingAutoScroller drives a mounted viewport during custom drags,
   with transformed geometry and cancellable frame-driven steps.
 
