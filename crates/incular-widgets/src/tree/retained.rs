@@ -68,6 +68,8 @@ impl WidgetTree {
         super::context::install_runtime_environment(&dependency_root, &environment);
         Self {
             tree_id: super::TREE_SEQUENCE.next(),
+            #[cfg(debug_assertions)]
+            build_invalidation: Rc::default(),
             elements: Arena::new(),
             renders: Arena::new(),
             precise_sliver_placements: FastHashMap::default(),

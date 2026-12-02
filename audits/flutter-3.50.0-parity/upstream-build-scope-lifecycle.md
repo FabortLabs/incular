@@ -12,13 +12,11 @@ All four originals in `widgets/build_scope_test.dart` and both in
   later external update to 12 is still delivered exactly once. This is a
   partial pairing because Dart's separate initState/didUpdateWidget hooks
   are not part of the native functional builder API.
-- **BuildScope :161:** a child calling its mounted parent's empty setter
-  during build is rejected in Flutter. Incular currently accepts the
-  request, executes the closure once and rebuilds the parent. The native
-  test prevents incidental repetition and checks that the parent actually
-  rebuilds. This is an open paired difference, not addressed by suppressing
-  redundant *self* notifications. Legal descendant updates in existing box
-  and sliver builder GlobalKey handoffs still work.
+- **BuildScope :161:** Flutter rejects the build request when a child
+  calls its mounted parent's setter during build. Incular originally
+  accepted it and rebuilt the parent. See the [mounted invalidation
+  boundary](#mounted-invalidation-boundary) for the repair and remaining
+  error-delivery difference.
 - **BuildScope :167:** partial. Rust setters already reject late calls
   after their owner detaches, including delayed closures that would mutate
   state, but there is no app-overridable StatefulBuilder destructor
@@ -90,6 +88,32 @@ the two effects of the parent setter. Its closure runs once and changes
 the captured value, then Flutter rejects the ancestor's invalidation.
 The already built label stays at the old value through an idle frame.
 An ordinary update after build is still accepted and the parent rebuilds
-exactly once. The earlier Incular comparison still accepts the
+exactly once. The earlier Incular comparison accepted the
 invalidation. Matching the diagnostic must not suppress or repeat the
 already run closure.
+
+### Mounted invalidation boundary
+
+During a debug mounted callback, the retained setter now checks its
+actual tree and current parent edges. The state closure runs once,
+then an ancestor or sibling receives `StateSetterError::DuringBuild`
+without an invalidation. The measured parent's existing width remains
+4 even after an idle frame although its captured value changed to 8.
+A subsequent external update publishes width 12 once. A different
+tree is independent; a carried GlobalKey setter follows its new
+ancestry; a disposed setter still runs no user code.
+
+The legal descendant control initially exposed a separate same-frame
+difference. The update was accepted, but native still laid out the
+old width 4. StatefulBuilder now flushes its build dependency changes
+after reconciliation, before the layout cache can reuse the old size.
+Both implementations show width 8 in the same frame. Neither queues
+an extra self-build. All three authored pinned probes and twenty
+focused native tests passed, including the existing box and sliver
+GlobalKey handoffs and forced rebuild cases.
+
+The exact :161 remains a paired mismatch on error delivery: Flutter
+throws through its widget error hook, while Rust exposes a typed
+return and leaves the caller in control of reporting. Rebuild and
+closure behavior match. This is not a claim of an equivalent
+user-created Dart BuildScope or every layout callback surface.

@@ -534,6 +534,14 @@ impl<'a> BuildContext<'a> {
         }
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn setter_build_location(
+        &self,
+    ) -> Option<super::build_invalidation::SetterBuildLocation> {
+        let location = self.location?;
+        Some(location.tree.build_invalidation.setter(location.element))
+    }
+
     /// Captures the mounted identity, without keeping its context borrowed.
     /// Returns none when this context is not associated with an element.
     #[must_use]

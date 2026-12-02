@@ -120,38 +120,250 @@ fn the_self_update_executes_and_a_later_external_update_still_schedules_a_build(
     assert_eq!(builds.get(), 2);
 }
 
+#[cfg(debug_assertions)]
 #[test]
-fn a_child_build_can_call_a_live_parent_setter_in_incular() {
+fn a_child_cannot_invalidate_an_active_tree_ancestor() {
+    use incular_widgets::{SizedBox, StateSetterError, internal::Key};
+
+    let saved = Saved::default();
     let calls = Rc::new(Cell::new(0));
     let parent_builds = Rc::new(Cell::new(0));
     let requested = Rc::new(Cell::new(false));
+    let result = Rc::new(Cell::new(None));
+    let width = Rc::new(Cell::new(4));
     let parent = StatefulBuilder::new({
-        let (calls, parent_builds, requested) =
-            (calls.clone(), parent_builds.clone(), requested.clone());
+        let (calls, parent_builds, requested, result, width, saved) = (
+            calls.clone(),
+            parent_builds.clone(),
+            requested.clone(),
+            result.clone(),
+            width.clone(),
+            saved.clone(),
+        );
         move |_, parent| {
             parent_builds.set(parent_builds.get() + 1);
-            Builder::new({
-                let (calls, requested) = (calls.clone(), requested.clone());
+            saved.replace(Some(parent.clone()));
+            let measured = Widget::from(SizedBox::new().width(width.get() as f32).height(10.))
+                .with_key("parent-state-width");
+            let child = Widget::from(Builder::new({
+                let (calls, requested, result, width) = (
+                    calls.clone(),
+                    requested.clone(),
+                    result.clone(),
+                    width.clone(),
+                );
                 move |_| {
                     if !requested.replace(true) {
-                        assert!(parent.set_state(|| calls.set(calls.get() + 1)));
+                        result.set(Some(parent.try_set_state(|| {
+                            calls.set(calls.get() + 1);
+                            width.set(8);
+                        })));
                     }
                     Container::new().into()
                 }
-            })
-            .into()
+            }));
+            Stack::new([measured, child]).into()
         }
     });
+
     let mut tree = WidgetTree::new();
     let root = tree.mount(host(parent)).unwrap();
     frame(&mut tree);
     frame(&mut tree);
-    assert_eq!(calls.get(), 1);
-    assert!(
-        parent_builds.get() >= 2,
-        "the accepted parent invalidation has an effect"
+    assert_eq!(result.get(), Some(Err(StateSetterError::DuringBuild)));
+    assert_eq!((calls.get(), width.get(), parent_builds.get()), (1, 8, 1));
+    let measured = tree
+        .element_with_key(&Key::from("parent-state-width"))
+        .unwrap();
+    assert_eq!(tree.element_layout_size(measured), Some(Size::new(4., 10.)));
+
+    let setter = saved.take().unwrap();
+    assert!(setter.set_state(|| width.set(12)));
+    frame(&mut tree);
+    frame(&mut tree);
+    assert_eq!(parent_builds.get(), 2);
+    assert_eq!(
+        tree.element_layout_size(measured),
+        Some(Size::new(12., 10.))
     );
     replace(&mut tree, root, Container::new());
     assert_eq!(calls.get(), 1);
+    tree.verify_invariants().unwrap();
+}
+
+#[test]
+fn a_parent_can_invalidate_its_retained_descendant_during_build() {
+    use incular_widgets::{SizedBox, internal::Key};
+
+    let parent_setter = Saved::default();
+    let child_setter = Saved::default();
+    let width = Rc::new(Cell::new(4));
+    let should_update = Rc::new(Cell::new(false));
+    let child = Widget::from(StatefulBuilder::new({
+        let (child_setter, width) = (child_setter.clone(), width.clone());
+        move |_, setter| {
+            child_setter.replace(Some(setter));
+            SizedBox::new().width(width.get() as f32).height(10.).into()
+        }
+    }))
+    .with_key("retained-child");
+    let parent = StatefulBuilder::new({
+        let (parent_setter, should_update, width) =
+            (parent_setter.clone(), should_update.clone(), width.clone());
+        move |_, setter| {
+            parent_setter.replace(Some(setter));
+            if should_update.replace(false) {
+                let descendant = child_setter.borrow().clone().unwrap();
+                assert_eq!(descendant.try_set_state(|| width.set(8)), Ok(()));
+            }
+            child.clone()
+        }
+    });
+
+    let mut tree = WidgetTree::new();
+    tree.mount(host(parent)).unwrap();
+    frame(&mut tree);
+    let element = tree.element_with_key(&Key::from("retained-child")).unwrap();
+    assert_eq!(tree.element_layout_size(element), Some(Size::new(4., 10.)));
+    assert!(
+        parent_setter
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .set_state(|| should_update.set(true))
+    );
+    frame(&mut tree);
+    assert_eq!(tree.element_layout_size(element), Some(Size::new(8., 10.)));
+    tree.verify_invariants().unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_build_rejects_a_sibling_invalidation_but_not_an_independent_tree() {
+    use incular_widgets::StateSetterError;
+
+    let sibling = Saved::default();
+    let unrelated = Saved::default();
+    let stateful = |saved: Saved| -> Widget {
+        StatefulBuilder::new(move |_, setter| {
+            saved.replace(Some(setter));
+            Container::new().into()
+        })
+        .into()
+    };
+    let mut other_tree = WidgetTree::new();
+    other_tree.mount(host(stateful(unrelated.clone()))).unwrap();
+    frame(&mut other_tree);
+
+    let attempts = Rc::new(Cell::new(None));
+    let callbacks = Rc::new(Cell::new(0));
+    let actor_saved = Saved::default();
+    let sibling_widget = stateful(sibling.clone());
+    let actor = Widget::from(StatefulBuilder::new({
+        let (attempts, callbacks, actor_saved) =
+            (attempts.clone(), callbacks.clone(), actor_saved.clone());
+        move |_, setter| {
+            actor_saved.replace(Some(setter));
+            if attempts.get().is_none()
+                && let (Some(sibling), Some(unrelated)) =
+                    (sibling.borrow().clone(), unrelated.borrow().clone())
+            {
+                let tick = || callbacks.set(callbacks.get() + 1);
+                attempts.set(Some((
+                    sibling.try_set_state(tick),
+                    unrelated.try_set_state(tick),
+                )));
+            }
+            Container::new().into()
+        }
+    }));
+    // Rebuild the actor on demand so the sibling is already mounted, even
+    // if the retained engine's initial traversal visits the actor first.
+    let mut tree = WidgetTree::new();
+    tree.mount(host(Stack::new([actor, sibling_widget])))
+        .unwrap();
+    frame(&mut tree);
+    assert!(actor_saved.borrow().as_ref().unwrap().set_state(|| {}));
+    frame(&mut tree);
+    assert_eq!(
+        attempts.get(),
+        Some((Err(StateSetterError::DuringBuild), Ok(())))
+    );
+    assert_eq!(callbacks.get(), 2);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_retained_setter_uses_its_new_ancestors_after_a_global_key_move() {
+    use incular_widgets::{GlobalKey, StateSetterError, internal::Key};
+
+    let key = GlobalKey::new();
+    let saved_child = Saved::default();
+    let parent_a = Saved::default();
+    let parent_b = Saved::default();
+    let in_first_branch = Rc::new(Cell::new(true));
+    let should_try = Rc::new(Cell::new(false));
+    let actual = Rc::new(Cell::new(None));
+    let child = Widget::from(StatefulBuilder::new({
+        let saved_child = saved_child.clone();
+        move |_, setter| {
+            saved_child.replace(Some(setter));
+            Container::new().into()
+        }
+    }))
+    .with_key(key);
+    let branch = |id: &'static str, first: bool, saved_parent: Saved| {
+        Widget::from(StatefulBuilder::new({
+            let (in_first_branch, should_try, actual, child, saved_child) = (
+                in_first_branch.clone(),
+                should_try.clone(),
+                actual.clone(),
+                child.clone(),
+                saved_child.clone(),
+            );
+            move |_, setter| {
+                saved_parent.replace(Some(setter));
+                if should_try.replace(false) {
+                    actual.set(Some(
+                        saved_child.borrow().as_ref().unwrap().try_set_state(|| {}),
+                    ));
+                }
+                if in_first_branch.get() == first {
+                    child.clone()
+                } else {
+                    Container::new().into()
+                }
+            }
+        }))
+        .with_key(id)
+    };
+    let first = branch("first", true, parent_a.clone());
+    let second = branch("second", false, parent_b.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(host(Stack::new([first, second]))).unwrap();
+    frame(&mut tree);
+    let child_before = tree.element_with_key(&Key::Global(key)).unwrap();
+    let old_parent = tree.parent(child_before).unwrap();
+    let old_child_setter = saved_child.borrow().clone().unwrap();
+
+    // Move the child before trying either branch's invalidation.
+    in_first_branch.set(false);
+    assert!(parent_a.borrow().as_ref().unwrap().set_state(|| {}));
+    assert!(parent_b.borrow().as_ref().unwrap().set_state(|| {}));
+    frame(&mut tree);
+    assert_eq!(tree.element_with_key(&Key::Global(key)), Some(child_before));
+    assert_ne!(tree.parent(child_before), Some(old_parent));
+    assert!(old_child_setter.is_mounted());
+    saved_child.replace(Some(old_child_setter));
+
+    for (parent, expected) in [
+        (&parent_a, Err(StateSetterError::DuringBuild)),
+        (&parent_b, Ok(())),
+    ] {
+        let setter = parent.borrow().clone().unwrap();
+        assert!(setter.set_state(|| should_try.set(true)));
+        frame(&mut tree);
+        assert_eq!(actual.take(), Some(expected));
+    }
     tree.verify_invariants().unwrap();
 }

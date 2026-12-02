@@ -564,7 +564,7 @@ pub use spell_check::{
     DefaultSpellCheckProvider, SpellCheckConfiguration, SpellCheckConfigurationError,
     build_text_span_with_spell_check_suggestions,
 };
-pub use stateful_builder::{DependencyEffect, MountedState, StateSetter, StateSetterUnmounted, StatefulBuilder};
+pub use stateful_builder::{DependencyEffect, MountedState, StateSetter, StateSetterError, StatefulBuilder};
 pub use unique_widget::UniqueWidget;
 pub use text_selection_gestures::{
     TextSelectionGestureCallbacks, TextSelectionGestureDetector, TextSelectionGestureDetectorBuilder,

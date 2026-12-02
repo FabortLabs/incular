@@ -8,7 +8,7 @@ use std::{
 use incular_config::Constraints;
 use incular_core::Size;
 use incular_widgets::{
-    SizedBox, Stack, StateSetter, StateSetterUnmounted, StatefulBuilder, Widget,
+    SizedBox, Stack, StateSetter, StateSetterError, StatefulBuilder, Widget,
     internal::WidgetTree,
 };
 
@@ -54,7 +54,7 @@ fn a_defunct_setter_cannot_run_a_callback_or_invalidate_a_replacement_owner() {
     assert!(!original.is_mounted());
     assert_eq!(
         original.try_set_state(|| update_count.set(2)),
-        Err(StateSetterUnmounted)
+        Err(StateSetterError::Unmounted)
     );
     assert!(!original.set_state(|| update_count.set(3)));
     assert_eq!(update_count.get(), 1);
@@ -67,7 +67,7 @@ fn a_defunct_setter_cannot_run_a_callback_or_invalidate_a_replacement_owner() {
     assert!(replacement.borrow().as_ref().unwrap().is_mounted());
     assert_eq!(
         original.try_set_state(|| update_count.set(4)),
-        Err(StateSetterUnmounted)
+        Err(StateSetterError::Unmounted)
     );
     layout(&mut tree);
     assert_eq!((update_count.get(), new_builds.get()), (1, 1));

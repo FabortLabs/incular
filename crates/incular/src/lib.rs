@@ -309,7 +309,7 @@ pub mod prelude {
     };
     pub use incular_config::MediaQueryEdges;
     pub use incular_widgets::{
-        GlobalObjectKey, MountedState, StateSetter, StateSetterUnmounted, StatefulBuilder,
+        GlobalObjectKey, MountedState, StateSetter, StateSetterError, StatefulBuilder,
         SystemSound, SystemSoundType, UniqueWidget,
     };
     pub use incular_widgets::{

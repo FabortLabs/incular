@@ -1206,7 +1206,10 @@ impl WidgetTree {
             dev: ElementDevData::default(),
         }));
         #[cfg(debug_assertions)]
-        self.register_layer_debug_creator(id, &widget);
+        {
+            self.build_invalidation.set_parent(id, parent);
+            self.register_layer_debug_creator(id, &widget);
+        }
         if matches!(widget.kind(), WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }) {
             bind_scrollable_scope_to_owner(
                 self.element_live(id, "mounted scroll scope").environment_override.as_deref(),
@@ -2942,6 +2945,8 @@ impl WidgetTree {
             if let Some(failure) = failure {
                 return Ok(failure.widget());
             }
+            #[cfg(debug_assertions)]
+            let _active_target = self.build_invalidation.enter(element_id);
             let context = BuildContext::for_layout_builder(context, self, element_id);
             // Flutter builds ordinary Builder children before layout. Even
             // when Incular materializes one here, only a constraint-dependent
@@ -4192,6 +4197,8 @@ impl WidgetTree {
                     let Some(mut element) = self.elements.remove(id.0) else {
                         continue;
                     };
+                    #[cfg(debug_assertions)]
+                    self.build_invalidation.remove(id);
                     self.feedback_targets.unmount(id);
                     self.update_content_sensitivity_registration(
                         element.environment_override.as_deref(),

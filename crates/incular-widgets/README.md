@@ -82,6 +82,13 @@ rebuilds the affected retained subtree. The Widgets crate deliberately does
 not export Flutter's `Listenable`, `ValueListenable`, `ListenableBuilder`,
 `ValueListenableBuilder`, or `StatefulBuilder` compatibility wrappers.
 
+A `StatefulBuilder` setter runs its update synchronously. If its original
+builder has unmounted, neither the closure nor the rebuild runs. In debug
+builds, a mounted callback can only invalidate itself or a descendant within
+its own tree; an ancestor or sibling setter still runs its closure but cannot
+request a build. Use `StateSetter::try_set_state` to distinguish
+`StateSetterError::Unmounted` and `StateSetterError::DuringBuild`.
+
 Asynchronous work belongs to the runtime's Tokio task scopes. Store its
 observable state in a `Signal<AsyncState<T, E>>`, start work with
 `BuildContext::spawn_into`/`TaskScope`, and render the signal normally. The

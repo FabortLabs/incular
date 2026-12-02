@@ -29,7 +29,7 @@ pub(crate) trait RetainedState: Any {
     /// its retained global-key subtree activates under a new parent.
     const REBUILD_ON_REACTIVATION: bool = false;
 
-    /// The builder publishes a stable inherited scope in place. Process its
+    /// The builder can publish dependency changes in place. Process its
     /// descendant invalidations after reconciliation, before layout uses caches.
     const FLUSH_DEPENDENCIES_AFTER_BUILD: bool = false;
 

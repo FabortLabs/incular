@@ -231,6 +231,8 @@ impl WidgetTree {
         self.mark_render_dirty(parent_render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
         self.element_live_mut(id, "detached element must remain live")
             .parent = None;
+        #[cfg(debug_assertions)]
+        self.build_invalidation.set_parent(id, None);
         self.report_global_key_lifecycle(id, GlobalKeyLifecyclePhase::Deactivated);
     }
 
@@ -345,6 +347,8 @@ impl WidgetTree {
         self.clear_render_parent(id);
         self.element_live_mut(id, "retaken element must remain live")
             .parent = Some(parent);
+        #[cfg(debug_assertions)]
+        self.build_invalidation.set_parent(id, Some(parent));
         self.reparent_autofill_subtree(id);
         // Inherited values resolve from the new position.
         self.rebind_inherited_subtree(id, true);

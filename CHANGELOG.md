@@ -7,6 +7,11 @@ a version and date when publishing.
 
 ### Added
 
+- **Breaking (`widgets`):** `StateSetter::try_set_state` now returns
+  `StateSetterError`. Replace matches for `StateSetterUnmounted` with
+  `StateSetterError::Unmounted`. Debug builds report `DuringBuild` when
+  a closure ran but its ancestor or sibling could not be invalidated.
+
 - FileImage can resolve through a scoped custom decoder without populating
   the shared provider cache. Empty files report an error before decoding.
 

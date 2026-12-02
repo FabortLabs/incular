@@ -13,6 +13,8 @@ pub(crate) struct StatefulBuilderState {
     changes: DependencySource,
     mounted: Cell<bool>,
     building: Cell<bool>,
+    #[cfg(debug_assertions)]
+    location: std::cell::OnceCell<crate::tree::build_invalidation::SetterBuildLocation>,
 }
 
 struct ActiveBuild<'a>(&'a Cell<bool>, bool);
@@ -32,6 +34,9 @@ impl Drop for ActiveBuild<'_> {
 impl RetainedState for StatefulBuilderState {
     const DISPOSE_ON_UNMOUNT: bool = true;
     const REBUILD_ON_REACTIVATION: bool = true;
+    // A state setter can invalidate an already mounted descendant. Publish
+    // that dependency change before layout can reuse the descendant's size.
+    const FLUSH_DEPENDENCIES_AFTER_BUILD: bool = true;
 
     fn dispose(&self) {
         self.mounted.set(false);
@@ -56,12 +61,22 @@ impl RetainedState for StatefulBuilderState {
 #[derive(Clone)]
 pub struct StateSetter(Weak<StatefulBuilderState>);
 
-/// An update was attempted after the StatefulBuilder instance was disposed.
+/// A mounted state setter failed to request a rebuild.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error(
-    "StateSetter called after its StatefulBuilder was disposed. An asynchronous task may finish after unmount; after an await, check is_mounted() before updating or cancel the task."
-)]
-pub struct StateSetterUnmounted;
+pub enum StateSetterError {
+    /// The update closure did not run because its original state was disposed.
+    #[error(
+        "StateSetter called after its StatefulBuilder was disposed. An asynchronous task may finish after unmount; after an await, check is_mounted() before updating or cancel the task."
+    )]
+    Unmounted,
+
+    /// The closure ran, but in a debug build only the active builder and
+    /// its descendants may request another build on that tree.
+    #[error(
+        "StateSetter called during build. Only the active builder or its descendants may request a rebuild. The state update ran, but did not schedule a rebuild."
+    )]
+    DuringBuild,
+}
 
 impl StateSetter {
     /// Whether this handle still refers to its original mounted builder.
@@ -73,8 +88,9 @@ impl StateSetter {
     /// Runs an update synchronously and requests a rebuild of this builder.
     ///
     /// Returns false without running the update when the builder is no
-    /// longer mounted. Store mutable values outside the build callback so
-    /// they survive the rebuild.
+    /// longer mounted. In debug builds an unrelated build may also prevent
+    /// scheduling after the closure runs. See [`Self::try_set_state`] to
+    /// distinguish these outcomes.
     ///
     /// The callback returns unit. Await any asynchronous work before
     /// invoking the setter, then check whether it is still mounted.
@@ -96,12 +112,25 @@ impl StateSetter {
         self.try_set_state(update).is_ok()
     }
 
-    /// Runs an update if the original builder is live. Otherwise returns a
-    /// lifecycle error without executing the closure or scheduling a rebuild.
-    pub fn try_set_state(&self, update: impl FnOnce()) -> Result<(), StateSetterUnmounted> {
-        let state = self.0.upgrade().filter(|state| state.mounted.get())
-            .ok_or(StateSetterUnmounted)?;
+    /// Runs the update for the live builder, then requests a rebuild.
+    /// Unmounted setters run no user code. In debug builds, updating an
+    /// ancestor or unrelated element during a build runs the closure
+    /// but returns [`StateSetterError::DuringBuild`] without invalidating it.
+    pub fn try_set_state(&self, update: impl FnOnce()) -> Result<(), StateSetterError> {
+        let state = self
+            .0
+            .upgrade()
+            .filter(|state| state.mounted.get())
+            .ok_or(StateSetterError::Unmounted)?;
         update();
+        #[cfg(debug_assertions)]
+        if state
+            .location
+            .get()
+            .is_some_and(|location| !location.can_invalidate())
+        {
+            return Err(StateSetterError::DuringBuild);
+        }
         if !state.building.get() {
             state.changes.notify();
         }
@@ -135,8 +164,16 @@ impl From<StatefulBuilder> for Widget {
                 changes: DependencySource::default(),
                 mounted: Cell::new(true),
                 building: Cell::new(false),
+                #[cfg(debug_assertions)]
+                location: std::cell::OnceCell::new(),
             },
             move |state, context| {
+                #[cfg(debug_assertions)]
+                if state.location.get().is_none()
+                    && let Some(location) = context.setter_build_location()
+                {
+                    let _ = state.location.set(location);
+                }
                 state.changes.track();
                 // A synchronous self update can affect this very build.
                 // Flutter already considers the element dirty until the

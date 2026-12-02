@@ -129,6 +129,8 @@ use crate::selection::{
 mod autofill;
 mod back_route;
 mod builder_diagnostics;
+#[cfg(debug_assertions)]
+pub(crate) mod build_invalidation;
 pub use builder_diagnostics::debug_widget_builder_value;
 mod context;
 pub(crate) use context::InheritedFocusNode;
@@ -2053,6 +2055,8 @@ pub struct WidgetTree {
     /// Stable identity distinguishing attachment owners across trees
     /// whose arena indices may overlap. Never reused within a process.
     tree_id: u64,
+    #[cfg(debug_assertions)]
+    build_invalidation: Rc<build_invalidation::BuildInvalidation>,
     elements: Arena<Element>,
     renders: Arena<RenderNode>,
     // Allocates only for pinned children of reversed sliver viewports.
