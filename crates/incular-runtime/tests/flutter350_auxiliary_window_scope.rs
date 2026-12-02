@@ -213,28 +213,45 @@ fn an_unsupported_auxiliary_host_rejects_the_side_view_but_keeps_its_local_ancho
 }
 
 #[test]
-fn required_window_scope_on_an_unhosted_root_fails_with_a_diagnostic() {
+fn required_window_scope_on_an_unhosted_root_reports_a_contained_build_failure() {
+    use incular_core::FlutterError;
+    use incular_rendering::PaintCommand;
     use incular_runtime::Runtime;
-    use incular_widgets::LookupBoundary;
-    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use incular_widgets::{ColoredBox, LookupBoundary};
 
-    let mut runtime = Runtime::new(
-        LookupBoundary::new(Builder::new(|context| {
-            let _ = WindowScope::of(context);
-            SizedBox::shrink().into()
-        }))
-        .into(),
-    )
-    .unwrap();
-    let Err(failure) = catch_unwind(AssertUnwindSafe(|| {
-        runtime.run_frame(Constraints::loose(Size::new(100., 100.)))
-    })) else {
-        panic!("a required scope cannot invent a native window")
+    let reported = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reported = reported.clone();
+            move |details| {
+                reported.borrow_mut().push((
+                    details.summary().as_str().to_owned(),
+                    details.to_diagnostics_node().properties()[0].to_string(),
+                ));
+            }
+        },
+        || {
+            let failed = Widget::from(LookupBoundary::new(Builder::new(|context| {
+                assert!(WindowScope::maybe_of(context).is_none());
+                let _ = WindowScope::of(context);
+                SizedBox::shrink().into()
+            })));
+            let other = ColoredBox::new(Color::WHITE, SizedBox::square(10.));
+            let mut runtime = Runtime::new(Column::new([failed, other.into()]).into()).unwrap();
+            let (paint, _) = runtime
+                .run_frame(Constraints::loose(Size::new(100., 100.)))
+                .unwrap();
+            assert!(paint.commands().iter().any(|command| matches!(
+                command,
+                PaintCommand::Rect { rect, color } | PaintCommand::HardEdgeRect { rect, color }
+                    if *color == Color::WHITE && rect.size == Size::new(10., 10.)
+            )));
+        },
+    );
+    let errors = reported.borrow();
+    let [(message, context)] = errors.as_slice() else {
+        panic!("expected one contained scope failure, got {errors:?}");
     };
-    let message = failure
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| failure.downcast_ref::<&str>().copied())
-        .unwrap();
-    assert!(message.contains("WindowScope has no containing native window"));
+    assert_eq!(message, "WindowScope has no containing native window");
+    assert!(context.contains("while building Builder"), "{context}");
 }
