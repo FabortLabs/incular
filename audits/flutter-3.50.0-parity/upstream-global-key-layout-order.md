@@ -32,3 +32,22 @@ RTL from the actual new BuildContext. The third performs the stateful
 move in a real SliverLayoutBuilder returning a SliverToBoxAdapter, with
 the same scroll attachment. All three focused native checks passed and
 the retained trees still satisfy ownership invariants.
+
+## Cross-builder moves and a single leaf layout
+
+All three exact `layout_builder_mutations_test.dart` references passed.
+The :25 native fixture puts the original key under the later, additionally
+wrapped LayoutBuilder and transfers it to the earlier one. The original
+element and render slots survive, with precisely one registered key.
+
+For :152, a retained leaf reads MediaQuery and counts actual custom-layout
+invocations. A state update changes brightness from light to dark at the
+same time as it tightens the leaf constraint from 20 to 10 inside the
+LayoutBuilder. The count goes from exactly one to exactly two, not three.
+All five focused native checks passed.
+
+:81 remains reference-only. The compared padded objects are the direct
+render slivers, not their box descendants. Incular's existing sliver keys
+identify direct viewport entries for centering; nested render-sliver
+builder results currently have no equivalent mounted GlobalKey handoff.
+A no-throw rendering check that ignores those keys would not validate it.
