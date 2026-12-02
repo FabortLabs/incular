@@ -20,3 +20,21 @@ checks that the correction makes progress rather than retrying zero.
 
 All 27 focused native prefix, extent, lazy-delegate and cache
 geometry tests passed.
+
+## Centered mixed-sliver stress sequence
+
+The unchanged pinned :60 original passed. A scratch copy with only a
+post-settle position log also passed and measured the full scroll
+range as **−3895 through 8575 px**. The five alternating drives to
+±10,000 px settle at 8575, −3895, 8575, −3895, and 8575 px in order.
+
+The native `flutter350_slivers_evil_retained` fixture runs that same
+sliver geometry (center key, 0.25 anchor, padded sections, Glow,
+RawScrollbar and three persistent header modes). It uses the same
+three 60-second and two one-second animations and the reference's
+10/10/50 ms startup and then 122 ms steps. All five actual settled
+offsets and extents match exactly; intermediate offsets stay finite
+and the retained tree verifies after each direction change. This
+compares the behavior of mounted driven scrolling, not Flutter's
+custom scroll-physics subclass interface. One focused native test
+passed, with no production changes.
