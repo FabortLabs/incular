@@ -1,0 +1,30 @@
+# View root shape and reparenting
+
+The ten original registrations from :19 through :212 in
+`widgets/tree_shape_test.dart` passed on the pinned Flutter VM. Eight
+focused native runtime cases passed in `flutter350_view_tree_shape.rs`.
+
+Flutter's tree-shape checks separate a root element from an attached
+engine render tree and treat View as a distinct render-tree root.
+Incular starts with a native render tree, and the ordinary View widget
+installs identity and metrics in that tree. A host-owned side window
+is requested separately through ViewAnchor. These differences do not
+imply that a nested View scope creates another native window.
+
+| Flutter registration | Verified Incular behavior |
+| --- | --- |
+| :19 | A bare colored root is accepted, has a live colored render sized to 800 × 600, and submits the original color in its display list. |
+| :37 | A globally keyed colored render can leave its explicit View and paint directly in the same native tree. Its element/render identity stays stable and the old view scope is gone. |
+| :57 | A View under Center is a scope, not another independent render root. Its actual 20 × 20 colored child paints and resolves the nested view ID. |
+| :79 | A View can be the primary child of ViewAnchor. The child paints and sees its view ID; an anchor with no requested side view has no active handle. |
+| :101 | A keyed secondary View can move below a primary View in the same tree. The secondary and its child's real render identity survive, with the nested view ID unchanged. |
+| :128 | The analogous invalid direct argument is rejected when compiling: `ViewAnchor::with_view` takes a View, not a ColoredBox. A valid View argument compiled against the same built crate. |
+| :150 | Partial: the separate compile probe also rejects a globally keyed colored Widget in the side-view field. Because that typed descriptor is unconstructible, there is no native equivalent of Flutter's later runtime key transfer into the invalid slot. |
+| :171 | A detached anchor at the native root is legal. Its body lays out and the controller neither attaches nor reports a host error. |
+| :188 | A keyed anchor can leave its explicit ambient View. Its body and render remain mounted and no longer resolve the removed scope. |
+| :212 | A primary View at the top is valid in both engines. The native Container also resolves the primary view ID and completes layout. |
+
+The accepted root and nested shapes and the static side-view rejection
+are paired architectural differences; the legal root View control is
+a match. This batch does not change production code or claim coverage
+of ViewCollection and independent native-window transfer.

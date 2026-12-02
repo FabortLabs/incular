@@ -8405,3 +8405,13 @@ packages/flutter/test/widgets/build_scope_test.dart	134	Legal times for setState
 packages/flutter/test/widgets/build_scope_test.dart	161	Setting parent state during build is forbidden	paired-mismatch	upstream-build-scope-lifecycle.md
 packages/flutter/test/widgets/build_scope_test.dart	167	Setting state during dispose is forbidden	partial-match	upstream-build-scope-lifecycle.md
 packages/flutter/test/widgets/build_scope_test.dart	179	Dirty element list sort order	paired-match	upstream-build-scope-lifecycle.md
+packages/flutter/test/widgets/tree_shape_test.dart	19	Providing a RenderObjectWidget directly to the RootWidget fails	paired-mismatch	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	37	Moving a RenderObjectWidget to the RootWidget via GlobalKey fails	paired-mismatch	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	57	A View cannot be a child of a render object widget	paired-mismatch	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	79	The child of a ViewAnchor cannot be a View	paired-mismatch	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	101	A View can not be moved via GlobalKey to be a child of a RenderObject	paired-mismatch	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	128	The view property of a ViewAnchor cannot be a render object widget	paired-mismatch	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	150	A RenderObject cannot be moved into the view property of a ViewAnchor via GlobalKey	partial-match	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	171	ViewAnchor cannot be used at the top of the widget tree (outside of View)	paired-mismatch	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	188	ViewAnchor cannot be moved to the top of the widget tree (outside of View) via GlobalKey	paired-mismatch	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	212	View can be used at the top of the widget tree	paired-match	upstream-view-tree-shape.md
