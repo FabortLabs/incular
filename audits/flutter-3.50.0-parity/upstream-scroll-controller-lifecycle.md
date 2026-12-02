@@ -23,9 +23,9 @@ successfully, then rejects the same operations again after removal.
 The existing lower-level offset and motion methods still support
 headless position state.
 
-This does not establish multi-position parity. Incular's current
-controller holds one viewport lease. Flutter distinguishes ambiguous
-reads from valid fan-out writes on a controller with multiple positions.
+A single Incular position still holds one viewport lease. The shared
+[tracking controller comparison](#checked-commands-across-multiple-positions)
+verifies ambiguous reads and fan-out writes separately.
 
 ## Updating a mounted grid's column count
 
@@ -34,8 +34,7 @@ in Flutter. The exact grid case at **132** is paired. Incular verifies
 the initial 209-pixel offset, jumps to 105, and changes the same mounted
 grid from four columns to two. The same viewport lease stays attached
 and actual cell positions show the 105-pixel translation before and
-after relayout. The pinned multi-position read case is still open
-on the native side.
+after relayout. The distinct multi-position case is reported below.
 
 ## Keyed list remount versus controller replacement
 
@@ -114,3 +113,25 @@ while a newer viewport has its own pending startup. This authored
 comparison adds no original registration.
 
 The authored pinned probe and 53 focused native checks passed.
+
+## Checked commands across multiple positions
+
+Both unchanged pinned originals, `widgets/scroll_controller_test.dart:204`
+and `:254`, passed. A shared native tracking controller oversees two
+independently mounted and leased lists. Reads of a single position or
+offset report the same ambiguity reason with two positions and succeed
+when one detaches. A group jump to 1 px and immediate animation at that
+same target succeed on both positions. A further driven control moves
+both through 51 px to 101 px, with exact painted row translations.
+
+The native group explicitly creates one position handle per viewport;
+Flutter can supply the same ScrollController object to multiple views.
+The checked Rust result also replaces Flutter's debug assertion. The
+two originals are paired architectural differences, not claims that
+one native position handle accepts multiple metric writers.
+
+An authored reentrant control replaces a later position's attachment
+while an earlier position publishes its jump. The current command skips
+the newly attached generation; a later command reaches both. Thirty-nine
+focused native tests passed across the shared group, single position
+lifecycle, tracking and attachment ownership.

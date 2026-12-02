@@ -9,7 +9,8 @@ use std::{
 use incular_core::ChangeNotifierSubscription;
 
 use crate::{
-    ScrollAnimationCompletion, ScrollAnimationSignal, ScrollController, coordinator::WeakController,
+    ScrollAnimationCompletion, ScrollAnimationSignal, ScrollController, ScrollControllerError,
+    coordinator::WeakController,
 };
 
 type PositionCallback = Rc<dyn Fn(&ScrollController)>;
@@ -196,11 +197,32 @@ impl TrackingScrollController {
         !state.positions.is_empty()
     }
 
+    /// Reads the single attached position. A write may fan out, but a
+    /// position or offset read is ambiguous while multiple views are attached.
+    pub fn try_position(&self) -> Result<ScrollController, ScrollControllerError> {
+        let mut state = self.state.borrow_mut();
+        state.prune();
+        match state.positions.as_slice() {
+            [] => Err(ScrollControllerError::NoAttachedPosition),
+            [position] => position
+                .current()
+                .ok_or(ScrollControllerError::NoAttachedPosition),
+            _ => Err(ScrollControllerError::MultipleAttachedPositions),
+        }
+    }
+
+    pub fn try_offset(&self) -> Result<f32, ScrollControllerError> {
+        Ok(self.try_position()?.offset())
+    }
+
     /// Jumps each attached position. Returns whether any position moved.
     pub fn jump_to(&self, offset: f32) -> bool {
-        self.positions()
-            .into_iter()
-            .fold(false, |moved, position| position.jump_to(offset) || moved)
+        self.try_jump_to(offset).unwrap_or(false)
+    }
+
+    /// Jumps all attached positions, rejecting a group with no clients.
+    pub fn try_jump_to(&self, offset: f32) -> Result<bool, ScrollControllerError> {
+        self.dispatch_group(|position| position.jump_to(offset))
     }
 
     /// Starts the same driven scroll in each attached position.
@@ -210,11 +232,46 @@ impl TrackingScrollController {
         duration: Duration,
         curve: incular_animation::Curve,
     ) -> bool {
-        self.positions()
-            .into_iter()
-            .fold(false, |started, position| {
-                position.animate_to(offset, duration, curve.clone()) || started
-            })
+        self.try_animate_to(offset, duration, curve)
+            .unwrap_or(false)
+    }
+
+    /// Animates all attached positions, rejecting a group with no clients.
+    pub fn try_animate_to(
+        &self,
+        offset: f32,
+        duration: Duration,
+        curve: incular_animation::Curve,
+    ) -> Result<bool, ScrollControllerError> {
+        self.dispatch_group(|position| position.animate_to(offset, duration, curve.clone()))
+    }
+
+    fn command_batch(&self) -> Vec<(u64, ScrollController)> {
+        let mut state = self.state.borrow_mut();
+        state.prune();
+        state
+            .positions
+            .iter()
+            .filter_map(|position| Some((position.attachment, position.current()?)))
+            .collect()
+    }
+
+    fn dispatch_group(
+        &self,
+        mut command: impl FnMut(&ScrollController) -> bool,
+    ) -> Result<bool, ScrollControllerError> {
+        let batch = self.command_batch();
+        if batch.is_empty() {
+            return Err(ScrollControllerError::NoAttachedPosition);
+        }
+        let mut any = false;
+        for (attachment, position) in batch {
+            // A listener on an earlier position can detach a later one.
+            if position.attachment_id() == Some(attachment) {
+                any |= command(&position);
+            }
+        }
+        Ok(any)
     }
 
     /// Resolves when every position's request finishes or is interrupted.
@@ -229,7 +286,10 @@ impl TrackingScrollController {
             return ScrollAnimationCompletion::ready();
         }
         let (completion, signal) = ScrollAnimationCompletion::pending();
-        for position in self.positions() {
+        for (attachment, position) in self.command_batch() {
+            if position.attachment_id() != Some(attachment) {
+                continue;
+            }
             position.queue_animation(
                 offset,
                 duration,

@@ -126,6 +126,9 @@ pub enum ScrollControllerError {
     /// No scroll view owns this controller, even if headless metrics exist.
     #[error("ScrollController not attached to any scroll views.")]
     NoAttachedPosition,
+    /// A group read is ambiguous while more than one position is live.
+    #[error("ScrollController attached to multiple scroll views.")]
+    MultipleAttachedPositions,
 }
 
 /// Cloneable state for a logical vertical scroll position.
