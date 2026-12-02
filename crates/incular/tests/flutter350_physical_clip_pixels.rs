@@ -46,6 +46,92 @@ fn fixture(path: bool, clip: Option<Clip>, rotation: f32) -> Widget {
     .into()
 }
 
+fn compare_original(path: bool, mode: Option<Clip>, pixels: &[u8]) {
+    macro_rules! original {
+        ($shape:literal, $mode:literal) => {
+            include_bytes!(concat!(
+                "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/physical-clips/clip.",
+                $shape, ".", $mode, ".png",
+            ))
+        };
+    }
+    // Maximum accepted non-identical pixels, channel delta, and sum. In
+    // addition to these bounds, every mismatch must be a one-pixel edge.
+    let (png, budgets): (&[u8], (usize, u8, usize)) = match (path, mode) {
+        (false, None) => (original!("PhysicalModel", "default"), (382, 32, 6_700)),
+        (false, Some(Clip::HardEdge)) => {
+            (original!("PhysicalModel", "hardEdge"), (425, 113, 11_500))
+        }
+        (false, Some(Clip::AntiAlias)) => {
+            (original!("PhysicalModel", "antiAlias"), (500, 72, 16_000))
+        }
+        (false, Some(Clip::AntiAliasWithSaveLayer)) => (
+            original!("PhysicalModel", "antiAliasWithSaveLayer"),
+            (349, 64, 11_700),
+        ),
+        (true, None) => (original!("PhysicalShape", "default"), (341, 33, 5_200)),
+        (true, Some(Clip::HardEdge)) => (original!("PhysicalShape", "hardEdge"), (388, 124, 7_200)),
+        (true, Some(Clip::AntiAlias)) => {
+            (original!("PhysicalShape", "antiAlias"), (454, 36, 6_200))
+        }
+        (true, Some(Clip::AntiAliasWithSaveLayer)) => (
+            original!("PhysicalShape", "antiAliasWithSaveLayer"),
+            (337, 68, 10_100),
+        ),
+        (_, Some(Clip::None)) => unreachable!("the original tests use the default instead"),
+    };
+    let reference = incular_image::ImageHandle::embedded(png).unwrap();
+    let decoded = reference.decoded();
+    let expected = decoded.pixels();
+    assert_eq!(pixels.len(), expected.len());
+    let (sin, cos) = 1_f64.sin_cos();
+    let mut count = 0;
+    let mut max = 0;
+    let mut sum = 0;
+    for (i, (actual, expected)) in pixels
+        .chunks_exact(4)
+        .zip(expected.chunks_exact(4))
+        .enumerate()
+    {
+        if actual == expected {
+            continue;
+        }
+        let x = (i % 300) as f64 + 0.5 - 150.;
+        let y = (i / 300) as f64 + 0.5 - 150.;
+        let lx = (cos * x + sin * y).abs();
+        let ly = (-sin * x + cos * y).abs();
+        let square = lx.max(ly);
+        let silhouette = if path {
+            (square - 50.).max((lx + ly - 80.) * std::f64::consts::FRAC_1_SQRT_2)
+        } else {
+            let dx = lx - 30.;
+            let dy = ly - 30.;
+            dx.max(0.).hypot(dy.max(0.)) + dx.max(dy).min(0.) - 20.
+        };
+        let edge = (square - 5.)
+            .abs()
+            .min((square - 50.).abs())
+            .min(silhouette.abs());
+        assert!(
+            edge <= 0.73,
+            "path={path}, {mode:?}: a solid region differs at ({}, {})",
+            i % 300,
+            i / 300,
+        );
+        count += 1;
+        for (a, b) in actual.iter().zip(expected) {
+            let delta = a.abs_diff(*b);
+            max = max.max(delta);
+            sum += usize::from(delta);
+        }
+    }
+    eprintln!("path={path}, mode={mode:?}: differing pixels {count}, max {max}, sum {sum}");
+    assert!(
+        count <= budgets.0 && max <= budgets.1 && sum <= budgets.2,
+        "path={path}, mode={mode:?}: ({count}, {max}, {sum}) exceeds {budgets:?}",
+    );
+}
+
 #[test]
 fn physical_clip_modes_have_the_pinned_corner_and_center_pixels() {
     let io = tokio::runtime::Builder::new_current_thread()
@@ -83,6 +169,9 @@ fn physical_clip_modes_have_the_pinned_corner_and_center_pixels() {
                     .unwrap();
                 let pixels = renderer.capture_layer_image(&scene).unwrap();
                 assert_eq!((pixels.width, pixels.height), (300, 300));
+                if rotation == 1. {
+                    compare_original(path, mode, &pixels.rgba8);
+                }
                 assert_eq!(&pixels.rgba8[..4], [255; 4], "{path} {rotation} {mode:?}");
                 let center = 4 * (150 * 300 + 150);
                 assert_eq!(

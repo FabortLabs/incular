@@ -296,3 +296,37 @@ In the original `ClipRect painting` capture, visible error fell from
 fell from 230 to 210. Exact pixels went from 89,723 to 89,718 out of
 90,000. The other four full captures are byte-for-byte unchanged on
 the Incular side. All five upstream goldens remain compared mismatches.
+
+### Original 300×300 physical clip goldens
+
+The eight unchanged `widgets/clip_test.dart` originals were rerun locally
+with a comparator, after regenerating the named PNGs from the pinned
+Flutter checkout. This avoids the earlier Goldctl skip and keeps the
+authored zero-rotation controls separate. The original frames use one
+radian of rotation, a red zero-elevation backing, a white child, and a
+10×10 black center. All eight original replay tests passed.
+
+The [original PNGs](reference-probes/fixtures/physical-clips/) are
+compared pixel by pixel with the corresponding Vulkan renders:
+
+| Shape | Clip | Differing pixels (of 90,000) | Max channel delta | Absolute channel sum | Red fringe pixels Flutter / WGPU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Rounded model | Default | 370 | 28 | 6,455 | 338 / 324 |
+| Rounded model | Hard edge | 410 | 109 | 11,203 | 386 / 376 |
+| Rounded model | Anti-alias | 488 | 68 | 15,673 | 431 / 432 |
+| Rounded model | Save layer | 334 | 60 | 11,365 | 307 / 176 |
+| Beveled shape | Default | 329 | 29 | 5,013 | 306 / 276 |
+| Beveled shape | Hard edge | 374 | 120 | 6,999 | 347 / 320 |
+| Beveled shape | Anti-alias | 440 | 32 | 5,973 | 426 / 396 |
+| Beveled shape | Save layer | 323 | 64 | 9,803 | 301 / 156 |
+
+Of 720,000 compared pixels, 716,932 are exact. The remaining differences
+stay within 0.73 device pixels of the rotated square edges or the physical
+outline. Exactly 40 differing samples in each frame are on the black
+center's edge; all other changes are on the physical surface. The save
+layer reduces red bleed in both implementations but not to the same
+pixel count. These are eight paired raster mismatches, not accepted
+canonical golden matches. The native regression rejects any new
+differences in solid regions and bounds each mode's remaining edge
+difference. Both focused Vulkan tests passed, including elevated
+isolated shadow controls.
