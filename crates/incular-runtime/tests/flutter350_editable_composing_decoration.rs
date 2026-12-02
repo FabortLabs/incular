@@ -3,7 +3,8 @@ use incular_core::{Color, Rect, Size};
 use incular_rendering::{DisplayList, PaintCommand};
 use incular_runtime::Runtime;
 use incular_text::{
-    ComposingRange, TextEditingController, TextEditingValue, TextSelection, TextStyle,
+    ComposingRange, TextDecorationFontMetrics, TextEditingController, TextEditingValue,
+    TextSelection, TextStyle,
 };
 use incular_widgets::{EditableText, FocusNode};
 
@@ -80,7 +81,22 @@ fn mounted_editor_underlines_only_the_composing_range_and_clears_it_on_blur() {
     assert_eq!(line.origin.x, left);
     assert_eq!(line.size.width, right - left);
     assert!(line.origin.y > layout.lines[0].baseline);
-    assert_eq!(line.size.height, 1.);
+    // The active fallback face can use a fractional underline. Verify the
+    // actual composing run's font metrics, not a system-font-specific 1px.
+    let run = layout.lines[0]
+        .runs
+        .iter()
+        .find(|run| {
+            run.glyphs
+                .iter()
+                .any(|glyph| (5..14).contains(&glyph.cluster))
+        })
+        .expect("font run covering the composing text");
+    let expected_thickness = TextDecorationFontMetrics::read(run)
+        .and_then(|metrics| metrics.underline)
+        .filter(|&(_, thickness)| thickness > 0.)
+        .map_or(1., |(_, thickness)| thickness);
+    assert!((line.size.height - expected_thickness).abs() < 1e-6);
 
     node.unfocus();
     let blurred = frame(&mut runtime);
