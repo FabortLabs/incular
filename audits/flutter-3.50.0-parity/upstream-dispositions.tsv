@@ -8454,3 +8454,5 @@ packages/flutter/test/widgets/image_headers_test.dart	16	Headers	paired-match	up
 packages/flutter/test/widgets/coordinates_test.dart	9	Comparing coordinates	paired-match	upstream-positioned-coordinate-points.md
 packages/flutter/test/widgets/invert_colors_test.dart	15	InvertColors	paired-mismatch	upstream-filter-widget-goldens.md#paint-inversion-and-filter-order
 packages/flutter/test/widgets/invert_colors_test.dart	28	InvertColors and ColorFilter	paired-mismatch	upstream-filter-widget-goldens.md#paint-inversion-and-filter-order
+packages/flutter/test/widgets/box_sliver_mismatch_test.dart	11	Sliver in a box	paired-mismatch	upstream-box-sliver-contract.md
+packages/flutter/test/widgets/box_sliver_mismatch_test.dart	31	Box in a sliver	paired-mismatch	upstream-box-sliver-contract.md

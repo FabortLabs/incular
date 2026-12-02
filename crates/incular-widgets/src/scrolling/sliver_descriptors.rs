@@ -4,6 +4,48 @@ use incular_core::finite_non_negative;
 use incular_scroll::FixedExtentSliverMetrics;
 
 /// Unified sliver protocol. A sliver creates a retained render-sliver node.
+///
+/// Box children and slivers have different layout contracts. Insert a box
+/// in a viewport using [`SliverToBoxAdapter`]. To host a sliver in a box,
+/// first give the sliver its own [`Viewport`].
+///
+/// ```
+/// use incular_widgets::{DecoratedBox, Row, SizedBox, Sliver, SliverPadding,
+///     SliverToBoxAdapter, Viewport, Widget};
+/// use incular_config::EdgeInsets;
+/// let sliver = SliverPadding::new(EdgeInsets::ZERO, SliverToBoxAdapter::new(SizedBox::new()));
+/// let view = Viewport::new([Box::new(sliver) as Box<dyn Sliver>]);
+/// let _ = Row::new([Widget::from(DecoratedBox::new(view))]);
+/// ```
+///
+/// A raw sliver is not a decoration's box child:
+///
+/// ```compile_fail,E0277
+/// use incular_widgets::{DecoratedBox, SliverList, Widget};
+/// let _ = DecoratedBox::new(SliverList::list(Vec::<Widget>::new()));
+/// ```
+///
+/// Nor can a row lay out a raw sliver:
+///
+/// ```compile_fail,E0277
+/// use incular_widgets::{Row, SliverList, Widget};
+/// let _ = Row::new([SliverList::list(Vec::<Widget>::new())]);
+/// ```
+///
+/// A raw box cannot be a viewport child:
+///
+/// ```compile_fail,E0277
+/// use incular_widgets::{SizedBox, Sliver, Viewport};
+/// let _ = Viewport::new([Box::new(SizedBox::new()) as Box<dyn Sliver>]);
+/// ```
+///
+/// Sliver padding does not turn a box into a sliver:
+///
+/// ```compile_fail,E0277
+/// use incular_widgets::{SizedBox, SliverPadding};
+/// use incular_config::EdgeInsets;
+/// let _ = SliverPadding::new(EdgeInsets::ZERO, SizedBox::new());
+/// ```
 pub trait Sliver {
     fn build(&self, controller: &ScrollController) -> Widget;
 
