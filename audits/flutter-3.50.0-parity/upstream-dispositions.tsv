@@ -8506,3 +8506,5 @@ packages/flutter/test/widgets/slivers_block_test.dart	92	Viewport+SliverBlock ba
 packages/flutter/test/widgets/slivers_block_test.dart	115	Viewport with GlobalKey reparenting	paired-match	upstream-sliver-list-blocks.md#widget-viewports-with-new-positions-and-retained-children
 packages/flutter/test/widgets/slivers_block_test.dart	226	Viewport overflow clipping of SliverToBoxAdapter	paired-mismatch	upstream-sliver-list-blocks.md#widget-viewports-with-new-positions-and-retained-children
 packages/flutter/test/widgets/slivers_block_test.dart	296	Viewport overflow clipping of SliverBlock	paired-mismatch	upstream-sliver-list-blocks.md#widget-viewports-with-new-positions-and-retained-children
+packages/flutter/test/widgets/transform_test.dart	535	3D transform renders the same with or without needsCompositing	paired-match	upstream-transform-quarter-turns.md#cylindrical-projection-composition-and-matrix-filter-pixels
+packages/flutter/test/widgets/transform_test.dart	723	Transform layers with filterQuality golden	paired-mismatch	upstream-transform-quarter-turns.md#cylindrical-projection-composition-and-matrix-filter-pixels

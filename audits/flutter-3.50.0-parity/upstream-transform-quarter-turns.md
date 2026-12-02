@@ -131,3 +131,29 @@ Supplemental Flutter and native cases check that an omitted axis has
 scale 1, the child's layout size remains 150×100, and the visible
 rectangle scales about its center. The checks measure actual mounted
 geometry, not just constructor fields.
+
+## Cylindrical projection composition and matrix-filter pixels
+
+Pinned widget transform registration **535** passed unchanged. The
+native retained viewport paints the same red 10 × 10 rectangle through
+the original radius 100, perspective 0.003 and all 79 angle samples
+from 0.00 through 0.78. With and without a mounted child RepaintBoundary,
+each pair of 800 × 600 wgpu readbacks is byte-identical, including
+antialiased coverage. The boundary really adds a mounted element and
+both paths visibly paint the rectangle. This is parity for the
+original composition invariant, not a claim of cross-renderer
+identity at every one of those angles.
+
+For **723**, the unchanged Flutter fixture regenerated the included
+800 × 600 matrix-filter grid image. Native reproduces all six solid
+fill coordinates and colors for translation, scaling, and rotation
+with both the default and low-quality filter settings. Relative to the
+local reference there are 1,334 differences out of 480,000 pixels.
+In row-major order the cells differ at 327, 300, 240, 71, 356, and 40
+pixels. Only the two rotated cells differ in nontransparent coverage,
+by 19 and 2 pixels; the maximum alpha differences by cell are
+46, 5, 7, 19, 78, and 5. The native regression bounds each cell's
+edge differences and verifies exact solid fill and background samples.
+
+All three focused native GPU tests passed via Vulkan/SwiftShader.
+Keep this recorded as a golden difference, not a byte-perfect match.
