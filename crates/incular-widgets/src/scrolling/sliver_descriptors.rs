@@ -1073,7 +1073,12 @@ fn custom_scroll_view_widget(
                 .iter()
                 .map(|sliver| sliver.create_render_sliver(controller, axis, reverse))
                 .collect();
-            Rc::new(SequenceViewportDelegate::centered(render_slivers, center))
+            let keys = if slivers.iter().any(|sliver| sliver.sliver_key().is_some()) {
+                slivers.iter().map(|sliver| sliver.sliver_key().cloned()).collect()
+            } else {
+                Box::default()
+            };
+            Rc::new(SequenceViewportDelegate::centered(render_slivers, center, keys))
         };
     let slivers: Rc<[Box<dyn Sliver>]> = Rc::from(value.slivers);
     let delegate = make_delegate(&slivers, &controller, reverse);

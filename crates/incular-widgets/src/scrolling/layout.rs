@@ -5752,6 +5752,9 @@ fn transfer_single_inner_sliver_state<T: SingleInnerSliver + 'static>(
 
 pub(super) struct SequenceViewportDelegate {
     pub(super) sequence: RefCell<SequenceRenderSliver>,
+    // Empty when no direct entry is keyed. Retained state for ordinary
+    // unkeyed viewports can keep its positional fast path.
+    sliver_keys: Box<[Option<WidgetKey>]>,
     /// Last reduced-motion policy stamped into snap-capable descendants.
     /// `None` forces the first push, so freshly built delegates (including
     /// replacements) observe the current policy on their first frame without
@@ -5779,13 +5782,19 @@ impl ViewportCenter {
 
 impl SequenceViewportDelegate {
     pub(super) fn new(slivers: Vec<Box<dyn RenderSliver>>) -> Self {
-        Self::centered(slivers, ViewportCenter::default())
+        Self::centered(slivers, ViewportCenter::default(), Box::default())
     }
 
-    pub(super) fn centered(slivers: Vec<Box<dyn RenderSliver>>, center: ViewportCenter) -> Self {
+    pub(super) fn centered(
+        slivers: Vec<Box<dyn RenderSliver>>,
+        center: ViewportCenter,
+        sliver_keys: Box<[Option<WidgetKey>]>,
+    ) -> Self {
         let count = slivers.len();
+        debug_assert!(sliver_keys.is_empty() || sliver_keys.len() == count);
         Self {
             sequence: RefCell::new(SequenceRenderSliver::new(slivers)),
+            sliver_keys,
             snap_policy: Cell::new(None),
             center: ViewportCenter {
                 index: center.index.min(count.saturating_sub(1)),
@@ -5796,6 +5805,20 @@ impl SequenceViewportDelegate {
                 },
             },
         }
+    }
+
+    fn key_at(&self, index: usize) -> Option<&WidgetKey> {
+        self.sliver_keys.get(index).and_then(Option::as_ref)
+    }
+
+    fn unique_key_indices(&self) -> HashMap<&WidgetKey, Option<usize>> {
+        let mut indices = HashMap::new();
+        for (index, key) in self.sliver_keys.iter().enumerate() {
+            if let Some(key) = key {
+                indices.entry(key).and_modify(|other| *other = None).or_insert(Some(index));
+            }
+        }
+        indices
     }
 
     /// Flutter `RenderViewport._attemptLayout` around a center: the slivers
@@ -6078,15 +6101,36 @@ impl SliverViewportDelegate for SequenceViewportDelegate {
         let preserve_anchor = preserve_anchor && self.center == previous.center;
         let fresh = self.sequence.borrow_mut();
         let retained = previous.sequence.borrow_mut();
-        for (fresh_child, retained_child) in fresh.children.iter().zip(retained.children.iter()) {
-            let mut fresh_sliver = fresh_child.borrow_mut();
-            let mut retained_sliver = retained_child.borrow_mut();
+        let adopt = |fresh_child: &RefCell<Box<dyn RenderSliver>>,
+                     retained_child: &RefCell<Box<dyn RenderSliver>>,
+                     probes: &mut u64| {
             transfer_retained_sliver_state(
-                &mut **fresh_sliver,
-                &mut **retained_sliver,
+                &mut **fresh_child.borrow_mut(),
+                &mut **retained_child.borrow_mut(),
                 probes,
                 preserve_anchor,
             );
+        };
+        if self.sliver_keys.is_empty() && previous.sliver_keys.is_empty() {
+            for (fresh_child, retained_child) in fresh.children.iter().zip(&retained.children) {
+                adopt(fresh_child, retained_child, probes);
+            }
+            return;
+        }
+
+        let fresh_indices = self.unique_key_indices();
+        let retained_indices = previous.unique_key_indices();
+        for (index, fresh_child) in fresh.children.iter().enumerate() {
+            let old_index = match self.key_at(index) {
+                Some(key) if fresh_indices.get(key) == Some(&Some(index)) => {
+                    retained_indices.get(key).copied().flatten()
+                }
+                None if previous.key_at(index).is_none() => Some(index),
+                _ => None,
+            };
+            if let Some(retained_child) = old_index.and_then(|i| retained.children.get(i)) {
+                adopt(fresh_child, retained_child, probes);
+            }
         }
     }
 }

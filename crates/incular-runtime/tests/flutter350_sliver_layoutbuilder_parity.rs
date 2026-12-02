@@ -572,3 +572,43 @@ fn a_nested_sliver_builder_reuses_matching_keys_but_rebuilds_a_replacement_key()
     assert_eq!(controller.attachment_id(), lease);
     host.runtime.tree().verify_invariants().unwrap();
 }
+
+#[test]
+fn direct_keyed_builder_state_follows_the_sliver_when_reordered() {
+    use incular_widgets::GlobalKey;
+
+    let left_key = GlobalKey::new();
+    let right_key = GlobalKey::new();
+    let controller = ScrollController::new();
+    let left_calls = Rc::new(Cell::new(0));
+    let right_calls = Rc::new(Cell::new(0));
+    let tracked = |counter: Rc<Cell<usize>>| {
+        SliverLayoutBuilder::sliver(move |_| {
+            counter.set(counter.get() + 1);
+            adapter(SizedBox::shrink())
+        })
+    };
+    let left = tracked(left_calls.clone());
+    let right = tracked(right_calls.clone());
+    let scene = |reverse| {
+        let a: Box<dyn Sliver> = Box::new(left.clone().with_key(left_key));
+        let b: Box<dyn Sliver> = Box::new(right.clone().with_key(right_key));
+        let slivers = if reverse { [b, a] } else { [a, b] };
+        viewport(&controller, slivers, false)
+    };
+    let mut host = Host::new(scene(false));
+    let initial = (left_calls.get(), right_calls.get());
+    assert!(initial.0 >= 1 && initial.1 >= 1);
+    let lease = controller.attachment_id();
+
+    host.change(scene(true));
+
+    assert_eq!(
+        (left_calls.get(), right_calls.get()),
+        initial,
+        "unchanged constraints should keep each key's cached result at its new position"
+    );
+    assert_eq!(controller.attachment_id(), lease);
+    assert_eq!(controller.offset(), 0.);
+    host.runtime.tree().verify_invariants().unwrap();
+}

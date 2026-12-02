@@ -63,3 +63,20 @@ the viewport attachment, the size of the real child, and the unchanged
 key's cache. All 13 focused native sliver-builder checks passed. The
 upstream :81 cross-builder GlobalKey case remains open; this narrower
 custom comparison does not increment the upstream count.
+
+## Direct keyed sliver reordering
+
+A custom pinned Flutter test reorders two direct GlobalKey slivers
+under unchanged constraints. Both render objects and their cached
+callback results survive. Before the native fix, both callbacks
+reran because retained state transferred by position. State adoption
+now uses the unique direct sliver keys and will not transfer from a
+different key or ambiguous duplicate; wholly unkeyed viewports still
+use the positional path. The native fixture retains both callbacks'
+results, the original viewport attachment, and the zero offset.
+
+Fourteen native sliver-builder checks and seven adjacent mounted-viewport
+checks passed. A separate centered translucent-hit fixture also failed
+at the prior commit, confirming that it is not a side effect of keyed
+adoption. This custom reorder is separate from the original nested
+cross-builder GlobalKey case and does not increment the upstream count.
