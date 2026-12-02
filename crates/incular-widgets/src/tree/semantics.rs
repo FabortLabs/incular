@@ -11,7 +11,7 @@
 
 use super::*;
 use incular_semantics::{
-    AccessibilityFocusBlockType, AttributedString, CustomSemanticsAction, CustomSemanticsActionId,
+    AccessibilityFocusBlockType, AttributedString, CheckedState, CustomSemanticsAction, CustomSemanticsActionId,
     SemanticAction, SemanticAnnotationFlag, SemanticAnnotationFlags, SemanticValidationResult,
     SemanticsHitTestBehavior, SemanticsInputType, StringAttribute,
 };
@@ -36,6 +36,7 @@ enum SemanticTextMerge {
     #[default]
     None,
     CompatibleLabels,
+    CompatibleChoices,
     NestedLabelAndHint,
     CompatibleControls,
     CompatibleNativeHeader,
@@ -82,6 +83,8 @@ struct MergedSemanticSummary {
     has_custom_callback: bool,
     standard_actions: u16,
     enabled: Option<bool>,
+    checked: Option<CheckedState>,
+    selected: Option<bool>,
     focusable: bool,
     focused: bool,
     keyboard_focus_action: bool,
@@ -114,6 +117,11 @@ fn mergeable_callback_mask(callbacks: &SemanticCallbacks) -> u16 {
 }
 
 impl MergedSemanticSummary {
+    fn add_choice_state(&mut self, state: &SemanticState) {
+        self.checked = merge_checked_state(self.checked, state.checked);
+        self.selected = merge_enabled_state(self.selected, selected_state(state));
+    }
+
     fn add_label(
         &mut self,
         label: &str,
@@ -1534,6 +1542,18 @@ impl WidgetTree {
             SemanticTextMerge::GestureLabel { gesture, label }
         } else if action_fragments.is_some() {
             SemanticTextMerge::CompatibleActions
+        } else if can_own_implicit_container_labels(entry)
+            && !entry.widget.semantic_properties().merge_inline_paragraph
+            && !absorbs_descendant_semantics(entry)
+            && (if let Some(retained) = retained_id.filter(|_| !scope.content) {
+                self.semantics.node(retained).is_some_and(|node| {
+                    node.state.checked.is_some() || selected_state(&node.state).is_some()
+                })
+            } else {
+                self.has_compatible_choices(element, entry)
+            })
+        {
+            SemanticTextMerge::CompatibleChoices
         } else if entry.widget.semantic_properties().merge_inline_paragraph
             || can_own_blocked_labels(entry, own_focus_block)
             || can_own_validation_labels(entry)
@@ -1989,6 +2009,7 @@ impl WidgetTree {
             || matches!(
                 own_text_merge,
                 SemanticTextMerge::CompatibleLabels
+                    | SemanticTextMerge::CompatibleChoices
                     | SemanticTextMerge::NestedLabelAndHint
                     | SemanticTextMerge::HintAndValue {
                         merge_labels: true,
@@ -2037,6 +2058,8 @@ impl WidgetTree {
                 for &child in children {
                     if explicitly_merges {
                         self.push_merged_semantics(child, &mut merged);
+                    } else if own_text_merge == SemanticTextMerge::CompatibleChoices {
+                        self.push_compatible_choices(child, &mut merged);
                     } else if own_text_merge == SemanticTextMerge::NestedLabelAndHint {
                         self.push_nested_semantic_text(child, &mut merged, &mut merged_hints);
                     } else {
@@ -2191,6 +2214,11 @@ impl WidgetTree {
         // Flutter absorption preserves the parent's level if present.
         // Otherwise the first descendant with a heading supplies it.
         state.set_enabled_state(merge_enabled_state(state.enabled_state(), merged.enabled));
+        state.checked = merge_checked_state(state.checked, merged.checked);
+        if let Some(selected) = merge_enabled_state(selected_state(&state), merged.selected) {
+            state.has_selected_state = true;
+            state.selected = selected;
+        }
         if state.hit_test_behavior == SemanticsHitTestBehavior::Defer {
             state.hit_test_behavior = merged.hit_test;
         }
@@ -3254,6 +3282,36 @@ impl WidgetTree {
             return false;
         }
         let kind = entry.widget.kind();
+        if policy == SemanticTextMerge::CompatibleChoices {
+            if matches!(
+                kind,
+                WidgetKind::Button(_) | WidgetKind::Image { .. } | WidgetKind::Gesture { .. }
+                    | WidgetKind::RawInput { .. } | WidgetKind::TextField(_)
+                    | WidgetKind::SelectableText { .. } | WidgetKind::Scroll { .. }
+                    | WidgetKind::SliverViewport { .. } | WidgetKind::Table { .. }
+            ) {
+                return false;
+            }
+            if let Some(explicit) = &properties.explicit {
+                let state = &explicit.state;
+                return explicit.role == SemanticRole::GenericContainer
+                    && explicit.actions.is_empty()
+                    && explicit.value.is_none()
+                    && explicit.description.is_none()
+                    && state.text_attributes.as_ref().is_none_or(|attributes| {
+                        attributes.hint.is_empty() && attributes.value.is_empty()
+                    })
+                    && *state == SemanticState {
+                        text_direction: state.text_direction,
+                        text_attributes: state.text_attributes.clone(),
+                        checked: state.checked,
+                        selected: state.selected,
+                        has_selected_state: state.has_selected_state,
+                        ..SemanticState::default()
+                    };
+            }
+            return !self.focus_semantics_boundary(element, entry);
+        }
         match properties.explicit.as_deref() {
             Some(explicit) => {
                 if policy == SemanticTextMerge::NestedLabelAndHint {
@@ -3301,6 +3359,7 @@ impl WidgetTree {
                 let validation = state.effective_validation_result();
                 let text_is_compatible = match policy {
                     SemanticTextMerge::None
+                    | SemanticTextMerge::CompatibleChoices
                     | SemanticTextMerge::NestedLabelAndHint
                     | SemanticTextMerge::CompatibleActions
                     | SemanticTextMerge::GestureLabel { .. }
@@ -3432,6 +3491,62 @@ impl WidgetTree {
         with_recursive_tree_stack(|| {
             for &child in self.visible_semantic_children(element, entry).iter() {
                 self.push_nested_semantic_text(child, labels, hints);
+            }
+        });
+    }
+
+    fn has_compatible_choices(&self, element: ElementId, entry: &Element) -> bool {
+        let mut occupied = 0;
+        self.visible_semantic_children(element, entry)
+            .iter()
+            .all(|&child| self.scan_compatible_choices(child, &mut occupied))
+            && occupied != 0
+    }
+
+    fn scan_compatible_choices(&self, element: ElementId, occupied: &mut u8) -> bool {
+        let Some(entry) = self.elements.get(element.0) else {
+            return true;
+        };
+        if !self.can_merge_text_fragment(element, entry, SemanticTextMerge::CompatibleChoices) {
+            return true;
+        }
+        if let Some(explicit) = &entry.widget.semantic_properties().explicit {
+            let mask = u8::from(explicit.state.checked.is_some())
+                | (u8::from(selected_state(&explicit.state).is_some()) << 1);
+            if *occupied & mask != 0 {
+                // Flutter treats two declarations of the same choice
+                // state as a conflict even when both values are equal.
+                return false;
+            }
+            *occupied |= mask;
+        }
+        with_recursive_tree_stack(|| {
+            self.visible_semantic_children(element, entry)
+                .iter()
+                .all(|&child| self.scan_compatible_choices(child, occupied))
+        })
+    }
+
+    fn push_compatible_choices(&self, element: ElementId, merged: &mut MergedSemanticSummary) {
+        let Some(entry) = self.elements.get(element.0) else {
+            return;
+        };
+        if !self.can_merge_text_fragment(element, entry, SemanticTextMerge::CompatibleChoices) {
+            return;
+        }
+        if let Some(explicit) = &entry.widget.semantic_properties().explicit {
+            merged.add_choice_state(&explicit.state);
+        }
+        if let Some(label) = element_own_label(entry) {
+            merged.add_label(
+                &label,
+                self.semantic_label_direction(element, entry),
+                element_label_attributes(entry),
+            );
+        }
+        with_recursive_tree_stack(|| {
+            for &child in self.visible_semantic_children(element, entry).iter() {
+                self.push_compatible_choices(child, merged);
             }
         });
     }
@@ -3653,6 +3768,7 @@ impl WidgetTree {
                 self.focus_semantic_actions_enabled && !self.pointer_actions_blocked(element);
         }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
+            merged.add_choice_state(&explicit.state);
             if explicit
                 .state
                 .declared_input_focusable()
@@ -4608,6 +4724,26 @@ impl WidgetTree {
             if let Some(directional) = &directional { directional(); }
             if let Some(pan) = &pan { pan(); }
         }))
+    }
+}
+
+fn selected_state(state: &SemanticState) -> Option<bool> {
+    (state.has_selected_state || state.selected).then_some(state.selected)
+}
+
+fn merge_checked_state(
+    first: Option<CheckedState>,
+    second: Option<CheckedState>,
+) -> Option<CheckedState> {
+    // Flutter's checked flag gives mixed state priority over true and false.
+    match (first, second) {
+        (Some(CheckedState::Indeterminate), _) | (_, Some(CheckedState::Indeterminate)) => {
+            Some(CheckedState::Indeterminate)
+        }
+        (Some(CheckedState::Checked), _) | (_, Some(CheckedState::Checked)) => {
+            Some(CheckedState::Checked)
+        }
+        (first, second) => first.or(second),
     }
 }
 

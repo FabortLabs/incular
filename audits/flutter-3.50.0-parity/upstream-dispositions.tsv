@@ -8464,3 +8464,9 @@ packages/flutter/test/widgets/semantics_10_test.dart	12	can cease to be semantic
 packages/flutter/test/widgets/semantics_11_test.dart	12	markNeedsSemanticsUpdate() called on non-boundary with non-boundary parent	paired-match	upstream-semantic-boundary-updates.md#explicit-widget-boundary-changes-retain-render-objects
 packages/flutter/test/widgets/semantics_5_test.dart	11	Semantics 5	paired-match	upstream-semantic-boundary-updates.md#explicit-widget-boundary-changes-retain-render-objects
 packages/flutter/test/widgets/semantics_6_test.dart	11	can change semantics in a branch blocked by BlockSemantics	paired-match	upstream-semantic-boundary-updates.md#explicit-widget-boundary-changes-retain-render-objects
+packages/flutter/test/widgets/semantics_1_test.dart	11	Semantics 1	paired-mismatch	upstream-semantic-choice-fork-merge.md
+packages/flutter/test/widgets/semantics_2_test.dart	11	Semantics 2	paired-mismatch	upstream-semantic-choice-fork-merge.md
+packages/flutter/test/widgets/semantics_3_test.dart	11	Semantics 3	paired-match	upstream-semantic-choice-fork-merge.md
+packages/flutter/test/widgets/semantics_4_test.dart	11	Semantics 4	paired-match	upstream-semantic-choice-fork-merge.md
+packages/flutter/test/widgets/semantics_7_test.dart	11	Semantics 7 - Merging	paired-mismatch	upstream-semantic-choice-fork-merge.md
+packages/flutter/test/widgets/semantics_8_test.dart	11	Semantics 8 - Merging with reset	paired-match	upstream-semantic-choice-fork-merge.md
