@@ -239,3 +239,19 @@ in an unbounded layout, not an unbounded item builder.
 
 The focused ListView cache, viewport constraint, and semantics targets
 passed 16 native tests.
+
+## GridView and AnimatedGrid fixture revalidation
+
+The seven older grid failures noted above were assertions against the
+viewport's mounting wrappers, not against its grid children. The fixtures
+now locate actual mounted tiles by key and verify their geometry across
+vertical/horizontal, reversed, padded, resized-delegate, and animated
+cases. Cache widening and narrowing check 4 → 24 → 4 actual tiles,
+including the unmount count. Animated reflow checks retained identity
+as well as the 200/3 position of the second tile.
+
+Two pinned authored controls independently check real GridView and
+AnimatedGrid tile geometry and retained animated identity. The entire
+focused grid target now passes all 22 checks, plus six adjacent
+clip/error checks. No production change or upstream registration
+credit was added for these fixture corrections.
