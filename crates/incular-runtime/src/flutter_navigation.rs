@@ -20,6 +20,12 @@ use crate::Application;
 type RouteFuture = Pin<Box<dyn Future<Output = bool>>>;
 type RouteObserver = dyn Fn(RouteInformation) -> RouteFuture;
 
+// A snapshot owns the callback, not the registration that makes it eligible
+// for future pushes. An in-flight observer must not keep a subscription alive.
+struct RouteObserverRegistration {
+    callback: Rc<RouteObserver>,
+}
+
 /// A local host task that completes `SystemNavigator.pop` independently of
 /// the incoming navigation message's reply.
 pub type FlutterNavigationTask = Pin<Box<dyn Future<Output = ()> + 'static>>;
@@ -35,13 +41,13 @@ pub enum FlutterRouteMessageError {
 /// Removes an incoming route observer when dropped.
 #[must_use = "retain the subscription to receive incoming routes"]
 pub struct FlutterRouteSubscription {
-    _observer: Rc<RouteObserver>,
+    _registration: Rc<RouteObserverRegistration>,
 }
 
 /// Cloneable route registration handle usable by a running observer.
 #[derive(Clone, Default)]
 pub struct FlutterRouteObservers {
-    observers: Rc<RefCell<Vec<Weak<RouteObserver>>>>,
+    observers: Rc<RefCell<Vec<Weak<RouteObserverRegistration>>>>,
 }
 
 impl FlutterRouteObservers {
@@ -60,12 +66,14 @@ impl FlutterRouteObservers {
         &self,
         callback: impl Fn(RouteInformation) -> RouteFuture + 'static,
     ) -> FlutterRouteSubscription {
-        let observer: Rc<RouteObserver> = Rc::new(callback);
+        let registration = Rc::new(RouteObserverRegistration {
+            callback: Rc::new(callback),
+        });
         let mut observers = self.observers.borrow_mut();
         observers.retain(|observer| observer.strong_count() != 0);
-        observers.push(Rc::downgrade(&observer));
+        observers.push(Rc::downgrade(&registration));
         FlutterRouteSubscription {
-            _observer: observer,
+            _registration: registration,
         }
     }
 
@@ -73,7 +81,11 @@ impl FlutterRouteObservers {
         let snapshot: Vec<_> = {
             let mut observers = self.observers.borrow_mut();
             observers.retain(|observer| observer.strong_count() != 0);
-            observers.iter().filter_map(Weak::upgrade).collect()
+            observers
+                .iter()
+                .filter_map(Weak::upgrade)
+                .map(|registration| registration.callback.clone())
+                .collect()
         };
         for observer in snapshot {
             let call = catch_unwind(AssertUnwindSafe(|| observer(route.clone())));

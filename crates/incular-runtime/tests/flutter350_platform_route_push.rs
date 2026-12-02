@@ -472,3 +472,60 @@ fn route_registration_inside_a_pending_callback_waits_for_the_next_push() {
     assert!(!send(&app, "pushRoute", json!("/after")));
     assert!(log.borrow().is_empty());
 }
+
+#[test]
+fn removing_a_route_observer_excludes_it_from_new_but_not_pending_pushes() {
+    use std::{
+        cell::Cell,
+        future::Future,
+        pin::pin,
+        task::{Context, Waker},
+    };
+
+    let app = fixture();
+    let released = Rc::new(Cell::new(false));
+    let _early = app.observe_flutter_named_route({
+        let released = released.clone();
+        move |path| {
+            let released = released.clone();
+            poll_fn(move |_| {
+                if path == "/first" && !released.get() {
+                    Poll::Pending
+                } else {
+                    Poll::Ready(false)
+                }
+            })
+        }
+    });
+    let claimed = Rc::new(RefCell::new(Vec::new()));
+    let later = app.observe_flutter_named_route({
+        let claimed = claimed.clone();
+        move |path| {
+            claimed.borrow_mut().push(path);
+            ready(true)
+        }
+    });
+
+    let first = JsonMethodCodec::encode_method_call(&MethodCall {
+        method: "pushRoute".into(),
+        arguments: json!("/first"),
+    })
+    .unwrap();
+    let mut pending = pin!(app.handle_flutter_route_push_message("flutter/navigation", &first));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(pending.as_mut().poll(&mut context).is_pending());
+
+    drop(later);
+    assert!(!send(&app, "pushRoute", json!("/second")));
+    assert!(claimed.borrow().is_empty());
+
+    released.set(true);
+    let reply = pollster::block_on(pending).unwrap().unwrap();
+    assert_eq!(
+        JsonMethodCodec::decode_envelope(&reply).unwrap(),
+        json!(true)
+    );
+    assert_eq!(*claimed.borrow(), ["/first"]);
+    assert!(!send(&app, "pushRoute", json!("/third")));
+    assert_eq!(*claimed.borrow(), ["/first"]);
+}

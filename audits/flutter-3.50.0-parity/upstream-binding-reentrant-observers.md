@@ -37,3 +37,16 @@ independent typed registries and drops their subscriptions; pop also
 propagates newest registrations first. The new tests verify the next
 snapshot and later removal for each real channel, not one dummy list.
 All 26 focused tests in this channel batch passed.
+
+## Removal during overlapping pushes
+
+An authored pinned Flutter probe suspends the first push in an early
+observer, removes a later observer, and delivers a second push before
+releasing the first. The second is unhandled; the first still visits
+the later observer from its original snapshot and is handled. A third
+push remains unhandled. This compares membership and callback lifetime
+separately. The native baseline incorrectly handled the second push,
+because the first snapshot held the registration alive. Each native
+snapshot now holds just the callbacks, not the subscriptions.
+This authored probe adds no upstream registration-site credit.
+The pinned probe and all 14 targeted native route and view-focus tests passed.
