@@ -71,3 +71,25 @@ the native diagnostics intentionally use the actual Rust widget chain
 and shorter guidance, so both registrations retain a paired diagnostic
 difference. The arbitrary custom Dart ParentDataWidget subclass cases
 (:201 and :458) remain separate.
+
+## Mounted intrinsic sizing with Expanded children
+
+A bounded Row can return correct dry measures but still fail inside a
+mounted IntrinsicWidth. The native baseline actually threw UnboundedFlex
+for both a direct Expanded Row and a stateful Expanded Row. It did the
+same for an Expanded Column under IntrinsicHeight. Pinned Flutter lays
+out all three, while both engines reject a genuinely unbounded Expanded
+Row without the intrinsic wrapper.
+
+The mounted probe now uses the same main-axis flex budget as dry
+measurement. It resolves ordinary builder output without supplying
+speculative constraints to that builder and measures flexible items'
+intrinsics before issuing finite constraints to the Row or Column.
+A direct Row and Column each size to 50 px on their main axes. A
+StatefulBuilder changing the Row's flex 1 → 3 → 1 produces widths
+50 → 80 → 50 and flexible widths 15/15 → 45/15 → 15/15; the
+retained child identity and one build per update are verified.
+
+Four authored Flutter comparisons and 32 focused native layout,
+intrinsic, and builder cases passed. This does not add any original
+registration credit.

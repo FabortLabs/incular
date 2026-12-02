@@ -16,7 +16,40 @@ impl WidgetTree {
         probe: Constraints,
     ) -> Result<f32, TreeError> {
         let node = self.render_live(child, "intrinsic child remains live");
+        if matches!(node.object.kind(), RenderKind::LayoutBuilder | RenderKind::AnimationTicker { .. }) {
+            let effective = self.parent_data_render(child, probe)?;
+            if effective != child {
+                return with_recursive_tree_stack(|| {
+                    self.probe_intrinsic_extent(effective, dimension, probe)
+                });
+            }
+        }
+        let node = self.render_live(child, "intrinsic child remains live");
         let (sum, gap, child_probe) = match node.object.kind() {
+            RenderKind::Flex { flex, .. } if flex.direction == dimension => {
+                // Passing an infinite main-axis constraint to real layout
+                // would incorrectly reject Expanded before it is measured.
+                let children = node.children.clone();
+                let mut budget = super::super::flex_measure::MainIntrinsicFlex::new(
+                    flex.spacing,
+                    children.len(),
+                );
+                let cross = dimension.cross_extent(probe.biggest());
+                for grandchild in children {
+                    let slot = self.parent_data_render(grandchild, probe)?;
+                    let (factor, _) = self.flex_child_metadata(slot);
+                    let measured = with_recursive_tree_stack(|| {
+                        if let Some(extent) = self.dry_intrinsic_extent(
+                            slot, dimension, IntrinsicKind::Max, cross,
+                        ) {
+                            return Ok(extent);
+                        }
+                        self.probe_intrinsic_extent(slot, dimension, probe)
+                    })?;
+                    budget.add(measured, factor);
+                }
+                return Ok(budget.extent());
+            }
             RenderKind::ProxyLayout {
                 mode: ChildLayoutMode::MaxIntrinsicSize { maximum, .. },
             } => return Ok(dimension.main_extent(*maximum)),

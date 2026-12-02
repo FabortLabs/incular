@@ -25,6 +25,40 @@ pub(super) fn invalid_unbounded_flex(
         .flatten()
 }
 
+/// The Flutter main-axis intrinsic budget: every flexible item must
+/// receive at least its own intrinsic contribution at the largest
+/// contribution-per-flex-unit in this run.
+pub(super) struct MainIntrinsicFlex {
+    fixed: f64,
+    units: u64,
+    largest_fraction: f64,
+}
+
+impl MainIntrinsicFlex {
+    pub(super) fn new(spacing: f32, child_count: usize) -> Self {
+        Self {
+            fixed: f64::from(spacing) * child_count.saturating_sub(1) as f64,
+            units: 0,
+            largest_fraction: 0.,
+        }
+    }
+
+    pub(super) fn add(&mut self, contribution: f32, factor: u32) {
+        if factor == 0 {
+            self.fixed += f64::from(contribution);
+        } else {
+            self.units += u64::from(factor);
+            self.largest_fraction = self
+                .largest_fraction
+                .max(f64::from(contribution) / f64::from(factor));
+        }
+    }
+
+    pub(super) fn extent(&self) -> f32 {
+        (self.fixed + self.largest_fraction * self.units as f64) as f32
+    }
+}
+
 impl WidgetTree {
     pub(super) fn flex_child_metadata(&self, mut id: RenderObjectId) -> (u32, FlexFit) {
         loop {
@@ -140,23 +174,15 @@ impl WidgetTree {
     ) -> Option<f32> {
         use super::intrinsics::IntrinsicKind;
         if flex.direction == axis {
-            let mut fixed = f64::from(flex.spacing) * children.len().saturating_sub(1) as f64;
-            let mut units = 0_u64;
-            let mut largest_fraction = 0_f64;
+            let mut budget = MainIntrinsicFlex::new(flex.spacing, children.len());
             for &child in children {
                 let (factor, _) = self.flex_child_metadata(child);
                 let contribution = with_recursive_tree_stack(|| {
                     self.dry_intrinsic_extent(child, axis, kind, extent)
                 })?;
-                if factor == 0 {
-                    fixed += f64::from(contribution);
-                } else {
-                    units += u64::from(factor);
-                    largest_fraction =
-                        largest_fraction.max(f64::from(contribution) / f64::from(factor));
-                }
+                budget.add(contribution, factor);
             }
-            return Some((fixed + largest_fraction * units as f64) as f32);
+            return Some(budget.extent());
         }
 
         let constraints = if flex.direction.is_horizontal() {

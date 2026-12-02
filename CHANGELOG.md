@@ -788,6 +788,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- IntrinsicWidth and IntrinsicHeight size Expanded Rows and Columns
+  without sending an unbounded flex layout to the child.
+
 - A StatefulBuilder can update its own state synchronously while building
   without scheduling a redundant rebuild.
 

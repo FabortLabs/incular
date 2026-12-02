@@ -850,7 +850,7 @@ impl WidgetTree {
         Ok(())
     }
 
-    fn parent_data_render(
+    pub(super) fn parent_data_render(
         &mut self,
         child: RenderObjectId,
         constraints: Constraints,
