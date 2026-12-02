@@ -1,5 +1,7 @@
 //! Flutter-style selection state for one retained view's inspector.
 
+use std::{any::Any, rc::Rc};
+
 use incular_core::{ChangeNotifier, ChangeNotifierSubscription, DiagnosticsNode};
 use incular_widgets::internal::{ElementId, RenderObjectId};
 use incular_widgets::{
@@ -50,6 +52,34 @@ impl FlutterInspectorTarget {
             runtime_id: runtime.id(),
             target: Target::Render(render),
         })
+    }
+
+    /// Reads the object whose type should be used for source navigation.
+    /// An element reference resolves to its configuring widget; ordinary
+    /// objects and render references are returned unchanged. A retired
+    /// element no longer has a descriptor, while a disposed token is an
+    /// error. This never creates, builds, or mounts an element.
+    pub fn to_object_for_source_location(
+        runtime: &Runtime,
+        objects: &FlutterInspectorObjects,
+        id: Option<FlutterInspectorObjectId>,
+    ) -> Result<Option<Rc<dyn Any>>, InspectorSelectionByIdError> {
+        let Some(object) = objects.to_object(id)? else {
+            return Ok(None);
+        };
+        let Some(target) = object.downcast_ref::<Self>() else {
+            return Ok(Some(object));
+        };
+        let Target::Element(element) = target.target else {
+            return Ok(Some(object));
+        };
+        if target.runtime_id != runtime.id() {
+            return Err(InspectorSelectionRuntimeMismatch.into());
+        }
+        Ok(runtime
+            .tree()
+            .element_widget(element)
+            .map(|widget| Rc::new(widget.clone()) as Rc<dyn Any>))
     }
 }
 

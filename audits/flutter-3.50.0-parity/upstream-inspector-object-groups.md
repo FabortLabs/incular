@@ -249,3 +249,21 @@ Rust allocations for primitives too and accepts tuples. Flutter's
 generic WeakMap value API and dynamic object-to-diagnostics conversion
 have no corresponding native contract, so their three original
 registrations are reference-only.
+
+## Find the object that supplies a source location
+
+Pinned `:1733` passed: an ordinary widget reference is returned
+unchanged, while an Element reference resolves to its configuring
+widget. Disposing the group invalidates both lookups.
+
+Incular now reads that same distinction from real registered
+references and the mounted tree. A widget or render reference keeps
+its original identity; an Element reference yields its current
+widget descriptor. The inspection changes neither build nor layout
+counts. Foreign runtime targets and disposed tokens are rejected;
+a retired local element has no descriptor. Native arena elements
+are live handles rather than detached Dart Element objects, so the
+original is recorded as a paired difference.
+
+Nine focused native selection tests passed with DevTools enabled,
+and the source lookup test also passed without that feature.

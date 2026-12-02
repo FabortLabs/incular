@@ -260,6 +260,65 @@ fn explicit_selection_projects_live_elements_renders_and_grouped_ids_once() {
     assert_eq!(notifications.get(), before);
 }
 
+#[test]
+fn source_lookup_projects_elements_but_leaves_other_references_unchanged() {
+    use incular_runtime::{FlutterInspectorTarget as Target, InspectorSelectionByIdError};
+    use incular_widgets::{FlutterInspectorObjectError, FlutterInspectorObjects};
+    use std::any::Any;
+
+    let mut runtime = mounted();
+    let other = mounted();
+    let a = element(&runtime, "a");
+    let descriptor = Widget::from(Text::new("a")).with_key("a");
+    let widget: Rc<dyn Any> = Rc::new(descriptor.clone());
+    let target: Rc<dyn Any> = Rc::new(Target::for_element(&runtime, a).unwrap());
+    let render: Rc<dyn Any> =
+        Rc::new(Target::for_render(&runtime, runtime.tree().render_id(a).unwrap()).unwrap());
+    let mut objects: FlutterInspectorObjects = FlutterInspectorObjects::default();
+    let direct = objects.to_id(Some(&widget), "source");
+    let element_id = objects.to_id(Some(&target), "source");
+    let render_id = objects.to_id(Some(&render), "source");
+    let before = runtime.tree().diagnostics();
+    let lookup = Target::to_object_for_source_location;
+    assert!(Rc::ptr_eq(
+        &lookup(&runtime, &objects, direct).unwrap().unwrap(),
+        &widget
+    ));
+    assert!(Rc::ptr_eq(
+        &lookup(&runtime, &objects, render_id).unwrap().unwrap(),
+        &render
+    ));
+    let projected = lookup(&runtime, &objects, element_id).unwrap().unwrap();
+    assert!(projected.is::<Widget>());
+    assert_eq!(projected.downcast_ref::<Widget>(), Some(&descriptor));
+    assert!(matches!(
+        lookup(&other, &objects, element_id),
+        Err(InspectorSelectionByIdError::Runtime(
+            InspectorSelectionRuntimeMismatch
+        ))
+    ));
+    let after = runtime.tree().diagnostics();
+    assert_eq!(
+        (after.layouts, after.rebuilds),
+        (before.layouts, before.rebuilds)
+    );
+
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(false))
+        .unwrap();
+    frame(&mut runtime);
+    assert!(lookup(&runtime, &objects, element_id).unwrap().is_none());
+    objects.dispose_group("source");
+    for id in [direct, element_id, render_id] {
+        assert!(matches!(
+            lookup(&runtime, &objects, id),
+            Err(InspectorSelectionByIdError::Reference(
+                FlutterInspectorObjectError::UnknownId
+            ))
+        ));
+    }
+}
+
 #[cfg(all(feature = "devtools", debug_assertions, unix))]
 mod tracked_project_roots {
     use super::*;

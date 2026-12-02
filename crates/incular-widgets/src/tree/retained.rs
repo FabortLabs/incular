@@ -2581,6 +2581,13 @@ impl WidgetTree {
         self.elements.get(id.0).and_then(|e| e.parent)
     }
 
+    /// Returns the exact descriptor configuring a live element.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn element_widget(&self, id: ElementId) -> Option<&Widget> {
+        self.elements.get(id.0).map(|element| &element.widget)
+    }
+
     /// Finds the view that owns this element's platform focus. This
     /// routing lookup is independent of inherited-widget visibility.
     #[doc(hidden)]
