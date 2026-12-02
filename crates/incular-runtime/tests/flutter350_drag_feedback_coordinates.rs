@@ -206,9 +206,26 @@ fn a_rotated_overlay_paints_feedback_at_the_pointer() {
 }
 
 #[test]
-#[ignore = "the pinned root's projected corner is outside Incular's owning view"]
-fn flutter_original_rotated_feedback_starts_at_an_outside_view_corner() {
-    moving_from_the_transformed_top_left(Scene::RotatedAtFlutterViewportEdge);
+fn an_outside_view_corner_does_not_start_a_drag_even_with_a_rotated_source() {
+    let mut host = Host::mount(Scene::RotatedAtFlutterViewportEdge);
+    let start = host.project("source", Offset::ZERO).unwrap();
+    assert_eq!(host.project("overlay", Offset::ZERO), Some(start));
+    assert!(
+        (start.x - 436.32037).abs() < 0.001 && (start.y + 198.67908).abs() < 0.001,
+        "{start:?}"
+    );
+    assert!(start.y < 0.);
+    let end = start + Offset::new(100., 100.);
+    for (phase, position) in [
+        (PointerPhase::Down, start),
+        (PointerPhase::Move, end),
+        (PointerPhase::Up, end),
+    ] {
+        host.send(phase, position);
+        assert_eq!(host.starts.get(), 0);
+        assert!(host.project("feedback", Offset::ZERO).is_none());
+    }
+    host.runtime.tree().verify_invariants().unwrap();
 }
 
 #[test]

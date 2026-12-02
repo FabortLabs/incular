@@ -1189,6 +1189,16 @@ impl<T: Clone + 'static> From<DragTarget<T>> for Widget {
 /// Flutter `LongPressDraggable`: a draggable that starts only after the press
 /// has been held for `kLongPressTimeout` within slop, so a quick move scrolls
 /// instead of dragging.
+///
+/// This is a separate descriptor that composes a `Draggable`. Both
+/// descriptors convert to `Widget`; a delayed one cannot be implicitly
+/// upcast or change the timing expected by a `Draggable` consumer.
+///
+/// ```compile_fail,E0308
+/// use incular_widgets::{DragDropContext, Draggable, LongPressDraggable, SizedBox};
+/// let delayed = LongPressDraggable::new(DragDropContext::new(), 1, SizedBox::shrink());
+/// let _: Draggable<i32> = delayed;
+/// ```
 #[derive(Clone)]
 pub struct LongPressDraggable<T: Clone + 'static> {
     draggable: Draggable<T>,

@@ -292,8 +292,8 @@ of its rounded view coordinate falls just outside the local bounds.
 A nearby exterior press still misses. The literal pinned scene,
 however, synthesizes a down at (436.32,-198.68), outside the owning
 view. Incular intentionally does not widen its owning view's hit-scene
-boundary. That exact port remains an ignored diagnostic and :3807
-remains partial.
+boundary. The exact outside-view sequence is now a running test
+of the intentional difference, rather than an ignored diagnostic.
 
 ## Custom anchors and data-free start
 
@@ -304,10 +304,9 @@ and genuinely places the feedback at the returned offset. It runs
 before the payload-independent drag-start notification, and does not
 rerun on moves or on release. A delayed control verifies the same
 behavior beginning at precisely 500 ms with a nonzero anchor. The pinned
-:4027 property checks passed on Flutter; native delayed behavior is
-verified but Dart's subclass and constructor member reflection are
-not duplicated, so it remains partial. All 12 focused native checks
-passed; the outside-view diagnostic was separately ignored.
+:4027 property checks passed on Flutter. Native delayed behavior is
+verified, but the Rust descriptor uses composition rather than Dart
+subclassing and implicit upcasting.
 
 ## Source and overlay lifetime
 
@@ -331,3 +330,19 @@ entry advances independently on a move, without rebuilding the
 source subtree or inserting an extra clip/layout node. Controls
 covered overlay clipping, entry ordering, pointer and accessibility
 filters, concurrent contacts, and complete teardown.
+
+## Owning view boundary and descriptor type
+
+Both pinned originals :3807 and :4027 passed again unchanged. With the
+exact 1-radian centered transform, the native source and overlay share
+the projected top-left (436.32037, -198.67908). A synthesized down there
+is outside the owning view and cannot begin a native drag. Its move and
+release leave no feedback or partial drag, while the in-view rotation
+control follows the pointer and removes feedback on release.
+
+The native delayed descriptor's mounted callback still executes the
+provided anchor exactly once after 500 ms and preserves the supplied
+child and feedback. A compile-fail check confirms it is not implicitly
+assignable to an ordinary Draggable, whereas Flutter's long-press
+descriptor subclasses Draggable. The seven native runtime tests and
+one type check passed. Both represent deliberate differences.
