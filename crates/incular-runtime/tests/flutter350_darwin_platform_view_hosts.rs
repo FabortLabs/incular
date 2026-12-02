@@ -340,3 +340,58 @@ fn darwin_semantic_leaves_publish_the_original_platform_id_and_local_transform()
         );
     }
 }
+
+/// Flutter's second explicit iOS disposal sends another request and fails
+/// at the host. Incular intentionally treats the second call as a no-op.
+#[test]
+fn a_second_dispose_does_not_send_a_second_ios_view_command() {
+    use incular_widgets::Stack;
+
+    let mut runtime = Runtime::new(
+        Stack::new([
+            scene(TargetPlatform::Ios, Some("webview"), &[], GlobalKey::new()),
+            scene(TargetPlatform::Ios, Some("webview"), &[], GlobalKey::new()),
+        ])
+        .into(),
+    )
+    .unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Ios);
+    let mut host = Host::default();
+    let create = host.frame(&mut runtime);
+    let [kept, disposed] = create
+        .iter()
+        .map(PlatformViewCommand::id)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("expected two actual create commands")
+    };
+    assert_ne!(kept, disposed);
+    assert!(
+        create
+            .iter()
+            .all(|event| matches!(event, PlatformViewCommand::Create { .. }))
+    );
+    host.complete(&mut runtime, kept);
+    host.complete(&mut runtime, disposed);
+    assert_eq!(host.frame(&mut runtime).len(), 2);
+
+    let live = runtime.tree().platform_view_placements();
+    let handle = live
+        .iter()
+        .find(|mounted| mounted.controller.id() == disposed)
+        .unwrap()
+        .controller
+        .clone();
+    assert!(!handle.is_disposed());
+    handle.dispose();
+    assert_eq!(
+        host.frame(&mut runtime),
+        [PlatformViewCommand::Dispose { id: disposed }]
+    );
+    assert!(handle.is_disposed());
+    assert_eq!(host.only_view("webview"), kept);
+    handle.dispose();
+    assert!(host.frame(&mut runtime).is_empty());
+    assert_eq!(host.only_view("webview"), kept);
+    assert!(host.views[&kept].created);
+}

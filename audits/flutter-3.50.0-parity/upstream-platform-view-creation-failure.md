@@ -36,3 +36,15 @@ testing the host-side rejection of a second Create with the same ID.
 The iOS double-dispose case (:662) is also unpaired: Flutter sends a
 second request that the fake host rejects; the portable Incular
 controller intentionally avoids that redundant disposal.
+
+## Disposing the same iOS controller twice
+
+The unchanged `:662` passes: with two registered views, Flutter sends
+the second disposal to the host, which reports a PlatformException
+for the missing view. The mounted Incular control obtains both
+actual iOS view controllers and acknowledges both creations through
+the fixture host. Disposing one controller removes exactly its host
+view. A second call emits no request, leaves the first view mounted,
+and does not change any other view's placement. This is an intentional
+paired difference at the host boundary. All five focused Darwin
+runtime cases passed; this does not claim iOS device execution.
