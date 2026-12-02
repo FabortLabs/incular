@@ -5632,10 +5632,10 @@ packages/flutter/test/widgets/scrollable_animations_test.dart	11	Does not animat
 packages/flutter/test/widgets/scrollable_animations_test.dart	39	Does not animate if already at target position within tolerance	paired-match	upstream-scrollable-animations.md#immediate-and-driven-targets
 packages/flutter/test/widgets/scrollable_animations_test.dart	73	Animates if going to a position outside of tolerance	paired-match	upstream-scrollable-animations.md#immediate-and-driven-targets
 packages/flutter/test/widgets/scrollable_animations_test.dart	108	HoldActivity can interrupt ScrollPosition.animateTo	paired-match	upstream-scrollable-animations.md#reentrant-animation-and-touch-hold
-packages/flutter/test/widgets/editable_text_cursor_test.dart	97	cursor layout has correct width	partial-match	upstream-clipboard-cursor-paint.md
-packages/flutter/test/widgets/editable_text_cursor_test.dart	156	cursor layout has correct radius	partial-match	upstream-clipboard-cursor-paint.md
-packages/flutter/test/widgets/editable_text_cursor_test.dart	992	cursor layout	partial-match	upstream-clipboard-cursor-paint.md
-packages/flutter/test/widgets/editable_text_cursor_test.dart	1063	cursor layout has correct height	partial-match	upstream-clipboard-cursor-paint.md
+packages/flutter/test/widgets/editable_text_cursor_test.dart	97	cursor layout has correct width	paired-match	upstream-clipboard-cursor-paint.md#full-mounted-wgpu-replay-of-the-original-clipboard-scenes
+packages/flutter/test/widgets/editable_text_cursor_test.dart	156	cursor layout has correct radius	paired-mismatch	upstream-clipboard-cursor-paint.md#full-mounted-wgpu-replay-of-the-original-clipboard-scenes
+packages/flutter/test/widgets/editable_text_cursor_test.dart	992	cursor layout	paired-mismatch	upstream-clipboard-cursor-paint.md#full-mounted-wgpu-replay-of-the-original-clipboard-scenes
+packages/flutter/test/widgets/editable_text_cursor_test.dart	1063	cursor layout has correct height	paired-mismatch	upstream-clipboard-cursor-paint.md#full-mounted-wgpu-replay-of-the-original-clipboard-scenes
 packages/flutter/test/widgets/autocomplete_test.dart	1228	options are shown one frame after tapping in field	paired-match	upstream-raw-autocomplete.md#focus-filtering-and-re-selection
 packages/flutter/test/widgets/autocomplete_test.dart	1284	can prevent options from showing by returning an empty iterable	paired-match	upstream-raw-autocomplete.md#focus-filtering-and-re-selection
 packages/flutter/test/widgets/autocomplete_test.dart	3821	RawAutocomplete does not crash when hiding non-displayed overlay	paired-match	upstream-raw-autocomplete.md#focus-filtering-and-re-selection
