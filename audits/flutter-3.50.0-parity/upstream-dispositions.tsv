@@ -8314,3 +8314,15 @@ packages/flutter/test/widgets/toggleable_test.dart	15	Toggleable can be toggled 
 packages/flutter/test/widgets/toggleable_test.dart	33	reactionController defaults to a 100ms duration	paired-match	upstream-toggleable.md
 packages/flutter/test/widgets/toggleable_test.dart	42	reactionAnimationDuration override is used by the reactionController	paired-match	upstream-toggleable.md
 packages/flutter/test/widgets/toggleable_test.dart	57	reactionAnimationDuration is only read when the state initializes	paired-match	upstream-toggleable.md
+packages/flutter/test/widgets/checkbox_tester_test.dart	11	TestCheckbox renders and can be tapped	paired-match	upstream-design-neutral-checkbox-slider.md#design-neutral-checkbox
+packages/flutter/test/widgets/checkbox_tester_test.dart	43	TestCheckbox disabled does not respond to taps	paired-match	upstream-design-neutral-checkbox-slider.md#design-neutral-checkbox
+packages/flutter/test/widgets/checkbox_tester_test.dart	57	TestCheckbox provides correct semantics	paired-match	upstream-design-neutral-checkbox-slider.md#design-neutral-checkbox
+packages/flutter/test/widgets/checkbox_tester_test.dart	71	TestCheckbox tristate cycles through true, null, false	paired-match	upstream-design-neutral-checkbox-slider.md#design-neutral-checkbox
+packages/flutter/test/widgets/checkbox_tester_test.dart	109	TestCheckbox has correct size	paired-match	upstream-design-neutral-checkbox-slider.md#design-neutral-checkbox
+packages/flutter/test/widgets/slider_tester_test.dart	21	TestSlider has correct size	paired-match	upstream-design-neutral-checkbox-slider.md
+packages/flutter/test/widgets/slider_tester_test.dart	28	TestSlider provides correct semantics	paired-match	upstream-design-neutral-checkbox-slider.md
+packages/flutter/test/widgets/slider_tester_test.dart	37	TestSlider increase action increments value by 10%	paired-match	upstream-design-neutral-checkbox-slider.md
+packages/flutter/test/widgets/slider_tester_test.dart	64	TestSlider decrease action decrements value by 10%	paired-match	upstream-design-neutral-checkbox-slider.md
+packages/flutter/test/widgets/slider_tester_test.dart	91	TestSlider clamps value at maximum of 1.0	paired-match	upstream-design-neutral-checkbox-slider.md
+packages/flutter/test/widgets/slider_tester_test.dart	118	TestSlider clamps value at minimum of 0.0	paired-match	upstream-design-neutral-checkbox-slider.md
+packages/flutter/test/widgets/slider_tester_test.dart	145	TestSlider semantics reflect boundary values correctly	paired-match	upstream-design-neutral-checkbox-slider.md
