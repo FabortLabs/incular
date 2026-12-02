@@ -7950,14 +7950,14 @@ packages/flutter/test/widgets/container_test.dart	529	painting error has expecte
 packages/flutter/test/widgets/restoration_scope_test.dart	12	makes bucket available to descendants	paired-match	upstream-restoration-scope-widgets.md
 packages/flutter/test/widgets/restoration_scope_test.dart	29	null bucket disables restoration	paired-match	upstream-restoration-scope-widgets.md
 packages/flutter/test/widgets/restoration_scope_test.dart	37	asserts when none is found	paired-match	upstream-restoration-scope-widgets.md
-packages/flutter/test/widgets/restoration_scope_test.dart	91	makes bucket available to descendants	partial-match	upstream-restoration-scope-widgets.md
-packages/flutter/test/widgets/restoration_scope_test.dart	113	bucket for descendants contains data claimed from parent	partial-match	upstream-restoration-scope-widgets.md
-packages/flutter/test/widgets/restoration_scope_test.dart	134	renames existing bucket when new ID is provided	partial-match	upstream-restoration-scope-widgets.md
-packages/flutter/test/widgets/restoration_scope_test.dart	168	Disposing a scope removes its data	partial-match	upstream-restoration-scope-widgets.md
-packages/flutter/test/widgets/restoration_scope_test.dart	191	no bucket for descendants when id is null	partial-match	upstream-restoration-scope-widgets.md
-packages/flutter/test/widgets/restoration_scope_test.dart	228	no bucket for descendants when scope is null	partial-match	upstream-restoration-scope-widgets.md
-packages/flutter/test/widgets/restoration_scope_test.dart	261	no bucket for descendants when scope and id are null	partial-match	upstream-restoration-scope-widgets.md
-packages/flutter/test/widgets/restoration_scope_test.dart	269	moving scope moves its data	partial-match	upstream-restoration-scope-widgets.md
+packages/flutter/test/widgets/restoration_scope_test.dart	91	makes bucket available to descendants	paired-mismatch	upstream-restoration-scope-widgets.md
+packages/flutter/test/widgets/restoration_scope_test.dart	113	bucket for descendants contains data claimed from parent	paired-match	upstream-restoration-scope-widgets.md
+packages/flutter/test/widgets/restoration_scope_test.dart	134	renames existing bucket when new ID is provided	paired-mismatch	upstream-restoration-scope-widgets.md
+packages/flutter/test/widgets/restoration_scope_test.dart	168	Disposing a scope removes its data	paired-mismatch	upstream-restoration-scope-widgets.md
+packages/flutter/test/widgets/restoration_scope_test.dart	191	no bucket for descendants when id is null	paired-match	upstream-restoration-scope-widgets.md
+packages/flutter/test/widgets/restoration_scope_test.dart	228	no bucket for descendants when scope is null	paired-match	upstream-restoration-scope-widgets.md
+packages/flutter/test/widgets/restoration_scope_test.dart	261	no bucket for descendants when scope and id are null	paired-match	upstream-restoration-scope-widgets.md
+packages/flutter/test/widgets/restoration_scope_test.dart	269	moving scope moves its data	paired-mismatch	upstream-restoration-scope-widgets.md
 packages/flutter/test/widgets/root_restoration_scope_test.dart	24	does not inject root bucket if inside scope	partial-match	upstream-root-restoration-scope.md
 packages/flutter/test/widgets/root_restoration_scope_test.dart	54	waits for root bucket	partial-match	upstream-root-restoration-scope.md
 packages/flutter/test/widgets/root_restoration_scope_test.dart	89	no delay when root is available synchronously	partial-match	upstream-root-restoration-scope.md

@@ -359,3 +359,174 @@ fn the_first_child_build_reads_the_resolved_bucket_without_an_empty_frame() {
     layout(&mut tree);
     assert_eq!(*values.borrow(), [Some(json!(42))]);
 }
+
+#[test]
+fn native_root_scope_resolves_an_empty_path_without_persisting_a_claim() {
+    let store = Rc::new(Store::default());
+    let ambient = RestorationScope::root(store.clone());
+    let (child, seen) = child();
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        UnmanagedRestorationScope::with_scope(
+            ambient,
+            RootRestorationScope::new("hello world 1234", child),
+        )
+        .into(),
+    )
+    .unwrap();
+    layout(&mut tree);
+    let values = seen.borrow();
+    let observed = values[0].as_ref().unwrap();
+    assert_eq!(observed.path(), [key("hello world 1234")]);
+    assert!(store.0.borrow().is_empty());
+    observed.set_json(&key("foo"), json!(22));
+    assert_eq!(
+        store
+            .0
+            .borrow()
+            .get(&vec![key("hello world 1234"), key("foo")]),
+        Some(&json!(22))
+    );
+}
+
+#[test]
+fn a_native_root_scope_identifier_is_a_namespace_not_a_rename_operation() {
+    let ambient = root();
+    let original = ambient.child(key("child1"));
+    original.set_json(&key("foo"), json!(22));
+    let (child, seen) = child();
+    let scene = |id| {
+        Widget::from(UnmanagedRestorationScope::with_scope(
+            ambient.clone(),
+            RootRestorationScope::new(id, child.clone()),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let owner = tree.mount(scene("child1")).unwrap();
+    layout(&mut tree);
+    let retained = tree.element_with_key(&SPY).unwrap();
+    let first = seen.borrow()[0].clone().unwrap();
+    assert_eq!(first.get_json(&key("foo")), Some(json!(22)));
+
+    tree.update(owner, scene("something else")).unwrap();
+    layout(&mut tree);
+    let second = seen.borrow().last().unwrap().clone().unwrap();
+    assert_eq!(tree.element_with_key(&SPY), Some(retained));
+    assert_eq!(second.path(), [key("something else")]);
+    assert_eq!(second.get_json(&key("foo")), None);
+    assert_eq!(first.get_json(&key("foo")), Some(json!(22)));
+}
+
+#[test]
+fn removing_a_nonowning_native_root_scope_does_not_delete_its_persisted_data() {
+    let ambient = root();
+    let existing = ambient.child(key("child1"));
+    existing.set_json(&key("foo"), json!(22));
+    let (child, seen) = child();
+    let mut tree = WidgetTree::new();
+    let owner = tree
+        .mount(
+            UnmanagedRestorationScope::with_scope(
+                ambient.clone(),
+                RootRestorationScope::new("child1", child),
+            )
+            .into(),
+        )
+        .unwrap();
+    layout(&mut tree);
+    assert_eq!(*seen.borrow(), [Some(existing.clone())]);
+    tree.update(
+        owner,
+        UnmanagedRestorationScope::with_scope(ambient, SizedBox::shrink()).into(),
+    )
+    .unwrap();
+    layout(&mut tree);
+    assert!(tree.element_with_key(&SPY).is_none());
+    assert_eq!(existing.get_json(&key("foo")), Some(json!(22)));
+}
+
+#[test]
+fn moving_a_keyed_native_root_in_and_out_of_a_parent_updates_the_same_child() {
+    let ambient = root();
+    let (child, seen) = child();
+    let scope_key = GlobalKey::new();
+    let scope = Widget::from(RootRestorationScope::new("foo", child)).with_key(scope_key);
+    let scene = |scoped| {
+        let branch = if scoped {
+            UnmanagedRestorationScope::with_scope(ambient.clone(), scope.clone()).into()
+        } else {
+            scope.clone()
+        };
+        Widget::from(Stack::new([branch]))
+    };
+    let mut tree = WidgetTree::new();
+    let owner = tree.mount(scene(false)).unwrap();
+    layout(&mut tree);
+    let retained = tree.element_with_key(&SPY).unwrap();
+    let retained_scope = tree.element_with_key(&scope_key.into()).unwrap();
+    assert_eq!(*seen.borrow(), [None]);
+
+    for (scoped, expected) in [(true, Some(ambient.child(key("foo")))), (false, None)] {
+        tree.update(owner, scene(scoped)).unwrap();
+        layout(&mut tree);
+        assert_eq!(tree.element_with_key(&SPY), Some(retained));
+        assert_eq!(
+            tree.element_with_key(&scope_key.into()),
+            Some(retained_scope)
+        );
+        assert_eq!(*seen.borrow().last().unwrap(), expected);
+    }
+}
+
+#[test]
+fn keyed_native_root_graft_does_not_implicitly_migrate_its_namespace() {
+    let ambient = root();
+    let fixed = ambient.child(key("fixed"));
+    let first = fixed.child(key("moving-child"));
+    let second = ambient.child(key("moving-child"));
+    fixed.set_json(&key("sibling"), json!(33));
+    let (child, seen) = child();
+    let scope_key = GlobalKey::new();
+    let scope = Widget::from(RootRestorationScope::new("moving-child", child)).with_key(scope_key);
+    let scene = |under_fixed| {
+        let branch = if under_fixed {
+            RootRestorationScope::new("fixed", scope.clone()).into()
+        } else {
+            scope.clone()
+        };
+        Widget::from(UnmanagedRestorationScope::with_scope(
+            ambient.clone(),
+            Stack::new([branch]),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let owner = tree.mount(scene(true)).unwrap();
+    layout(&mut tree);
+    let retained = tree.element_with_key(&SPY).unwrap();
+    let first_handle = seen.borrow()[0].clone().unwrap();
+    assert_eq!(first_handle, first);
+    first_handle.set_json(&key("value"), json!(11));
+
+    tree.update(owner, scene(false)).unwrap();
+    layout(&mut tree);
+    let next = seen.borrow().last().unwrap().clone().unwrap();
+    assert_eq!(tree.element_with_key(&SPY), Some(retained));
+    assert_eq!(next, second);
+    assert_eq!(next.get_json(&key("value")), None);
+    assert_eq!(first_handle.get_json(&key("value")), Some(json!(11)));
+    next.set_json(&key("value"), json!(44));
+    assert_eq!(first.get_json(&key("value")), Some(json!(11)));
+    assert_eq!(second.get_json(&key("value")), Some(json!(44)));
+    assert_eq!(fixed.get_json(&key("sibling")), Some(json!(33)));
+}
+
+#[test]
+fn no_id_and_no_ambient_bucket_leave_the_child_mounted_without_restoration() {
+    let (child, seen) = child();
+    let mut tree = WidgetTree::new();
+    tree.mount(RootRestorationScope::with_optional_scope(None, None::<&str>, child).into())
+        .unwrap();
+    layout(&mut tree);
+    assert!(tree.element_with_key(&SPY).is_some());
+    assert_eq!(*seen.borrow(), [None]);
+}

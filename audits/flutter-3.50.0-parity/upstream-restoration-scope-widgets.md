@@ -9,24 +9,29 @@ passed with the pinned Flutter SDK.
 - :37: Incular's required lookup reports that restoration must be enabled,
   then returns the exact new scope for the retained descendant. Its Rust API
   returns a typed error instead of throwing a FlutterError.
-- :91, :113 and :191: The mounted RootRestorationScope resolves a stable
-  descendant address, prefers the ambient scope to the explicitly supplied
-  root, reads the parent's pre-existing `child1/foo = 22`, and disables and
-  re-enables restoration without remounting the descendant. Partial: the
-  root wrapper does not manage a mounted child claim or serialize empty
-  claim metadata like Flutter's non-root RestorationScope.
-- :134, :168 and :269: Native runtime tests verify persisted subtree rename,
-  reparenting and explicit disposal across restart. The runtime also supports atomically
-  moving one explicitly owned live claim, but its scope addresses are
-  immutable and callers must rebind mounted consumers to the new address.
-  Flutter tracks one managed bucket identity through widget update and
-  reparenting and removes its data on widget disposal. These cases remain
-  partial.
-- :228 and :261: The native unmanaged wrapper can mask or restore the
-  inherited scope for a retained descendant; a null ID also disables the
-  rooted variant. Neither proves Flutter's non-root managed behavior while
-  moving a globally keyed scope between ancestors, or tests a mounted
-  non-root managed widget with both inputs absent. These remain partial.
+- :113, :191, :228 and :261 match the outcomes seen by mounted children.
+  They read the parent's pre-existing child1/foo = 22 on first use. A null
+  ID disables and re-enables the same child. A globally keyed scope follows
+  a valid ambient parent when inserted and loses the bucket when moved out
+  again, retaining both element IDs. With neither input, the child is still
+  mounted and sees no bucket.
+- :91, :134, :168 and :269 have verified differences. Flutter claims an
+  empty bucket immediately. The native rooted wrapper only resolves an
+  address until a child writes. Updating its ID switches the address but
+  does not rename the old store location. Removing the wrapper unmounts
+  its child but intentionally preserves native stored data. Moving the
+  globally keyed wrapper also keeps the child mounted, but old handles
+  still write the old path, and new handles write the new one. The
+  original 11 and fixed sibling 33 survive a new-path write of 44.
+- The native RootRestorationScope is not the non-root managed Flutter
+  widget. Native runtime APIs separately support explicit empty claims,
+  rename, disposal and owner-checked relocation. Native mounted handles
+  still cannot follow an ancestor's renamed address automatically.
+  These are paired comparisons against the nearest native wrapper, not
+  claims that the missing managed Flutter API has been implemented.
+
+Fifteen focused native widget tests passed in this batch. All eight
+non-root originals were rerun without modifying the upstream tests.
 
 Native tests: `flutter350_restoration_scope_widgets`,
 `flutter350_scrollable_restoration`, and
