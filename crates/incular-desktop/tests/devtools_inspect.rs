@@ -665,3 +665,110 @@ fn a_deep_painted_pick_preserves_live_bounds_through_ancestor_transform() {
         bounds,
     );
 }
+
+fn inspector_route_text(label: &'static str, width: f32) -> Widget {
+    use incular_widgets::{Center, SizedBox, Text};
+    Center::new(SizedBox::from_size(Size::new(width, 30.)).child(Text::new(label))).into()
+}
+
+fn picked_text_widths(app: &Application, window: WindowId, point: Offset) -> Vec<f32> {
+    let candidates = app.devtools_inspector_candidates(window, point);
+    let mut picker = DevToolsState::new(None);
+    picker.begin_inspection(window);
+    assert!(picker.inspect_pointer(app, window, point, PRESS));
+    assert!(picker.inspect_pointer(app, window, point, RELEASE));
+    assert_eq!(
+        picker.inspection_candidates(),
+        candidates.iter().map(|(id, _)| *id).collect::<Vec<_>>()
+    );
+    candidates
+        .into_iter()
+        .filter_map(|(id, rect)| {
+            (app.devtools_node_details(id).unwrap().type_name == "Text").then_some(rect[2])
+        })
+        .collect()
+}
+
+/// widget_inspector_test.dart:3246. Use physically overlapping, painted route
+/// text; a smaller background target would otherwise win the pick.
+#[test]
+fn inspector_candidates_are_scoped_to_the_current_painted_route() {
+    use incular_config::TextDirection;
+    use incular_navigation::{Navigator, Route, RoutePresentation};
+    use incular_runtime::RouteOutlet;
+    use incular_widgets::Directionality;
+
+    let nav = Navigator::new();
+    nav.push(Route::new("behind", inspector_route_text("behind", 40.)));
+    nav.push(
+        Route::new("sheet", inspector_route_text("sheet", 92.))
+            .presentation(RoutePresentation::popup(None)),
+    );
+    let mut app = Application::new(move |context| {
+        let outlet = RouteOutlet::new(&nav, &context.task_scope());
+        Directionality::new(TextDirection::Ltr, outlet.widget()).into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    let tree = app.devtools_widget_tree(protocol_window(window)).unwrap();
+    let TreeDelta::Snapshot { nodes, .. } = &tree[0] else {
+        panic!("tree snapshot")
+    };
+    assert_eq!(
+        nodes.iter().filter(|node| node.type_name == "Text").count(),
+        2
+    );
+    assert_eq!(
+        picked_text_widths(&app, window, Offset::new(100., 60.)),
+        [92.]
+    );
+}
+
+/// widget_inspector_test.dart:3317. An inner navigator is scoped separately
+/// even when its current route carries the same numeric ID as the outer one.
+#[test]
+fn inspector_pick_prefers_the_nested_navigator_over_its_outer_overlay_route() {
+    use incular_config::TextDirection;
+    use incular_navigation::{Navigator, Route, RoutePresentation};
+    use incular_runtime::RouteOutlet;
+    use incular_widgets::{Center, Directionality, SizedBox, Stack};
+
+    let mut app = Application::new(move |context| {
+        let scope = context.task_scope();
+        let outer = Navigator::new();
+        let nested = Navigator::new();
+        outer.push(Route::new(
+            "before-overlay",
+            inspector_route_text("base", 44.),
+        ));
+        nested.push(Route::new(
+            "before-inner",
+            inspector_route_text("before", 42.),
+        ));
+        let nested_id = nested.push(Route::new("nested", inspector_route_text("inside", 60.)));
+        let inside = RouteOutlet::new(&nested, &scope).widget();
+        let layer = Stack::new([
+            inspector_route_text("outer", 95.),
+            Center::new(SizedBox::square(120.).child(inside)).into(),
+        ]);
+        let outer_id =
+            outer.push(Route::new("overlay", layer).presentation(RoutePresentation::popup(None)));
+        assert_eq!(
+            nested_id, outer_id,
+            "exercise overlapping numeric route IDs"
+        );
+        Directionality::new(
+            TextDirection::Ltr,
+            RouteOutlet::new(&outer, &scope).widget(),
+        )
+        .into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    assert_eq!(
+        picked_text_widths(&app, window, Offset::new(100., 60.)),
+        [60.]
+    );
+}

@@ -8329,3 +8329,5 @@ packages/flutter/test/widgets/slider_tester_test.dart	145	TestSlider semantics r
 packages/flutter/test/widgets/widget_inspector_test.dart	727	WidgetInspector offstage	paired-match	upstream-widget-inspector-geometry.md#offstage-overlays-and-explicit-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	3401	setSelection clears stale overlay candidates	paired-match	upstream-widget-inspector-geometry.md#offstage-overlays-and-explicit-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	1818	defunct selection regression test	partial-match	upstream-widget-inspector-geometry.md#destroyed-candidates-and-deep-paint-paths
+packages/flutter/test/widgets/widget_inspector_test.dart	3246	inspector selection candidates are scoped to the active modal route	paired-match	upstream-widget-inspector-geometry.md#current-and-nested-modal-route-scopes
+packages/flutter/test/widgets/widget_inspector_test.dart	3317	inspector selection scopes to nested navigator inside overlay route	paired-match	upstream-widget-inspector-geometry.md#current-and-nested-modal-route-scopes

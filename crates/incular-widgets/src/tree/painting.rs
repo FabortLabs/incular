@@ -2564,7 +2564,7 @@ impl WidgetTree {
     /// This is deliberately separate from pointer hit testing: an ignored
     /// gesture target can still draw and should be inspectable.
     #[cfg(feature = "devtools")]
-    pub fn devtools_inspector_candidates(&self, point: Offset) -> Vec<(ElementId, Rect)> {
+    pub fn devtools_inspector_candidates(&self, point: Offset) -> Vec<(ElementId, Rect, f64)> {
         use incular_core::{Matrix4, Point64, Rect64};
 
         enum Walk {
@@ -2708,7 +2708,7 @@ impl WidgetTree {
         });
         candidates
             .into_iter()
-            .map(|(element, _, _, bounds)| (element, bounds))
+            .map(|(element, _, area, bounds)| (element, bounds, area))
             .collect()
     }
 

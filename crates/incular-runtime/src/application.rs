@@ -1204,10 +1204,16 @@ impl Application {
             return Vec::new();
         };
         let tree = record.runtime.tree();
-        tree.devtools_inspector_candidates(point)
+        let mut candidates = tree
+            .devtools_inspector_candidates(point)
             .into_iter()
-            .filter_map(|(element, rect)| {
+            .filter_map(|(element, rect, area)| {
                 let id = tree.devtools_id_for_element(element)?;
+                let route = tree
+                    .with_element_context(element, |context| {
+                        context.find_shared::<incular_navigation::ModalRoute>()
+                    })
+                    .flatten();
                 Some((
                     id,
                     [
@@ -1216,8 +1222,38 @@ impl Application {
                         rect.size.width,
                         rect.size.height,
                     ],
+                    area,
+                    route,
                 ))
             })
+            .collect::<Vec<_>>();
+
+        // Pick the first current route in hit priority. If none is
+        // current, the smallest routed target identifies the scope.
+        let scope = candidates
+            .iter()
+            .find_map(|(_, _, _, route)| route.as_ref().filter(|route| route.is_current()))
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .filter(|item| item.3.is_some())
+                    .min_by(|left, right| left.2.total_cmp(&right.2))
+                    .and_then(|item| item.3.as_ref())
+            })
+            .cloned();
+        if let Some(scope) = scope {
+            // Scope identity is the actual shared provider: distinct
+            // nested navigators can generate the same numerical route ID.
+            candidates.retain(|(_, _, _, route)| {
+                route
+                    .as_ref()
+                    .is_some_and(|route| Rc::ptr_eq(route, &scope))
+            });
+            candidates.sort_by(|left, right| left.2.total_cmp(&right.2));
+        }
+        candidates
+            .into_iter()
+            .map(|(id, bounds, _, _)| (id, bounds))
             .collect()
     }
 

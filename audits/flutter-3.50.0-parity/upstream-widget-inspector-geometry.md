@@ -110,3 +110,22 @@ defunct Element and serialize a diagnostic about it; Incular's
 over-the-wire generational ID deliberately stops resolving after the
 element is destroyed. The native test checks safe rejection, but
 does not claim after-disposal diagnostic serialization.
+
+## Current and nested modal-route scopes
+
+Both unchanged pinned references (:3246 and :3317) passed. A pick
+first identifies a current modal route among the paint-visible hits;
+if none is current it uses the smallest routed hit. The remaining
+candidates belong only to that mounted scope and are sorted by local
+area. No application's gesture is invoked by an inspector pick.
+
+The desktop fixture mounts a genuine RouteOutlet with overlapping
+text on a still-painted background route and its current popup. The
+background text is smaller and would otherwise be offered as an
+alternative. A second fixture renders a nested navigator inside an
+outer popup and uses the same numeric current RouteId in both
+navigators. Matching the retained inherited provider's identity, not
+its numeric route ID, prevents the outer popup's text from leaking
+into the nested candidate list.
+
+All nineteen focused desktop inspector checks passed.
