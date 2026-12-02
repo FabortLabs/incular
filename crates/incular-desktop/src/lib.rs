@@ -970,6 +970,8 @@ impl DesktopHost {
             return;
         };
         if matches!(command.operation, WindowOperation::Close) {
+            #[cfg(feature = "devtools")]
+            self.devtools_state.abandon_window_inspection(command.window_id);
             let external_position = self.native_external_drag_position(native_id).or_else(|| {
                 self.windows
                     .get(&native_id)
@@ -2312,7 +2314,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     // Losing focus ends Select Widget mode so the next click
                     // in this window is never silently captured.
                     #[cfg(feature = "devtools")]
-                    if self.devtools_state.cancel_inspection(id)
+                    if self.devtools_state.abandon_window_inspection(id)
                         && let Some(state) = self.windows.get(&native_id)
                     {
                         state.window.request_redraw();

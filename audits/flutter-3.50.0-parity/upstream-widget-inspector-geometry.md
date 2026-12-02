@@ -378,3 +378,26 @@ Rust file, line and column tracked by the widget. This is a paired
 difference: Incular sends selection and resolves source through node
 details, rather than calling `developer.inspect` or publishing a Dart
 VM navigation event. Rust source tracking here is explicit.
+
+## Exiting on-device selection
+
+The five pinned inspector button cases passed. For :1061, Flutter's
+in-app inspector stays active after a pick and its Exit button stops
+further picks. Incular's picker is a one-shot host overlay, with an
+external Stop command and no injected button. Both stop selecting and
+return new gestures to the application, but the lifecycle and event
+transport differ.
+
+The native desktop regression reproduced an unpaired touch release
+leaking to the application when Stop arrived between press and
+release. The picker now finishes a press it consumed, including one
+over empty space, before handing back later gestures. A window that
+closes or loses focus abandons its old capture. All 33 focused desktop
+inspector tests passed. This comparison covers a single translated
+touch sequence, not lifetime arbitration between multiple contacts.
+
+The other originals verify moving the controls horizontally in both
+writing directions (:1121/:1166), changing tap behavior while
+selection remains active (:1215), and keeping the buttons above the
+system navigation inset (:1297). Incular has no corresponding
+in-window toolbar, so these four remain reference-only.

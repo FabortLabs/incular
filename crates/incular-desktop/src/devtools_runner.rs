@@ -69,7 +69,7 @@ pub struct DevToolsState {
     window_map: std::collections::HashMap<DevWindowId, incular_platform::WindowId>,
     /// Window id currently in Select Widget mode.
     select_window: Option<incular_platform::WindowId>,
-    /// Window whose pick gesture was consumed: pointer input stays captured
+    /// Window whose selection press was consumed: pointer input stays captured
     /// until the matching release so the app never sees an unpaired Up.
     pick_capture: Option<incular_platform::WindowId>,
     /// Paint-visible alternatives from the most recent explicit pick.
@@ -144,7 +144,6 @@ impl DevToolsState {
         self.inspection_candidates.clear();
         self.inspection_candidate_window = None;
         self.select_window = Some(window);
-        self.pick_capture = None;
         self.clear_inspection_hover();
     }
 
@@ -167,11 +166,9 @@ impl DevToolsState {
         self.is_selecting(window) && self.clear_inspection_hover()
     }
 
-    /// Cancels the picker without dispatching the gesture to application widgets.
+    /// Stops selection. A press already consumed by the picker must still
+    /// finish there rather than hand the application an unpaired release.
     pub fn cancel_inspection(&mut self, window: incular_platform::WindowId) -> bool {
-        if self.pick_capture == Some(window) {
-            self.pick_capture = None;
-        }
         if !self.is_selecting(window) {
             return false;
         }
@@ -185,6 +182,19 @@ impl DevToolsState {
             let _ = self.push_frame(TargetEvent::InspectModeEnded { window });
         }
         true
+    }
+
+    /// A closed or unfocused native window will not finish this selection
+    /// gesture normally and must not retain it into the next activation.
+    pub(crate) fn abandon_window_inspection(&mut self, window: WindowId) -> bool {
+        self.release_inspection_press(window);
+        self.cancel_inspection(window)
+    }
+
+    fn release_inspection_press(&mut self, window: WindowId) {
+        if self.pick_capture == Some(window) {
+            self.pick_capture = None;
+        }
     }
 
     /// Enables or disables one debug overlay.
@@ -485,7 +495,6 @@ impl DevToolsState {
 
     fn reset_session(&mut self, application: &mut incular_runtime::Application) {
         self.select_window = None;
-        self.pick_capture = None;
         self.hover = None;
         self.hover_content = None;
         self.hover_label = None;
@@ -1168,7 +1177,7 @@ impl DevToolsState {
             return false;
         }
         if input.released {
-            self.pick_capture = None;
+            self.release_inspection_press(window);
             return true;
         }
         if !self.is_selecting(window) {
@@ -1177,6 +1186,8 @@ impl DevToolsState {
         }
         if input.pressed || input.moved {
             let target = if input.pressed {
+                // Even a press over empty space was withheld from the app.
+                self.pick_capture = Some(window);
                 let candidates = application.devtools_inspector_candidates(window, point);
                 self.inspection_candidates.clear();
                 self.inspection_candidates.extend(candidates.iter().map(|(id, _)| *id));
@@ -1202,7 +1213,6 @@ impl DevToolsState {
                 self.clear_inspection_hover();
                 self.emit_selection(window, id);
                 self.select_window = None;
-                self.pick_capture = Some(window);
                 return true;
             }
             if self.hover != Some((id, bounds)) {

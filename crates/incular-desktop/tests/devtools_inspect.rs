@@ -133,18 +133,63 @@ fn a_pick_ends_the_mode_but_captures_until_the_matching_release() {
 }
 
 #[test]
-fn cancelling_clears_a_pending_capture() {
+fn stopping_inspection_does_not_leak_the_release_of_a_consumed_press() {
+    use incular_core::PointerPhase::{Down, Up};
+
     let (mut application, window) = application();
     frame(&mut application, window);
     let mut state = DevToolsState::new(None);
-    state.begin_inspection(window);
-    assert!(state.inspect_pointer(&application, window, Offset::new(20., 20.), PRESS));
-    assert!(state.captures_pointer(window));
-    state.cancel_inspection(window);
-    assert!(!state.captures_pointer(window));
+    for (i, (point, active_after_press)) in [
+        (Offset::new(20., 20.), false),
+        (Offset::new(250., 20.), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let start = Instant::now() + Duration::from_millis(i as u64 * 100);
+        state.begin_inspection(window);
+        assert!(dispatch_inspected_touch(
+            &mut state,
+            &mut application,
+            window,
+            Down,
+            point,
+            start
+        ));
+        assert_eq!(state.is_selecting(window), active_after_press);
+        assert_eq!(state.cancel_inspection(window), active_after_press);
+        assert!(!state.is_selecting(window));
+        assert!(dispatch_inspected_touch(
+            &mut state,
+            &mut application,
+            window,
+            Up,
+            point,
+            start + Duration::from_millis(16),
+        ));
+        assert!(!state.captures_pointer(window));
+    }
     state.begin_inspection(window);
     assert!(state.cancel_inspection(window));
     assert!(!state.captures_pointer(window));
+    let t = Instant::now() + Duration::from_millis(250);
+    let point = Offset::new(20., 20.);
+    assert!(!dispatch_inspected_touch(
+        &mut state,
+        &mut application,
+        window,
+        Down,
+        point,
+        t
+    ));
+    assert!(!dispatch_inspected_touch(
+        &mut state,
+        &mut application,
+        window,
+        Up,
+        point,
+        t + Duration::from_millis(16),
+    ));
 }
 
 #[test]
