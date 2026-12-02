@@ -2820,7 +2820,7 @@ packages/flutter/test/widgets/animated_opacity_repaint_test.dart	84	RenderAnimat
 packages/flutter/test/widgets/opacity_repaint_test.dart	12	RenderOpacity avoids repainting and does not drop layer at fully opaque	paired-match	upstream-opacity-repaint.md
 packages/flutter/test/widgets/opacity_repaint_test.dart	44	RenderOpacity allows opacity layer to be dropped at 0 opacity	partial-match	upstream-opacity-repaint.md
 packages/flutter/test/widgets/transform_test.dart	264	applyPaintTransform of Transform in Padding	paired-match	upstream-transform-quarter-turns.md#paint-origin-through-padding
-packages/flutter/test/widgets/transform_test.dart	356	Transform.rotate creates nice rotation matrices for 0, 90, 180, 270 degrees	partial-match	upstream-transform-quarter-turns.md#exact-quarter-turn-coefficients
+packages/flutter/test/widgets/transform_test.dart	356	Transform.rotate creates nice rotation matrices for 0, 90, 180, 270 degrees	paired-mismatch	upstream-transform-quarter-turns.md#exact-affine-widget-pixels
 packages/flutter/test/widgets/transform_test.dart	874	Transform.flip does flip child correctly	paired-match	upstream-transform-quarter-turns.md#mirrored-hits-and-zero-area
 packages/flutter/test/widgets/transform_test.dart	958	Transform does not crash at zero area	paired-match	upstream-transform-quarter-turns.md#mirrored-hits-and-zero-area
 packages/flutter/test/widgets/transform_test.dart	500	Translated child into translated box - hit test	paired-match	upstream-transform-quarter-turns.md#nested-translation-hit-testing
@@ -4074,9 +4074,9 @@ packages/flutter/test/widgets/transform_test.dart	321	Transform with inf value s
 packages/flutter/test/widgets/transform_test.dart	332	Transform with -inf value short-circuits rendering	paired-match	upstream-transform-paint-culling.md
 packages/flutter/test/widgets/transform_test.dart	343	Transform.rotate does not remove layers due to singular short-circuit	paired-match	upstream-transform-paint-culling.md
 packages/flutter/test/widgets/transform_test.dart	471	Transform.scale with 0.0 does not paint child layers	paired-match	upstream-transform-paint-culling.md
-packages/flutter/test/widgets/transform_test.dart	207	Composited transform offset	partial-match	upstream-transform-quarter-turns.md#default-affine-matrices-in-the-original-viewport
+packages/flutter/test/widgets/transform_test.dart	207	Composited transform offset	paired-mismatch	upstream-transform-quarter-turns.md#exact-affine-widget-pixels
 packages/flutter/test/widgets/transform_test.dart	231	Transform.rotate	paired-match	upstream-transform-quarter-turns.md#default-affine-matrices-in-the-original-viewport
-packages/flutter/test/widgets/transform_test.dart	277	Transform.translate	partial-match	upstream-transform-quarter-turns.md#default-affine-matrices-in-the-original-viewport
+packages/flutter/test/widgets/transform_test.dart	277	Transform.translate	paired-mismatch	upstream-transform-quarter-turns.md#exact-affine-widget-pixels
 packages/flutter/test/widgets/transform_test.dart	291	Transform.scale	paired-match	upstream-transform-quarter-turns.md#default-affine-matrices-in-the-original-viewport
 packages/flutter/test/widgets/transform_test.dart	60	Transform alignment	paired-match	upstream-transform-quarter-turns.md#physical-and-directional-pivots-route-real-touch-input
 packages/flutter/test/widgets/transform_test.dart	101	Transform AlignmentDirectional alignment	paired-match	upstream-transform-quarter-turns.md#physical-and-directional-pivots-route-real-touch-input

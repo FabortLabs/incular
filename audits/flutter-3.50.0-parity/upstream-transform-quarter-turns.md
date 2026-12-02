@@ -13,8 +13,8 @@ instead of (700, −100). A near-but-not-exact angle still uses continuous
 rotation. The zero-angle drawable's transform matches the unwrapped
 repaint boundary.
 
-The original remains partial because Flutter also asserts the number and
-types of physical layers. Incular combines the affine into published
+Flutter also asserts the number and types of physical layers, a known
+difference in the paired raster comparison below. Incular combines the affine into published
 picture transforms rather than emitting matching Flutter TransformLayer
 and OffsetLayer objects. The fix does not change the general affine
 constructor, the animated rotation API, or the renderer.
@@ -100,10 +100,10 @@ The (100,50) translation moves the native child origin without a
 resampling pass. In the 400×300 centered clipped case, plain half scale
 maps the painted child to a 200×150 rectangle at (200,150); the
 offset adjustment relative to scaling the outer origin is (100,75),
-as in Flutter. These are partial: Incular's retained layers keep
-translation bookkeeping and flatten the local adjustment into a
-world matrix, rather than allocating Flutter's particular layer
-arrangement. All four focused native checks passed.
+as in Flutter. Incular's retained layers keep translation bookkeeping
+and flatten the local adjustment into a world matrix, rather than
+allocating Flutter's particular layer arrangement. The full raster
+comparison below pairs these two topology differences. All four focused native checks passed.
 
 ## Physical and directional pivots route real touch input
 
@@ -174,3 +174,24 @@ an actual emitted stage. Flutter's fixture tracks layer allocation
 even for a child that paints no artwork, whereas the native display
 list can omit an empty raster stage. That distinction is recorded.
 All 29 selected native filter, transform and pivot checks passed.
+
+
+## Exact affine widget pixels
+
+The unchanged :207, :277 and :356 originals passed. The companion
+probe paints three asymmetric retained color markers using the
+same 800 × 600 viewport, four quarter-turn angles, (100, 50)
+translation and centered clipped half-scale. Each color has a
+separately specified expected rectangle, including the half-scaled
+markers at (220, 168), (304, 200), and (341, 246). Every pixel
+outside the expected ink must remain transparent.
+
+Pinned Flutter and mounted Vulkan/wgpu independently match
+all 2,880,000 expected RGBA pixels across the six scenes. The
+ordinary translation and quarter-turns move the paint, not
+the marker layout. The tests do not equate Flutter's private
+TransformLayer and OffsetLayer allocation with Incular's
+retained world transforms. That known distinction is why the
+three original registrations are paired differences rather than
+identical layer matches. The authored raster frames add no
+registration credit.
