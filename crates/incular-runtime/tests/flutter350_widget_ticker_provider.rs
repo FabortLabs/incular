@@ -136,6 +136,97 @@ fn route_navigation_mutes_a_covered_ticker_and_restarts_it_after_pop() {
     controller.dispose();
 }
 
+#[test]
+fn admitting_an_animated_route_requests_a_frame_from_an_idle_outlet() {
+    let bounds = Constraints::tight(SIZE);
+    let now = Instant::now();
+    let at = |millis| now + Duration::from_millis(millis);
+    let nav = Navigator::new();
+    nav.push_page(Page::new("/", SizedBox::expand()));
+    let mut runtime = Runtime::new(SizedBox::expand().into()).unwrap();
+    let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+        &nav,
+        &runtime.spawner().scope(),
+    )));
+    runtime
+        .register_builder(runtime.tree().root().unwrap(), {
+            let outlet = outlet.clone();
+            move || {
+                SizedBox::expand()
+                    .child(Directionality::new(
+                        TextDirection::Ltr,
+                        outlet.borrow().widget(),
+                    ))
+                    .into()
+            }
+        })
+        .unwrap();
+    runtime.run_frame_at(bounds, at(0)).unwrap();
+    RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+    let pump = |runtime: &mut Runtime, millis| {
+        RouteOutlet::present_frame_at(&outlet, runtime, bounds, at(millis)).unwrap();
+    };
+    pump(&mut runtime, 16);
+    pump(&mut runtime, 32);
+    assert!(!runtime.frame_requested());
+    assert_eq!(transient_callback_count(), 0);
+    let mut other = Runtime::new(SizedBox::expand().into()).unwrap();
+    other.run_frame_at(bounds, at(32)).unwrap();
+    assert!(!other.frame_requested());
+
+    let duration = Duration::from_millis(300);
+    nav.push_page(
+        Page::new("/next", Text::new("next")).transition(RouteTransition::Animated(
+            RouteAnimation::new(duration, duration, |_, _, child| child),
+        )),
+    );
+    assert!(outlet.borrow().needs_frame(), "the mounted scene is stale");
+    assert!(
+        runtime.frame_requested(),
+        "push must wake an idle frame driver"
+    );
+    assert!(
+        !other.frame_requested(),
+        "the route belongs to the first runtime"
+    );
+    assert_eq!(
+        transient_callback_count(),
+        0,
+        "no synthetic ticker was queued"
+    );
+    pump(&mut runtime, 48);
+    pump(&mut runtime, 548);
+    pump(&mut runtime, 564);
+    assert!(!runtime.frame_requested());
+
+    nav.pop().unwrap();
+    assert!(outlet.borrow().needs_frame());
+    assert!(
+        runtime.frame_requested(),
+        "pop must wake an idle frame driver"
+    );
+    pump(&mut runtime, 580);
+    pump(&mut runtime, 1080);
+    pump(&mut runtime, 1096);
+    assert!(!runtime.frame_requested());
+
+    // A rejected request makes no progress and must not spin the driver.
+    use incular_navigation::{OverlayEntry, Route};
+    use incular_runtime::OutletError;
+    outlet.borrow_mut().set_host_overlay_routes(false);
+    nav.push(Route::new("/unsupported", SizedBox::expand()).overlay(Vec::<OverlayEntry>::new()));
+    assert!(runtime.frame_requested());
+    assert!(matches!(
+        RouteOutlet::present_frame_at(&outlet, &mut runtime, bounds, at(1112)),
+        Err(OutletError::UnsupportedPresentation { .. })
+    ));
+    assert!(!runtime.frame_requested());
+    nav.pop().unwrap();
+    assert!(runtime.frame_requested());
+    pump(&mut runtime, 1128);
+    assert!(!runtime.frame_requested());
+}
+
 struct DeferredTickers {
     provider: incular_animation::TickerProvider,
     count_at_disposal: usize,

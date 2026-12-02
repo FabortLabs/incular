@@ -27,6 +27,23 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_visibility_ticker_mode -- --test-threads=1
 ```
 
+## An idle route outlet requests a presentation
+
+The pinned `idle_route_frame_request_test.dart` reports frame demand
+immediately after both push and pop. Before the native fix, the route
+stack changed but an idle attached outlet did not tell its runtime that
+it needed another frame. A newly admitted revision now requests one
+presentation from the owning runtime, not from another runtime on the
+UI thread. After the transition settles it idles again. A rejected
+presentation does not spin; a later valid revision can request a frame.
+
+This does not queue a fake ticker. As documented for :29, the native
+transition controller starts on the next presentation, not at the
+navigation call. The authored demand check adds no upstream credit.
+Twenty-two focused native checks passed. The larger RouteOutlet module
+had the same 98 passes and nine failures at the unchanged parent and
+with the fix, including the same failure locations.
+
 ## Raw ticker takeover preserves both runs on rejection
 
 The pinned authored probe starts two raw tickers, runs their first

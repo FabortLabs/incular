@@ -20,7 +20,9 @@
 //! to the focus slot synchronously and flags follow-up work through the
 //! existing scheduler (`set_focus` marks another frame); the next frame
 //! then finalizes styling, semantics, and keyboard dispatch from restored
-//! focus. No unconditional extra frame runs: follow-up is flagged when
+//! focus. A navigation revision newer than any attempt also requests a
+//! frame from the attached driver, even when no animation is active yet.
+//! No unconditional extra frame runs: follow-up is flagged when
 //! reconciliation changed focus, or when the presented output is older
 //! than live navigation (mid-build navigation flags exactly once per
 //! revision, nested staleness wakes the root driver, and quiet frames
@@ -35,7 +37,7 @@
 //! | Situation | pending | consumed | needs_frame | scheduled | exit |
 //! | Unattached, empty | none | none | false | — | navigate → stale |
 //! | Unattached, routes live | per capture | older/none | true | on success | attach → attached |
-//! | Attached, idle | none | current | false | — | navigate → pending |
+//! | Attached, idle | none | current | false | on navigation | navigate → pending |
 //! | Attempt pending | some | just composed | false, true after mid-frame nav | — | commit → consumed; stale → follow-up |
 //! | Failed (error/panic) | kept | older | true | reset, re-evaluates | retry → pending/consumed |
 //! | Successful-but-stale | recaptured/none | older | true | once per rev | follow-up → consumed |
@@ -280,13 +282,15 @@ pub enum OutletError {
 /// frames.
 struct AttemptGuard<'a> {
     outlet: &'a Rc<RefCell<RouteOutlet>>,
+    runtime_id: u64,
     armed: bool,
 }
 
 impl<'a> AttemptGuard<'a> {
-    fn arm(outlet: &'a Rc<RefCell<RouteOutlet>>) -> Self {
+    fn arm(outlet: &'a Rc<RefCell<RouteOutlet>>, runtime_id: u64) -> Self {
         Self {
             outlet,
+            runtime_id,
             armed: true,
         }
     }
@@ -299,7 +303,11 @@ impl<'a> AttemptGuard<'a> {
 impl Drop for AttemptGuard<'_> {
     fn drop(&mut self) {
         if self.armed {
-            self.outlet.borrow().reset_signaled_tree();
+            let outlet = self.outlet.borrow();
+            outlet.reset_signaled_tree();
+            // An unsuccessful present must not spin a redraw on the
+            // rejected revision. A new navigation can request one again.
+            outlet.note_navigation_frame_attempt(self.runtime_id);
         }
     }
 }
@@ -464,6 +472,8 @@ pub struct RouteOutlet {
     /// next success must re-evaluate from scratch instead of inheriting
     /// the failure's suppression.
     signaled: Cell<u64>,
+    /// Latest navigation revision considered by the attached frame driver.
+    navigation_frame_attempt: Cell<u64>,
     namespace: u64,
     /// Monotonic tag counter. Freed tags are never reassigned (unlike the
     /// map length, which shrinks on removal), so element identity can never
@@ -570,6 +580,7 @@ impl RouteOutlet {
             focus_neutral_activation: None,
             neutral_focus_returns: HashMap::new(),
             signaled: Cell::new(0),
+            navigation_frame_attempt: Cell::new(navigator.revision()),
             animated: RefCell::default(),
             namespace,
             // NOTE: no separate drive counter — `revision` below advances
@@ -782,6 +793,7 @@ impl RouteOutlet {
     /// passes. Refreshes matching claims harmlessly.
     fn claim_tree(&self, runtime: &Runtime) {
         self.claim_driver(runtime);
+        self.navigation_frame_attempt.set(self.navigator.revision());
         for nested in self.live_nested() {
             nested.borrow().claim_tree(runtime);
         }
@@ -913,6 +925,44 @@ impl RouteOutlet {
                 .any(|nested| nested.borrow().needs_frame())
     }
 
+    /// Even at rest, a committed route mutation is real work for the
+    /// attached runtime. Do not register a placeholder animation callback.
+    pub(crate) fn requests_navigation_frame(&self, runtime: &Runtime) -> bool {
+        self.live_driver() == Some(runtime.id())
+            && self.live_parent().is_none()
+            && self.mount.get().is_some_and(|id| {
+                runtime.tree().element_with_key(&self.root_key) == Some(id)
+            })
+            && self.has_unattempted_navigation(runtime.id())
+    }
+
+    fn has_unattempted_navigation(&self, runtime_id: u64) -> bool {
+        if self.live_driver().is_some_and(|owner| owner != runtime_id) {
+            return false;
+        }
+        self.navigation_frame_attempt.get() != self.navigator.revision()
+            || self
+                .nested
+                .borrow()
+                .iter()
+                .filter_map(Weak::upgrade)
+                .any(|nested| {
+                    nested.try_borrow().is_ok_and(|nested| {
+                        nested.has_unattempted_navigation(runtime_id)
+                    })
+                })
+    }
+
+    fn note_navigation_frame_attempt(&self, runtime_id: u64) {
+        if self.live_driver().is_some_and(|owner| owner != runtime_id) {
+            return;
+        }
+        self.navigation_frame_attempt.set(self.navigator.revision());
+        for nested in self.live_nested() {
+            nested.borrow().note_navigation_frame_attempt(runtime_id);
+        }
+    }
+
     /// Rejects this outlet's stack when it contains overlay routes while
     /// overlay hosting is disabled. Pure check: no state changes
     /// either way.
@@ -1038,6 +1088,7 @@ impl RouteOutlet {
             .map_err(OutletError::Frame)?;
         outlet.borrow().claim_driver(runtime);
         outlet.borrow_mut().mount.set(Some(mount));
+        runtime.track_route_frames(outlet);
         Ok(())
     }
 
@@ -1878,9 +1929,20 @@ impl RouteOutlet {
         // capture, rebuild, frame, or reconcile — nothing mounted or
         // committed changes on this path. Driver conflicts fail next, also
         // before any mutation; the claim lands only on this success path.
-        outlet.borrow().preflight_tree()?;
-        outlet.borrow().check_drivers(runtime, true)?;
-        outlet.borrow().claim_tree(runtime);
+        {
+            let outlet = outlet.borrow();
+            let admissible = outlet
+                .preflight_tree()
+                .and_then(|()| outlet.check_drivers(runtime, true));
+            if admissible.is_err()
+                && outlet.live_driver() == Some(runtime.id())
+                && outlet.live_parent().is_none()
+            {
+                outlet.note_navigation_frame_attempt(runtime.id());
+            }
+            admissible?;
+            outlet.claim_tree(runtime);
+        }
         runtime.cancel_stale_navigation_presses();
         {
             let mut outlet = outlet.borrow_mut();
@@ -1893,7 +1955,7 @@ impl RouteOutlet {
         // nothing and the next success must re-evaluate outstanding work.
         // Neither path repairs tree state — recovery stays the retry's
         // job.
-        let mut attempt = AttemptGuard::arm(outlet);
+        let mut attempt = AttemptGuard::arm(outlet, runtime.id());
         // Rebuild outlet content explicitly before framing: reactive
         // dependencies alone cannot cover content the host descriptors
         // never mention, and an explicit rebuild keeps mounting ordered
@@ -2274,6 +2336,9 @@ impl RouteOutlet {
     /// navigation (including slot remounts) carries a new revision.
     fn flag_stale_frames(&self, runtime: &mut Runtime) {
         let live = self.navigator.revision();
+        // This revision has either been presented or is covered by the
+        // existing one-shot follow-up below. Don't request it a second way.
+        self.navigation_frame_attempt.set(live);
         let stale = match &self.consumed {
             None => !self.navigator.routes().is_empty(),
             Some(consumed) => consumed.revision != live,

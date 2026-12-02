@@ -490,6 +490,7 @@ pub struct Runtime {
     browser_selection_region: Option<ElementId>,
     text_history_keeps_composing_edits: bool,
     pub(crate) frame_requested: bool,
+    route_frame_outlets: Vec<Weak<RefCell<crate::RouteOutlet>>>,
     #[cfg(debug_assertions)]
     debug_disable_physical_shape_layers: bool,
     warm_up_frame: Option<incular_animation::scheduler::WarmUpFrame>,
@@ -901,6 +902,7 @@ impl Runtime {
             browser_selection_region: None,
             text_history_keeps_composing_edits: TargetPlatform::current() == TargetPlatform::Android,
             frame_requested: true,
+            route_frame_outlets: Vec::new(),
             #[cfg(debug_assertions)]
             debug_disable_physical_shape_layers: false,
             semantics_activation: None,
@@ -1398,6 +1400,15 @@ impl Runtime {
     /// Marks only this retained root for a future presentation.
     pub fn request_frame(&mut self) {
         self.frame_requested = true;
+    }
+
+    pub(crate) fn track_route_frames(&mut self, outlet: &Rc<RefCell<crate::RouteOutlet>>) {
+        self.route_frame_outlets
+            .retain(|entry| entry.strong_count() != 0);
+        let outlet = Rc::downgrade(outlet);
+        if !self.route_frame_outlets.iter().any(|entry| entry.ptr_eq(&outlet)) {
+            self.route_frame_outlets.push(outlet);
+        }
     }
 
     /// Drains native text-input commands produced since the last platform
@@ -2954,6 +2965,13 @@ impl Runtime {
                 .next_frame_deadline()
                 .is_some_and(|deadline| deadline <= Instant::now())
             || incular_animation::scheduler::has_scheduled_frame()
+            || self.route_frame_outlets.iter().any(|entry| {
+                entry.upgrade().is_some_and(|outlet| {
+                    outlet
+                        .try_borrow()
+                        .is_ok_and(|outlet| outlet.requests_navigation_frame(self))
+                })
+            })
             || (self.lifecycle != ApplicationLifecycle::Suspended
                 && incular_animation::scheduler::has_ready_scheduled_task())
     }
