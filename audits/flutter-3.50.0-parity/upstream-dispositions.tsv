@@ -317,7 +317,7 @@ packages/flutter/test/widgets/editable_text_test.dart	2788	Paste is shown only w
 packages/flutter/test/widgets/editable_text_test.dart	3118	cut and paste are disabled in read only mode even if explicitly set	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#mounted-clipboard-and-explicit-toolbar-flags
 packages/flutter/test/widgets/editable_text_test.dart	3152	cut and copy are disabled in obscured mode even if explicitly set	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#mounted-clipboard-and-explicit-toolbar-flags
 packages/flutter/test/widgets/editable_text_test.dart	3235	select all does nothing if obscured and read-only, even if explicitly called	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#explicit-selection
-packages/flutter/test/widgets/color_filter_test.dart	33	Color filter - sepia	partial-match	upstream-fit-overlays-scroll-notifications-clipboard.md
+packages/flutter/test/widgets/color_filter_test.dart	33	Color filter - sepia	paired-mismatch	upstream-fit-overlays-scroll-notifications-clipboard.md#original-sepia-color-filter-capture
 packages/flutter/test/widgets/color_filter_test.dart	119	ColorFiltered does not crash at zero area	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#childless-colorfiltered
 packages/flutter/test/widgets/dismissible_test.dart	351	drag-left with DismissDirection.endToStart triggers dismiss (LTR)	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
 packages/flutter/test/widgets/dismissible_test.dart	383	drag-right with DismissDirection.endToStart triggers dismiss (RTL)	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction

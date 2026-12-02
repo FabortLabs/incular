@@ -61,7 +61,7 @@ both the translucent matte and the untouched background. Parent opacity,
 zero-area content, and alpha-preserving matrices retain their controls.
 The fix extends the composite quad only; it does not enlarge the cached
 GPU source or effect textures. The pinned Flutter probe passes all three
-registrations. This does not upgrade the original sepia golden comparison.
+registrations. That probe does not compare the original sepia golden; see the full sepia replay below.
 
 The original layer-reuse and zero-area cases (:97 and :119) both
 pass on the pinned SDK. Incular's `paint_options` ports verify that
@@ -284,3 +284,36 @@ false. The second case is actually a fixed scroll metrics conversion:
 the exact out-of-range offset of 3 with bounds 1 and 2 survives unchanged
 together with the axis, extent, viewport size, and pixel ratio. It becomes
 a non-drag scroll update. All five focused native notification checks passed.
+
+
+## Original sepia color-filter capture
+
+The unchanged pinned :33 scenario generated a local 800 × 600
+golden and passed a second run with golden assertions enabled.
+The mounted native wgpu port retains the original 4 × 5 matrix,
+white background, 56 px blue header, white title and action text,
+circular control, and checked-mode ribbon. It uses the unmodified
+embedded FlutterTest font.
+
+477,375 of 480,000 RGBA pixels matched exactly. The white and
+blue fills are exactly (255, 255, 239, 255) and (174, 155, 121, 255).
+The remaining difference is confined to the checked-mode ribbon
+and its shadow (1,835 pixels), title glyph edges (560), and circle or
+action-glyph fringes (230). The regression bounds both the affected
+positions and their counts. No other pixel is exempt.
+
+A second capture disables the matrix without replacing the mounted
+source. From those measured source pixels the original scalar
+matrix predicts all 480,000 actual filtered colors within one byte
+per channel, with no alpha drift. The original remains a paired
+raster difference, rather than an exact image match. The default
+native test exercises both readbacks. Set INCULAR_SEPIA_REQUIRE_EXACT
+to expose the known full-scene differences directly.
+
+```sh
+python3 audits/flutter-3.50.0-parity/extract-flutter-test-font.py \
+  .tmp/flutter .tmp/FlutterTest.ttf
+INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 \
+  -p incular --features vulkan --test flutter350_color_filter_sepia_raster \
+  -- --test-threads=1
+```
