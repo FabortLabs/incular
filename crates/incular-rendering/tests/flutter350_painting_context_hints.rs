@@ -140,3 +140,50 @@ fn a_picture_or_missing_layer_cannot_host_the_context() {
     }
     assert_eq!(tree.diagnostics().layers, 1);
 }
+
+#[test]
+fn requesting_the_canvas_starts_and_reuses_one_zero_bounds_recording() {
+    let mut tree = LayerTree::new();
+    let container = tree.create_transform(Transform::IDENTITY);
+    tree.set_root(container);
+    let bounds = rect(0., 0.);
+    let mut context = PaintingContext::new(&mut tree, container, bounds).unwrap();
+
+    assert!(!context.is_recording());
+    assert!(context.layers().depth_first_children(container).is_empty());
+
+    let first_canvas = std::ptr::from_ref(context.canvas());
+    assert!(context.is_recording());
+    let [first_picture] = context.layers().depth_first_children(container)[..] else {
+        panic!("requesting the canvas should append one picture before any draw");
+    };
+    assert_eq!(first_canvas, std::ptr::from_ref(context.canvas()));
+    assert_eq!(context.layers().depth_first_children(container), [first_picture]);
+    assert_eq!(context.stop_recording().unwrap(), Some(first_picture));
+    assert!(!context.is_recording());
+    assert_eq!(context.stop_recording().unwrap(), None);
+
+    let _ = context.canvas();
+    assert!(context.is_recording());
+    let second_picture = context.stop_recording().unwrap().unwrap();
+    assert_ne!(first_picture, second_picture);
+    assert!(!context.is_recording());
+    assert_eq!(
+        context.layers().depth_first_children(container),
+        [first_picture, second_picture]
+    );
+
+    drop(context);
+    let scene = tree.flatten();
+    assert!(scene.commands().iter().all(|command| matches!(
+        command,
+        PaintCommand::PushTransform { .. } | PaintCommand::PopTransform
+    )), "the retained empty picture slots must not emit drawing commands");
+    assert_eq!(
+        tree.flattened_pictures()
+            .iter()
+            .map(|picture| (picture.layer, picture.local_bounds))
+            .collect::<Vec<_>>(),
+        [(first_picture, bounds), (second_picture, bounds)]
+    );
+}

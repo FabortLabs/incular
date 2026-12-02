@@ -59,6 +59,12 @@ impl<'a> PaintingContext<'a> {
         self.tree
     }
 
+    /// Whether this context has an active picture, without starting one.
+    #[must_use]
+    pub const fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Starts recording if needed, or returns the current recording canvas.
     pub fn canvas(&mut self) -> &mut Canvas {
         &mut self.recording().canvas
