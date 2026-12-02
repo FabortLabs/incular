@@ -2263,6 +2263,23 @@ impl FocusTraversalOrder {
         }
     }
 
+    /// Reads the nearest traversal order without registering a rebuild
+    /// dependency. Reordering focus does not change descendant layout.
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<incular_gestures::FocusOrder> {
+        context.find()
+    }
+
+    /// Returns the nearest traversal order.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the context is outside a FocusTraversalOrder.
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> incular_gestures::FocusOrder {
+        Self::maybe_of(context).expect("no enclosing FocusTraversalOrder")
+    }
+
     /// Supplies the explicit numeric order used by an ordered traversal
     /// group. Equal orders retain widget order.
     #[must_use]
@@ -2291,10 +2308,13 @@ impl FocusTraversalOrder {
 impl From<FocusTraversalOrder> for Widget {
     fn from(value: FocusTraversalOrder) -> Self {
         let order = value.order;
-        value
+        let child = value
             .child
-            .unwrap_or_else(|| crate::SizedBox::shrink().into())
-            .with_focus_traversal_order(order)
+            .unwrap_or_else(|| crate::SizedBox::shrink().into());
+        match order {
+            Some(order) => Widget::environment_scope_with_notification(order, child, |_, _| false),
+            None => child,
+        }
     }
 }
 

@@ -3221,7 +3221,7 @@ impl WidgetTree {
         out.push(FocusTraversalMember::Group(FocusTraversalGroupMembers {
             owner: Some(id),
             policy,
-            order: element.widget.semantic_properties().focus_traversal_order.clone(),
+            order: element.build_context.read::<incular_gestures::FocusOrder>(),
             members,
         }));
     }
@@ -3274,11 +3274,7 @@ impl WidgetTree {
                 && self.can_request_focus(id)
             {
                 let bounds = self.element_bounds(id).unwrap_or_default();
-                let order = element
-                    .widget
-                    .semantic_properties()
-                    .focus_traversal_order
-                    .clone();
+                let order = element.build_context.read::<incular_gestures::FocusOrder>();
                 if let Some(node) = node {
                     node.set_focus_order(order.clone());
                 }

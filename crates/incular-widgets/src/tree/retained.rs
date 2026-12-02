@@ -2186,11 +2186,20 @@ impl WidgetTree {
         match element.widget.kind() {
             WidgetKind::Flex { axis: Axis::Horizontal, .. } => "Row",
             WidgetKind::Flex { axis: Axis::Vertical, .. } => "Column",
-            _ if element
-                .environment_override
-                .as_ref()
-                .is_some_and(|scope| scope.value.is::<TextDirection>()) => "Directionality",
-            _ => element.widget.ancestry_diagnostic_name(),
+            _ => {
+                if let Some(scope) = element.environment_override.as_ref() {
+                    if scope.value.is::<TextDirection>() {
+                        return "Directionality";
+                    }
+                    if scope.value.is::<crate::MediaQueryData>() {
+                        return "MediaQuery";
+                    }
+                    if scope.value.is::<incular_gestures::FocusOrder>() {
+                        return "FocusTraversalOrder";
+                    }
+                }
+                element.widget.ancestry_diagnostic_name()
+            }
         }
     }
 
@@ -2226,6 +2235,7 @@ impl WidgetTree {
             }
             parent = ancestor.parent;
         }
+        dependencies.sort_unstable();
         dependencies
     }
 

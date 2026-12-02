@@ -129,3 +129,79 @@ fn equal_parent_values_and_nontracking_reads_do_not_create_diagnostic_dependenci
     );
     assert!(property(&by_key(lookup), "dependencies").is_none());
 }
+
+#[test]
+fn dependencies_are_sorted_by_provider_name_not_ancestor_or_read_order() {
+    use incular_gestures::FocusOrder;
+    use incular_widgets::{FocusTraversalOrder, MediaQuery, MediaQueryData};
+
+    let key = GlobalKey::new();
+    let consume = Widget::from(Builder::new(|context| {
+        assert_eq!(
+            context.depend_on::<FocusOrder>(),
+            Some(FocusOrder::Lexical(String::new()))
+        );
+        assert_eq!(Directionality::of(context), TextDirection::Ltr);
+        assert!(MediaQuery::maybe_of(context).is_some());
+        SizedBox::shrink().into()
+    }))
+    .with_key(key);
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            MediaQuery::new(
+                MediaQueryData::default(),
+                FocusTraversalOrder::new(consume).lexical(""),
+            ),
+        )
+        .into(),
+    )
+    .unwrap();
+    frame(&mut tree);
+    let reader = tree.element_with_key(&key.into()).unwrap();
+    let view = snapshot(&tree, reader);
+    let dependencies = property(&view, "dependencies").unwrap();
+    assert_eq!(
+        wire(dependencies)["values"],
+        serde_json::json!(["Directionality", "FocusTraversalOrder", "MediaQuery"])
+    );
+}
+
+#[test]
+fn reading_focus_order_does_not_rebuild_but_the_next_build_reads_the_new_value() {
+    use std::cell::Cell;
+
+    use incular_gestures::FocusOrder;
+    use incular_widgets::FocusTraversalOrder;
+
+    let reads = Rc::new(RefCell::new(Vec::new()));
+    let revision = Rc::new(Cell::new(0));
+    let collector = reads.clone();
+    let child = Widget::stateful_builder(revision.clone(), move |context| {
+        collector
+            .borrow_mut()
+            .push(FocusTraversalOrder::of(context));
+        SizedBox::shrink().into()
+    })
+    .with_key("reader");
+    let descriptor = |order| Widget::from(FocusTraversalOrder::new(child.clone()).order(order));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(descriptor(5.)).unwrap();
+    frame(&mut tree);
+    let id = tree.element_with_key(&"reader".into()).unwrap();
+    assert_eq!(reads.borrow().as_slice(), [FocusOrder::Numeric(5.)]);
+
+    tree.update(root, descriptor(1.)).unwrap();
+    frame(&mut tree);
+    assert_eq!(tree.element_with_key(&"reader".into()), Some(id));
+    assert_eq!(reads.borrow().as_slice(), [FocusOrder::Numeric(5.)]);
+    assert!(property(&snapshot(&tree, id), "dependencies").is_none());
+
+    revision.set(1);
+    frame(&mut tree);
+    assert_eq!(
+        reads.borrow().as_slice(),
+        [FocusOrder::Numeric(5.), FocusOrder::Numeric(1.)]
+    );
+}

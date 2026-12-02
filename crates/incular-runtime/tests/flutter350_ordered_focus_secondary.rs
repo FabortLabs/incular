@@ -157,3 +157,35 @@ fn a_traversal_group_uses_its_own_order_not_its_members_orders() {
         );
     }
 }
+
+#[test]
+fn a_named_order_reaches_focus_targets_below_nonfocusable_wrappers() {
+    use incular_widgets::Builder;
+
+    let [first, second] = std::array::from_fn(|_| FocusNode::new());
+    let build = |node: &FocusNode, order| {
+        FocusTraversalOrder::new(Builder::new({
+            let node = node.clone();
+            move |_| item(&node, 100.).into()
+        }))
+        .order(order)
+    };
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        FocusTraversalGroup::new(FocusScope::new(Column::new([
+            build(&first, 2.),
+            build(&second, 1.),
+        ])))
+        .ordered(),
+    );
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    frame(&mut runtime);
+    assert!(runtime.next_focus_from(&first));
+    frame(&mut runtime);
+    assert!(second.has_primary_focus());
+    assert!(!first.has_focus());
+    assert!(runtime.next_focus_from(&second));
+    frame(&mut runtime);
+    assert!(first.has_primary_focus());
+    assert!(!second.has_focus());
+}

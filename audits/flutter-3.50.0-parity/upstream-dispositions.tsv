@@ -8655,3 +8655,4 @@ packages/flutter/test/widgets/list_view_misc_test.dart	136	SliverBlockChildListD
 packages/flutter/test/widgets/magnifier_test.dart	45	should render with correct focal point and decoration	paired-mismatch	upstream-editable-magnifier.md#styled-rawmagnifier-golden
 packages/flutter/test/widgets/page_forward_transitions_test.dart	60	Check onstage/offstage handling around transitions	paired-match	upstream-forward-route-transitions.md
 packages/flutter/test/widgets/page_forward_transitions_test.dart	210	Check onstage/offstage handling of barriers around transitions	paired-match	upstream-forward-route-transitions.md
+packages/flutter/test/widgets/framework_test.dart	1711	debugFillProperties sorts dependencies in alphabetical order	paired-match	upstream-inherited-diagnostics.md#alphabetical-dependencies-and-inherited-focus-order

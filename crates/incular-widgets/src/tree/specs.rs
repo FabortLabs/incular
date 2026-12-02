@@ -308,7 +308,6 @@ pub(crate) struct SemanticProperties {
     pub(super) custom_focus_policy: Option<crate::CustomFocusTraversalPolicy>,
     pub(super) custom_focus_request: Option<crate::focus_keyboard::CustomFocusRequest>,
     pub(super) owned_focus_creation: Option<OwnedFocusCreation>,
-    pub(super) focus_traversal_order: Option<incular_gestures::FocusOrder>,
     pub(super) exclude_focus: bool,
     pub(super) exclude_focus_traversal: bool,
     pub(super) undo_history_max_entries: Option<usize>,

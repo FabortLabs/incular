@@ -458,18 +458,6 @@ impl Widget {
     }
 
     #[doc(hidden)]
-    pub(crate) fn with_focus_traversal_order(
-        mut self,
-        order: Option<incular_gestures::FocusOrder>,
-    ) -> Self {
-        let order = order.filter(incular_gestures::FocusOrder::is_valid);
-        if order.is_some() || self.node().semantics.is_some() {
-            self.semantic_properties_mut().focus_traversal_order = order;
-        }
-        self
-    }
-
-    #[doc(hidden)]
     pub(crate) fn with_excluded_focus(mut self, excluding: bool) -> Self {
         if excluding || self.node().semantics.is_some() {
             self.semantic_properties_mut().exclude_focus = excluding;
