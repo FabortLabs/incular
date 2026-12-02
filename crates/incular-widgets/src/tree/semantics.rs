@@ -85,6 +85,8 @@ struct MergedSemanticSummary {
     enabled: Option<bool>,
     checked: Option<CheckedState>,
     selected: Option<bool>,
+    expanded: Option<bool>,
+    toggled: Option<bool>,
     focusable: bool,
     focused: bool,
     keyboard_focus_action: bool,
@@ -119,7 +121,7 @@ fn mergeable_callback_mask(callbacks: &SemanticCallbacks) -> u16 {
 impl MergedSemanticSummary {
     fn add_choice_state(&mut self, state: &SemanticState) {
         self.checked = merge_checked_state(self.checked, state.checked);
-        self.selected = merge_enabled_state(self.selected, selected_state(state));
+        self.selected = merge_tristate(self.selected, selected_state(state));
     }
 
     fn add_label(
@@ -2213,12 +2215,14 @@ impl WidgetTree {
         }
         // Flutter absorption preserves the parent's level if present.
         // Otherwise the first descendant with a heading supplies it.
-        state.set_enabled_state(merge_enabled_state(state.enabled_state(), merged.enabled));
+        state.set_enabled_state(merge_tristate(state.enabled_state(), merged.enabled));
         state.checked = merge_checked_state(state.checked, merged.checked);
-        if let Some(selected) = merge_enabled_state(selected_state(&state), merged.selected) {
+        if let Some(selected) = merge_tristate(selected_state(&state), merged.selected) {
             state.has_selected_state = true;
             state.selected = selected;
         }
+        state.expanded = merge_tristate(state.expanded, merged.expanded);
+        state.toggled = merge_tristate(state.toggled, merged.toggled);
         if state.hit_test_behavior == SemanticsHitTestBehavior::Defer {
             state.hit_test_behavior = merged.hit_test;
         }
@@ -3769,6 +3773,8 @@ impl WidgetTree {
         }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
             merged.add_choice_state(&explicit.state);
+            merged.expanded = merge_tristate(merged.expanded, explicit.state.expanded);
+            merged.toggled = merge_tristate(merged.toggled, explicit.state.toggled);
             if explicit
                 .state
                 .declared_input_focusable()
@@ -3806,7 +3812,7 @@ impl WidgetTree {
                 WidgetKind::TextField(spec) if !spec.enabled => Some(false),
                 _ => None,
             });
-        merged.enabled = merge_enabled_state(merged.enabled, enabled);
+        merged.enabled = merge_tristate(merged.enabled, enabled);
         merged.focus_block = merged.focus_block.merge(explicit_focus_block(entry));
         if merged.heading.is_none() {
             merged.heading = entry
@@ -4747,7 +4753,7 @@ fn merge_checked_state(
     }
 }
 
-fn merge_enabled_state(first: Option<bool>, second: Option<bool>) -> Option<bool> {
+fn merge_tristate(first: Option<bool>, second: Option<bool>) -> Option<bool> {
     // Flutter SemanticsFlags.merge: true > false > unspecified.
     match (first, second) {
         (Some(true), _) | (_, Some(true)) => Some(true),
