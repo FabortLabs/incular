@@ -13,11 +13,16 @@ uses the method and channel in its missing-plugin error; an optional
 channel returns null. A success envelope carrying null is not mistaken
 for a missing plugin.
 
-The exact :65 and :101 nonempty collection registrations also ran. The
-native typed list/map methods preserve their contents and independently
-reject incorrect element types. These cases remain partial because the
-raw Rust method returns an explicit JSON value rather than attempting
-Dart's failing implicit generic List/Map runtime casts.
+The exact :65 and :101 nonempty collection registrations now have
+comparisons for both call paths. Both frameworks return the original
+string elements through their list and map helpers. Flutter's direct
+generic List/Map cast fails; Incular deliberately decodes explicitly
+requested Rust types through `invoke_typed`, so it succeeds with the same
+encoded reply. Raw `invoke` instead returns the untouched JSON value.
+Bad element types fail the typed decode without failing the raw call.
+These two direct-cast differences are paired mismatches, not missing
+wire coverage. Both original null collection controls and 11 focused
+native channel checks passed.
 
 ## Inbound handler replies
 
