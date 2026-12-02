@@ -8619,3 +8619,6 @@ packages/flutter/test/widgets/app_lifecycle_listener_test.dart	73	Diagnostics	pa
 packages/flutter/test/widgets/app_lifecycle_listener_test.dart	240	AppLifecycleListener dispatches memory events	paired-match	upstream-full-app-lifecycle.md#a-disposable-application-listener
 packages/flutter/test/widgets/scroll_delegate_test.dart	10	TwoDimensionalChildBuilderDelegate dispatches memory events	paired-match	upstream-two-dimensional-delegate-allocations.md
 packages/flutter/test/widgets/scroll_delegate_test.dart	20	TwoDimensionalChildListDelegate dispatches memory events	paired-match	upstream-two-dimensional-delegate-allocations.md
+packages/flutter/test/widgets/syncing_test.dart	50	no change	paired-match	upstream-widget-state-sync.md
+packages/flutter/test/widgets/syncing_test.dart	82	remove one	paired-match	upstream-widget-state-sync.md
+packages/flutter/test/widgets/syncing_test.dart	113	swap instances around	paired-match	upstream-widget-state-sync.md
