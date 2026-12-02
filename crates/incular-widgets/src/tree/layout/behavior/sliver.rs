@@ -819,6 +819,9 @@ impl WidgetTree {
                     // after the final sliver layout, not during a trial pass.
                     self.mark_render_paint(id);
                 }
+                if explicit_corrections.get() != 0 {
+                    config.controller.settle_after_layout_correction();
+                }
                 self.diagnostics.lazy_layouts += 1;
                 (size, ChildOffsets::default())
             }

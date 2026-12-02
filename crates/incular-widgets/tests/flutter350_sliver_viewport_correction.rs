@@ -1,10 +1,10 @@
 //! Flutter Viewport restarts layout immediately when a sliver asks for a
 //! scroll offset correction rather than returning its regular geometry.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use incular_config::{Axis, Constraints, EdgeInsets};
-use incular_core::{Color, Offset, Size};
+use incular_core::{Color, Offset, Size, time::Instant};
 use incular_scroll::{ScrollController, SliverConstraints, SliverGeometry};
 use incular_widgets::internal::{
     Key, RenderSliver, SliverChildId, SliverChildLayout, SliverChildPlacement, SliverLayout,
@@ -156,7 +156,10 @@ impl RenderSliver for RepeatedCorrectionSliver {
     }
 }
 
-fn check_correction_budget(count: usize, per_child: usize) -> (Result<(), String>, usize, f32) {
+fn check_correction_budget(
+    count: usize,
+    per_child: usize,
+) -> (Result<(), String>, usize, f32, f32, bool) {
     let controller = ScrollController::new();
     let emitted = Rc::new(std::cell::Cell::new(0));
     let slivers = (0..count).map(|_| -> Box<dyn Sliver> {
@@ -172,37 +175,52 @@ fn check_correction_budget(count: usize, per_child: usize) -> (Result<(), String
             .into(),
     )
     .unwrap();
-    let result = tree
-        .layout(Constraints::tight(Size::new(800., 600.)))
-        .map_err(|error| error.to_string());
-    (result, emitted.get(), controller.offset())
+    let constraints = Constraints::tight(Size::new(800., 600.));
+    let result = tree.layout(constraints).map_err(|error| error.to_string());
+    let at_layout = controller.offset();
+    let pending = controller.has_pending_settle();
+    if result.is_ok() {
+        assert_eq!(controller.min_offset(), 0.);
+        assert_eq!(controller.max_offset(), 0.);
+        let start = Instant::now();
+        for frame in 0..120 {
+            let running = tree.pump_scroll_flings(start + Duration::from_millis(frame * 16), false);
+            tree.layout(constraints).unwrap();
+            if !running {
+                break;
+            }
+        }
+    }
+    (result, emitted.get(), at_layout, controller.offset(), pending)
 }
 
 #[test]
 fn viewport_layout_retries_scale_with_top_level_sliver_count() {
-    let (result, attempts, offset) = check_correction_budget(30, 5);
+    let (result, attempts, at_layout, settled, pending) = check_correction_budget(30, 5);
     assert_eq!(result, Ok(()));
     assert_eq!(attempts, 150, "all 30 slivers requested five corrections");
-    assert_eq!(
-        offset, 0.,
-        "controller clamps to the eventual short content"
-    );
-    let (result, attempts, offset) = check_correction_budget(1, 15);
+    assert_eq!(at_layout, 150., "cold layout first publishes the corrected position");
+    assert!(pending, "idle position must recover against the measured short range");
+    assert_eq!(settled, 0., "the actual frame clock settles against that range");
+
+    let (result, attempts, at_layout, settled, pending) = check_correction_budget(1, 15);
     assert!(
         result
             .unwrap_err()
             .contains("scroll offset correction did not converge")
     );
     assert_eq!(attempts, 10);
-    assert_eq!(offset, 0., "do not leave unvalidated corrections installed");
+    assert_eq!(at_layout, 0., "do not leave unvalidated corrections installed");
+    assert_eq!(settled, 0.);
+    assert!(!pending, "a failed layout must not queue a recovery animation");
 }
 
 #[test]
 fn viewport_attempt_limit_includes_the_layout_that_accepts_the_offset() {
-    let (last_allowed, attempts, _) = check_correction_budget(1, 9);
+    let (last_allowed, attempts, _, _, _) = check_correction_budget(1, 9);
     assert_eq!(last_allowed, Ok(()));
     assert_eq!(attempts, 9);
-    let (not_allowed, attempts, offset) = check_correction_budget(1, 10);
+    let (not_allowed, attempts, offset, _, _) = check_correction_budget(1, 10);
     assert!(
         not_allowed.is_err(),
         "an eleventh attempt would be required"

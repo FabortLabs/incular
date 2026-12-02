@@ -228,6 +228,19 @@ offset. The extra one-sliver checks verify success with nine corrections,
 failure with ten, and no publication of an unvalidated controller offset.
 The separate shrink-wrap measurement guard was not changed.
 
+The authored `sliver_correction_cold_range_test.dart` probes the accepted
+position as well as the attempt count: 150 corrections publish 150 px
+in the first layout, even though the 600 px viewport has final scroll
+bounds 0..0. Flutter then settles its idle position to 0 on the frame
+clock. The previous Incular position stayed at 150 indefinitely. Incular
+now queues idle recovery only after accepted geometry has published its
+final bounds. It does not snap the initial layout, schedule a spring
+for an in-range position, replace an ongoing scroll activity, or keep
+a rejected layout's corrections. The unchanged :2822 original and the
+authored Flutter probe passed, as did 32 focused Rust checks across
+corrections, padding, layout builders and centered viewports. This
+extends the existing comparison and adds no new registration credit.
+
 ## Shrink-wrap bounce and Apple platform defaults
 
 Pinned Flutter and the mounted Incular

@@ -1022,6 +1022,31 @@ impl ScrollController {
         true
     }
 
+    /// Starts idle recovery after a viewport has accepted a layout correction
+    /// and published its final dimensions. Trial offsets must not schedule motion.
+    #[doc(hidden)]
+    pub fn settle_after_layout_correction(&self) {
+        let scheduled = {
+            let mut state = self.state.borrow_mut();
+            if state.metric_attachment.is_none()
+                || state.activity_active
+                || state.pending_animation.is_some()
+                || state.pending_ballistic.is_some()
+                || state.pending_settle
+                || (state.min_offset..=state.max_offset).contains(&state.offset)
+            {
+                false
+            } else {
+                state.pending_settle = true;
+                state.springing_back = true;
+                true
+            }
+        };
+        if scheduled {
+            self.changes.notify();
+        }
+    }
+
     /// Flutter `ScrollPosition.jumpTo`: moves the offset without animation.
     ///
     /// When the position changes outside an open activity bracket, one
