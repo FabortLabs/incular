@@ -376,3 +376,70 @@ fn macos_host_selectors_use_the_same_mounted_action_override() {
     assert_eq!(calls.get(), 1);
     assert_eq!(text.selection(), TextSelection::collapsed(0));
 }
+
+#[test]
+fn unlocked_linux_keypad_navigation_leaves_browser_owned_caret_unchanged() {
+    for browser in [false, true] {
+        for combined in [false, true] {
+            let text = TextEditingController::with_text("Flutter");
+            let focus = FocusNode::new();
+            let mut runtime = Runtime::new(
+                EditableText::new(text.clone())
+                    .autofocus(true)
+                    .focus_node(focus.clone())
+                    .text_direction(TextDirection::Ltr)
+                    .into(),
+            )
+            .unwrap();
+            runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+            runtime.set_browser_text_input(browser);
+            frame(&mut runtime);
+            text.set_selection(TextSelection::collapsed(7));
+            assert!(focus.has_primary_focus());
+            assert!(
+                !runtime
+                    .hardware_keyboard()
+                    .lock_modes_enabled()
+                    .contains(Modifiers::NUM_LOCK)
+            );
+
+            let mut transit = FlutterKeyTransit::default();
+            for (state, event) in [
+                (
+                    KeyState::Down,
+                    KeyboardEvent::key_down(KeyboardKey::Character("4".into()), Code::Numpad4),
+                ),
+                (
+                    KeyState::Up,
+                    KeyboardEvent::key_up(KeyboardKey::Character("4".into()), Code::Numpad4),
+                ),
+            ] {
+                if combined {
+                    transit.handle_key_data(
+                        FlutterEngineKeyData::Event(FlutterEngineKeyEvent::new(event, false)),
+                        |message| runtime.dispatch_key_message(message),
+                    );
+                }
+                transit.handle_raw_key(
+                    WebRawKeyData {
+                        code: "Numpad4".into(),
+                        key: "ArrowLeft".into(),
+                        key_code: 37,
+                        location: 3,
+                        meta_state: 0,
+                    }
+                    .into_event(state, false, false),
+                    |message| runtime.dispatch_key_message(message),
+                );
+            }
+            frame(&mut runtime);
+            assert_eq!(
+                text.selection(),
+                TextSelection::collapsed(if browser { 7 } else { 6 }),
+                "browser={browser}, combined={combined}",
+            );
+            assert_eq!(text.text(), "Flutter");
+            assert!(focus.has_primary_focus());
+        }
+    }
+}
