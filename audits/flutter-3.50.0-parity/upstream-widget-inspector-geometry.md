@@ -203,3 +203,21 @@ are referenced by VM object-group IDs. This is a paired API difference
 for both property paths, not an assertion that native has those object
 lifetimes or full property inventory. All 29 desktop inspector tests
 passed.
+
+## Transformed selected-box pixels
+
+The unchanged `widget_inspector_test.dart:810` recreated its local
+800 × 600 golden. The selected 50 × 100 box under the exact
+translate/scale/translate transform covers x=430..469 and y=270..349
+inclusive, all 3,200 pixels in that highlight band. The selected center
+is (186, 98, 155, 255).
+
+A real native pointer pick at (450, 310) yields bounds (430, 270, 40, 80).
+The selected display list uses those exact bounds, and the headless
+wgpu Vulkan readback changes exactly those 3,200 pixels in the sampled
+band. The grey background and the white point just outside the
+selection remain unchanged. The native center is (192, 107, 119, 255)
+with Incular's different diagnostic brush. This is a paired visual
+difference for inspector styling, not a geometry mismatch. Selection
+does not wake application layout, and the native test verifies both
+the display list and, when requested, pixels.

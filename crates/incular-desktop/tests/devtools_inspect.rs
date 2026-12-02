@@ -1469,3 +1469,123 @@ fn mounted_text_diagnostics_report_declared_values_without_waking_layout() {
     assert_eq!(details, app.devtools_node_details(id).unwrap());
     assert_eq!(app.window_diagnostics(window), before);
 }
+
+#[test]
+fn transformed_inspection_highlight_tracks_the_projected_box_without_layout() {
+    use incular_core::Transform as Affine;
+    use incular_rendering::PaintCommand;
+    use incular_widgets::{Center, ColoredBox, RepaintBoundary, SizedBox, Transform};
+
+    let gray = Color::rgba(158, 158, 158, 255);
+    let red = Color::rgba(244, 67, 54, 255);
+    let matrix = Affine::translation(Offset::new(50., 30.))
+        .then(Affine::scale(0.8))
+        .then(Affine::translation(Offset::new(100., 50.)));
+    let mut app = Application::new(move |_| {
+        let child = SizedBox::new().width(50.).height(100.).child(ColoredBox::empty(red));
+        let inner = ColoredBox::new(Color::WHITE, Center::new(child));
+        RepaintBoundary::new(ColoredBox::new(gray, Transform::new(matrix, inner))).into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let size = Size::new(800., 600.);
+    let (art, _) = app
+        .run_window_frame_at(window, Constraints::tight(size), Instant::now())
+        .unwrap()
+        .expect("retained paint");
+    assert!(
+        art.commands()
+            .iter()
+            .any(|command| matches!(command, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } if *color == red))
+    );
+    let before = app.window_diagnostics(window);
+    let point = Offset::new(450., 310.);
+    let compare = |candidate: [f32; 4]| {
+        for (a, b) in candidate.into_iter().zip([430., 270., 40., 80.]) {
+            assert!((a - b).abs() < 0.001, "{candidate:?}");
+        }
+    };
+    let mut picker = DevToolsState::new(None);
+    picker.begin_inspection(window);
+    assert!(picker.inspect_pointer(&app, window, point, PRESS));
+    assert!(picker.inspect_pointer(&app, window, point, RELEASE));
+    let id = picker.inspection_candidates()[0];
+    let geometry = app
+        .devtools_window_node_overlay_geometry(window, id)
+        .unwrap();
+    compare(geometry.bounds);
+    picker.highlight_node(&app, window, Some(id)).unwrap();
+    let mut overlay = DisplayList::new();
+    picker.paint_overlay(window, size, &mut overlay);
+    let fill = Color::rgba(111, 168, 220, 100);
+    let fills: Vec<_> = overlay
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { rect, color } if *color == fill => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fills.len(), 1);
+    let painted = fills[0];
+    compare([
+        painted.origin.x,
+        painted.origin.y,
+        painted.size.width,
+        painted.size.height,
+    ]);
+    assert!(painted.contains(point));
+    assert_eq!(app.window_diagnostics(window), before);
+
+    #[cfg(all(target_os = "linux", feature = "vulkan"))]
+    if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_some() {
+        verify_transformed_inspector_pixels(art, overlay, size);
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "vulkan"))]
+fn verify_transformed_inspector_pixels(art: DisplayList, overlay: DisplayList, size: Size) {
+    use incular_core::{Rect, Transform};
+    use incular_rendering::LayerTree;
+    use incular_wgpu::WgpuRenderer;
+
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let size = Rect::from_origin_size(Offset::ZERO, size);
+    let mut capture = |list| {
+        let mut compositor = LayerTree::new();
+        let root = compositor.create_transform(Transform::IDENTITY);
+        let picture = compositor.create_picture(list, size);
+        compositor.set_root(root);
+        compositor.set_children(root, vec![picture]);
+        let image = compositor.record_offset_layer_for_image(root, size, 1.).unwrap();
+        renderer.capture_layer_image(&image).unwrap()
+    };
+    let untreated = capture(art.clone());
+    let mut combined = art;
+    for command in overlay.commands() {
+        combined.push(command.clone());
+    }
+    let selected = capture(combined);
+    assert_eq!((selected.width, selected.height), (800, 600));
+
+    let pixel = |frame: &incular_wgpu::CapturedFrame, x: usize, y: usize| -> [u8; 4] {
+        let index = (y * frame.width as usize + x) * 4;
+        frame.rgba8[index..index + 4].try_into().unwrap()
+    };
+    assert_eq!(pixel(&untreated, 450, 310), [244, 67, 54, 255]);
+    assert_eq!(pixel(&selected, 0, 0), [158, 158, 158, 255]);
+    assert_eq!(pixel(&selected, 470, 350), [255, 255, 255, 255]);
+    let mid = pixel(&selected, 450, 310);
+    assert_ne!(mid, [186, 98, 155, 255], "Flutter uses a different debug brush");
+    assert!(mid[0] < 244 && mid[1] > 67 && mid[2] > 54 && mid[3] == 255);
+    eprintln!("Native inspector center RGBA: {mid:?}");
+    for y in 270..350 {
+        for x in 425..475 {
+            assert_eq!(
+                pixel(&selected, x, y) != pixel(&untreated, x, y),
+                (430..470).contains(&x),
+                "unexpected highlight coverage at ({x}, {y})",
+            );
+        }
+    }
+}

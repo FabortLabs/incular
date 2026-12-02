@@ -8500,3 +8500,4 @@ packages/flutter/test/widgets/widget_inspector_test.dart	1818	defunct selection 
 packages/flutter/test/widgets/widget_inspector_test.dart	1779	maybeSetSelection	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests
 packages/flutter/test/widgets/widget_inspector_test.dart	1910	getProperties	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests
 packages/flutter/test/widgets/widget_inspector_test.dart	3551	ext.flutter.inspector.getProperties	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests
+packages/flutter/test/widgets/widget_inspector_test.dart	810	WidgetInspector with Transform above	paired-mismatch	upstream-widget-inspector-geometry.md#transformed-selected-box-pixels
