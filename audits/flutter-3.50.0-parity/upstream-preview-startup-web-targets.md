@@ -155,3 +155,16 @@ that generated metadata compiles, that invalid input leaves the
 previous output intact, and that writes reject linked or unexpected
 managed paths instead of treating them as ordinary scaffold files.
 All three focused native metadata tests passed.
+
+## Reuse an existing DevTools server
+
+The pinned Flutter :133 integration fixture started its own
+DevTools server before the preview, then verified that the real
+Chrome launch announced that same server's address rather than
+creating a different one. The integration test passed. The tool
+logged an asynchronous compiler error during shutdown, after the
+startup assertion; this is not evidence of a clean teardown.
+
+Incular's standalone inspector can connect to a running target,
+but its preview tools do not implement this debugger-server
+startup path. The original is reference-only.
