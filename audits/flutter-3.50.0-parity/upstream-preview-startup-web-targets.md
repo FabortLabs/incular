@@ -18,11 +18,13 @@ without changing the source or dependencies. A focused offline
 resolver check then found both `flutter` and `flutter_test`.
 
 The repeated run passed the original no-target case (:1060) after
-creating the real SDK project. It then reached project creation for
-the Chrome-preference case before the batch deadline elapsed. That
-run did not verify the Chrome (:1086) or Edge (:1113) assertions.
-The available retained Rust preview components do not exercise this
-browser-selection contract, so the no-target result is reference-only.
+creating the real SDK project. A second run with a longer deadline
+passed both remaining originals. Chrome won even when the fixture
+registered Edge first (:1086), and Edge was selected when Chrome was
+absent (:1113). These are selection assertions against Flutter's
+stubbed device manager, not claims that real Chrome and Edge processes
+started. The retained Rust preview components have no comparable
+browser launcher, so all three results are reference-only.
 
 The successful isolated reference command was:
 
