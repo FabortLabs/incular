@@ -102,3 +102,25 @@ headless Chrome. Like the Web Server variant, it validated the
 initialization PID, startup URL, event ordering and HTTP 200 response.
 The two transport paths were executed separately. Incular has no
 equivalent preview machine mode, so this is also reference-only.
+
+## Legacy hot reload after adding a preview file
+
+The exact upstream `widget_preview_legacy_test.dart:29` hit its
+120-second initial readiness deadline in the cloud run, while the
+framework was still compiling the preview. It never added the new
+file, so that run does not verify the watcher.
+
+A separate [authored offline probe](reference-probes/run-legacy-preview-add.py)
+ran the pinned legacy detector and real headless Chrome to a ready,
+empty preview. It then created an annotated Dart source file and
+observed both the real reload request and the factory being inserted
+into the generated registry. The probe stops after scheduling the
+reload; it does not verify recompilation to a new browser frame.
+
+The native counterpart checks an actual watched Rust module addition,
+then observes the generated registry at the moment its host receives
+HotReload. This is a partial comparison. The authored offline replay
+is not the unchanged Flutter registration or a claim about the
+original startup timeout.
+
+The four focused source-scaffold tests and six watcher tests passed.

@@ -8828,3 +8828,4 @@ packages/flutter/test/widgets/widget_inspector_test.dart	4327	does not match whe
 packages/flutter/test/widgets/widget_inspector_test.dart	4347	has createdByLocalProject when the pubRootDirectory is prefixed with file://	paired-mismatch	upstream-inspector-object-groups.md#root-changes-through-inspector-service-extensions
 packages/flutter/test/widgets/widget_inspector_test.dart	4368	can handle consecutive calls to add	paired-mismatch	upstream-inspector-object-groups.md#root-changes-through-inspector-service-extensions
 packages/flutter/test/widgets/widget_inspector_test.dart	4389	can handle removing an unrelated pubRootDirectory	paired-mismatch	upstream-inspector-object-groups.md#root-changes-through-inspector-service-extensions
+packages/flutter_tools/test/integration.shard/widget_preview_legacy_test.dart	29	Newly added previews are detected (Legacy)	partial-match	upstream-preview-startup-web-targets.md#legacy-hot-reload-after-adding-a-preview-file
