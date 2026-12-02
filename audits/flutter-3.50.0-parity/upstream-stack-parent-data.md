@@ -114,3 +114,22 @@ measurement intact.
 
 Two authored Flutter comparisons and 34 focused native tests passed.
 These probes are not additional registrations.
+
+## Competing writers and a changed render owner
+
+The unchanged pinned `widgets/parent_data_test.dart:201, :458` passed.
+A native PositionedDirectional and a separately generated Positioned
+each resolve to a writer of the same StackParentData family as the
+nested positioned child. Both attempts fail with a structured error
+identifying the actual resolved edges and ownership path. Returning
+the same tree to a valid child succeeds after each failure. This
+matches collision behavior, not Dart's subclass-specific names or
+generic ParentDataWidget API.
+
+A globally keyed native box starts with default Stack parent data,
+receives (7, 11), then moves under an IndexedStack and immediately
+reports the new (19, 23) positioning and actual bounds. Its original
+element and render ID survive. This verifies built-in compatible
+owners, not the upstream fixture's arbitrary typed string field or
+user-supplied render subclasses, so :458 stays partial. Six native
+parent-data diagnostics and retained-layout tests passed.

@@ -270,3 +270,49 @@ fn a_globally_keyed_decoration_moves_under_and_out_of_the_positioned_box() {
         }
     }
 }
+
+#[test]
+fn a_positioned_descendant_uses_the_new_data_owner_when_moving_to_an_indexed_stack() {
+    use incular_widgets::{Directionality, IndexedStack};
+
+    let key = GlobalKey::new();
+    let child = || decorate(RED, key);
+    let wrap = |child: Widget| Widget::from(Directionality::new(TextDirection::Ltr, child));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(wrap(stack([child()]))).unwrap();
+    frame(&mut tree);
+    let element = tree.element_with_key(&key.into()).unwrap();
+    let render = tree.render_id(element);
+    expect_position(&tree, key, PLAIN, 0., 0.);
+
+    let first = Edges {
+        left: Some(7.),
+        top: Some(11.),
+        ..PLAIN
+    };
+    tree.update(root, wrap(stack([position(first, child())])))
+        .unwrap();
+    frame(&mut tree);
+    assert_eq!(tree.element_with_key(&key.into()), Some(element));
+    expect_position(&tree, key, first, 7., 11.);
+
+    let next = Edges {
+        left: Some(19.),
+        top: Some(23.),
+        ..PLAIN
+    };
+    tree.update(
+        root,
+        wrap(
+            IndexedStack::new([position(next, child())])
+                .text_direction(TextDirection::Ltr)
+                .into(),
+        ),
+    )
+    .unwrap();
+    frame(&mut tree);
+    assert_eq!(tree.element_with_key(&key.into()), Some(element));
+    assert_eq!(tree.render_id(element), render);
+    expect_position(&tree, key, next, 19., 23.);
+    tree.verify_invariants().unwrap();
+}

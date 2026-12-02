@@ -99,3 +99,30 @@ fn expanded_cannot_write_flex_parent_data_into_a_stack_even_under_a_row() {
         ],
     );
 }
+
+#[test]
+fn the_same_parent_data_family_conflicts_even_when_one_writer_is_generated() {
+    use incular_widgets::PositionedDirectional;
+
+    let mut tree = WidgetTree::new();
+    let inner = || Positioned::new(decorated()).left(7.).top(6.);
+    for outer in [
+        Widget::from(PositionedDirectional::new(inner()).bottom(8.)),
+        Widget::from(Builder::new(move |_| {
+            Positioned::new(inner()).bottom(8.).into()
+        })),
+    ] {
+        report(
+            attempt(&mut tree, scene_stack(outer)).expect_err("competing Stack parent data"),
+            &[
+                "Competing ParentDataWidgets are providing parent data to the same RenderObject:",
+                "Positioned(left: 7.0, top: 6.0)",
+                "Positioned(bottom: 8.0)",
+                "StackParentData",
+                "DecoratedBox ← Positioned ← Positioned",
+            ],
+        );
+        attempt(&mut tree, scene_stack(decorated())).unwrap();
+        tree.verify_invariants().unwrap();
+    }
+}
