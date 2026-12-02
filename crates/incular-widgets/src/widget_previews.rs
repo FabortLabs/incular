@@ -318,16 +318,44 @@ impl Preview {
         self.compose_inner(child.into(), Some(brightness))
     }
 
+    /// Composes a preview whose soft restart remounts both the previewed
+    /// widget and its caller-provided wrappers, including theme widgets.
+    /// Preview-level size, localization and interactive brightness stay
+    /// outside the restart boundary.
+    #[must_use]
+    pub fn compose_with_restart(
+        &self,
+        factory: impl Fn() -> Widget + 'static,
+        brightness: ValueNotifier<Brightness>,
+        restart: &restart::PreviewSoftRestart,
+    ) -> Widget {
+        let preview = self.clone();
+        let child = restart.wrap(move || preview.wrap_content(factory()));
+        self.compose_scopes(child, Some(brightness))
+    }
+
     fn compose_inner(
         &self,
         child: Widget,
         brightness_override: Option<ValueNotifier<Brightness>>,
     ) -> Widget {
+        self.compose_scopes(self.wrap_content(child), brightness_override)
+    }
+
+    fn wrap_content(&self, child: Widget) -> Widget {
         let mut child = self.wrap(child);
         if let Some(factory) = &self.0.theme {
             let theme = factory();
             child = Builder::new(move |context| theme.apply(context, child.clone())).into();
         }
+        child
+    }
+
+    fn compose_scopes(
+        &self,
+        mut child: Widget,
+        brightness_override: Option<ValueNotifier<Brightness>>,
+    ) -> Widget {
         let size = self.0.size;
         if let Some(size) = size {
             child = SizedBox::from_dimensions(

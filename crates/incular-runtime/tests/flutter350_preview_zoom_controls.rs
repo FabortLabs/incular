@@ -191,8 +191,8 @@ fn preview_card_controls_fit_all_six_upstream_window_widths_and_still_work() {
         let transform = TransformationController::new();
         let brightness = ValueNotifier::new(Brightness::Light);
         let restart = PreviewSoftRestart::default();
-        let content = PreviewBuilder::new().build().compose_with_brightness(
-            restart.wrap(|| {
+        let content = PreviewBuilder::new().build().compose_with_restart(
+            || {
                 Builder::new(|context| {
                     Text::new(match context.media_query_platform_brightness().unwrap() {
                         Brightness::Light => "Light preview content",
@@ -201,8 +201,9 @@ fn preview_card_controls_fit_all_six_upstream_window_widths_and_still_work() {
                     .into()
                 })
                 .into()
-            }),
+            },
             brightness.clone(),
+            &restart,
         );
         let card = Column::new([
             Widget::from(ZoomablePreviewArea::new(content, transform.clone())),

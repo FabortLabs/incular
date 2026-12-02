@@ -115,3 +115,122 @@ fn soft_restart_keeps_the_old_extent_for_one_frame_and_then_remounts_only_that_p
     assert_eq!(tree.element_with_key(&"other.preview".into()), Some(other));
     assert_eq!(starts.get(), 2);
 }
+
+#[test]
+fn the_theme_and_leaf_remount_but_brightness_and_the_neighbor_survive() {
+    use incular_config::Brightness::{Dark, Light};
+    use incular_controls::widget_previews::PreviewCardControls;
+    use incular_core::ValueNotifier;
+    use incular_widgets::{
+        BuildContext, StateSetter, StatefulBuilder, TransformationController,
+        widget_previews::PreviewBuilder,
+    };
+
+    let restart = PreviewSoftRestart::default();
+    let brightness = ValueNotifier::new(Light);
+    let theme_state = Rc::new(RefCell::new(None::<StateSetter>));
+    let leaf_state = Rc::new(RefCell::new(None::<StateSetter>));
+    let mut preview = PreviewBuilder::new();
+    preview.theme = Some(Rc::new({
+        let theme_state = theme_state.clone();
+        move || {
+            let theme_state = theme_state.clone();
+            Rc::new(move |_: &BuildContext<'_>, child: Widget| {
+                let theme_state = theme_state.clone();
+                Widget::from(StatefulBuilder::new(move |context, state| {
+                    *theme_state.borrow_mut() = Some(state);
+                    let name = match context.media_query_platform_brightness().unwrap() {
+                        Light => "Light theme",
+                        Dark => "Dark theme",
+                    };
+                    Column::new([Widget::from(Text::new(name)), child.clone()]).into()
+                }))
+                .with_key("restart.theme")
+            })
+        }
+    }));
+    let content = preview.build().compose_with_restart(
+        {
+            let leaf_state = leaf_state.clone();
+            move || {
+                let leaf_state = leaf_state.clone();
+                Widget::from(StatefulBuilder::new(move |_, state| {
+                    *leaf_state.borrow_mut() = Some(state);
+                    Text::new("Preview leaf").into()
+                }))
+                .with_key("restart.leaf")
+            }
+        },
+        brightness.clone(),
+        &restart,
+    );
+    let controls = PreviewCardControls::new(
+        TransformationController::new(),
+        brightness.clone(),
+        restart.clone(),
+    );
+    let mut runtime = Runtime::new(
+        Directionality::new(
+            TextDirection::Ltr,
+            Column::new([
+                controls.into(),
+                content,
+                Widget::from(Text::new("Neighbor")).with_key("restart.neighbor"),
+            ]),
+        )
+        .into(),
+    )
+    .unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    frame(&mut runtime);
+    let id = |rt: &Runtime, key: &str| rt.tree().element_with_key(&key.into());
+    let tap = |rt: &mut Runtime, key| {
+        let rect = rt.tree().element_bounds(id(rt, key).unwrap()).unwrap();
+        let position = rect.origin + Offset::new(rect.size.width * 0.5, rect.size.height * 0.5);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = rt.handle_input(InputEvent::Pointer { position, phase });
+        }
+        frame(rt);
+    };
+    let visible = |rt: &Runtime, text| {
+        rt.tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some(text))
+    };
+    let theme = id(&runtime, "restart.theme").unwrap();
+    let leaf = id(&runtime, "restart.leaf").unwrap();
+    let neighbor = id(&runtime, "restart.neighbor").unwrap();
+    let old_theme_state = theme_state.borrow().clone().unwrap();
+    let old_leaf_state = leaf_state.borrow().clone().unwrap();
+    tap(&mut runtime, "preview.brightness.toggle");
+    assert_eq!(brightness.value(), Dark);
+    assert!(visible(&runtime, "Dark theme"));
+    assert_eq!(id(&runtime, "restart.theme"), Some(theme));
+    assert_eq!(id(&runtime, "restart.leaf"), Some(leaf));
+    let size = restart.last_child_size();
+    assert!(size.width > 0. && size.height > 0.);
+
+    tap(&mut runtime, "preview.restart.soft");
+    let placeholder = id(&runtime, "preview.restart.placeholder").unwrap();
+    assert_eq!(
+        runtime.tree().element_bounds(placeholder).unwrap().size,
+        size
+    );
+    assert_eq!(id(&runtime, "restart.theme"), None);
+    assert_eq!(id(&runtime, "restart.leaf"), None);
+    assert!(!old_theme_state.is_mounted() && !old_leaf_state.is_mounted());
+    assert!(!visible(&runtime, "Dark theme"));
+    assert_eq!(brightness.value(), Dark);
+    assert_eq!(id(&runtime, "restart.neighbor"), Some(neighbor));
+
+    frame(&mut runtime);
+    assert!(id(&runtime, "preview.restart.placeholder").is_none());
+    assert_ne!(id(&runtime, "restart.theme").unwrap(), theme);
+    assert_ne!(id(&runtime, "restart.leaf").unwrap(), leaf);
+    assert!(theme_state.borrow().as_ref().unwrap().is_mounted());
+    assert!(leaf_state.borrow().as_ref().unwrap().is_mounted());
+    assert!(visible(&runtime, "Dark theme"));
+    assert_eq!(brightness.value(), Dark);
+    assert_eq!(id(&runtime, "restart.neighbor"), Some(neighbor));
+}
