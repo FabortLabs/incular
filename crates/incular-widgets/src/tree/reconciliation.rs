@@ -1599,7 +1599,12 @@ impl WidgetTree {
                 .and_then(|scope| scope.value.downcast_ref::<crate::environment::DefaultSelectionData>())
                 .map(|style| style.mouse_cursor)
         };
+        let raw_hit_policy = |kind: &WidgetKind| match kind {
+            WidgetKind::RawInput { kind, .. } if kind.is_enabled() => Some(kind.hit_test_behavior()),
+            _ => None,
+        };
         if before_mouse != after_mouse
+            || raw_hit_policy(old.kind()) != raw_hit_policy(widget.kind())
             || scrollbar_configuration_changed
             || decoration_hit_changed
             || painter_hit_changed

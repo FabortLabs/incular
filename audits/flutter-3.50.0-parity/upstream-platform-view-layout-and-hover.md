@@ -255,3 +255,29 @@ issues one Dispose even when disposed twice, never runs its pending
 creation listener, and cannot regain focus through a late host message.
 Other live views retain their state and focus. All 43 focused native
 view cases passed at the command boundary.
+
+## Live hover policy and host-local coordinates
+
+The unchanged :4237 platform-view hover test now pairs. The retained
+native sequence is opaque → unchanged → translucent → transparent →
+opaque with the original widget sizes and pointer positions. Only the
+outer region enters initially. Changing to translucent makes the
+inner region enter without moving the pointer. Changing back to
+opaque emits its exit, again without a native pointer packet.
+Actual moves in the opaque and translucent modes forward only one
+local sample; the transparent mode forwards none. Before the fix a
+hit-policy-only change did not invalidate the stationary hover path.
+Raw input policy changes now do so without fabricating native hover.
+
+The unchanged :1449 and :3346 references also passed. Flutter's
+scoped Android controller exposes a point-transformer callback. An
+authored [Flutter control](reference-probes/test/platform_view_point_transformer_reference_test.dart)
+proves its conversion is (80,100) → (30,35) for a 2× view translated by
+(20,30). The real native host command gives exactly the same local
+point, visible origin and bounds, but its controller does not expose
+the Dart callback as a property. Flutter also adds a PlatformViewLayer;
+Incular emits create and placement for the host and no WGPU picture
+commands for the embedded pixels. These are two paired API/ownership
+differences, not native texture-composition claims.
+
+All 74 focused native platform-view and mouse-region tests passed.
