@@ -10,11 +10,12 @@ Escape and left Shift remain named nonprintable events without labels.
 The original metadata survives construction; changing any part of the
 packet can be observed through value equality.
 
-The diagnostic registration at **1648** is partial: the same decimal
-HID, code point and modifiers appear in Rust's Debug output, not with
-Dart's type spelling and object hash suffix. The tests use the explicit
-host payload adapter, not a physical Fuchsia machine or a claim about
-every Flutter JSON route. All six focused native tests passed.
+The diagnostic registration at **1648** also pairs: the actual converted
+packet displays the same type spelling and decimal HID usage, code point
+and modifiers. Only Dart's runtime object hash suffix is omitted. The
+tests use the explicit host payload adapter, not a physical Fuchsia
+machine or a claim about every Flutter JSON route. All 33 focused native
+packet and diagnostics checks passed across the four platforms.
 
 ## Passive listener ordering and error recovery
 

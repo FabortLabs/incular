@@ -12,9 +12,10 @@ code probes cover precedence of keypad identity over a printable
 label, physical location, and Windows-plane fallback IDs.
 
 The three tables are reproducible from pinned Flutter source with
-`extract-windows-raw-key-catalog.py`. The original Dart diagnostic
-format is partial: all four fields are preserved but the Rust Debug
-spelling differs. These results are framework packet tests, not a
+`extract-windows-raw-key-catalog.py`. Diagnostic :2432 pairs: the actual
+converted Win32 packet displays the four fields in the original order,
+including the nonprinting character code point, with only the runtime
+hash suffix omitted. These results are framework packet tests, not a
 native Windows desktop or a change to Incular's ordinary host ingress.
 
 ## Dispatch, IME filtering and repeat state

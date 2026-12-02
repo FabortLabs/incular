@@ -13,9 +13,11 @@ used only when the scan-code catalog cannot identify the key.
 
 Flutter's value equality uses six fields. Additional device,
 source and repeat fields remain available without changing
-equality. The Dart diagnostic formatting registration remains
-partial, not counted. The mounted handled-response case is
-separate from these data tests. Added native controls cover
+equality. Diagnostic :1436 now pairs: the actual converted packet shows
+the original six fields in order, omitting source and repeat metadata
+that are still retained. Dart's runtime hash suffix is also omitted.
+The mounted handled-response case is separate from these data tests.
+Added native controls cover
 combining code-point markers and numpad precedence.
 
 The numeric tables are reproducible from pinned Flutter with

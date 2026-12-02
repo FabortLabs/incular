@@ -1,7 +1,8 @@
 //! Legacy raw packet diagnostics and Linux value-mask checks.
-use incular_core::KeyState;
+use incular_core::{Code, KeyState, Location};
 use incular_gestures::{
-    AppleKeyPlatform, AppleRawKeyData, LinuxKeyToolkit, LinuxRawKeyData, RawKeyPlatformData,
+    AndroidRawKeyData, AppleKeyPlatform, AppleRawKeyData, FuchsiaRawKeyData, LinuxKeyToolkit,
+    LinuxRawKeyData, RawKeyPlatformData, WebRawKeyData, WindowsRawKeyData,
 };
 
 fn apple(platform: AppleKeyPlatform, code: u32) -> String {
@@ -119,4 +120,85 @@ fn an_optional_logical_override_is_only_printed_when_present() {
         ..Default::default()
     };
     assert!(data.to_string().ends_with(", specifiedLogicalKey: 118)"));
+}
+
+#[test]
+fn android_description_uses_six_original_fields_not_device_or_repeat_metadata() {
+    let event = AndroidRawKeyData {
+        code_point: 65,
+        plain_code_point: 97,
+        key_code: 29,
+        scan_code: 30,
+        event_source: 0x101,
+        repeat_count: 42,
+        ..Default::default()
+    }
+    .into_event(KeyState::Down, Some("A".into()));
+    assert!(
+        matches!(event.data(), Some(RawKeyPlatformData::Android(data)) if data.repeat_count == 42 && data.event_source == 0x101)
+    );
+    assert_eq!(
+        event.data().unwrap().to_string(),
+        "RawKeyEventDataAndroid(flags: 0, codePoint: 65, plainCodePoint: 97, keyCode: 29, scanCode: 30, metaState: 0)"
+    );
+}
+
+#[test]
+fn fuchsia_description_reports_full_hid_usage_and_modifier_mask() {
+    let event = FuchsiaRawKeyData {
+        hid_usage: 0x70004,
+        code_point: 97,
+        modifiers: 0x10,
+    }
+    .into_event(KeyState::Down, false);
+    assert_eq!(
+        event.data().unwrap().to_string(),
+        "RawKeyEventDataFuchsia(hidUsage: 458756, codePoint: 97, modifiers: 16)"
+    );
+}
+
+#[test]
+fn windows_description_retains_nonprinting_character_code_points() {
+    let event = WindowsRawKeyData {
+        key_code: 0x10,
+        scan_code: 0x1e,
+        character_code_point: 10,
+        modifiers: 0x20,
+    }
+    .into_event(KeyState::Down, false);
+    assert_eq!(
+        event.data().unwrap().to_string(),
+        "RawKeyEventDataWindows(keyCode: 16, scanCode: 30, characterCodePoint: 10, modifiers: 32)"
+    );
+}
+
+#[test]
+fn web_description_shows_raw_right_location_and_the_standard_default() {
+    let data = WebRawKeyData {
+        code: "KeyA".into(),
+        key: "a".into(),
+        meta_state: 0x10,
+        key_code: 0x41,
+        ..Default::default()
+    };
+    for (data, location, expected) in [
+        (
+            WebRawKeyData {
+                location: 2,
+                ..data.clone()
+            },
+            Location::Right,
+            "RawKeyEventDataWeb(code: KeyA, key: a, location: 2, metaState: 16, keyCode: 65)",
+        ),
+        (
+            data,
+            Location::Standard,
+            "RawKeyEventDataWeb(code: KeyA, key: a, location: 0, metaState: 16, keyCode: 65)",
+        ),
+    ] {
+        let event = data.into_event(KeyState::Down, false, false);
+        assert_eq!(event.data().unwrap().to_string(), expected);
+        assert_eq!(event.physical_key(), Code::KeyA);
+        assert_eq!(event.portable().location, location);
+    }
 }

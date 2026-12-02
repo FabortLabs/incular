@@ -21,6 +21,16 @@ pub struct WindowsRawKeyData {
     pub modifiers: u32,
 }
 
+impl std::fmt::Display for WindowsRawKeyData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "RawKeyEventDataWindows(keyCode: {}, scanCode: {}, characterCodePoint: {}, modifiers: {})",
+            self.key_code, self.scan_code, self.character_code_point, self.modifiers,
+        )
+    }
+}
+
 impl WindowsRawKeyData {
     pub const SHIFT: u32 = 1 << 0;
     pub const LEFT_SHIFT: u32 = 1 << 1;

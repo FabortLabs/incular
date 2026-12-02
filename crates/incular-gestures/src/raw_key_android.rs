@@ -29,6 +29,16 @@ pub struct AndroidRawKeyData {
     pub repeat_count: u32,
 }
 
+impl std::fmt::Display for AndroidRawKeyData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "RawKeyEventDataAndroid(flags: {}, codePoint: {}, plainCodePoint: {}, keyCode: {}, scanCode: {}, metaState: {})",
+            self.flags, self.code_point, self.plain_code_point, self.key_code, self.scan_code, self.meta_state,
+        )
+    }
+}
+
 impl PartialEq for AndroidRawKeyData {
     fn eq(&self, other: &Self) -> bool {
         self.flags == other.flags
