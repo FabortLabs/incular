@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -55,6 +55,51 @@ fn ordered_cells(rows: usize, cols: usize, main: Axis) -> Vec<ChildVicinity> {
         (0..cols)
             .flat_map(|x| (0..rows).map(move |y| ChildVicinity::new(x, y)))
             .collect()
+    }
+}
+
+#[test]
+fn debug_children_use_real_paint_order_and_render_identity_without_materializing_cells() {
+    let builds = Rc::new(Cell::new(0));
+    let controllers = [ScrollController::new(), ScrollController::new()];
+    let delegate = TwoDimensionalChildDelegate::new(6, 6, {
+        let builds = builds.clone();
+        move |cell| {
+            builds.set(builds.get() + 1);
+            Some(Widget::box_(Size::new(200., 200.), color(cell)))
+        }
+    });
+    let scene = |main_axis| {
+        viewport(
+            delegate.clone(),
+            &controllers,
+            main_axis,
+            (AxisDirection::Right, AxisDirection::Down),
+            0.,
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(Axis::Vertical)).unwrap();
+    assert!(tree.debug_describe_two_dimensional_children(root).is_none());
+    let size = Size::new(800., 600.);
+    for main_axis in [Axis::Vertical, Axis::Horizontal] {
+        tree.update(root, scene(main_axis)).unwrap();
+        let _ = frame(&mut tree, size);
+        let before = builds.get();
+        let diagnostics = tree.debug_describe_two_dimensional_children(root).unwrap();
+        assert_eq!(diagnostics.len(), 20);
+        assert_eq!(builds.get(), before);
+        let first_cell = ChildVicinity::new(0, 0);
+        let first = tree.two_dimensional_child(root, first_cell).unwrap();
+        assert!(tree.render_compositing_layer(first).is_some());
+        let identity = tree.render_id(first).unwrap();
+        assert_eq!(
+            diagnostics[0],
+            format!("{first_cell}: RepaintBoundary {identity:?}")
+        );
+        for (line, cell) in diagnostics.iter().zip(ordered_cells(4, 5, main_axis)) {
+            assert!(line.starts_with(&format!("{cell}: ")), "{line}");
+        }
     }
 }
 

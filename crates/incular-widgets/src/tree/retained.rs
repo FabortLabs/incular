@@ -2093,6 +2093,30 @@ impl WidgetTree {
             .as_ref()
     }
 
+    /// Describes the viewport's materialized render children in the last
+    /// layout's main-axis order. Does not build cells, change the scroll
+    /// position, or include parked keep-alives outside that layout window.
+    #[must_use]
+    pub fn debug_describe_two_dimensional_children(&self, viewport: ElementId) -> Option<Vec<String>> {
+        let layout = self.two_dimensional_layout(viewport)?;
+        let parent = self.elements.get(viewport.0)?;
+        let by_vicinity = parent
+            .advanced_child_keys()
+            .iter()
+            .zip(&parent.children)
+            .filter_map(|(key, &element)| match key {
+                AdvancedChildKey::TwoDimensional(vicinity) => Some((*vicinity, element)),
+                _ => None,
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        Some(layout.children.iter().filter_map(|cell| {
+            let &id = by_vicinity.get(&cell.vicinity)?;
+            let kind = self.elements.get(id.0)?.widget.debug_type_name();
+            let render = self.render_id(id)?;
+            Some(format!("{}: {kind} {render:?}", cell.vicinity))
+        }).collect())
+    }
+
     /// Finds an already materialized grid cell without building it or
     /// moving either viewport position. A parked keep-alive cell remains
     /// materialized until its request is released.
