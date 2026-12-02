@@ -2098,6 +2098,47 @@ impl WidgetTree {
             .and_then(|render| self.element_for_render(render))?;
         self.selectable_text_ancestor(hit)
     }
+    /// Starts a mouse selection from a translucent region's empty space.
+    /// This does not loosen the ordinary half-open hit boxes for text or
+    /// accept a region that was not on the pointer path.
+    #[doc(hidden)]
+    pub fn selectable_region_pointer_start(
+        &self,
+        hit: &PointerHitTest,
+        point: Offset,
+    ) -> Option<ElementId> {
+        if hit.target().is_some() {
+            return None;
+        }
+        let area = hit.raw().iter().copied().find(|element| {
+            self.elements.get(element.0).is_some_and(|entry| {
+                matches!(entry.widget.kind(), WidgetKind::SelectionArea { .. })
+            })
+        })?;
+        let (entries, _) = self.selection_command_members(area, true, true);
+        // Rank in the same view coordinates as the pointer. Inverse
+        // transforms can move an exact right or bottom corner a few ULPs
+        // either way, which is enough to pick the preceding inline child.
+        entries
+            .into_iter()
+            .filter_map(|member| {
+                let bounds = self.element_bounds(member.element)?;
+                let left = bounds.origin.x;
+                let top = bounds.origin.y;
+                let right = left + bounds.size.width;
+                let bottom = top + bounds.size.height;
+                let dx = (left - point.x).max(point.x - right).max(0.);
+                let dy = (top - point.y).max(point.y - bottom).max(0.);
+                let distance = dx.hypot(dy);
+                Some((member.element, distance))
+            })
+            // At a shared bottom/top edge, the following member owns the
+            // edge. Reverse ties, but keep the nearest independent of order.
+            .rev()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(element, _)| element)
+    }
+
     /// An empty part of a scrollable can start a long-press selection.
     /// Resolve to the closest visible member of that same viewport/region,
     /// but keep the actual down position for scroll ownership.

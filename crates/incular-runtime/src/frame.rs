@@ -3909,7 +3909,11 @@ impl Runtime {
             return None;
         }
         let text_target = self.tree.text_field_for_hit(&hit);
-        let selectable_target = self.tree.selectable_text_for_hit(&hit);
+        let selectable_target = self.tree.selectable_text_for_hit(&hit).or_else(|| {
+            (phase == PointerPhase::Down && kind == PointerDeviceKind::Mouse)
+                .then(|| self.tree.selectable_region_pointer_start(&hit, position))
+                .flatten()
+        });
         let target = self.button_target(&hit);
         let result = match phase {
             PointerPhase::Enter | PointerPhase::Exit => {

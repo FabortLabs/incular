@@ -1603,6 +1603,13 @@ impl WidgetTree {
         {
             result.elements.push(element);
         }
+        // A SelectableRegion has a translucent pointer surface independent
+        // of its paragraphs. Record it even where no child accepts the hit.
+        if let (Some(element), Some(WidgetKind::SelectionArea { .. })) = (element, kind)
+            && half_open_hit(node.size, local)
+        {
+            result.elements.push(element);
+        }
         if let (Some(element), Some(WidgetKind::DragTarget { behavior, .. })) = (element, kind)
             && (*behavior != crate::gestures::HitTestBehavior::DeferToChild || result.accepts_hit)
         {

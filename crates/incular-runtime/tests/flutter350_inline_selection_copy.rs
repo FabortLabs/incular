@@ -2691,6 +2691,7 @@ fn reverse_mouse_drag_from_paragraph_corners_selects_all_nested_inline_fragments
         let lower = bounds(&scene, "outer-5");
         let start = lower.origin + Offset::new(lower.size.width, lower.size.height);
         let end = bounds(&scene, "outer-1").origin;
+        assert!(scene.runtime.tree().hit_test(start).is_none(), "{platform:?}: the paragraph's bottom edge is half-open");
         scene.mouse(PointerPhase::Down, start);
         scene.frame();
         scene.mouse(PointerPhase::Move, end);
