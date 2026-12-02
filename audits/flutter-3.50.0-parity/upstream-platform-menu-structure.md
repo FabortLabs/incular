@@ -27,3 +27,21 @@ message. Flutter's full channel schema and its use of numeric menu IDs are
 not verified by this fixture. The `onSelectedIntent` original (:82) also
 passed unchanged, but the native callback fixture does not establish intent
 dispatch and does not count it as a match.
+
+## Delegate ownership
+
+The unchanged :116 original mounts nested platform menu bars sharing the
+same delegate, and Flutter raises an assertion. The corresponding native
+fixture mounts and lays out two actual nested menu bars with the same
+explicit delegate. Incular keeps the outer owner and its installed snapshot,
+reports `RejectedOwnedByOther` to the inner controller, and leaves the
+widget tree running. Detaching the rejected owner cannot clear the first
+owner's native snapshot. The single-owner rule is shared, but the public
+failure mode differs, so this is a paired mismatch.
+
+An adjacent regression found that Incular ignored a separate
+`RejectedByPlatform` result returned by `acquire` and continued into
+event-handler installation and menu updates. It now returns the original
+rejection before attempting either operation. This is a native transaction
+fix, not a match for :157: that original tests failures after an actual
+`Menu.setMenus` invocation and the framework's error reporting.

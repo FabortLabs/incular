@@ -665,11 +665,12 @@ impl PlatformMenuBarController {
             return Ok(PlatformMenuUpdate::Unchanged);
         }
         let acquire = self.inner.delegate.acquire(self.inner.owner);
-        if matches!(acquire, PlatformMenuUpdate::NoOpUnsupported) {
-            self.inner.state.borrow_mut().last_update = Some(acquire);
-            return Ok(acquire);
-        }
-        if matches!(acquire, PlatformMenuUpdate::RejectedOwnedByOther) {
+        if matches!(
+            acquire,
+            PlatformMenuUpdate::NoOpUnsupported
+                | PlatformMenuUpdate::RejectedOwnedByOther
+                | PlatformMenuUpdate::RejectedByPlatform
+        ) {
             self.inner.state.borrow_mut().last_update = Some(acquire);
             return Ok(acquire);
         }

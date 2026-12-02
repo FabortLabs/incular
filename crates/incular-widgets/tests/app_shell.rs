@@ -454,6 +454,93 @@ fn platform_menu_ownership_hands_off_after_active_owner_detaches() {
     assert_eq!(*delegate.owner.borrow(), Some(second.owner()));
 }
 
+/// platform_menu_bar_test.dart:116: compare the observable ownership outcome
+/// when two mounted bars have the same delegate, not two unmounted controllers.
+#[test]
+fn platform_menu_nested_bars_keep_the_first_owner_and_report_typed_rejection() {
+    let delegate = Rc::new(PlatformMenuState::default());
+    let inner = PlatformMenuBar::with_delegate([], SizedBox::shrink(), delegate.clone());
+    let inner_controller = inner.controller();
+    let outer = PlatformMenuBar::with_delegate([], inner, delegate.clone());
+    let outer_controller = outer.controller();
+    let mut tree = incular_widgets::internal::WidgetTree::new();
+
+    tree.mount(outer.into())
+        .expect("the native ownership conflict does not fail widget mounting");
+    tree.layout(incular_config::Constraints::tight(Size::new(100.0, 100.0)))
+        .expect("layout materializes the nested platform menu bar");
+    assert_eq!(
+        outer_controller.last_update(),
+        Some(PlatformMenuUpdate::Applied)
+    );
+    assert_eq!(
+        inner_controller.last_update(),
+        Some(PlatformMenuUpdate::RejectedOwnedByOther),
+    );
+    assert_eq!(*delegate.owner.borrow(), Some(outer_controller.owner()));
+    assert!(outer_controller.snapshot().is_some());
+    assert!(inner_controller.snapshot().is_none());
+
+    assert_eq!(
+        inner_controller.detach(),
+        PlatformMenuUpdate::RejectedOwnedByOther
+    );
+    assert_eq!(*delegate.owner.borrow(), Some(outer_controller.owner()));
+    assert!(delegate.snapshot.borrow().is_some());
+}
+
+#[test]
+fn platform_menu_failed_acquisition_does_not_install_handler_or_send_tree() {
+    use std::cell::Cell;
+
+    #[derive(Default)]
+    struct RejectAcquisition {
+        handler_attempts: Cell<u32>,
+        set_attempts: Cell<u32>,
+    }
+
+    impl PlatformMenuDelegate for RejectAcquisition {
+        fn acquire(&self, _: MenuOwnerId) -> PlatformMenuUpdate {
+            PlatformMenuUpdate::RejectedByPlatform
+        }
+
+        fn set_menus(&self, _: MenuOwnerId, _: PlatformMenuSnapshot) -> PlatformMenuUpdate {
+            self.set_attempts.set(self.set_attempts.get() + 1);
+            PlatformMenuUpdate::Applied
+        }
+
+        fn clear_menus(&self, _: MenuOwnerId) -> PlatformMenuUpdate {
+            PlatformMenuUpdate::RejectedOwnedByOther
+        }
+
+        fn release(&self, _: MenuOwnerId) -> PlatformMenuUpdate {
+            PlatformMenuUpdate::RejectedOwnedByOther
+        }
+
+        fn set_event_handler(
+            &self,
+            _: MenuOwnerId,
+            _: Option<Rc<dyn Fn(PlatformMenuEvent)>>,
+        ) -> PlatformMenuUpdate {
+            self.handler_attempts.set(self.handler_attempts.get() + 1);
+            PlatformMenuUpdate::Applied
+        }
+    }
+
+    let delegate = Rc::new(RejectAcquisition::default());
+    let controller = PlatformMenuBarController::new(delegate.clone());
+    let result = controller.install(&[]);
+
+    assert_eq!(delegate.handler_attempts.get(), 0);
+    assert_eq!(delegate.set_attempts.get(), 0);
+    assert_eq!(result, Ok(PlatformMenuUpdate::RejectedByPlatform));
+    assert_eq!(
+        controller.last_update(),
+        Some(PlatformMenuUpdate::RejectedByPlatform)
+    );
+    assert!(controller.snapshot().is_none());
+}
+
 #[test]
 fn platform_menu_snapshot_distinguishes_empty_menu_from_command_item() {
     let delegate = Rc::new(PlatformMenuState::default());
