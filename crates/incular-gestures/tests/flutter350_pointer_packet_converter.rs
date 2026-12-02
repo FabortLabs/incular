@@ -256,7 +256,10 @@ fn all_changes_use_their_own_view_ratio_and_keep_their_view_id() {
     for (i, converted) in events.iter().enumerate() {
         assert_eq!(converted.embedder_id, 32);
         let position = match converted.kind {
-            Kind::Contact { event, .. } => event.position,
+            Kind::Contact { event, .. } => {
+                assert_eq!(event.embedder_id, 32);
+                event.position
+            }
             Kind::PanZoom { event, .. } => event.position,
             other => panic!("unexpected change {other:?}"),
         };

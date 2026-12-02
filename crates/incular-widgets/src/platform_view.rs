@@ -74,6 +74,7 @@ enum PlatformFocusProtocol {
 #[derive(Default)]
 struct PlatformPointer {
     buffered: Vec<PlatformViewPointerEvent>,
+    down_embedder_id: u64,
     forwarded: bool,
     finished: bool,
 }
@@ -341,6 +342,14 @@ impl PlatformViewController {
         });
     }
 
+    /// Rejects a host gesture whose Down packet supplied a nonzero embedder
+    /// identity. An unknown identity cannot address a native contact.
+    pub fn reject_gesture(&self, embedder_id: u64) {
+        if embedder_id != 0 {
+            self.queue(PlatformViewCommand::RejectGesture { id: self.id(), embedder_id });
+        }
+    }
+
     /// Flutter `setLayoutDirection`. An unissued view starts in the new
     /// direction; only an already issued view needs a separate message.
     pub fn set_layout_direction(&self, direction: TextDirection) {
@@ -541,10 +550,14 @@ fn buffer_contact(controller: &PlatformViewController) -> impl Fn(RawPointerEven
         if controller.is_disposed() {
             return;
         }
+        let down_embedder_id = event.embedder_id;
         let event = local_sample(event);
         let mut gestures = controller.state.gestures.borrow_mut();
         if event.phase == PointerPhase::Down {
-            gestures.entry(event.pointer).or_default();
+            gestures.entry(event.pointer).or_insert_with(|| PlatformPointer {
+                down_embedder_id,
+                ..PlatformPointer::default()
+            });
         }
         let Some(contact) = gestures.get_mut(&event.pointer) else {
             return;
@@ -730,12 +743,17 @@ impl GestureRecognizer for PlatformArenaRecognizer {
     }
 
     fn reject_pointer(&mut self, pointer: u64) {
-        self.controller.state.gestures.borrow_mut().remove(&pointer);
+        let removed = self.controller.state.gestures.borrow_mut().remove(&pointer);
         self.reject_members(pointer);
+        if let Some(contact) = removed.filter(|contact| !contact.forwarded) {
+            self.controller.reject_gesture(contact.down_embedder_id);
+        }
     }
 
     fn cancel_pointer(&mut self, pointer: u64) {
-        self.reject_pointer(pointer);
+        // Cancellation came from the host itself; it needs no rejection.
+        self.controller.state.gestures.borrow_mut().remove(&pointer);
+        self.reject_members(pointer);
     }
 
     fn dispose(&mut self) {

@@ -62,12 +62,23 @@ is also partial: normalized native events preserve the first
 finger's full translated stream after cancelling the second, but the
 test does not replay Flutter's raw engine add/remove packet format.
 
-The three explicit rejectGesture registrations passed upstream but
-remain open natively. A losing Incular arena participant does not
-forward its buffered touches, which is not a host rejectGesture
-message. The adapter does not carry the embedder's stream ID or
-expose that operation; taking an ordinary pointer number as an
-embedder ID would not be equivalent.
+The three explicit rejectGesture registrations (:635, :666, :707)
+passed unchanged upstream and now pair at the typed host boundary.
+Incular formerly dropped a losing view's buffered touch samples
+without notifying the host. It now retains the opaque Down packet
+embedder ID through conversion and the mounted gesture arena. A
+Flutter-side winner sends one RejectGesture to the addressed host
+view, with the original ID rather than the framework pointer or a
+later sample's different ID. Another already accepted finger keeps
+its own stream, a Down ID of zero sends nothing, and native
+cancellation does not echo a rejection.
+
+The end-to-end regressions send actual engine-style packets to mounted
+competing drag recognizers and inspect the commands delivered to the
+view host. Four rejection, thirteen packet-delivery, and twenty-six
+converter/projection/primitive tests passed. This verifies framework
+routing and a typed native command, not Android's separate binary
+channel payload or OS MotionEvent tracker.
 
 ```sh
 cargo test --locked --offline -j1 -p incular-runtime \

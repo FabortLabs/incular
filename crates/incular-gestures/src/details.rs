@@ -82,6 +82,9 @@ pub struct PointerEvent {
 pub struct RawPointerEvent {
     /// Stable for the duration of one pointer sequence.
     pub pointer: u64,
+    /// Opaque host identity of this sample, separate from the framework
+    /// pointer. Zero means the embedder supplied no identity.
+    pub embedder_id: u64,
     /// Platform device identifier. Zero means that the source did not supply
     /// a distinct device identifier.
     pub device: u64,
@@ -137,6 +140,7 @@ impl RawPointerEvent {
     ) -> Self {
         Self {
             pointer,
+            embedder_id: 0,
             device,
             kind,
             buttons,
@@ -154,6 +158,13 @@ impl RawPointerEvent {
             local_scroll_delta: Offset::ZERO,
             scale_signal: None,
         }
+    }
+
+    /// Attaches the host identity without changing the framework pointer.
+    #[must_use]
+    pub const fn with_embedder_id(mut self, id: u64) -> Self {
+        self.embedder_id = id;
+        self
     }
 
     /// Creates a synthetic contact press with Flutter's primary button
