@@ -8435,3 +8435,4 @@ packages/flutter/test/widgets/image_filter_quality_test.dart	17	Image at default
 packages/flutter/test/widgets/image_filter_quality_test.dart	21	Image at high filterQuality	paired-match	upstream-image-filter-quality-pixels.md
 packages/flutter/test/widgets/image_filter_quality_test.dart	25	Image at none filterQuality	paired-match	upstream-image-filter-quality-pixels.md
 packages/flutter/test/widgets/basic_test.dart	1209	ColoredBox golden test - anti-aliasing and rotation variations	paired-mismatch	upstream-colored-box.md#scaled-and-tilted-coloredbox-pixels
+packages/flutter/test/widgets/basic_test.dart	1402	Inconsequential golden test	paired-match	upstream-colored-box.md#translucent-golden-control

@@ -174,3 +174,30 @@ fn colored_box_coverage_under_scale_and_rotation_compares_to_the_pinned_golden()
     assert!(fractional[2] > 0, "the default rotated box must antialias");
     eprintln!("pixel differences by row: {differences:?}; partial alpha counts: {fractional:?}");
 }
+
+#[test]
+fn a_translucent_container_captures_uniform_straight_rgba_on_a_clear_surface() {
+    use incular_widgets::Container;
+
+    let mut tree = WidgetTree::new();
+    let boundary = tree
+        .mount(RepaintBoundary::new(Container::new().color(Color::from_argb32(0xaff61145))).into())
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    let _ = tree.paint();
+    let retained = tree
+        .record_repaint_boundary_for_image(boundary, 1.)
+        .unwrap();
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let native = renderer.capture_layer_image(&retained).unwrap();
+    assert_eq!((native.width, native.height), (800, 600));
+    assert_eq!(native.rgba8.len(), 800 * 600 * 4);
+    for (index, pixel) in native.rgba8.chunks_exact(4).enumerate() {
+        assert_eq!(pixel, [246, 17, 68, 175], "reference pixel {index}");
+    }
+}

@@ -55,3 +55,16 @@ box; WGPU reports 264, all on the same silhouette. For example at
 rotation differs. The tests assert these structural coverage
 properties and byte-exact hard rotations directly; no rendering
 backend or production code changed.
+
+## Translucent golden control
+
+The original `basic_test.dart:1402` produced a uniform 800 × 600
+capture from a childless neutral Container with ARGB `#AFF61145`.
+The unchanged original passed against the regenerated output. Pinned
+Flutter encodes each straight-RGBA pixel as `[246, 17, 68, 175]`
+after storing premultiplied color and reading it back. WGPU matches
+all 480,000 pixels byte-for-byte, including that one-byte blue-channel
+rounding rather than the source byte 69.
+
+This compares the actual image assertion, not Flutter Gold's hosted
+approval infrastructure. Both focused WGPU color-box tests passed.
