@@ -80,6 +80,32 @@ fn invoke_method_returns_success_envelope_value() {
     wire.check_calls(&["ch7"]);
 }
 
+// services/use_platform_channel_without_initialization_test.dart:13.
+#[test]
+fn a_headless_channel_uses_only_the_transport_supplied_for_each_call() {
+    const CHANNEL: Channel = Channel::new("mock");
+    let mut first = Wire::success(json!(11));
+    let mut second = Wire::success(json!(22));
+
+    assert_eq!(
+        finish(CHANNEL.invoke(&mut first, "sayHello", json!("hello"))).unwrap(),
+        11
+    );
+    assert!(second.calls.is_empty());
+    assert_eq!(
+        finish(CHANNEL.invoke(&mut second, "sayHello", json!("hello"))).unwrap(),
+        22
+    );
+    first.check_calls(&["mock"]);
+    second.check_calls(&["mock"]);
+    drop(first);
+    assert_eq!(
+        finish(CHANNEL.invoke(&mut second, "sayHello", json!("hello"))).unwrap(),
+        22
+    );
+    second.check_calls(&["mock", "mock"]);
+}
+
 #[test]
 fn invoke_propagates_exact_platform_code_message_and_details() {
     let details = json!({"a": 42, "b": 3.14});

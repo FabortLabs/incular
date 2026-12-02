@@ -6105,8 +6105,8 @@ packages/flutter/test/services/platform_views_test.dart	832	SurfaceAndroidViewCo
 packages/flutter/test/services/keyboard_maps_test.dart	9	The Web physical key mapping do not have entries without a Chrome code.	paired-match	upstream-services-value-and-messenger-boundaries.md
 packages/flutter/test/services/mouse_tracking_test.dart	11	MouseTrackerAnnotation has correct toString	paired-match	upstream-services-value-and-messenger-boundaries.md#live-mouse-tracker-annotations
 packages/flutter/test/services/restoration_test.dart	343	debugIsSerializableForRestoration	partial-match	upstream-services-value-and-messenger-boundaries.md
-packages/flutter/test/services/set_method_call_handler_test.dart	13	throws assertion error iff WidgetsFlutterBinding is not yet initialized	partial-match	upstream-services-value-and-messenger-boundaries.md
-packages/flutter/test/services/use_platform_channel_without_initialization_test.dart	13	throws assertion error iff WidgetsFlutterBinding is not yet initialized	reference-ran-incular-open	upstream-services-value-and-messenger-boundaries.md
+packages/flutter/test/services/set_method_call_handler_test.dart	13	throws assertion error iff WidgetsFlutterBinding is not yet initialized	paired-mismatch	upstream-services-value-and-messenger-boundaries.md
+packages/flutter/test/services/use_platform_channel_without_initialization_test.dart	13	throws assertion error iff WidgetsFlutterBinding is not yet initialized	paired-mismatch	upstream-services-value-and-messenger-boundaries.md
 packages/flutter/test/widgets/editable_text_test.dart	7957	keyboard text selection works (RawKeyEvent)	paired-match	upstream-editable-raw-selection.md
 packages/flutter/test/widgets/editable_text_test.dart	7972	keyboard text selection works (ui.KeyData then RawKeyEvent)	paired-match	upstream-editable-raw-selection.md
 packages/flutter/test/widgets/editable_text_test.dart	13179	ignore key event from web platform	paired-match	upstream-editable-web-action-ownership.md

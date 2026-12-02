@@ -16,26 +16,34 @@ the pinned Flutter reference.
   inner map into JSON string keys. Arbitrary Dart Object and
   Widget values are outside the Rust wire enum, so the native API
   has no equivalent runtime dynamic-object debug predicate.
-- `set_method_call_handler_test.dart:13` is partial: a newly
-  supplied inbound messenger can clear the method handler,
-  buffer a method packet, and later install a real decoder and
-  reply without a widget runtime. The Dart default-messenger assertion
-  is intentionally not applicable to an explicitly supplied Rust
-  messenger.
-- `use_platform_channel_without_initialization_test.dart:13`
-  remains reference-only. There is no native implicit binding
-  singleton getter, so its exact debug assertion and message do
-  not transfer.
+- `set_method_call_handler_test.dart:13` is a paired mismatch.
+  The pinned implicit channel rejects clearing its handler until the UI
+  binding exists. An explicit native inbound messenger can clear the
+  same-named handler, buffer a method packet, and later decode and reply
+  without a widget runtime. Clearing it does not touch a second live
+  messenger; the two reply with separate values to the exact same call.
+- `use_platform_channel_without_initialization_test.dart:13` is a
+  paired mismatch. The pinned implicit getter reports that the UI binding
+  must be initialized and succeeds once it is. The native named channel
+  has no implicit messenger getter. It sends on the caller's explicit
+  transport on each invocation, even after a different transport is
+  dropped. There is no hidden dependency on a widget binding.
 - `mouse_tracking_test.dart:11` now pairs; see Live mouse tracker annotations below.
 
-All 36 focused native cases passed, and only the exact browser code
-regression adds an original registration to the paired count.
+Both exact binding originals and the authored
+`explicit_method_messenger_test.dart` passed. In the authored Flutter
+control, explicit messengers also send before the binding exists and
+keep same-named handlers isolated. Both sides use JSON envelopes in this
+control. All 20 focused native inbound and method channel tests passed.
 
 ```sh
 cargo test --locked --offline -j1 -p incular-gestures \
   --test flutter350_web_raw_keyboard -- --test-threads=1
 cargo test --locked --offline -j1 -p incular-platform \
   --test flutter350_inbound_messenger --test flutter350_restoration_writable_buckets \
+  -- --test-threads=1
+cargo test --locked --offline -j1 -p incular-platform \
+  --test flutter350_inbound_messenger --test flutter350_json_method_channel \
   -- --test-threads=1
 ```
 

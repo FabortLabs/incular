@@ -337,6 +337,7 @@ fn control_reply_is_sent_even_if_a_dropped_message_callback_panics() {
     tasks.run_all();
 }
 
+// services/set_method_call_handler_test.dart:13.
 #[test]
 fn method_handler_registration_needs_only_its_explicit_messenger() {
     use incular_platform::message_codecs::{JsonMethodCodec, MethodCall};
@@ -345,7 +346,12 @@ fn method_handler_registration_needs_only_its_explicit_messenger() {
 
     let tasks = Microtasks::default();
     let inbound = tasks.messenger();
+    let other = tasks.messenger();
     let channel = FlutterJsonMethodChannel::new("mock");
+    channel.set_method_call_handler(&other, |call, reply| {
+        assert_eq!(call.method, "probe");
+        reply(FlutterJsonMethodResult::Success(json!(13))).unwrap();
+    });
     channel.clear_method_call_handler(&inbound);
     let replied = Rc::new(RefCell::new(None));
     inbound.push(
@@ -363,6 +369,28 @@ fn method_handler_registration_needs_only_its_explicit_messenger() {
         },
     );
     tasks.run_all();
+    assert!(replied.borrow().is_none());
+
+    let other_reply = Rc::new(RefCell::new(None));
+    other.push(
+        "mock",
+        Some(
+            JsonMethodCodec::encode_method_call(&MethodCall {
+                method: "probe".into(),
+                arguments: json!(5),
+            })
+            .unwrap(),
+        ),
+        {
+            let other_reply = other_reply.clone();
+            move |bytes| *other_reply.borrow_mut() = bytes
+        },
+    );
+    tasks.run_all();
+    assert_eq!(
+        JsonMethodCodec::decode_envelope(other_reply.borrow().as_deref().unwrap()).unwrap(),
+        json!(13)
+    );
     assert!(replied.borrow().is_none());
 
     channel.set_method_call_handler(&inbound, |call, reply| {
