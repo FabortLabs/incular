@@ -274,3 +274,63 @@ fn removed_widgets_app_performance_overlay_releases_its_frame_observation() {
     assert_eq!(performance_panels(&frame(&mut app)), 1);
     assert!(app.performance_hub().observed());
 }
+
+#[test]
+fn live_performance_overlay_override_preserves_the_focused_route_and_does_not_wake_on_noops() {
+    use std::{cell::Cell, rc::Rc};
+
+    use incular_text::{TextEditingController, TextSelection};
+    use incular_widgets::{EditableText, FocusNode, WidgetsApp};
+
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            WidgetsApp::update_show_performance_overlay_override(self.0);
+        }
+    }
+    let _reset = Reset(WidgetsApp::show_performance_overlay_override());
+    WidgetsApp::update_show_performance_overlay_override(false);
+
+    let focus = FocusNode::new();
+    let editor = TextEditingController::with_text("retained");
+    let mounts = Rc::new(Cell::new(0));
+    let body = Widget::with_mounted_value(
+        {
+            let mounts = mounts.clone();
+            move || mounts.set(mounts.get() + 1)
+        },
+        {
+            let focus = focus.clone();
+            let editor = editor.clone();
+            move |_, _| {
+                EditableText::new(editor.clone())
+                    .focus_node(focus.clone())
+                    .size(SIZE)
+                    .into()
+            }
+        },
+    );
+    let mut app = Application::new(move |_| WidgetsApp::new(body.clone()).into()).unwrap();
+    let window = app.primary_window();
+    assert_eq!(performance_panels(&frame(&mut app)), 0);
+    focus.request_focus();
+    let _ = frame(&mut app);
+    assert!(focus.has_primary_focus());
+    editor.set_selection(TextSelection::collapsed(3));
+    let _ = frame(&mut app);
+    assert_eq!(mounts.get(), 1);
+    assert!(!app.frame_requested(window));
+
+    assert!(!WidgetsApp::update_show_performance_overlay_override(false));
+    assert!(!app.frame_requested(window));
+
+    for (enabled, panel_count) in [(true, 1), (false, 0)] {
+        assert!(WidgetsApp::update_show_performance_overlay_override(enabled));
+        assert!(app.frame_requested(window));
+        assert_eq!(performance_panels(&frame(&mut app)), panel_count);
+        assert!(focus.has_primary_focus());
+        assert_eq!(editor.selection(), TextSelection::collapsed(3));
+        assert_eq!(mounts.get(), 1);
+        assert!(!WidgetsApp::update_show_performance_overlay_override(enabled));
+    }
+}

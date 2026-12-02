@@ -34,6 +34,8 @@ use std::{
 thread_local! {
     static DEBUG_ALLOW_BANNER_OVERRIDE: Cell<bool> = const { Cell::new(true) };
     static SHOW_PERFORMANCE_OVERLAY_OVERRIDE: Cell<bool> = const { Cell::new(false) };
+    static PERFORMANCE_OVERLAY_OVERRIDE_CHANGES: incular_core::reactivity::DependencySource =
+        incular_core::reactivity::DependencySource::default();
 }
 
 type HomeBuilder = Rc<dyn Fn() -> Widget>;
@@ -1271,7 +1273,7 @@ impl WidgetsApp {
         self
     }
 
-    /// Whether new app builds show the performance overlay on this UI thread
+    /// Whether the performance overlay is overridden on this UI thread
     /// even when the individual WidgetsApp does not request one.
     #[must_use]
     pub fn show_performance_overlay_override() -> bool {
@@ -1282,6 +1284,17 @@ impl WidgetsApp {
     /// scheduling a rebuild by itself.
     pub fn set_show_performance_overlay_override(show: bool) {
         SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(|setting| setting.set(show));
+    }
+
+    /// Applies the performance override to running apps on this UI thread.
+    /// Like Flutter's native service toggle, a repeated value is a no-op.
+    /// Apps that explicitly request an overlay do not need another frame.
+    pub fn update_show_performance_overlay_override(show: bool) -> bool {
+        let changed = SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(|setting| setting.replace(show) != show);
+        if changed {
+            PERFORMANCE_OVERLAY_OVERRIDE_CHANGES.with(incular_core::reactivity::DependencySource::notify);
+        }
+        changed
     }
 
     /// Whether checked-mode banners may be included by WidgetsApp on this
@@ -1409,16 +1422,33 @@ impl WidgetsApp {
             .as_ref()
             .map_or(environment.text_direction, LocaleResolver::text_direction);
         child = crate::WidgetsLocalizations::for_app(locale, self.catalog.clone()).wrap(child);
-        if self.show_performance_overlay || Self::show_performance_overlay_override() {
-            let panel: Widget = crate::Positioned::new(
-                crate::utilities::HostPerformanceOverlay::widget(),
-            )
-            .top(0.)
-            .left(0.)
-            .right(0.)
-            .into();
-            child = crate::Stack::new([child, panel]).into();
-        }
+        let overlay_requested = self.show_performance_overlay;
+        child = crate::Builder::new(move |_| {
+            let show = overlay_requested || {
+                PERFORMANCE_OVERLAY_OVERRIDE_CHANGES.with(|changes| {
+                    let _ = changes.track();
+                });
+                Self::show_performance_overlay_override()
+            };
+            // The body remains in the same slot across a debug toggle;
+            // it keeps its focus, constraints, and mounted local state.
+            let mut children = Vec::with_capacity(1 + usize::from(show));
+            children.push(child.clone());
+            if show {
+                children.push(crate::Positioned::new(
+                    crate::utilities::HostPerformanceOverlay::widget(),
+                )
+                .top(0.)
+                .left(0.)
+                .right(0.)
+                .into());
+            }
+            crate::Stack::new(children)
+                .fit(StackFit::Passthrough)
+                .clip_behavior(incular_config::Clip::None)
+                .into()
+        })
+        .into();
         child = Directionality::new(direction, child).into();
         child = if follow_runtime {
             MediaQuery::from_runtime_view(child)

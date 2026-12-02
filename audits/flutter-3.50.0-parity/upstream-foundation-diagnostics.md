@@ -252,3 +252,22 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_semantic_point_paint_order --test flutter350_image_paint_diagnostics \
   --test flutter350_debug_opacity -- --test-threads=1
 ```
+
+### Live WidgetsApp performance overlay override
+
+The isolated :1309 Flutter extension passed again. An authored
+[mounted reference](reference-probes/test/live_performance_overlay_reference_test.dart)
+then exercises its source-side reassembly with a real WidgetsApp.
+The panel is absent, appears on enable, and disappears on disable;
+the application body is visible throughout.
+
+Incular previously exposed a static flag for new builds and a separate
+desktop diagnostics panel. The new
+`WidgetsApp::update_show_performance_overlay_override` invalidates only
+mounted app shells that depend on the override. Reading or reapplying the
+current value does not wake an idle window. A stable passthrough body slot
+holds the route in place; the mounted native test verifies actual panel
+paint and an editor's focus, caret, and unchanged mount count across both
+toggles. The older static setter remains non-scheduling. All 20 focused
+native visual, overlay, app-context and text-focus tests passed. The Dart
+VM service response encoding is not a Rust API, so :1309 remains partial.
