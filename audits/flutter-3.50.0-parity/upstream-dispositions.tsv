@@ -8379,3 +8379,11 @@ packages/flutter/test/widgets/render_object_widget_test.dart	93	RenderObjectWidg
 packages/flutter/test/widgets/render_object_widget_test.dart	170	Detached render tree is intact	paired-mismatch	upstream-render-object-decorated-box.md
 packages/flutter/test/widgets/render_object_widget_test.dart	209	Can watch inherited widgets	paired-match	upstream-render-object-decorated-box.md
 packages/flutter/test/widgets/render_object_widget_test.dart	235	RenderObject not visiting children provides helpful error message	reference-ran-incular-open	upstream-render-object-decorated-box.md
+packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	32	dependOnInheritedWidgetOfExactType() called from dispose() throws error	partial-match	upstream-inherited-lifecycle-render.md#ancestor-queries-from-disposal
+packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	50	getElementForInheritedWidgetOfExactType() called from dispose() throws error	partial-match	upstream-inherited-lifecycle-render.md#ancestor-queries-from-disposal
+packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	68	findAncestorWidgetOfExactType() called from dispose() throws error	partial-match	upstream-inherited-lifecycle-render.md#ancestor-queries-from-disposal
+packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	86	findAncestorStateOfType() called from dispose() throws error	partial-match	upstream-inherited-lifecycle-render.md#ancestor-queries-from-disposal
+packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	104	findAncestorRenderObjectOfType() called from dispose() throws error	partial-match	upstream-inherited-lifecycle-render.md#ancestor-queries-from-disposal
+packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	122	visitAncestorElements() called from dispose() throws error	partial-match	upstream-inherited-lifecycle-render.md#ancestor-queries-from-disposal
+packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	140	dispose() method does not unconditionally throw an error	paired-match	upstream-inherited-lifecycle-render.md#ancestor-queries-from-disposal
+packages/flutter/test/widgets/framework_test.dart	1448	didUpdateDependencies is not called on a State that never rebuilds	paired-match	upstream-inherited-lifecycle-render.md#dependents-that-are-removed-rather-than-rebuilt

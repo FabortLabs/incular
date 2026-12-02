@@ -27,3 +27,28 @@ an elevated fractional beveled shape: ordinary anti-aliasing exposes red
 backing at the edge, an isolated clip removes red leakage, the center and
 distant background are white, and a nontransparent shadow darkens pixels
 outside the clipped silhouette without painting the source mask itself.
+
+## Dependents that are removed rather than rebuilt
+
+The unchanged `framework_test.dart:1448` passes. In the native
+fixture one mounted state reads values 1, 2, and 3 once each. At 3
+it moves under a new SizedBox slot without a new state allocation;
+the retained trace reports deactivate and adopt. Publishing 4
+while removing the dependent yields deactivate and discard, one
+state drop, and no new dependency read or rebuild.
+
+## Ancestor queries from disposal
+
+All seven unchanged `dispose_ancestor_lookup_test.dart`
+registrations passed. The paired `:140` checks that ordinary removal
+calls the cleanup exactly once, does not throw, and does not call
+cleanup again on the next frame or on host destruction.
+
+Flutter's other six cases assert at runtime when the disposed
+state calls through its old context. In Rust, a `BuildContext` is
+borrowed for the live callback and the cleanup value is independent
+of it. The focused compile-fail fixture attempts to keep that
+context to perform each of the six equivalent reads in `Drop`.
+The compiler rejects the escaping borrow. This typed prevention
+is recorded as partial rather than claiming parity with Flutter's
+runtime exceptions and their diagnostic paths.

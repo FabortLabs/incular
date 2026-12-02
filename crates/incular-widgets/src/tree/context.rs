@@ -373,6 +373,37 @@ impl LayoutConfigurationFailure {
 
 /// A borrowed view of the retained inherited environment for one live build
 /// operation. The reference cannot escape the callback that receives it.
+///
+/// Copy the value needed for cleanup, not the context that supplied it.
+/// For example, a build cannot save its context for ancestor lookups in
+/// the retained value's destructor:
+///
+/// ```compile_fail,E0521
+/// use std::cell::RefCell;
+/// use incular_widgets::{BuildContext, SizedBox, Widget};
+///
+/// struct DisposeState(RefCell<Option<&'static BuildContext<'static>>>);
+/// impl Drop for DisposeState {
+///     fn drop(&mut self) {
+///         if let Some(context) = self.0.get_mut().take() {
+///             let _ = context.depend_on::<u32>();
+///             let _ = context.inherited_provider::<u32>();
+///             let _ = context.find_ancestor_widget(|_| true);
+///             let _ = context.find_ancestor_state::<u32>();
+///             let _ = context.find_ancestor_render_object(|_| true);
+///             context.visit_ancestor_elements(|_, _| true);
+///         }
+///     }
+/// }
+///
+/// let _widget = Widget::with_mounted_value(
+///     || DisposeState(RefCell::default()),
+///     |state, context| {
+///         state.0.replace(Some(context)); // A build borrow cannot escape.
+///         SizedBox::new().into()
+///     },
+/// );
+/// ```
 pub struct BuildContext<'a> {
     inner: &'a DependencyContext,
     location: Option<ContextLocation<'a>>,
