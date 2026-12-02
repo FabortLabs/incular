@@ -2376,8 +2376,64 @@ impl WidgetTree {
                         ]);
                         Some("RenderParagraph")
                     }
-                    RenderKind::Limited { .. } => Some("RenderLimitedBox"),
-                    RenderKind::Constrained { .. } => Some("RenderConstrainedBox"),
+                    RenderKind::Limited {
+                        max_width,
+                        max_height,
+                    } => {
+                        properties.extend(
+                            [("maxWidth", *max_width), ("maxHeight", *max_height)].map(
+                                |(name, value)| {
+                                    DiagnosticsNode::property(
+                                        &DiagnosticsProperty::double(name, Some(f64::from(value)))
+                                            .default_value(Some(f64::INFINITY)),
+                                    )
+                                },
+                            ),
+                        );
+                        Some("RenderLimitedBox")
+                    }
+                    RenderKind::Overflow {
+                        min_width,
+                        max_width,
+                        min_height,
+                        max_height,
+                        alignment,
+                        fit,
+                    } => {
+                        properties.push(describe(
+                            "alignment",
+                            alignment.to_string(),
+                            DiagnosticLevel::Info,
+                        ));
+                        properties.extend(
+                            [
+                                ("minWidth", *min_width),
+                                ("maxWidth", *max_width),
+                                ("minHeight", *min_height),
+                                ("maxHeight", *max_height),
+                            ]
+                            .map(|(name, value)| {
+                                DiagnosticsNode::property(
+                                    &DiagnosticsProperty::double(name, value.map(f64::from))
+                                        .if_null(format!("use parent {name} constraint")),
+                                )
+                            }),
+                        );
+                        let fit = match fit {
+                            OverflowBoxFit::Max => "max",
+                            OverflowBoxFit::DeferToChild => "deferToChild",
+                        };
+                        properties.push(describe("fit", fit.into(), DiagnosticLevel::Info));
+                        Some("RenderConstrainedOverflowBox")
+                    }
+                    RenderKind::Constrained { constraints, .. } => {
+                        properties.push(describe(
+                            "additionalConstraints",
+                            constraints.to_string(),
+                            DiagnosticLevel::Info,
+                        ));
+                        Some("RenderConstrainedBox")
+                    }
                     _ => None,
                 };
                 if let Some(render_type) = render_type {

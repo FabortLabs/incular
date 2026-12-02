@@ -3,9 +3,10 @@
 Pinned Flutter 3.50.0 `ab2912035e`; unchanged Incular production `c647cb85`.
 
 LimitedBox geometry matches the exact width-only and height-only
-unbounded-axis cases (:59, :75). Both unbounded axes and no-child
-layout (:13, :92) also match coordinates, with the Dart debug string
-and optional child API unpaired. See `flutter_limited_box_geometry_parity`.
+unbounded-axis cases (:59, :75). Both unbounded axes and the two
+childless layouts also match, including the meaningful fields in the
+[retained diagnostic comparison](#retained-constraint-diagnostics).
+See `flutter_limited_box_geometry_parity`.
 
 Two original BoxDecoration registrations passed. Self-interpolation
 (:63) was rechecked on the same decoration instance with an explicit
@@ -179,8 +180,8 @@ The original childless cases at `rendering/limited_box_test.dart:92,129` now
 run with a real absent child, including through the typed builder. The
 retained box is 10×0 at (395,300) with an unbounded height and 10×600
 at (395,0) when it inherits a tight height. Adding and removing a child
-updates the geometry without replacing the keyed box. These cases remain
-partial because the Flutter render-tree diagnostics are not reproduced.
+updates the geometry without replacing the keyed box. Their native
+diagnostic presentation is compared separately below.
 
 The extra pinned `limited_box_parent_minimum_test.dart` probe compares a
 parent minimum (150×250) that exceeds both configured caps (100×200).
@@ -188,6 +189,26 @@ Flutter preserves the minimum on both unbounded axes, with or without a
 child. Incular originally attempted to build inverted constraints and
 panicked; now the minimum takes precedence and both variants lay out
 at (325,175) with size 150×250.
+
+## Retained constraint diagnostics
+
+Three unchanged `rendering/limited_box_test.dart` originals (:13,
+:92, :129) and `widgets/overflow_box_test.dart:93` passed. The mounted
+inspector now distinguishes the bounds the parent specified, a bound
+inherited from its own parent, and the child's actual incoming
+constraints. It shows an explicit Infinity separately from an
+inherited bound, LimitedBox's 100×200 caps even when they do not apply,
+and the constrained child's additional 300×400 bounds before they
+are clamped to 100×200. The measured sizes and offsets are read from the
+same retained nodes, including absent children and the inherited
+600-pixel tight height. An OverflowBox update replaces the declared
+values, fit, and alignment without changing the old snapshot.
+
+The four originals are paired mismatches in diagnostic presentation:
+the native inspector is an element tree with render properties, not a
+byte-for-byte Dart RenderObject dump or a detached widget's
+`debugFillProperties` list. All 15 focused layout and inspector tests
+passed. The new reporting only runs when an inspector asks for it.
 
 ## WGPU readback of Container clipping and shadows
 
