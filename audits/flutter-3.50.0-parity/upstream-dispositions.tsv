@@ -8649,3 +8649,4 @@ packages/flutter/test/widgets/widget_inspector_test.dart	6200	InspectorSerializa
 packages/flutter/test/widgets/widget_inspector_test.dart	6248	debugIsLocalCreationLocation test	paired-mismatch	upstream-inspector-object-groups.md#application-and-framework-creation-sites
 packages/flutter/test/widgets/widget_inspector_test.dart	6282	debugIsWidgetLocalCreation test	paired-mismatch	upstream-inspector-object-groups.md#application-and-framework-creation-sites
 packages/flutter/test/widgets/widget_inspector_test.dart	6310	debugIsWidgetLocalCreation false test	paired-match	upstream-inspector-object-groups.md#application-and-framework-creation-sites
+packages/flutter/test/widgets/app_navigator_key_test.dart	16	WidgetsApp.navigatorKey	paired-match	upstream-widgets-app-navigator-key.md

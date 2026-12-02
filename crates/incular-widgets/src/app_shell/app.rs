@@ -302,6 +302,17 @@ impl WidgetsAppController {
         Self { inner }
     }
 
+    /// Gets the controller at the mounted navigator with this key. A key
+    /// assigned elsewhere, or removed from the tree, returns no controller.
+    #[must_use]
+    pub fn for_navigator_key(
+        tree: &crate::internal::WidgetTree,
+        key: crate::GlobalKey,
+    ) -> Option<Self> {
+        let element = tree.element_with_key(&key.into())?;
+        tree.own_environment_value::<Self>(element).cloned()
+    }
+
     /// Returns the provider used for external deep-link updates.
     #[must_use]
     pub fn route_information_provider(&self) -> MemoryRouteInformationProvider {
@@ -1062,6 +1073,7 @@ impl SingleEntryHistory {
 #[derive(Clone)]
 pub struct WidgetsApp {
     controller: WidgetsAppController,
+    navigator_key: Option<crate::GlobalKey>,
     environment: Option<RuntimeEnvironment>,
     title: Option<String>,
     generated_title: Option<GeneratedTitle>,
@@ -1103,6 +1115,7 @@ impl WidgetsApp {
         controller.set_home_widget(home.into());
         Self {
             controller,
+            navigator_key: None,
             environment: None,
             title: None,
             generated_title: None,
@@ -1231,6 +1244,15 @@ impl WidgetsApp {
     #[must_use]
     pub fn controller(&self) -> WidgetsAppController {
         self.controller.clone()
+    }
+
+    /// Assigns a global identity to the mounted named-route navigator.
+    /// Pass None to unpublish it. This does not key a Router-based app or
+    /// change ownership of an explicitly retained native controller.
+    #[must_use]
+    pub fn navigator_key(mut self, key: impl Into<Option<crate::GlobalKey>>) -> Self {
+        self.navigator_key = key.into();
+        self
     }
 
     /// Replaces the app's home route.
@@ -1516,6 +1538,10 @@ impl WidgetsApp {
         });
         let routing = self.router_root.clone().unwrap_or_else(|| {
             let child = self.controller.clone().into_widget();
+            let child = match self.navigator_key {
+                Some(key) => child.with_key(key),
+                None => child,
+            };
             if let Some(history) = &self.single_entry_history {
                 history.wrap(self.controller.clone(), child)
             } else {

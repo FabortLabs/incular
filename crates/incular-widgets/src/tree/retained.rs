@@ -2171,6 +2171,17 @@ impl WidgetTree {
                 .is_some_and(|element| roots.is_widget_local(&element.widget))
     }
 
+    /// Returns only the value provided by this exact element, never by one
+    /// of its ancestors. A stale element cannot supply a mounted value.
+    pub(crate) fn own_environment_value<T: std::any::Any>(&self, id: ElementId) -> Option<&T> {
+        self.elements
+            .get(id.0)?
+            .environment_override
+            .as_ref()?
+            .value
+            .downcast_ref()
+    }
+
     /// Captures a mounted element's diagnostic identity and retained descendants.
     ///
     /// A stale element ID has no snapshot. The data is collected only on
