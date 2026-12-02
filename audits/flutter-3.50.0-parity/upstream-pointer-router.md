@@ -40,3 +40,15 @@ coordinates use the existing 2D affine type, not a full Dart Matrix4.
 cargo test --locked -j 1 -p incular-gestures --test flutter350_pointer_router -p incular-widgets --test pointer_event_fields --test pointer_signal_resolver --test raw_arena_recognizers -- --test-threads=1
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe pointer_router_report_test.dart
 ```
+
+## An independent build owner does not replace input routes
+
+The unchanged `widgets/framework_test.dart:1684` retained both the
+global pointer-route count and the original raw keyboard handler when a
+separate BuildOwner and FocusManager were created. Incular uses local
+runtime handlers rather than Flutter's process-wide raw handler. The
+native comparison keeps a route and a hardware-key subscriber in the
+first runtime and creates a separate manager and second runtime. Real
+pointer and keyboard down/up events reach only the intended runtime,
+and the first subscriptions still work after the second runtime is
+disposed. Removing the original route restores its baseline count.

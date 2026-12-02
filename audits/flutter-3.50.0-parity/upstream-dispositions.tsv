@@ -8373,3 +8373,4 @@ packages/flutter/test/widgets/transform_test.dart	800	Transform.scale() needs at
 packages/flutter/test/widgets/framework_test.dart	1794	LayerLink can be swapped between parent and child container layers	paired-match	upstream-geometry-input-gestures.md#moving-a-leader-link-between-a-parent-and-child
 packages/flutter/test/widgets/framework_test.dart	1284	MultiChildRenderObjectElement.children	paired-match	upstream-align-sized-box.md#retained-child-slots-on-multi-child-updates
 packages/flutter/test/widgets/framework_test.dart	1979	MultiChildRenderObjectElement.updateChildren test	paired-match	upstream-align-sized-box.md#retained-child-slots-on-multi-child-updates
+packages/flutter/test/widgets/framework_test.dart	1684	Can create BuildOwner that does not interfere with pointer router or raw key event handler	paired-match	upstream-pointer-router.md#an-independent-build-owner-does-not-replace-input-routes
