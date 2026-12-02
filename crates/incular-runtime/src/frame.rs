@@ -330,9 +330,13 @@ fn resolve_text_input_action(hint: TextInputActionHint, input_type: TextInputTyp
 type LiveTextStart = dyn Fn(TextInputClientId)
     -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>>>>;
 
+pub(crate) type PendingPlatformMenuIntents =
+    Rc<RefCell<VecDeque<(Option<WindowId>, incular_widgets::internal::ErasedIntent)>>>;
+
 /// Retained application execution, input dispatch and frame coordination.
 pub struct Runtime {
     pub(crate) tree: WidgetTree,
+    pending_platform_menu_intents: PendingPlatformMenuIntents,
     system_sound: incular_platform::SystemSound,
     /// Input-dispatch time accumulated since the last frame consumed it.
     pub(crate) pending_event_processing_us: u32,
@@ -699,7 +703,21 @@ impl Runtime {
             TextShortcutPlatform::Windows => TargetPlatform::Windows,
         };
         Self::set_focus_highlight_platform_default(highlight_platform);
+        let pending_platform_menu_intents = window_manager.as_ref().map_or_else(
+            Rc::default,
+            |manager| manager.pending_platform_menu_intents.clone(),
+        );
         let mut tree = WidgetTree::new();
+        tree.install_platform_menu_intent_sink({
+            let pending = Rc::downgrade(&pending_platform_menu_intents);
+            let wake = scheduler.borrow().visual_update_notifier();
+            move |intent| {
+                if let Some(pending) = pending.upgrade() {
+                    pending.borrow_mut().push_back((window_id, intent));
+                    wake();
+                }
+            }
+        });
         tree.set_environment(initial_environment.clone());
         tree.install_host_view(window_id.map(|window| {
             (host_view_id(window), incular_widgets::ViewLifecycle::Creating)
@@ -766,6 +784,7 @@ impl Runtime {
             #[cfg(debug_assertions)]
             debug_view_paint: Default::default(),
             tree,
+            pending_platform_menu_intents,
             system_sound,
             pending: HashMap::new(),
             order: VecDeque::new(),
@@ -1037,6 +1056,24 @@ impl Runtime {
     #[must_use]
     pub fn platform_menu_bindings(&self) -> Vec<PlatformMenuBinding> {
         self.tree.platform_menu_bindings()
+    }
+
+    fn dispatch_standalone_platform_menu_intents(&mut self) {
+        if self.window_id.is_some() {
+            return;
+        }
+        let intents = std::mem::take(&mut *self.pending_platform_menu_intents.borrow_mut());
+        for (_, intent) in intents {
+            self.invoke_platform_menu_intent(&intent);
+        }
+    }
+
+    pub(crate) fn invoke_platform_menu_intent(&mut self, intent: &incular_widgets::internal::ErasedIntent) {
+        let Some(element) = self.focused_element() else {
+            return;
+        };
+        self.frame_requested |= self.tree.invoke_erased_action_output_at(element, intent)
+            .is_some_and(|output| output.result() == incular_widgets::ActionResult::Handled);
     }
 
     /// Whether there is native, window-local or application-wide demand for
@@ -1568,6 +1605,7 @@ impl Runtime {
         for work in work {
             self.process_ui_work(&scheduler, work);
         }
+        self.dispatch_standalone_platform_menu_intents();
         // A UI completion may also complete a value a widget build reads,
         // such as a `UiFuture` behind a `FutureBuilder`.
         if self.reactive.borrow().has_work()
@@ -2895,6 +2933,7 @@ impl Runtime {
                 || incular_animation::scheduler::has_forced_frame_request();
         }
         self.frame_requested
+            || (self.window_id.is_none() && !self.pending_platform_menu_intents.borrow().is_empty())
             || self.first_frame.has_warm_up_request()
             || self.semantics_enabled() != self.tree.semantics_enabled()
             || self.reactive.borrow().has_work()
@@ -7157,6 +7196,7 @@ impl Runtime {
         if self.defer_native_frame_during_warm_up() {
             return Err(TreeError::WarmUpFrameInProgress);
         }
+        self.dispatch_standalone_platform_menu_intents();
         self.cancel_stale_navigation_presses();
         let (list, mut stats) = self.run_frame_mode(constraints, now, false)?;
         // A failed warm-up keeps its input until a successful layout rather

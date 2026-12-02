@@ -56,7 +56,7 @@ pub struct PlatformMenuCommandModel {
 
 impl PlatformMenuCommandModel {
     pub fn compile(menus: &[crate::PlatformMenu]) -> Result<Self, crate::PlatformMenuBuildError> {
-        let (snapshot, callbacks) = crate::platform_widgets::build_snapshot(menus)?;
+        let (snapshot, callbacks) = crate::platform_widgets::build_snapshot(menus, false)?;
         Ok(Self {
             snapshot,
             callbacks,
@@ -77,9 +77,10 @@ impl PlatformMenuCommandModel {
 // The editor model is owned by `incular-text`; the internal bridge keeps the
 // path available to sibling implementation crates without creating a second
 // retained controller type in Widgets.
+pub use crate::gestures::ErasedIntent;
 pub use incular_gestures::{
-    ConvertedPointerEvent, ConvertedPointerKind, PointerData, PointerDataChange, PointerDataSignal, PointerEventConverter,
-    PointerEventResampler, PointerRouter,
+    ConvertedPointerEvent, ConvertedPointerKind, PointerData, PointerDataChange, PointerDataSignal,
+    PointerEventConverter, PointerEventResampler, PointerRouter,
 };
 pub use incular_text::{TextEditingController, TextEditingValue, TextRange, TextSelection};
 

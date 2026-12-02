@@ -13,6 +13,7 @@ use incular_core::{
     DiagnosticsNode, DiagnosticsProperty, ErrorDescription, FlutterError, FlutterErrorDetails,
     IdGenerator,
 };
+use incular_gestures::{CommandId, ErasedIntent, Intent};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -112,6 +113,16 @@ impl PlatformMenuShortcut {
     }
 }
 
+#[derive(Clone)]
+enum MenuSelection {
+    Callback(Rc<dyn Fn()>),
+    Intent(ErasedIntent),
+}
+
+/// Resolves a type-erased menu command in the live retained focus context.
+#[derive(Clone)]
+pub(crate) struct PlatformMenuIntentSink(pub(crate) Rc<dyn Fn(ErasedIntent)>);
+
 /// A selectable platform menu item.
 pub struct PlatformMenuItem {
     id: Option<MenuItemId>,
@@ -119,7 +130,7 @@ pub struct PlatformMenuItem {
     tooltip: Option<String>,
     shortcut: Option<PlatformMenuShortcut>,
     enabled: bool,
-    on_selected: Option<Rc<dyn Fn()>>,
+    selection: Option<MenuSelection>,
 }
 
 impl Clone for PlatformMenuItem {
@@ -130,7 +141,7 @@ impl Clone for PlatformMenuItem {
             tooltip: self.tooltip.clone(),
             shortcut: self.shortcut.clone(),
             enabled: self.enabled,
-            on_selected: self.on_selected.clone(),
+            selection: self.selection.clone(),
         }
     }
 }
@@ -144,14 +155,16 @@ impl fmt::Debug for PlatformMenuItem {
             .field("tooltip", &self.tooltip)
             .field("shortcut", &self.shortcut)
             .field("enabled", &self.enabled)
-            .field("has_callback", &self.on_selected.is_some())
+            .field("has_callback", &matches!(self.selection, Some(MenuSelection::Callback(_))))
+            .field("has_intent", &matches!(self.selection, Some(MenuSelection::Intent(_))))
             .finish()
     }
 }
 
 impl PlatformMenuItem {
-    /// Creates an enabled item with no callback.  A callback can be attached
-    /// with [`Self::on_selected`]; no callback is intentionally disabled.
+    /// Creates an item with no selection handler. It is disabled until it
+    /// has either an [`on_selected`](Self::on_selected) callback or an
+    /// [`on_selected_intent`](Self::on_selected_intent) command.
     #[must_use]
     pub fn new(label: impl Into<String>) -> Self {
         Self {
@@ -160,7 +173,7 @@ impl PlatformMenuItem {
             tooltip: None,
             shortcut: None,
             enabled: true,
-            on_selected: None,
+            selection: None,
         }
     }
 
@@ -199,7 +212,7 @@ impl PlatformMenuItem {
     }
 
     fn can_dispatch(&self) -> bool {
-        self.enabled && self.on_selected.is_some()
+        self.enabled && self.selection.is_some()
     }
 
     #[must_use]
@@ -220,9 +233,19 @@ impl PlatformMenuItem {
         self
     }
 
+    /// Runs a callback when selected, replacing any previously set intent.
     #[must_use]
     pub fn on_selected(mut self, callback: impl Fn() + 'static) -> Self {
-        self.on_selected = Some(Rc::new(callback));
+        self.selection = Some(MenuSelection::Callback(Rc::new(callback)));
+        self
+    }
+
+    /// Invokes an action using the primary focus at selection time, rather
+    /// than an action captured when the menu was installed. This replaces
+    /// any callback previously supplied by [Self::on_selected].
+    #[must_use]
+    pub fn on_selected_intent<C: CommandId>(mut self, intent: Intent<C>) -> Self {
+        self.selection = Some(MenuSelection::Intent(ErasedIntent::from_intent(&intent)));
         self
     }
 
@@ -653,19 +676,19 @@ pub enum PlatformMenuBuildError {
 
 #[derive(Clone, Default)]
 pub(crate) struct MenuCallbackSet {
-    selected: BTreeMap<MenuItemId, Rc<dyn Fn()>>,
+    selected: BTreeMap<MenuItemId, MenuSelection>,
+    include_focus_intents: bool,
     opened: BTreeMap<MenuItemId, Rc<dyn Fn()>>,
     closed: BTreeMap<MenuItemId, Rc<dyn Fn()>>,
 }
 
 impl MenuCallbackSet {
     pub(crate) fn dispatch(&self, event: &PlatformMenuEvent) -> MenuDispatchResult {
-        let callback = match event {
-            PlatformMenuEvent::Selected(id) => self.selected.get(id).cloned(),
-            PlatformMenuEvent::Opened(id) => self.opened.get(id).cloned(),
-            PlatformMenuEvent::Closed(id) => self.closed.get(id).cloned(),
-        };
-        dispatch_owned_callback(callback)
+        match event {
+            PlatformMenuEvent::Selected(id) => dispatch_selection(self.selected.get(id).cloned(), None),
+            PlatformMenuEvent::Opened(id) => dispatch_owned_callback(self.opened.get(id).cloned()),
+            PlatformMenuEvent::Closed(id) => dispatch_owned_callback(self.closed.get(id).cloned()),
+        }
     }
 }
 
@@ -679,6 +702,7 @@ struct PlatformMenuBarInner {
     owner: MenuOwnerId,
     delegate: Rc<dyn PlatformMenuDelegate>,
     state: RefCell<PlatformMenuBarState>,
+    intent_sink: RefCell<Option<PlatformMenuIntentSink>>,
 }
 
 impl Drop for PlatformMenuBarInner {
@@ -721,6 +745,7 @@ impl PlatformMenuBarController {
                     callbacks: MenuCallbackSet::default(),
                     last_update: None,
                 }),
+                intent_sink: RefCell::default(),
             }),
         }
     }
@@ -746,7 +771,7 @@ impl PlatformMenuBarController {
         &self,
         menus: &[PlatformMenu],
     ) -> Result<PlatformMenuUpdate, PlatformMenuBuildError> {
-        let (snapshot, callbacks) = build_snapshot(menus)?;
+        let (snapshot, callbacks) = build_snapshot(menus, true)?;
         let had_installed = self.inner.state.borrow().installed.is_some();
         if self.inner.state.borrow().installed.as_ref() == Some(&snapshot) {
             // Callback-only changes are intentionally committed even when the
@@ -829,18 +854,10 @@ impl PlatformMenuBarController {
         update
     }
 
-    /// Dispatches a native command to its retained Dart-like callback.
+    /// Dispatches a native command to the retained callback or focus intent.
     #[must_use]
     pub fn dispatch(&self, id: &MenuItemId) -> MenuDispatchResult {
-        let callback = self
-            .inner
-            .state
-            .borrow()
-            .callbacks
-            .selected
-            .get(id)
-            .cloned();
-        dispatch_owned_callback(callback)
+        dispatch_menu_selection(&self.inner, id)
     }
 
     /// Runs the retained submenu-open callback.
@@ -863,16 +880,36 @@ fn menu_event_handler(inner: Weak<PlatformMenuBarInner>) -> PlatformMenuEventHan
         let Some(inner) = inner.upgrade() else {
             return;
         };
-        let callback = {
-            let state = inner.state.borrow();
-            match event {
-                PlatformMenuEvent::Selected(id) => state.callbacks.selected.get(&id).cloned(),
-                PlatformMenuEvent::Opened(id) => state.callbacks.opened.get(&id).cloned(),
-                PlatformMenuEvent::Closed(id) => state.callbacks.closed.get(&id).cloned(),
+        let callback = match event {
+            PlatformMenuEvent::Selected(id) => {
+                let _ = dispatch_menu_selection(&inner, &id);
+                return;
             }
+            PlatformMenuEvent::Opened(id) => inner.state.borrow().callbacks.opened.get(&id).cloned(),
+            PlatformMenuEvent::Closed(id) => inner.state.borrow().callbacks.closed.get(&id).cloned(),
         };
         let _ = dispatch_owned_callback(callback);
     })
+}
+
+fn dispatch_menu_selection(inner: &PlatformMenuBarInner, id: &MenuItemId) -> MenuDispatchResult {
+    let selected = inner.state.borrow().callbacks.selected.get(id).cloned();
+    let sink = inner.intent_sink.borrow().clone();
+    dispatch_selection(selected, sink)
+}
+
+fn dispatch_selection(
+    selected: Option<MenuSelection>,
+    sink: Option<PlatformMenuIntentSink>,
+) -> MenuDispatchResult {
+    match selected {
+        Some(MenuSelection::Callback(callback)) => dispatch_owned_callback(Some(callback)),
+        Some(MenuSelection::Intent(intent)) => sink.map_or(MenuDispatchResult::Unknown, |sink| {
+            (sink.0)(intent);
+            MenuDispatchResult::Handled
+        }),
+        None => MenuDispatchResult::Unknown,
+    }
 }
 
 fn dispatch_owned_callback(callback: Option<Rc<dyn Fn()>>) -> MenuDispatchResult {
@@ -1010,6 +1047,7 @@ struct PlatformMenuMountLease {
 
 impl Drop for PlatformMenuMountLease {
     fn drop(&mut self) {
+        self.controller.inner.intent_sink.borrow_mut().take();
         let _ = self.controller.detach();
     }
 }
@@ -1032,6 +1070,10 @@ struct PlatformMenuBindingState {
 }
 
 impl PlatformMenuBinding {
+    pub(crate) fn set_intent_sink(&self, sink: Option<PlatformMenuIntentSink>) {
+        self.controller.inner.intent_sink.replace(sink);
+    }
+
     fn new(
         controller: PlatformMenuBarController,
         delegate: Rc<DeferredPlatformMenuDelegate>,
@@ -1154,9 +1196,13 @@ impl From<PlatformMenuBar> for Widget {
 
 pub(crate) fn build_snapshot(
     menus: &[PlatformMenu],
+    include_focus_intents: bool,
 ) -> Result<(PlatformMenuSnapshot, MenuCallbackSet), PlatformMenuBuildError> {
     let mut ids = BTreeSet::new();
-    let mut callbacks = MenuCallbackSet::default();
+    let mut callbacks = MenuCallbackSet {
+        include_focus_intents,
+        ..MenuCallbackSet::default()
+    };
     let mut path = String::new();
     let mut nodes = Vec::with_capacity(menus.len());
     for (index, menu) in menus.iter().enumerate() {
@@ -1287,17 +1333,19 @@ fn build_item_node(
         .clone()
         .unwrap_or_else(|| MenuItemId::generated(path));
     insert_id(ids, id.clone())?;
-    if item.enabled
-        && let Some(callback) = item.on_selected.clone()
-    {
-        callbacks.selected.insert(id.clone(), callback);
+    let selection = item.selection.as_ref().filter(|selection| {
+        item.enabled
+            && (callbacks.include_focus_intents || matches!(selection, MenuSelection::Callback(_)))
+    });
+    if let Some(selection) = selection {
+        callbacks.selected.insert(id.clone(), selection.clone());
     }
     Ok(PlatformMenuSnapshotNode {
         id,
         label: item.label.clone(),
         tooltip: item.tooltip.clone(),
         shortcut: item.shortcut.clone(),
-        enabled: item.can_dispatch(),
+        enabled: selection.is_some(),
         selectable: true,
         separator: false,
         children: Vec::new(),

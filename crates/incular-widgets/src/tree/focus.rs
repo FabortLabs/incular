@@ -1479,10 +1479,23 @@ impl WidgetTree {
         element: ElementId,
         intent: &incular_gestures::Intent<C>,
     ) -> Option<incular_gestures::ActionOutput> {
+        self.invoke_erased_action_output_at(
+            element,
+            &incular_gestures::ErasedIntent::from_intent(intent),
+        )
+    }
+
+    /// Invokes a retained menu or other type-erased action from a live element.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn invoke_erased_action_output_at(
+        &self,
+        element: ElementId,
+        intent: &incular_gestures::ErasedIntent,
+    ) -> Option<incular_gestures::ActionOutput> {
         let origin = self.element_address(element)?;
         let source = &self.elements.get(element.0)?.build_context;
         let context = incular_gestures::ActionContext::new(&origin, source);
-        let intent = incular_gestures::ErasedIntent::from_intent(intent);
         let dismiss = intent.downcast_command::<crate::DismissIntent>().is_some();
         let scroll = intent.downcast_command::<crate::ScrollIntent>().copied();
         let request_focus = intent.downcast_command::<crate::RequestFocusIntent>();
@@ -1500,7 +1513,7 @@ impl WidgetTree {
                         let context = context.with_ancestor_scopes(&ancestors);
                         // Dispatch starts at the action's owner, not at the
                         // invoking descendant's closer unrelated dispatcher.
-                        scope.invoke_in_context(&intent, || self.action_dispatcher_at(id), Some(&context))
+                        scope.invoke_in_context(intent, || self.action_dispatcher_at(id), Some(&context))
                     })
             {
                 return Some(result);

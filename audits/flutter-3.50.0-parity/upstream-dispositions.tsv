@@ -8263,7 +8263,8 @@ packages/flutter/test/widgets/localizations_test.dart	36	Locale is available whe
 packages/flutter/test/widgets/localizations_test.dart	64	Locale is sent to engine if this is a top level Localizations	paired-match	upstream-localizations.md#host-view-application-locale
 packages/flutter/test/widgets/platform_menu_bar_test.dart	218	character constructor	paired-match	upstream-platform-menu-shortcuts.md
 packages/flutter/test/widgets/platform_menu_bar_test.dart	236	modifier constructor	paired-match	upstream-platform-menu-shortcuts.md
-packages/flutter/test/widgets/platform_menu_bar_test.dart	49	using onSelected	partial-match	upstream-platform-menu-structure.md#nested-groups-and-empty-menus
+packages/flutter/test/widgets/platform_menu_bar_test.dart	49	using onSelected	paired-mismatch	upstream-platform-menu-structure.md#intent-backed-menus-use-live-focus
+packages/flutter/test/widgets/platform_menu_bar_test.dart	82	using onSelectedIntent	paired-mismatch	upstream-platform-menu-structure.md#intent-backed-menus-use-live-focus
 packages/flutter/test/widgets/platform_menu_bar_test.dart	116	asserts when more than one has locked the delegate	paired-mismatch	upstream-platform-menu-structure.md#delegate-ownership
 packages/flutter/test/widgets/app_overrides_test.dart	22	WidgetsApp control test	paired-match	upstream-widgets-app-overrides.md#debug-banner
 packages/flutter/test/widgets/app_overrides_test.dart	52	debugAllowBannerOverride false	paired-match	upstream-widgets-app-overrides.md#debug-banner

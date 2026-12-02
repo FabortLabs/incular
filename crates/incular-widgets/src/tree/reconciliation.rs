@@ -1185,6 +1185,9 @@ impl WidgetTree {
         self.sync_action_listener(id, None);
         self.sync_edit_callbacks(id);
         if let Some(binding) = platform_menu_binding {
+            binding.set_intent_sink(
+                self.dependency_root.read::<crate::platform_widgets::PlatformMenuIntentSink>(),
+            );
             binding.install_if_bound();
         }
         self.diagnostics.mounts += 1;

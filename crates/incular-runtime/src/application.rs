@@ -345,6 +345,7 @@ impl Application {
             displays: display_catalog.clone(),
             application_lifecycle,
             global_semantics: Rc::default(),
+            pending_platform_menu_intents: Rc::default(),
             performance_overlay,
         };
         incular_assets::register_root_license_notices(|error| {
@@ -1577,6 +1578,29 @@ impl Application {
         self.scheduler.borrow().tokio_handle()
     }
 
+    fn dispatch_pending_platform_menu_intents(&mut self) {
+        let events = std::mem::take(
+            &mut *self.manager.pending_platform_menu_intents.borrow_mut(),
+        );
+        for (owner, intent) in events {
+            let Some(owner) = owner else { continue; };
+            let target = {
+                let registry = self.registry.borrow();
+                let Some(owner_record) = registry.get(owner) else {
+                    continue; // An event from a destroyed or recycled menu owner is stale.
+                };
+                if owner_record.native_focused {
+                    owner
+                } else {
+                    registry.ids().into_iter()
+                        .find(|&id| registry.get(id).is_some_and(|record| record.native_focused))
+                        .unwrap_or(owner)
+                }
+            };
+            self.with_window_mut(target, |record| record.runtime.invoke_platform_menu_intent(&intent));
+        }
+    }
+
     /// Drains at most one bounded Tokio UI turn, routing each completion to
     /// the window scope that created it. Closed/reused IDs discard stale work.
     pub fn process_runtime_work_at(&mut self, _now: Instant) {
@@ -1614,6 +1638,7 @@ impl Application {
         self.drain_file_dialog_requests();
         self.drain_file_dialog_cancellations();
         self.drain_global_shortcut_requests();
+        self.dispatch_pending_platform_menu_intents();
         self.process_simulation_requests();
         self.settle_restoration_frames(None);
     }
@@ -2285,6 +2310,7 @@ impl Application {
         constraints: Constraints,
         now: Instant,
     ) -> Result<Option<(DisplayList, FrameStats)>, TreeError> {
+        self.dispatch_pending_platform_menu_intents();
         let mut sensitivity_update = None;
         let mut content_size_request = None;
         let mut ran_frame = false;

@@ -460,6 +460,7 @@ pub(crate) struct WindowManager {
     pub(crate) displays: Arc<RwLock<DisplayCatalog>>,
     pub(crate) application_lifecycle: Rc<Cell<ApplicationLifecycle>>,
     pub(crate) global_semantics: Rc<GlobalSemanticsActivation>,
+    pub(crate) pending_platform_menu_intents: crate::frame::PendingPlatformMenuIntents,
     pub(crate) performance_overlay: incular_widgets::internal::HostPerformanceOverlay,
 }
 

@@ -331,6 +331,17 @@ impl WidgetTree {
         &self.environment
     }
 
+    /// Installs the host's focus-intent route before mounting native menus.
+    #[doc(hidden)]
+    pub fn install_platform_menu_intent_sink(
+        &self,
+        callback: impl Fn(incular_gestures::ErasedIntent) + 'static,
+    ) {
+        self.dependency_root.insert(
+            crate::platform_widgets::PlatformMenuIntentSink(std::rc::Rc::new(callback)),
+        );
+    }
+
     /// Returns default platform-menu bridges retained by the current tree.
     /// Desktop adapters bind these to their application-scoped native delegate
     /// after the owning native window has been created.

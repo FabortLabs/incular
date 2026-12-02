@@ -21,12 +21,8 @@ divider boundaries. It retains the original order and IDs of real items,
 keeps a menu with disabled children enabled, and disables an empty menu
 without turning it into a command.
 
-This is a **partial** comparison of :49. It inspects the real retained menu
-snapshot sent through the Incular delegate, not the complete Flutter JSON
-message. Flutter's full channel schema and its use of numeric menu IDs are
-not verified by this fixture. The `onSelectedIntent` original (:82) also
-passed unchanged, but the native callback fixture does not establish intent
-dispatch and does not count it as a match.
+The original callback and intent structures are compared in full in the
+[focused follow-up](#intent-backed-menus-use-live-focus) below.
 
 ## Delegate ownership
 
@@ -82,3 +78,29 @@ native top-level array accepts submenus, so the equivalent command is
 nested, and the portable shortcut is shown as `A` rather than as a Dart
 object identifying `Key A`. Those are measured output differences.
 All 16 focused `app_shell` platform-menu tests passed.
+
+## Intent-backed menus use live focus
+
+Both unchanged `:49` and `:82` originals publish the same four top-level
+menus through `Menu.setMenus`. The mounted native comparison checks
+the entire normalized nested structure for both callback and intent
+variants: labels, tooltips, four modifiers and triggers, all dividers,
+and disabled items and empty menus. Incular exposes a typed native
+snapshot with stable string IDs, not Flutter's numbered IDs or keyed
+method-channel map. The ledger records those wire differences rather
+than claiming literal message identity.
+
+The pinned [focused dispatch probe](reference-probes/test/platform_menu_intent_focus_reference_test.dart)
+sends the same native selection callback after focusing each of two
+different action scopes and a third unmapped scope. Flutter invokes
+only the first two scope actions. The mounted Incular control drives
+the retained delegate event with the same primary-focus transitions,
+checks the context supplied to each action, and confirms disabled
+items do not dispatch. A second native control moves active focus to
+another live window without reinstalling the menu: the callback wakes
+the host and resolves the action in that window. No keyboard event is
+synthesized. Rust's builder keeps callback versus intent mutually
+exclusive by replacing the previous handler.
+
+All 27 focused Rust platform-menu and action tests passed. Queued commands
+from a window that has since closed are discarded.
