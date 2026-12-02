@@ -55,3 +55,23 @@ between two window runtimes. No production code changed. Four
 pinned originals and eleven focused native window cases passed.
 The fixture uses application-owned window runtimes rather than
 starting desktop surfaces.
+
+## Closing anchored and explicit views
+
+Pinned cases :828, :858 and :920 passed. Native :828 checks that changing
+the mounted anchor from a side view to no view drops its mounted content
+once, emits one close for its auxiliary window after the runtime's normal
+native command drain, makes that ID stop presenting, and leaves the
+anchor body painted. Native :858 exercises the corresponding close of
+one explicit application window. Its mounted content is released and
+its old frame target disappears without dropping the neighboring window.
+This pairs the disposal behavior, not the unrelated ViewCollection API.
+
+The original :920 wraps a top-level ViewAnchor in ColoredBox and removes
+the wrapper, preserving the side render object. Incular's declarative
+application builder currently rejects the first root type change by
+trying to update its old mounted root in place. The audit verifies that
+exact error and that the pre-existing side window and mounted child are
+not inadvertently retired by the rejection. This is an open paired
+difference, not a successful wrapping comparison. Eight focused
+native retirement/anchor-host cases passed; no production change.
