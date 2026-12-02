@@ -266,3 +266,87 @@ fn another_controller_cannot_inherit_a_parked_views_window_or_mounted_state() {
     assert!(contains(&frame(&mut app, current), RED));
     assert_eq!(new_life.mounted.get(), 1);
 }
+
+#[test]
+fn positioned_parent_data_keeps_anchored_text_at_bottom_right_after_rebuild() {
+    use incular_accessibility::MobileAccessibilityProjection;
+    use incular_widgets::{Directionality, Positioned, Stack, Text, TextDirection};
+
+    let second = Signal::new(false);
+    let side = side_view(Directionality::new(TextDirection::Ltr, Text::new("Side-view")).into());
+    let mut app = Application::new({
+        let second = second.clone();
+        move |_| {
+            let label = if second.get() {
+                "bottom-right-again"
+            } else {
+                "bottom-right"
+            };
+            Directionality::new(
+                TextDirection::Ltr,
+                Stack::new([Positioned::new(ViewAnchor::with_view(
+                    side.clone(),
+                    Text::new(label),
+                ))
+                .right(0.)
+                .bottom(0.)]),
+            )
+            .into()
+        }
+    })
+    .unwrap();
+
+    let primary = app.primary_window();
+    app.set_semantics_enabled(primary, true);
+    let primary_frame = |app: &mut Application| {
+        app.run_window_frame_at(
+            primary,
+            Constraints::tight(Size::new(800., 600.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .unwrap();
+    };
+    let primary_text = |app: &mut Application, label: &str| {
+        let snapshot = app
+            .sync_semantics_projection(primary, &mut MobileAccessibilityProjection::new())
+            .unwrap();
+        let labels: Vec<_> = snapshot
+            .nodes
+            .iter()
+            .filter_map(|node| node.semantic.label.as_deref().map(|label| (label, node)))
+            .collect();
+        let [(actual, node)] = labels.as_slice() else {
+            panic!("expected only the positioned text in the primary surface: {labels:?}");
+        };
+        assert_eq!(*actual, label);
+        let bounds = node.semantic.bounds;
+        assert!(bounds.size.width > 0. && bounds.size.height > 0.);
+        assert_eq!(bounds.origin.x + bounds.size.width, 800.);
+        assert_eq!(bounds.origin.y + bounds.size.height, 600.);
+        (node.native_id, bounds.size.width)
+    };
+
+    primary_frame(&mut app);
+    let original = primary_text(&mut app, "bottom-right");
+    let [auxiliary]: [WindowId; 1] = app.auxiliary_window_ids(primary).try_into().unwrap();
+    app.set_semantics_enabled(auxiliary, true);
+    let _ = frame(&mut app, auxiliary);
+    let side = app
+        .sync_semantics_projection(auxiliary, &mut MobileAccessibilityProjection::new())
+        .unwrap();
+    assert!(
+        side.nodes
+            .iter()
+            .any(|node| node.semantic.label.as_deref() == Some("Side-view"))
+    );
+    let _ = app.take_native_window_commands();
+
+    second.set(true);
+    primary_frame(&mut app);
+    let rebuilt = primary_text(&mut app, "bottom-right-again");
+    assert_eq!(rebuilt.0, original.0);
+    assert!(rebuilt.1 > original.1);
+    assert_eq!(app.auxiliary_window_ids(primary), [auxiliary]);
+    assert!(app.take_native_window_commands().is_empty());
+}

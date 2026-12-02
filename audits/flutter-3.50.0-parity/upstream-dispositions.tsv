@@ -8745,3 +8745,6 @@ packages/flutter/test/widgets/reparent_state_harder_test.dart	82	Handle GlobalKe
 packages/flutter/test/widgets/shader_mask_test.dart	50	Bounds rect includes offset visual inspection	paired-match	upstream-widget-shader-mask-offset.md#original-mirrored-radial-goldens
 packages/flutter/test/widgets/page_transitions_test.dart	19	Check onstage/offstage handling around transitions	paired-match	upstream-forward-route-transitions.md#onstage-visibility-around-a-temporary-overlay
 packages/flutter/test/widgets/table_test.dart	709	Table widget diagnostics	paired-mismatch	upstream-table-widget-diagnostics.md
+packages/flutter/test/widgets/view_test.dart	226	visitChildren of ViewCollection visits all children	reference-ran-incular-open	upstream-view-tree-shape.md#collection-traversal-and-render-lookup
+packages/flutter/test/widgets/view_test.dart	281	ancestors of ViewCollection get null for renderObject	reference-ran-incular-open	upstream-view-tree-shape.md#collection-traversal-and-render-lookup
+packages/flutter/test/widgets/multi_view_parent_data_test.dart	11	Hot reload does not crash if ViewAnchor is used between ParentDataWidget and the render object it is applied to	paired-match	upstream-view-tree-shape.md#positioned-parent-data-across-an-anchor-rebuild

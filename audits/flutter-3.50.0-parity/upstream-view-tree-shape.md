@@ -276,3 +276,28 @@ Flutter-style runWidget entry point requiring a View and cannot fire
 it with an empty ViewCollection. A valid single native host root is
 not evidence of either contract. All 23 selected native root and
 multi-window tests passed.
+
+### Collection traversal and render lookup
+
+The unchanged pinned `widgets/view_test.dart:226` and `:281` passed
+with no implicit parent View. The same collection element visits three
+direct children initially (including view ID 423), then one after it is
+updated; a Builder above two Views returns no effective render object.
+Incular's application owns distinct native window trees and has no
+equivalent renderless collection element. Enumerating application window
+IDs or querying the widgets of a single window cannot establish these
+element contracts. Both original sites stay reference-only.
+
+### Positioned parent data across an anchor rebuild
+
+The unchanged pinned `widgets/multi_view_parent_data_test.dart:11`
+passed: after a hot-reload-style rebuild replaces the text, its bottom
+right remains exactly (800, 600) through the intervening ViewAnchor.
+The Incular comparison drives two actual application frames through the
+same Positioned / ViewAnchor chain. The only primary-window text node
+changes label and grows in width while its bottom-right bounds remain
+exactly (800, 600), and it retains its native semantic ID. The side
+window publishes its own text, keeps its original window ID, and is not
+recreated. The side window supplies its own LTR scope because it owns a
+separate tree. This exercises the rebuild from the original, not live
+code injection. All six focused view lifetime tests passed.
