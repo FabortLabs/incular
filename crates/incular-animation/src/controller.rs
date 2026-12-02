@@ -1175,6 +1175,14 @@ impl AnimationController {
     /// without notifying listeners, as Flutter's `stop` does. The run's
     /// [`TickerFuture`] is canceled.
     pub fn stop(&self) {
+        self.stop_with_canceled(true);
+    }
+
+    /// Stops without changing the value or status. With `canceled: false`,
+    /// the active run's future completes normally instead of canceling.
+    /// The ticker is stopped before resolution so a completion callback can
+    /// safely start a new run.
+    pub fn stop_with_canceled(&self, canceled: bool) {
         let future = {
             let mut controller = self.live_inner_mut();
             controller.run = None;
@@ -1182,10 +1190,10 @@ impl AnimationController {
             controller.state.pending_start = false;
             controller.future.take()
         };
-        if let Some(future) = future {
-            future.resolve(false);
-        }
         self.sync_ticker();
+        if let Some(future) = future {
+            future.resolve(!canceled);
+        }
     }
 
     /// Flutter `reset()`: sets the value to the lower bound.

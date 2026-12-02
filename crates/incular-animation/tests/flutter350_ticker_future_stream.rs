@@ -49,3 +49,39 @@ fn ticker_future_composes_as_a_future_and_one_completion_stream() {
         assert!(!stream.is_terminated());
     });
 }
+
+#[test]
+fn successful_stop_can_start_a_new_run_from_its_completion_callback() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let controller = AnimationController::new(Duration::from_millis(100)).with_vsync();
+    let now = Instant::now();
+    let midpoint = now + Duration::from_millis(50);
+    let forward = controller.forward(now);
+    controller.tick(midpoint);
+    assert_eq!(controller.value(), 0.5);
+    let next = Rc::new(RefCell::new(None));
+    forward.when_complete({
+        let controller = controller.clone();
+        let next = next.clone();
+        move || {
+            assert!(!controller.is_active());
+            let reverse = controller.reverse(midpoint);
+            next.borrow_mut().replace(reverse);
+        }
+    });
+
+    controller.stop_with_canceled(false);
+    let reverse = next
+        .borrow_mut()
+        .take()
+        .expect("completion started the reverse");
+    assert!(forward.is_complete());
+    assert!(reverse.is_pending());
+    assert!(controller.is_active());
+    controller.tick(midpoint + Duration::from_millis(25));
+    assert_eq!(controller.value(), 0.25);
+    controller.stop();
+    assert!(reverse.is_canceled());
+    assert!(forward.is_complete());
+}
