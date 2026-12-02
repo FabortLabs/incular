@@ -38,6 +38,18 @@ proxy does not allocate a fake child or invoke its constraint callback;
 mounting and removing a real child keeps the original proxy renderer
 and invokes the callback only while the child is present.
 
+## Constraint transform labels
+
+Pinned `widgets/basic_test.dart:1058` pairs. Built-in presets print the
+actual transform label, alignment and optional explicit text direction.
+The width-unconstrained case also mounts: the 100×100 viewport places
+its 200×100 child at (-100, 0), confirming the diagnostic describes the
+real transform. Custom callbacks can carry an explicit label, and an
+empty label restores the preset name. Formatting does not execute the
+callback; layout invokes it independently. The exact original, 19
+focused native checks, and the default-feature-free public facade build
+passed.
+
 ## Directional overflow placement
 
 The pinned authored `constraints_direction_test.dart` and the retained

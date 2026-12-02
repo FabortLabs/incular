@@ -1,9 +1,11 @@
-use incular_config::{Alignment, Constraints, CrossAxisAlignment, EdgeInsets};
+use std::{cell::Cell, rc::Rc};
+
+use incular_config::{Alignment, Constraints, CrossAxisAlignment, EdgeInsets, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{GradientStops, PaintCommand};
 use incular_widgets::{
-    BoxDecoration, BoxRadialGradient, BoxShadow, Column, ConstraintsTransformBox, DecoratedBox,
-    Padding, SizedBox, Widget,
+    BoxDecoration, BoxRadialGradient, BoxShadow, Column, ConstraintsTransformBox,
+    ConstraintsTransformPreset, DecoratedBox, Padding, SizedBox, Widget,
     internal::{ElementId, Key, WidgetTree},
 };
 
@@ -16,6 +18,70 @@ const BLUE: Color = Color::rgba(0, 0, 255, 255);
 
 fn bounds(tree: &WidgetTree, id: ElementId) -> Rect {
     tree.element_bounds(id).unwrap()
+}
+
+#[test]
+fn constraint_transform_diagnostics_describe_the_preset_that_actually_lays_out() {
+    use ConstraintsTransformPreset as Preset;
+    let loose = ConstraintsTransformBox::from_preset(Preset::Unconstrained);
+    assert_eq!(
+        loose.to_string(),
+        "ConstraintsTransformBox(alignment: Alignment.center, constraints transform: unconstrained)"
+    );
+    let wide = ConstraintsTransformBox::from_preset(Preset::WidthUnconstrained)
+        .alignment(Alignment::TOP_RIGHT)
+        .text_direction(TextDirection::Rtl)
+        .child(Widget::box_(Size::new(200., 200.), GREEN));
+    let expected = "ConstraintsTransformBox(alignment: Alignment.topRight, textDirection: rtl, constraints transform: width constraints removed)";
+    assert_eq!(wide.to_string(), expected);
+    assert_eq!(
+        wide.clone()
+            .debug_transform_label("diagnostic label")
+            .debug_transform_label("")
+            .to_string(),
+        expected
+    );
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(wide.into()).unwrap();
+    tree.layout(Constraints::tight(Size::new(100., 100.)))
+        .unwrap();
+    let child = tree.children(root).unwrap()[0];
+    assert_eq!(bounds(&tree, root).size, Size::new(100., 100.));
+    assert_eq!(
+        bounds(&tree, child),
+        Rect::from_origin_size(Offset::new(-100., 0.), Size::new(200., 100.))
+    );
+}
+
+#[test]
+fn reporting_a_custom_transform_never_executes_it() {
+    let calls = Rc::new(Cell::new(0));
+    let scene = ConstraintsTransformBox::new(
+        {
+            let calls = calls.clone();
+            move |constraints| {
+                calls.set(calls.get() + 1);
+                constraints
+            }
+        },
+        Widget::box_(Size::new(30., 20.), GREEN),
+    );
+    assert_eq!(
+        scene.to_string(),
+        "ConstraintsTransformBox(alignment: Alignment.center)"
+    );
+    let scene = scene.debug_transform_label("preserve limits");
+    assert_eq!(
+        scene.to_string(),
+        "ConstraintsTransformBox(alignment: Alignment.center, constraints transform: preserve limits)"
+    );
+    assert_eq!(calls.get(), 0);
+    let mut tree = WidgetTree::new();
+    tree.mount(scene.into()).unwrap();
+    tree.layout(Constraints::at_most(100., 100.)).unwrap();
+    assert_eq!(calls.get(), 1);
+    assert_eq!(tree.root_layout_size(), Some(Size::new(30., 20.)));
 }
 
 #[test]

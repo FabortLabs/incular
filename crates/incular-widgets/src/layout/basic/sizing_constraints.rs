@@ -877,10 +877,52 @@ impl SizedOverflowBox {
 
 widget_from_kind!(SizedOverflowBox => SizedOverflow { size, alignment, child });
 
+/// Built-in transforms, with stable diagnostic names independent of Rust
+/// function addresses or compiler-generated closure names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConstraintsTransformPreset {
+    Unmodified,
+    Unconstrained,
+    WidthUnconstrained,
+    HeightUnconstrained,
+    MaxWidthUnconstrained,
+    MaxHeightUnconstrained,
+    MaxUnconstrained,
+}
+
+impl ConstraintsTransformPreset {
+    #[must_use]
+    pub fn transform(self, constraints: Constraints) -> Constraints {
+        match self {
+            Self::Unmodified => ConstraintsTransformBox::unmodified(constraints),
+            Self::Unconstrained => ConstraintsTransformBox::unconstrained(constraints),
+            Self::WidthUnconstrained => ConstraintsTransformBox::width_unconstrained(constraints),
+            Self::HeightUnconstrained => ConstraintsTransformBox::height_unconstrained(constraints),
+            Self::MaxWidthUnconstrained => ConstraintsTransformBox::max_width_unconstrained(constraints),
+            Self::MaxHeightUnconstrained => ConstraintsTransformBox::max_height_unconstrained(constraints),
+            Self::MaxUnconstrained => ConstraintsTransformBox::max_unconstrained(constraints),
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Unmodified => "unmodified",
+            Self::Unconstrained => "unconstrained",
+            Self::WidthUnconstrained => "width constraints removed",
+            Self::HeightUnconstrained => "height constraints removed",
+            Self::MaxWidthUnconstrained => "maxWidth constraint removed",
+            Self::MaxHeightUnconstrained => "maxHeight constraint removed",
+            Self::MaxUnconstrained => "maxWidth & maxHeight constraints removed",
+        }
+    }
+}
+
 /// Transforms incoming layout constraints before passing them to its child.
 #[derive(Clone)]
 pub struct ConstraintsTransformBox {
     transform: ConstraintMapper,
+    preset: Option<ConstraintsTransformPreset>,
+    debug_transform_label: String,
     alignment: crate::AlignmentGeometry,
     text_direction: Option<TextDirection>,
     clip_behavior: Clip,
@@ -901,6 +943,23 @@ impl ConstraintsTransformBox {
     #[must_use]
     pub fn empty(transform: impl Fn(Constraints) -> Constraints + 'static) -> Self {
         Self::from_mapper(move |constraints| Ok(transform(constraints)))
+    }
+
+    /// Creates a childless box that uses a named built-in transform. Add a
+    /// child with [`Self::child`].
+    #[must_use]
+    pub fn from_preset(preset: ConstraintsTransformPreset) -> Self {
+        let mut box_ = Self::empty(move |constraints| preset.transform(constraints));
+        box_.preset = Some(preset);
+        box_
+    }
+
+    /// Sets the displayed label without changing the actual transform.
+    /// An empty string restores the built-in preset label, if any.
+    #[must_use]
+    pub fn debug_transform_label(mut self, label: impl Into<String>) -> Self {
+        self.debug_transform_label = label.into();
+        self
     }
 
     #[must_use]
@@ -924,6 +983,8 @@ impl ConstraintsTransformBox {
     ) -> Self {
         Self {
             transform: ConstraintMapper(Rc::new(transform)),
+            preset: None,
+            debug_transform_label: String::new(),
             alignment: crate::AlignmentGeometry::Physical(Alignment::CENTER),
             text_direction: None,
             clip_behavior: Clip::None,
@@ -1008,6 +1069,28 @@ impl ConstraintsTransformBox {
     pub fn clip_behavior(mut self, clip: Clip) -> Self {
         self.clip_behavior = clip;
         self
+    }
+}
+
+impl fmt::Display for ConstraintsTransformBox {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ConstraintsTransformBox(alignment: {}", self.alignment)?;
+        if let Some(direction) = self.text_direction {
+            let direction = match direction {
+                TextDirection::Ltr => "ltr",
+                TextDirection::Rtl => "rtl",
+            };
+            write!(f, ", textDirection: {direction}")?;
+        }
+        let label = if self.debug_transform_label.is_empty() {
+            self.preset.map(ConstraintsTransformPreset::label)
+        } else {
+            Some(self.debug_transform_label.as_str())
+        };
+        if let Some(label) = label {
+            write!(f, ", constraints transform: {label}")?;
+        }
+        f.write_str(")")
     }
 }
 

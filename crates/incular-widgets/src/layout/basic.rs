@@ -36,7 +36,7 @@ pub use painting::{
     PlaceholderBuilder, RepaintBoundary, RepaintBoundaryBuilder,
 };
 pub use sizing_constraints::{
-    Builder, ConstrainedBox, ConstrainedBoxBuilder, ConstraintsTransformBox, IntrinsicHeight,
+    Builder, ConstrainedBox, ConstrainedBoxBuilder, ConstraintsTransformBox, ConstraintsTransformPreset, IntrinsicHeight,
     IntrinsicHeightBuilder, IntrinsicWidth, IntrinsicWidthBuilder, LayoutBuilder, LimitedBox,
     LimitedBoxBuilder, MaxIntrinsicSize, OverflowBox, OverflowBoxBuilder, OverflowBoxFit, PreferredSize,
     PreferredSizeBuilder, SizedBox, SizedBoxBuilder, SizedOverflowBox, SizedOverflowBoxBuilder,
