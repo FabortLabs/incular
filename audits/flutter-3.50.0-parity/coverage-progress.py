@@ -2,7 +2,10 @@
 import argparse
 import csv
 import json
+import re
+import unicodedata
 from collections import Counter, defaultdict
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -15,10 +18,50 @@ def tsv(name):
     with (ROOT / name).open(encoding="utf-8", newline="") as file:
         return list(csv.DictReader(file, delimiter="\t"))
 
+@lru_cache(maxsize=None)
+def heading_anchors(rel):
+    """Resolve the ATX headings and explicit anchors used in audit notes."""
+    headings = set()
+    explicit = set()
+    fence = None
+    for line in (ROOT / rel).read_text(encoding="utf-8").splitlines():
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            run, tail = marker.groups()
+            if fence is None:
+                fence = run
+            elif run.startswith(fence) and not tail.strip():
+                fence = None
+            continue
+        if fence is not None:
+            continue
+        explicit.update(re.findall(r"""<a\s+(?:id|name)=["']([^"']+)["']""", line))
+        heading = re.match(r"^ {0,3}#{1,6}\s+(.+)$", line)
+        if not heading:
+            continue
+        label = re.sub(r"\s+#+\s*$", "", heading[1]).strip().lower()
+        label = re.sub(r"\[([^]]*)\]\([^)]*\)", lambda match: match[1], label)
+        # GitHub retains word characters, spacing, underscores and hyphens,
+        # but not markup, punctuation or inferred camel-case boundaries.
+        slug = "".join(
+            c for c in label
+            if c.isalnum() or c in " _-" or unicodedata.category(c).startswith("M")
+        ).replace(" ", "-")
+        candidate = slug
+        suffix = 1
+        while candidate in headings:
+            candidate = f"{slug}-{suffix}"
+            suffix += 1
+        headings.add(candidate)
+    return headings | explicit
+
 def evidence_exists(row):
-    rel = Path(row["evidence"].split("#", 1)[0])
+    path, has_anchor, anchor = row["evidence"].partition("#")
+    rel = Path(path)
     assert not rel.is_absolute() and ".." not in rel.parts, rel
     assert (ROOT / rel).is_file(), rel
+    if has_anchor:
+        assert anchor in heading_anchors(rel), f"Broken evidence anchor: {row['evidence']}"
 
 def percent(n, d):
     return round(100 * n / d, 4)
