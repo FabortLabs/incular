@@ -107,6 +107,15 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             }
         }
         WidgetKind::TwoDimensionalScrollView { config } => {
+            let [(horizontal, ..), (vertical, ..)] = config.scroll_interactions();
+            let axis = config.main_axis();
+            let local = match axis { Axis::Horizontal => horizontal, Axis::Vertical => vertical };
+            let primary = if config.primary_selection == PrimaryScrollSelection::Local {
+                None
+            } else {
+                let ambient = ambient_scroll_behavior(context, local);
+                resolve_primary_controller(context, config.primary_selection, &ambient, axis)
+            };
             let keyboard_dismiss = config.keyboard_dismiss.or_else(|| {
                 let [(controller, ..), _] = config.scroll_interactions();
                 let ambient = ambient_scroll_behavior(context, controller).resolve();
@@ -117,8 +126,13 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 crate::navigation::render_restoration_scope(context)
                     .map(|ambient| ambient.child(id.clone()))
             });
-            let config = if restoration.is_some() || keyboard_dismiss != config.keyboard_dismiss {
+            let config = if primary.is_some() || restoration.is_some()
+                || keyboard_dismiss != config.keyboard_dismiss
+            {
                 let mut resolved = config.as_ref().clone();
+                if let Some(controller) = primary {
+                    resolved.use_primary_controller(controller);
+                }
                 resolved.restoration_bucket = restoration;
                 resolved.keyboard_dismiss = keyboard_dismiss;
                 Rc::new(resolved)

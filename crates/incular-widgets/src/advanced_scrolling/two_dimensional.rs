@@ -13,6 +13,7 @@ use std::{
     rc::Rc,
 };
 
+use crate::scrolling::PrimaryScrollSelection;
 use incular_config::{Axis, AxisDirection, Clip, Constraints};
 use incular_core::{DragStartBehavior, Offset, Rect, RestorationKey, RestorationScope, Size};
 use incular_scroll::{
@@ -872,6 +873,8 @@ pub struct TwoDimensionalViewportConfig<T> {
     pub(crate) keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
     pub(crate) restoration_id: Option<RestorationKey>,
     pub(crate) restoration_bucket: Option<RestorationScope>,
+    pub(crate) primary_selection: PrimaryScrollSelection,
+    pub(crate) uses_primary_scope: bool,
     main_axis: Axis,
     cache_extent: f32,
     cache_extent_style: CacheExtentStyle,
@@ -923,6 +926,8 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.drag_start_behavior == other.drag_start_behavior
             && self.hit_test_behavior == other.hit_test_behavior
             && self.keyboard_dismiss == other.keyboard_dismiss
+            && self.primary_selection == other.primary_selection
+            && self.uses_primary_scope == other.uses_primary_scope
             && self.restoration_id == other.restoration_id
             && match (&self.restoration_bucket, &other.restoration_bucket) {
                 (Some(left), Some(right)) => left.same_location(right),
@@ -1030,6 +1035,8 @@ impl<T> TwoDimensionalViewport<T> {
             keyboard_dismiss: None,
             restoration_id: None,
             restoration_bucket: None,
+            primary_selection: PrimaryScrollSelection::Local,
+            uses_primary_scope: false,
             main_axis: self.main_axis,
             cache_extent: self.cache_extent,
             cache_extent_style: self.cache_extent_style,
@@ -1516,6 +1523,14 @@ impl<T> TwoDimensionalViewport<T> {
 }
 
 impl<T> TwoDimensionalViewportConfig<T> {
+    pub(crate) fn use_primary_controller(&mut self, controller: ScrollController) {
+        match self.main_axis {
+            Axis::Horizontal => self.horizontal_controller = controller,
+            Axis::Vertical => self.vertical_controller = controller,
+        }
+        self.uses_primary_scope = true;
+    }
+
     /// The axis used for child paint order and default reveal queries.
     #[must_use]
     pub fn main_axis(&self) -> Axis {
@@ -1628,6 +1643,8 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
 pub struct TwoDimensionalScrollView<T> {
     scrollable: TwoDimensionalScrollable,
     viewport: TwoDimensionalViewport<T>,
+    explicit_controllers: [bool; 2],
+    primary: Option<bool>,
     restoration_id: Option<RestorationKey>,
     keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
 }
@@ -1647,13 +1664,7 @@ impl<T> TwoDimensionalScrollView<T> {
         row_estimate: f32,
         column_estimate: f32,
     ) -> Self {
-        Self::with_controllers(
-            delegate,
-            ScrollController::new(),
-            ScrollController::new(),
-            row_estimate,
-            column_estimate,
-        )
+        Self::with_axis_controllers(delegate, None, None, row_estimate, column_estimate)
     }
 
     /// Creates a scroll view with caller-supplied controllers, one per axis.
@@ -1666,7 +1677,30 @@ impl<T> TwoDimensionalScrollView<T> {
         row_estimate: f32,
         column_estimate: f32,
     ) -> Self {
-        let scrollable = TwoDimensionalScrollable::new(horizontal, vertical);
+        Self::with_axis_controllers(
+            delegate,
+            Some(horizontal),
+            Some(vertical),
+            row_estimate,
+            column_estimate,
+        )
+    }
+
+    /// Supplies either axis controller independently. A missing controller
+    /// on the main axis can inherit the nearest primary scope when mounted.
+    #[must_use]
+    pub fn with_axis_controllers(
+        delegate: TwoDimensionalChildDelegate<T>,
+        horizontal: Option<ScrollController>,
+        vertical: Option<ScrollController>,
+        row_estimate: f32,
+        column_estimate: f32,
+    ) -> Self {
+        let explicit_controllers = [horizontal.is_some(), vertical.is_some()];
+        let scrollable = TwoDimensionalScrollable::new(
+            horizontal.unwrap_or_default(),
+            vertical.unwrap_or_default(),
+        );
         let viewport = TwoDimensionalViewport::new(
             delegate,
             scrollable.horizontal_controller(),
@@ -1677,9 +1711,30 @@ impl<T> TwoDimensionalScrollView<T> {
         Self {
             scrollable,
             viewport,
+            explicit_controllers,
+            primary: None,
             restoration_id: None,
             keyboard_dismiss: None,
         }
+    }
+
+    /// Selects the axis that can use a primary controller, and also controls
+    /// viewport paint order and the gesture lock tie-breaker.
+    #[must_use]
+    pub fn main_axis(mut self, axis: Axis) -> Self {
+        self.scrollable.set_main_axis(axis);
+        self.viewport.set_main_axis(axis);
+        self
+    }
+
+    /// Forces or disables use of a primary controller on the main axis.
+    /// The default follows the enclosing scope's platform and axis policy.
+    /// Supplying a controller for that same axis with `primary(true)` is a
+    /// debug configuration error.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
+        self
     }
 
     /// Changes the physical directions of the view and its two positions.
@@ -1767,6 +1822,12 @@ impl<T> TwoDimensionalScrollView<T> {
 
     pub(crate) fn into_retained_config(self) -> TwoDimensionalViewportConfig<T> {
         let mut config = self.viewport.into_retained_config();
+        let explicit = self.explicit_controllers[usize::from(config.main_axis == Axis::Vertical)];
+        debug_assert!(
+            self.primary != Some(true) || !explicit,
+            "TwoDimensionalScrollView.primary was explicitly set to true, but a ScrollController was provided for its main axis."
+        );
+        config.primary_selection = PrimaryScrollSelection::for_view(explicit, self.primary);
         config.diagonal_drag_behavior = self.scrollable.diagonal_drag_behavior;
         config.drag_start_behavior = self.scrollable.drag_start_behavior;
         config.hit_test_behavior = self.scrollable.hit_test_behavior;

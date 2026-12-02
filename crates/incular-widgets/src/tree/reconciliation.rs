@@ -25,6 +25,7 @@ pub(super) fn editable_overlay_child_layer(
 fn uses_primary_scope(kind: &RenderKind) -> bool {
     matches!(kind, RenderKind::Scroll { uses_primary_scope: true, .. })
         || matches!(kind, RenderKind::SliverViewport { config } if config.uses_primary_scope)
+        || matches!(kind, RenderKind::TwoDimensionalScrollView { config } if config.uses_primary_scope)
 }
 
 // A raw ListWheelViewport only lays out rows; the scroll-view wrapper
