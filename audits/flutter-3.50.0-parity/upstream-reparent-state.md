@@ -38,3 +38,18 @@ of the same element. This is a partial match for :330: it does not add
 Flutter's app-overridable `State.deactivate` callback.
 
 All seven reparenting tests and 17 adjacent global-key tests passed.
+
+## A late LayoutBuilder adopts the earlier keyed state
+
+The unchanged `widgets/reparent_state_harder_test.dart:82` passed.
+The native test changes three live values before a single frame.
+A and B switch order and change depth through a transparent wrapper.
+A replaces its keyed leaf with a newly inflated unkeyed leaf.
+B passes through three builders and a real LayoutBuilder before
+replacing D with that same C.
+
+The frame completes without a duplicate-key or ownership error.
+A, B and C keep their mounted element identities. C changes ancestry
+from A to B and its existing typed state preserves a mutable
+sentinel value. D is absent, and the new unkeyed leaf remains
+under A. All eight focused native reparenting tests passed.

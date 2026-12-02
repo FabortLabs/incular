@@ -270,3 +270,106 @@ fn adopting_a_reused_keyed_builder_rebuilds_once_and_then_stays_idle() {
     assert_eq!(builds.get(), 2);
     assert!(tree.take_global_key_lifecycle_trace().events.is_empty());
 }
+
+/// Flutter moves A and B during build, then moves C across the late layout
+/// callback that used to own D. Keep the real generated-subtree boundary.
+#[test]
+fn keyed_state_survives_reparenting_between_build_and_a_late_layout_builder() {
+    use incular_core::ValueNotifier;
+    use incular_widgets::{Builder, KeyedSubtree, LayoutBuilder, Text, UniqueWidget};
+
+    let [a, b, c, d] = std::array::from_fn(|_| GlobalKey::new());
+    let first = ValueNotifier::new(true);
+    let a_child = ValueNotifier::new(Some(c));
+    let b_child = ValueNotifier::new(Some(d));
+    let c_widget = UniqueWidget::new(
+        c,
+        || Cell::new(0_u32),
+        |_, _| Widget::from(Text::new("LEAF")).with_key("C leaf"),
+    );
+    let d_widget = UniqueWidget::new(
+        d,
+        || Cell::new(0_u32),
+        |_, _| Widget::from(Text::new("LEAF")).with_key("D leaf"),
+    );
+    let leaf: Rc<dyn Fn(Option<GlobalKey>) -> Widget> = Rc::new({
+        let (c_widget, d_widget) = (c_widget.clone(), d_widget.clone());
+        move |key| match key {
+            Some(key) if key == c => c_widget.clone().into(),
+            Some(key) if key == d => d_widget.clone().into(),
+            None => Widget::with_mounted_value(
+                || Cell::new(0_u32),
+                |_, _| Widget::from(Text::new("LEAF")).with_key("unkeyed leaf"),
+            ),
+            _ => unreachable!(),
+        }
+    });
+    let a_branch: Widget = KeyedSubtree::new(
+        a,
+        Builder::new({
+            let (a_child, leaf) = (a_child.clone(), leaf.clone());
+            move |_| leaf(a_child.value())
+        }),
+    )
+    .into();
+    let mut late: Widget = LayoutBuilder::new({
+        let (b_child, leaf) = (b_child.clone(), leaf.clone());
+        move |_, _| leaf(b_child.value())
+    })
+    .into();
+    for _ in 0..3 {
+        let nested = late;
+        late = Builder::new(move |_| nested.clone()).into();
+    }
+    let b_branch: Widget = KeyedSubtree::new(b, late).into();
+    let switcher: Widget = Builder::new({
+        let first = first.clone();
+        move |_| {
+            let wrapped = |child: Widget| -> Widget { Builder::new(move |_| child.clone()).into() };
+            let branches = if first.value() {
+                [wrapped(a_branch.clone()), b_branch.clone()]
+            } else {
+                [wrapped(b_branch.clone()), a_branch.clone()]
+            };
+            Stack::new(branches).into()
+        }
+    })
+    .into();
+    let mut tree = WidgetTree::new();
+    tree.mount(host(switcher)).unwrap();
+    frame(&mut tree);
+    let state = c_widget.current_state(&tree).unwrap();
+    state.value().set(23);
+    assert!(d_widget.current_state(&tree).is_some());
+    let ids = [a, b, c, d].map(|key| tree.element_with_key(&key.into()).unwrap());
+    let beneath = |tree: &WidgetTree, element, ancestor| {
+        let mut next = tree.parent(element);
+        while let Some(parent) = next {
+            if parent == ancestor {
+                return true;
+            }
+            next = tree.parent(parent);
+        }
+        false
+    };
+    assert!(beneath(&tree, ids[2], ids[0]));
+    assert!(beneath(&tree, ids[3], ids[1]));
+
+    assert!(first.set_value(false));
+    assert!(a_child.set_value(None));
+    assert!(b_child.set_value(Some(c)));
+    frame(&mut tree);
+
+    for (key, element) in [a, b, c].into_iter().zip(ids) {
+        assert_eq!(tree.element_with_key(&key.into()), Some(element));
+    }
+    assert!(tree.element_with_key(&d.into()).is_none());
+    assert!(d_widget.current_state(&tree).is_none());
+    assert!(c_widget.current_state(&tree).unwrap().same_state(&state));
+    assert_eq!(state.value().get(), 23);
+    assert!(beneath(&tree, ids[2], ids[1]));
+    assert!(!beneath(&tree, ids[2], ids[0]));
+    let unkeyed = tree.element_with_key(&"unkeyed leaf".into()).unwrap();
+    assert!(beneath(&tree, unkeyed, ids[0]));
+    assert!(tree.element_with_key(&"D leaf".into()).is_none());
+}
