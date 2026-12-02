@@ -5,7 +5,8 @@ icon: Rotate3d
 ---
 
 Applies after layout; only the compositor, hit-testing, and semantics observe
-it. Default pivot is the child center.
+it. Scale, rotation, and flip pivot at the child center by default. The plain
+affine constructor pivots at the top left unless configured otherwise.
 
 | Constructor | Transform |
 | --- | --- |
@@ -13,6 +14,7 @@ it. Default pivot is the child center.
 | `translation(offset, child)` | Shift |
 | `scale(s, child)` | Uniform scale |
 | `scale_non_uniform(x, y, child)` | Scale each axis around the center |
+| `try_scale(scale, x, y, child)` | Validate optional scale arguments; an omitted axis stays at 1 |
 | `rotation(radians, child)` | Clockwise rotation |
 | `flip(flip_x, flip_y, child)` | Mirror either or both axes about the center |
 | `skew(x, y, child)` | Shear |

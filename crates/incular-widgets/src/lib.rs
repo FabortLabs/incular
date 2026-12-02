@@ -572,7 +572,7 @@ pub use tree::{
     OversizedImageWarning, PathView,
     RichParagraph, RotationController, RotationTransition, ScaleController, ScaleTransition,
     SlideTransition, Text, TextFieldInputSnapshot, TextInputActionHint, TextInputTypeHint,
-    ToolbarOptions, Transform, TranslationController, Widget,
+    ToolbarOptions, Transform, TransformScaleError, TranslationController, Widget,
 };
 pub use tweens::{
     AlignmentDirectionalTween, AlignmentTween, BorderRadiusTween, BorderTween, BoxConstraintsTween,

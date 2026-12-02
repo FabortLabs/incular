@@ -3158,6 +3158,15 @@ impl From<SlideTransition> for Widget {
     }
 }
 
+/// The optional arguments to a scale transform do not select one scaling mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum TransformScaleError {
+    #[error("at least one of scale, scale_x, and scale_y is required")]
+    MissingScale,
+    #[error("uniform scale cannot be combined with scale_x or scale_y")]
+    ConflictingScales,
+}
+
 /// An arbitrary retained affine or perspective transform. The child lays
 /// out normally; the compositor and pointer conversion apply the matrix.
 #[derive(Clone, Debug, PartialEq)]
@@ -3236,6 +3245,27 @@ impl Transform {
         transform.centered = true;
         transform
     }
+    /// Creates a centered scale from dynamically supplied Flutter-style
+    /// arguments. Supply a uniform scale or at least one axis scale, never
+    /// both modes. An omitted axis defaults to 1.
+    pub fn try_scale(
+        scale: Option<f32>,
+        scale_x: Option<f32>,
+        scale_y: Option<f32>,
+        child: impl Into<Widget>,
+    ) -> Result<Self, TransformScaleError> {
+        match (scale, scale_x, scale_y) {
+            (Some(uniform), None, None) => Ok(Self::scale(uniform, child)),
+            (Some(_), _, _) => Err(TransformScaleError::ConflictingScales),
+            (None, None, None) => Err(TransformScaleError::MissingScale),
+            (None, x, y) => Ok(Self::scale_non_uniform(
+                x.unwrap_or(1.),
+                y.unwrap_or(1.),
+                child,
+            )),
+        }
+    }
+
     /// Flutter's `Transform.rotate`: pivots about the center by default.
     /// The canonical quarter turns have exact, integral matrix entries.
     #[must_use]

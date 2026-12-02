@@ -116,3 +116,18 @@ accept (110,150) and reject (190,150). Each directional change
 updates the same mounted root. All six focused native transform
 and quarter-turn hit tests passed, including the prior explicit
 origin cases.
+
+### Optional scale arguments
+
+The unchanged `widgets/transform_test.dart:779` and `:800` reject a
+uniform scale combined with both axis scales and reject a completely
+missing scale. Incular now provides `Transform::try_scale` for
+dynamically supplied arguments. It returns a typed error for those
+invalid combinations and for a uniform scale mixed with either axis
+alone. The existing direct constructors still accept only their
+respective argument lists.
+
+Supplemental Flutter and native cases check that an omitted axis has
+scale 1, the child's layout size remains 150×100, and the visible
+rectangle scales about its center. The checks measure actual mounted
+geometry, not just constructor fields.
