@@ -4,12 +4,10 @@ All eleven original registrations in `widgets/restorable_property_test.dart`
 passed on pinned Flutter. For the dynamic registration at :61 the actual
 reporter title was `RestorableProperty<dynamic> dispatches creation in constructor`.
 
-- :70, :134 and :224 are partial. The native suite exercises a local editor
-  without restoration enabled, persistence across relaunch, a live checkpoint
-  replacement without remounting the field, and an empty rollback which
-  restores the initial value. The Dart originals cover a larger combined
-  fixture including multiple property types and a subclassed value.
-  The native editor, enum and date cases test the types separately.
+- :70 and :134 now compare [the full mounted property set](#mounted-property-types-and-restart).
+- :224 remains partial. Native tests exercise live checkpoint replacement
+  without remounting the editor and an empty rollback to its initial value.
+  They do not yet cover live rollback of the complete property set.
 - :10 now compares [registration-checked reads](#registration-checked-values).
   The legacy detached getter intentionally remains available for local state.
 - :321 and :502 remain partial. Native editing observers persist only when
@@ -75,3 +73,21 @@ This is paired with a language/API difference: Flutter asserts on its
 ordinary getter in debug; the native opt-in getter returns a typed
 lifecycle error in all builds. The existing local getter still works.
 All 38 focused runtime tests and the app facade test passed.
+
+
+## Mounted property types and restart
+
+The exact pinned :70 and :134 tests passed. The native mounted fixtures
+exercise all 16 values together: number (including an int-to-double
+change), scalar primitives, dates, enums, nullable values, a real text
+editing controller and a custom value. With no scope they verify typed
+local values and mounted text/controller updates while the keyed
+message and editor keep their identity. At restart they check that a
+new Application loads the saved values before any frame and that the
+first built and painted view uses the restored text.
+
+The cases are paired with deliberate API differences: the Rust fixtures
+declare explicitly keyed properties instead of a RestorationMixin class,
+use a transparent serde value instead of a Dart subclass, and store UTC
+epoch instants. The restart uses a shared in-memory persistence store,
+not a disk or platform channel test. Both focused Rust cases passed.
