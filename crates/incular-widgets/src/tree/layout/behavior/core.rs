@@ -273,7 +273,7 @@ impl WidgetTree {
                 let mut offsets = ChildOffsets::default();
                 let mut children = children.iter().copied();
                 // The content alone determines the geometry of the proxy box.
-                let child_size = if has_content && let Some(child) = children.next() {
+                let (child_size, baseline) = if has_content && let Some(child) = children.next() {
                     let bounds = match desired {
                         Some(size) if has_paint_child => {
                             Constraints::tight(constraints.constrain(size))
@@ -283,10 +283,14 @@ impl WidgetTree {
                     };
                     self.layout_render(child, bounds)?;
                     offsets.push(Offset::ZERO);
-                    self.render_live(child, "decorated content must remain live").size
+                    let content = self.render_live(child, "decorated content must remain live");
+                    (content.size, content.baseline)
                 } else {
-                    Size::ZERO
+                    (Size::ZERO, None)
                 };
+                // RenderDecoratedBox is a proxy for the content baseline,
+                // not the painter's geometry or a stale removed child.
+                self.render_live_mut(id, "decorated render must remain live").baseline = baseline;
                 let wanted = desired.unwrap_or(child_size);
                 let size = constraints.constrain(Size::new(
                     wanted.width.max(child_size.width),

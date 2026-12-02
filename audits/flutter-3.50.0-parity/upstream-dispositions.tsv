@@ -8612,3 +8612,5 @@ packages/flutter/test/widgets/shrink_wrapping_viewport_test.dart	12	ShrinkWrappi
 packages/flutter/test/widgets/scroll_position_test.dart	168	whether we remember our scroll position	paired-mismatch	upstream-scroll-page-storage.md#returning-to-a-retained-or-unmounted-route
 packages/flutter/test/widgets/accessibility_inspector_test.dart	18	ext.flutter.accessibility.getSemanticsTree	paired-mismatch	upstream-accessibility-inspector.md
 packages/flutter/test/widgets/accessibility_inspector_test.dart	161	ext.flutter.accessibility.getIssuesAndSemanticsTree detects accessibility issues	paired-match	upstream-accessibility-inspector.md
+packages/flutter/test/widgets/baseline_test.dart	43	Chip caches baseline	paired-match	upstream-decorated-baseline-cache.md
+packages/flutter/test/widgets/baseline_test.dart	70	ListTile caches baseline	paired-match	upstream-decorated-baseline-cache.md
