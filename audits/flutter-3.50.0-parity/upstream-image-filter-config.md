@@ -358,3 +358,16 @@ capture and leaves the original four registrations partial. To use
 an existing package configuration, point
 `INCULAR_REFERENCE_PROBE_PROJECT` to a resolved project using the
 pinned checkout for both Flutter packages.
+
+A trial widened the centered stroke mesh by the maximum projected
+pixel radius, then integrated the pixel area in the path shader
+from the fragment's coverage derivatives. On the three unfiltered
+sources, mismatched support in the isolated diagonals fell from
+788/454/699 to 0/0/2, and the axis-aligned rails still matched.
+However, the original unshifted and shifted blur captures got
+worse: visible errors above one level rose from 21,100 to 22,711
+and from 6,114 to 6,479, respectively. Dilation changed from 4,348
+to 4,344 and erosion improved from 4,770 to 3,394. Ideal area
+integration does not reproduce the pinned path edge raster and
+does not improve all the mounted originals. The trial was not
+adopted or counted as a parity fix.
