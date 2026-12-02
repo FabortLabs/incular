@@ -234,6 +234,11 @@ repaint the highlight and never reshape or rerasterize glyphs. Keep the
 optional `SelectionAreaController` when application code needs the copied
 selection.
 
+Low-level paragraph selection commands can target one inline text fragment.
+`SelectionEvent::SelectParagraph` selects the logical paragraph at the
+view-space point except where a WidgetSpan separates fragments. With
+`absorb: true`, it selects the addressed fragment regardless of the point.
+
 ## Opt-in editor and form restoration
 
 Editor restoration is coordinated by the runtime restoration API. A saved

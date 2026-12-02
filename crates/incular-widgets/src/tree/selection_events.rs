@@ -187,6 +187,34 @@ impl WidgetTree {
                     )
                     .then_some(SelectionResult::End);
             }
+            SelectionEvent::SelectParagraph { position, absorb } => {
+                if absorb {
+                    return self
+                        .selectable_text_select(
+                            paragraph,
+                            TextSelection::new(bounds.start, bounds.end),
+                        )
+                        .then_some(SelectionResult::Next);
+                }
+                let logical = self.selectable_text_paragraph_at(paragraph, position)?;
+                let (start, end) = (logical.start(), logical.end());
+                if start < bounds.start && end <= bounds.start {
+                    return Some(SelectionResult::Previous);
+                }
+                if start >= bounds.end && end > bounds.end {
+                    return Some(SelectionResult::Next);
+                }
+                return self
+                    .selectable_text_select(
+                        paragraph,
+                        TextSelection::new(start.max(bounds.start), end.min(bounds.end)),
+                    )
+                    .then_some(if end > bounds.end {
+                        SelectionResult::Next
+                    } else {
+                        SelectionResult::End
+                    });
+            }
             _ => {}
         }
 

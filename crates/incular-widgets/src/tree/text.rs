@@ -2779,6 +2779,21 @@ impl WidgetTree {
         Some(TextSelection::new(start, end))
     }
 
+    pub(super) fn selectable_text_paragraph_at(
+        &self,
+        id: ElementId,
+        point: Offset,
+    ) -> Option<TextSelection> {
+        let (byte, affinity) = self.selectable_text_affinity_position_at(id, point)?;
+        let text = self.selectable_text_value(id)?;
+        let (start, end) = selectable_paragraph_boundary(text, byte, affinity);
+        Some(if byte > end {
+            TextSelection::collapsed(byte)
+        } else {
+            TextSelection::new(start, end)
+        })
+    }
+
     /// Selects a logical paragraph, including its terminating line break.
     #[doc(hidden)]
     pub fn selectable_text_select_paragraph_at(
@@ -2786,10 +2801,7 @@ impl WidgetTree {
         id: ElementId,
         point: Offset,
     ) -> Option<TextSelection> {
-        let (byte, affinity) = self.selectable_text_affinity_position_at(id, point)?;
-        let text = self.selectable_text_value(id)?;
-        let (start, end) = selectable_paragraph_boundary(text, byte, affinity);
-        let selection = TextSelection::new(start, end);
+        let selection = self.selectable_text_paragraph_at(id, point)?;
         self.selectable_text_select(id, selection).then_some(selection)
     }
 

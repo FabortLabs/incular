@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- **Breaking (`widgets`):** `SelectionEvent` includes `SelectParagraph`.
+  Update exhaustive matches to handle the new command. It selects a logical
+  paragraph including its line break, bounded to the addressed text fragment.
+
 - BuildContext can find its effective render object through ordinary
   builder and layout-data wrappers without running another build.
 

@@ -103,3 +103,21 @@ active range for the region; this does not claim a general custom Flutter
 Selectable registrar. These authored comparisons add no registration
 credit.
 Both Flutter probes and 14 focused native tests passed with pinned Ahem.
+
+## Direct paragraph commands
+
+The pinned authored probe dispatches `SelectParagraphSelectionEvent` to real
+registered text fragments. Unlike a direct word event, it replaces an existing
+larger selection. It includes the logical line break. Across a WidgetSpan the
+first fragment selects its own intersection and returns Next; the last
+intersection returns End. A wholly earlier or later paragraph returns Previous
+or Next without mutation. Absorb ignores the hit point, selects the complete
+addressed fragment, and returns Next.
+
+Incular exposes the same direct dispatch outcomes on its retained widgets.
+Its controller still stores one active range; these checks do not claim
+simultaneous independent selections for arbitrary custom fragments. They
+are authored comparisons and add no upstream registration credit.
+
+Both authored Flutter probes passed, as did the unchanged upstream
+backward WidgetSpan drag (:6878) and all 20 focused native checks.

@@ -35,5 +35,12 @@ mixed-font, bidirectional); selection changes repaint highlights without
 reshaping glyphs. Keep a `SelectionAreaController` when application code needs
 the copied selection.
 
+When dispatching directly to a retained paragraph, use
+`SelectionEvent::SelectParagraph { position, absorb: false }` to select the
+logical paragraph at a position in view coordinates, including its line break.
+If you address one inline text fragment, the command does not select text in
+neighboring fragments. Use `absorb: true` to select the entire addressed
+fragment regardless of the position.
+
 Related: [`EditableText`](/docs/api/content/editable-text),
 [`Text`](/docs/api/content/text).

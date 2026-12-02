@@ -61,6 +61,10 @@ pub enum SelectionEvent {
     Clear,
     SelectAll,
     SelectWord { position: Offset },
+    /// Selects the logical paragraph under a point in view coordinates.
+    /// With `absorb`, selects the entire addressed fragment and returns
+    /// `SelectionResult::Next`, irrespective of the point.
+    SelectParagraph { position: Offset, absorb: bool },
     GranularlyExtend {
         forward: bool,
         is_end: bool,
