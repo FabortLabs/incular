@@ -320,7 +320,9 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
                 out.push(editable("borderColor", color_value(border.color)));
             }
             out.push(number("radius", radius.top_left, 0., 200., 1.));
-            summarize_child(&mut out, child);
+            if let Some(child) = child {
+                summarize_child(&mut out, child);
+            }
         }
         WidgetKind::Opacity {
             alpha,

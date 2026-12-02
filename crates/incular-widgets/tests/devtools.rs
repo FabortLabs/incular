@@ -442,3 +442,37 @@ fn inspector_displays_unique_keys_without_aliasing_equal_numeric_values() {
     let numeric = format!("<{}>", key.id());
     assert_eq!(names, [unique.as_str(), numeric.as_str()]);
 }
+
+#[test]
+fn decorated_box_inspector_only_reports_a_child_when_it_exists() {
+    use incular_widgets::{DecoratedBox, Text, TextDirection};
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(DecoratedBox::empty().into()).unwrap();
+    let view = Constraints::tight(Size::new(100., 50.));
+    let child_property = |tree: &WidgetTree| {
+        tree.devtools_node_details(root, dev_id(tree, root), DevWindowId::new(1, 0))
+            .unwrap()
+            .properties
+            .into_iter()
+            .find(|property| property.name == "child")
+            .map(|property| property.value)
+    };
+    tree.layout(view).unwrap();
+    assert_eq!(child_property(&tree), None);
+
+    tree.update(
+        root,
+        DecoratedBox::new(Text::new("live text").text_direction(TextDirection::Ltr)).into(),
+    )
+    .unwrap();
+    tree.layout(view).unwrap();
+    assert_eq!(
+        child_property(&tree),
+        Some(DebugValue::Str("live text".into()))
+    );
+
+    tree.update(root, DecoratedBox::empty().into()).unwrap();
+    tree.layout(view).unwrap();
+    assert_eq!(child_property(&tree), None);
+}

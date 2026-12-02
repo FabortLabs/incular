@@ -87,3 +87,12 @@ All 29 focused native paint, hit, and lifecycle checks passed.
 Five focused Flutter probes and 60 focused Incular decoration, hit,
 image, and lifecycle tests passed. Flutter probes read actual pixels;
 Incular tests inspect painted commands and the live input client.
+
+## Inspector support for optional children
+
+The inspector's property summary still assumed DecoratedBox had a child
+after the widget began supporting an actual absent child. This broke
+the native `devtools` feature at compile time. The inspector now publishes
+the child only when present. A mounted test toggles absent → Text →
+absent and checks all three node-detail replies; all 15 focused DevTools
+checks passed. No upstream registration was added.
