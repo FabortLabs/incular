@@ -105,7 +105,8 @@ pub struct RawImage {
     /// Flutter `alignment`: where a fitted image sits inside its box.
     #[builder(default = AlignmentGeometry::Physical(Alignment::CENTER), setter(into))]
     pub(super) alignment: AlignmentGeometry,
-    /// Flutter `filterQuality`; `None` keeps the default sampling.
+    /// Flutter `filterQuality`; omitted values use Medium, including mipmaps
+    /// when the image is minified.
     #[builder(default, setter(strip_option))]
     pub(super) filter_quality: Option<FilterQuality>,
     #[builder(default)]
@@ -294,7 +295,7 @@ impl From<RawImage> for Widget {
                 repeat: value.repeat,
                 alignment: value.alignment,
                 sampling: value.filter_quality.map_or(
-                    incular_rendering::ImageSampling::Linear,
+                    FilterQuality::Medium.sampling(),
                     FilterQuality::sampling,
                 ),
                 center_slice: value.center_slice,

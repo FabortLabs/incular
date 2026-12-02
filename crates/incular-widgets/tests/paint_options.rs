@@ -1183,7 +1183,7 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
             ImageRepeat::NoRepeat,
             None,
             false,
-            ImageSampling::Linear,
+            ImageSampling::LinearMipmap,
         )
     );
 
@@ -1221,7 +1221,7 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
             ImageRepeat::Repeat,
             Some(center_slice),
             false,
-            ImageSampling::Linear,
+            ImageSampling::MatrixCubic,
         )
     );
     assert!(

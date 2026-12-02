@@ -52,3 +52,37 @@ source rectangle and image identity stay unchanged. Renaming
 only the metadata label leaves the geometry untouched. All 54
 focused image layout and paint checks pass; this authored
 comparison adds no original registration credit.
+
+## Replacement and deferred WGPU snapshots
+
+The three unchanged disposal registrations passed on pinned Flutter.
+The separate [mounted ownership probe](reference-probes/test/raw_image_replacement_ownership_test.dart)
+also reapplies a clone, replaces the red source with blue, clears it,
+and unmounts it. The same RenderImage remains through replacement and
+clearing; its exact Dart wrapper counts drop as the old sources are
+released. Previously materialized red and blue rasters stay unchanged.
+
+Incular's WGPU probe records actual red/blue scenes and checks all 256
+pixels of each one, plus a fully transparent frame after clearing.
+Resubmitting the same asset does not paint or lay out again. Replacing
+and clearing the source do not change its render ID or fixed geometry.
+The old scene is first rasterized after its live tree has been dropped
+and still paints red. Weak handles confirm each decoded allocation
+disappears once its last recorded scene is released, even though the
+GPU upload cache is still alive. This does not emulate the exact Dart
+debug handle-stack API or resurrect an already disposed Rust render;
+the original disposal dispositions remain partial.
+
+## RawImage default minification
+
+Flutter's pinned RawImage and RenderImage default to Medium.
+The new fixture shrinks a 16×16 source to 2×2: the left column in
+both rows is gray 223 with Medium and gray 128 with explicit Low;
+the right column is opaque black in each result. Incular's omitted
+setting previously painted 128, even though the provider-backed Image
+already defaulted to Medium. RawImage now defaults to the same mipmapped
+sampling, while an explicit Low still uses its original bilinear path.
+This is an authored raster regression and does not add a registration.
+
+Both authored Flutter probes, all 54 focused native layout/paint cases,
+and the six WGPU raw/provider image tests passed.
