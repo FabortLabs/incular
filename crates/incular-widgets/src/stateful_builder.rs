@@ -34,9 +34,6 @@ impl Drop for ActiveBuild<'_> {
 impl RetainedState for StatefulBuilderState {
     const DISPOSE_ON_UNMOUNT: bool = true;
     const REBUILD_ON_REACTIVATION: bool = true;
-    // A state setter can invalidate an already mounted descendant. Publish
-    // that dependency change before layout can reuse the descendant's size.
-    const FLUSH_DEPENDENCIES_AFTER_BUILD: bool = true;
 
     fn dispose(&self) {
         self.mounted.set(false);

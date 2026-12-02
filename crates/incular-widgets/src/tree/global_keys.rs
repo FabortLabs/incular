@@ -187,7 +187,7 @@ impl WidgetTree {
         self.element_layout_size(id)
     }
 
-    fn is_inclusive_ancestor(&self, ancestor: ElementId, mut id: ElementId) -> bool {
+    pub(super) fn is_inclusive_ancestor(&self, ancestor: ElementId, mut id: ElementId) -> bool {
         loop {
             if id == ancestor {
                 return true;

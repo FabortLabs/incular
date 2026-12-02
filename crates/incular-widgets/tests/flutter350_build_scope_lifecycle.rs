@@ -367,3 +367,126 @@ fn a_retained_setter_uses_its_new_ancestors_after_a_global_key_move() {
     }
     tree.verify_invariants().unwrap();
 }
+
+#[test]
+fn an_ordinary_builder_can_invalidate_a_retained_descendant_in_the_same_frame() {
+    update_retained_descendant_during_build(false);
+}
+
+#[test]
+fn a_box_layout_builder_can_invalidate_a_retained_descendant_in_the_same_frame() {
+    update_retained_descendant_during_build(true);
+}
+
+fn update_retained_descendant_during_build(constraint_dependent: bool) {
+    use incular_widgets::{LayoutBuilder, SizedBox, internal::Key};
+
+    let child_setter = Saved::default();
+    let updates = Rc::new(Cell::new(0));
+    let width = Rc::new(Cell::new(4));
+    let child = Widget::from(StatefulBuilder::new({
+        let (child_setter, width) = (child_setter.clone(), width.clone());
+        move |_, setter| {
+            child_setter.replace(Some(setter));
+            SizedBox::new().width(width.get() as f32).height(10.).into()
+        }
+    }))
+    .with_key("stateless-descendant");
+    let parent = |do_update: bool| -> Widget {
+        let build = {
+            let (child, child_setter, updates, width) = (
+                child.clone(),
+                child_setter.clone(),
+                updates.clone(),
+                width.clone(),
+            );
+            move || {
+                if do_update && updates.get() == 0 {
+                    let descendant = child_setter.borrow().clone().unwrap();
+                    assert_eq!(
+                        descendant.try_set_state(|| {
+                            updates.set(updates.get() + 1);
+                            width.set(8);
+                        }),
+                        Ok(())
+                    );
+                }
+                child.clone()
+            }
+        };
+        if constraint_dependent {
+            LayoutBuilder::new(move |_, _| build()).into()
+        } else {
+            Builder::new(move |_| build()).into()
+        }
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(host(parent(false))).unwrap();
+    frame(&mut tree);
+    let element = tree
+        .element_with_key(&Key::from("stateless-descendant"))
+        .unwrap();
+    assert_eq!(tree.element_layout_size(element), Some(Size::new(4., 10.)));
+    replace(&mut tree, root, parent(true));
+    assert_eq!(tree.element_layout_size(element), Some(Size::new(8., 10.)));
+    assert_eq!(updates.get(), 1);
+    tree.verify_invariants().unwrap();
+}
+
+#[test]
+fn a_subtree_build_does_not_drain_unrelated_reactive_work() {
+    use incular_core::reactivity::DependencySource;
+    use incular_widgets::{SizedBox, internal::Key};
+
+    let source = DependencySource::default();
+    let width = Rc::new(Cell::new(4));
+    let calls = Rc::new(Cell::new(0));
+    let passive = Widget::from(Builder::new({
+        let (source, width) = (source.clone(), width.clone());
+        move |_| {
+            source.track();
+            SizedBox::new().width(width.get() as f32).height(10.).into()
+        }
+    }))
+    .with_key("reactive-sibling");
+    let tree_description = |active: bool| {
+        Stack::new([
+            Widget::from(Builder::new({
+                let (source, width, calls) = (source.clone(), width.clone(), calls.clone());
+                move |_| {
+                    if active && calls.get() == 0 {
+                        calls.set(1);
+                        width.set(8);
+                        source.notify();
+                    }
+                    Container::new().into()
+                }
+            })),
+            passive.clone(),
+        ])
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(host(tree_description(false))).unwrap();
+    frame(&mut tree);
+    let passive_id = tree
+        .element_with_key(&Key::from("reactive-sibling"))
+        .unwrap();
+    assert_eq!(
+        tree.element_layout_size(passive_id),
+        Some(Size::new(4., 10.))
+    );
+    replace(&mut tree, root, tree_description(true));
+    assert_eq!(calls.get(), 1);
+    assert_eq!(
+        tree.element_layout_size(passive_id),
+        Some(Size::new(4., 10.))
+    );
+    frame(&mut tree);
+    assert_eq!(
+        tree.element_layout_size(passive_id),
+        Some(Size::new(8., 10.))
+    );
+    tree.verify_invariants().unwrap();
+}

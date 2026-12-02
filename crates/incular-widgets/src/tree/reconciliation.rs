@@ -1308,6 +1308,27 @@ impl WidgetTree {
 
     pub(super) fn apply_inherited_invalidations(&mut self) {
         let dirty = self.dependency_root.take_dirty_consumers();
+        self.apply_dirty_consumers(dirty);
+    }
+
+    fn apply_descendant_build_invalidations(&mut self, owner: ElementId) {
+        if !self.dependency_root.has_dirty_consumers() {
+            return;
+        }
+        // A descendant may still be reached in this layout even if its
+        // immutable descriptor did not change. Leave ancestors and unrelated
+        // branches queued for the next normal frame.
+        let dirty = self.dependency_root.take_dirty_consumers_where(|consumer| {
+            self.inherited_consumers
+                .get(&consumer)
+                .is_some_and(|&(target, _)| {
+                    target != owner && self.is_inclusive_ancestor(owner, target)
+                })
+        });
+        self.apply_dirty_consumers(dirty);
+    }
+
+    fn apply_dirty_consumers(&mut self, dirty: Vec<ConsumerId>) {
         for consumer in dirty {
             let Some(&(id, kind)) = self.inherited_consumers.get(&consumer) else {
                 continue;
@@ -3008,6 +3029,8 @@ impl WidgetTree {
         self.replace_layout_builder_child(element_id, child, previous_child_count)?;
         if flush_dependencies {
             self.apply_inherited_invalidations();
+        } else {
+            self.apply_descendant_build_invalidations(element_id);
         }
         if before_layout && self.render_needs_layout(id) == Some(true) {
             self.invalidate_enclosing_sliver_measurement(element_id);

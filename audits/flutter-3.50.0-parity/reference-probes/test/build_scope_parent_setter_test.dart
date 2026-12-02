@@ -148,4 +148,49 @@ void main() {
     expect(siblingBuilds, 1);
     expect(find.text('sibling 0'), findsOneWidget);
   });
+
+  for (final constraintDependent in [false, true]) {
+    final kind = constraintDependent ? 'LayoutBuilder' : 'Builder';
+    testWidgets('$kind may update a retained descendant in the same frame', (
+      WidgetTester tester,
+    ) async {
+      late StateSetter childSetter;
+      var childWidth = 4.0;
+      var updates = 0;
+      const key = Key('stateless descendant');
+      final child = StatefulBuilder(
+        builder: (context, setter) {
+          childSetter = setter;
+          return SizedBox(key: key, width: childWidth, height: 10);
+        },
+      );
+      Widget parent({required bool update}) {
+        Widget build() {
+          if (update && updates == 0) {
+            childSetter(() {
+              updates++;
+              childWidth = 8;
+            });
+          }
+          return child;
+        }
+
+        return Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: constraintDependent
+                ? LayoutBuilder(builder: (context, constraints) => build())
+                : Builder(builder: (context) => build()),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(parent(update: false));
+      expect(tester.getSize(find.byKey(key)), const Size(4, 10));
+      await tester.pumpWidget(parent(update: true));
+      expect(tester.takeException(), isNull);
+      expect(updates, 1);
+      expect(tester.getSize(find.byKey(key)), const Size(8, 10));
+    });
+  }
 }

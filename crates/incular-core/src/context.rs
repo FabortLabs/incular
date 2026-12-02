@@ -1015,6 +1015,20 @@ impl BuildContext {
         self.tracker.take_all_dirty()
     }
 
+    /// Drains only dirty consumers selected by the current build scope.
+    /// The selector must not access this tracker while the drain is active.
+    #[doc(hidden)]
+    pub fn take_dirty_consumers_where(
+        &self,
+        mut keep: impl FnMut(ConsumerId) -> bool,
+    ) -> Vec<ConsumerId> {
+        self.tracker
+            .dirty
+            .borrow_mut()
+            .extract_if(|consumer| keep(*consumer))
+            .collect()
+    }
+
     /// Whether this retained dependency tracker currently has invalidated
     /// consumers. Framework schedulers use this to request a frame without
     /// consuming the identities that reconciliation still needs to drain.

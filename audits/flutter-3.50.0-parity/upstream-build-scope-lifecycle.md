@@ -117,3 +117,23 @@ throws through its widget error hook, while Rust exposes a typed
 return and leaves the caller in control of reporting. Rebuild and
 closure behavior match. This is not a claim of an equivalent
 user-created Dart BuildScope or every layout callback surface.
+
+### Same-frame updates from ordinary box builders
+
+The authored pinned Builder and box LayoutBuilder controls both return
+the identical retained child descriptor. Their setter changes the box
+from 4 to 8 in that frame. The measured ordinary Incular Builder initially
+left width 4, even though its descendant's setter returned success.
+
+The build phase now drains queued dependency changes only for live
+descendants of the actual builder after reconciliation. It uses the same
+retained dependency tracker as the normal frame. Work for a sibling
+published by a Rust reactive source remains queued, and paints on the
+next normal frame rather than being flushed by the unrelated branch.
+Direct parent/sibling setter rejection and keyed handoff checks remain
+unchanged. The separately scoped inherited-model path continues to
+apply its existing notification policy. These authored controls do not
+add original-registration credit.
+
+All five pinned authored probes and 45 focused native reactivity,
+layout-context, inherited-scope and keyed-handoff checks passed.

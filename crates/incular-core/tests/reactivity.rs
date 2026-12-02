@@ -184,3 +184,24 @@ fn retained_inherited_source_stays_subscribed_across_build_and_detaches_on_clear
     source.notify();
     assert!(!context.take_dirty());
 }
+
+#[test]
+fn a_scoped_dirty_drain_leaves_other_consumers_queued() {
+    let root = BuildContext::new();
+    let matching = root.for_related_consumer(incular_core::ConsumerId::new());
+    let source = DependencySource::default();
+    root.build(|_| source.track());
+    matching.build(|_| source.track());
+    source.notify();
+
+    assert!(root.is_dirty());
+    assert!(matching.is_dirty());
+    assert_eq!(
+        root.take_dirty_consumers_where(|owner| owner == matching.consumer_id()),
+        vec![matching.consumer_id()],
+    );
+    assert!(!matching.is_dirty());
+    assert!(root.is_dirty());
+    assert_eq!(root.take_dirty_consumers(), vec![root.consumer_id()]);
+    assert!(!root.has_dirty_consumers());
+}
