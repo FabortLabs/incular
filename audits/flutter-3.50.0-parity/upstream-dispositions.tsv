@@ -8554,3 +8554,13 @@ packages/flutter/test/widgets/tree_shape_test.dart	311	Views can be moved in and
 packages/flutter/test/widgets/tree_shape_test.dart	628	Can move stuff out of a view that is moving itself, stuff ends up before view	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
 packages/flutter/test/widgets/tree_shape_test.dart	700	Can move stuff out of a view that is moving itself, stuff ends up after view	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
 packages/flutter/test/widgets/tree_shape_test.dart	772	Can globalkey move down the tree from a view that is going away	paired-mismatch	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
+packages/flutter/test/widgets/platform_view_test.dart	1750	UiKitView accepts gestures	paired-match	upstream-darwin-platform-view-hit-behavior.md
+packages/flutter/test/widgets/platform_view_test.dart	1778	UiKitView transparent hit test behavior	paired-match	upstream-darwin-platform-view-hit-behavior.md
+packages/flutter/test/widgets/platform_view_test.dart	1823	UiKitView translucent hit test behavior	paired-match	upstream-darwin-platform-view-hit-behavior.md
+packages/flutter/test/widgets/platform_view_test.dart	1868	UiKitView opaque hit test behavior	paired-match	upstream-darwin-platform-view-hit-behavior.md
+packages/flutter/test/widgets/platform_view_test.dart	1908	UiKitView can lose gesture arenas	paired-match	upstream-darwin-platform-view-hit-behavior.md
+packages/flutter/test/widgets/platform_view_test.dart	2626	AppKitView accepts gestures	reference-skipped	upstream-darwin-platform-view-hit-behavior.md
+packages/flutter/test/widgets/platform_view_test.dart	2654	AppKitView transparent hit test behavior	reference-skipped	upstream-darwin-platform-view-hit-behavior.md
+packages/flutter/test/widgets/platform_view_test.dart	2699	AppKitView translucent hit test behavior	reference-skipped	upstream-darwin-platform-view-hit-behavior.md
+packages/flutter/test/widgets/platform_view_test.dart	2744	AppKitView opaque hit test behavior	reference-skipped	upstream-darwin-platform-view-hit-behavior.md
+packages/flutter/test/widgets/platform_view_test.dart	2784	UiKitView can lose gesture arenas	paired-match	upstream-darwin-platform-view-hit-behavior.md
