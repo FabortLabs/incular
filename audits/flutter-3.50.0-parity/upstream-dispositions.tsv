@@ -8395,8 +8395,8 @@ packages/flutter/test/widgets/parent_data_test.dart	291	ParentDataWidget conflic
 packages/flutter/test/widgets/parent_data_test.dart	425	Parent data invalid ancestor	paired-mismatch	upstream-stack-parent-data.md#incorrect-parenting-and-competing-writers
 packages/flutter/test/widgets/build_context_test.dart	9	StatefulWidget BuildContext.mounted	paired-mismatch	upstream-build-context-lifetime.md
 packages/flutter/test/widgets/build_context_test.dart	23	StatelessWidget BuildContext.mounted	paired-mismatch	upstream-build-context-lifetime.md
-packages/flutter/test/widgets/disposable_build_context_test.dart	10	DisposableBuildContext asserts on disposed state	partial-match	upstream-build-context-lifetime.md
-packages/flutter/test/widgets/disposable_build_context_test.dart	33	DisposableBuildContext dispatches memory events	reference-ran-incular-open	upstream-build-context-lifetime.md
+packages/flutter/test/widgets/disposable_build_context_test.dart	10	DisposableBuildContext asserts on disposed state	paired-mismatch	upstream-build-context-lifetime.md
+packages/flutter/test/widgets/disposable_build_context_test.dart	33	DisposableBuildContext dispatches memory events	paired-match	upstream-build-context-lifetime.md
 packages/flutter/test/widgets/async_lifecycle_test.dart	55	async onInit throws FlutterError	partial-match	upstream-build-scope-lifecycle.md
 packages/flutter/test/widgets/async_lifecycle_test.dart	66	async didUpdateWidget throws FlutterError	partial-match	upstream-build-scope-lifecycle.md
 packages/flutter/test/widgets/build_scope_test.dart	134	Legal times for setState	partial-match	upstream-build-scope-lifecycle.md

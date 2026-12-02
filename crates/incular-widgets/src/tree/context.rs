@@ -418,6 +418,76 @@ struct ContextLocation<'a> {
     in_layout_build: bool,
 }
 
+/// A borrowed context could not be recovered from a retained handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DisposableBuildContextError {
+    /// The query supplied a different widget tree.
+    #[error("the supplied widget tree does not own this build context")]
+    WrongTree,
+    /// The element no longer exists in its original tree.
+    #[error("the build context's element is no longer mounted")]
+    Unmounted,
+}
+
+/// A disposable, non-owning identity for one mounted build context.
+///
+/// The handle does not pin the element or its state after unmounting.
+/// It stays on the UI thread, like the tree and its allocation observers.
+#[derive(Debug)]
+pub struct DisposableBuildContext {
+    location: Option<(u64, ElementId)>,
+    _ui_thread: std::marker::PhantomData<Rc<()>>,
+    #[cfg(debug_assertions)]
+    allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+}
+
+impl DisposableBuildContext {
+    fn new(tree: &WidgetTree, element: ElementId) -> Self {
+        Self {
+            location: Some((tree.tree_id(), element)),
+            _ui_thread: std::marker::PhantomData,
+            #[cfg(debug_assertions)]
+            allocation: incular_core::memory::allocations::ObjectLifetime::new_if_observed(
+                "widgets",
+                "DisposableBuildContext",
+            ),
+        }
+    }
+
+    /// Borrows the original element's context for this call only. The
+    /// callback never runs for a stale or explicitly disposed handle.
+    /// Explicit disposal yields `Ok(None)`; passing the wrong tree or
+    /// finding a retired element yields a typed error.
+    pub fn with_context<R>(
+        &self,
+        tree: &WidgetTree,
+        inspect: impl FnOnce(&BuildContext<'_>) -> R,
+    ) -> Result<Option<R>, DisposableBuildContextError> {
+        let Some((owner, element)) = self.location else {
+            return Ok(None);
+        };
+        if tree.tree_id() != owner {
+            return Err(DisposableBuildContextError::WrongTree);
+        }
+        tree.with_element_context(element, inspect)
+            .map(Some)
+            .ok_or(DisposableBuildContextError::Unmounted)
+    }
+
+    /// Clears the handle and ends its tracked lifetime once. Dropping
+    /// the handle without calling this also ends the tracked lifetime.
+    pub fn dispose(&mut self) {
+        self.location = None;
+        #[cfg(debug_assertions)]
+        drop(self.allocation.take());
+    }
+
+    #[must_use]
+    pub const fn is_disposed(&self) -> bool {
+        self.location.is_none()
+    }
+}
+
 pub(crate) type LayoutBuilderCallback = dyn for<'a> Fn(&BuildContext<'a>, Constraints) -> Widget;
 
 impl<'a> BuildContext<'a> {
@@ -462,6 +532,14 @@ impl<'a> BuildContext<'a> {
             #[cfg(debug_assertions)]
             doing_build: false,
         }
+    }
+
+    /// Captures the mounted identity, without keeping its context borrowed.
+    /// Returns none when this context is not associated with an element.
+    #[must_use]
+    pub fn disposable_context(&self) -> Option<DisposableBuildContext> {
+        let location = self.location?;
+        Some(DisposableBuildContext::new(location.tree, location.element))
     }
 
     /// Whether this context is currently executing its widget build callback.

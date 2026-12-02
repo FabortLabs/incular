@@ -463,6 +463,7 @@ pub use painting_effects::{
     lerp_shape_border,
 };
 pub use texture::{Texture, TextureAlreadyRegistered, TextureRegistration, TextureRegistry};
+pub use tree::{DisposableBuildContext, DisposableBuildContextError};
 pub use platform_view::{
     AndroidView, AppKitView, PlatformViewController, PlatformViewCreationParams,
     PlatformViewHitTestBehavior, PlatformViewIdClaimError, PlatformViewLink, PlatformViewPlacement,

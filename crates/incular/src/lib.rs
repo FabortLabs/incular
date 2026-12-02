@@ -258,6 +258,7 @@ pub mod prelude {
     pub use incular_runtime::{
         AccessibilityDiagnostics, Application, ApplicationDiagnostics, ApplicationLifecycle,
         AsyncState, AsyncValue, BudgetStatistics, BuildContext, ClaimedRestorationScope,
+        DisposableBuildContext, DisposableBuildContextError,
         EditingDiagnostics, FileRestorationStore, FocusDiagnostics, FrameHistory, FrameRecord,
         FrameStatistics, GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
         KeyMessageHandlerError, LastWindowPolicy, Memo, NativeOperationCompletionStatus,
