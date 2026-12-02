@@ -7,10 +7,10 @@ Two native layout-edge tests and ten TableBorder tests passed.
 | --- | --- |
 | `non_normalized_constraints_test.dart:38` | Partial. Real retained constraints mapping rejects `minWidth=100, maxWidth=50` before the child gets a layout callback. The structured error identifies the transform and reports non-normalized output. Rust does not append the original Dart RenderFoo stack frame and source location. |
 | `performance_overlay_test.dart:9` | Partial. A dormant mounted overlay has min and max intrinsic height zero at width 100, lays out at zero, and paints no visible rectangle. The active native tools overlay and runtime diagnostics have different sizing; Incular does not expose Flutter's independent stats mask with one intrinsic 80 px row per enabled category. |
-| `table_border_test.dart:114` | Partial. Identical input values are returned unchanged and two absent values stay absent. A TableBorder is a copyable Rust value and does not expose Dart object identity for its lerp result. Adjacent mounted tests verify no unrequested borders and paint only explicit edges. |
+| `table_border_test.dart:114` | Paired. `TableBorder::lerp_ref` returns the exact borrowed shared endpoint, and two absent endpoints stay absent. A pinned authored control also shows that distinct equal input objects interpolate to square corners while returning the original retains its radius. The native control draws both results: only the shared input emits the rounded ring, and absent strokes create no paint. The exact original, authored probe and eleven focused native cases passed. |
 | `dynamic_intrinsics_test.dart:112` | Reference only. Flutter injects an overridable render class returning negative intrinsic extents and its debug protocol reports the violations. Native retained render kinds do not expose a user-overridable RenderBox callback here, so constructor or input validation is not the same case. |
 
-No paired credit added.
+Only the exact table-border registration adds paired credit here.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh

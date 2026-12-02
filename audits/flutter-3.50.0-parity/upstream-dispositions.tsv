@@ -1107,7 +1107,7 @@ packages/flutter/test/rendering/relative_rect_test.dart	49	RelativeRect.intersec
 packages/flutter/test/rendering/relative_rect_test.dart	57	RelativeRect.toRect	paired-match	upstream-relative-rect.md
 packages/flutter/test/rendering/relative_rect_test.dart	62	RelativeRect.toSize	paired-match	upstream-relative-rect.md
 packages/flutter/test/rendering/relative_rect_test.dart	67	RelativeRect.lerp	paired-match	upstream-relative-rect.md
-packages/flutter/test/rendering/relative_rect_test.dart	73	RelativeRect.lerp identical a,b	partial-match	upstream-relative-rect.md
+packages/flutter/test/rendering/relative_rect_test.dart	73	RelativeRect.lerp identical a,b	paired-match	upstream-relative-rect.md
 packages/flutter/test/widgets/positioned_test.dart	12	Positioned constructors	paired-match	upstream-stack.md#directional-positioning-and-empty-parent-data
 packages/flutter/test/widgets/positioned_test.dart	133	Positioned does not crash at zero area	paired-match	upstream-stack.md#directional-positioning-and-empty-parent-data
 packages/flutter/test/rendering/baseline_test.dart	83	RenderFlex and RenderIgnoreBaseline (control test -- with baseline)	paired-match	upstream-ignore-baseline.md#exact-fluttertest-font-offsets
@@ -1521,8 +1521,8 @@ packages/flutter/test/widgets/focus_scope_test.dart	611	Removing a FocusScope re
 packages/flutter/test/painting/linear_border_test.dart	23	LinearBorderEdge defaults	paired-match	upstream-linear-border.md
 packages/flutter/test/painting/linear_border_test.dart	28	LinearBorder defaults	paired-match	upstream-linear-border.md
 packages/flutter/test/painting/linear_border_test.dart	66	LinearBorder copyWith, ==, hashCode	paired-match	upstream-linear-border.md
-packages/flutter/test/painting/linear_border_test.dart	73	LinearBorder lerp identical a,b	partial-match	upstream-linear-border.md
-packages/flutter/test/painting/linear_border_test.dart	79	LinearBorderEdge.lerp identical a,b	partial-match	upstream-linear-border.md
+packages/flutter/test/painting/linear_border_test.dart	73	LinearBorder lerp identical a,b	paired-match	upstream-linear-border.md
+packages/flutter/test/painting/linear_border_test.dart	79	LinearBorderEdge.lerp identical a,b	paired-match	upstream-linear-border.md
 packages/flutter/test/painting/linear_border_test.dart	117	LinearBorder.start()	paired-match	upstream-linear-border.md
 packages/flutter/test/painting/linear_border_test.dart	131	LinearBorder.end()	paired-match	upstream-linear-border.md
 packages/flutter/test/painting/linear_border_test.dart	145	LinearBorder.top()	paired-match	upstream-linear-border.md
@@ -6759,7 +6759,7 @@ packages/flutter/test/rendering/object_test.dart	516	ContainerParentDataMixin as
 packages/flutter/test/rendering/object_test.dart	535	PictureRecorder getter	reference-ran-incular-open	upstream-render-object-lifecycle.md
 packages/flutter/test/rendering/non_normalized_constraints_test.dart	38	Stack parsing in non-normalized constraints error	partial-match	upstream-render-layout-edge-cases.md
 packages/flutter/test/rendering/performance_overlay_test.dart	9	RenderPerformanceOverlay intrinsic height respects optionsMask	partial-match	upstream-render-layout-edge-cases.md
-packages/flutter/test/rendering/table_border_test.dart	114	TableBorder.lerp identical a,b	partial-match	upstream-render-layout-edge-cases.md
+packages/flutter/test/rendering/table_border_test.dart	114	TableBorder.lerp identical a,b	paired-match	upstream-render-layout-edge-cases.md
 packages/flutter/test/rendering/dynamic_intrinsics_test.dart	112	Intrinsic checks are turned on	reference-ran-incular-open	upstream-render-layout-edge-cases.md
 packages/flutter/test/rendering/platform_view_test.dart	228	created callback is reset when controller is changed	partial-match	upstream-render-platform-controller-lifecycle.md
 packages/flutter/test/rendering/platform_view_test.dart	260	render object changed its visual appearance after texture is created	partial-match	upstream-render-platform-controller-lifecycle.md

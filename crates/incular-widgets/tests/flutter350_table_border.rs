@@ -1,4 +1,6 @@
 //! Flutter 3.50 TableBorder construction, interpolation and paint order.
+use std::{borrow::Cow, ptr};
+
 use incular_config::EdgeInsets;
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{Brush, Canvas, FillRule, PaintCommand};
@@ -7,6 +9,44 @@ use incular_widgets::{BorderRadius, BorderSide, BorderStyle, Radius, TableBorder
 const BLUE: Color = Color::rgba(0, 0, 255, 255);
 const RED: Color = Color::rgba(255, 0, 0, 255);
 const GREEN: Color = Color::rgba(0, 255, 0, 255);
+
+#[test]
+fn identity_aware_interpolation_retains_radius_only_for_the_same_table_border() {
+    assert!(TableBorder::lerp_ref(None, None, 0.).is_none());
+    let empty = TableBorder::default();
+    assert!(
+        matches!(TableBorder::lerp_ref(Some(&empty), Some(&empty), 0.5), Some(Cow::Borrowed(value)) if ptr::eq(value, &empty))
+    );
+
+    let radius = BorderRadius::all(Radius::circular(8.));
+    let square = TableBorder::symmetric(BorderSide::NONE, BorderSide::solid(BLUE, 2.));
+    let rounded = square.border_radius(radius);
+    let equal = std::hint::black_box(rounded);
+    let same = TableBorder::lerp_ref(Some(&rounded), Some(&rounded), 0.5).unwrap();
+    let separate = TableBorder::lerp_ref(Some(&rounded), Some(&equal), 0.5).unwrap();
+    assert!(matches!(&same, Cow::Borrowed(value) if ptr::eq(*value, &rounded)));
+    assert_eq!(same.border_radius, radius);
+    assert_eq!(separate, Cow::Owned(square));
+
+    let draw = |border: TableBorder| {
+        let mut canvas = Canvas::default();
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(80., 50.));
+        border.paint(&mut canvas, bounds, &[10.], &[12.]);
+        canvas.finish()
+    };
+    let round = draw(*same);
+    assert!(matches!(
+        round.commands(),
+        [PaintCommand::FillPath {
+            brush: Brush::Solid(BLUE),
+            fill_rule: FillRule::EvenOdd,
+            ..
+        }]
+    ));
+    assert_ne!(round.commands(), draw(*separate).commands());
+    assert_eq!(draw(*separate).commands(), draw(square).commands());
+    assert!(draw(empty).commands().is_empty());
+}
 
 #[test]
 fn standard_constructors_and_dimensions_describe_all_six_sides() {

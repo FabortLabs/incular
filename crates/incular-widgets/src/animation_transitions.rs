@@ -183,6 +183,17 @@ impl RelativeRect {
             (Some(begin), Some(end)) => Some(begin.lerp(&end, t)),
         }
     }
+
+    /// Preserves the original reference when both endpoints are the same
+    /// instance. Other inputs use the ordinary nullable interpolation.
+    #[must_use]
+    pub fn lerp_ref<'a>(
+        begin: Option<&'a Self>,
+        end: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        crate::painting_effects::lerp_borrowed(begin, end, t, Self::lerp_optional)
+    }
 }
 
 impl Lerp for RelativeRect {

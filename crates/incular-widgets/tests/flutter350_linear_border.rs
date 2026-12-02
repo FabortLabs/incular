@@ -1,9 +1,11 @@
 //! Flutter 3.50 painting/linear_border_test.dart defaults and actual painted edges.
 
+use std::{borrow::Cow, ptr, rc::Rc};
+
 use incular_config::{EdgeInsets, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{Brush, Canvas, FillRule, PaintCommand};
-use incular_widgets::{BorderSide, LinearBorder, LinearBorderEdge, ShapeBorder};
+use incular_widgets::{BorderSide, LinearBorder, LinearBorderEdge, ShapeBorder, lerp_shape_border};
 
 const SIDE_COLOR: Color = Color::rgba(0, 255, 0, 15);
 const SIDE: BorderSide = BorderSide::solid(SIDE_COLOR, 4.);
@@ -16,6 +18,35 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 fn default_border_edge_has_full_size_and_center_alignment() {
     let edge = LinearBorderEdge::default();
     assert_eq!((edge.size, edge.alignment), (1., 0.));
+}
+
+#[test]
+fn outline_and_edge_lerp_retain_the_exact_shared_inputs() {
+    assert!(lerp_shape_border(None, None, 0.).is_none());
+    let border: Rc<dyn ShapeBorder> = Rc::new(LinearBorder::NONE);
+    let same = lerp_shape_border(Some(&border), Some(&border), 0.5).unwrap();
+    assert!(Rc::ptr_eq(&border, &same));
+    let mut canvas = Canvas::default();
+    same.paint(&mut canvas, rect(0., 0., 30., 20.));
+    assert!(canvas.finish().commands().is_empty());
+
+    assert!(LinearBorderEdge::lerp_ref(None, None, 0.).is_none());
+    let edge = LinearBorderEdge::default();
+    let duplicate = std::hint::black_box(edge);
+    let Some(Cow::Borrowed(same)) = LinearBorderEdge::lerp_ref(Some(&edge), Some(&edge), 0.5)
+    else {
+        panic!("shared edge must be borrowed");
+    };
+    assert!(ptr::eq(same, &edge));
+    assert!(
+        matches!(LinearBorderEdge::lerp_ref(Some(&edge), Some(&duplicate), 0.5), Some(Cow::Owned(value)) if value == edge)
+    );
+    assert_eq!(
+        LinearBorderEdge::lerp_ref(None, Some(&edge), 0.25)
+            .unwrap()
+            .into_owned(),
+        LinearBorderEdge::new(0.25, 0.)
+    );
 }
 
 #[test]

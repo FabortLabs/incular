@@ -11,9 +11,12 @@ stroke or introducing an extra paint command.
 
 Seven upstream registrations are paired: `:23` and `:28` defaults,
 `:66` copy/equality/equal hashes, and `:117`, `:131`, `:145`, `:154`
-drawn edges. Raw hash numbers are runtime-specific. `:73` and `:79`
-are partial: both-null and equal-value cases pass, but Rust's Copy
-types cannot expose the Dart object-identity assertion.
+drawn edges. Raw hash numbers are runtime-specific. `:73` and `:79` now
+also pair. `lerp_shape_border` retains the shared outline allocation and
+the default outline paints nothing. `LinearBorderEdge::lerp_ref` retains
+the shared edge reference rather than copying it. Distinct equal edge
+values still return owned data, and both APIs return no value for two
+absent endpoints. Both exact originals and fourteen native cases passed.
 
 Three authored Flutter controls confirm scaling clears selected edges,
 a selected solid zero-width side is a hairline, and invalid relative

@@ -1,6 +1,6 @@
 //! Physical outer sides and internal dividers for a table grid.
 
-use std::{fmt, sync::Arc};
+use std::{borrow::Cow, fmt, sync::Arc};
 
 use incular_config::EdgeInsets;
 use incular_core::{Lerp, Offset, Rect};
@@ -107,10 +107,26 @@ impl TableBorder {
     }
 
     /// Interpolates all six sides, treating an absent endpoint as no border.
+    /// This value API preserves equal inputs; use [`Self::lerp_ref`] to
+    /// distinguish identical references from distinct equal values.
     #[must_use]
     pub fn lerp(a: Option<Self>, b: Option<Self>, t: f32) -> Option<Self> {
+        if a == b {
+            return a;
+        }
+        Self::lerp_distinct(a, b, t)
+    }
+
+    /// Borrows the same endpoint unchanged. Interpolating distinct
+    /// instances resets the corner radius, even when their values compare
+    /// equal, just as Flutter's identity-aware interpolation does.
+    #[must_use]
+    pub fn lerp_ref<'a>(a: Option<&'a Self>, b: Option<&'a Self>, t: f32) -> Option<Cow<'a, Self>> {
+        super::lerp_borrowed(a, b, t, Self::lerp_distinct)
+    }
+
+    fn lerp_distinct(a: Option<Self>, b: Option<Self>, t: f32) -> Option<Self> {
         match (a, b) {
-            (a, b) if a == b => a,
             (None, b) => b.map(|b| b.scale(t)),
             (a, None) => a.map(|a| a.scale(1. - t)),
             (Some(a), Some(b)) => Some(Self {

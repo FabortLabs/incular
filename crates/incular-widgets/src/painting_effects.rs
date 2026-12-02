@@ -62,7 +62,7 @@ pub use shape_decoration::{AlignedShapeGradient, DecoratedShapeBox, ShapeBorderC
 
 // Retain the input allocation when static nullable interpolation was
 // called with two references to the same value.
-fn lerp_borrowed<'a, T: Copy>(
+pub(super) fn lerp_borrowed<'a, T: Copy>(
     begin: Option<&'a T>,
     end: Option<&'a T>,
     t: f32,

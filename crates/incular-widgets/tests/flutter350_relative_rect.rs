@@ -1,3 +1,5 @@
+use std::{borrow::Cow, ptr};
+
 use incular_core::{Lerp, Offset, Rect, Size};
 use incular_widgets::RelativeRect;
 
@@ -12,6 +14,25 @@ fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
 }
 
 const INSETS: RelativeRect = RelativeRect::from_ltrb(10., 20., 30., 40.);
+
+#[test]
+fn interpolation_retains_the_exact_shared_rect_reference() {
+    assert!(RelativeRect::lerp_ref(None, None, 0.).is_none());
+    let fill = RelativeRect::FILL;
+    let duplicate = std::hint::black_box(fill);
+    let Some(Cow::Borrowed(same)) = RelativeRect::lerp_ref(Some(&fill), Some(&fill), 0.5) else {
+        panic!("the same fill reference must be preserved");
+    };
+    assert!(ptr::eq(same, &fill));
+    assert!(
+        matches!(RelativeRect::lerp_ref(Some(&fill), Some(&duplicate), 0.5), Some(Cow::Owned(value)) if value == fill)
+    );
+    let half = RelativeRect::lerp_ref(None, Some(&INSETS), 0.5).unwrap();
+    assert_eq!(
+        half.to_rect(rect(0., 0., 80., 160.)),
+        rect(5., 10., 65., 140.)
+    );
+}
 
 #[test]
 fn to_rect_uses_container_local_coordinates() {

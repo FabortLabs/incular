@@ -4,6 +4,7 @@
 //! beveled, continuous and linear borders.
 
 use std::{
+    borrow::Cow,
     f64::consts::PI,
     hash::{Hash, Hasher},
     rc::Rc,
@@ -2426,6 +2427,13 @@ impl LinearBorderEdge {
             a.size + (b.size - a.size) * t,
             a.alignment + (b.alignment - a.alignment) * t,
         ))
+    }
+
+    /// Preserves the original reference when both endpoints are the same
+    /// instance. Otherwise the result is owned.
+    #[must_use]
+    pub fn lerp_ref<'a>(a: Option<&'a Self>, b: Option<&'a Self>, t: f32) -> Option<Cow<'a, Self>> {
+        super::lerp_borrowed(a, b, t, Self::lerp)
     }
 }
 
