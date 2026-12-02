@@ -112,7 +112,7 @@ fn sensitive_content_under_center_can_lay_out_and_paint_at_zero_area() {
 fn supported_policy_window(
     policy: Signal<ContentSensitivity>,
 ) -> (Application, MemoryContentSensitivityBackend) {
-    let mut app = Application::new(move |_| {
+    let app = Application::new(move |_| {
         Builder::new({
             let policy = policy.clone();
             move |_| SensitiveContent::with_sensitivity(policy.get(), child()).into()
@@ -120,6 +120,12 @@ fn supported_policy_window(
         .into()
     })
     .unwrap();
+    configure_supported_policy_window(app)
+}
+
+fn configure_supported_policy_window(
+    mut app: Application,
+) -> (Application, MemoryContentSensitivityBackend) {
     let window = app.primary_window();
     let mut caps = PlatformCapabilities::default();
     caps.window.content_sensitivity = CapabilitySupport::Supported;
@@ -334,4 +340,52 @@ fn acknowledgement_is_bound_to_the_original_window_generation() {
         acknowledge(&mut app, &request, Ok(())),
         NativeOperationCompletionStatus::UnknownRequest,
     );
+}
+
+/// sensitive_content_host_test.dart:2123 and :2146. The weaker outer
+/// scope registers first, but its protected inner child is not shown until
+/// the inner scope's own (more protective) operation is acknowledged.
+#[test]
+fn nested_sensitive_scopes_register_in_order_without_early_text() {
+    use ContentSensitivity::{AutoSensitive, NotSensitive, Sensitive};
+    for inner in [Sensitive, AutoSensitive] {
+        let app = Application::new(move |_| {
+            SensitiveContent::with_sensitivity(
+                NotSensitive,
+                SensitiveContent::with_sensitivity(inner, child()),
+            )
+            .into()
+        })
+        .unwrap();
+        let (mut app, mut backend) = configure_supported_policy_window(app);
+        let window = app.primary_window();
+
+        assert!(!display_list_paints_text(&pump(&mut app)));
+        let outer = one_request(&mut app, NotSensitive);
+        assert_eq!(backend.current(), AutoSensitive);
+        backend.apply(NotSensitive);
+        assert_eq!(
+            acknowledge(&mut app, &outer, Ok(())),
+            NativeOperationCompletionStatus::Completed
+        );
+
+        assert!(!display_list_paints_text(&pump(&mut app)));
+        let child_request = one_request(&mut app, inner);
+        assert_eq!(backend.current(), NotSensitive);
+        assert_eq!(
+            app.window_diagnostics(window).unwrap().content_sensitivity,
+            inner
+        );
+        assert!(!display_list_paints_text(&pump(&mut app)));
+        assert!(native_requests(&mut app).is_empty());
+
+        backend.apply(inner);
+        assert_eq!(
+            acknowledge(&mut app, &child_request, Ok(())),
+            NativeOperationCompletionStatus::Completed
+        );
+        assert!(display_list_paints_text(&pump(&mut app)));
+        assert_eq!(backend.current(), inner);
+        assert!(native_requests(&mut app).is_empty());
+    }
 }

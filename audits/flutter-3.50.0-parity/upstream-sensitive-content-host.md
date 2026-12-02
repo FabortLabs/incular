@@ -16,9 +16,8 @@ establish OS screenshot, screen recording, or Android API behavior.
 - Lines 2060, 2079, 2101: nested requests aggregate across ancestors. Line 2060
   actually mounts the sensitive parent outside the automatic child, despite
   its upstream description.
-- Lines 2123 and 2146: final nested policies agree, but Flutter temporarily
-  sends `notSensitive` before its inner child registers. Incular resolves the
-  subtree atomically and avoids that weaker transient command; marked partial.
+- Lines 2123 and 2146: both requests now match on a supporting host. See
+  [Managed nested registration](#managed-nested-registration) below.
 - Line 2037: the upstream disjunction exits its loop before mounting anything.
   Independent native probes cover three concrete settings but the vacuous
   source registration is not counted as paired.
@@ -73,3 +72,14 @@ an outstanding downgrade. A potential unacknowledged downgrade constrains
 the safe policy without being mistaken for acknowledgement of that
 downgrade. Both the initial and changed policy now match the corresponding
 pinned Flutter behavior.
+
+## Managed nested registration
+
+Both unchanged pinned cases (:2123, :2146) passed. Beginning with an
+AutoSensitive native window, a NotSensitive outer scope registers and
+waits before its inner scope is built. The inner scope then independently
+applies either Sensitive or AutoSensitive. In both variants the native
+request order exactly matches the originals. The child glyphs are absent
+from both pending frames and appear only after the inner reply. Neither
+callback emits a duplicate request. The non-supporting path still resolves
+mounted policies without waiting for native protection it cannot provide.
