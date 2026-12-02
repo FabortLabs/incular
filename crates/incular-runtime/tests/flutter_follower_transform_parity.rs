@@ -459,3 +459,78 @@ fn a_follower_cannot_read_an_anchor_from_an_independent_runtime() {
         assert_ne!(tree.hit_test(Offset::new(45., 20.)), Some(renderer));
     }
 }
+
+#[test]
+fn a_link_can_move_between_retained_parent_and_child_leaders() {
+    use incular_config::EdgeInsets;
+
+    const OUTER: u64 = 71;
+    const INNER: u64 = 72;
+
+    let moving = LayerLink::new();
+    let spare_outer = LayerLink::new();
+    let spare_inner = LayerLink::new();
+    let scene = |to_inner| {
+        let inner = CompositedTransformTarget::new(
+            if to_inner {
+                moving.clone()
+            } else {
+                spare_inner.clone()
+            },
+            SizedBox::square(20.),
+        );
+        let outer = CompositedTransformTarget::new(
+            if to_inner {
+                spare_outer.clone()
+            } else {
+                moving.clone()
+            },
+            Padding::new(
+                EdgeInsets::only(24., 18., 21., 12.),
+                Widget::from(inner).with_key(INNER),
+            ),
+        );
+        let marker = Widget::box_(Size::new(8., 8.), MARKER).with_key(FOLLOWER);
+        let follower =
+            CompositedTransformFollower::new(moving.clone(), marker).show_when_unlinked(false);
+        Stack::new([
+            Positioned::new(Widget::from(outer).with_key(OUTER))
+                .left(30.)
+                .top(40.),
+            Positioned::new(follower).left(80.).top(70.),
+        ])
+        .into()
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let mut retained = None;
+    for (index, (to_inner, x, y, leader_size)) in [
+        (false, 30., 40., Size::new(65., 50.)),
+        (true, 54., 58., Size::new(20., 20.)),
+        (false, 30., 40., Size::new(65., 50.)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index != 0 {
+            runtime
+                .schedule_update(runtime.tree().root().unwrap(), scene(to_inner))
+                .unwrap();
+        }
+        let (frame, _) = runtime
+            .run_frame(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        let tree = runtime.tree();
+        let elements =
+            [OUTER, INNER, FOLLOWER].map(|key| tree.element_with_key(&Key::from(key)).unwrap());
+        assert_eq!(*retained.get_or_insert(elements), elements);
+        assert_eq!(moving.leader_size(), Some(leader_size));
+        assert_eq!(spare_outer.is_linked(), to_inner);
+        assert_eq!(spare_inner.is_linked(), !to_inner);
+        assert_eq!(painted_marker(&frame), rect(x, y, 8., 8.));
+        assert_eq!(tree.element_bounds(elements[2]), Some(rect(x, y, 8., 8.)));
+        assert_eq!(
+            tree.hit_test(Offset::new(x + 4., y + 4.)),
+            tree.render_id(elements[2])
+        );
+    }
+}
