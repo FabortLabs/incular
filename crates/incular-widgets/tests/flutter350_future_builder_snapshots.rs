@@ -173,3 +173,150 @@ fn reconfiguration_keeps_the_initial_data_of_the_existing_builder() {
         Snapshot::with_data(ConnectionState::Waiting, "I")
     );
 }
+
+type DebugErrors = Rc<RefCell<Vec<(&'static str, String)>>>;
+
+fn observed_future(future: Future, snapshots: &Snapshots, errors: &DebugErrors) -> Widget {
+    let snapshots = snapshots.clone();
+    let errors = errors.clone();
+    FutureBuilder::new(Some(future), move |_, snapshot| {
+        snapshots.borrow_mut().push(snapshot.clone());
+        SizedBox::shrink()
+    })
+    .on_debug_error(move |error, trace| errors.borrow_mut().push((*error, trace.to_owned())))
+    .into()
+}
+
+#[test]
+fn failed_future_reports_the_original_error_without_consuming_its_snapshot() {
+    let (future, finish) = Future::pending();
+    let mut tree = WidgetTree::new();
+    let snapshots = Snapshots::default();
+    let errors = DebugErrors::default();
+    let replacement_errors = DebugErrors::default();
+    let bounds = Constraints::tight(Size::new(100., 100.));
+    let id = tree
+        .mount(observed_future(future.clone(), &snapshots, &errors))
+        .unwrap();
+    tree.layout(bounds).unwrap();
+    assert_eq!(snapshots.borrow().last(), Some(&Snapshot::waiting()));
+    tree.update(
+        id,
+        observed_future(future.clone(), &snapshots, &replacement_errors),
+    )
+    .unwrap();
+    tree.layout(bounds).unwrap();
+    assert!(finish.complete_error_with_stack_trace("bad", "original stack"));
+    assert_eq!(snapshots.borrow().last(), Some(&Snapshot::waiting()));
+    assert!(errors.borrow().is_empty());
+    let expected = if cfg!(debug_assertions) {
+        vec![("bad", "original stack".to_owned())]
+    } else {
+        vec![]
+    };
+    assert_eq!(*replacement_errors.borrow(), expected);
+
+    tree.layout(bounds).unwrap();
+    assert_eq!(
+        snapshots.borrow().last(),
+        Some(&Snapshot::with_error_and_stack_trace(
+            ConnectionState::Done,
+            "bad",
+            "original stack"
+        ))
+    );
+    tree.update(id, observed_future(future, &snapshots, &replacement_errors))
+        .unwrap();
+    tree.layout(bounds).unwrap();
+    assert_eq!(
+        *replacement_errors.borrow(),
+        expected,
+        "rebinding does not replay the error"
+    );
+}
+
+#[test]
+fn debug_observation_is_scoped_to_the_mounted_future() {
+    use incular_widgets::Center;
+
+    let (old, finish_old) = Future::pending();
+    let (current, finish_current) = Future::pending();
+    let mut tree = WidgetTree::new();
+    let snapshots = Snapshots::default();
+    let errors = DebugErrors::default();
+    let bounds = Constraints::tight(Size::new(100., 100.));
+    let old_child = observed_future(old, &snapshots, &errors);
+    let current_child = observed_future(current, &snapshots, &errors);
+    let root = tree.mount(Center::new(old_child.clone()).into()).unwrap();
+    tree.layout(bounds).unwrap();
+
+    tree.update(root, Center::new(current_child.clone()).into())
+        .unwrap();
+    tree.layout(bounds).unwrap();
+    assert!(finish_old.complete_error("superseded"));
+    assert!(errors.borrow().is_empty());
+
+    tree.update(root, Center::new(SizedBox::shrink()).into())
+        .unwrap();
+    tree.layout(bounds).unwrap();
+    assert!(finish_current.complete_error("unmounted"));
+    assert!(errors.borrow().is_empty());
+
+    let ready = Future::error("ready");
+    tree.update(
+        root,
+        Center::new(observed_future(ready, &snapshots, &errors)).into(),
+    )
+    .unwrap();
+    tree.layout(bounds).unwrap();
+    assert_eq!(
+        snapshots.borrow().last(),
+        Some(&Snapshot::with_error(ConnectionState::Done, "ready"))
+    );
+    let expected = if cfg!(debug_assertions) {
+        vec![("ready", String::new())]
+    } else {
+        vec![]
+    };
+    assert_eq!(*errors.borrow(), expected);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_panicking_debug_observer_does_not_block_the_other_builders() {
+    use incular_core::FlutterError;
+    use incular_widgets::Stack;
+
+    let (future, finish) = Future::pending();
+    let snapshots = Snapshots::default();
+    let errors = DebugErrors::default();
+    let panicking = FutureBuilder::new(Some(future.clone()), |_, _| SizedBox::shrink())
+        .on_debug_error(|_, _| panic!("debug observer failed"));
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Stack::new([
+            Widget::from(panicking),
+            observed_future(future, &snapshots, &errors),
+        ])
+        .into(),
+    )
+    .unwrap();
+    let bounds = Constraints::tight(Size::new(100., 100.));
+    tree.layout(bounds).unwrap();
+    let reported = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reported = reported.clone();
+            move |details| reported.borrow_mut().push(details.to_string())
+        },
+        || assert!(finish.complete_error("bad")),
+    );
+    assert_eq!(reported.borrow().len(), 1);
+    assert!(reported.borrow()[0].contains("debug observer failed"));
+    assert_eq!(*errors.borrow(), [("bad", String::new())]);
+    tree.layout(bounds).unwrap();
+    assert_eq!(
+        snapshots.borrow().last(),
+        Some(&Snapshot::with_error(ConnectionState::Done, "bad"))
+    );
+}

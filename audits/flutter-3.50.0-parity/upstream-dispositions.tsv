@@ -8285,7 +8285,7 @@ packages/flutter/test/widgets/route_notification_messages_test.dart	254	Platform
 packages/flutter/test/widgets/async_test.dart	67	FutureBuilder	paired-match	upstream-async-builder-snapshots.md#delivering-a-completed-future-and-an-iterable-stream
 packages/flutter/test/widgets/async_test.dart	73	StreamBuilder	paired-match	upstream-async-builder-snapshots.md#delivering-a-completed-future-and-an-iterable-stream
 packages/flutter/test/widgets/async_test.dart	82	StreamFold	paired-match	upstream-async-builder-snapshots.md#delivering-a-completed-future-and-an-iterable-stream
-packages/flutter/test/widgets/async_test.dart	235	debugRethrowError rethrows caught error	reference-ran-incular-open	upstream-async-builder-snapshots.md#delivering-a-completed-future-and-an-iterable-stream
+packages/flutter/test/widgets/async_test.dart	235	debugRethrowError rethrows caught error	paired-mismatch	upstream-async-builder-snapshots.md#debug-observation-of-a-failed-future
 packages/flutter/test/widgets/platform_view_test.dart	1547	Create UIView	paired-match	upstream-darwin-platform-view-hosts.md
 packages/flutter/test/widgets/platform_view_test.dart	1568	UiKitView reports error when creation fails	paired-match	upstream-darwin-platform-view-hosts.md#creation-failure-reporting
 packages/flutter/test/widgets/platform_view_test.dart	1611	Change UIView view type	paired-match	upstream-darwin-platform-view-hosts.md

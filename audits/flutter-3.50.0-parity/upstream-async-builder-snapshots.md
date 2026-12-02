@@ -80,6 +80,20 @@ custom StreamBuilderBase retains both values in order, along with the
 initial connection and final done event. All nine focused
 `flutter350_stream_builder_snapshots` tests passed.
 
-The separate :235 reference also passed, but the Rust future smoke
-fixture does not implement or test Flutter's global debugRethrowError
-switch or its error-zone delivery. That case remains open.
+## Debug observation of a failed future
+
+The unchanged :235 reference passed: with `FutureBuilder.debugRethrowError`
+enabled, Dart's guarded zone catches the pending future's original
+`bad` error. Native `FutureBuilder::on_debug_error` is opt-in per
+mounted builder in debug builds. It receives the original typed error
+and trace at completion, while the next layout still receives the
+same error and trace in its Done snapshot. Replacing the handler for
+the same future does not replay the error. Replacing the future or
+unmounting the builder revokes pending observation, even if its old
+descriptor is retained by the caller. An already-completed future
+reports at attachment, and an observer panic is reported without
+blocking another builder observing that future.
+
+This is a paired mismatch: the Rust hook does not rethrow through a
+process-wide switch or a Dart asynchronous error zone. It is disabled
+in release builds. The three focused async targets passed 32 tests.

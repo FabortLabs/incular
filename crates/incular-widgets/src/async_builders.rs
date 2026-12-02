@@ -409,7 +409,12 @@ pub struct FutureBuilder<T, E> {
     future: Option<UiFuture<T, E>>,
     initial_data: Option<T>,
     builder: AsyncWidgetBuilder<T, E>,
+    #[cfg(debug_assertions)]
+    debug_error: Option<Rc<FutureErrorObserver<E>>>,
 }
+
+#[cfg(debug_assertions)]
+type FutureErrorObserver<E> = dyn Fn(&E, &str);
 
 /// Builds a widget from the latest [`AsyncSnapshot`].
 pub type AsyncWidgetBuilder<T, E> =
@@ -424,7 +429,32 @@ impl<T: Clone + 'static, E: Clone + 'static> FutureBuilder<T, E> {
         Self {
             future,
             initial_data: None,
+            #[cfg(debug_assertions)]
+            debug_error: None,
             builder: Rc::new(move |context, snapshot| builder(context, snapshot).into()),
+        }
+    }
+
+    /// In debug builds, observes the original error and trace from the
+    /// current future without consuming its error snapshot.
+    ///
+    /// Pending futures report at completion; completed futures report on
+    /// attachment. Replacing the future or unmounting cancels a pending
+    /// observation. This is a typed per-builder hook, unlike Flutter's
+    /// global rethrow switch. Release builds ignore the observer.
+    #[must_use]
+    pub fn on_debug_error(self, observer: impl Fn(&E, &str) + 'static) -> Self {
+        #[cfg(debug_assertions)]
+        {
+            Self {
+                debug_error: Some(Rc::new(observer)),
+                ..self
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            drop(observer);
+            self
         }
     }
 
@@ -440,13 +470,92 @@ struct FutureBuilderState<T, E> {
     /// The future the snapshot follows, Flutter's `_activeCallbackIdentity`.
     future: RefCell<Option<UiFuture<T, E>>>,
     snapshot: RefCell<Option<Rc<AsyncSnapshot<T, E>>>>,
+    #[cfg(debug_assertions)]
+    debug_binding: RefCell<Option<DebugFutureBinding<T, E>>>,
+}
+
+#[cfg(debug_assertions)]
+struct DebugFutureBinding<T, E> {
+    future: UiFuture<T, E>,
+    observer: Rc<RefCell<Rc<FutureErrorObserver<E>>>>,
+    subscription: Option<UiFutureSubscription<T, E>>,
 }
 
 impl<T: 'static, E: 'static> RetainedState for FutureBuilderState<T, E> {
+    #[cfg(debug_assertions)]
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    #[cfg(debug_assertions)]
+    fn dispose(&self) {
+        let binding = self.debug_binding.borrow_mut().take();
+        drop(binding);
+    }
+
     fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
 }
 
 impl<T: Clone + 'static, E: Clone + 'static> FutureBuilderState<T, E> {
+    #[cfg(debug_assertions)]
+    fn bind_debug_error(&self, config: &FutureBuilder<T, E>) {
+        use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let (Some(future), Some(observer)) = (&config.future, &config.debug_error) else {
+            self.dispose();
+            return;
+        };
+        let existing = self
+            .debug_binding
+            .borrow()
+            .as_ref()
+            .filter(|binding| &binding.future == future)
+            .map(|binding| binding.observer.clone());
+        if let Some(existing) = existing {
+            let previous = existing.replace(observer.clone());
+            drop(previous);
+            return;
+        }
+
+        let observer = Rc::new(RefCell::new(observer.clone()));
+        let weak = Rc::downgrade(&observer);
+        let previous = self.debug_binding.borrow_mut().replace(DebugFutureBinding {
+            future: future.clone(),
+            observer,
+            subscription: None,
+        });
+        drop(previous);
+        let observed = weak.clone();
+        let subscription = future.listen_once_completion(move |completion| {
+            // A different completion listener can remove this observer even
+            // after the future takes ownership of the dispatch list.
+            let (Err(error), Some(observer)) = (completion.outcome, weak.upgrade()) else {
+                return;
+            };
+            let callback = observer.borrow().clone();
+            drop(observer);
+            let trace = completion.stack_trace.as_deref().unwrap_or_default();
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| callback(&error, trace))) {
+                let message = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("FutureBuilder debug error observer panicked");
+                FlutterError::report_error(
+                    &FlutterErrorDetails::new(message)
+                        .library("widgets library")
+                        .context(ErrorDescription::new(
+                            "while dispatching a FutureBuilder debug error",
+                        )),
+                );
+            }
+        });
+        if let Some(binding) = self.debug_binding.borrow_mut().as_mut()
+            && observed.as_ptr() == Rc::as_ptr(&binding.observer)
+        {
+            binding.subscription = subscription;
+        }
+    }
+
     fn snapshot(&self, config: &FutureBuilder<T, E>) -> Rc<AsyncSnapshot<T, E>> {
         let mut snapshot = self.snapshot.borrow_mut();
         let current = snapshot.take().map_or_else(
@@ -484,10 +593,15 @@ impl<T: Clone + 'static, E: Clone + 'static> FutureBuilderState<T, E> {
             && current.connection_state == ConnectionState::Waiting
         {
             match future.completion() {
-                Some(FutureCompletion { outcome: Ok(data), .. }) => {
+                Some(FutureCompletion {
+                    outcome: Ok(data), ..
+                }) => {
                     current = AsyncSnapshot::with_data(ConnectionState::Done, data);
                 }
-                Some(FutureCompletion { outcome: Err(error), stack_trace }) => {
+                Some(FutureCompletion {
+                    outcome: Err(error),
+                    stack_trace,
+                }) => {
                     current = AsyncSnapshot {
                         stack_trace,
                         ..AsyncSnapshot::with_error(ConnectionState::Done, error)
@@ -509,9 +623,13 @@ impl<T: Clone + 'static, E: Clone + 'static> From<FutureBuilder<T, E>> for Widge
             |_| FutureBuilderState::<T, E> {
                 future: RefCell::new(None),
                 snapshot: RefCell::new(None),
+                #[cfg(debug_assertions)]
+                debug_binding: RefCell::new(None),
             },
             move |state, context, _| {
                 let snapshot = state.snapshot(&config);
+                #[cfg(debug_assertions)]
+                state.bind_debug_error(&config);
                 (config.builder)(context, &snapshot)
             },
             false,
