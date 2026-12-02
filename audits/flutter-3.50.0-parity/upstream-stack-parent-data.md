@@ -30,3 +30,22 @@ behavior difference, not missing evidence.
 All 17 focused Incular Stack layout, parent data, and retirement tests
 passed. The standard and custom parent-data rejection/lowering cases
 in the Flutter file are separate.
+
+## Flex allocation through a stateful builder
+
+An authored pinned Flutter regression places a stateful builder between a
+100 px Row and an Expanded child. After a 20 px fixed child, changing the
+builder's flex 1 → 3 → 1 apportions the remaining width
+40/40 → 60/20 → 40/40 with the existing elements and render objects.
+The maximum intrinsic width under the same weights is 50 → 80 → 50.
+
+Incular initially laid out the built child at its natural width of 5 px,
+because the Row inspected the builder rather than its Expanded output.
+Live flex layout now resolves parent data through constraint-independent
+builders before distributing space. Dry queries read the materialized
+output without executing another build. The native regression checks both
+positions and sizes, retained identity, intrinsic widths, and that exactly
+one build runs per weight update.
+
+The authored Flutter test and 41 focused Incular cases passed. This probe
+does not add an original-registration row.

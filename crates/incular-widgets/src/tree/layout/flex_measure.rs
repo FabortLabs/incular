@@ -26,17 +26,19 @@ pub(super) fn invalid_unbounded_flex(
 }
 
 impl WidgetTree {
-    pub(super) fn flex_child_metadata(&self, id: RenderObjectId) -> (u32, FlexFit) {
-        match self
-            .render_live(&id, "flex child must remain live")
-            .object
-            .kind()
-        {
-            RenderKind::Flexible { flex, fit } => (*flex, *fit),
-            RenderKind::LayoutBuilder => {
-                let Some(element) = self.element_for_render(id) else {
-                    return (0, FlexFit::Loose);
-                };
+    pub(super) fn flex_child_metadata(&self, mut id: RenderObjectId) -> (u32, FlexFit) {
+        loop {
+            let node = self.render_live(&id, "flex child must remain live");
+            if let RenderKind::Flexible { flex, fit } = node.object.kind() {
+                return (*flex, *fit);
+            }
+            if !self.forwards_container_parent_data(id) {
+                return (0, FlexFit::Loose);
+            }
+            // Dry queries never execute a builder. Static scopes can expose
+            // metadata before mounting their output; otherwise use the live
+            // child last produced by an ordinary unconstrained builder.
+            if let Some(element) = self.element_for_render(id) {
                 let mut widget = &self
                     .element_live(element, "flex child element remains live")
                     .widget;
@@ -49,11 +51,16 @@ impl WidgetTree {
                     widget = child;
                 }
                 match widget.kind() {
-                    WidgetKind::Flexible { flex, fit, .. } => (*flex, *fit),
-                    _ => (0, FlexFit::Loose),
+                    WidgetKind::Flexible { flex, fit, .. } => return (*flex, *fit),
+                    WidgetKind::LayoutBuilder { constraint_dependent: false, .. }
+                    | WidgetKind::AnimationTicker { .. } => {}
+                    _ => return (0, FlexFit::Loose),
                 }
             }
-            _ => (0, FlexFit::Loose),
+            let [child] = node.children.as_slice() else {
+                return (0, FlexFit::Loose);
+            };
+            id = *child;
         }
     }
 }

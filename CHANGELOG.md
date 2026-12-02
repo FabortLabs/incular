@@ -788,6 +788,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Row and Column honor a changing Expanded flex returned by an ordinary
+  stateful builder without replacing the child.
+
 - Replacing a BoxDecoration clears omitted fill, border, and corner settings
   instead of drawing parts of the previous decoration.
 
