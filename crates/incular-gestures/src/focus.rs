@@ -193,6 +193,10 @@ struct FocusState {
     host_children: RefCell<Vec<Weak<FocusState>>>,
     focused: Cell<bool>,
     descendant_focused: Cell<bool>,
+    // A hosted descendant can detach before the next runtime focus pass.
+    // Keep its identity weakly so ancestor queries see that immediately,
+    // without discarding the old path needed to restore scope history.
+    hosted_focus_leaf: RefCell<Option<Weak<FocusState>>>,
     requested: Cell<Option<(u64, bool)>>,
     authority: Cell<FocusAuthority>,
     host_attachment_count: Cell<usize>,
@@ -324,6 +328,7 @@ impl FocusNode {
                 host_children: RefCell::new(Vec::new()),
                 focused: Cell::new(false),
                 descendant_focused: Cell::new(false),
+                hosted_focus_leaf: RefCell::new(None),
                 requested: Cell::new(None),
                 authority: Cell::new(FocusAuthority::Unattached),
                 host_attachment_count: Cell::new(0),
@@ -757,6 +762,16 @@ impl FocusNode {
     /// the other nodes on the path to primary focus.
     #[doc(hidden)]
     pub fn set_host_focus_state_silent(&self, primary: bool, descendant: bool) -> bool {
+        self.set_host_focus_state_with_leaf_silent(primary, descendant, None)
+    }
+
+    #[doc(hidden)]
+    pub fn set_host_focus_state_with_leaf_silent(
+        &self,
+        primary: bool,
+        descendant: bool,
+        leaf: Option<&Self>,
+    ) -> bool {
         let live = !self.is_disposed();
         let primary = primary && live;
         let descendant = descendant && live;
@@ -765,6 +780,11 @@ impl FocusNode {
         }
         let primary_changed = self.state.set_focused_silent(primary);
         let descendant_changed = self.state.descendant_focused.replace(descendant) != descendant;
+        *self.state.hosted_focus_leaf.borrow_mut() = if descendant {
+            leaf.map(|leaf| Rc::downgrade(&leaf.state))
+        } else {
+            None
+        };
         primary_changed || descendant_changed
     }
 
@@ -775,7 +795,11 @@ impl FocusNode {
     #[must_use]
     pub fn has_focus(&self) -> bool {
         self.state.changes.track();
-        self.state.focused.get() || self.state.descendant_focused.get()
+        self.state.focused.get()
+            || (self.state.descendant_focused.get()
+                && self.state.hosted_focus_leaf.borrow().as_ref().is_none_or(|leaf| {
+                    leaf.upgrade().is_some_and(|leaf| leaf.focused.get())
+                }))
     }
     #[must_use]
     pub fn has_primary_focus(&self) -> bool {

@@ -815,8 +815,9 @@ impl WidgetTree {
                 changed.push(node.clone());
             }
         }
+        let primary_leaf = next.iter().find_map(|(node, primary)| primary.then_some(node));
         for (node, primary) in &next {
-            if node.set_host_focus_state_silent(*primary, !*primary) {
+            if node.set_host_focus_state_with_leaf_silent(*primary, !*primary, primary_leaf) {
                 changed.push(node.clone());
             }
         }

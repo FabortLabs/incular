@@ -1,3 +1,5 @@
+use std::{cell::Cell, rc::Rc};
+
 use incular_config::Constraints;
 use incular_core::Size;
 use incular_runtime::Runtime;
@@ -93,7 +95,22 @@ fn removing_a_focused_leaf_clears_scope_memory_without_focusing_its_sibling() {
     frame(&mut runtime);
     assert!(first.has_primary_focus() && scope.has_focus());
     assert_eq!(scope.focused_child(), Some(first.clone()));
-    update(&mut runtime, scene(false));
+    let observed_ancestors = Rc::new(Cell::new(None));
+    let _observer = first.observe({
+        let (scope, parent, observed) = (scope.clone(), parent.clone(), observed_ancestors.clone());
+        move || observed.set(Some((scope.has_focus(), parent.has_focus())))
+    });
+    let root = runtime.tree().root().unwrap();
+    runtime.tree_mut().update(root, scene(false)).unwrap();
+    // Observe the real retained detachment before runtime focus settles.
+    assert!(!first.has_focus() && !second.has_focus());
+    assert_eq!(first.parent(), None);
+    assert_eq!(parent.children(), [second.clone()]);
+    assert_eq!(scope.focused_child(), None);
+    assert!(!scope.has_focus() && !parent.has_focus());
+    assert_eq!(observed_ancestors.get(), Some((false, false)));
+
+    frame(&mut runtime);
     assert!(!first.has_focus() && !second.has_focus());
     // Flutter clears its primary leaf at raw detachment, then requests the
     // scope itself when the next frame settles an empty focus history.
