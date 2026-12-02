@@ -8743,3 +8743,4 @@ packages/flutter/test/widgets/stateful_component_test.dart	12	Stateful widget sm
 packages/flutter/test/widgets/slivers_block_global_key_test.dart	66	Viewport+SliverBlock with GlobalKey reparenting	paired-match	upstream-custom-sliver-protocol.md#object-keyed-rows-through-seven-viewport-changes
 packages/flutter/test/widgets/reparent_state_harder_test.dart	82	Handle GlobalKey reparenting in weird orders	paired-match	upstream-reparent-state.md#a-late-layoutbuilder-adopts-the-earlier-keyed-state
 packages/flutter/test/widgets/shader_mask_test.dart	50	Bounds rect includes offset visual inspection	paired-match	upstream-widget-shader-mask-offset.md#original-mirrored-radial-goldens
+packages/flutter/test/widgets/page_transitions_test.dart	19	Check onstage/offstage handling around transitions	paired-match	upstream-forward-route-transitions.md#onstage-visibility-around-a-temporary-overlay

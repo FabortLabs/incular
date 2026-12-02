@@ -55,3 +55,21 @@ rather than claiming an exact original golden.
 dependent authored input probe and the native capture. It copies the
 original Flutter page and button helper unchanged and verifies the
 pinned package roots when reusing a resolved project.
+
+## Onstage visibility around a temporary overlay
+
+The unchanged `widgets/page_transitions_test.dart:19` passed.
+The native test uses a neutral named RouteRegistry and the shared
+HeroControllerScope, not Material content or route styling.
+Flutter's outer test app supplies that controller: the first
+forward frame lays out the destination offstage for Hero
+measurement even when neither page actually has a Hero.
+
+The real paint list contains only Home initially and on the
+first push frame, although Settings is already mounted.
+At 16 ms both pages paint; once settled only Settings paints.
+An immediate overlay adds its own paint without exposing Home,
+and popping it reveals only Settings. Reversing the page pop
+makes both paint, then leaves only Home and removes Settings.
+The native can-pop and route identities track the same boundary.
+No design-system visual behavior is counted.
