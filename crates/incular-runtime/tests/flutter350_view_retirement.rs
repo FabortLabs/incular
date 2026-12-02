@@ -8,7 +8,7 @@ use incular_platform::{WindowId, WindowOperation, WindowOptions};
 use incular_rendering::{DisplayList, PaintCommand};
 use incular_runtime::{Application, NativeWindowCommand, Signal};
 use incular_widgets::{
-    ColoredBox, SizedBox, View, ViewAnchor, ViewController, ViewId, ViewMetrics, Widget,
+    ColoredBox, GlobalKey, SizedBox, View, ViewAnchor, ViewController, ViewId, ViewMetrics, Widget,
 };
 
 const RED: Color = Color::rgba(255, 0, 0, 255);
@@ -148,14 +148,18 @@ fn removing_one_explicit_native_window_disposes_only_its_content() {
     );
 }
 
-#[test]
-fn a_root_builder_rejects_a_different_wrapper_type_without_retiring_the_live_side_view() {
+fn wrap_anchor_round_trip(keyed: bool) {
     let wrapped = Signal::new(false);
     let lifetimes = Rc::new(Lifetimes::default());
     let anchor = Widget::from(ViewAnchor::with_view(
         side_view(observed(&lifetimes, YELLOW)),
         ColoredBox::empty(GREEN),
     ));
+    let anchor = if keyed {
+        anchor.with_key(GlobalKey::new())
+    } else {
+        anchor
+    };
     let mut app = Application::new({
         let wrapped = wrapped.clone();
         move |_| {
@@ -169,24 +173,59 @@ fn a_root_builder_rejects_a_different_wrapper_type_without_retiring_the_live_sid
     .unwrap();
     let parent = app.primary_window();
     assert!(contains(&frame(&mut app, parent), GREEN));
-    let [side]: [WindowId; 1] = app.auxiliary_window_ids(parent).try_into().unwrap();
-    assert!(contains(&frame(&mut app, side), YELLOW));
+    let [mut previous]: [WindowId; 1] = app.auxiliary_window_ids(parent).try_into().unwrap();
+    assert!(contains(&frame(&mut app, previous), YELLOW));
+    let _ = app.take_native_window_commands();
 
-    wrapped.set(true);
-    let error = app
-        .run_window_frame_at(
-            parent,
-            Constraints::tight(Size::new(60., 40.)),
-            Instant::now(),
-        )
-        .unwrap_err();
-    assert!(
-        error.to_string().contains(
-            "cannot directly update a mounted LayoutBuilder with a different widget type"
-        )
-    );
-    assert_eq!(app.auxiliary_window_ids(parent), [side]);
-    assert!(contains(&frame(&mut app, side), YELLOW));
-    assert_eq!(lifetimes.mounted.get(), 1);
-    assert_eq!(lifetimes.retired.get(), 0);
+    for (index, should_wrap) in [true, false].into_iter().enumerate() {
+        wrapped.set(should_wrap);
+        let root_paint = frame(&mut app, parent);
+        assert!(contains(&root_paint, GREEN));
+        assert_eq!(contains(&root_paint, RED), should_wrap);
+        let commands = app.take_native_window_commands();
+        let [current]: [WindowId; 1] = app.auxiliary_window_ids(parent).try_into().unwrap();
+        assert_eq!(app.active_window_ids(), [parent, current]);
+        assert!(contains(&frame(&mut app, current), YELLOW));
+        let created = commands
+            .iter()
+            .filter_map(|command| match command {
+                NativeWindowCommand::Create { window_id, .. } => Some(*window_id),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let closed = commands
+            .iter()
+            .filter_map(|command| match command {
+                NativeWindowCommand::Operate(command)
+                    if matches!(command.operation, WindowOperation::Close) =>
+                {
+                    Some(command.window_id)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if keyed {
+            assert_eq!(current, previous);
+            assert!(created.is_empty() && closed.is_empty());
+            assert_eq!(lifetimes.mounted.get(), 1);
+            assert_eq!(lifetimes.retired.get(), 0);
+        } else {
+            assert_ne!(current, previous);
+            assert_eq!(created, [current]);
+            assert_eq!(closed, [previous]);
+            assert_eq!(lifetimes.mounted.get(), index as u32 + 2);
+            assert_eq!(lifetimes.retired.get(), index as u32 + 1);
+        }
+        previous = current;
+    }
+}
+
+#[test]
+fn an_unkeyed_anchor_reopens_its_side_when_wrapped_without_replacing_the_parent_window() {
+    wrap_anchor_round_trip(false);
+}
+
+#[test]
+fn an_explicit_global_key_preserves_the_side_state_and_handle_through_root_wraps() {
+    wrap_anchor_round_trip(true);
 }

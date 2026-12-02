@@ -68,10 +68,21 @@ its old frame target disappears without dropping the neighboring window.
 This pairs the disposal behavior, not the unrelated ViewCollection API.
 
 The original :920 wraps a top-level ViewAnchor in ColoredBox and removes
-the wrapper, preserving the side render object. Incular's declarative
-application builder currently rejects the first root type change by
-trying to update its old mounted root in place. The audit verifies that
-exact error and that the pre-existing side window and mounted child are
-not inadvertently retired by the rejection. This is an open paired
-difference, not a successful wrapping comparison. Eight focused
-native retirement/anchor-host cases passed; no production change.
+the wrapper, preserving the side render object. The native baseline
+rejected the first root type change by trying to update its old mounted
+root in place; the same defect reproduced in both primary and explicit
+declarative windows on an ordinary ColoredBox-to-Center transition.
+
+Declarative windows now own a stable, transparent root child slot. The
+registered builder, reactive subscriptions, task scope and native window
+stay in place while its returned widget can change type in either
+direction. Raw mounted-widget updates still require matching types.
+After this fix an unkeyed anchor can be wrapped and unwrapped, but it
+retires and reopens its side window once per move. An explicitly keyed
+control preserves the side window ID, mounted state and paint without
+another create or close. The unkeyed retention difference for :920
+therefore remains open even though the root rebuild now succeeds.
+
+Forty focused native cases passed across the two window types, anchor
+lifetime, window scope and focus, sensitive-content policy, and reactive
+teardown. The separate root fix did not change the registration count.

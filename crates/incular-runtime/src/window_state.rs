@@ -23,13 +23,20 @@ use incular_platform::{
     PlatformCapabilities, PlatformEvent, PlatformOperationError, WindowId, WindowLifecycle,
     WindowMetrics, WindowObservedState, WindowOptions, WindowRequestedState,
 };
-use incular_widgets::Widget;
+use incular_widgets::{SizedBox, Widget};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
     rc::{Rc, Weak},
     sync::{Arc, RwLock},
 };
+
+/// The registered application builder is owned by a stable root slot, not
+/// by the widget it returns. Replacing app content must reconcile that
+/// slot's child without replacing the builder, its dependencies or window.
+fn declarative_window_content(content: Widget) -> Widget {
+    SizedBox::new().child(content).into()
+}
 
 /// Debug-facing, native-free state of one retained application window.
 #[derive(Clone, Debug, PartialEq)]
@@ -564,7 +571,7 @@ impl WindowManager {
             incular_core::hot_reload::call_with(&mut *build.borrow_mut(), &mut build_context)
         };
         let mut runtime = Runtime::with_window_and_reactive(
-            initial,
+            declarative_window_content(initial),
             self.scheduler.clone(),
             Some(id),
             window_scope.clone(),
@@ -596,7 +603,10 @@ impl WindowManager {
             );
             // The retained root builder is the hot-patch entry point: every
             // rebuild resolves the application's newest build function.
-            incular_core::hot_reload::call_with(&mut *closure.borrow_mut(), &mut context)
+            declarative_window_content(incular_core::hot_reload::call_with(
+                &mut *closure.borrow_mut(),
+                &mut context,
+            ))
         })?;
         runtime.application_root = Some(root);
         runtime.owner_scopes.insert(root, root_scope);

@@ -788,6 +788,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Declarative application windows can change their root widget type
+  without replacing the window or its reactive builder.
+
 - Intrinsic sizing no longer runs constraint-dependent LayoutBuilder
   callbacks with speculative constraints.
 
