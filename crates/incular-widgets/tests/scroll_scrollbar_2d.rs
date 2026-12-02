@@ -1248,7 +1248,7 @@ fn two_dimensional_layout_panic_preserves_the_pair_for_retry() {
     };
     let panicking = || {
         TwoDimensionalChildDelegate::new(10, 12, |_| -> Option<Widget> {
-            panic!("application measurement failure")
+            panic!("application child builder failure")
         })
     };
     let view = |delegate: TwoDimensionalChildDelegate<Widget>| -> Widget {
@@ -1267,13 +1267,22 @@ fn two_dimensional_layout_panic_preserves_the_pair_for_retry() {
     assert!(vertical.begin_activity());
     let horizontal_attachment = horizontal.attachment_id().expect("H owned");
     let vertical_attachment = vertical.attachment_id().expect("V owned");
-    // Swapping in the failing delegate clears the child cache, so the
-    // next layout actually measures — straight into the panic.
+    // The mounted child builder itself is contained. Deliberately fail
+    // from the framework's reporter, outside that recovery boundary.
     tree.update(root, view(panicking())).expect("update");
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        tree.layout(Constraints::tight(Size::new(100., 100.)))
+        incular_core::FlutterError::with_error_handler(
+            |details| {
+                assert_eq!(details.summary().as_str(), "application child builder failure");
+                panic!("application error reporter failed");
+            },
+            || tree.layout(Constraints::tight(Size::new(100., 100.))),
+        )
     }));
-    assert!(outcome.is_err(), "measurement panic propagates");
+    assert_eq!(
+        outcome.unwrap_err().downcast_ref::<&str>().copied(),
+        Some("application error reporter failed"),
+    );
     // Pair preserved across the unwind: same owners, same identities,
     // activities still open — nothing torn down, nothing orphaned.
     assert_eq!(horizontal.metric_owner(), Some(tree.tree_id()));

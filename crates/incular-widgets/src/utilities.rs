@@ -99,15 +99,30 @@ impl ErrorWidget {
         build: impl FnOnce() -> Widget,
         describe: impl FnOnce() -> ErrorDescription,
     ) -> Widget {
+        Self::recover_build_result(build, describe, |fallback| fallback)
+    }
+
+    pub(crate) fn recover_optional_build(
+        build: impl FnOnce() -> Option<Widget>,
+        describe: impl FnOnce() -> ErrorDescription,
+    ) -> Option<Widget> {
+        Self::recover_build_result(build, describe, Some)
+    }
+
+    fn recover_build_result<T>(
+        build: impl FnOnce() -> T,
+        describe: impl FnOnce() -> ErrorDescription,
+        wrap_fallback: impl FnOnce(Widget) -> T,
+    ) -> T {
         match catch_unwind(AssertUnwindSafe(build)) {
-            Ok(widget) => widget,
+            Ok(result) => result,
             Err(payload) => {
                 let message = widget_panic_message(payload.as_ref(), "widget builder failed");
                 let details = FlutterErrorDetails::new(message)
                     .library("widgets library")
                     .context(describe());
                 FlutterError::report_error(&details);
-                Self::from_build_error(&details, message)
+                wrap_fallback(Self::from_build_error(&details, message))
             }
         }
     }

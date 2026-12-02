@@ -1336,6 +1336,15 @@ impl WidgetTree {
                 viewport_size,
                 |_, child_constraints| child_constraints.biggest(),
                 (first, second),
+                |delegate, vicinity| {
+                    crate::ErrorWidget::recover_optional_build(
+                        || delegate.build(vicinity),
+                        || incular_core::ErrorDescription::new(format!(
+                            "while building a two-dimensional child at column {}, row {}",
+                            vicinity.x_index, vicinity.y_index,
+                        )),
+                    )
+                },
                 Self::decorate_two_dimensional_cell,
                 |vicinity| keep_alive.contains(&vicinity),
             )

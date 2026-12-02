@@ -1,11 +1,11 @@
 # Two-dimensional delegate rebuilds and render extension contracts
 
-The nine remaining originals from `widgets/two_dimensional_viewport_test.dart`
+The nine selected originals from `widgets/two_dimensional_viewport_test.dart`
 passed unchanged in 49 expansions.
 
 | Line | Native result |
 | --- | --- |
-| 186 | Partial. A real retained builder panic leaves the metric pair usable on retry, but raw Rust panics propagate instead of reporting one Flutter error and continuing with a framework-owned error widget. |
+| 186 | A throwing mounted cell reports one framework error and paints a fallback without aborting the frame. See the follow-up below. |
 | 212 | The direct lazy rebuild hook returns true even for itself. Republishing the identical retained descriptor still reuses cells; publishing a different builder actually invokes it. |
 | 567 | The eager rebuild hook returns false for the same immutable row list and true for a different list. A new descriptor over the shared rows keeps the mounted cell and its builder count; replacing the rows with an empty list removes the cell. |
 | 1047 | Partial. Both mounted positions are independently attached, and axis validation, default clip, wheel direction, and restoration IDs have live tests. Native does not construct Flutter's two nested Scrollable widgets or provide the same per-axis decoration, increment-calculator, and semantic-exclusion configuration. |
@@ -22,3 +22,20 @@ Focused native evidence is in `flutter350_two_dimensional_delegate_rebuild`,
 The scope, retained parent geometry and wheel tests support the partial
 observations. Recorded does not mean matched: the separate partial and
 reference-only cases remain open differences.
+
+## Mounted cell builder failure
+
+All six unchanged platform variants of :186 passed. The native one-cell
+viewport now reports exactly one “Builder error!” and paints an ErrorWidget.
+Before this fix the callback panic escaped layout and no framework error
+was reported. The authored native control with three cells confirms that
+a failed cell, a missing cell and a healthy cell are distinct: the fallback
+occupies its original slot, a null cell stays absent, and the last healthy
+cell still renders at x=40. A quiet layout does not report again. A new
+delegate retries and replaces the fallback while retaining both axis leases.
+
+Only the mounted application builder is contained. A genuinely escaping
+panic, tested by a throwing framework error reporter, still preserves the
+lent attachment pair and open scroll activities on retry. The generic
+renderer-neutral layout does not construct widgets. All 58 selected native
+builder, decoration, layout and scroll-owner checks passed.

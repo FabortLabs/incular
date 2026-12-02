@@ -1187,7 +1187,7 @@ impl<T> TwoDimensionalViewport<T> {
     where
         T: Clone,
     {
-        self.layout_with_measure_inner(size, measure, None, |child, _, _| child, |_| false)
+        self.layout_with_measure_inner(size, measure, None, TwoDimensionalChildDelegate::build, |_| false)
     }
 
     /// Lease-driven retained layout: publishes both axes through the
@@ -1199,13 +1199,28 @@ impl<T> TwoDimensionalViewport<T> {
         size: Size,
         measure: impl Fn(&T, TwoDimensionalConstraints) -> Size,
         leases: (&MetricAttachment, &MetricAttachment),
+        build_child: impl Fn(&TwoDimensionalChildDelegate<T>, ChildVicinity) -> Option<T>,
         prepare_child: impl Fn(T, bool, bool) -> T,
         keep_alive: impl Fn(ChildVicinity) -> bool,
     ) -> Result<TwoDimensionalViewportLayout<T>, MetricWriteError>
     where
         T: Clone,
     {
-        self.layout_with_measure_inner(size, measure, Some(leases), prepare_child, keep_alive)
+        self.layout_with_measure_inner(
+            size,
+            measure,
+            Some(leases),
+            |delegate, vicinity| {
+                build_child(delegate, vicinity).map(|child| {
+                    prepare_child(
+                        child,
+                        delegate.add_repaint_boundaries,
+                        delegate.add_automatic_keep_alives,
+                    )
+                })
+            },
+            keep_alive,
+        )
     }
 
     pub(crate) fn cached_child(&self, vicinity: ChildVicinity) -> Option<&T> {
@@ -1224,7 +1239,7 @@ impl<T> TwoDimensionalViewport<T> {
         size: Size,
         measure: impl Fn(&T, TwoDimensionalConstraints) -> Size,
         leases: Option<(&MetricAttachment, &MetricAttachment)>,
-        prepare_child: impl Fn(T, bool, bool) -> T,
+        build_child: impl Fn(&TwoDimensionalChildDelegate<T>, ChildVicinity) -> Option<T>,
         keep_alive: impl Fn(ChildVicinity) -> bool,
     ) -> Result<TwoDimensionalViewportLayout<T>, MetricWriteError>
     where
@@ -1309,12 +1324,8 @@ impl<T> TwoDimensionalViewport<T> {
                 let vicinity = ChildVicinity::new(x_index, y_index);
                 let child = match self.cache.entry(vicinity) {
                     Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => match self.delegate.build(vicinity) {
-                        Some(child) => entry.insert(prepare_child(
-                            child,
-                            self.delegate.add_repaint_boundaries,
-                            self.delegate.add_automatic_keep_alives,
-                        )),
+                    Entry::Vacant(entry) => match build_child(&self.delegate, vicinity) {
+                        Some(child) => entry.insert(child),
                         None => continue,
                     },
                 }
