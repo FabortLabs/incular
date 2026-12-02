@@ -3697,6 +3697,29 @@ impl WidgetTree {
         sheet.bind_notification_route(route);
     }
 
+    pub(super) fn page_storage_identifier(
+        &self,
+        element: ElementId,
+    ) -> Option<crate::PageStorageIdentifier> {
+        // Include the mounted widget itself and stop at the nearest bucket,
+        // including a PageStorageKey on the scope widget itself.
+        let mut keys = Vec::new();
+        let mut current = Some(element);
+        while let Some(id) = current {
+            let entry = self.elements.get(id.0)?;
+            if let Some(Key::PageStorage(key)) = entry.widget.key() {
+                keys.push(key.clone());
+            }
+            if entry.environment_override.as_ref().is_some_and(|scope| {
+                scope.value.is::<crate::PageStorageBucket>()
+            }) {
+                return (!keys.is_empty()).then(|| crate::PageStorageIdentifier::new(keys));
+            }
+            current = entry.parent;
+        }
+        None
+    }
+
     fn bind_scroll_storage(
         &mut self,
         element: ElementId,
@@ -3717,26 +3740,9 @@ impl WidgetTree {
         {
             return;
         }
-        // Only the nearest PageStorage contributes an address. Its child
-        // view may be freshly keyed even though an ancestor key is stable.
-        let mut keys = Vec::new();
-        let mut current = Some(element);
-        while let Some(id) = current {
-            let Some(entry) = self.elements.get(id.0) else { break };
-            if let Some(Key::PageStorage(key)) = entry.widget.key() {
-                keys.push(key.clone());
-            }
-            if entry.environment_override.as_ref().is_some_and(|scope| {
-                scope.value.is::<crate::PageStorageBucket>()
-            }) {
-                break;
-            }
-            current = entry.parent;
-        }
-        if keys.is_empty() {
+        let Some(key) = self.page_storage_identifier(element) else {
             return;
-        }
-        let key = crate::PageStorageIdentifier::new(keys);
+        };
         if restore_initial
             && let Some(offset) = bucket.read_state(key.clone()).and_then(|value| value.as_f64())
         {

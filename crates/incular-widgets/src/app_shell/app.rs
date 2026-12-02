@@ -148,6 +148,7 @@ struct AppRouteEntry {
     generated: Option<Widget>,
     named_widget: Rc<OnceCell<Widget>>,
     primary_scroll_controller: ScrollController,
+    page_storage: crate::PageStorageBucket,
     back_scope: Rc<OnceCell<Rc<crate::NavigationBackButtonDispatcher>>>,
 }
 
@@ -159,6 +160,7 @@ impl AppRouteEntry {
             generated,
             named_widget: Rc::default(),
             primary_scroll_controller: ScrollController::new(),
+            page_storage: crate::PageStorageBucket::default(),
             back_scope: Rc::default(),
         }
     }
@@ -479,7 +481,10 @@ impl WidgetsAppController {
                         entry.mounted_back_scope(&retained),
                         crate::PrimaryScrollController::new(
                             entry.primary_scroll_controller.clone(),
-                            entry.mounted_widget(&retained),
+                            crate::PageStorage::with_bucket(
+                                entry.page_storage.clone(),
+                                entry.mounted_widget(&retained),
+                            ),
                         )
                         .into(),
                     ),

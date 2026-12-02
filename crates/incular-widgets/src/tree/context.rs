@@ -827,6 +827,12 @@ impl<'a> BuildContext<'a> {
         location.tree.elements.get(location.element.0).map(|element| &element.widget)
     }
 
+    pub(crate) fn page_storage_identifier(&self) -> Option<crate::PageStorageIdentifier> {
+        let location = self.location?;
+        self.find::<crate::PageStorageBucket>()?;
+        location.tree.page_storage_identifier(location.element)
+    }
+
     pub(crate) fn depend_below_lookup_boundary<T: Any + Clone>(&self) -> Option<T> {
         self.inner
             .depend_before::<T, crate::environment::LookupBoundaryScope>()
