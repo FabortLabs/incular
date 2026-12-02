@@ -95,3 +95,24 @@ effect. The viewport owns the effect layer, outside the scroll
 translation, and does not use it for hit testing or semantics.
 This is Linux Vulkan evidence, not an Android device run or new
 upstream registration credit.
+
+### Replacing a live inherited indicator
+
+A neutral pinned Flutter ScrollBehavior switches its standard
+stretch and glow decorations while a real finger drag is held.
+Both orders clear the retired decoration immediately. Releasing
+under the replacement and then returning to the original kind
+leaves the complete 800 × 600 rest frame unchanged. The keyed
+scrolling child stays mounted and the offset stays zero.
+
+The native replay found two separate faults: a decoration-only
+update did not refresh the existing subscription, and refreshing
+it without replacing the indicator resurrected a held stretch.
+After the first correction, the restoration frame still painted
+52 red rows instead of 50. The replacement now retires the old
+listener and animation, requests removal of any recorded glow
+ink, and leaves the scroll position and keyed child alone. In
+both switch directions, the real Vulkan/wgpu rest frame agrees
+with its baseline at all 480,000 pixels. Switching only between
+shader and matrix preserves the live pull on the same indicator.
+This authored lifecycle check adds no upstream registration credit.

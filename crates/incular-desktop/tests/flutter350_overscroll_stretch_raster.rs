@@ -669,3 +669,162 @@ fn overscroll_indicator_drives_the_shader_and_drops_its_stage_after_release() {
         );
     }
 }
+
+#[test]
+fn replacing_an_inherited_stretch_discards_the_held_pull() {
+    use incular_config::TargetPlatform;
+    use incular_widgets::{AndroidOverscrollIndicator, SizedBox, internal::PointerEvent};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No wgpu renderer for changed scroll decoration: {error}");
+            return;
+        }
+        Err(error) => panic!("required wgpu renderer unavailable: {error}"),
+    };
+    let controller = ScrollController::new();
+    let marker = "retained-scroll-effect-color";
+    let rows = [
+        Box::new(SliverToBoxAdapter::new(
+            Widget::box_(Size::new(800., 50.), Color::rgba(255, 0, 0, 255)).with_key(marker),
+        )) as Box<dyn Sliver>,
+        Box::new(SliverToBoxAdapter::new(SizedBox::new().height(900.))),
+    ];
+    let view = Widget::from(CustomScrollView::new(rows).controller(controller.clone()));
+    let scene = |style, shader| {
+        RepaintBoundary::new(Directionality::new(
+            TextDirection::Ltr,
+            ScrollConfiguration::new(view.clone()).behavior(
+                ScrollBehavior::new()
+                    .platform(TargetPlatform::Android)
+                    .overscroll_indicator_style(style)
+                    .stretch_shader_filter(shader),
+            ),
+        ))
+        .into()
+    };
+
+    let stretch = AndroidOverscrollIndicator::Stretch;
+    let glow = AndroidOverscrollIndicator::Glow;
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(scene(stretch, true)).unwrap();
+    let limits = Constraints::tight(WINDOW);
+    let zero = Instant::now();
+    let frame = |tree: &mut WidgetTree, ms| {
+        // Resolve any inherited policy change before sampling compositor state.
+        tree.layout(limits).unwrap();
+        tree.update_compositor(zero + Duration::from_millis(ms))
+            .unwrap();
+        tree.layout(limits).unwrap();
+    };
+    let mut capture = |tree: &mut WidgetTree| {
+        let _ = tree.paint();
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        renderer.capture_layer_image(&scene).unwrap().rgba8
+    };
+    let pixel = |bytes: &[u8], y: usize| {
+        let i = (y * 800 + 400) * 4;
+        <[u8; 4]>::try_from(&bytes[i..i + 4]).unwrap()
+    };
+    let red_rows = |bytes: &[u8]| {
+        (0..600)
+            .filter(|&y| pixel(bytes, y) == [255, 0, 0, 255])
+            .count()
+    };
+    let send = |tree: &mut WidgetTree, phase, y, ms| {
+        tree.dispatch_gesture(PointerEvent {
+            pointer: 1,
+            position: Offset::new(400., y),
+            phase,
+            time: zero + Duration::from_millis(ms),
+        });
+    };
+
+    frame(&mut tree, 0);
+    let initial_element = tree.element_with_key(&marker.into()).unwrap();
+    let rest = capture(&mut tree);
+    assert_eq!(pixel(&rest, 49), [255, 0, 0, 255]);
+    assert_eq!(pixel(&rest, 55), [0; 4]);
+    send(&mut tree, PointerPhase::Down, 75., 16);
+    send(&mut tree, PointerPhase::Move, 275., 32);
+    frame(&mut tree, 48);
+    let pulled = capture(&mut tree);
+    assert!(
+        red_rows(&pulled) > 50,
+        "initial pull must stretch real pixels"
+    );
+
+    // Changing shader selection is not replacing the indicator. The
+    // held pull still exists if we go from shader to matrix and back.
+    tree.update(boundary, scene(stretch, false)).unwrap();
+    frame(&mut tree, 64);
+    let fallback = capture(&mut tree);
+    assert!(
+        fallback != rest,
+        "same-kind matrix fallback must still stretch"
+    );
+    assert!(
+        !tree.paint().commands().iter().any(|command| {
+            matches!(
+                command,
+                incular_rendering::PaintCommand::PushViewportStretch { .. }
+            )
+        }),
+        "same-kind matrix fallback must actually turn off the shader"
+    );
+    tree.update(boundary, scene(stretch, true)).unwrap();
+    frame(&mut tree, 80);
+    assert!(
+        capture(&mut tree) == pulled,
+        "same-kind shader restore must keep the pull"
+    );
+
+    // Changing indicator kind retires the old state. Releasing while
+    // Glow is installed cannot complete a now-detached Stretch.
+    tree.update(boundary, scene(glow, true)).unwrap();
+    frame(&mut tree, 96);
+    let new_glow = capture(&mut tree);
+    assert_eq!(red_rows(&new_glow), 50, "new glow is idle");
+    assert!(new_glow == rest, "new glow must not change the rest frame");
+    send(&mut tree, PointerPhase::Up, 275., 112);
+    frame(&mut tree, 128);
+    tree.update(boundary, scene(stretch, true)).unwrap();
+    frame(&mut tree, 144);
+    let restored = capture(&mut tree);
+    assert_eq!(
+        red_rows(&restored),
+        50,
+        "replacing the decoration must not resurrect a stale held pull"
+    );
+    assert!(restored == rest, "the full rest frame is unchanged");
+
+    // The reverse switch must also clear the old overlay picture and
+    // cannot revive its animation when Glow is installed again.
+    tree.update(boundary, scene(glow, true)).unwrap();
+    frame(&mut tree, 160);
+    send(&mut tree, PointerPhase::Down, 75., 176);
+    send(&mut tree, PointerPhase::Move, 275., 192);
+    frame(&mut tree, 208);
+    frame(&mut tree, 240);
+    assert!(capture(&mut tree) != rest, "the real pull painted glow");
+    tree.update(boundary, scene(stretch, true)).unwrap();
+    frame(&mut tree, 256);
+    assert!(
+        capture(&mut tree) == rest,
+        "retired glow must not remain painted"
+    );
+    send(&mut tree, PointerPhase::Up, 275., 272);
+    frame(&mut tree, 288);
+    tree.update(boundary, scene(glow, true)).unwrap();
+    frame(&mut tree, 304);
+    assert!(
+        capture(&mut tree) == rest,
+        "new glow cannot revive the old animation"
+    );
+
+    assert_eq!(tree.element_with_key(&marker.into()), Some(initial_element));
+    assert_eq!(controller.offset(), 0.);
+}

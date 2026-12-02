@@ -1133,8 +1133,15 @@ impl ScrollOverscrollIndicator {
         self.dispatcher.replace(dispatcher);
     }
 
-    pub(crate) fn set_style(&self, style: OverscrollStyle) {
+    /// Updates paint options on the retained indicator. Switching kind
+    /// instead requires a fresh registration, just like replacing the
+    /// Flutter widget, so old pulls and receding animations are discarded.
+    pub(crate) fn update_style(&self, style: OverscrollStyle) -> bool {
+        if std::mem::discriminant(&self.style.get()) != std::mem::discriminant(&style) {
+            return false;
+        }
         self.style.set(style);
+        true
     }
 
     pub(crate) fn set_axis_direction(&self, axis_direction: AxisDirection) {

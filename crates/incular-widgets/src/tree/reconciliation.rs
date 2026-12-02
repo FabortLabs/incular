@@ -28,6 +28,36 @@ fn uses_primary_scope(kind: &RenderKind) -> bool {
         || matches!(kind, RenderKind::TwoDimensionalScrollView { config } if config.uses_primary_scope)
 }
 
+// The viewport owns the indicator. A live style or direction change
+// must refresh its subscription even if the controller and children stay.
+fn overscroll_notification_source(
+    kind: &RenderKind,
+) -> Option<(&ScrollController, OverscrollStyle, AxisDirection)> {
+    let (controller, style, axis, reverse) = match kind {
+        RenderKind::Scroll {
+            controller,
+            behavior,
+            axis,
+            reverse,
+            ..
+        } => (controller, behavior.overscroll, *axis, *reverse),
+        RenderKind::SliverViewport { config } => (
+            &config.controller,
+            config.behavior.overscroll,
+            config.axis,
+            config.reverse,
+        ),
+        _ => return None,
+    };
+    let direction = match (axis, reverse) {
+        (Axis::Vertical, false) => AxisDirection::Down,
+        (Axis::Vertical, true) => AxisDirection::Up,
+        (Axis::Horizontal, false) => AxisDirection::Right,
+        (Axis::Horizontal, true) => AxisDirection::Left,
+    };
+    Some((controller, style, direction))
+}
+
 // A raw ListWheelViewport only lays out rows; the scroll-view wrapper
 // delivers the scroll position's notifications.
 fn wheel_notification_controller(kind: &RenderKind) -> Option<&ScrollController> {
@@ -3199,6 +3229,7 @@ impl WidgetTree {
             .object
             .kind();
         if keyboard_dismiss_sources(previous) != keyboard_dismiss_sources(next)
+            || overscroll_notification_source(previous) != overscroll_notification_source(next)
             || wheel_notification_controller(previous) != wheel_notification_controller(next)
             || two_dimensional_notification_controllers(previous)
                 != two_dimensional_notification_controllers(next)
@@ -3357,33 +3388,17 @@ impl WidgetTree {
             let Some(element) = self.elements.get(id.0) else {
                 continue;
             };
-            let Some(render) = self.renders.get(element.render.0) else {
+            let render_id = element.render;
+            let Some(render) = self.renders.get(render_id.0) else {
                 continue;
             };
-            // A list is a sliver viewport, a single child view a `Scroll`.
             let viewport = render.size;
-            let (controller, style, axis, reverse) = match render.object.kind() {
-                RenderKind::Scroll {
-                    controller,
-                    behavior,
-                    axis,
-                    reverse,
-                    ..
-                } => (controller.clone(), behavior.overscroll, *axis, *reverse),
-                RenderKind::SliverViewport { config } => (
-                    config.controller.clone(),
-                    config.behavior.overscroll,
-                    config.axis,
-                    config.reverse,
-                ),
-                _ => continue,
+            let Some((controller, style, direction)) =
+                overscroll_notification_source(render.object.kind())
+            else {
+                continue;
             };
-            let direction = match (axis, reverse) {
-                (Axis::Vertical, false) => AxisDirection::Down,
-                (Axis::Vertical, true) => AxisDirection::Up,
-                (Axis::Horizontal, false) => AxisDirection::Right,
-                (Axis::Horizontal, true) => AxisDirection::Left,
-            };
+            let controller = controller.clone();
             let dispatcher = (style != OverscrollStyle::None).then(|| {
                 crate::NotificationDispatcher::of(&BuildContext::new(&element.build_context))
             }).unwrap_or_default();
@@ -3391,23 +3406,29 @@ impl WidgetTree {
                 continue;
             };
             if style == OverscrollStyle::None {
-                if let Some(auxiliary) = element.auxiliary_state.as_mut() {
-                    auxiliary.overscroll_indicator = None;
+                if element
+                    .auxiliary_state
+                    .as_mut()
+                    .and_then(|auxiliary| auxiliary.overscroll_indicator.take())
+                    .is_some()
+                {
+                    self.mark_render_paint(render_id);
                 }
                 continue;
             }
             let auxiliary = element.auxiliary_state_mut();
             if let Some(registration) = auxiliary.overscroll_indicator.as_ref()
                 && registration.controller == controller
+                && registration.indicator.update_style(style)
             {
-                registration.indicator.set_style(style);
                 registration.indicator.set_axis_direction(direction);
                 registration.indicator.set_viewport(viewport);
                 registration.indicator.set_dispatcher(dispatcher);
                 continue;
             }
-            // New, or the view swapped controllers: (re)subscribe to the
-            // current one; replacing the registration drops the old listener.
+            // A new kind or controller must not inherit the old indicator's
+            // accepted edge, held pull or spring. Replacing its registration
+            // also drops the old controller listener.
             let indicator = Rc::new(ScrollOverscrollIndicator::new(direction, style));
             indicator.set_viewport(viewport);
             indicator.set_dispatcher(dispatcher);
@@ -3420,11 +3441,18 @@ impl WidgetTree {
                 }
                 false
             });
-            auxiliary.overscroll_indicator = Some(OverscrollIndicatorRegistration {
-                indicator,
-                controller,
-                _subscription: subscription,
-            });
+            let replaced = auxiliary
+                .overscroll_indicator
+                .replace(OverscrollIndicatorRegistration {
+                    indicator,
+                    controller,
+                    _subscription: subscription,
+                })
+                .is_some();
+            if replaced {
+                // Retire any recorded glow ink in the viewport's picture.
+                self.mark_render_paint(render_id);
+            }
         }
     }
 
