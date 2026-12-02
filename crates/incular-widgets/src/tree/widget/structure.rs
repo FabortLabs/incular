@@ -1247,6 +1247,7 @@ impl PartialEq for WidgetKind {
                     border: c,
                     radius: d,
                     child: e,
+                    paint_position: source_position,
                     hit_decoration: source_hit,
                 },
                 Self::Decorated {
@@ -1255,9 +1256,13 @@ impl PartialEq for WidgetKind {
                     border: h,
                     radius: i,
                     child: j,
+                    paint_position: target_position,
                     hit_decoration: target_hit,
                 },
-            ) => a == f && b == g && c == h && d == i && e == j && source_hit == target_hit,
+            ) => {
+                a == f && b == g && c == h && d == i && e == j
+                    && source_position == target_position && source_hit == target_hit
+            }
             (
                 Self::Banner {
                     message: a,

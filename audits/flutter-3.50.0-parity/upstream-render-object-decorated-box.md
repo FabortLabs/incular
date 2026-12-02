@@ -19,3 +19,19 @@ foreground paint is exercised at 30×20. These comparisons inspect the
 rendered display list and retained identity, not a WGPU bitmap.
 
 All 26 focused Incular render, decoration, container, and hit tests passed.
+
+## Changing position on a mounted decoration
+
+An authored pinned Flutter capture toggles a half-alpha red fill
+behind, in front of, and behind an opaque blue child. The captured
+pixel becomes blue, blended red/blue, and blue. The same unkeyed
+stateful child keeps its tap count throughout.
+
+The native baseline replaced the child's element when the same
+simple foreground decoration introduced a multi-stage painter.
+Compact decorations now move their existing picture layer before
+or after the existing children. The native regression verifies
+stable child identity across both toggles, paint command order,
+and actual cumulative tap counts. Both engines' authored controls
+and all six native decorated-render tests passed. This authored
+case does not add an upstream registration.

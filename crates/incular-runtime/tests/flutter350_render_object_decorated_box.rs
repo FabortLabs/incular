@@ -192,3 +192,89 @@ fn an_empty_foreground_painter_respects_an_explicit_size_without_painting_a_bord
     assert_eq!(tree.element_layout_size(box_id), Some(Size::new(30., 20.)));
     assert_eq!(fills(&draw), [RED]);
 }
+
+#[test]
+fn changing_paint_position_does_not_remount_the_unkeyed_child() {
+    use incular_core::{InputEvent, Offset, PointerPhase};
+    use incular_widgets::{DecorationPosition, GestureDetector};
+    use std::{cell::Cell, rc::Rc};
+
+    const TINT: Color = Color::rgba(255, 0, 0, 128);
+    let mounts = Rc::new(Cell::new(0));
+    let tapped_state = Rc::new(Cell::new(0));
+    let stateful = Widget::with_mounted_value(
+        {
+            let mounts = mounts.clone();
+            move || {
+                mounts.set(mounts.get() + 1);
+                Rc::new(Cell::new(0))
+            }
+        },
+        {
+            let tapped_state = tapped_state.clone();
+            move |count, _| {
+                GestureDetector::new(Widget::box_(Size::new(80., 60.), BLUE))
+                    .on_tap({
+                        let count = count.clone();
+                        let tapped_state = tapped_state.clone();
+                        move || {
+                            count.set(count.get() + 1);
+                            tapped_state.set(count.get());
+                        }
+                    })
+                    .into()
+            }
+        },
+    );
+    let scene = |position| {
+        Widget::from(decoration(TINT).child(stateful.clone()).position(position)).with_key(PARENT)
+    };
+    let mut runtime = Runtime::new(scene(DecorationPosition::Background)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let mut child = None;
+    for (index, position) in [
+        DecorationPosition::Background,
+        DecorationPosition::Foreground,
+        DecorationPosition::Background,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index != 0 {
+            runtime.schedule_update(root, scene(position)).unwrap();
+        }
+        let picture = layout(&mut runtime);
+        let tree = runtime.tree();
+        let id = *tree.children(root).unwrap().first().unwrap();
+        assert_eq!(
+            *child.get_or_insert(id),
+            id,
+            "content moved on paint-order update"
+        );
+        assert_eq!(mounts.get(), 1);
+        let colors = picture
+            .commands()
+            .iter()
+            .filter_map(|op| match op {
+                PaintCommand::Rect { color, .. }
+                | PaintCommand::RRect {
+                    brush: Brush::Solid(color),
+                    ..
+                } if [TINT, BLUE].contains(color) => Some(*color),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let expected = match position {
+            DecorationPosition::Background => [TINT, BLUE],
+            DecorationPosition::Foreground => [BLUE, TINT],
+        };
+        assert_eq!(colors, expected);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(30., 40.),
+            });
+        }
+        assert_eq!(tapped_state.get(), index + 1);
+    }
+}

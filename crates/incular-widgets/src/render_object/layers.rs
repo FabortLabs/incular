@@ -1734,8 +1734,20 @@ impl RenderLayers {
                     child_layers.len() + 1 + usize::from(self.foreground_picture.is_some())
                         + handles.iter().flatten().count(),
                 );
-                layers.extend(self.picture);
+                let paint_after_children = matches!(
+                    kind,
+                    RenderKind::Decorated {
+                        paint_position: crate::DecorationPosition::Foreground,
+                        ..
+                    }
+                );
+                if !paint_after_children {
+                    layers.extend(self.picture);
+                }
                 layers.append(&mut child_layers);
+                if paint_after_children {
+                    layers.extend(self.picture);
+                }
                 layers.extend(self.foreground_picture);
                 layers.extend(self.debug_foreground_picture());
                 // Handle leaders remain outside the editor picture's clip.

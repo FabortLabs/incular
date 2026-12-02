@@ -819,6 +819,7 @@ pub(crate) enum WidgetKind {
         background: Option<Brush>,
         border: Option<Border>,
         radius: CornerRadii,
+        paint_position: crate::DecorationPosition,
         hit_decoration: Option<DecorationHitGeometry>,
         child: Option<Widget>,
     },

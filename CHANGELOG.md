@@ -785,6 +785,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Moving a simple DecoratedBox fill between background and foreground
+  preserves the child and its local state.
+
 - SizedBox keeps its retained child slot when dimensions are omitted or
   changed. A childless box no longer allocates a transparent drawable.
 

@@ -848,8 +848,7 @@ impl From<DecoratedBox> for Widget {
             .into();
         }
         if let Some(decoration) = &value.decoration
-            && (value.position == crate::DecorationPosition::Foreground
-                || decoration.needs_full_painter())
+            && decoration.needs_full_painter()
         {
             let child = match (value.size, value.child) {
                 (Some(size), child) => {
@@ -869,14 +868,18 @@ impl From<DecoratedBox> for Widget {
                 child,
             );
         }
-        Widget::decorated_with_hit(
+        let mut widget = Widget::decorated_with_hit(
             value.size,
             value.background,
             value.border,
             value.radius,
             value.child,
             value.decoration.map(Rc::new),
-        )
+        );
+        if let WidgetKind::Decorated { paint_position, .. } = widget.kind_mut() {
+            *paint_position = value.position;
+        }
+        widget
     }
 }
 

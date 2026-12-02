@@ -1819,7 +1819,12 @@ impl WidgetTree {
             ) if before != after => Some((*before, *after)),
             _ => None,
         };
-        if layer_structure_changed || visibility_changed {
+        let decoration_order_changed = matches!(
+            (&*old_kind, &new_kind),
+            (RenderKind::Decorated { paint_position: before, .. },
+             RenderKind::Decorated { paint_position: after, .. }) if before != after
+        );
+        if layer_structure_changed || visibility_changed || decoration_order_changed {
             self.sync_render_children(id);
         }
         if super::painting::is_repaint_boundary(&old_kind)
