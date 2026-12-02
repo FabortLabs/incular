@@ -368,8 +368,8 @@ fn list_view_controller_replacement_isolates_old_controller() {
         .map(|kid| tree.element_bounds(*kid).expect("bounds").origin)
         .collect();
 
-    // Swap attachment: the new controller starts at zero and drives the
-    // viewport; the old one keeps its own offset record in isolation.
+    // The retained ListView keeps its position when swapping controllers.
+    // Only the new handle can drive it after the handoff.
     tree.update(
         root,
         ListView::new(rows(3)).controller(second.clone()).into(),
@@ -377,23 +377,31 @@ fn list_view_controller_replacement_isolates_old_controller() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
-    assert_eq!(second.offset(), 0.);
-    assert!(second.jump_to(20.));
-    tree.layout(Constraints::tight(Size::new(100., 100.)))
-        .expect("layout");
+    assert_eq!(second.offset(), 20.);
+    assert_eq!(first.metric_owner(), None);
+    assert!(second.metric_owner().is_some());
+    let origins = |tree: &WidgetTree| -> Vec<Offset> {
+        kids.iter()
+            .map(|kid| tree.element_bounds(*kid).expect("bounds").origin)
+            .collect()
+    };
+    assert_eq!(origins(&tree), driven);
     assert!(first.jump_to(0.));
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert_eq!(first.offset(), 0.);
     assert_eq!(second.offset(), 20.);
-    // The viewport still shows the attached controller's position.
-    let shown: Vec<Offset> = tree
-        .children(root)
-        .expect("items")
-        .iter()
-        .map(|kid| tree.element_bounds(*kid).expect("bounds").origin)
-        .collect();
-    assert_eq!(shown, driven);
+    assert_eq!(origins(&tree), driven);
+    assert!(second.jump_to(0.));
+    tree.layout(Constraints::tight(Size::new(100., 100.)))
+        .expect("layout");
+    assert_eq!(
+        origins(&tree),
+        driven
+            .iter()
+            .map(|point| *point + Offset::new(0., 20.))
+            .collect::<Vec<_>>(),
+    );
     assert_eq!(tree.children(root).expect("items").to_vec(), kids);
 }
 

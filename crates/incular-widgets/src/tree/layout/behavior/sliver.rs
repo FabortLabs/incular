@@ -493,8 +493,7 @@ impl WidgetTree {
                     _ => config.controller.offset(),
                 };
                 let mut initial_layout = perform_layout(initial_pixels, viewport_extent)?;
-                if !has_prior_layout
-                    && handoff.is_none()
+                if handoff.is_none()
                     && !config.shrink_wrap
                     && !uses_page_geometry
                     && !config.delegate.has_open_trailing_extent()
@@ -505,8 +504,9 @@ impl WidgetTree {
                 {
                     config.delegate.seed_uniform_scroll_positions();
                     // A counted variable sliver may still be using only its
-                    // fallback estimate. Measure the leading cache before
-                    // metrics consume and clamp the caller's initial pixels.
+                    // fallback estimate, even in an already-mounted viewport
+                    // with a replacement controller. Measure the leading cache
+                    // before metrics consume and clamp its pending initial pixels.
                     self.measure_sliver_children(id, config, &initial_layout, true)?;
                     initial_layout = perform_layout(initial_pixels, viewport_extent)?;
                 }

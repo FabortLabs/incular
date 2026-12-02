@@ -8501,3 +8501,8 @@ packages/flutter/test/widgets/widget_inspector_test.dart	1779	maybeSetSelection	
 packages/flutter/test/widgets/widget_inspector_test.dart	1910	getProperties	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests
 packages/flutter/test/widgets/widget_inspector_test.dart	3551	ext.flutter.inspector.getProperties	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests
 packages/flutter/test/widgets/widget_inspector_test.dart	810	WidgetInspector with Transform above	paired-mismatch	upstream-widget-inspector-geometry.md#transformed-selected-box-pixels
+packages/flutter/test/widgets/slivers_block_test.dart	71	Viewport+SliverBlock basic test	paired-match	upstream-sliver-list-blocks.md#widget-viewports-with-new-positions-and-retained-children
+packages/flutter/test/widgets/slivers_block_test.dart	92	Viewport+SliverBlock basic test with constant SliverChildListDelegate	paired-match	upstream-sliver-list-blocks.md#widget-viewports-with-new-positions-and-retained-children
+packages/flutter/test/widgets/slivers_block_test.dart	115	Viewport with GlobalKey reparenting	paired-match	upstream-sliver-list-blocks.md#widget-viewports-with-new-positions-and-retained-children
+packages/flutter/test/widgets/slivers_block_test.dart	226	Viewport overflow clipping of SliverToBoxAdapter	paired-mismatch	upstream-sliver-list-blocks.md#widget-viewports-with-new-positions-and-retained-children
+packages/flutter/test/widgets/slivers_block_test.dart	296	Viewport overflow clipping of SliverBlock	paired-mismatch	upstream-sliver-list-blocks.md#widget-viewports-with-new-positions-and-retained-children

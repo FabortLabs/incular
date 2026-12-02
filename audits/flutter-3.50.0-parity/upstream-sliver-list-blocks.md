@@ -18,3 +18,36 @@ unset, keepAlive, positive, and negative index states. An actual laid-out
 child independently verifies the same format for index 1 at 100.0px.
 All 148 focused native tests passed; these controls do not change
 the renderer's coordinate width.
+
+## Widget viewports with new positions and retained children
+
+All five unchanged `widgets/slivers_block_test.dart` registrations
+passed. These are mounted widget-level counterparts, separate from
+the renderer-only registrations above.
+
+- **71 and 92:** replacing the position under the same 800 × 600
+  viewport reproduces the visible rows and their exact global origins
+  at offsets 0, 200, 600, 900, and 200. The native tests exercise both
+  fresh eager lists and a reused explicit delegate. Before the fix,
+  both forgot the replacement controller's 200 px initial position
+  because its new row estimate provisionally gave a zero range.
+  Pending pixels are now measured against real leading cells before
+  they can be consumed, even if the viewport already laid out under
+  another controller. Existing handoff and restoration precedence
+  are retained.
+- **115:** preserving the key across the unequal-height row reorders
+  preserves both element and render identity and matches each origin.
+  Deletion retires the element and removal/reinsertion gives a new
+  generation.
+- **226 and 296:** real paint installs a viewport clip for a 4,000 px
+  adapter or list at offsets 0 and 100. With 400 px of content and
+  offset zero, neither paints a viewport clip. Flutter's immutable
+  `ViewportOffset.fixed(100)` can also scroll fitting content and clip
+  its displaced edge. The normal native ScrollController clamps
+  that new fitting position to zero and does not clip. These two
+  registrations record that difference.
+
+All 30 selected viewport, replacement-controller and restoration
+tests passed. The existing ListView fixture was updated to assert
+its established retained-position handoff, not a reset to zero; only
+the newly attached controller can move that viewport afterward.
