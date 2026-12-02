@@ -115,3 +115,51 @@ fn a_passive_tap_recognizer_leaves_its_ancestors_tap_available() {
     }
     assert_eq!(count.get(), 1);
 }
+
+#[test]
+fn hyperlink_taps_go_only_to_the_run_hit_by_the_pointer() {
+    use std::sync::{Arc, Mutex};
+
+    let taps = Arc::new(Mutex::new(Vec::new()));
+    let link = |text, tag| {
+        let taps = taps.clone();
+        TextSpan::new(text).recognizer(TextSpanGesture::new(TextSpanGestureKind::Tap, move || {
+            taps.lock().unwrap().push(tag);
+        }))
+    };
+    let span = TextSpan::new("")
+        .child(link("xxxxxxxx", "left"))
+        .child(TextSpan::new("yyyyyyyy"))
+        .child(link("zzzzzzzzz", "right"));
+    let mut runtime =
+        Runtime::new(incular_widgets::Center::new(paragraph(span, false)).into()).unwrap();
+    runtime.run_frame(bounds()).unwrap();
+    let id = runtime
+        .tree()
+        .element_with_key(&"passive paragraph".into())
+        .unwrap();
+    let rect = runtime.tree().element_bounds(id).unwrap();
+    let tap = |runtime: &mut Runtime, x| {
+        let position = rect.origin + Offset::new(x, 2.);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer { phase, position });
+        }
+    };
+    assert!(taps.lock().unwrap().is_empty());
+    for (x, expected) in [(2., "left"), (30., "left"), (rect.size.width - 2., "right")] {
+        tap(&mut runtime, x);
+        assert_eq!(
+            std::mem::take(&mut *taps.lock().unwrap()),
+            [expected],
+            "tap at paragraph x={x}"
+        );
+    }
+    let render = runtime.tree().render_id(id).unwrap();
+    let line = &runtime.tree().text_layout(render).unwrap().lines[0];
+    let [(left, right)] = line.selection_spans(10, 11)[..] else {
+        panic!("the center plain run must have a measurable glyph");
+    };
+    tap(&mut runtime, (left + right) / 2.);
+    tap(&mut runtime, rect.size.width + 2.);
+    assert!(taps.lock().unwrap().is_empty());
+}

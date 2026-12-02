@@ -8449,3 +8449,5 @@ packages/flutter/test/widgets/color_filter_test.dart	85	ColorFilter.saturation	p
 packages/flutter/test/widgets/flutter_logo_test.dart	14	Flutter Logo golden test	paired-mismatch	upstream-filter-widget-goldens.md
 packages/flutter/test/widgets/flutter_logo_test.dart	21	FlutterLogo does not crash at zero area	paired-match	upstream-filter-widget-goldens.md
 packages/flutter/test/widgets/custom_single_child_layout_test.dart	156	Can use listener for relayout	paired-match	upstream-custom-layout-and-asset-invalidation.md#listenable-relayout-and-a-genuinely-absent-child
+packages/flutter/test/widgets/hyperlink_test.dart	10	Can tap a hyperlink	paired-match	upstream-rich-text-taps-and-image-headers.md
+packages/flutter/test/widgets/image_headers_test.dart	16	Headers	paired-match	upstream-rich-text-taps-and-image-headers.md

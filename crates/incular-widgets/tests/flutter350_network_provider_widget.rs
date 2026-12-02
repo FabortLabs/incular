@@ -2,6 +2,7 @@
 
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     rc::Rc,
     sync::{
         Arc,
@@ -27,12 +28,16 @@ const RED_PNG: &[u8] = include_bytes!(
 );
 
 #[derive(Default)]
-struct Client(AtomicUsize);
+struct Client {
+    calls: AtomicUsize,
+    expected_headers: Option<BTreeMap<String, String>>,
+}
 
 impl NetworkImageHttpClient for Client {
     fn get(&self, request: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError> {
         assert_eq!(request.uri(), URL);
-        self.0.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(request.headers(), self.expected_headers.as_ref());
+        self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(NetworkImageResponse::new(
             200,
             Some(RED_PNG.len() as u64),
@@ -43,7 +48,19 @@ impl NetworkImageHttpClient for Client {
 
 #[test]
 fn a_mounted_image_uses_the_pending_network_provider_then_paints_its_decoded_resource() {
-    let client = Arc::new(Client::default());
+    assert_network_image_request(None);
+}
+
+#[test]
+fn image_provider_passes_custom_headers_from_the_mounted_widget_to_its_transport() {
+    assert_network_image_request(Some(BTreeMap::from([("flutter".into(), "flutter".into())])));
+}
+
+fn assert_network_image_request(headers: Option<BTreeMap<String, String>>) {
+    let client = Arc::new(Client {
+        expected_headers: headers.clone(),
+        ..Default::default()
+    });
     let jobs = Rc::new(RefCell::new(Vec::<NetworkImageJob>::new()));
     let loader = NetworkImageLoader::new(client.clone(), {
         let jobs = jobs.clone();
@@ -52,7 +69,13 @@ fn a_mounted_image_uses_the_pending_network_provider_then_paints_its_decoded_res
             Ok(())
         }
     });
-    let provider = loader.image(NetworkImageRequest::new(URL));
+    let request = NetworkImageRequest::new(URL);
+    let request = if let Some(headers) = headers {
+        request.with_headers(headers)
+    } else {
+        request
+    };
+    let provider = loader.image(request);
     let frames = Rc::new(RefCell::new(Vec::new()));
     let image = Image::provider(provider.clone()).frame_builder({
         let frames = frames.clone();
@@ -67,7 +90,7 @@ fn a_mounted_image_uses_the_pending_network_provider_then_paints_its_decoded_res
     tree.layout(constraints).unwrap();
     assert_eq!(tree.element_layout_size(root), Some(Size::ZERO));
     assert_eq!(loader.pending_image_count(), 1);
-    assert_eq!(client.0.load(Ordering::Relaxed), 0);
+    assert_eq!(client.calls.load(Ordering::Relaxed), 0);
     assert_eq!(*frames.borrow(), [(None, false)]);
     assert!(
         !tree
@@ -109,6 +132,6 @@ fn a_mounted_image_uses_the_pending_network_provider_then_paints_its_decoded_res
                     && destination.size == Size::new(3., 2.)
             ))
     );
-    assert_eq!(client.0.load(Ordering::Relaxed), 1);
+    assert_eq!(client.calls.load(Ordering::Relaxed), 1);
     assert!(jobs.borrow().is_empty());
 }
