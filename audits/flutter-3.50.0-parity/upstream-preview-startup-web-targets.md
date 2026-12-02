@@ -96,3 +96,9 @@ structured initialization event with a PID and the started event with
 a serving URL, then verified an actual HTTP 200 response at that URL.
 This is reference-only because Incular has no matching machine-mode
 preview startup command.
+
+The browser-mode machine fixture (:127 in the same file) passed in
+headless Chrome. Like the Web Server variant, it validated the
+initialization PID, startup URL, event ordering and HTTP 200 response.
+The two transport paths were executed separately. Incular has no
+equivalent preview machine mode, so this is also reference-only.
