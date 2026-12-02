@@ -169,3 +169,19 @@ Native controls verify a half-scale overhang drives offsets 0, 7.5 and
 15 on successive frames, that one callback runs at step completion,
 that explicit stop notifies observers and prevents further movement,
 and that oversize proxies and disabled physics do not move the view.
+
+## Keyboard actions with no primary notification context
+
+Both unchanged key transit variants at `scrollable_helpers_test.dart:582`
+passed. A focused ancestor of a custom 20-sliver viewport sees its
+inherited primary controller, but the mounted position in the reference
+has no notification context. All four actual shortcuts leave the
+controller at zero and the first row at (0, 0, 800, 50).
+
+Incular uses mounted viewport leases rather than Flutter's nullable
+notification context to discover the position. A custom Scrollable can
+now opt out of that **external** primary fallback. The native fixture
+checks the same four key sequences from a focused ancestor, asserting
+the live offset and exact row bounds after each one. The normal
+primary fallback still drives the viewport, and a direct intent
+originating inside the opt-out viewport still scrolls it by 50px.

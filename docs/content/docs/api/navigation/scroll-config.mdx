@@ -74,3 +74,10 @@ and local-to-window transform, plus the drag proxy's rectangle in
 change. The current step finishes before using a valid replacement
 target. Call `stop_auto_scroll` when the drag ends. The optional
 `on_scroll_view_scrolled` callback runs after each completed step.
+
+### Keyboard actions from outside a viewport
+
+A custom `Scrollable` can use `allow_primary_scroll_actions(false)`
+to opt out of keyboard scroll actions from outside the viewport that
+find it through `PrimaryScrollController`. Actions from descendants,
+pointer scrolling, and direct controller operations are unchanged.

@@ -8366,3 +8366,4 @@ packages/flutter/test/widgets/scrollable_helpers_test.dart	29	copyWith / == / ha
 packages/flutter/test/widgets/scrollable_helpers_test.dart	58	toString	paired-match	upstream-custom-scroll-direction.md#scrollable-decoration-details
 packages/flutter/test/widgets/scrollable_helpers_test.dart	84	deprecated clipBehavior is backwards compatible	paired-match	upstream-custom-scroll-direction.md#scrollable-decoration-details
 packages/flutter/test/widgets/scrollable_helpers_test.dart	653	EdgeDraggingAutoScroller handles drag target size correctly with Transform.scale	paired-match	upstream-custom-scroll-direction.md#edge-dragging-a-full-size-proxy-under-scale
+packages/flutter/test/widgets/scrollable_helpers_test.dart	582	Invoking a ScrollAction when notificationContext is null does not cause an exception.	paired-match	upstream-custom-scroll-direction.md#keyboard-actions-with-no-primary-notification-context

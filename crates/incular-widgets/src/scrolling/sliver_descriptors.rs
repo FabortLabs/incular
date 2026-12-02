@@ -1132,6 +1132,7 @@ pub struct Scrollable {
     scroll_behavior: Option<Rc<crate::ScrollBehavior>>,
     hit_test_behavior: crate::HitTestBehavior,
     increment_calculator: Option<ScrollIncrementCalculator>,
+    allow_primary_scroll_actions: bool,
     viewport_builder: Rc<dyn Fn(&ScrollController) -> Widget>,
 }
 
@@ -1141,6 +1142,7 @@ pub struct Scrollable {
 pub(crate) struct ScopedScrollableBehavior {
     pub(crate) controller: ScrollController,
     pub(crate) behavior: Option<Rc<crate::ScrollBehavior>>,
+    pub(crate) allow_primary_scroll_actions: bool,
 }
 
 impl ScopedScrollableBehavior {
@@ -1171,6 +1173,7 @@ impl Scrollable {
             scroll_behavior: None,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
             increment_calculator: None,
+            allow_primary_scroll_actions: true,
             viewport_builder: Rc::new(move |c| viewport_builder(c).into()),
         }
     }
@@ -1195,6 +1198,16 @@ impl Scrollable {
         self
     }
 
+    /// Whether a ScrollIntent from outside this viewport can find it via an
+    /// inherited PrimaryScrollController. Defaults to true. Setting this to
+    /// false does not disable actions issued by the viewport's own children,
+    /// scrolling gestures, or direct controller operations.
+    #[must_use]
+    pub fn allow_primary_scroll_actions(mut self, allow: bool) -> Self {
+        self.allow_primary_scroll_actions = allow;
+        self
+    }
+
     /// Controls action increments for the viewport returned by the builder.
     #[must_use]
     pub fn increment_calculator(
@@ -1214,6 +1227,7 @@ impl From<Scrollable> for Widget {
             scroll_behavior,
             hit_test_behavior,
             increment_calculator,
+            allow_primary_scroll_actions,
             viewport_builder,
         } = value;
         let build = move |controller: &ScrollController| {
@@ -1246,6 +1260,7 @@ impl From<Scrollable> for Widget {
                 ScopedScrollableBehavior {
                     controller: controller.clone(),
                     behavior: scroll_behavior.clone(),
+                    allow_primary_scroll_actions,
                 },
                 viewport,
             )

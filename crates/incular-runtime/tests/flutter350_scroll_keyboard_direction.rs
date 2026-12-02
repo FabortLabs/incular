@@ -381,3 +381,91 @@ fn keyboard_crosses_center_with_signed_offsets_and_clamps_at_the_end() {
         check(&runtime, target);
     }
 }
+
+fn compare_primary_actions(allow_fallback: bool) {
+    use incular_widgets::{PrimaryScrollController, Scrollable, Viewport};
+
+    let controller = ScrollController::new();
+    let outer_focus = Key::from("outside the viewport");
+    let first = Key::from("Box 0");
+    let viewport = Scrollable::new(|offset| {
+        Viewport::new((0..20).map(|index| {
+            let row = Widget::from(SizedBox::new().height(50.))
+                .with_key(Key::from(format!("Box {index}").as_str()));
+            Box::new(SliverToBoxAdapter::new(row)) as Box<dyn Sliver>
+        }))
+        .controller(offset.clone())
+    })
+    .controller(controller.clone());
+    let viewport = if allow_fallback {
+        viewport
+    } else {
+        viewport.allow_primary_scroll_actions(false)
+    };
+    let mut runtime = Runtime::new(
+        Directionality::new(
+            TextDirection::Ltr,
+            PrimaryScrollController::new(
+                controller.clone(),
+                Widget::from(Focus::new(viewport).autofocus(true)).with_key(outer_focus.clone()),
+            ),
+        )
+        .into(),
+    )
+    .unwrap();
+    let view = Constraints::tight(Size::new(800., 600.));
+    let mut now = Instant::now();
+    runtime.run_frame_at(view, now).unwrap();
+    now += Duration::from_millis(16);
+    runtime.run_frame_at(view, now).unwrap();
+    assert_eq!(
+        runtime.focused_element(),
+        runtime.tree().element_with_key(&outer_focus)
+    );
+    let child = runtime.tree().element_with_key(&first).unwrap();
+    assert_eq!(controller.offset(), 0.);
+    assert_eq!(runtime.tree().element_bounds(child).unwrap(), v(0.));
+
+    for (code, name, modifiers, want_offset) in [
+        (
+            Code::ArrowDown,
+            NamedKey::ArrowDown,
+            Modifiers::CONTROL,
+            50.,
+        ),
+        (Code::ArrowUp, NamedKey::ArrowUp, Modifiers::CONTROL, 0.),
+        (Code::PageDown, NamedKey::PageDown, Modifiers::empty(), 400.),
+        (Code::PageUp, NamedKey::PageUp, Modifiers::empty(), 0.),
+    ] {
+        press_and_settle(&mut runtime, view, &mut now, code, name, modifiers);
+        let expected = if allow_fallback { want_offset } else { 0. };
+        assert_eq!(controller.offset(), expected, "{code:?}");
+        assert_eq!(
+            runtime.tree().element_bounds(child).unwrap(),
+            v(-expected),
+            "{code:?}"
+        );
+    }
+
+    let command = incular_widgets::ScrollIntent::new(incular_config::AxisDirection::Down);
+    assert_eq!(
+        runtime.invoke_action_at(child, &incular_widgets::Intent::from(command)),
+        Some(incular_widgets::ActionResult::Handled)
+    );
+    for _ in 0..10 {
+        now += Duration::from_millis(16);
+        runtime.run_frame_at(view, now).unwrap();
+    }
+    assert_eq!(controller.offset(), 50.);
+    assert_eq!(runtime.tree().element_bounds(child).unwrap(), v(-50.));
+}
+
+#[test]
+fn unavailable_primary_action_context_leaves_all_four_keys_stationary() {
+    compare_primary_actions(false);
+}
+
+#[test]
+fn the_default_primary_action_context_still_serves_focus_above_a_custom_viewport() {
+    compare_primary_actions(true);
+}

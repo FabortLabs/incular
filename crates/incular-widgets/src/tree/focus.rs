@@ -2411,7 +2411,18 @@ impl WidgetTree {
                 if !leases.iter().any(|lease| lease.controller() == &primary) {
                     return None;
                 }
-                self.scrollable_viewport_chain(*element).into_iter().find(|(_, controller, ..)| controller == &primary)
+                self.scrollable_viewport_chain(*element)
+                    .into_iter()
+                    .find(|(viewport, controller, ..)| {
+                        controller == &primary
+                            && self.elements.get(viewport.0).is_some_and(|entry| {
+                                entry.render_context
+                                    .read_shared::<crate::scrolling::ScopedScrollableBehavior>()
+                                    .is_none_or(|scope| {
+                                        scope.controller != primary || scope.allow_primary_scroll_actions
+                                    })
+                            })
+                    })
             })
         });
         let Some((viewport, controller, axis, reverse, physics)) = target else {
