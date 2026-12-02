@@ -168,3 +168,17 @@ startup assertion; this is not evidence of a clean teardown.
 Incular's standalone inspector can connect to a running target,
 but its preview tools do not implement this debugger-server
 startup path. The original is reference-only.
+
+## Recover the running preview after flutter clean
+
+The exact pinned `widget_preview_smoke_test.dart:154` integration
+case passed in real headless Chrome (2m09s for the focused run).
+The fixture waits for the first scaffold Connected event, cleans its
+disposable project, restores packages offline, and requests a hot
+restart through the existing Dart Tooling Daemon. The browser logged
+the new application generation and the original fixture received its
+second Connected event without the preview process exiting.
+
+Incular's separate missing-manifest recovery checks do not exercise a
+live compiled host through this full clean-and-restart lifecycle or
+implement the Dart daemon protocol. This original is reference-only.
