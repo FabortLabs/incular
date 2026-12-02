@@ -93,11 +93,19 @@ distinguish default surface, surface falling back to hybrid, and
 hybrid-only creation. The portable Incular host bridge has no
 equivalent negotiation or native compositor, so none are paired.
 
-The four service reject cases (:747, :779, :806, :832) verify
-different channel contracts, including the distinct hybrid
-`platform_views_2` command. The host bridge does not expose either
-Android rejectGesture wire format. The motion-event diagnostic
-(:681) also stays open: the portable Pointer record carries
-local coordinates and phases, not the Android MotionEvent
-envelope's timing, tool geometry, and nested string diagnostics.
-These genuine gaps are now reference-run, not counted as native.
+The four service reject cases (:747, :779, :806, :832) now pair
+through the actual StandardMethodCodec transport. A hybrid view sends
+to `flutter/platform_views_2`; an expensive, texture, or surface view
+sends to `flutter/platform_views`. Both use one `rejectGesture` method
+with its addressed `id`, and an absent optional `gestureId` is omitted,
+not encoded as null. The hybrid fixture also sends an actual typed
+runtime RejectGesture command and verifies the value 999 reaches the
+host. All four unchanged originals and three focused native transport
+tests passed. A host that has already created the view chooses its
+channel explicitly; the adapter does not negotiate composition or
+change the runtime's renderer.
+
+The motion-event diagnostic (:681) remains open: the portable Pointer
+record carries local coordinates and phases, not the Android
+MotionEvent envelope's timing, tool geometry, and nested diagnostics.
+This is reference-run rather than credited as native coverage.

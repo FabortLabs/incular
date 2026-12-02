@@ -192,6 +192,10 @@ pub use android_view_motion::{
     AndroidMotionPointer, AndroidViewMotionEvent, AndroidViewMotionEventConverter,
     AndroidViewPointerSample,
 };
+mod flutter_android_view_gestures;
+pub use flutter_android_view_gestures::{
+    AndroidGestureRejectionError, AndroidGestureRejectionProtocol, FlutterAndroidViewGestures,
+};
 pub use platform_view::{
     PlatformViewCommand, PlatformViewCompositing, PlatformViewCreationError, PlatformViewFocusError,
     PlatformViewFocusOperation, PlatformViewHostEvent, PlatformViewId, PlatformViewPointerEvent,
