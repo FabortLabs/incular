@@ -43,3 +43,18 @@ lazy callback now retains its learned seek scale, so the real end can
 still be discovered after a jump. It does not retain a guessed terminal
 row across that rebuild. All 66 focused runtime and neighboring paint
 checks passed. Wrapper results add no upstream registration credit.
+
+## Parallel lanes and cross-axis constraints
+
+Three authored pinned Flutter controls and their mounted Incular probes
+check the prefix after a group of parallel lanes. Two 150 px adapters
+precede the group. With one uncounted 100-row lane beside a finite 900 px
+lane, the tail sees infinity, then 15,300 px after a real jump to 14,850 px
+discovers the longer lane's end. This holds for both flex allocation and
+a 120 px cross-axis constraint on the open lane. With both lanes finite
+(750 and 900 px), the tail sees 1,200 px, not the sum of the lanes.
+
+Before the fix the initial flex case reported approximately 644 billion
+pixels instead of infinity. The cross-axis wrapper now relays its child's
+extent status, and the group stays open while any lane is open. All 24
+focused native tests passed. These controls add no registration credit.

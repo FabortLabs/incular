@@ -2708,6 +2708,14 @@ impl CrossAxisGroupRenderSliver {
 }
 
 impl RenderSliver for CrossAxisGroupRenderSliver {
+    fn has_open_trailing_extent(&self) -> bool {
+        // Parallel lanes contribute a maximum; one unresolved lane
+        // prevents that maximum from being known.
+        self.children
+            .iter()
+            .any(|(sliver, _)| sliver.has_open_trailing_extent())
+    }
+
     fn append_padding_hit_path(
         &self,
         child: SliverChildId,
