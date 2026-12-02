@@ -473,3 +473,37 @@ impl From<PerformanceOverlay> for Widget {
         crate::tree::performance_overlay_placeholder()
     }
 }
+
+/// Runtime data source for the performance overlay selected by WidgetsApp.
+/// It is an inherited host service, not a window- or application-wide
+/// rebuild subscription.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct HostPerformanceOverlay {
+    changes: incular_core::reactivity::DependencySource,
+    build: Rc<dyn Fn() -> Widget>,
+}
+
+impl HostPerformanceOverlay {
+    #[must_use]
+    pub fn new(
+        changes: incular_core::reactivity::DependencySource,
+        build: impl Fn() -> Widget + 'static,
+    ) -> Self {
+        Self {
+            changes,
+            build: Rc::new(build),
+        }
+    }
+
+    pub(crate) fn widget() -> Widget {
+        crate::Builder::new(|context| {
+            let Some(host) = context.depend_on_shared::<Self>() else {
+                return crate::SizedBox::shrink().into();
+            };
+            let _ = host.changes.track();
+            (host.build)()
+        })
+        .into()
+    }
+}

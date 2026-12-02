@@ -155,3 +155,122 @@ fn widgets_app_banner_override_controls_the_debug_paint_without_hiding_the_route
     assert_eq!(fills(&opted_out, Color::WHITE), 1);
     assert_eq!(fills(&opted_out, BANNER_COLOR), 0);
 }
+
+fn live_widgets_app_overlay(show: bool) -> Application {
+    Application::new(move |_| {
+        incular_widgets::WidgetsApp::new(Widget::box_(SIZE, Color::WHITE))
+            .show_performance_overlay(show)
+            .into()
+    })
+    .unwrap()
+}
+
+fn performance_panels(list: &DisplayList) -> usize {
+    use incular_rendering::Brush;
+
+    list.commands()
+        .iter()
+        .filter(|command| {
+            matches!(
+                command,
+                PaintCommand::RRect { brush: Brush::Solid(color), .. }
+                    if *color == Color::rgba(12, 14, 18, 216)
+            )
+        })
+        .count()
+}
+
+/// app_overrides_test.dart:30 and :41.
+#[test]
+fn widgets_app_performance_override_mounts_a_real_panel_and_collects_metrics() {
+    use incular_runtime::{ProfilerMode, RenderFrameMetrics};
+    use incular_widgets::WidgetsApp;
+
+    struct RestorePerformanceOverride(bool);
+    impl Drop for RestorePerformanceOverride {
+        fn drop(&mut self) {
+            WidgetsApp::set_show_performance_overlay_override(self.0);
+        }
+    }
+
+    assert!(!WidgetsApp::show_performance_overlay_override());
+    let _restore = RestorePerformanceOverride(WidgetsApp::show_performance_overlay_override());
+
+    WidgetsApp::set_show_performance_overlay_override(true);
+    assert!(WidgetsApp::show_performance_overlay_override());
+    let mut enabled = live_widgets_app_overlay(false);
+    assert_eq!(enabled.profiler_mode(), ProfilerMode::Normal);
+    let first = frame(&mut enabled);
+    assert_eq!(performance_panels(&first), 1);
+    assert_eq!(fills(&first, Color::WHITE), 1);
+    assert_eq!(
+        fills(&first, BANNER_COLOR),
+        usize::from(cfg!(debug_assertions))
+    );
+    let enabled_window = enabled.primary_window();
+    enabled.note_render_metrics(
+        enabled_window,
+        RenderFrameMetrics {
+            draw_calls: 7,
+            ..Default::default()
+        },
+        None,
+    );
+    assert_eq!(
+        enabled.performance_hub().snapshot().windows[0]
+            .render
+            .draw_calls,
+        7
+    );
+    let next = frame(&mut enabled);
+    assert_eq!(performance_panels(&next), 1);
+
+    WidgetsApp::set_show_performance_overlay_override(false);
+    assert!(!WidgetsApp::show_performance_overlay_override());
+    let mut disabled = live_widgets_app_overlay(false);
+    let list = frame(&mut disabled);
+    assert_eq!(performance_panels(&list), 0);
+    assert_eq!(fills(&list, Color::WHITE), 1);
+    assert_eq!(
+        fills(&list, BANNER_COLOR),
+        usize::from(cfg!(debug_assertions))
+    );
+    disabled.note_render_metrics(
+        disabled.primary_window(),
+        RenderFrameMetrics::default(),
+        None,
+    );
+    assert!(disabled.performance_hub().snapshot().windows.is_empty());
+
+    let mut opted_in = live_widgets_app_overlay(true);
+    assert_eq!(performance_panels(&frame(&mut opted_in)), 1);
+}
+#[test]
+fn removed_widgets_app_performance_overlay_releases_its_frame_observation() {
+    use incular_runtime::Signal;
+    use incular_widgets::WidgetsApp;
+
+    let show = Signal::new(true);
+    let mut app = Application::new({
+        let show = show.clone();
+        move |_| {
+            WidgetsApp::new(Widget::box_(SIZE, Color::WHITE))
+                .show_performance_overlay(show.get())
+                .into()
+        }
+    })
+    .unwrap();
+
+    assert_eq!(performance_panels(&frame(&mut app)), 1);
+    assert!(app.performance_hub().observed());
+    assert!(show.set(false));
+    assert_eq!(performance_panels(&frame(&mut app)), 0);
+    assert!(
+        !app.performance_hub().observed(),
+        "a removed panel must not keep profiling active"
+    );
+
+    assert!(show.set(true));
+    assert_eq!(performance_panels(&frame(&mut app)), 1);
+    assert!(app.performance_hub().observed());
+}

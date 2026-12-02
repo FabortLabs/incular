@@ -324,6 +324,12 @@ impl Application {
             crate::application_types::ApplicationLifecycle::Starting,
         ));
         let bridge = Arc::new(WindowCommandBridge::new(sender, cancellation_sender));
+        let hub = PerformanceHub::new();
+        let overlay_hub = hub.clone();
+        let performance_overlay = incular_widgets::internal::HostPerformanceOverlay::new(
+            hub.automatic_overlay_source(),
+            move || overlay_widget(&overlay_hub.snapshot()),
+        );
         let manager = WindowManager {
             registry: Rc::downgrade(&registry),
             scheduler: scheduler.clone(),
@@ -337,6 +343,7 @@ impl Application {
             displays: display_catalog.clone(),
             application_lifecycle,
             global_semantics: Rc::default(),
+            performance_overlay,
         };
         let primary_window = create(&manager)?;
         Ok(Self {
@@ -381,7 +388,7 @@ impl Application {
             restoration_window_factories: HashMap::new(),
             profiler: PerformanceProfiler::new(ProfilerMode::Normal),
             timing_callbacks: None,
-            hub: PerformanceHub::new(),
+            hub,
             scheduler_counters: ApplicationSchedulerCounters::default(),
         })
     }
@@ -2528,10 +2535,10 @@ impl Application {
                 callbacks.report(std::slice::from_ref(&record));
             }
         }
-        // Throttled publish for observers (debug overlays). Production frames
-        // with no observer and Normal mode skip the snapshot build entirely.
-        if self.hub.observed()
-            && self.profiler.mode() >= ProfilerMode::Diagnostic
+        // WidgetsApp explicitly opting in gets samples even in Normal mode.
+        // Manually installed diagnostic overlays still obey the profiler mode.
+        // With neither observer there is no snapshot allocation or widget work.
+        if self.hub.observes_samples_in(self.profiler.mode())
             && self.hub.publish_due(std::time::Duration::from_millis(200))
         {
             self.hub.publish(self.performance_snapshot());

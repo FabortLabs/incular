@@ -145,6 +145,7 @@ pub use crate::tree::{
 };
 #[cfg(feature = "devtools")]
 pub use crate::tree::{InvalidationCause, LayoutHistoryRecord};
+pub use crate::utilities::HostPerformanceOverlay;
 pub use incular_scroll::*;
 
 /// Installs a shared inherited value without wrapping it in another `Rc`.

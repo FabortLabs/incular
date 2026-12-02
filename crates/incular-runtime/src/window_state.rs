@@ -390,6 +390,7 @@ pub(crate) struct WindowManager {
     pub(crate) displays: Arc<RwLock<DisplayCatalog>>,
     pub(crate) application_lifecycle: Rc<Cell<ApplicationLifecycle>>,
     pub(crate) global_semantics: Rc<GlobalSemanticsActivation>,
+    pub(crate) performance_overlay: incular_widgets::internal::HostPerformanceOverlay,
 }
 
 impl WindowManager {
@@ -570,6 +571,9 @@ impl WindowManager {
             .registry
             .upgrade()
             .expect("application owns its registry");
+        runtime
+            .tree()
+            .install_host_performance_overlay(self.performance_overlay.clone());
         if self.global_semantics.is_tracking() {
             runtime.register_global_semantics(&self.global_semantics);
         }

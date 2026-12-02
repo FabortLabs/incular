@@ -33,6 +33,7 @@ use std::{
 
 thread_local! {
     static DEBUG_ALLOW_BANNER_OVERRIDE: Cell<bool> = const { Cell::new(true) };
+    static SHOW_PERFORMANCE_OVERLAY_OVERRIDE: Cell<bool> = const { Cell::new(false) };
 }
 
 type HomeBuilder = Rc<dyn Fn() -> Widget>;
@@ -990,6 +991,7 @@ pub struct WidgetsApp {
     shortcuts: Rc<incular_gestures::ErasedShortcutScope>,
     actions: Option<Rc<incular_gestures::ErasedActionScope>>,
     show_checked_mode_banner: bool,
+    show_performance_overlay: bool,
     restoration_scope_id: Option<String>,
 }
 
@@ -1029,6 +1031,7 @@ impl WidgetsApp {
             shortcuts: default_app_shortcuts(),
             actions: None,
             show_checked_mode_banner: true,
+            show_performance_overlay: false,
             restoration_scope_id: None,
         }
     }
@@ -1256,6 +1259,26 @@ impl WidgetsApp {
         self
     }
 
+    /// Enables a non-interactive performance overlay at the top of this app.
+    #[must_use]
+    pub fn show_performance_overlay(mut self, show: bool) -> Self {
+        self.show_performance_overlay = show;
+        self
+    }
+
+    /// Whether new app builds show the performance overlay on this UI thread
+    /// even when the individual WidgetsApp does not request one.
+    #[must_use]
+    pub fn show_performance_overlay_override() -> bool {
+        SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(Cell::get)
+    }
+
+    /// Sets the app-wide overlay override for subsequent builds, without
+    /// scheduling a rebuild by itself.
+    pub fn set_show_performance_overlay_override(show: bool) {
+        SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(|setting| setting.set(show));
+    }
+
     /// Whether checked-mode banners may be included by WidgetsApp on this
     /// UI thread. Like Flutter's debug override, it defaults to true.
     #[must_use]
@@ -1381,6 +1404,16 @@ impl WidgetsApp {
             .as_ref()
             .map_or(environment.text_direction, LocaleResolver::text_direction);
         child = crate::WidgetsLocalizations::for_app(locale, self.catalog.clone()).wrap(child);
+        if self.show_performance_overlay || Self::show_performance_overlay_override() {
+            let panel: Widget = crate::Positioned::new(
+                crate::utilities::HostPerformanceOverlay::widget(),
+            )
+            .top(0.)
+            .left(0.)
+            .right(0.)
+            .into();
+            child = crate::Stack::new([child, panel]).into();
+        }
         child = Directionality::new(direction, child).into();
         child = if follow_runtime {
             MediaQuery::from_runtime_view(child)

@@ -254,6 +254,12 @@ impl WidgetTree {
         self.dependency_root.insert(state);
     }
 
+    /// Supplies this view's live application performance overlay factory.
+    #[doc(hidden)]
+    pub fn install_host_performance_overlay(&self, service: crate::internal::HostPerformanceOverlay) {
+        self.dependency_root.insert(service);
+    }
+
     /// Bridges this retained root's dependency queue into its host's frame
     /// scheduler. Standalone trees can still drain changes explicitly.
     #[doc(hidden)]
