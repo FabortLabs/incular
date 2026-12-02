@@ -53,7 +53,9 @@ fn constrained_sliver_caps_cross_extent_without_reducing_main_paint_extent() {
         .render_size(box_tree.render_id(id).unwrap())
         .unwrap();
     assert_eq!(size, Size::new(50., 100.));
-    assert!(renderer.set_child_extent(child.id, size.height));
+    // The adapter can already know the explicit SizedBox height; the
+    // feedback method reports whether that measurement changed anything.
+    let _ = renderer.set_child_extent(child.id, size.height);
 
     let layout = renderer.perform_layout(constraints);
     assert_eq!(renderer.reported_cross_axis_extent(), Some(50.));

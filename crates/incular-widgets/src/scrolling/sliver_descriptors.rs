@@ -2628,11 +2628,32 @@ impl Sliver for SliverCrossAxisGroup {
 /// geometry, but the group consumes the maximum lane scroll extent.
 pub(super) struct CrossAxisGroupRenderSliver {
     children: Vec<(Box<dyn RenderSliver>, usize)>,
+    #[cfg(debug_assertions)]
+    reported_exhaustion: bool,
 }
 
 impl CrossAxisGroupRenderSliver {
     fn new(children: Vec<(Box<dyn RenderSliver>, usize)>) -> Self {
-        Self { children }
+        Self {
+            children,
+            #[cfg(debug_assertions)]
+            reported_exhaustion: false,
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn exhausted_layout(&mut self) -> SliverLayout {
+        if !std::mem::replace(&mut self.reported_exhaustion, true) {
+            let details = incular_core::FlutterErrorDetails::new(
+                "SliverCrossAxisGroup ran out of extent before child could be laid out.",
+            )
+            .library("rendering library")
+            .context(incular_core::ErrorDescription::new(
+                "while laying out a SliverCrossAxisGroup. Constrained lanes are laid out first. Leave positive cross-axis extent for every remaining lane.",
+            ));
+            incular_core::FlutterError::report_error(&details);
+        }
+        SliverLayout::empty(SliverGeometry::ZERO)
     }
 
     pub(super) fn adopt_compatible_state(
@@ -2722,6 +2743,12 @@ impl RenderSliver for CrossAxisGroupRenderSliver {
                 total_flex = total_flex.saturating_add(*flex);
                 continue;
             }
+            // A genuinely zero-size host is allowed. A positive viewport
+            // exhausted by earlier fixed lanes is a declaration error.
+            #[cfg(debug_assertions)]
+            if constraints.cross_axis_extent > 0. && remaining <= 0. {
+                return self.exhausted_layout();
+            }
             let layout = sliver.perform_layout(SliverConstraints {
                 cross_axis_extent: remaining,
                 ..constraints
@@ -2733,6 +2760,13 @@ impl RenderSliver for CrossAxisGroupRenderSliver {
             fixed.push((layout, extent));
         }
         let extent_per_flex = remaining / total_flex.max(1) as f32;
+        #[cfg(debug_assertions)]
+        {
+            if total_flex != 0 && constraints.cross_axis_extent > 0. && extent_per_flex <= 0. {
+                return self.exhausted_layout();
+            }
+            self.reported_exhaustion = false;
+        }
         let mut fixed = fixed.into_iter();
         let mut cross_offset = 0.;
         let mut geometry = SliverGeometry::ZERO;

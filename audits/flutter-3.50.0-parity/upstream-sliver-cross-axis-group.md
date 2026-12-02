@@ -104,3 +104,30 @@ the 30 px pinned minimum shifted up 20 px. In both cases the painted
 region ends at y=10, and lifting the finger keeps the same geometry
 and offset because snap is disabled. All three focused native
 floating-header cases passed.
+
+## Exhausted lanes and the exact paint boundary
+
+Four unchanged registrations passed: `sliver_cross_axis_group_test.dart`
+:428, :588, :628 and :1013.
+
+- **428:** Flutter rejects an expanded descriptor outside its parent-data
+  group. Incular's descriptor has no group flex effect there and lays
+  out its child at the viewport width. This remains a paired difference.
+- **588 and 628:** fixed lanes run before flex lanes. Neither native
+  failure was reported in the baseline. A positive-width group that
+  consumes its entire width before another fixed or flexible lane now
+  emits the same diagnostic and stops that invalid group layout. The
+  diagnostic is once per invalid episode. Widening from 300 to 350
+  restores the flex lane at x=300 with width 50; narrowing again reports
+  once more. A fully zero-width host remains supported without a
+  diagnostic. Release behavior is unchanged.
+- **1013:** at offset 0 the four native lanes of heights 1000, 400,
+  500 and 300 paint in order. At offset 400 the published display list
+  includes only the 1000 and 500 lanes; a lane that ends exactly at
+  the viewport start does not paint. Flutter invokes both visible
+  painters again. The native retained renderer reuses both recordings,
+  so no application painter is called again in this frame.
+
+All 22 focused native tests passed. The neighboring constrained adapter
+fixture now checks measured and published geometry without assuming that
+feeding back its already-known explicit height must change state.
