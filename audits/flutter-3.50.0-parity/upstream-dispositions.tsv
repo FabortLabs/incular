@@ -8625,3 +8625,8 @@ packages/flutter/test/widgets/syncing_test.dart	113	swap instances around	paired
 packages/flutter/test/widgets/framework_test.dart	2153	widget is unmounted if throw in dispose	paired-match	upstream-widget-state-sync.md#a-failure-while-disposing-widget-state
 packages/flutter/test/widgets/framework_test.dart	1816	Deactivate and activate are called correctly	paired-mismatch	upstream-widget-state-sync.md#reparenting-and-removal-from-an-inherited-provider
 packages/flutter/test/widgets/framework_test.dart	1863	Element.deactivate reports its deactivation to the InheritedElement it depends on	paired-mismatch	upstream-widget-state-sync.md#reparenting-and-removal-from-an-inherited-provider
+packages/flutter/test/widgets/widget_inspector_test.dart	382	WidgetInspector does not hold objects from GC	paired-match	upstream-inspector-object-groups.md
+packages/flutter/test/widgets/widget_inspector_test.dart	1694	null id	paired-match	upstream-inspector-object-groups.md
+packages/flutter/test/widgets/widget_inspector_test.dart	1700	dispose group	paired-match	upstream-inspector-object-groups.md
+packages/flutter/test/widgets/widget_inspector_test.dart	1716	dispose id	paired-match	upstream-inspector-object-groups.md
+packages/flutter/test/widgets/widget_inspector_test.dart	1747	object id test	paired-match	upstream-inspector-object-groups.md
