@@ -183,9 +183,9 @@ packages/flutter/test/widgets/focus_scope_test.dart	1562	descendantsAreFocusable
 packages/flutter/test/animation/animations_test.dart	414	TweenSequence	paired-match	upstream-focus-policy-tween-dtd.md
 packages/flutter/test/animation/animations_test.dart	441	TweenSequence with curves	paired-match	upstream-focus-policy-tween-dtd.md
 packages/flutter/test/animation/animations_test.dart	484	TweenSequence, one tween	paired-match	upstream-focus-policy-tween-dtd.md
-packages/flutter/test/rendering/box_constraints_test.dart	95	BoxConstraints lerp with unbounded width	partial-match	upstream-border-constraints-formatters.md#layout-bound-arithmetic-and-view-conversion
-packages/flutter/test/rendering/box_constraints_test.dart	114	BoxConstraints lerp with unbounded height	partial-match	upstream-border-constraints-formatters.md#layout-bound-arithmetic-and-view-conversion
-packages/flutter/test/rendering/box_constraints_test.dart	121	BoxConstraints lerp from bounded to unbounded	partial-match	upstream-border-constraints-formatters.md#layout-bound-arithmetic-and-view-conversion
+packages/flutter/test/rendering/box_constraints_test.dart	95	BoxConstraints lerp with unbounded width	paired-match	upstream-border-constraints-formatters.md#layout-bound-arithmetic-and-view-conversion
+packages/flutter/test/rendering/box_constraints_test.dart	114	BoxConstraints lerp with unbounded height	paired-match	upstream-border-constraints-formatters.md#layout-bound-arithmetic-and-view-conversion
+packages/flutter/test/rendering/box_constraints_test.dart	121	BoxConstraints lerp from bounded to unbounded	paired-mismatch	upstream-border-constraints-formatters.md#layout-bound-arithmetic-and-view-conversion
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/dtd_services_test.dart	147	concurrent calls to getFlutterWidgetPreviews do not throw stream already subscribed	paired-match	upstream-widget-previews-runtime.md#shared-readiness-on-an-existing-ide-connection
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/dtd_services_test.dart	230	waits for Lsp initialized event when only a subset of required Lsp methods are registered	paired-match	upstream-widget-previews-runtime.md#shared-readiness-on-an-existing-ide-connection
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/dtd_services_test.dart	271	proceeds without waiting for event when all required Lsp methods are already registered	paired-match	upstream-widget-previews-runtime.md#shared-readiness-on-an-existing-ide-connection

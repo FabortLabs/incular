@@ -39,6 +39,46 @@ impl ViewConstraints {
         self.min_width >= self.max_width && self.min_height >= self.max_height
     }
 
+    /// Whether both axes have nonnegative, ordered bounds.
+    /// Unlike layout constraints, a raw host view may be tight at infinity.
+    #[must_use]
+    pub const fn is_normalized(self) -> bool {
+        self.min_width >= 0.
+            && self.max_width >= self.min_width
+            && self.min_height >= 0.
+            && self.max_height >= self.min_height
+    }
+
+    /// Interpolates raw bounds, preserving pairs that are both infinite.
+    ///
+    /// A finite/infinite mismatch, invalid endpoint, or nonfinite time is
+    /// rejected. Overshoot is normalized. Use `Constraints::try_from`
+    /// before applying the result to layout, which cannot use infinite minima.
+    pub fn try_lerp(self, other: Self, t: f32) -> Result<Self, ConstraintError> {
+        if !t.is_finite() || !self.is_normalized() || !other.is_normalized() {
+            return Err(ConstraintError::Invalid);
+        }
+        let time = f64::from(t);
+        let bound = |a: f32, b: f32| {
+            if a.is_finite() != b.is_finite() {
+                return Err(ConstraintError::Invalid);
+            }
+            let value = mix_box_bound(a, b, time);
+            if a.is_finite() && !value.is_finite() {
+                return Err(ConstraintError::Invalid);
+            }
+            Ok(value)
+        };
+        let min_width = bound(self.min_width, other.min_width)?.max(0.);
+        let min_height = bound(self.min_height, other.min_height)?.max(0.);
+        Ok(Self::new(
+            min_width,
+            bound(self.max_width, other.max_width)?.max(min_width),
+            min_height,
+            bound(self.max_height, other.max_height)?.max(min_height),
+        ))
+    }
+
     #[must_use]
     pub fn is_satisfied_by(self, size: Size) -> bool {
         self.min_width <= size.width
@@ -62,11 +102,11 @@ impl fmt::Display for ViewConstraints {
             min_height,
             max_height,
         } = *self;
-        let normalized = min_width >= 0.
-            && max_width >= min_width
-            && min_height >= 0.
-            && max_height >= min_height;
-        let annotation = if normalized { "" } else { "; NOT NORMALIZED" };
+        let annotation = if self.is_normalized() {
+            ""
+        } else {
+            "; NOT NORMALIZED"
+        };
         if min_width == f32::INFINITY && min_height == f32::INFINITY {
             return write!(formatter, "BoxConstraints(biggest{annotation})");
         }
@@ -119,6 +159,14 @@ impl Div<f32> for ViewConstraints {
             self.min_height / factor,
             self.max_height / factor,
         )
+    }
+}
+
+fn mix_box_bound(a: f32, b: f32, time: f64) -> f32 {
+    if a == b {
+        a
+    } else {
+        (f64::from(a) * (1. - time) + f64::from(b) * time) as f32
     }
 }
 
@@ -498,13 +546,7 @@ impl Constraints {
             return Err(ConstraintError::Invalid);
         }
         let t = f64::from(t);
-        let mix = |a: f32, b: f32| {
-            if a == b {
-                a
-            } else {
-                (f64::from(a) * (1. - t) + f64::from(b) * t) as f32
-            }
-        };
+        let mix = |a, b| mix_box_bound(a, b, t);
         Self::try_normalized(
             mix(self.min_width, other.min_width),
             mix(self.max_width, other.max_width),

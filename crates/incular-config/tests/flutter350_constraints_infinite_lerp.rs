@@ -34,3 +34,79 @@ fn checked_interpolation_rejects_dimension_changes_without_ever_poisoning_layout
         assert_eq!(begin.lerp(&end, 0.5), end);
     }
 }
+
+#[test]
+fn raw_interpolation_retains_an_exact_tight_infinite_width() {
+    use incular_config::ViewConstraints;
+    const INF: f32 = f32::INFINITY;
+    let a = ViewConstraints::new(INF, INF, 10., 20.);
+    let b = ViewConstraints::new(INF, INF, 20., 30.);
+    let expected = ViewConstraints::new(INF, INF, 15., 25.);
+    let midpoint = a.try_lerp(b, 0.5).unwrap();
+    assert_eq!(midpoint, expected);
+    assert!(midpoint.is_normalized());
+    assert_eq!(
+        Constraints::try_from(midpoint),
+        Err(ConstraintError::Invalid)
+    );
+
+    let zero_height = ViewConstraints::new(INF, INF, 0., 0.);
+    assert_eq!(a.try_lerp(zero_height, 2.), Ok(zero_height));
+}
+
+#[test]
+fn raw_interpolation_retains_an_exact_tight_infinite_height() {
+    use incular_config::ViewConstraints;
+    const INF: f32 = f32::INFINITY;
+    let a = ViewConstraints::new(10., 20., INF, INF);
+    let b = ViewConstraints::new(20., 30., INF, INF);
+    let midpoint = a.try_lerp(b, 0.5).unwrap();
+    assert_eq!(midpoint, ViewConstraints::new(15., 25., INF, INF));
+    assert!(midpoint.is_normalized());
+    assert_eq!(
+        Constraints::try_from(midpoint),
+        Err(ConstraintError::Invalid)
+    );
+}
+
+#[test]
+fn raw_interpolation_rejects_finite_and_infinite_bound_pairs() {
+    use incular_config::ViewConstraints;
+    const INF: f32 = f32::INFINITY;
+    let both = ViewConstraints::new(INF, INF, INF, INF);
+    let height = ViewConstraints::new(20., 30., INF, INF);
+    let width = ViewConstraints::new(INF, INF, 20., 30.);
+    for (a, b) in [(both, height), (both, width), (height, width)] {
+        assert_eq!(a.try_lerp(b, 0.5), Err(ConstraintError::Invalid));
+        assert_eq!(b.try_lerp(a, 0.5), Err(ConstraintError::Invalid));
+    }
+
+    // Also reject the less obvious mismatch of a minimum when both
+    // maxima are infinite, without rejecting a legal unbounded interval.
+    let loose_width = ViewConstraints::new(0., INF, 20., 30.);
+    assert_eq!(
+        width.try_lerp(loose_width, 0.5),
+        Err(ConstraintError::Invalid)
+    );
+    assert!(Constraints::try_from(loose_width).is_ok());
+}
+
+#[test]
+fn raw_lerp_rejects_invalid_data_and_never_promotes_finite_overflow_to_infinity() {
+    use incular_config::ViewConstraints;
+    let base = ViewConstraints::new(0., 10., 0., 20.);
+    for bad in [
+        ViewConstraints::new(f32::NAN, 10., 0., 20.),
+        ViewConstraints::new(0., f32::NEG_INFINITY, 0., 20.),
+        ViewConstraints::new(7., 5., 0., 20.),
+    ] {
+        assert!(!bad.is_normalized());
+        assert_eq!(base.try_lerp(bad, 0.5), Err(ConstraintError::Invalid));
+        assert_eq!(bad.try_lerp(base, 0.5), Err(ConstraintError::Invalid));
+    }
+    for t in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(base.try_lerp(base, t), Err(ConstraintError::Invalid));
+    }
+    let huge = ViewConstraints::new(0., f32::MAX, 0., 20.);
+    assert_eq!(base.try_lerp(huge, 2.), Err(ConstraintError::Invalid));
+}
