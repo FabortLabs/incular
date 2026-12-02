@@ -197,6 +197,7 @@ fn hidden_maintained_child_does_not_leave_its_boundary_uncapturable() {
             });
         assert_eq!(captured.physical_size(), (16, 12));
         assert_marker(captured.display_list());
+        tree.verify_invariants().unwrap();
         if !visible {
             let before = tree.diagnostics().paint_visits;
             assert_marker(&tree.paint());
@@ -205,6 +206,7 @@ fn hidden_maintained_child_does_not_leave_its_boundary_uncapturable() {
                 before,
                 "hidden paint is not a perpetual frame request"
             );
+            tree.verify_invariants().unwrap();
         }
     }
 }

@@ -615,6 +615,9 @@ impl WidgetTree {
             }
         }
 
+        let parks_visibility_paint = |render: &RenderNode| {
+            matches!(render.object.kind(), RenderKind::Visibility { visible: false, .. })
+        };
         for (raw, render) in self.renders.iter() {
             let id = RenderObjectId(raw);
             if !render_owners.contains_key(&id) {
@@ -639,12 +642,18 @@ impl WidgetTree {
             let parent_unmarked = render
                 .parent
                 .and_then(|parent| self.renders.get(parent.0))
-                .is_some_and(|parent| !parent.subtree_needs_paint);
+                .is_some_and(|parent| {
+                    !parent.subtree_needs_paint && !parks_visibility_paint(parent)
+                });
             // Parked and cache-only sliver children deliberately keep
             // their pending paint outside the parent's paint traversal.
-            // The reconciliation that reattaches them marks the parent.
-            if (render.dirty.contains(DirtyFlags::PAINT) && !render.subtree_needs_paint)
-                || (render.participates_in_paint() && render.subtree_needs_paint && parent_unmarked)
+            // Hidden visibility boundaries likewise park pending paint
+            // until reveal, without passing it to their visible ancestors.
+            if !parks_visibility_paint(render)
+                && ((render.dirty.contains(DirtyFlags::PAINT) && !render.subtree_needs_paint)
+                    || (render.participates_in_paint()
+                        && render.subtree_needs_paint
+                        && parent_unmarked))
             {
                 return Err(Self::invariant_error(
                     InvariantCategory::Compositor,

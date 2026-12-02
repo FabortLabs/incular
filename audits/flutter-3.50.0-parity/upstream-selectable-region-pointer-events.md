@@ -57,3 +57,15 @@ Shift-click or changing Android's release behavior. Both pinned variants
 and the focused native regression passed. The seven source-side pointer
 dispatch registrations reran unchanged and passed; this authored callback
 comparison does not add upstream registration credit.
+
+### A covered route can park pending paint
+
+The original Navigator case (:329) covers a mounted selected paragraph
+with a foreground page. A native invariant check began reporting that
+pending paint did not reach every ancestor. It failed identically before
+the desktop reanchor change. The covered route parks paint under a
+hidden maintained Visibility boundary, where the subtree's dirty flag
+is retained for reveal but deliberately stops propagating. The checker
+now accepts that boundary and still checks propagation in visible
+subtrees. The affected case and 70 neighboring focused tests passed,
+including capture while hidden and paint after reveal.
