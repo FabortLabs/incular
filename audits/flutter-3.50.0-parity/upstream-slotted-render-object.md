@@ -22,8 +22,12 @@ explicit keys stay with their slots even as populated slots disappear.
   assigned different slots. Native reports the key and slotted parent
   via its structured duplicate-key error, not Flutter's formatted
   render-object descriptions for all three claimants. Paired difference.
-- :107 and :196 are reference-only. The typed slots do not implement
-  Dart's enum/identity naming or the `toStringDeep` slot-label tree.
+- :107 and :196 are paired diagnostic differences. Native slot
+  labels are explicit functions with a Rust Debug fallback instead of
+  Dart enum or identity formatting. The real mounted diagnostic tree
+  reports named topLeft and bottomRight child edges in order, their
+  measured sizes and offsets, and the sized parent. Incular does not
+  reproduce the Dart creator chain or hash formatting.
 
 The additional native control changes paint membership without changing
 the mounted child list, verifies that paint and hit testing agree at
@@ -31,3 +35,9 @@ an overlap, and verifies that removing the unnamed slot does not
 replace the retained unkeyed named child. It adds no registration credit.
 
 All 14 focused native slotted, custom-layout and Flow tests passed.
+
+The diagnostic label function stays off the build, layout and paint path;
+it runs only when the actual mounted diagnostic node is requested.
+The named slots appear in both the serialized tree and readable output.
+All 12 focused slotted, element-diagnostics and parent-data tests passed
+after adding these diagnostics.

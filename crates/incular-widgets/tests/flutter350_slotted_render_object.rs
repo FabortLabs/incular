@@ -47,6 +47,11 @@ fn fixture(
         result
     })
     .unwrap()
+    .with_slot_debug_names(|slot| match slot {
+        Some(TopLeft) => "topLeft".to_owned(),
+        Some(BottomRight) => "bottomRight".to_owned(),
+        None => "unnamed".to_owned(),
+    })
     .paint_order(paint_order);
     Align::new(
         Alignment::TOP_LEFT,
@@ -305,4 +310,92 @@ fn unkeyed_slots_keep_their_mounts_and_update_the_paint_subset_without_topology_
     assert_eq!(tree.children(parent), Some([top].as_slice()));
     assert!(tree.render_id(null).is_none());
     tree.verify_invariants().unwrap();
+}
+
+#[test]
+fn configured_slot_names_and_untyped_debug_fallback_are_distinct() {
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    struct OtherSlot(u32);
+    let fallback = SlottedRenderObjectWidget::<OtherSlot>::try_new([], |_, _| Size::ZERO).unwrap();
+    assert_eq!(
+        fallback.debug_name_for_slot(&OtherSlot(17)),
+        "OtherSlot(17)"
+    );
+
+    let diagonal = SlottedRenderObjectWidget::<Diagonal>::try_new([], |_, _| Size::ZERO)
+        .unwrap()
+        .with_slot_debug_names(|slot| match slot {
+            TopLeft => "topLeft".to_owned(),
+            BottomRight => "bottomRight".to_owned(),
+        });
+    assert_eq!(diagonal.debug_name_for_slot(&TopLeft), "topLeft");
+    assert_eq!(diagonal.debug_name_for_slot(&BottomRight), "bottomRight");
+}
+
+#[test]
+fn diagnostics_describe_actual_mounted_slot_children_in_order_with_their_geometry() {
+    use incular_core::{DiagnosticLevel, DiagnosticsSerializationOptions};
+    use std::{cell::Cell, rc::Rc};
+
+    let target = diagonal([
+        (Some(TopLeft), block(80., 100., YELLOW, "top")),
+        (Some(BottomRight), block(110., 120., GREEN, "bottom")),
+    ]);
+    let mut tree = WidgetTree::new();
+    tree.mount(target).unwrap();
+    assert_eq!(paint(&mut tree), [YELLOW, GREEN]);
+    let diagnostic = tree.element_diagnostics(node(&tree, "diagonal")).unwrap();
+    let [top, bottom] = diagnostic.children() else {
+        panic!("expected two live children")
+    };
+    let json = |child: &incular_core::DiagnosticsNode| {
+        child.to_json(DiagnosticsSerializationOptions::default(), &())
+    };
+    assert_eq!(json(top)["name"], "topLeft");
+    assert_eq!(json(bottom)["name"], "bottomRight");
+    let report = diagnostic.to_string_deep(DiagnosticLevel::Info);
+    for evidence in [
+        "SlottedRenderBox",
+        "topLeft:",
+        "bottomRight:",
+        "190.0",
+        "220.0",
+        "80.0",
+        "100.0",
+        "110.0",
+        "120.0",
+    ] {
+        assert!(report.contains(evidence), "{evidence} missing:\n{report}");
+    }
+    assert!(report.find("topLeft:").unwrap() < report.find("bottomRight:").unwrap());
+
+    let calls = Rc::new(Cell::new(0));
+    let child = Widget::from(
+        SlottedRenderObjectWidget::try_new(
+            [(Some(TopLeft), block(80., 100., YELLOW, "top"))],
+            |_, context| {
+                context
+                    .layout_child(&Some(TopLeft), Constraints::default())
+                    .unwrap()
+                    .unwrap()
+            },
+        )
+        .unwrap()
+        .with_slot_debug_names({
+            let calls = calls.clone();
+            move |_| {
+                calls.set(calls.get() + 1);
+                "lazy slot".into()
+            }
+        }),
+    );
+    let root = tree.mount(child).unwrap();
+    paint(&mut tree);
+    assert_eq!(calls.get(), 0, "naming stays off the frame path");
+    let report = tree
+        .element_diagnostics(root)
+        .unwrap()
+        .to_string_deep(DiagnosticLevel::Info);
+    assert!(report.contains("lazy slot:"), "{report}");
+    assert_eq!(calls.get(), 1);
 }

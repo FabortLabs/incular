@@ -86,6 +86,7 @@ pub struct SlottedRenderObjectWidget<S> {
     layout: Rc<PerformLayout>,
     children: Vec<Widget>,
     paint_order: Option<Rc<[usize]>>,
+    debug_name: Option<Rc<dyn Fn(&S) -> String>>,
 }
 
 impl<S: Clone + Debug + Eq + Hash + 'static> SlottedRenderObjectWidget<S> {
@@ -134,7 +135,22 @@ impl<S: Clone + Debug + Eq + Hash + 'static> SlottedRenderObjectWidget<S> {
             layout: Rc::new(perform),
             children,
             paint_order: None,
+            debug_name: None,
         })
+    }
+
+    /// Supplies labels for diagnostic child edges. The callback is called
+    /// only by inspection; it is not part of layout, paint or key identity.
+    #[must_use]
+    pub fn with_slot_debug_names(mut self, describe: impl Fn(&S) -> String + 'static) -> Self {
+        self.debug_name = Some(Rc::new(describe));
+        self
+    }
+
+    /// The explicitly supplied slot label or the type's Debug representation.
+    #[must_use]
+    pub fn debug_name_for_slot(&self, slot: &S) -> String {
+        describe_slot(self.debug_name.as_deref(), slot)
     }
 
     /// Overrides the order of child painting, back to front. Empty slots
@@ -154,12 +170,26 @@ impl<S: Clone + Debug + Eq + Hash + 'static> SlottedRenderObjectWidget<S> {
     }
 }
 
-impl<S> From<SlottedRenderObjectWidget<S>> for Widget {
+fn describe_slot<S: Debug>(name: Option<&dyn Fn(&S) -> String>, slot: &S) -> String {
+    name.map_or_else(|| format!("{slot:?}"), |describe| describe(slot))
+}
+
+impl<S: Debug + 'static> From<SlottedRenderObjectWidget<S>> for Widget {
     fn from(value: SlottedRenderObjectWidget<S>) -> Self {
+        let slots = value.slots;
+        let names = value.debug_name;
+        let debug_children = Rc::new(move || {
+            let mut labels = vec![String::new(); slots.len()];
+            for (slot, &index) in slots.iter() {
+                labels[index] = describe_slot(names.as_deref(), slot);
+            }
+            labels
+        });
         Widget::from_kind(WidgetKind::CustomLayout {
             delegate: CustomLayoutDelegate::Slotted(SlottedLayout {
                 layout: value.layout,
                 paint_order: value.paint_order,
+                debug_children,
             }),
             children: value.children,
         })
@@ -172,6 +202,7 @@ impl<S> From<SlottedRenderObjectWidget<S>> for Widget {
 pub struct SlottedLayout {
     layout: Rc<PerformLayout>,
     paint_order: Option<Rc<[usize]>>,
+    debug_children: Rc<dyn Fn() -> Vec<String>>,
 }
 
 impl SlottedLayout {
@@ -188,6 +219,10 @@ impl SlottedLayout {
             Some(missing) => Err(missing),
             None => Ok((constraints.constrain(size), offsets)),
         }
+    }
+
+    pub(crate) fn debug_child_names(&self) -> Vec<String> {
+        (self.debug_children)()
     }
 
     pub(crate) fn paint_order(&self) -> Option<&[usize]> {

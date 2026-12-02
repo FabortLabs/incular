@@ -2248,9 +2248,9 @@ impl WidgetTree {
         use incular_core::{DiagnosticLevel, DiagnosticsNode, DiagnosticsProperty};
 
         self.elements.get(id.0)?;
-        let mut pending = vec![(None, id)];
+        let mut pending = vec![(None, id, None::<String>)];
         let mut visited: Vec<(Option<usize>, DiagnosticsNode, Vec<DiagnosticsNode>)> = Vec::new();
-        while let Some((parent, id)) = pending.pop() {
+        while let Some((parent, id, name)) = pending.pop() {
             let Some(element) = self.elements.get(id.0) else {
                 continue;
             };
@@ -2265,6 +2265,9 @@ impl WidgetTree {
             )
             .with_detail("widgetRuntimeType", widget_type)
             .with_detail("stateful", stateful);
+            if let Some(name) = name {
+                node = node.named(name);
+            }
             if let Some(render) = self.renders.get(element.render.0) {
                 let describe = |name, value: String, level| {
                     DiagnosticsNode::property(
@@ -2296,6 +2299,9 @@ impl WidgetTree {
                         properties.push(describe("color", format!("Color(0x{:08x})", color.to_argb32()), DiagnosticLevel::Info));
                         Some("_RenderColoredBox")
                     }
+                    RenderKind::CustomLayout {
+                        delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
+                    } => Some("SlottedRenderBox"),
                     RenderKind::Limited { .. } => Some("RenderLimitedBox"),
                     RenderKind::Constrained { .. } => Some("RenderConstrainedBox"),
                     _ => None,
@@ -2334,7 +2340,18 @@ impl WidgetTree {
                 node = node.with_properties(properties);
             }
             let index = visited.len();
-            pending.extend(element.children.iter().map(|&child| (Some(index), child)));
+            if let WidgetKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(layout),
+                ..
+            } = element.widget.kind()
+            {
+                let names = layout.debug_child_names();
+                pending.extend(element.children.iter().enumerate().map(|(slot, &child)| {
+                    (Some(index), child, names.get(slot).cloned())
+                }));
+            } else {
+                pending.extend(element.children.iter().map(|&child| (Some(index), child, None)));
+            }
             visited.push((parent, node, Vec::new()));
         }
         // Depth first in reverse sibling order, then children before parents.
