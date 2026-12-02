@@ -156,3 +156,102 @@ fn synthesized_samples_update_coordinates_without_an_extra_packet() {
     let next = view.push(sample(9, Down, 17., 9)).unwrap();
     assert_eq!((next.pointers[0].id, next.down_time_ms), (0, 9));
 }
+
+#[test]
+fn flutter_motion_diagnostics_use_the_original_field_order_and_zero_spelling() {
+    use incular_platform::{
+        AndroidPointerCoords, AndroidPointerProperties, AndroidViewMotionEvent,
+    };
+
+    let properties = AndroidPointerProperties {
+        id: 0,
+        tool_type: 0,
+    };
+    assert_eq!(
+        properties.to_string(),
+        "AndroidPointerProperties(id: 0, toolType: 0)"
+    );
+    let coords = AndroidPointerCoords {
+        orientation: 0.,
+        pressure: 0.,
+        size: 0.,
+        tool_major: 0.,
+        tool_minor: 0.,
+        touch_major: 0.,
+        touch_minor: 0.,
+        x: 0.,
+        y: 0.,
+    };
+    assert_eq!(
+        coords.to_string(),
+        "AndroidPointerCoords(orientation: 0.0, pressure: 0.0, size: 0.0, toolMajor: 0.0, toolMinor: 0.0, touchMajor: 0.0, touchMinor: 0.0, x: 0.0, y: 0.0)"
+    );
+    let event = AndroidViewMotionEvent {
+        down_time_ms: 0,
+        event_time_ms: 0,
+        action: 0,
+        pointers: Vec::new(),
+        meta_state: 0,
+        button_state: 0,
+        x_precision: 0.,
+        y_precision: 0.,
+        device_id: 0,
+        edge_flags: 0,
+        source: 0,
+        flags: 0,
+        motion_event_id: 0,
+    };
+    assert_eq!(
+        event.to_string(),
+        "AndroidPointerEvent(downTime: 0, eventTime: 0, action: 0, pointerCount: 0, pointerProperties: [], pointerCoords: [], metaState: 0, buttonState: 0, xPrecision: 0.0, yPrecision: 0.0, deviceId: 0, edgeFlags: 0, source: 0, flags: 0, motionEventId: 0)"
+    );
+}
+
+#[test]
+fn pointer_diagnostics_keep_fractional_coordinates_without_a_debug_precision_setting() {
+    use incular_platform::AndroidMotionPointer;
+
+    let pointer = AndroidMotionPointer {
+        id: 7,
+        tool_type: 2,
+        orientation: -0.,
+        pressure: 0.125,
+        size: 1e-7,
+        tool_major: 1e21,
+        tool_minor: 5.5,
+        touch_major: f32::INFINITY,
+        touch_minor: f32::NAN,
+        position: Offset::new(2., -4.75),
+    };
+    assert_eq!(
+        pointer.properties().to_string(),
+        "AndroidPointerProperties(id: 7, toolType: 2)"
+    );
+    assert_eq!(
+        pointer.coords().to_string(),
+        "AndroidPointerCoords(orientation: -0.0, pressure: 0.125, size: 1e-7, toolMajor: 1e+21, toolMinor: 5.5, touchMajor: Infinity, touchMinor: NaN, x: 2.0, y: -4.75)"
+    );
+}
+
+#[test]
+fn two_pointer_diagnostics_keep_properties_and_coords_in_matching_order() {
+    let mut converter = Converter::new();
+    converter.push(sample(40, Down, 4.5, 1)).unwrap();
+    let packet = converter.push(sample(10, Down, 3.25, 2)).unwrap();
+    let label = packet.to_string();
+    assert!(label.contains("pointerCount: 2"));
+    let props: Vec<_> = packet
+        .pointers
+        .iter()
+        .map(|p| p.properties().to_string())
+        .collect();
+    let coords: Vec<_> = packet
+        .pointers
+        .iter()
+        .map(|p| p.coords().to_string())
+        .collect();
+    assert!(label.contains(&format!("pointerProperties: [{}]", props.join(", "))));
+    assert!(label.contains(&format!("pointerCoords: [{}]", coords.join(", "))));
+    assert!(coords[0].ends_with("x: 4.5, y: 4.5)"));
+    assert!(coords[1].ends_with("x: 3.25, y: 3.25)"));
+}

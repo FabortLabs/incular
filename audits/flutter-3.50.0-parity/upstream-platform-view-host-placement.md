@@ -105,7 +105,6 @@ tests passed. A host that has already created the view chooses its
 channel explicitly; the adapter does not negotiate composition or
 change the runtime's renderer.
 
-The motion-event diagnostic (:681) remains open: the portable Pointer
-record carries local coordinates and phases, not the Android
-MotionEvent envelope's timing, tool geometry, and nested diagnostics.
-This is reference-run rather than credited as native coverage.
+The motion-event diagnostic (:681) now pairs through the
+[Android motion packet formatter](upstream-android-view-motion-packets.md#pointer-and-motion-event-diagnostic-strings).
+This is separate from native view composition negotiation.

@@ -1,5 +1,7 @@
 //! Flutter-shaped motion packets for a host that embeds Android views.
 
+use std::fmt;
+
 use incular_core::{Offset, PointerContactMetadata, PointerDeviceKind, PointerPhase};
 
 use crate::PlatformViewPointerEvent;
@@ -44,6 +46,129 @@ pub struct AndroidMotionPointer {
     pub touch_minor: f32,
 }
 
+/// The identity and tool fields of one Android motion pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AndroidPointerProperties {
+    pub id: u32,
+    pub tool_type: u32,
+}
+
+impl fmt::Display for AndroidPointerProperties {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "AndroidPointerProperties(id: {}, toolType: {})",
+            self.id, self.tool_type
+        )
+    }
+}
+
+/// The coordinate fields of an Android motion pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AndroidPointerCoords {
+    pub orientation: f32,
+    pub pressure: f32,
+    pub size: f32,
+    pub tool_major: f32,
+    pub tool_minor: f32,
+    pub touch_major: f32,
+    pub touch_minor: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl fmt::Display for AndroidPointerCoords {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "AndroidPointerCoords(orientation: {}, pressure: {}, size: {}, toolMajor: {}, \
+             toolMinor: {}, touchMajor: {}, touchMinor: {}, x: {}, y: {})",
+            MotionDecimal(self.orientation),
+            MotionDecimal(self.pressure),
+            MotionDecimal(self.size),
+            MotionDecimal(self.tool_major),
+            MotionDecimal(self.tool_minor),
+            MotionDecimal(self.touch_major),
+            MotionDecimal(self.touch_minor),
+            MotionDecimal(self.x),
+            MotionDecimal(self.y),
+        )
+    }
+}
+
+impl AndroidMotionPointer {
+    #[must_use]
+    pub const fn properties(&self) -> AndroidPointerProperties {
+        AndroidPointerProperties {
+            id: self.id,
+            tool_type: self.tool_type,
+        }
+    }
+
+    #[must_use]
+    pub const fn coords(&self) -> AndroidPointerCoords {
+        AndroidPointerCoords {
+            orientation: self.orientation,
+            pressure: self.pressure,
+            size: self.size,
+            tool_major: self.tool_major,
+            tool_minor: self.tool_minor,
+            touch_major: self.touch_major,
+            touch_minor: self.touch_minor,
+            x: self.position.x,
+            y: self.position.y,
+        }
+    }
+}
+
+struct MotionDecimal(f32);
+
+impl fmt::Display for MotionDecimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = self.0;
+        if value.is_nan() {
+            return f.write_str("NaN");
+        }
+        if value.is_infinite() {
+            return f.write_str(if value.is_sign_negative() {
+                "-Infinity"
+            } else {
+                "Infinity"
+            });
+        }
+        let magnitude = value.abs();
+        if magnitude != 0. && !(1e-6..1e21).contains(&magnitude) {
+            // Dart uses an explicit plus sign for positive exponents.
+            let scientific = format!("{value:e}");
+            if let Some((mantissa, exponent)) = scientific.split_once('e')
+                && !exponent.starts_with('-')
+            {
+                return write!(f, "{mantissa}e+{exponent}");
+            }
+            return f.write_str(&scientific);
+        }
+        if value.fract() == 0. {
+            write!(f, "{value}.0")
+        } else {
+            write!(f, "{value}")
+        }
+    }
+}
+
+fn write_motion_list<T: fmt::Display>(
+    f: &mut fmt::Formatter<'_>,
+    entries: impl IntoIterator<Item = T>,
+) -> fmt::Result {
+    f.write_str("[")?;
+    for (index, entry) in entries.into_iter().enumerate() {
+        if index != 0 {
+            f.write_str(", ")?;
+        }
+        write!(f, "{entry}")?;
+    }
+    f.write_str("]")
+}
+
 /// A complete MotionEvent payload for a single embedded Android view.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AndroidViewMotionEvent {
@@ -61,6 +186,39 @@ pub struct AndroidViewMotionEvent {
     pub device_id: i32,
     pub edge_flags: u32,
     pub flags: u32,
+}
+
+impl fmt::Display for AndroidViewMotionEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "AndroidPointerEvent(downTime: {}, eventTime: {}, action: {}, pointerCount: {}, pointerProperties: ",
+            self.down_time_ms,
+            self.event_time_ms,
+            self.action,
+            self.pointers.len(),
+        )?;
+        write_motion_list(
+            f,
+            self.pointers.iter().map(AndroidMotionPointer::properties),
+        )?;
+        f.write_str(", pointerCoords: ")?;
+        write_motion_list(f, self.pointers.iter().map(AndroidMotionPointer::coords))?;
+        write!(
+            f,
+            ", metaState: {}, buttonState: {}, xPrecision: {}, yPrecision: {}, deviceId: {}, \
+             edgeFlags: {}, source: {}, flags: {}, motionEventId: {})",
+            self.meta_state,
+            self.button_state,
+            MotionDecimal(self.x_precision),
+            MotionDecimal(self.y_precision),
+            self.device_id,
+            self.edge_flags,
+            self.source,
+            self.flags,
+            self.motion_event_id,
+        )
+    }
 }
 
 impl AndroidViewMotionEvent {

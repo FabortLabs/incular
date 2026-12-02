@@ -15,3 +15,17 @@ the release/cancel lifetime. Three focused adapter tests passed.
 This is the portable MotionEvent payload; the stock Android shell
 does not yet supply a real embedded-view renderer or run these packets
 through a physical native view.
+
+## Pointer and motion event diagnostic strings
+
+The unchanged `services/platform_views_test.dart:681` passed. The
+three native diagnostic values now emit the same field names,
+field order, empty-list spelling and decimal zeros. The motion
+packet still has one combined storage slot per pointer; its
+properties/coordinates accessors and diagnostic lists derive
+from those slots in the same order. A real two-pointer packet
+covers this order, and a separate native control covers
+fractional values, signed zero and non-finite spellings without
+a global debug precision setting. Native coordinates retain f32
+precision; arbitrary Dart f64 rounding is not claimed.
+All nine focused motion and gesture-transport checks passed.

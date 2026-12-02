@@ -189,8 +189,8 @@ pub use operation::{
     PlatformOperationResult,
 };
 pub use android_view_motion::{
-    AndroidMotionPointer, AndroidViewMotionEvent, AndroidViewMotionEventConverter,
-    AndroidViewPointerSample,
+    AndroidMotionPointer, AndroidPointerCoords, AndroidPointerProperties, AndroidViewMotionEvent,
+    AndroidViewMotionEventConverter, AndroidViewPointerSample,
 };
 mod flutter_android_view_gestures;
 pub use flutter_android_view_gestures::{
