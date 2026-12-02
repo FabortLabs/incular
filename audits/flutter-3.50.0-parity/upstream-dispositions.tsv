@@ -8682,3 +8682,6 @@ packages/flutter/test/widgets/slotted_render_object_widget_test.dart	196	debugDe
 packages/flutter/test/widgets/binding_cannot_schedule_frame_test.dart	11	Can only schedule frames after widget binding attaches the root widget	paired-mismatch	upstream-app-lifecycle-binding.md#startup-frame-admission
 packages/flutter/test/widgets/binding_frame_scheduling_test.dart	13	Instantiating WidgetsFlutterBinding does neither schedule a frame nor register frame callbacks	paired-mismatch	upstream-app-lifecycle-binding.md#startup-frame-admission
 packages/flutter/test/widgets/hit_testing_test.dart	11	toString control test	paired-mismatch	upstream-contact-hit-test-reuse.md
+packages/flutter/test/widgets/widget_inspector_test.dart	3416	ext.flutter.inspector.disposeGroup	paired-mismatch	upstream-inspector-object-groups.md#explicit-selection-and-grouped-disposal
+packages/flutter/test/widgets/widget_inspector_test.dart	3440	ext.flutter.inspector.disposeId	paired-mismatch	upstream-inspector-object-groups.md#explicit-selection-and-grouped-disposal
+packages/flutter/test/widgets/widget_inspector_test.dart	3465	ext.flutter.inspector.setSelection	paired-mismatch	upstream-inspector-object-groups.md#explicit-selection-and-grouped-disposal

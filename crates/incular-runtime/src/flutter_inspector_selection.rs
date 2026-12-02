@@ -2,6 +2,9 @@
 
 use incular_core::{ChangeNotifier, ChangeNotifierSubscription};
 use incular_widgets::internal::{ElementId, RenderObjectId};
+use incular_widgets::{
+    FlutterInspectorObjectError, FlutterInspectorObjectId, FlutterInspectorObjects,
+};
 
 use crate::Runtime;
 
@@ -10,6 +13,53 @@ use crate::Runtime;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("inspector selection belongs to another runtime")]
 pub struct InspectorSelectionRuntimeMismatch;
+
+#[derive(Clone, Copy, Debug)]
+enum Target {
+    Element(ElementId),
+    Render(RenderObjectId),
+}
+
+/// A programmatic inspector target qualified by its owning runtime.
+#[derive(Clone, Copy, Debug)]
+pub struct FlutterInspectorTarget {
+    runtime_id: u64,
+    target: Target,
+}
+
+impl FlutterInspectorTarget {
+    /// Captures an element that is currently attached to the given runtime.
+    #[must_use]
+    pub fn for_element(runtime: &Runtime, element: ElementId) -> Option<Self> {
+        runtime.tree().find_render_object(element).ok()?;
+        Some(Self {
+            runtime_id: runtime.id(),
+            target: Target::Element(element),
+        })
+    }
+
+    /// Captures a render object that is currently attached to the given runtime.
+    #[must_use]
+    pub fn for_render(runtime: &Runtime, render: RenderObjectId) -> Option<Self> {
+        let owner = runtime.tree().element_for_render(render)?;
+        if runtime.tree().find_render_object(owner).ok()? != render {
+            return None;
+        }
+        Some(Self {
+            runtime_id: runtime.id(),
+            target: Target::Render(render),
+        })
+    }
+}
+
+/// A grouped inspector command could not resolve its selection target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum InspectorSelectionByIdError {
+    #[error(transparent)]
+    Runtime(#[from] InspectorSelectionRuntimeMismatch),
+    #[error(transparent)]
+    Reference(#[from] FlutterInspectorObjectError),
+}
 
 /// Inspector hit candidates and projected element selection for one runtime.
 ///
@@ -151,6 +201,50 @@ impl FlutterInspectorSelection {
         });
         self.changes.notify_listeners();
         Ok(true)
+    }
+
+    /// Selects a mounted tool target and clears temporary on-device hits
+    /// only when the selection changes. Missing, stale, foreign, and
+    /// already selected targets do not notify.
+    pub fn set_selection(
+        &mut self,
+        runtime: &Runtime,
+        target: Option<FlutterInspectorTarget>,
+    ) -> Result<bool, InspectorSelectionRuntimeMismatch> {
+        self.check_runtime(runtime)?;
+        let Some(target) = target.filter(|target| target.runtime_id == self.runtime_id) else {
+            return Ok(false);
+        };
+        match target.target {
+            Target::Element(element)
+                if self.current_element(runtime) != Some(element)
+                    && FlutterInspectorTarget::for_element(runtime, element).is_some() =>
+            {
+                self.clear_candidates();
+                self.set_current_element(runtime, Some(element))
+            }
+            Target::Render(render)
+                if self.current_render(runtime) != Some(render)
+                    && FlutterInspectorTarget::for_render(runtime, render).is_some() =>
+            {
+                self.clear_candidates();
+                self.set_current_render(runtime, Some(render))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Resolves a live inspector object reference before selecting it. A
+    /// disposed token reports the registry error rather than clearing the
+    /// current selection. Inspection does not keep the target widget alive.
+    pub fn set_selection_by_id(
+        &mut self,
+        runtime: &Runtime,
+        objects: &FlutterInspectorObjects<FlutterInspectorTarget>,
+        id: Option<FlutterInspectorObjectId>,
+    ) -> Result<bool, InspectorSelectionByIdError> {
+        self.check_runtime(runtime)?;
+        Ok(self.set_selection(runtime, objects.to_object(id)?.as_deref().copied())?)
     }
 
     pub fn dispose(&self) {

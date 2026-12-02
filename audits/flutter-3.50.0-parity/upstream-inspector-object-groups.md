@@ -126,3 +126,26 @@ the DevTools feature and widget tracking method. The two tracked
 cases are paired differences; the disabled result matches. The
 mounted-element query is debug-only. Selected native runs passed
 with DevTools (15 cases) and without it (10 cases).
+
+## Explicit selection and grouped disposal
+
+The exact pinned inspector service registrations :3416, :3440 and
+:3465 passed. The native group and ID operations preserve the same
+object token while another group owns a reference and reject it after
+the last removal. Disposing one ID does not disturb a second object
+under the same group.
+
+A native selection target now records the runtime that created it.
+On a mounted view, selecting A's element, B's actual render object,
+and then A through its grouped token emits exactly three synchronous
+notifications. Re-selecting the same object is silent. A changed
+selection clears stale overlay candidates; null and foreign targets
+retain both selection and notification count. A live token for an
+unmounted element stops selecting it, even if the caller still owns the
+token target. Disposing the last group reports an unknown ID without
+changing the selected live element.
+
+These are paired differences: the native operations are typed local
+calls rather than Dart VM extensions, and group references are weak.
+The native tests do not claim Dart ToolEvent navigation messages.
+All four runtime selection tests and six object-group tests passed.

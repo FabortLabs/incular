@@ -142,3 +142,96 @@ fn a_retired_or_foreign_arena_handle_is_not_treated_as_live() {
     assert!(selection.set_current_element(&runtime, Some(a)).unwrap());
     assert_eq!(selection.current_render(&runtime), None);
 }
+
+#[test]
+fn explicit_selection_projects_live_elements_renders_and_grouped_ids_once() {
+    use incular_runtime::{FlutterInspectorTarget as Target, InspectorSelectionByIdError};
+    use incular_widgets::{FlutterInspectorObjectError, FlutterInspectorObjects};
+
+    let mut runtime = mounted();
+    let other = mounted();
+    let a = element(&runtime, "a");
+    let b = element(&runtime, "b");
+    let a_render = runtime.tree().render_id(a).unwrap();
+    let b_render = runtime.tree().render_id(b).unwrap();
+    let a_target = Target::for_element(&runtime, a).unwrap();
+    let b_target = Target::for_render(&runtime, b_render).unwrap();
+    let foreign = Target::for_element(&other, element(&other, "a")).unwrap();
+    let mut selection = FlutterInspectorSelection::new(&runtime);
+    let notifications = Rc::new(Cell::new(0));
+    let _listener = selection.add_listener({
+        let notifications = notifications.clone();
+        move || notifications.set(notifications.get() + 1)
+    });
+
+    assert!(!selection.set_selection(&runtime, None).unwrap());
+    assert!(!selection.set_selection(&runtime, Some(foreign)).unwrap());
+    assert_eq!(notifications.get(), 0);
+    assert!(selection.set_selection(&runtime, Some(a_target)).unwrap());
+    assert_eq!(selection.current_element(&runtime), Some(a));
+    assert_eq!(selection.current_render(&runtime), Some(a_render));
+    assert_eq!(notifications.get(), 1);
+
+    assert!(selection.set_selection(&runtime, Some(b_target)).unwrap());
+    assert_eq!(selection.current_element(&runtime), Some(b));
+    assert_eq!(selection.current_render(&runtime), Some(b_render));
+    assert_eq!(notifications.get(), 2);
+    assert!(!selection.set_selection(&runtime, None).unwrap());
+    assert!(!selection.set_selection(&runtime, Some(foreign)).unwrap());
+    assert_eq!(notifications.get(), 2);
+    assert_eq!(selection.current_render(&runtime), Some(b_render));
+
+    let mut objects = FlutterInspectorObjects::default();
+    let retained_a = Rc::new(a_target);
+    let id = objects.to_id(Some(&retained_a), "editor");
+    assert_eq!(objects.to_id(Some(&retained_a), "preview"), id);
+    objects.dispose_group("editor");
+    assert_eq!(
+        selection.set_selection_by_id(&runtime, &objects, id),
+        Ok(true)
+    );
+    assert_eq!(selection.current_element(&runtime), Some(a));
+    assert_eq!(selection.current_render(&runtime), Some(a_render));
+    assert_eq!(notifications.get(), 3);
+    assert_eq!(
+        selection.set_selection_by_id(&runtime, &objects, id),
+        Ok(false)
+    );
+    assert_eq!(notifications.get(), 3);
+
+    selection
+        .set_candidates(&runtime, vec![b_render, a_render])
+        .unwrap();
+    assert_eq!(selection.current_element(&runtime), Some(b));
+    let before = notifications.get();
+    assert_eq!(
+        selection.set_selection_by_id(&runtime, &objects, id),
+        Ok(true)
+    );
+    assert!(selection.candidates().is_empty());
+    assert_eq!(notifications.get(), before + 1);
+    assert_eq!(selection.current_element(&runtime), Some(a));
+
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(false))
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(selection.current_element(&runtime), None);
+    assert!(selection.set_selection(&runtime, Some(b_target)).unwrap());
+    let before = notifications.get();
+    assert_eq!(
+        selection.set_selection_by_id(&runtime, &objects, id),
+        Ok(false)
+    );
+    assert_eq!(selection.current_element(&runtime), Some(b));
+    assert_eq!(notifications.get(), before);
+    objects.dispose_group("preview");
+    assert_eq!(
+        selection.set_selection_by_id(&runtime, &objects, id),
+        Err(InspectorSelectionByIdError::Reference(
+            FlutterInspectorObjectError::UnknownId
+        ))
+    );
+    assert_eq!(selection.current_element(&runtime), Some(b));
+    assert_eq!(notifications.get(), before);
+}
