@@ -8492,3 +8492,4 @@ packages/flutter/test/widgets/draggable_test.dart	2441	Drag and drop - allow pas
 packages/flutter/test/widgets/draggable_test.dart	3422	Drag and drop - DragTarget<Object> can accept Draggable<int> data	paired-mismatch	upstream-drag-type-admission.md
 packages/flutter/test/widgets/draggable_test.dart	3458	Drag and drop - DragTarget<int> can accept Draggable<Object> data when runtime type is int	paired-mismatch	upstream-drag-type-admission.md
 packages/flutter/test/widgets/draggable_test.dart	3495	Drag and drop - DragTarget<int> should not accept Draggable<Object> data when runtime type null	paired-match	upstream-drag-type-admission.md
+packages/flutter/test/widgets/draggable_test.dart	3540	Drag and drop can contribute semantics	paired-mismatch	upstream-drag-scroll-semantics.md
