@@ -5,10 +5,11 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 use incular_config::{Axis, Constraints};
 use incular_core::{Color, Offset, PointerDeviceKind, PointerPhase, Rect, Size};
 use incular_rendering::{Canvas, DisplayList, PaintCommand};
-use incular_scroll::{ScrollController, SliverConstraints, SliverGeometry};
+use incular_scroll::{ScrollController, SliverConstraints, SliverGeometry, SliverGrowthDirection};
 use incular_widgets::{
     CustomPaint, CustomPainter, CustomScrollView, Directionality, HitTestBehavior, Listener,
-    RawPointerEvent, SizedBox, Sliver, SliverPaintOrder, SliverToBoxAdapter, TextDirection, Widget,
+    RawPointerEvent, SizedBox, Sliver, SliverPaintOrder, SliverToBoxAdapter, TextDirection,
+    Transform, Widget,
     internal::{
         RenderSliver, SliverChildId, SliverChildLayout, SliverChildPlacement, SliverLayout,
         WidgetTree,
@@ -123,6 +124,15 @@ impl RenderSliver for OverlappingSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let extent = constraints.remaining_paint_extent;
         let size = Size::new(constraints.cross_axis_extent, extent);
+        // Flutter's synthetic render sliver hit-tests its own growth-space
+        // coordinates. In reverse growth its inclusive coordinate zero is
+        // at the physical bottom, not the top of an ordinary box listener.
+        let listener = self.listener();
+        let widget = if constraints.growth_direction == SliverGrowthDirection::Reverse {
+            Transform::flip(false, true, listener).into()
+        } else {
+            listener
+        };
         SliverLayout {
             geometry: SliverGeometry {
                 paint_extent: extent,
@@ -133,7 +143,7 @@ impl RenderSliver for OverlappingSliver {
             },
             children: vec![SliverChildLayout {
                 id: SliverChildId(0),
-                widget: self.listener(),
+                widget,
                 semantic_index: None,
                 offset: 0.,
                 cross_offset: 0.,
@@ -162,15 +172,23 @@ fn centered_translucent_slivers_all_receive_hits_from_front_to_back() {
             })
             .collect();
         let mut tree = at_center(slivers, order);
-        let _ = tree.dispatch_raw_pointer(RawPointerEvent::new(
-            1,
-            0,
-            PointerDeviceKind::Touch,
-            1,
-            Offset::new(400., 300.),
-            PointerPhase::Down,
-            Instant::now(),
-        ));
-        assert_eq!(&*trace.borrow(), &expected, "{order:?}");
+        for (index, y) in [299., 300., 301.].into_iter().enumerate() {
+            let _ = tree.dispatch_raw_pointer(RawPointerEvent::new(
+                index as u64 + 1,
+                0,
+                PointerDeviceKind::Touch,
+                1,
+                Offset::new(400., y),
+                PointerPhase::Down,
+                Instant::now(),
+            ));
+            let visible: Vec<_> = expected
+                .iter()
+                .copied()
+                .filter(|&id| y == 300. || (y < 300. && id < 2) || (y > 300. && id >= 2))
+                .collect();
+            assert_eq!(&*trace.borrow(), &visible, "{order:?} at {y}");
+            trace.borrow_mut().clear();
+        }
     }
 }

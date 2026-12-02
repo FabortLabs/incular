@@ -154,6 +154,17 @@ same sliver slot order as layer installation and hit testing. The existing
 `sliver_paint_order` regressions for the published scene and topmost hit
 also passed. This did not change the wgpu renderer.
 
+The centered hit comparator was rechecked after a nearby test failed.
+The failure also reproduced on the previous commit: the synthetic
+Flutter sliver includes the edge at logical growth coordinate zero,
+while the original native stand-in used a plain box listener with its
+physical top edge inclusive even for reverse growth. The native fixture
+now mirrors the reverse listeners in growth space without changing
+production hit rules for ordinary boxes. The unchanged four originals,
+a new pinned probe at y=299, 300, and 301, and both native viewport tests
+passed. The exact center hits both groups; one pixel away hits only its
+own group, preserving the configured ordering.
+
 ## Nested box-to-sliver coordinate conversion
 
 The eight direction/growth registrations at `rendering/viewport_test.dart:1962–2039`
