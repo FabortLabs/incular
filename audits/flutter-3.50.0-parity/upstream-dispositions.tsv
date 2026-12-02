@@ -8646,3 +8646,6 @@ packages/flutter/test/widgets/keep_alive_test.dart	196	KeepAlive render tree des
 packages/flutter/test/widgets/widget_inspector_test.dart	6332	devToolsInspectorUri test	paired-match	upstream-inspector-object-groups.md#devtools-inspector-deep-links
 packages/flutter/test/widgets/widget_inspector_test.dart	6343	DevToolsDeepLinkProperty test	paired-match	upstream-inspector-object-groups.md#devtools-inspector-deep-links
 packages/flutter/test/widgets/widget_inspector_test.dart	6200	InspectorSerializationDelegate addAdditionalPropertiesCallback	paired-match	upstream-inspector-object-groups.md#custom-inspector-serialization
+packages/flutter/test/widgets/widget_inspector_test.dart	6248	debugIsLocalCreationLocation test	paired-mismatch	upstream-inspector-object-groups.md#application-and-framework-creation-sites
+packages/flutter/test/widgets/widget_inspector_test.dart	6282	debugIsWidgetLocalCreation test	paired-mismatch	upstream-inspector-object-groups.md#application-and-framework-creation-sites
+packages/flutter/test/widgets/widget_inspector_test.dart	6310	debugIsWidgetLocalCreation false test	paired-match	upstream-inspector-object-groups.md#application-and-framework-creation-sites

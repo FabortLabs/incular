@@ -140,3 +140,19 @@ fn diagnostic_paths_match_pinned_dart_uri_paths_for_authored_edge_cases() {
         assert_eq!(roots.directories(), [expected], "URI {input:?}");
     }
 }
+
+#[cfg(not(feature = "devtools"))]
+#[test]
+fn source_tracking_is_a_no_op_without_devtools() {
+    use incular_widgets::{Text, Widget, internal::WidgetTree};
+
+    let widget =
+        Widget::from(Text::new("target").text_direction(incular_config::TextDirection::Ltr))
+            .track_inspector_source();
+    let mut roots = FlutterInspectorProjectRoots::default();
+    roots.add([file!().rsplit_once('/').unwrap().0]);
+    assert!(!roots.is_widget_local(&widget));
+    let mut tree = WidgetTree::new();
+    let id = tree.mount(widget).unwrap();
+    assert!(!tree.is_element_local_creation(id, &roots));
+}

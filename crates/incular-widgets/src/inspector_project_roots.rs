@@ -57,6 +57,23 @@ impl FlutterInspectorProjectRoots {
         self.local_cache.get_mut().clear();
     }
 
+    /// Classifies the widget's own recorded call site. Widgets without
+    /// source tracking never inherit a source from a parent or a child.
+    #[must_use]
+    pub fn is_widget_local(&self, widget: &crate::Widget) -> bool {
+        #[cfg(feature = "devtools")]
+        {
+            widget
+                .inspector_source()
+                .is_some_and(|source| self.is_local(source.file()))
+        }
+        #[cfg(not(feature = "devtools"))]
+        {
+            let _ = widget;
+            false
+        }
+    }
+
     /// Classifies a source URI supplied by the embedder, without pulling or
     /// retaining any widget. Before configuration, framework sources are
     /// identified by the pinned Flutter heuristic.

@@ -2155,6 +2155,22 @@ impl WidgetTree {
         Some(&source.0)
     }
 
+    /// Whether this live element's own widget was created in the inspector
+    /// project. The mounted-object probe is debug-only, and stale IDs have no
+    /// source. Preview source metadata does not stand in for widget creation.
+    #[must_use]
+    pub fn is_element_local_creation(
+        &self,
+        id: ElementId,
+        roots: &crate::FlutterInspectorProjectRoots,
+    ) -> bool {
+        cfg!(debug_assertions)
+            && self
+                .elements
+                .get(id.0)
+                .is_some_and(|element| roots.is_widget_local(&element.widget))
+    }
+
     /// Captures a mounted element's diagnostic identity and retained descendants.
     ///
     /// A stale element ID has no snapshot. The data is collected only on

@@ -93,3 +93,65 @@ fn an_equivalent_widget_can_refresh_or_clear_its_source_without_relayout() {
     assert_eq!(untracked.render, initial.render);
     assert_eq!(untracked.state.layouts, initial.state.layouts);
 }
+
+#[test]
+fn the_application_text_is_local_but_container_generated_padding_is_not() {
+    use incular_config::EdgeInsets;
+    use incular_core::DiagnosticsSerializationOptions;
+    use incular_widgets::{Container, Directionality};
+
+    let (target, source) = at_application_call_site(text("target").with_key("target"));
+    let mut roots = FlutterInspectorProjectRoots::default();
+    roots.add([source.file.rsplit_once('/').unwrap().0]);
+    assert!(roots.is_widget_local(&target));
+
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::with_child(target).padding(EdgeInsets::all(8.)),
+        )
+        .into(),
+    )
+    .unwrap();
+    tree.layout(bounds()).unwrap();
+    let target = tree.element_with_key(&"target".into()).unwrap();
+    let padding = tree.parent(target).unwrap();
+    let diagnostics = tree.element_diagnostics(padding).unwrap();
+    assert_eq!(
+        diagnostics.to_json(DiagnosticsSerializationOptions::default(), &())["widgetRuntimeType"],
+        "Padding"
+    );
+    assert_eq!(
+        tree.is_element_local_creation(target, &roots),
+        cfg!(debug_assertions)
+    );
+    assert!(!tree.is_element_local_creation(padding, &roots));
+
+    // Classification follows root changes without remounting either object.
+    roots.reset();
+    assert!(!tree.is_element_local_creation(target, &roots));
+    roots.add([source.file.rsplit_once('/').unwrap().0]);
+    assert_eq!(
+        tree.is_element_local_creation(target, &roots),
+        cfg!(debug_assertions)
+    );
+    tree.mount(text("replacement")).unwrap();
+    assert!(!tree.is_element_local_creation(target, &roots));
+}
+
+#[test]
+fn an_untracked_application_widget_is_not_local_even_with_its_project_root() {
+    let plain = text("target");
+    let tracked = plain.clone().track_inspector_source();
+    let mut roots = FlutterInspectorProjectRoots::default();
+    roots.add([file!().rsplit_once('/').unwrap().0]);
+    assert!(roots.is_widget_local(&tracked));
+    assert!(!roots.is_widget_local(&plain));
+
+    let mut tree = WidgetTree::new();
+    let target = tree.mount(plain).unwrap();
+    tree.layout(bounds()).unwrap();
+    assert!(!tree.is_element_local_creation(target, &roots));
+    assert!(inspect(&tree, target).source.is_none());
+}
