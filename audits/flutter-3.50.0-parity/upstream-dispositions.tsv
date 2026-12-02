@@ -1515,9 +1515,9 @@ packages/flutter/test/services/delta_text_input_test.dart	65	Invalid TextRange f
 packages/flutter/test/services/delta_text_input_test.dart	115	Invalid TextRange fails loudly when being converted to JSON - Faulty deltaStart and deltaEnd	partial-match	upstream-delta-text-input-channel.md
 packages/flutter/test/services/delta_text_input_test.dart	161	Invalid TextRange fails loudly when being converted to JSON - Faulty Selection	partial-match	upstream-delta-text-input-channel.md
 packages/flutter/test/services/delta_text_input_test.dart	214	Invalid TextRange fails loudly when being converted to JSON - Faulty Composing Region	partial-match	upstream-delta-text-input-channel.md
-packages/flutter/test/widgets/focus_scope_test.dart	394	Adding a new FocusScope attaches the child to its parent.	partial-match	upstream-owned-focus-scopes.md
+packages/flutter/test/widgets/focus_scope_test.dart	394	Adding a new FocusScope attaches the child to its parent.	paired-match	upstream-focus-detach-history.md#inserting-and-removing-scopes-around-focused-content
 packages/flutter/test/widgets/focus_scope_test.dart	563	Removing focused widget doesn't move focus to next widget within FocusScope	paired-match	upstream-owned-focus-scopes.md
-packages/flutter/test/widgets/focus_scope_test.dart	611	Removing a FocusScope removes its node from the tree	partial-match	upstream-owned-focus-scopes.md
+packages/flutter/test/widgets/focus_scope_test.dart	611	Removing a FocusScope removes its node from the tree	paired-mismatch	upstream-focus-detach-history.md#inserting-and-removing-scopes-around-focused-content
 packages/flutter/test/painting/linear_border_test.dart	23	LinearBorderEdge defaults	paired-match	upstream-linear-border.md
 packages/flutter/test/painting/linear_border_test.dart	28	LinearBorder defaults	paired-match	upstream-linear-border.md
 packages/flutter/test/painting/linear_border_test.dart	66	LinearBorder copyWith, ==, hashCode	paired-match	upstream-linear-border.md
@@ -2270,10 +2270,10 @@ packages/flutter/test/rendering/semantics_layout_sized_test.dart	127	Skip update
 packages/flutter/test/rendering/semantics_layout_sized_test.dart	162	semantics geometry updates when dropped child with dirty parent data rejoins the semantics tree	paired-match	upstream-semantics-layout-size.md
 packages/flutter/test/services/clipboard_test.dart	34	Clipboard.getData throws if text is missing	paired-match	upstream-clipboard-channel.md
 packages/flutter/test/services/clipboard_test.dart	40	Clipboard.getData throws if text is null	paired-match	upstream-clipboard-channel.md
-packages/flutter/test/widgets/focus_scope_test.dart	941	Can focus root node.	partial-match	upstream-retained-autofocus.md#partial-matches
+packages/flutter/test/widgets/focus_scope_test.dart	941	Can focus root node.	paired-mismatch	upstream-focus-detach-history.md#inserting-and-removing-scopes-around-focused-content
 packages/flutter/test/widgets/focus_scope_test.dart	955	Can autofocus a node.	paired-match	upstream-retained-autofocus.md
 packages/flutter/test/widgets/focus_scope_test.dart	969	Won't autofocus a node if one is already focused.	paired-match	upstream-retained-autofocus.md
-packages/flutter/test/widgets/focus_scope_test.dart	1105	Focus.of stops at the nearest Focus widget.	partial-match	upstream-retained-autofocus.md#partial-matches
+packages/flutter/test/widgets/focus_scope_test.dart	1105	Focus.of stops at the nearest Focus widget.	paired-match	upstream-focus-detach-history.md#inserting-and-removing-scopes-around-focused-content
 packages/flutter/test/widgets/focus_scope_test.dart	1213	Can set focus.	paired-match	upstream-retained-autofocus.md
 packages/flutter/test/widgets/focus_scope_test.dart	85	Can have multiple focused children and they update accordingly	paired-match	upstream-focus-scope-interaction.md
 packages/flutter/test/widgets/focus_scope_test.dart	360	Removing focused widget moves focus to next widget	paired-match	upstream-focus-scope-interaction.md

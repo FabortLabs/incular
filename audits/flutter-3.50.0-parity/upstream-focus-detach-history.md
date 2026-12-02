@@ -165,3 +165,20 @@ existing inherited-context walk, and resolves the current descriptor
 and scope after reconciliation. All four pinned authored scenarios,
 both original :1825/:1874 reparent controls, and 65 focused native
 checks passed. No new original registration was counted.
+
+## Inserting and removing scopes around focused content
+
+Pinned widgets/focus_scope_test.dart:394, :611, :941 and :1105
+passed. Inserting an intermediate scope keeps the same focused
+element and child scope, updates both parent links and scope
+history, and sends no transient blur. Nearest-focus lookup skips
+the element being queried, respects the scope boundary, and finds
+the correct outer or inner Focus from each of six keyed positions.
+
+Removing the branch detaches both externally and widget-owned scope
+nodes, clears their histories, and leaves no focusable descendants
+of the retained application scope. Requesting that idle root scope
+focuses it directly, not its ordinary Focus child. A raw Incular
+runtime has no synthetic Flutter test-binding view scope and
+traversal group, so counts and implicit root lookup from :611 and
+:941 are paired differences. All 15 selected native tests passed.
