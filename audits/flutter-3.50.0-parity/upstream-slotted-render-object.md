@@ -41,3 +41,20 @@ it runs only when the actual mounted diagnostic node is requested.
 The named slots appear in both the serialized tree and readable output.
 All 12 focused slotted, element-diagnostics and parent-data tests passed
 after adding these diagnostics.
+
+## Replacing a populated custom render slot
+
+Pinned `widgets/render_object_element_test.dart:242` passed unchanged.
+The native fixture assigns red to the typed stable slot and blue to
+the true swapper slot. Both paint in 800 × 300 boxes at y=300 and y=0,
+respectively. Changing only the blue slot to false flips both placements
+and preserves both widget and render identities. Actual diagnostics
+show the stable slot unchanged and true replaced by false. Removing
+both children clears paint, removes the diagnostic slots and retires
+both render IDs.
+
+The native typed slotted parent reconciles its child edges instead of
+calling Dart subclass overrides for insert, move and remove. The actual
+slot change, ownership and geometry are verified, but no native
+callback sequence is claimed. This is a paired architecture difference.
+All focused slotted render tests passed.

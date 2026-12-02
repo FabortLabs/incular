@@ -399,3 +399,97 @@ fn diagnostics_describe_actual_mounted_slot_children_in_order_with_their_geometr
     assert!(report.contains("lazy slot:"), "{report}");
     assert_eq!(calls.get(), 1);
 }
+
+#[test]
+fn a_custom_render_slot_moves_the_same_render_and_removal_retires_it() {
+    use incular_core::DiagnosticsSerializationOptions;
+
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    enum HalfSlot {
+        Stable,
+        Swapper(bool),
+    }
+    use HalfSlot::{Stable, Swapper};
+
+    let blue = Color::rgba(0, 0, 255, 255);
+    let scene = |swapper_top: bool, populated: bool| {
+        let slots = populated.then(|| {
+            [
+                (Stable, block(0., 0., RED, "red")),
+                (Swapper(swapper_top), block(0., 0., blue, "blue")),
+            ]
+        });
+        Widget::from(
+            SlottedRenderObjectWidget::try_new(slots.into_iter().flatten(), |limits, context| {
+                let size = limits.biggest();
+                let half = size.height / 2.;
+                let blue_is_first = context.has_child(&Swapper(true));
+                for (slot, first) in [
+                    (Stable, !blue_is_first),
+                    (Swapper(true), true),
+                    (Swapper(false), false),
+                ] {
+                    let child = context
+                        .layout_child(&slot, Constraints::tight(Size::new(size.width, half)))
+                        .unwrap();
+                    if child.is_some() {
+                        assert!(
+                            context.position_child(
+                                &slot,
+                                Offset::new(0., if first { 0. } else { half })
+                            )
+                        );
+                    }
+                }
+                size
+            })
+            .unwrap()
+            .with_slot_debug_names(|slot| match slot {
+                Stable => "stable".into(),
+                Swapper(top) => top.to_string(),
+            }),
+        )
+    };
+    let names = |tree: &WidgetTree, root| {
+        tree.element_diagnostics(root)
+            .unwrap()
+            .children()
+            .iter()
+            .map(|node| {
+                node.to_json(DiagnosticsSerializationOptions::default(), &())["name"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(true, true)).unwrap();
+    assert_eq!(paint(&mut tree), [RED, blue]);
+    let red = node(&tree, "red");
+    let moved = node(&tree, "blue");
+    let red_render = tree.render_id(red).unwrap();
+    let moved_render = tree.render_id(moved).unwrap();
+    let bounds =
+        |origin_y| Rect::from_origin_size(Offset::new(0., origin_y), Size::new(800., 300.));
+    assert_eq!(names(&tree, root), ["stable", "true"]);
+    assert_eq!(tree.element_bounds(red), Some(bounds(300.)));
+    assert_eq!(tree.element_bounds(moved), Some(bounds(0.)));
+
+    tree.update(root, scene(false, true)).unwrap();
+    assert_eq!(paint(&mut tree), [RED, blue]);
+    assert_eq!(names(&tree, root), ["stable", "false"]);
+    assert_eq!(node(&tree, "red"), red);
+    assert_eq!(node(&tree, "blue"), moved);
+    assert_eq!(tree.render_id(red), Some(red_render));
+    assert_eq!(tree.render_id(moved), Some(moved_render));
+    assert_eq!(tree.element_bounds(red), Some(bounds(0.)));
+    assert_eq!(tree.element_bounds(moved), Some(bounds(300.)));
+
+    tree.update(root, scene(false, false)).unwrap();
+    assert!(paint(&mut tree).is_empty());
+    assert!(names(&tree, root).is_empty());
+    assert!(tree.render_object_kind(red_render).is_none());
+    assert!(tree.render_object_kind(moved_render).is_none());
+    tree.verify_invariants().unwrap();
+}
