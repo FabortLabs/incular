@@ -99,3 +99,17 @@ at the edge during the drag and stay there. A native extreme-value
 control also verifies finite clamping when the sum of two finite
 logical values would overflow. Three authored Flutter probes and 57
 focused native scroll and mounted-position checks passed.
+
+### Page snap is separate from the selection edge gate
+
+The pinned authored `scroll_physics_page_precedence_test.dart` compares
+both orders at pixels 35, viewport 100 and release velocity 300.
+Clamping over page uses a clamping simulation and allows implicit
+scrolling. Page over clamping uses a spring and lands at 100, without
+implicit scrolling. Both orders prohibit selection-edge scrolling.
+
+The native baseline attempts to page-snap even when clamping is the
+receiver: it produced Spring where Flutter produced Clamping. Native
+currently uses its same snap value both for the release and for
+preventing selection-edge scrolling. Simply discarding the inherited
+snap would also discard the independently inherited edge gate.
