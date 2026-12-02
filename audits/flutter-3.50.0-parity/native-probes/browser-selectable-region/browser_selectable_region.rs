@@ -87,6 +87,7 @@ pub async fn observation() -> String {
     browser_touch_taps();
     browser_handle_drag();
     paragraph_device_ratio();
+    selectable_lazy_list_jump();
     route_focus::check();
     "Outside contact, DOM menu, mobile fallback, touch selection, Fuchsia handles, paragraph DPI, and default web route focus matched".into()
 }
@@ -591,4 +592,55 @@ fn paragraph_device_ratio() {
     let _ = tree.paint();
     tree.update(root, scene(Some(2.))).unwrap();
     assert_eq!(tree.render_needs_paint(render), Some(false));
+}
+
+fn selectable_lazy_list_jump() {
+    use incular_widgets::{ListView, ScrollController, internal::Key};
+
+    let canvas = web_sys::window()
+        .unwrap()
+        .document()
+        .unwrap()
+        .get_element_by_id("surface")
+        .unwrap();
+    for platform in [
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let controller = ScrollController::new();
+        let list = ListView::builder(200, |index| {
+            let label = Widget::from(Text::new(format!("Item {index}\nLine 2\nLine 3")))
+                .with_key(Key::String(format!("selectable-row-{index}")));
+            Widget::from(SelectableRegion::new(label))
+        })
+        .controller(controller.clone());
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, list).into()).unwrap();
+        runtime.set_text_target_platform(platform);
+        runtime.set_browser_selection(Box::new(DomBrowserSelection::new(canvas.clone())));
+        let first = Key::String("selectable-row-0".to_owned());
+        runtime.run_frame(view_size()).unwrap();
+        assert!(
+            runtime.tree().element_with_key(&first).is_some(),
+            "{platform:?}"
+        );
+        assert!(controller.jump_to(5000.), "{platform:?}");
+        runtime.run_frame(view_size()).unwrap();
+        assert_eq!(controller.offset(), 5000., "{platform:?}");
+        assert!(
+            runtime.tree().element_with_key(&first).is_none(),
+            "{platform:?}"
+        );
+        assert!(
+            (1..200).any(|index| {
+                let tree = runtime.tree();
+                let key = Key::String(format!("selectable-row-{index}"));
+                tree.element_with_key(&key)
+                    .and_then(|element| tree.element_bounds(element))
+                    .is_some_and(|bounds| bounds.origin.y >= 0. && bounds.origin.y < 600.)
+            }),
+            "jump must materialize a newly visible text row: {platform:?}"
+        );
+    }
 }
