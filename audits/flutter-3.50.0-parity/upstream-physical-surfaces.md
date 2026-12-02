@@ -77,3 +77,27 @@ the authored geometry probe, the production wgpu readback, and the
 complete RGBA comparison. It accepts a verified pre-resolved
 `INCULAR_REFERENCE_PROBE_PROJECT`. The Flutter tester's embedded
 font is extracted from the pinned checkout, not vendored.
+
+### Debug stripes use the paint canvas origin
+
+The marker gradient is positioned in its painting canvas in Flutter,
+rather than restarting at the marker rectangle. The authored probe
+moves the same overflowing Row from x = 10 to 18 and back. The
+sample switches black → yellow → black both for layout movement
+and for a paint-only translation. A nested RepaintBoundary resets
+the origin and all six corresponding samples remain black.
+The old wgpu result was yellow at every position.
+
+The debug brush now accounts for its rectangle's position and the
+offset to its repaint boundary. An already retained overflow
+indicator refreshes when that phase changes, without remounting
+the Row or emitting a duplicate warning. All 12 wgpu samples match
+the pinned Flutter control, the original golden was regenerated,
+and ten focused native overflow controls passed.
+
+On the original frame this reduces the remaining differing pixels
+from 304,010 to 18,538 of 4,320,000. Of those, 9,648 are the two
+hard-stop lines on the stripe: the current wgpu gradient LUT blends
+between the black and yellow stops on those lines. Label and body
+glyph edges also still differ. The case remains a paired mismatch;
+the authored movement cases do not increase the upstream count.

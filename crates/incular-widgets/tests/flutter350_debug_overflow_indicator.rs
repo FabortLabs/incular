@@ -70,8 +70,10 @@ fn markers(list: &DisplayList) -> Vec<(Offset, Size)> {
                 brush: Brush::LinearGradient(gradient),
             } = command
             {
-                assert_eq!(gradient.start, Offset::ZERO);
-                assert_eq!(gradient.end, Offset::new(10., 10.));
+                assert_eq!(gradient.start.x, gradient.start.y);
+                let direction = gradient.end - gradient.start;
+                assert!((direction.x - 10.).abs() < 0.0001);
+                assert!((direction.y - 10.).abs() < 0.0001);
                 assert_eq!(gradient.tile_mode, TileMode::Repeated);
                 assert_eq!(
                     gradient

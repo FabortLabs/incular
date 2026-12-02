@@ -925,6 +925,8 @@ impl WidgetTree {
         let phase_guard = self.guard_phase_root(FramePhase::Paint);
         self.flush_sliver_reclips();
         self.flush_custom_painter_repaints();
+        #[cfg(debug_assertions)]
+        self.refresh_debug_overflow_phases();
         self.flush_proxy_repaints();
         #[cfg(debug_assertions)]
         self.sync_debug_focus_boxes();

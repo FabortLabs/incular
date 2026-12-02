@@ -127,6 +127,8 @@ enum ReportState {
 #[cfg(debug_assertions)]
 #[derive(Default)]
 pub(super) struct FlexOverflowDiagnostics {
+    // Last recorded phase of each currently drawn debug foreground.
+    pub(super) indicator_phases: super::FastHashMap<RenderObjectId, f32>,
     states: super::FastHashMap<RenderObjectId, ReportState>,
     reports: std::collections::VecDeque<FlexOverflowDiagnostic>,
     constraint_states: super::FastHashSet<RenderObjectId>,
@@ -218,6 +220,7 @@ impl WidgetTree {
         if let Some(diagnostics) = &mut self.flex_overflow_diagnostics {
             diagnostics.states.remove(&render);
             diagnostics.constraint_states.remove(&render);
+            diagnostics.indicator_phases.remove(&render);
         }
     }
 
