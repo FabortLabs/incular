@@ -2563,6 +2563,8 @@ dependencies = [
  "accesskit_consumer",
  "bitflags 2.13.1",
  "criterion",
+ "flate2",
+ "futures-core",
  "incular-accessibility",
  "incular-animation",
  "incular-assets",

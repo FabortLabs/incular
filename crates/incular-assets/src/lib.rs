@@ -24,7 +24,9 @@ pub use network::{
     AssetFetchCallback, AssetFetcher, AssetLoadCallback, AssetResponse, NetworkAssetBundle,
     resolve_url,
 };
-pub use notices::{LicenseNoticeFormat, load_license_notices, register_license_notices};
+pub use notices::{
+    LicenseNoticeFormat, load_license_notices, register_license_notices, register_root_license_notices,
+};
 
 pub use root_bundle::{configured_root_asset_bundle, replace_root_asset_bundle, root_asset_bundle};
 

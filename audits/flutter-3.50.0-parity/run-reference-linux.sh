@@ -6,6 +6,7 @@ usage() {
     '       CHROME_EXECUTABLE=/path/to/chrome bash run-reference-linux.sh web-probe FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh upstream LIBRARY/FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-raw-keyboard services/raw_keyboard_test.dart "Exact full test name" [...]' \
+    '       bash run-reference-linux.sh web-services-binding services/binding_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-text-input services/text_input_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-editable widgets/editable_text_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-editable-shortcuts widgets/editable_text_shortcuts_test.dart "Exact full test name" [...]' \
@@ -45,7 +46,7 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-probe|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-app|web-basic|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-render-first-frame|web-scaffold|tooling|tooling-integration|scaffold|scaffold-cli|scaffold-probe)
+  upstream|web-probe|web-services-binding|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-app|web-basic|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-render-first-frame|web-scaffold|tooling|tooling-integration|scaffold|scaffold-cli|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
     if [[ "$mode" == web-probe ]]; then
       [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
@@ -94,7 +95,8 @@ case "$mode" in
         fixture="$audit/reference-probes/scaffold/$test_file"
       fi
     else
-      if [[ "$mode" == web-raw-keyboard && "$test_file" != services/raw_keyboard_test.dart ]] ||
+      if [[ "$mode" == web-services-binding && "$test_file" != services/binding_test.dart ]] ||
+         [[ "$mode" == web-raw-keyboard && "$test_file" != services/raw_keyboard_test.dart ]] ||
          [[ "$mode" == web-text-input && "$test_file" != services/text_input_test.dart ]] ||
          [[ "$mode" == web-editable && "$test_file" != widgets/editable_text_test.dart ]] ||
          [[ "$mode" == web-editable-shortcuts && "$test_file" != widgets/editable_text_shortcuts_test.dart ]] ||
@@ -203,7 +205,7 @@ PY
     source_root="$flutter_root/packages/flutter/test"
     destination="$scratch/test/${test_file%/*}"
     mkdir -p "$destination"
-    if [[ "$mode" == web-raw-keyboard || "$mode" == web-render-first-frame ]]; then
+    if [[ "$mode" == web-services-binding || "$mode" == web-raw-keyboard || "$mode" == web-render-first-frame ]]; then
       cp -- "$fixture" "$destination/"
     elif [[ "$mode" == web-text-input ]]; then
       cp "$fixture" "$source_root/services/text_input_utils.dart" "$destination/"

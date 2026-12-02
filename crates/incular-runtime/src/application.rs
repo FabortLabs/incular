@@ -347,6 +347,19 @@ impl Application {
             global_semantics: Rc::default(),
             performance_overlay,
         };
+        incular_assets::register_root_license_notices(|error| {
+            // Applications that do not ship a bundled notice still expose
+            // their explicit license collectors.
+            if !matches!(error, incular_assets::AssetError::NotFound(_)) {
+                incular_core::FlutterError::report_error(
+                    &incular_core::FlutterErrorDetails::new(error.to_string())
+                        .library("services library")
+                        .context(incular_core::ErrorDescription::new(
+                            "while loading bundled license notices",
+                        )),
+                );
+            }
+        });
         let primary_window = create(&manager)?;
         Ok(Self {
             scheduler,

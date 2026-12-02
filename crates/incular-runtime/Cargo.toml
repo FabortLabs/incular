@@ -63,6 +63,8 @@ devtools = ["incular-widgets/devtools", "dep:incular-devtools-protocol"]
 hot-reload = ["incular-core/hot-reload"]
 
 [dev-dependencies]
+flate2 = { workspace = true }
+futures-core = { workspace = true }
 accesskit = { workspace = true }
 accesskit_consumer = { workspace = true }
 incular-controls = { workspace = true }

@@ -1,6 +1,7 @@
 //! Design-system-neutral license notices and lazy collector streams.
 
 use std::{
+    any::TypeId,
     cell::RefCell,
     pin::Pin,
     rc::Rc,
@@ -179,8 +180,13 @@ impl Iterator for LineParagraphs<'_> {
 type EntryStream = Pin<Box<dyn Stream<Item = LicenseEntry>>>;
 type Collector = Rc<dyn Fn() -> EntryStream>;
 
+struct RegisteredCollector {
+    key: Option<TypeId>,
+    callback: Collector,
+}
+
 thread_local! {
-    static COLLECTORS: RefCell<Vec<Collector>> = const { RefCell::new(Vec::new()) };
+    static COLLECTORS: RefCell<Vec<RegisteredCollector>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Per-UI-thread registry of package license collectors. Registration never
@@ -192,11 +198,33 @@ impl LicenseRegistry {
     where
         S: Stream<Item = LicenseEntry> + 'static,
     {
+        Self::add_collector(None, collector);
+    }
+
+    /// Installs a framework collector at most once for this key and UI
+    /// thread. Clearing the registry also clears these registrations.
+    #[doc(hidden)]
+    pub fn add_license_once<K: 'static, S: Stream<Item = LicenseEntry> + 'static>(
+        collector: impl Fn() -> S + 'static,
+    ) -> bool {
+        Self::add_collector(Some(TypeId::of::<K>()), collector)
+    }
+
+    fn add_collector<S: Stream<Item = LicenseEntry> + 'static>(
+        key: Option<TypeId>,
+        collector: impl Fn() -> S + 'static,
+    ) -> bool {
         COLLECTORS.with(|entries| {
-            entries
-                .borrow_mut()
-                .push(Rc::new(move || Box::pin(collector())));
-        });
+            let mut entries = entries.borrow_mut();
+            if key.is_some() && entries.iter().any(|entry| entry.key == key) {
+                return false;
+            }
+            entries.push(RegisteredCollector {
+                key,
+                callback: Rc::new(move || Box::pin(collector())),
+            });
+            true
+        })
     }
 
     /// Convenience registration for a collector that needs no async I/O.
@@ -251,7 +279,15 @@ impl Stream for LicenseStream {
         let stream = self.get_mut();
         let remaining = stream
             .pending
-            .get_or_insert_with(|| COLLECTORS.with(|all| all.borrow().clone().into_iter()));
+            .get_or_insert_with(|| {
+                COLLECTORS.with(|all| {
+                    all.borrow()
+                        .iter()
+                        .map(|entry| entry.callback.clone())
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                })
+            });
         loop {
             if let Some(current) = &mut stream.current {
                 match current.as_mut().poll_next(context) {

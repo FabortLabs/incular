@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Application startup registers bundled license notices lazily on native and
+  web hosts, without duplicate collectors when opening another application.
+
 - DecoratedBox can paint without a child and retains its background
   render when a child is added or removed.
 
