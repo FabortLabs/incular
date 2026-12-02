@@ -31,6 +31,10 @@ use std::{
     rc::{Rc, Weak},
 };
 
+thread_local! {
+    static DEBUG_ALLOW_BANNER_OVERRIDE: Cell<bool> = const { Cell::new(true) };
+}
+
 type HomeBuilder = Rc<dyn Fn() -> Widget>;
 type RouteBuilder = Rc<dyn Fn() -> Widget>;
 type GenerateRoute = Rc<dyn Fn(&RouteInformation) -> Option<Widget>>;
@@ -1252,6 +1256,20 @@ impl WidgetsApp {
         self
     }
 
+    /// Whether checked-mode banners may be included by WidgetsApp on this
+    /// UI thread. Like Flutter's debug override, it defaults to true.
+    #[must_use]
+    pub fn debug_allow_banner_override() -> bool {
+        DEBUG_ALLOW_BANNER_OVERRIDE.with(Cell::get)
+    }
+
+    /// Controls whether subsequently built WidgetsApp roots include the
+    /// debug banner. It does not affect directly constructed banners or
+    /// schedule a rebuild of an existing root.
+    pub fn set_debug_allow_banner_override(allow: bool) {
+        DEBUG_ALLOW_BANNER_OVERRIDE.with(|setting| setting.set(allow));
+    }
+
     #[must_use]
     pub fn checked_mode_banner(mut self, enabled: bool) -> Self {
         self.show_checked_mode_banner = enabled;
@@ -1378,7 +1396,10 @@ impl WidgetsApp {
             }
             .into_widget();
         }
-        if self.show_checked_mode_banner {
+        if cfg!(debug_assertions)
+            && self.show_checked_mode_banner
+            && Self::debug_allow_banner_override()
+        {
             child = CheckedModeBanner::new(child).into();
         }
         crate::SharedAppData::new(child).into()

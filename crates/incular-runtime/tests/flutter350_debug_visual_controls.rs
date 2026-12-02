@@ -90,3 +90,68 @@ fn diagnostic_banner_draws_only_when_explicitly_mounted_in_a_debug_build() {
         usize::from(cfg!(debug_assertions))
     );
 }
+
+fn widgets_app_frame(show_banner: Option<bool>) -> DisplayList {
+    let app = incular_widgets::WidgetsApp::new(Widget::box_(SIZE, Color::WHITE));
+    let app = match show_banner {
+        Some(show_banner) => app.checked_mode_banner(show_banner),
+        None => app,
+    };
+    let mut app = Application::new(move |_| app.clone().into()).unwrap();
+    let list = frame(&mut app);
+    assert!(app.install_performance_overlay(app.primary_window()).is_err());
+    list
+}
+
+/// app_overrides_test.dart:22.
+#[test]
+fn widgets_app_default_paints_the_route_and_debug_banner_without_the_performance_overlay() {
+    let default = widgets_app_frame(None);
+    assert_eq!(fills(&default, Color::WHITE), 1);
+    assert_eq!(
+        fills(&default, BANNER_COLOR),
+        usize::from(cfg!(debug_assertions))
+    );
+}
+
+/// app_overrides_test.dart:52 and :64.
+#[test]
+fn widgets_app_banner_override_controls_the_debug_paint_without_hiding_the_route() {
+    use incular_widgets::WidgetsApp;
+
+    struct RestoreBannerOverride(bool);
+    impl Drop for RestoreBannerOverride {
+        fn drop(&mut self) {
+            WidgetsApp::set_debug_allow_banner_override(self.0);
+        }
+    }
+
+    assert!(WidgetsApp::debug_allow_banner_override());
+    let _restore = RestoreBannerOverride(WidgetsApp::debug_allow_banner_override());
+
+    WidgetsApp::set_debug_allow_banner_override(false);
+    assert!(!WidgetsApp::debug_allow_banner_override());
+    let disabled = widgets_app_frame(None);
+    assert_eq!(fills(&disabled, Color::WHITE), 1);
+    assert_eq!(fills(&disabled, BANNER_COLOR), 0);
+    let mut standalone =
+        Application::new(|_| CheckedModeBanner::new(Widget::box_(SIZE, Color::WHITE)).into())
+            .unwrap();
+    assert_eq!(
+        fills(&frame(&mut standalone), BANNER_COLOR),
+        usize::from(cfg!(debug_assertions))
+    );
+
+    WidgetsApp::set_debug_allow_banner_override(true);
+    assert!(WidgetsApp::debug_allow_banner_override());
+    let enabled = widgets_app_frame(None);
+    assert_eq!(fills(&enabled, Color::WHITE), 1);
+    assert_eq!(
+        fills(&enabled, BANNER_COLOR),
+        usize::from(cfg!(debug_assertions))
+    );
+
+    let opted_out = widgets_app_frame(Some(false));
+    assert_eq!(fills(&opted_out, Color::WHITE), 1);
+    assert_eq!(fills(&opted_out, BANNER_COLOR), 0);
+}
