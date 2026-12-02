@@ -8526,3 +8526,6 @@ packages/flutter/test/widgets/safe_area_test.dart	385	SliverSafeArea - propertie
 packages/flutter/test/widgets/platform_menu_bar_test.dart	157	reports error when DefaultPlatformMenuDelegate.setMenus fails	paired-mismatch	upstream-platform-menu-structure.md#native-mutation-failures
 packages/flutter/test/widgets/platform_menu_bar_test.dart	133	diagnostics	paired-mismatch	upstream-platform-menu-structure.md#developer-menu-tree
 packages/flutter/test/widgets/platform_menu_bar_test.dart	201	diagnostics	paired-match	upstream-platform-menu-structure.md#developer-menu-tree
+packages/flutter/test/widgets/multi_view_tree_updates_test.dart	12	Widgets in view update as expected	paired-mismatch	upstream-view-tree-shape.md#retained-text-updates-across-views
+packages/flutter/test/widgets/multi_view_tree_updates_test.dart	38	Views in ViewCollection update as expected	paired-mismatch	upstream-view-tree-shape.md#retained-text-updates-across-views
+packages/flutter/test/widgets/multi_view_tree_updates_test.dart	92	Views in ViewAnchor update as expected	paired-mismatch	upstream-view-tree-shape.md#retained-text-updates-across-views

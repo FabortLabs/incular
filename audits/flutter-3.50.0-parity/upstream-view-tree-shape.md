@@ -137,3 +137,34 @@ A real constraint-dependent LayoutBuilder remains a render boundary. An
 unbuilt transparent component returns no object; neither query executes
 a builder, runs layout, nor subscribes. Twenty-two focused native
 view, host, and window-root tests passed.
+
+## Retained text updates across views
+
+The three pinned `multi_view_tree_updates_test.dart:12,38,92` originals
+passed. The native `flutter350_multi_view_updates` tests drive mount-local
+state (not merely newly constructed Text widgets) and observe real
+GlyphRun output, mounted render text or per-window semantics.
+
+- **:12:** exact Hello → World → World → FooBar sequence. Text element,
+  render object and state survive both insertion and removal of a
+  transparent SizedBox around the explicit View. Flutter uses
+  ViewCollection rather than a layout wrapper; native has no ViewCollection
+  descriptor, so this is an API/topology difference despite the retained
+  text behavior matching.
+- **:38:** independent native windows match the exact updates
+  (Hello/Hello, Guten/Tag, Guten/Abend, Guten/Morgen). Wrapping the
+  second retained View inside its own window does not recreate either
+  mounted subtree or change the native window IDs. Unlike Flutter's
+  ViewCollection, those two windows do not share one element tree.
+- **:92:** separate anchor body and side window update from their own
+  state through Schönen/Abend. Moving a wrapper inside the native
+  auxiliary View's content leaves its window ID alone but remounts that
+  locally keyed content; Flutter's collection wraps the view *outside*
+  its content and preserves the then-current Tag. On an unkeyed outer
+  reparent Flutter resets the local body and still displays Morgen in
+  the side. Native resets the body too, but replaces the side window ID
+  and mounts fresh Hello state.
+
+These are paired differences. The three native update tests and four
+adjacent retirement tests passed. No production code changed in this
+batch.
