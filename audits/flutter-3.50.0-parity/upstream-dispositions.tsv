@@ -1591,7 +1591,7 @@ packages/flutter/test/painting/text_scaler_test.dart	86	ClampedScaler asserts	pa
 packages/flutter/test/painting/text_style_test.dart	340	TextStyle using package font	paired-match	upstream-text-run-style-projection.md
 packages/flutter/test/painting/text_style_test.dart	375	TextStyle package font merge	paired-match	upstream-package-fonts.md
 packages/flutter/test/painting/text_style_test.dart	400	TextStyle font family fallback	paired-match	upstream-text-run-style-projection.md
-packages/flutter/test/painting/text_style_test.dart	506	TextStyle foreground and color combos	partial-match	upstream-text-paint.md
+packages/flutter/test/painting/text_style_test.dart	506	TextStyle foreground and color combos	paired-mismatch	upstream-text-paint.md#mounted-foreground-color-readback
 packages/flutter/test/painting/text_style_test.dart	547	backgroundColor	paired-match	upstream-text-run-style-projection.md
 packages/flutter/test/painting/text_style_test.dart	562	TextStyle background and backgroundColor combos	paired-match	upstream-text-paint.md#solid-run-backgrounds
 packages/flutter/test/painting/text_style_test.dart	743	lerpFontVariations	paired-match	upstream-text-paint.md#variable-font-axes-during-animation
