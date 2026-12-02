@@ -2501,6 +2501,10 @@ impl WidgetTree {
         // an unchanged child must still conflict with the same key in another
         // child, even when reconciliation skips the first child's subtree.
         let mut static_global_keys = HashMap::new();
+        let check_mounted_owners = matches!(
+            self.element_live(owner, "dynamic child owner must remain live").widget.kind(),
+            WidgetKind::LayoutBuilder { .. },
+        );
         for child in &desired {
             if !seen.insert(child.key.clone()) {
                 return Err(TreeError::InvalidGeneratedChild {
@@ -2516,6 +2520,7 @@ impl WidgetTree {
                 &child.widget,
                 Some(owner),
                 &mut static_global_keys,
+                check_mounted_owners.then_some(owner),
             )
             .map_err(|source| TreeError::InvalidGeneratedChild {
                 owner,
@@ -4285,7 +4290,7 @@ impl WidgetTree {
         widget: &Widget,
         parent: Option<ElementId>,
     ) -> Result<(), TreeError> {
-        self.validate_widget_subtree_with_global_keys(widget, parent, &mut HashMap::new())
+        self.validate_widget_subtree_with_global_keys(widget, parent, &mut HashMap::new(), None)
     }
 
     fn validate_widget_subtree_with_global_keys(
@@ -4293,6 +4298,7 @@ impl WidgetTree {
         widget: &Widget,
         parent: Option<ElementId>,
         global_keys: &mut HashMap<GlobalKey, Option<Widget>>,
+        generated_scope: Option<ElementId>,
     ) -> Result<(), TreeError> {
         // Each entry carries the ambient direction its widget sees. Static
         // scopes (`environment_scope`, `environment_boundary`) are lazily
@@ -4346,6 +4352,9 @@ impl WidgetTree {
                 let actual_parent = static_parent.or_else(|| {
                     parent.and_then(|id| self.elements.get(id.0).map(|node| &node.widget))
                 });
+                if let Some(scope) = generated_scope {
+                    self.check_generated_global_key_claim(scope, identity, actual_parent)?;
+                }
                 match global_keys.entry(identity) {
                     std::collections::hash_map::Entry::Occupied(entry) => {
                         return Err(super::global_keys::static_duplicate_global_key(

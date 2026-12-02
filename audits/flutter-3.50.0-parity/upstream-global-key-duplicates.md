@@ -65,7 +65,28 @@ The native tests mount the same three sibling branches, then update only
 the first stateful builder to request a key still used by the last
 branch. The last branch is either a compatible Container or a SizedBox
 inside a colored wrapper. The captured setter proves that the first
-builder ran again, but both native layout calls unexpectedly succeed.
-These are intentionally red regression tests pending the fix. A valid
-fix must not steal or replace the original retained element, its render
-object, or the old parent's state.
+builder ran again. Initially both native layouts silently succeeded.
+
+The fix now checks generated key claims against still-mounted owners in
+the same validation walk, before moving, mounting, or replacing the
+incoming child. The original element, render object, parent and root
+children stay intact on rejection. A pending old builder can still
+relinquish its key, which the tests verify in both branch orders. A
+builder cannot redeclare its own ancestor key in its generated subtree.
+
+The two registrations remain paired mismatches for diagnostic detail.
+:951 describes an old branch that Flutter already truncated; Incular
+rejects before it moves that element, so reports the collision instead.
+:990's Flutter message names the two conflicting widget types while the
+native typed error currently identifies the key and both parents.
+
+## Duplicate object keys after a newer LayoutBuilder
+
+The unchanged :1023 case passed. Incular dirties the old second stateful
+child, replaces the enclosing LayoutBuilder, and checks that the old child
+does not rebuild first. Each new child builds exactly once and requests
+the same GlobalObjectKey. The typed error identifies that key and names
+both native StatefulBuilder parents (Dart's fixture calls them _Stateful).
+Ownership invariants still hold after the error. Thirty focused native
+checks passed across duplicate, layout order, generated-subtree and
+ordinary global key cases.

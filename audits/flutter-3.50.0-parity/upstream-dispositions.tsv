@@ -8355,3 +8355,4 @@ packages/flutter/test/widgets/framework_test.dart	886	GlobalKey duplication 16 -
 packages/flutter/test/widgets/framework_test.dart	914	GlobalKey duplication 17 - duplicating during build - after	paired-match	upstream-global-key-duplicates.md#direct-to-nested-moves
 packages/flutter/test/widgets/framework_test.dart	951	GlobalKey duplication 18 - subtree build duplicate key with same type	paired-mismatch	upstream-global-key-duplicates.md#state-only-conflicts-with-an-unchanged-owner
 packages/flutter/test/widgets/framework_test.dart	990	GlobalKey duplication 19 - subtree build duplicate key with different types	paired-mismatch	upstream-global-key-duplicates.md#state-only-conflicts-with-an-unchanged-owner
+packages/flutter/test/widgets/framework_test.dart	1023	GlobalKey duplication 20 - real duplication with early rebuild in layoutbuilder will throw	paired-match	upstream-global-key-duplicates.md#duplicate-object-keys-after-a-newer-layoutbuilder

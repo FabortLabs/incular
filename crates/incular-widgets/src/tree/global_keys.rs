@@ -247,6 +247,63 @@ impl WidgetTree {
         }
     }
 
+    /// A builder cannot take a key from a clean, attached branch.
+    /// An enclosing static replacement checks its declarations separately.
+    /// For independent builders in the same layout, an old branch with
+    /// pending work can still relinquish the key.
+    pub(super) fn check_generated_global_key_claim(
+        &self,
+        scope: ElementId,
+        identity: GlobalKey,
+        incoming_parent: Option<&Widget>,
+    ) -> Result<(), TreeError> {
+        let Some(&existing) = self.global_keys.elements.get(&identity) else {
+            return Ok(());
+        };
+        if scope != existing && self.is_inclusive_ancestor(scope, existing) {
+            return Ok(());
+        }
+        if self.awaiting_global_reattachment(existing) {
+            return Ok(());
+        }
+        let Some(element) = self.elements.get(existing.0) else {
+            return Ok(());
+        };
+        // An ancestor's own key can never move underneath itself.
+        let mut source = if self.is_inclusive_ancestor(existing, scope) {
+            None
+        } else {
+            element.parent
+        };
+        while let Some(owner) = source {
+            let Some(owner) = self.elements.get(owner.0) else {
+                break;
+            };
+            if let WidgetKind::LayoutBuilder { revision, .. } = owner.widget.kind()
+                && (owner.layout_builder_constraints().is_none()
+                    || revision
+                        .as_ref()
+                        .is_some_and(|revision| revision.get() != owner.layout_builder_revision()))
+            {
+                return Ok(());
+            }
+            source = owner.parent;
+        }
+        let source_parent = element
+            .parent
+            .and_then(|owner| self.elements.get(owner.0))
+            .map(|owner| &owner.widget);
+        let key = element
+            .widget
+            .key()
+            .expect("registered key must have a declaration");
+        Err(static_duplicate_global_key(
+            key,
+            source_parent,
+            incoming_parent,
+        ))
+    }
+
     /// Takes over the element that owns `widget`'s global key for a mount
     /// under `parent`, wherever it is: parked, or still attached elsewhere
     /// (its old parent then reconciles without it). Returns `None` when the
