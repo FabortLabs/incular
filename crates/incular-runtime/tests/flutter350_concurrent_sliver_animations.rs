@@ -24,15 +24,9 @@ fn alphas(scene: &DisplayList) -> Vec<f32> {
     values
 }
 
-fn close(actual: &[f32], expected: &[f32]) {
-    assert_eq!(actual.len(), expected.len(), "{actual:?} != {expected:?}");
-    assert!(
-        actual
-            .iter()
-            .zip(expected)
-            .all(|(a, b)| (a - b).abs() < 0.0001),
-        "{actual:?} != {expected:?}"
-    );
+fn assert_layer_alpha(scene: &DisplayList, expected: [u8; 3]) {
+    let normalized = expected.map(|alpha| f32::from(alpha) / 255.);
+    assert_eq!(alphas(scene), normalized);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -101,13 +95,13 @@ fn check(group: Group) {
         .run_frame_at(bounds, now + Duration::from_millis(120))
         .unwrap();
     assert!(stats.requested_another_frame, "group {group:?}");
-    close(&alphas(&midpoint), &[0.6, 0.7, 0.8]);
+    assert_layer_alpha(&midpoint, [153, 179, 204]);
     assert!(ended.iter().all(|v| v.get() == 0));
 
     let (endpoint, _) = runtime
         .run_frame_at(bounds, now + Duration::from_millis(220))
         .unwrap();
-    close(&alphas(&endpoint), &[0.2, 0.4, 0.6]);
+    assert_layer_alpha(&endpoint, [51, 102, 153]);
     runtime
         .run_frame_at(bounds, now + Duration::from_millis(236))
         .unwrap();

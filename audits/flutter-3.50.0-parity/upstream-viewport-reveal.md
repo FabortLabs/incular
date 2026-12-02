@@ -322,11 +322,12 @@ semantics, and actual clip-layer installation.
 
 A separate authored comparison, `concurrent_sliver_animations_test.dart`,
 ran three simultaneous 200 ms opacity transitions in the viewport, a
-main-axis sliver group, and a cross-axis group. In each arrangement Flutter
-samples 0.6/0.7/0.8 at the shared midpoint and 0.2/0.4/0.6 at the endpoint;
-each completion fires once. Incular's
-`flutter350_concurrent_sliver_animations` asserts the same composited alpha
-samples and completion counts. A short-circuiting tick previously let the
+main-axis sliver group, and a cross-axis group. In each arrangement the
+animation values are 0.6/0.7/0.8 at the shared midpoint and 0.2/0.4/0.6
+at the endpoint. A pinned follow-up checks the actual Flutter opacity
+layers, whose bytes are 153/179/204 and 51/102/153, respectively.
+Incular's `flutter350_concurrent_sliver_animations` checks the exact
+normalized layer bytes and that each completion fires once. A short-circuiting tick previously let the
 first fading sliver advance while the others were still opaque. All
 siblings now receive each tick, and cross-axis lanes preserve compatible
 animation state when rebuilt. Authored comparisons do not change the
