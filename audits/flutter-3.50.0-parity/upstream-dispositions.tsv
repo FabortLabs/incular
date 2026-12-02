@@ -8388,3 +8388,6 @@ packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	122	visitAncesto
 packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	140	dispose() method does not unconditionally throw an error	paired-match	upstream-inherited-lifecycle-render.md#ancestor-queries-from-disposal
 packages/flutter/test/widgets/framework_test.dart	1448	didUpdateDependencies is not called on a State that never rebuilds	paired-match	upstream-inherited-lifecycle-render.md#dependents-that-are-removed-rather-than-rebuilt
 packages/flutter/test/widgets/framework_test.dart	1967	doesDependOnInheritedElement	paired-match	upstream-inherited-lifecycle-render.md#asking-whether-the-exact-provider-is-observed
+packages/flutter/test/widgets/multichildobject_with_keys_test.dart	11	Render and element tree stay in sync when keyed children move around	paired-match	upstream-multichild-keyed-render-order.md
+packages/flutter/test/widgets/multichildobject_with_keys_test.dart	79	Building a new MultiChildRenderObjectElement with children having duplicated keys throws	paired-match	upstream-multichild-keyed-render-order.md
+packages/flutter/test/widgets/multichildobject_with_keys_test.dart	104	Updating a MultiChildRenderObjectElement to have children with duplicated keys throws	paired-match	upstream-multichild-keyed-render-order.md
