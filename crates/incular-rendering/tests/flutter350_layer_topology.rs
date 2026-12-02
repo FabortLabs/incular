@@ -422,3 +422,73 @@ fn shared_link_placements_are_independent_and_expire_with_their_trees() {
     drop(first);
     assert!(!link.is_linked());
 }
+
+#[test]
+fn a_nested_follower_publication_can_read_coordinates_on_dirty_and_clean_scenes() {
+    use incular_rendering::{
+        FollowerLayer, LayerAnchor, LayerLink, resolve_linked_follower_world_transform,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    let mut tree = LayerTree::new();
+    let link = LayerLink::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let leader_origin = Offset::new(23., 7.);
+    let leader = tree.create_leader_at(link.clone(), unit().size, leader_origin);
+    let follower_offset = Offset::new(10., 0.);
+    let follower = tree.create_follower(FollowerLayer {
+        link: link.clone(),
+        show_when_unlinked: false,
+        offset: follower_offset,
+        target_anchor: LayerAnchor::TOP_LEFT,
+        follower_anchor: LayerAnchor::TOP_LEFT,
+        size: unit().size,
+    });
+    let child_offset = Offset::new(5., 2.);
+    let nested = tree.create_transform(Transform::translation(child_offset));
+    let layer_picture = picture(&mut tree);
+    tree.set_root(root);
+    tree.set_children(root, vec![leader]);
+    tree.set_children(leader, vec![follower]);
+    tree.set_children(follower, vec![nested]);
+    tree.set_children(nested, vec![layer_picture]);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _subscriber = tree
+        .add_composition_callback(nested, {
+            let seen = seen.clone();
+            move |layer| {
+                assert_eq!(layer, nested);
+                let world = resolve_linked_follower_world_transform(
+                    link.leader_transform()
+                        .expect("leader is already published"),
+                    link.leader_size().unwrap(),
+                    LayerAnchor::TOP_LEFT,
+                    unit().size,
+                    LayerAnchor::TOP_LEFT,
+                    follower_offset,
+                )
+                .then(Transform::translation(child_offset));
+                seen.borrow_mut()
+                    .push(world.inverse().unwrap().transform_point(Offset::ZERO));
+            }
+        })
+        .unwrap();
+
+    for root_offset in [
+        Offset::ZERO,
+        Offset::ZERO,
+        Offset::new(17., 33.),
+        Offset::new(17., 33.),
+    ] {
+        let _ = tree.update_transform(root, Transform::translation(root_offset));
+        let _ = tree.flatten();
+        let origin = root_offset + leader_origin + follower_offset + child_offset;
+        let [placed] = tree.flattened_pictures() else {
+            panic!("only the follower publishes paint");
+        };
+        assert_eq!(placed.layer, layer_picture);
+        assert_eq!(placed.world_bounds.origin, origin);
+        assert_eq!(seen.borrow().last().copied(), Some(Offset::ZERO - origin));
+    }
+    assert_eq!(seen.borrow().len(), 4);
+}
