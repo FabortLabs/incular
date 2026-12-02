@@ -47,6 +47,54 @@ impl Matrix4 {
         ])
     }
 
+    /// Inverts the full projective matrix, including depth and perspective.
+    /// Singular or nonfinite input (or an unrepresentable inverse) yields None.
+    #[must_use]
+    pub fn inverse(self) -> Option<Self> {
+        if !self.0.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        let mut rows = [[0.; 8]; 4];
+        for (row, values) in rows.iter_mut().enumerate() {
+            for (column, value) in values[..4].iter_mut().enumerate() {
+                *value = self.0[column * 4 + row];
+            }
+            values[row + 4] = 1.;
+        }
+        for column in 0..4 {
+            // Partial pivoting avoids dividing by a tiny diagonal when
+            // another row holds a better-conditioned pivot.
+            let index = (column..4).max_by(|&a, &b| {
+                rows[a][column].abs().total_cmp(&rows[b][column].abs())
+            })?;
+            let pivot = rows[index][column];
+            if pivot == 0. || !pivot.is_finite() {
+                return None;
+            }
+            rows.swap(column, index);
+            for value in &mut rows[column] {
+                *value /= pivot;
+            }
+            let basis = rows[column];
+            for (row, values) in rows.iter_mut().enumerate() {
+                if row == column || values[column] == 0. {
+                    continue;
+                }
+                let weight = values[column];
+                for (value, base) in values.iter_mut().zip(basis) {
+                    *value -= weight * base;
+                }
+            }
+        }
+        let mut result = Self::ZERO;
+        for (column, values) in result.0.chunks_exact_mut(4).enumerate() {
+            for (row, value) in values.iter_mut().enumerate() {
+                *value = rows[row][column + 4];
+            }
+        }
+        result.0.iter().all(|value| value.is_finite()).then_some(result)
+    }
+
     /// Inverts the local z=0 homography, discarding the unrelated depth
     /// coefficients. Useful for a captured input route that must localize
     /// many events with the same paint transform.

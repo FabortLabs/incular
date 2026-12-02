@@ -267,3 +267,28 @@ fn a_reusable_plane_inverse_matches_pointwise_unprojection() {
     }
     assert!(Matrix4::scale(1., 0., 1.).inverse_xy_plane().is_none());
 }
+
+#[test]
+fn the_full_inverse_round_trips_depth_and_perspective() {
+    use incular_core::Matrix4;
+
+    let mut perspective = *Matrix4::rotation_y(0.42).columns();
+    perspective[7] = 0.002;
+    perspective[11] = -0.004;
+    let matrix = Matrix4::translation(6., -9., 25.)
+        .multiply(Matrix4::from_columns(perspective))
+        .multiply(Matrix4::scale(2., 3., 4.));
+    let inverse = matrix.inverse().unwrap();
+    for identity in [matrix.multiply(inverse), inverse.multiply(matrix)] {
+        for (&actual, &expected) in identity.columns().iter().zip(Matrix4::IDENTITY.columns()) {
+            assert!((actual - expected).abs() < 1e-12, "{actual} != {expected}");
+        }
+    }
+
+    assert_eq!(Matrix4::scale(1., 1., 0.).inverse(), None);
+    assert_eq!(Matrix4::scale(f64::INFINITY, 1., 1.).inverse(), None);
+    let swap_xy = Matrix4::from_columns([
+        0., 1., 0., 0., 1., 0., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+    ]);
+    assert_eq!(swap_xy.inverse(), Some(swap_xy));
+}

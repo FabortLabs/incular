@@ -27,6 +27,10 @@ fn target_coordinates_reject_a_foreign_tree_even_if_its_arena_slots_match() {
         tree.element_transform_to(from, foreign.element_address(to)),
         Err(TreeError::UnrelatedRenderTrees)
     );
+    assert_eq!(
+        tree.element_paint_matrix_to(from, foreign.element_address(to)),
+        Err(TreeError::UnrelatedRenderTrees)
+    );
 }
 
 #[test]
@@ -150,5 +154,55 @@ fn positioned_siblings_report_exact_widget_to_view_coordinates_and_inverse() {
     assert_eq!(
         tree.element_global_to_local(b, Offset::new(110., 205.), None),
         Ok(Offset::new(10., 5.))
+    );
+}
+
+#[test]
+fn a_relative_paint_matrix_preserves_depth_and_zeroes_a_rank_one_destination() {
+    use incular_core::Matrix4;
+
+    let translate_a = Matrix4::translation(8., 16., 32.);
+    let translate_b = Matrix4::translation(32., 64., 128.);
+    let transformed = |matrix, child: Widget| {
+        Transform::from_matrix4(matrix, child)
+            .unwrap()
+            .origin(Offset::ZERO)
+    };
+    let scene = |common_edge: Matrix4| -> Widget {
+        transformed(
+            Matrix4::scale(2., 3., 5.),
+            Stack::new([
+                Widget::from(transformed(common_edge.multiply(translate_a), leaf(A))),
+                Widget::from(transformed(common_edge.multiply(translate_b), leaf(B))),
+            ])
+            .into(),
+        )
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(Matrix4::scale(9., 4., 1.))).unwrap();
+    tree.layout(Constraints::tight(BOUNDS)).unwrap();
+    let from = tree.element_with_key(&A).unwrap();
+    let to = tree.element_with_key(&B).unwrap();
+    let actual = tree
+        .element_paint_matrix_to(from, tree.element_address(to))
+        .unwrap();
+    let expected = Matrix4::translation(-216., -192., -96.);
+    for (&a, &b) in actual.columns().iter().zip(expected.columns()) {
+        assert!((a - b).abs() <= 1e-9, "expected {b}, got {a}");
+    }
+    assert_eq!(
+        tree.element_paint_matrix_to(from, tree.element_address(from)),
+        Ok(Matrix4::IDENTITY)
+    );
+
+    let singular = Matrix4::from_columns([
+        1., 1., 1., 1., 2., 2., 2., 2., 3., 3., 3., 3., 4., 4., 4., 4.,
+    ]);
+    tree.update(root, scene(singular)).unwrap();
+    tree.layout(Constraints::tight(BOUNDS)).unwrap();
+    assert_eq!(
+        tree.element_paint_matrix_to(from, tree.element_address(to)),
+        Ok(Matrix4::ZERO),
     );
 }

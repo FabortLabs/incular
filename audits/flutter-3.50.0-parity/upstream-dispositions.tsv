@@ -1420,7 +1420,7 @@ packages/flutter/test/rendering/object_test.dart	55	ensure frame is scheduled fo
 packages/flutter/test/rendering/object_test.dart	119	detached RenderObject does not do semantics	paired-match	upstream-render-semantics-invalidation.md
 packages/flutter/test/rendering/object_test.dart	188	RenderObject.getTransformTo asserts if target not in the same render tree	paired-match	upstream-render-coordinates.md
 packages/flutter/test/rendering/object_test.dart	197	RenderObject.getTransformTo works for siblings and descendants	paired-match	upstream-render-coordinates.md
-packages/flutter/test/rendering/object_test.dart	217	RenderObject.getTransformTo gets the correct paint transform	partial-match	upstream-render-coordinates.md
+packages/flutter/test/rendering/object_test.dart	217	RenderObject.getTransformTo gets the correct paint transform	paired-match	upstream-render-coordinates.md
 packages/flutter/test/rendering/box_test.dart	1281	localToGlobal with ancestor	paired-match	upstream-render-coordinates.md
 packages/flutter/test/rendering/box_test.dart	407	UnconstrainedBox expands to fit children	paired-match	upstream-constraints-transform.md
 packages/flutter/test/rendering/box_test.dart	482	throws if the resulting constraints are not normalized	paired-match	upstream-constraints-transform.md

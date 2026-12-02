@@ -1922,6 +1922,75 @@ impl WidgetTree {
         })
     }
 
+    /// Returns the full paint matrix from this element to the destination
+    /// (Flutter getTransformTo), or to the view's logical coordinates.
+    /// Unlike [Self::element_transform_to], depth and perspective are
+    /// preserved. A singular destination yields the homogeneous zero
+    /// matrix; the coordinate projection used for input is separate.
+    pub fn element_paint_matrix_to(
+        &self,
+        source: ElementId,
+        destination: Option<ElementAddress>,
+    ) -> Result<incular_core::Matrix4, TreeError> {
+        use incular_core::Matrix4;
+        let from = self.render_id(source).ok_or(TreeError::MissingElement(source))?;
+        let Some(destination) = destination else {
+            return Ok(self.render_world_paint_matrix(from));
+        };
+        if destination.tree != self.tree_id() {
+            return Err(TreeError::UnrelatedRenderTrees);
+        }
+        let to = self.render_id(destination.element)
+            .ok_or(TreeError::MissingElement(destination.element))?;
+        if from == to {
+            return Ok(Matrix4::IDENTITY);
+        }
+        let parent = |id: RenderObjectId| self.renders.get(id.0).and_then(|node| node.parent);
+        if !self.view_space_overlay_roots.is_empty() {
+            let overlay_root = |mut id| loop {
+                if self.view_space_overlay_roots.contains(&id) {
+                    break Some(id);
+                }
+                id = parent(id)?;
+            };
+            if overlay_root(from) != overlay_root(to) {
+                let target = self.render_world_paint_matrix(to);
+                return Ok(target.inverse().map_or(Matrix4::ZERO, |inverse| {
+                    inverse.multiply(self.render_world_paint_matrix(from))
+                }));
+            }
+        }
+        let depth = |mut id| {
+            let mut depth = 0;
+            while let Some(next) = parent(id) {
+                id = next;
+                depth += 1;
+            }
+            depth
+        };
+        let (mut a, mut b) = (from, to);
+        let (mut a_depth, mut b_depth) = (depth(a), depth(b));
+        while a != b {
+            let (advance_a, advance_b) = (a_depth >= b_depth, a_depth <= b_depth);
+            if advance_a {
+                a = parent(a).ok_or(TreeError::UnrelatedRenderTrees)?;
+                a_depth -= 1;
+            }
+            if advance_b {
+                b = parent(b).ok_or(TreeError::UnrelatedRenderTrees)?;
+                b_depth -= 1;
+            }
+        }
+        let from_transform = self.render_paint_matrix_relative_to_ancestor(from, a)
+            .ok_or(TreeError::UnrelatedRenderTrees)?;
+        let to_transform = self.render_paint_matrix_relative_to_ancestor(to, a)
+            .ok_or(TreeError::UnrelatedRenderTrees)?;
+        // Flutter multiplies the inverse destination path on the right.
+        Ok(to_transform.inverse().map_or(Matrix4::ZERO, |inverse| {
+            from_transform.multiply(inverse)
+        }))
+    }
+
     /// Returns the paint transform from this element to an explicit render
     /// destination, or to the view's logical coordinates if absent.
     /// A singular destination yields a zero affine projection. A genuinely
