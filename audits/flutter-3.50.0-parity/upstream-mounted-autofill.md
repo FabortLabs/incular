@@ -49,3 +49,26 @@ rejects the complete batch before any field is changed. When an input
 formatter changes the proposed text, its result wins and the wire
 caret sidecar is discarded. This supplemental case does not increment
 the exact-upstream registration count.
+
+## The next packet after a late keyed editor move
+
+The authored pinned reference and native sender both mount two
+autofill groups, acquire stable tags from each, and use a real tap
+to focus an editor in the first group. A packet naming both peers
+updates only that group's peer. An unchanged rebuild sends no
+attachment change. The same editor moves into the other group
+through a late LayoutBuilder, while both groups remain mounted.
+
+The active editor keeps its state, draft, selection and primary
+focus. Flutter updates native geometry/style without reopening
+the text client. The Incular runtime retains the same client ID,
+sends a caret-rectangle update to it, and emits no attach,
+clear, show or hide command. The very next packet with the
+same two tags updates only the new peer, leaving the old peer
+and active draft untouched. This runs the actual tagged channel
+handler, not a simulated list of eligible IDs.
+
+All 22 mounted autofill, group disposal and text-input lifecycle
+checks passed. This authored composition adds no registration
+credit. The Dart fixture imports the helpers from
+`mounted_autofill_test.dart`; stage those two test files together.

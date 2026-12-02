@@ -397,3 +397,164 @@ fn tagged_peer_keeps_a_collapsed_utf16_caret_inside_one_scalar_in_a_single_edit(
     assert_eq!(second.flutter_selection().extent_offset, 2);
     assert_eq!(edits.borrow()[2].1.extent_offset, 2);
 }
+
+#[test]
+fn the_next_tagged_packet_follows_a_focused_editor_through_late_keyed_adoption() {
+    use incular_core::{InputEvent, Offset, PointerPhase};
+    use incular_platform::TextInputCommand;
+    use incular_widgets::{GlobalKey, LayoutBuilder, SizedBox};
+
+    let active = TextEditingController::with_text("draft");
+    let a = TextEditingController::with_text("alpha");
+    let b = TextEditingController::with_text("beta");
+    let active_focus = FocusNode::new();
+    let a_focus = FocusNode::new();
+    let b_focus = FocusNode::new();
+    let key = GlobalKey::new();
+    let wrap = |widget: Widget| -> Widget { SizedBox::new().height(40.).child(widget).into() };
+    let moving = wrap(Widget::from(field(&active, &active_focus, Some("active"))).with_key(key));
+    let peer_a = wrap(field(&a, &a_focus, Some("peer-a")).into());
+    let peer_b = wrap(field(&b, &b_focus, Some("peer-b")).into());
+    let in_second = Signal::new(false);
+    let rebuild = Signal::new(0_u32);
+    let root = Builder::new({
+        let in_second = in_second.clone();
+        let rebuild = rebuild.clone();
+        move |_| {
+            let revision = rebuild.get();
+            let moved = in_second.get();
+            let mut a_rows = vec![peer_a.clone()];
+            if !moved {
+                a_rows.push(moving.clone());
+            }
+            let right = LayoutBuilder::new({
+                let peer_b = peer_b.clone();
+                let moving = moving.clone();
+                move |_, _| {
+                    let mut rows = vec![peer_b.clone()];
+                    if moved {
+                        rows.push(moving.clone());
+                    }
+                    Column::new(rows).into()
+                }
+            })
+            .rebuild_key(u64::from(revision));
+            Column::new([
+                Widget::from(AutofillGroup::new(Column::new(a_rows))).with_key("autofill A"),
+                Widget::from(AutofillGroup::new(right)).with_key("autofill B"),
+            ])
+            .into()
+        }
+    });
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    runtime.run_frame(limits()).unwrap();
+    b_focus.request_focus();
+    runtime.run_frame(limits()).unwrap();
+    let tag_b = tag(&set_client(&runtime), "peer-b");
+    let editor = runtime.tree().element_with_key(&key.into()).unwrap();
+    let bounds = runtime.tree().element_bounds(editor).unwrap();
+    let tap = bounds.origin + Offset::new(bounds.size.width * 0.5, bounds.size.height * 0.5);
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = runtime.handle_input(InputEvent::Pointer {
+            phase,
+            position: tap,
+        });
+    }
+    runtime.run_frame(limits()).unwrap();
+    assert!(active_focus.has_primary_focus());
+    assert_eq!(runtime.focused_element(), Some(editor));
+    let tag_a = tag(&set_client(&runtime), "peer-a");
+    let original_selection = active.selection();
+    let active_client = |runtime: &Runtime| {
+        let packet = runtime
+            .encode_flutter_scoped_autofill_client(Default::default())
+            .unwrap()
+            .unwrap();
+        JsonMethodCodec::decode_method_call(&packet)
+            .unwrap()
+            .arguments[0]
+            .as_u64()
+            .unwrap()
+    };
+    let attached_client = active_client(&runtime);
+
+    let packet = |a: &str, b: &str| {
+        message(
+            [
+                (tag_a.clone(), json!({"text":a})),
+                (tag_b.clone(), json!({"text":b})),
+            ]
+            .into_iter(),
+        )
+    };
+    assert_eq!(
+        runtime
+            .handle_flutter_autofill_update(&packet("before a", "before b"))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        (a.text(), b.text(), active.text()),
+        ("before a".into(), "beta".into(), "draft".into())
+    );
+    let _ = runtime.take_text_input_commands();
+    let attachment = |commands: Vec<TextInputCommand>| {
+        commands
+            .into_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    TextInputCommand::SetClient { .. }
+                        | TextInputCommand::Clear { .. }
+                        | TextInputCommand::Show { .. }
+                        | TextInputCommand::Hide { .. }
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    rebuild.set(1);
+    runtime.run_frame(limits()).unwrap();
+    assert!(attachment(runtime.take_text_input_commands()).is_empty());
+    assert_eq!(runtime.focused_element(), Some(editor));
+    in_second.set(true);
+    rebuild.set(2);
+    runtime.run_frame(limits()).unwrap();
+    assert_eq!(
+        runtime.focused_element(),
+        Some(editor),
+        "no retap after adoption"
+    );
+    assert_eq!(runtime.tree().element_with_key(&key.into()), Some(editor));
+    assert!(active_focus.has_primary_focus());
+    let moved_bounds = runtime.tree().element_bounds(editor).unwrap();
+    assert!(moved_bounds.origin.y > bounds.origin.y);
+    assert_eq!(active_client(&runtime), attached_client);
+    let queue = runtime.take_text_input_commands();
+    assert!(
+        queue.iter().any(|command| matches!(command,
+            TextInputCommand::SetCaretRect { client, .. } if client.get() == attached_client
+        )),
+        "the moved caret must reach the existing client: {queue:?}"
+    );
+    let commands = attachment(queue);
+    assert!(
+        commands.is_empty(),
+        "adoption must not reopen the client: {commands:?}"
+    );
+
+    assert_eq!(
+        runtime
+            .handle_flutter_autofill_update(&packet("after a", "after b"))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        (a.text(), b.text(), active.text()),
+        ("before a".into(), "after b".into(), "draft".into())
+    );
+    assert!(active_focus.has_primary_focus());
+    assert_eq!(active.selection(), original_selection);
+    assert!(!a_focus.has_focus() && !b_focus.has_focus());
+    runtime.tree().verify_invariants().unwrap();
+}
