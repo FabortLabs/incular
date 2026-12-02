@@ -8771,3 +8771,5 @@ packages/flutter/test/widgets/widget_inspector_test.dart	4852	ext.flutter.inspec
 packages/flutter/test/widgets/widget_inspector_test.dart	4946	ext.flutter.inspector.show via WidgetsApp.debugShowWidgetInspectorOverride	partial-match	upstream-widget-inspector-geometry.md#host-picker-visibility-without-an-injected-widget
 packages/flutter/test/widgets/test_page_tester_test.dart	11	TestPage builds and works with Navigator	paired-match	upstream-route-settings.md#neutral-declarative-pages-and-the-mounted-route-options
 packages/flutter/test/widgets/test_page_tester_test.dart	25	TestPage passes properties to PageRouteBuilder	paired-mismatch	upstream-route-settings.md#neutral-declarative-pages-and-the-mounted-route-options
+packages/flutter/test/widgets/page_transitions_test.dart	101	Check back gesture disables Heroes	paired-mismatch	upstream-hero-back-gesture.md#host-back-cannot-interrupt-the-entering-route
+packages/flutter/test/widgets/page_transitions_test.dart	171	Check back gesture doesn't start during transitions	paired-mismatch	upstream-hero-back-gesture.md#host-back-cannot-interrupt-the-entering-route

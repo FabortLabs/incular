@@ -897,3 +897,62 @@ fn a_declarative_page_carries_the_neutral_route_builder_options_into_its_mounted
         assert!(!animation.allows_snapshotting());
     });
 }
+
+#[test]
+fn a_host_back_swipe_cannot_interrupt_a_forward_route_transition() {
+    use incular_platform::{BackGestureEvent, PredictiveBackEvent, SwipeEdge};
+
+    let nav = Navigator::new();
+    let registry = animated_named_routes(Duration::from_millis(300));
+    registry.initialize_named_routes(&nav, "/").unwrap();
+    let mut host = Host::mount(&nav);
+    let pushed = registry.navigate(&nav, "/A").unwrap();
+    let animation = nav.current().unwrap().transition.animation().unwrap();
+    let event =
+        |progress| PredictiveBackEvent::new(Some(Offset::new(5., 550.)), progress, SwipeEdge::Left);
+
+    host.frame(16);
+    host.frame(16);
+    host.frame(116);
+    let advancing = animation.value();
+    assert!(
+        advancing > 0. && advancing < 1.,
+        "push is mid-transition: {advancing}"
+    );
+    assert!(
+        !host
+            .runtime
+            .handle_back_gesture(BackGestureEvent::Start(event(0.)))
+    );
+    assert!(!nav.pop_gesture_enabled());
+    assert!(
+        !host
+            .runtime
+            .handle_back_gesture(BackGestureEvent::Update(event(0.625)))
+    );
+    assert!(!host.runtime.handle_back_gesture(BackGestureEvent::Commit));
+    assert!(!nav.user_gesture_in_progress());
+    assert_eq!(
+        animation.value(),
+        advancing,
+        "rejected gesture did not disturb the animation"
+    );
+    assert_eq!(nav.current().unwrap().id, pushed);
+
+    host.frame(500);
+    assert!(animation.is_completed());
+    assert!(nav.pop_gesture_enabled());
+    assert!(
+        host.runtime
+            .handle_back_gesture(BackGestureEvent::Start(event(0.)))
+    );
+    assert!(
+        host.runtime
+            .handle_back_gesture(BackGestureEvent::Update(event(0.625)))
+    );
+    assert_eq!(animation.value(), 0.375);
+    assert!(host.runtime.handle_back_gesture(BackGestureEvent::Commit));
+    host.settle(600);
+    assert_eq!(nav.current().unwrap().name, "/");
+    host.visible("/");
+}

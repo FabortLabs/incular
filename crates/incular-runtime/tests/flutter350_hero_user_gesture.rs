@@ -281,3 +281,33 @@ fn a_retained_animated_shuttle_is_built_once_for_the_drag_and_its_snap() {
     assert!(!scene.has_shuttle());
     assert_eq!(builds.borrow().len(), 2);
 }
+
+#[test]
+fn a_host_swipe_paints_both_default_hero_endpoints_without_a_flight() {
+    use incular_platform::{BackGestureEvent, PredictiveBackEvent, SwipeEdge};
+
+    let mut scene = Scene::new(false, false);
+    let sample =
+        |progress| PredictiveBackEvent::new(Some(Offset::new(5., 100.)), progress, SwipeEdge::Left);
+    assert!(
+        scene
+            .runtime
+            .handle_back_gesture(BackGestureEvent::Start(sample(0.)))
+    );
+    assert!(
+        scene
+            .runtime
+            .handle_back_gesture(BackGestureEvent::Update(sample(0.125)))
+    );
+    let partial = scene.frame(350);
+    assert!(scene.nav.user_gesture_in_progress());
+    assert!(!scene.has_shuttle());
+    assert!(paints(&partial, SOURCE) && paints(&partial, TOP));
+    assert!(!paints(&partial, SHUTTLE));
+    assert!(scene.runtime.handle_back_gesture(BackGestureEvent::Cancel));
+    scene.frame(366);
+    let complete = scene.frame(700);
+    assert_eq!(scene.nav.current().unwrap().name, "top");
+    assert!(!scene.has_shuttle());
+    assert!(paints(&complete, TOP) && !paints(&complete, SOURCE));
+}

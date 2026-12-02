@@ -52,8 +52,9 @@ impl Navigator {
     }
 
     /// Flutter `TransitionRoute.popGestureEnabled` for the current route:
-    /// there is a route below it, it has a route animation to drive, and the
-    /// pop guard would let it go.
+    /// there is a route below it, its entry animation has completed, and the
+    /// pop guard would let it go. An interactive swipe must not take over a
+    /// route that is still entering.
     #[must_use]
     pub fn pop_gesture_enabled(&self) -> bool {
         let Some(route) = self.current() else {
@@ -62,7 +63,10 @@ impl Navigator {
         self.can_pop()
             && !self.current_page_blocks_pop()
             && !self.will_handle_pop_internally(route.id)
-            && route.transition.route_animation().is_some()
+            && route
+                .transition
+                .route_animation()
+                .is_some_and(|animation| animation.animation().is_completed())
             && self
                 .pop_guard()
                 .is_none_or(|guard| guard(&route) == PopDecision::Allow)

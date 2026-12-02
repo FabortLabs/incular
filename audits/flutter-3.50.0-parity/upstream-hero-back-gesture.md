@@ -61,3 +61,28 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_hero_first_frame --test flutter350_hero_regression \
   -- --test-threads=1
 ```
+
+## Host Back cannot interrupt the entering route
+
+Both pinned `widgets/page_transitions_test.dart:101, :171` cases
+executed on their iOS and macOS variants. The native comparison uses
+neutral PageRouteBuilder routes and sends the actual host Back gesture
+packets to the mounted runtime. Before the fix, an interactive Start
+was incorrectly accepted 100 ms into the 300 ms entrance animation.
+The route now requires its entry animation to be complete before an
+interactive swipe can take over. Rejected Start, Update, and Commit
+leave the original progress, route identity, and user-gesture state
+untouched. At rest the same left-edge input sequence follows 62.5%
+gesture progress, commits once and returns to the previous page.
+
+The other native check verifies that an ordinary push creates the
+Hero shuttle, but an interactive Back swipe paints both default
+endpoints without creating that shuttle. Canceling restores the
+current route. Flutter's original gesture is recognized inside the
+Apple transition builder; Incular receives host gesture packets and
+does not claim that design-specific slide or its x/y offsets. Both
+sites are paired architecture differences.
+
+The ordinary Android fallback for a noninteractive Back commit is
+unchanged, as are nested ownership and local-history behavior. All
+57 focused route lifetime, gesture, Hero and Android back tests passed.

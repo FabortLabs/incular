@@ -288,8 +288,11 @@ fn back_consumes_local_history_lifo_without_completing_the_route_result() {
     use std::{cell::RefCell, rc::Rc};
     let navigator = Navigator::new();
     let root = navigator.push(Route::new("/", SizedBox::shrink()));
-    let route =
-        navigator.push_with_result::<bool>(PageRouteBuilder::new("/A", SizedBox::shrink()).build());
+    let detail = PageRouteBuilder::new("/A", SizedBox::shrink()).build();
+    // There is no outlet in this local-history test. Model the settled
+    // route before checking which history entries suppress the gesture.
+    detail.transition.animation().unwrap().set_value(1.);
+    let route = navigator.push_with_result::<bool>(detail);
     let log = Rc::new(RefCell::new(Vec::new()));
     let first = LocalHistoryEntry::new({
         let log = log.clone();
