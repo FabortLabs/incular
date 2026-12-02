@@ -734,6 +734,21 @@ impl BuildContext {
             .unwrap_or_else(|| self.tracker.observes_environment(self.consumer, key))
     }
 
+    /// Inspects one retained consumer's subscription to a provider's local
+    /// environment, without reading the value or introducing dependencies.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn observes_local_provider(&self, provider: &Self, type_id: TypeId) -> bool {
+        Rc::ptr_eq(&self.tracker, &provider.tracker)
+            && self.tracker.observes_environment(
+                self.consumer,
+                DependencyKey::Environment {
+                    environment: provider.environment.id,
+                    type_id,
+                },
+            )
+    }
+
     /// Reads a value and records the environment lookup as a dependency.
     #[must_use]
     pub fn depend<T: Any + Clone>(&self) -> Option<T> {

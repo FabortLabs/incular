@@ -2182,6 +2182,53 @@ impl WidgetTree {
             .downcast_ref()
     }
 
+    fn diagnostic_widget_type(&self, element: &Element) -> &'static str {
+        match element.widget.kind() {
+            WidgetKind::Flex { axis: Axis::Horizontal, .. } => "Row",
+            WidgetKind::Flex { axis: Axis::Vertical, .. } => "Column",
+            _ if element
+                .environment_override
+                .as_ref()
+                .is_some_and(|scope| scope.value.is::<TextDirection>()) => "Directionality",
+            _ => element.widget.ancestry_diagnostic_name(),
+        }
+    }
+
+    fn diagnostic_widget_identity(&self, element: &Element) -> String {
+        let name = self.diagnostic_widget_type(element);
+        match element.widget.key() {
+            Some(Key::Global(key)) => format!("{name}-[GlobalKey#{:05x}]", key.id()),
+            Some(key) => format!("{name}-[{key:?}]"),
+            None => name.to_owned(),
+        }
+    }
+
+    fn diagnostic_inherited_dependencies(&self, element: &Element) -> Vec<String> {
+        let mut dependencies = Vec::new();
+        if element.environment_boundary
+            || (element.build_context.dependency_count() == 0
+                && element.render_context.dependency_count() == 0)
+        {
+            return dependencies;
+        }
+        let mut parent = element.parent;
+        while let Some(ancestor) = parent.and_then(|id| self.elements.get(id.0)) {
+            if let Some(scope) = &ancestor.environment_override {
+                let kind = scope.value_type();
+                if element.build_context.observes_local_provider(&ancestor.build_context, kind)
+                    || element.render_context.observes_local_provider(&ancestor.render_context, kind)
+                {
+                    dependencies.push(self.diagnostic_widget_identity(ancestor));
+                }
+            }
+            if ancestor.environment_boundary {
+                break;
+            }
+            parent = ancestor.parent;
+        }
+        dependencies
+    }
+
     /// Captures a mounted element's diagnostic identity and retained descendants.
     ///
     /// A stale element ID has no snapshot. The data is collected only on
@@ -2197,18 +2244,17 @@ impl WidgetTree {
             let Some(element) = self.elements.get(id.0) else {
                 continue;
             };
-            let widget_type = match element.widget.kind() {
-                WidgetKind::Flex { axis: Axis::Horizontal, .. } => "Row",
-                WidgetKind::Flex { axis: Axis::Vertical, .. } => "Column",
-                _ => element.widget.debug_type_name(),
-            };
+            let widget_type = self.diagnostic_widget_type(element);
             let stateful = matches!(
                 element.widget.kind(),
                 WidgetKind::LayoutBuilder { retained: Some(_), .. }
             );
-            let mut node = DiagnosticsNode::new(widget_type, "_ElementDiagnosticableTreeNode")
-                .with_detail("widgetRuntimeType", widget_type)
-                .with_detail("stateful", stateful);
+            let mut node = DiagnosticsNode::new(
+                self.diagnostic_widget_identity(element),
+                "_ElementDiagnosticableTreeNode",
+            )
+            .with_detail("widgetRuntimeType", widget_type)
+            .with_detail("stateful", stateful);
             if let Some(render) = self.renders.get(element.render.0) {
                 let describe = |name, value: String, level| {
                     DiagnosticsNode::property(
@@ -2220,7 +2266,20 @@ impl WidgetTree {
                 let flag = |name, value, level| {
                     DiagnosticsNode::property(&DiagnosticsProperty::new(name, Some(value)).level(level))
                 };
-                let mut properties = Vec::with_capacity(7);
+                let mut properties = Vec::with_capacity(9);
+                if let Some(direction) = self.own_environment_value::<TextDirection>(id) {
+                    let value = match direction {
+                        TextDirection::Ltr => "ltr",
+                        TextDirection::Rtl => "rtl",
+                    };
+                    properties.push(describe("textDirection", value.into(), DiagnosticLevel::Info));
+                }
+                let inherited = self.diagnostic_inherited_dependencies(element);
+                if !inherited.is_empty() {
+                    properties.push(DiagnosticsNode::property(
+                        &DiagnosticsProperty::iterable("dependencies", Some(inherited)),
+                    ));
+                }
                 if let Some(constraints) = render.constraints {
                     properties.push(describe("constraints", format!("{constraints:?}"), DiagnosticLevel::Info));
                     properties.push(describe("size", format!("{:?}", render.size), DiagnosticLevel::Info));
