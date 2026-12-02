@@ -18,3 +18,17 @@ old controller, and leaves only the first actual keyed page mounted. The
 original uses GlobalObjectKey strings; the native lifecycle comparison uses
 existing stable GlobalKey tokens. Object identity constructors are audited
 separately. Seventeen focused native checks passed.
+
+## Valid moves inside and out of layout builders
+
+All three unchanged `layout_builder_and_global_keys_test.dart` cases
+(:39, :62, :103) passed. The first materializes a box LayoutBuilder,
+marks the actual retained StatefulBuilder dirty from inside the new
+layout callback, and moves its GlobalKey out of its wrapper. The same
+element, render object, and setter survive. The second moves a generated
+key out of its old LayoutBuilder while changing the enclosing layout
+direction from LTR to RTL, verifies the same retained identity, and reads
+RTL from the actual new BuildContext. The third performs the stateful
+move in a real SliverLayoutBuilder returning a SliverToBoxAdapter, with
+the same scroll attachment. All three focused native checks passed and
+the retained trees still satisfy ownership invariants.
