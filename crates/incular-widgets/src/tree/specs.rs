@@ -1323,6 +1323,11 @@ pub(crate) enum WidgetKind {
         enabled: bool,
         child: Widget,
     },
+    ViewportStretch {
+        axis: Axis,
+        strength: f32,
+        child: Widget,
+    },
     DropShadow {
         offset: Offset,
         sigma_x: f32,

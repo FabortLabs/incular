@@ -14,12 +14,12 @@ full 800 × 600 capture with a 141-row opaque red band, checking both
 edges and the middle. This verifies the real shader applies to the
 entire viewport even though the red child is only 50 pixels high.
 
-Incular's actual Vulkan/wgpu output for the same scene is also
+The initial Vulkan/wgpu output for the same scene is also
 800 × 600. At zero strength, the 50-pixel band matches the reference
 cold frame. The current matrix fallback doubles the band: at strength
 one, y=98 is opaque, y=99 has alpha 191, and y=100 is transparent.
 That is not the nonlinear shader result. No renderer was changed, and
-this original is kept partial rather than counted as paired. The
+this original was initially kept partial rather than counted as paired. The
 reference shader flag applies to the pinned Flutter executable only.
 
 The committed Flutter probe is
@@ -39,7 +39,7 @@ edge. The red-to-transparent edge is a hard transition at the
 measured pixel centers. Actual taps at distance 60 are outside the
 original hit target even though the shader paints red there; taps at
 distance 30 still reach the same retained widget. Both authored
-pinned tests passed. Native nonlinear filtering remains open.
+pinned tests passed before the native implementation below landed.
 
 The retained wgpu filter primitive now matches those band lengths on
 both axes and signs, at every tested centerline pixel. At strength
@@ -48,3 +48,29 @@ the source generation instead of repainting it. A second actual GPU
 test rotates and crops the source's viewport; the crop and whole
 scene agree on every overlapping pixel. These are layer-level
 readbacks, not yet a mounted widget or hit-test claim.
+
+## Mounted nonlinear stretch on wgpu
+
+The mounted widget now uses the retained nonlinear paint stage when
+the shader path is selected. Android and iOS select it by default;
+other targets keep the established transform fallback and may select
+the shader explicitly. No Incular renderer was replaced. The focused
+rendering run was Linux Vulkan with a required wgpu device; it does
+not certify Android or iOS hardware behavior.
+
+The original short-strip scene is now paired at all 480,000 pixels
+of its native 800 × 600 capture. The pinned exact cold fixture
+produced 50 red rows while its shader was loading. Wgpu constructs
+its shader on demand and paints 141 red rows in the first submitted
+frame, byte-identical to the warmed pinned 1× capture. The original
+is a paired cold-start difference, not a match to the initial golden.
+
+Actual gesture tests tap at 60 px and 30 px in both directions of
+both axes. The first tap is visibly inside the stretched ink but does
+not fire; the second reaches the same retained detector, exactly as
+on the pinned shader path. Changing only strength adds no layout or
+source paint. Changing viewport height recalculates the effect from
+the new size. A real overscroll pull stretches pixels without moving
+the scroll offset; release restores the complete rest frame.
+All five focused mounted GPU tests passed, including both desktop
+fallback checks.

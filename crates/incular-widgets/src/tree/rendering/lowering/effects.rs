@@ -105,6 +105,10 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             sample_bounds: *sample_bounds,
         },
         WidgetKind::Morphology { filter, .. } => RenderKind::Morphology { filter: *filter },
+        WidgetKind::ViewportStretch { axis, strength, .. } => RenderKind::ViewportStretch {
+            axis: *axis,
+            strength: *strength,
+        },
         WidgetKind::DropShadow {
             offset,
             sigma_x,

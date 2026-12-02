@@ -138,6 +138,7 @@ pub(crate) fn install_listener(
         | WidgetKind::Opacity { child, .. }
         | WidgetKind::Blur { child, .. }
         | WidgetKind::Morphology { child, .. }
+        | WidgetKind::ViewportStretch { child, .. }
         | WidgetKind::DropShadow { child, .. }
         | WidgetKind::Blend { child, .. }
         | WidgetKind::AnnotatedRegion { child, .. }

@@ -77,6 +77,7 @@ enum AttachmentSpec {
     Opacity,
     Blur,
     Morphology,
+    ViewportStretch,
     DropShadow,
     BannerShadow { style: crate::BlurStyle, blurred: bool },
     Paragraph { shadow: bool },
@@ -148,6 +149,7 @@ impl LayerSpec {
             WidgetKind::Opacity { .. } => AttachmentSpec::Opacity,
             WidgetKind::Blur { enabled: true, .. } => AttachmentSpec::Blur,
             WidgetKind::Morphology { enabled: true, .. } => AttachmentSpec::Morphology,
+            WidgetKind::ViewportStretch { .. } => AttachmentSpec::ViewportStretch,
             WidgetKind::DropShadow { .. } => AttachmentSpec::DropShadow,
             WidgetKind::Banner { shadow, .. } if shadow.color.alpha != 0 => {
                 let blurred = shadow.blur_radius.is_finite() && shadow.blur_radius > 0.;
@@ -470,6 +472,9 @@ pub(crate) enum LayerAttachment {
     Morphology {
         layer: LayerId,
     },
+    ViewportStretch {
+        layer: LayerId,
+    },
     DropShadow {
         layer: LayerId,
     },
@@ -519,6 +524,7 @@ impl LayerAttachment {
             | Self::Opacity { layer }
             | Self::Blur { layer }
             | Self::Morphology { layer }
+            | Self::ViewportStretch { layer }
             | Self::DropShadow { layer }
             | Self::ColorFilter { layer }
             | Self::Blend { layer }
@@ -726,6 +732,11 @@ impl RenderLayers {
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Blur { layer }
             }
+            WidgetKind::ViewportStretch { axis, strength, .. } => {
+                let layer = compositor.create_viewport_stretch(*axis, *strength);
+                compositor.set_children(root, vec![layer]);
+                LayerAttachment::ViewportStretch { layer }
+            }
             WidgetKind::Morphology {
                 filter,
                 enabled: true,
@@ -910,6 +921,7 @@ impl RenderLayers {
             LayerAttachment::Opacity { .. } => AttachmentSpec::Opacity,
             LayerAttachment::Blur { .. } => AttachmentSpec::Blur,
             LayerAttachment::Morphology { .. } => AttachmentSpec::Morphology,
+            LayerAttachment::ViewportStretch { .. } => AttachmentSpec::ViewportStretch,
             LayerAttachment::DropShadow { .. } => AttachmentSpec::DropShadow,
             LayerAttachment::BannerShadow(ref layers) => AttachmentSpec::BannerShadow {
                 style: layers.style,
@@ -1151,6 +1163,12 @@ impl RenderLayers {
     pub(crate) fn blur(&self) -> Option<LayerId> {
         match self.attachment {
             LayerAttachment::Blur { layer } | LayerAttachment::Morphology { layer } => Some(layer),
+            _ => None,
+        }
+    }
+    pub(crate) fn viewport_stretch(&self) -> Option<LayerId> {
+        match self.attachment {
+            LayerAttachment::ViewportStretch { layer } => Some(layer),
             _ => None,
         }
     }
@@ -1412,6 +1430,12 @@ impl RenderLayers {
                 compositor.update_blur_profile(*layer, *profile);
                 compositor.update_blur_tile_mode(*layer, *tile_mode);
                 compositor.update_blur_sample_bounds(*layer, *sample_bounds);
+            }
+            (
+                LayerAttachment::ViewportStretch { layer },
+                RenderKind::ViewportStretch { axis, strength },
+            ) => {
+                compositor.update_viewport_stretch(*layer, *axis, *strength, size);
             }
             (LayerAttachment::Morphology { layer }, RenderKind::Morphology { filter }) => {
                 compositor.update_morphology(*layer, *filter);

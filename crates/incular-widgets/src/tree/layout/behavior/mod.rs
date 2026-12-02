@@ -93,6 +93,7 @@ impl LayoutFamily {
             | RenderKind::Opacity { .. }
             | RenderKind::Blur { .. }
             | RenderKind::Morphology { .. }
+            | RenderKind::ViewportStretch { .. }
             | RenderKind::DropShadow { .. }
             | RenderKind::ColorFiltered { .. }
             | RenderKind::Blend { .. }

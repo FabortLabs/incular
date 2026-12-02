@@ -94,6 +94,22 @@ impl WidgetTree {
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }
             }
+            RenderKind::ViewportStretch { axis, strength } => {
+                let (size, baseline, offsets) = if let Some(&child) = children.first() {
+                    self.layout_render(child, constraints)?;
+                    let child = self.render_live(child, "stretch child must remain live");
+                    (child.size, child.baseline, ChildOffsets::One(Offset::ZERO))
+                } else {
+                    (constraints.smallest(), None, ChildOffsets::default())
+                };
+                let size = constraints.constrain(size);
+                let node = self.render_live_mut(id, "stretch render must remain live");
+                node.baseline = baseline;
+                if let Some(layer) = node.object.layers.viewport_stretch() {
+                    self.compositor.update_viewport_stretch(layer, axis, strength, size);
+                }
+                (size, offsets)
+            }
             RenderKind::BackdropFilter { .. } | RenderKind::Morphology { .. } => {
                 let (size, baseline, offsets) = if let Some(&child) = children.first() {
                     self.layout_render(child, constraints)?;

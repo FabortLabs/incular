@@ -283,7 +283,7 @@ fn stretching_partial_viewport_with_a_sibling_clips_only_when_requested() {
 }
 
 #[test]
-fn standalone_stretch_fallback_scales_the_short_red_strip_at_its_layout_origin() {
+fn standalone_stretch_rasterizes_the_original_short_strip_full_viewport_scene() {
     use incular_config::Alignment;
     use incular_widgets::{SizedBox, Stack, StretchEffect};
 
@@ -295,7 +295,7 @@ fn standalone_stretch_fallback_scales_the_short_red_strip_at_its_layout_origin()
         }
         Err(error) => panic!("required wgpu renderer unavailable: {error}"),
     };
-    let scene = |strength| {
+    let scene = |strength, shader| {
         let stack = Stack::new([
             Widget::from(SizedBox::new().height(100.)),
             Widget::box_(Size::new(800., 50.), Color::rgba(255, 0, 0, 255)),
@@ -303,14 +303,14 @@ fn standalone_stretch_fallback_scales_the_short_red_strip_at_its_layout_origin()
         .alignment(Alignment::TOP_CENTER);
         RepaintBoundary::new(Directionality::new(
             TextDirection::Ltr,
-            StretchEffect::new(strength, Axis::Vertical, stack),
+            StretchEffect::new(strength, Axis::Vertical, stack).shader_filter(shader),
         ))
         .into()
     };
     let mut tree = WidgetTree::new();
-    let boundary = tree.mount(scene(0.)).unwrap();
+    let boundary = tree.mount(scene(0., false)).unwrap();
     for (strength, last_red, first_clear) in [(0., 49, 50), (1., 98, 100)] {
-        tree.update(boundary, scene(strength)).unwrap();
+        tree.update(boundary, scene(strength, false)).unwrap();
         tree.layout(Constraints::tight(WINDOW)).unwrap();
         let _ = tree.paint();
         let image = renderer
@@ -334,4 +334,290 @@ fn standalone_stretch_fallback_scales_the_short_red_strip_at_its_layout_origin()
             assert_eq!(pixel(400, 99), &[255, 0, 0, 191]);
         }
     }
+
+    // The unchanged original first pumps strength 1 with no warm-up.
+    // Flutter initially captures 50 rows while its shader loads. Wgpu
+    // builds the stage on demand and paints the warm reference on frame one.
+    let mut cold = WidgetTree::new();
+    let boundary = cold.mount(scene(1., true)).unwrap();
+    cold.layout(Constraints::tight(WINDOW)).unwrap();
+    let _ = cold.paint();
+    let first = renderer
+        .capture_layer_image(
+            &cold
+                .record_repaint_boundary_for_image(boundary, 1.)
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!((first.width, first.height), (800, 600));
+    for (index, pixel) in first.rgba8.chunks_exact(4).enumerate() {
+        let expected = if index / 800 < 141 {
+            [255, 0, 0, 255]
+        } else {
+            [0; 4]
+        };
+        assert_eq!(pixel, &expected, "cold capture at index {index}");
+    }
+
+    // The filter domain follows layout even when the effect is retained.
+    cold.layout(Constraints::tight(Size::new(800., 320.)))
+        .unwrap();
+    let _ = cold.paint();
+    let resized = renderer
+        .capture_layer_image(
+            &cold
+                .record_repaint_boundary_for_image(boundary, 1.)
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!((resized.width, resized.height), (800, 320));
+    for (index, pixel) in resized.rgba8.chunks_exact(4).enumerate() {
+        let expected = if index / 800 < 132 {
+            [255, 0, 0, 255]
+        } else {
+            [0; 4]
+        };
+        assert_eq!(pixel, &expected, "resized capture at index {index}");
+    }
+}
+
+#[test]
+fn mounted_stretch_shader_matches_pinned_pixels_without_moving_the_hit_target() {
+    use std::{cell::Cell, rc::Rc};
+
+    use incular_config::Alignment;
+    use incular_widgets::internal::PointerEvent;
+    use incular_widgets::{Align, GestureDetector, GlobalKey, HitTestBehavior, StretchEffect};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No wgpu renderer for mounted nonlinear stretch: {error}");
+            return;
+        }
+        Err(error) => panic!("required wgpu renderer unavailable: {error}"),
+    };
+    for (axis, end, expected_lengths) in [
+        (Axis::Vertical, false, [71, 94, 141]),
+        (Axis::Vertical, true, [71, 94, 141]),
+        (Axis::Horizontal, false, [72, 95, 144]),
+        (Axis::Horizontal, true, [72, 95, 144]),
+    ] {
+        let vertical = axis == Axis::Vertical;
+        let alignment = match (axis, end) {
+            (Axis::Vertical, false) => Alignment::TOP_CENTER,
+            (Axis::Vertical, true) => Alignment::BOTTOM_CENTER,
+            (Axis::Horizontal, false) => Alignment::CENTER_LEFT,
+            (Axis::Horizontal, true) => Alignment::CENTER_RIGHT,
+        };
+        let red = Color::rgba(255, 0, 0, 255);
+        let band_size = if vertical {
+            Size::new(800., 50.)
+        } else {
+            Size::new(50., 600.)
+        };
+        let key = GlobalKey::new();
+        let taps = Rc::new(Cell::new(0));
+        let tap_count = taps.clone();
+        let button = Widget::from(
+            GestureDetector::new(Widget::box_(band_size, red))
+                .behavior(HitTestBehavior::Opaque)
+                .on_tap(move || tap_count.set(tap_count.get() + 1)),
+        )
+        .with_key(key);
+        let content = Widget::from(Align::new(alignment, button));
+        let scene = |strength| {
+            Widget::from(RepaintBoundary::new(
+                StretchEffect::new(strength, axis, content.clone()).shader_filter(true),
+            ))
+        };
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(scene(0.)).unwrap();
+        let limits = Constraints::tight(WINDOW);
+        tree.layout(limits).unwrap();
+        let _ = tree.paint();
+        let child = tree.element_with_key(&key.into()).unwrap();
+        let hit_area = tree.element_bounds(child).unwrap();
+        let mut now = Instant::now();
+
+        for (strength, last) in [0.25, 0.5, 1.].into_iter().zip(expected_lengths) {
+            let before = tree.diagnostics();
+            tree.update(boundary, scene(if end { -strength } else { strength }))
+                .unwrap();
+            tree.layout(limits).unwrap();
+            let _ = tree.paint();
+            let after = tree.diagnostics();
+            assert_eq!(
+                after.layouts, before.layouts,
+                "strength changes are paint-only"
+            );
+            assert_eq!(after.paints, before.paints, "the source paint is retained");
+            assert_eq!(tree.element_with_key(&key.into()), Some(child));
+            assert_eq!(tree.element_bounds(child), Some(hit_area));
+
+            let image = renderer
+                .capture_layer_image(
+                    &tree
+                        .record_repaint_boundary_for_image(boundary, 1.)
+                        .unwrap(),
+                )
+                .unwrap();
+            assert_eq!((image.width, image.height), (800, 600));
+            let length = if vertical { image.height } else { image.width };
+            for distance in 0..length {
+                let position = if end { length - 1 - distance } else { distance };
+                let i = if vertical {
+                    position * image.width + 400
+                } else {
+                    300 * image.width + position
+                } as usize
+                    * 4;
+                let expected = if distance < last {
+                    [255, 0, 0, 255]
+                } else {
+                    [0; 4]
+                };
+                assert_eq!(
+                    &image.rgba8[i..i + 4],
+                    &expected,
+                    "{axis:?}, end={end}, strength={strength}, distance={distance}"
+                );
+            }
+
+            let mut tap = |tree: &mut WidgetTree, distance| {
+                let along = if end {
+                    length as f32 - distance
+                } else {
+                    distance
+                };
+                let position = if vertical {
+                    Offset::new(400., along)
+                } else {
+                    Offset::new(along, 300.)
+                };
+                for phase in [PointerPhase::Down, PointerPhase::Up] {
+                    now += Duration::from_millis(10);
+                    tree.dispatch_gesture(PointerEvent {
+                        pointer: 7,
+                        position,
+                        phase,
+                        time: now,
+                    });
+                }
+            };
+            let before = taps.get();
+            tap(&mut tree, 60.);
+            assert_eq!(
+                taps.get(),
+                before,
+                "the visibly stretched pixel does not accept taps"
+            );
+            tap(&mut tree, 30.);
+            assert_eq!(taps.get(), before + 1);
+        }
+
+        let before = tree.diagnostics();
+        tree.update(boundary, scene(0.)).unwrap();
+        tree.layout(limits).unwrap();
+        let display_list = tree.paint();
+        assert_eq!(tree.diagnostics().layouts, before.layouts);
+        assert_eq!(tree.element_with_key(&key.into()), Some(child));
+        assert!(!display_list.commands().iter().any(|command| {
+            matches!(
+                command,
+                incular_rendering::PaintCommand::PushViewportStretch { .. }
+            )
+        }));
+    }
+}
+
+#[test]
+fn overscroll_indicator_drives_the_shader_and_drops_its_stage_after_release() {
+    use incular_widgets::{SizedBox, internal::PointerEvent};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No wgpu renderer for overscroll shader: {error}");
+            return;
+        }
+        Err(error) => panic!("required wgpu renderer unavailable: {error}"),
+    };
+    let red = Color::rgba(255, 0, 0, 255);
+    let rows = [
+        Box::new(SliverToBoxAdapter::new(Widget::box_(
+            Size::new(800., 50.),
+            red,
+        ))) as Box<dyn Sliver>,
+        Box::new(SliverToBoxAdapter::new(SizedBox::new().height(900.))),
+    ];
+    let controller = ScrollController::new();
+    let list = CustomScrollView::new(rows).controller(controller.clone());
+    let indicator =
+        StretchingOverscrollIndicator::new(AxisDirection::Down, list).shader_filter(true);
+    let root = RepaintBoundary::new(Directionality::new(
+        TextDirection::Ltr,
+        ScrollConfiguration::new(indicator).behavior(ScrollBehavior::new().overscroll(false)),
+    ));
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(root.into()).unwrap();
+    let limits = Constraints::tight(WINDOW);
+    tree.layout(limits).unwrap();
+
+    let mut capture = |tree: &mut WidgetTree| {
+        let _ = tree.paint();
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        renderer.capture_layer_image(&scene).unwrap()
+    };
+    let count_red = |image: &incular_wgpu::CapturedFrame| {
+        image
+            .rgba8
+            .chunks_exact(800 * 4)
+            .filter(|row| &row[4 * 400..4 * 401] == [255, 0, 0, 255])
+            .count()
+    };
+    let rest = capture(&mut tree);
+    assert_eq!(count_red(&rest), 50);
+
+    let mut instant = Instant::now();
+    for (phase, y) in [(PointerPhase::Down, 75.), (PointerPhase::Move, 275.)] {
+        instant += Duration::from_millis(16);
+        tree.dispatch_gesture(PointerEvent {
+            pointer: 42,
+            position: Offset::new(400., y),
+            phase,
+            time: instant,
+        });
+    }
+    tree.update_compositor(instant).unwrap();
+    tree.layout(limits).unwrap();
+    let pulled = capture(&mut tree);
+    assert_eq!(controller.offset(), 0.);
+    assert!(
+        count_red(&pulled) > 50,
+        "overscroll should stretch actual raster pixels while the scroll position stays clamped"
+    );
+
+    instant += Duration::from_millis(16);
+    tree.dispatch_gesture(PointerEvent {
+        pointer: 42,
+        position: Offset::new(400., 275.),
+        phase: PointerPhase::Up,
+        time: instant,
+    });
+    for duration in [16, 1_000, 1_000] {
+        instant += Duration::from_millis(duration);
+        tree.update_compositor(instant).unwrap();
+        tree.layout(limits).unwrap();
+    }
+    let settled = capture(&mut tree);
+    assert_eq!(settled.rgba8, rest.rgba8);
+    assert!(!tree.paint().commands().iter().any(|command| {
+        matches!(
+            command,
+            incular_rendering::PaintCommand::PushViewportStretch { .. }
+        )
+    }));
 }

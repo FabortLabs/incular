@@ -60,13 +60,19 @@ impl OverscrollIndicatorNotification {
 
 /// Flutter's `StretchEffect`: stretches its child along `axis` by
 /// `stretch_strength` (from -1 to 1), anchored at the edge it is pulled
-/// from. This is Flutter's transform fallback for renderers without its
-/// stretch shader: the child scales by `1 + |strength|` along the axis.
+/// from. Native Android and iOS use the nonlinear paint-only filter.
+/// Other targets default to Flutter's matrix fallback, which scales by
+/// `1 + |strength|` along the axis.
 #[derive(Clone)]
 pub struct StretchEffect {
     stretch_strength: f32,
     axis: Axis,
+    shader_filter: bool,
     child: Widget,
+}
+
+const fn default_stretch_shader() -> bool {
+    cfg!(any(target_os = "android", target_os = "ios"))
 }
 
 impl StretchEffect {
@@ -79,14 +85,33 @@ impl StretchEffect {
                 0.
             },
             axis,
+            shader_filter: default_stretch_shader(),
             child: child.into(),
         }
+    }
+
+    /// Selects the wgpu nonlinear filter or Flutter's matrix fallback.
+    /// The shader affects paint only, leaving the child's hit area in
+    /// its original layout coordinates.
+    #[must_use]
+    pub fn shader_filter(mut self, enabled: bool) -> Self {
+        self.shader_filter = enabled;
+        self
     }
 }
 
 impl From<StretchEffect> for Widget {
     fn from(value: StretchEffect) -> Self {
         let strength = value.stretch_strength;
+        if value.shader_filter {
+            // Keep one retained child and layer through the zero-strength
+            // bypass; do not remount content as overscroll starts or ends.
+            return Widget::from_kind(crate::tree::WidgetKind::ViewportStretch {
+                axis: value.axis,
+                strength,
+                child: value.child,
+            });
+        }
         let forward = strength > 0.;
         let scale = 1. + strength.abs();
         // Flutter swaps centerStart/centerEnd in RTL, then resolves the
@@ -118,6 +143,7 @@ impl From<StretchEffect> for Widget {
 pub struct StretchingOverscrollIndicator {
     axis_direction: AxisDirection,
     clip_behavior: Clip,
+    shader_filter: bool,
     notification_predicate: Rc<dyn Fn(&ScrollNotification) -> bool>,
     child: Widget,
 }
@@ -128,6 +154,7 @@ impl StretchingOverscrollIndicator {
         Self {
             axis_direction,
             clip_behavior: Clip::HardEdge,
+            shader_filter: default_stretch_shader(),
             // `defaultScrollNotificationPredicate`: the nearest scroll view.
             notification_predicate: Rc::new(|notification| notification.depth == 0),
             child: child.into(),
@@ -144,6 +171,13 @@ impl StretchingOverscrollIndicator {
     #[must_use]
     pub fn clip_behavior(mut self, clip: Clip) -> Self {
         self.clip_behavior = clip;
+        self
+    }
+
+    /// Selects the nonlinear paint-only path; see [`StretchEffect::shader_filter`].
+    #[must_use]
+    pub fn shader_filter(mut self, enabled: bool) -> Self {
+        self.shader_filter = enabled;
         self
     }
 
@@ -388,9 +422,9 @@ impl From<StretchingOverscrollIndicator> for Widget {
                 } else {
                     Clip::None
                 };
-                let content =
-                    ClipRect::new(StretchEffect::new(strength, axis, config.child.clone()))
-                        .clip_behavior(clip);
+                let effect = StretchEffect::new(strength, axis, config.child.clone())
+                    .shader_filter(config.shader_filter);
+                let content = ClipRect::new(effect).clip_behavior(clip);
                 let ticked = Widget::animation_ticker_with_revision(
                     state.controller.clone(),
                     false,

@@ -1221,6 +1221,10 @@ pub enum RenderKind {
     Morphology {
         filter: incular_rendering::Morphology,
     },
+    ViewportStretch {
+        axis: Axis,
+        strength: f32,
+    },
     DropShadow {
         offset: Offset,
         sigma_x: f32,

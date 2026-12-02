@@ -680,6 +680,11 @@ impl std::fmt::Debug for WidgetKind {
                 .field("sample_bounds", sample_bounds)
                 .field("enabled", enabled)
                 .finish(),
+            Self::ViewportStretch { axis, strength, .. } => f
+                .debug_struct("StretchEffect")
+                .field("axis", axis)
+                .field("strength", strength)
+                .finish(),
             Self::Morphology {
                 filter, enabled, ..
             } => f
@@ -1806,6 +1811,14 @@ impl PartialEq for WidgetKind {
                     && d == h
             }
             (
+                Self::ViewportStretch { axis, strength, child },
+                Self::ViewportStretch {
+                    axis: next_axis,
+                    strength: next_strength,
+                    child: next_child,
+                },
+            ) => axis == next_axis && strength == next_strength && child == next_child,
+            (
                 Self::Morphology {
                     filter,
                     enabled,
@@ -2382,6 +2395,7 @@ pub(crate) enum WidgetType {
     FittedBox,
     Opacity,
     Blur,
+    ViewportStretch,
     DropShadow,
     ColorFiltered,
     Blend,
@@ -2488,6 +2502,7 @@ impl WidgetType {
             Self::FittedBox => "FittedBox",
             Self::Opacity => "Opacity",
             Self::Blur => "ImageFiltered",
+            Self::ViewportStretch => "StretchEffect",
             Self::DropShadow => "DropShadow",
             Self::ColorFiltered => "ColorFiltered",
             Self::Blend => "Blend",
@@ -3084,6 +3099,12 @@ impl WidgetKind {
             ),
             WidgetKind::Blur { child, .. } | WidgetKind::Morphology { child, .. } => (
                 WidgetType::Blur,
+                Effects,
+                Single,
+                WidgetChildren::Single(child),
+            ),
+            WidgetKind::ViewportStretch { child, .. } => (
+                WidgetType::ViewportStretch,
                 Effects,
                 Single,
                 WidgetChildren::Single(child),
