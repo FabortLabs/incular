@@ -105,6 +105,7 @@ mod notification;
 mod overscroll_indicator;
 mod painting_effects;
 mod platform_view;
+mod texture;
 mod platform_widgets;
 mod provider_image;
 mod precache_image;
@@ -461,6 +462,7 @@ pub use painting_effects::{
     StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate, TableBorder, TileMode,
     lerp_shape_border,
 };
+pub use texture::{Texture, TextureAlreadyRegistered, TextureRegistration, TextureRegistry};
 pub use platform_view::{
     AndroidView, AppKitView, PlatformViewController, PlatformViewCreationParams,
     PlatformViewHitTestBehavior, PlatformViewIdClaimError, PlatformViewLink, PlatformViewPlacement,
