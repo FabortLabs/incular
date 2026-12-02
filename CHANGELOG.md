@@ -788,6 +788,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Replacing a BoxDecoration clears omitted fill, border, and corner settings
+  instead of drawing parts of the previous decoration.
+
 - Moving a simple DecoratedBox fill between background and foreground
   preserves the child and its local state.
 

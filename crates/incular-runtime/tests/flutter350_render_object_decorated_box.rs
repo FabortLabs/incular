@@ -361,3 +361,84 @@ fn switching_a_circle_decoration_keeps_a_tapped_editor_focused() {
         assert_eq!(controller.text(), text);
     }
 }
+
+#[test]
+fn replacing_a_decoration_clears_an_omitted_border_and_radius() {
+    use incular_rendering::CornerRadii;
+    use incular_widgets::{Border, BorderRadius};
+
+    let original = BoxDecoration::new()
+        .color(BLUE)
+        .border(Border::new(4., RED))
+        .border_radius(BorderRadius::circular(8.));
+    let replacement = BoxDecoration::new().color(GREEN);
+    let box_for = |decorate| {
+        let decorated = DecoratedBox::empty().decoration(original.clone());
+        if decorate {
+            decorated.decoration(replacement.clone())
+        } else {
+            decorated
+        }
+    };
+    let mut runtime = Runtime::new(Widget::from(box_for(false)).with_key(PARENT)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let before = layout(&mut runtime);
+    assert!(
+        before
+            .commands()
+            .iter()
+            .any(|command| matches!(command, PaintCommand::Border { .. }))
+    );
+    let source = runtime.tree().render_id(root);
+    runtime
+        .schedule_update(root, Widget::from(box_for(true)).with_key(PARENT))
+        .unwrap();
+    let after = layout(&mut runtime);
+    assert_eq!(runtime.tree().render_id(root), source);
+    assert_eq!(fills(&after), [GREEN]);
+    assert!(after.commands().iter().any(|command| matches!(
+        command,
+        PaintCommand::RRect { rrect, brush: Brush::Solid(GREEN) }
+            if rrect.radii == CornerRadii::ZERO && rrect.rect.size == Size::new(800., 600.)
+    )));
+}
+
+#[test]
+fn a_new_box_decoration_drops_its_old_fill_but_keeps_unrelated_explicit_paint() {
+    use incular_rendering::{Border as RenderBorder, CornerRadii};
+
+    let empty = || {
+        Widget::from(
+            DecoratedBox::empty()
+                .decoration(BoxDecoration::new().color(BLUE))
+                .decoration(BoxDecoration::new()),
+        )
+    };
+    let mut runtime = Runtime::new(empty()).unwrap();
+    assert!(fills(&layout(&mut runtime)).is_empty());
+
+    let styled = || {
+        Widget::from(
+            DecoratedBox::empty()
+                .border(RenderBorder::new(2., RED))
+                .radius(3.)
+                .decoration(BoxDecoration::new().color(BLUE))
+                .decoration(BoxDecoration::new().color(GREEN)),
+        )
+    };
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, styled()).unwrap();
+    let paint = layout(&mut runtime);
+    assert!(paint.commands().iter().any(|command| matches!(
+        command,
+        PaintCommand::Border { rrect, border }
+            if border.color == RED && border.width == 2. && rrect.radii == CornerRadii::uniform(3.)
+    )));
+    assert!(paint.commands().iter().any(|command| matches!(
+        command,
+        PaintCommand::RRect {
+            brush: Brush::Solid(GREEN),
+            ..
+        }
+    )));
+}

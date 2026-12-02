@@ -728,7 +728,7 @@ pub struct DecoratedBox {
     size: Option<Size>,
     background: Option<Brush>,
     border: Option<Border>,
-    radius: CornerRadii,
+    radius: Option<CornerRadii>,
     /// The whole decoration, painted by the full box painter when it has
     /// parts the background, border and radius above cannot express.
     decoration: Option<crate::BoxDecoration>,
@@ -749,7 +749,7 @@ impl DecoratedBox {
             size: None,
             background: None,
             border: None,
-            radius: CornerRadii::ZERO,
+            radius: None,
             decoration: None,
             position: crate::DecorationPosition::Background,
         }
@@ -786,37 +786,28 @@ impl DecoratedBox {
     }
     #[must_use]
     pub fn radius(mut self, radius: f32) -> Self {
-        self.radius = CornerRadii::uniform(radius);
+        self.radius = Some(CornerRadii::uniform(radius));
         self
     }
     /// Rounds each corner by its own radius.
     #[must_use]
     pub fn corner_radii(mut self, radii: CornerRadii) -> Self {
-        self.radius = radii;
+        self.radius = Some(radii);
         self
     }
     #[must_use]
     pub fn decoration(mut self, decoration: crate::BoxDecoration) -> Self {
-        // Flutter's `BoxDecoration` paints `color` or, without one, its
-        // `gradient`.
-        if let Some(color) = decoration.color {
-            self.background = Some(Brush::Solid(color));
-        } else if let Some(gradient) = decoration.gradient.clone() {
-            self.background = Some(gradient);
+        // A replacement owns its derived fill, stroke and corners. Do
+        // not copy them into the independent low-level overrides, where
+        // omissions on a later replacement would leave stale paint.
+        if decoration.color.is_some() || decoration.gradient.is_some() {
+            self.background = None;
         }
-        if let Some(border) = decoration.border {
-            // A `BorderStyle::None` side paints nothing: Flutter's
-            // `BorderSide.toPaint` uses a transparent colour. Its width still
-            // feeds layout insets (`strokeInset`), so only the colour is cleared.
-            let color = if border.top.style == crate::BorderStyle::None {
-                Color::TRANSPARENT
-            } else {
-                border.top.color
-            };
-            self.border = Some(incular_rendering::Border::new(border.top.width, color));
+        if decoration.border.is_some() {
+            self.border = None;
         }
-        if let Some(radius) = decoration.border_radius {
-            self.radius = radius.to_corner_radii();
+        if decoration.border_radius.is_some() {
+            self.radius = None;
         }
         self.decoration = Some(decoration);
         self
@@ -833,11 +824,7 @@ impl From<DecoratedBox> for Widget {
                     .expect("validated directional DecoratedBox");
                 let mut resolved = value.clone();
                 if let Some(decoration) = resolved.decoration.take() {
-                    let decoration = decoration.resolved_for_direction(direction);
-                    if let Some(radius) = decoration.border_radius {
-                        resolved.radius = radius.to_corner_radii();
-                    }
-                    resolved.decoration = Some(decoration);
+                    resolved.decoration = Some(decoration.resolved_for_direction(direction));
                 }
                 resolved.into()
             })
@@ -868,11 +855,33 @@ impl From<DecoratedBox> for Widget {
                 child,
             );
         }
+        let decoration = value.decoration.as_ref();
+        let background = value.background.or_else(|| {
+            let decoration = decoration?;
+            decoration
+                .color
+                .map(Brush::Solid)
+                .or_else(|| decoration.gradient.clone())
+        });
+        let border = value.border.or_else(|| {
+            let border = decoration?.border?;
+            // BorderStyle::None is transparent, not a different inset.
+            let color = if border.top.style == crate::BorderStyle::None {
+                Color::TRANSPARENT
+            } else {
+                border.top.color
+            };
+            Some(incular_rendering::Border::new(border.top.width, color))
+        });
+        let radius = value
+            .radius
+            .or_else(|| decoration?.border_radius.map(|radius| radius.to_corner_radii()))
+            .unwrap_or(CornerRadii::ZERO);
         let mut widget = Widget::decorated_with_hit(
             value.size,
-            value.background,
-            value.border,
-            value.radius,
+            background,
+            border,
+            radius,
             value.child,
             value.decoration.map(Rc::new),
         );

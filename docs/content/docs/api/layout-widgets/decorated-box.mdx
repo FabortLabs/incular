@@ -9,6 +9,10 @@ icon: PaintBucket
 by default. Use `DecoratedBox::empty()` when there is no child. Without a
 child or explicit size it takes the smallest size allowed by its parent.
 
+Calling `decoration(next)` replaces the prior `BoxDecoration`. A border,
+fill, or radius omitted by `next` is not carried over from that prior
+decoration.
+
 ```rust
 use incular::prelude::*;
 

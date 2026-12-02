@@ -46,3 +46,22 @@ both position updates without refocusing. Flutter's circle and
 rectangle capture probes and 35 focused Incular cases passed. This
 does not compare a descriptor switching between the compact and
 multi-stage painter, which is a separate update case.
+
+## Replacing a decoration removes its old border
+
+A pinned Flutter capture checks the same mounted render changing from
+a blue box with a 4px red border and 8px rounded corners to a plain
+green box. Pixels at the edge, corner and center are all green after
+the update. The first Incular run submitted a real Border paint command
+for the fill-only replacement because the builder retained fields
+derived from the previous decoration.
+
+The repaired compact painter derives fill, border and corner radius
+only from the current BoxDecoration, while independent direct settings
+remain available. Native checks retain the render identity, emit no
+border and paint a square green fill. They also remove an omitted old
+fill and keep an independently requested border and corner radius.
+The capture is an authored comparison, not an additional upstream
+registration.
+
+All 29 focused native paint, hit, and lifecycle checks passed.
