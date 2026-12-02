@@ -67,7 +67,12 @@ fn maintained_visibility_never_leaves_pixels_at_the_old_placement() {
         let scene = framebuffer
             .record_offset_layer_for_image(root, bounds, 1.)
             .unwrap();
-        let frame = gpu.capture_layer_image(&scene).unwrap();
+        let presented = gpu.capture_layer_image(&scene).unwrap();
+        let boundary = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap_or_else(|| panic!("painted boundary is not capturable on frame {i}"));
+        let frame = gpu.capture_layer_image(&boundary).unwrap();
+        assert_eq!(frame.rgba8, presented.rgba8);
         assert_eq!((frame.width, frame.height), (16, 12));
         for (pixel, rgba) in frame.rgba8.chunks_exact(4).enumerate() {
             let (x, y) = (pixel % 16, pixel / 16);

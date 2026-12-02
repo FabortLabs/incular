@@ -1924,7 +1924,11 @@ impl WidgetTree {
         if self.hides_render_paint(id, node.object.kind())
             || node.parent_sliver_layers.as_ref().is_some_and(|scopes| scopes.iter().any(|scope| scope.hides_paint()))
         {
-            // Hidden or singular content keeps its pending paint until it is shown.
+            if matches!(node.object.kind(), RenderKind::Visibility { visible: false, .. }) {
+                // Keep the branch's dirty flags for reveal, but do not
+                // leave visible ancestor boundaries waiting on it.
+                self.render_live_mut(id, "hidden render must remain live").subtree_needs_paint = false;
+            }
             return;
         }
         let needs_snapshot = matches!(node.object.kind(), RenderKind::RepaintBoundary)

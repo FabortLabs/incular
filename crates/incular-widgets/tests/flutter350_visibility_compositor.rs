@@ -145,3 +145,66 @@ fn visible_box_maintenance_adds_no_compositing_stage() {
 fn visible_sliver_maintenance_adds_no_compositing_stage() {
     verify(true);
 }
+
+#[test]
+fn hidden_maintained_child_does_not_leave_its_boundary_uncapturable() {
+    use incular_core::Color;
+    use incular_widgets::{Positioned, RepaintBoundary, Stack};
+
+    let viewport = Size::new(16., 12.);
+    let build = |visible, color| {
+        let marker = Widget::box_(Size::new(4., 3.), color).with_key("captured child");
+        let child = Visibility::new(marker)
+            .visible(visible)
+            .maintain_state(true)
+            .maintain_animation(true)
+            .maintain_size(true);
+        RepaintBoundary::new(Stack::new([
+            Widget::box_(viewport, Color::BLACK),
+            Widget::from(Positioned::new(child).left(5.).top(3.)),
+        ]))
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let red = Color::from_argb32(0xffff0000);
+    let root = tree.mount(build(true, Color::WHITE)).unwrap();
+    for (step, (visible, color)) in [(true, Color::WHITE), (false, red), (true, red)]
+        .into_iter()
+        .enumerate()
+    {
+        if step != 0 {
+            tree.update(root, build(visible, color)).unwrap();
+        }
+        tree.layout(Constraints::tight(viewport)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let display = tree.paint();
+        let assert_marker = |list: &incular_rendering::DisplayList| {
+            let colors: Vec<_> = list
+                .commands()
+                .iter()
+                .filter_map(|command| match command {
+                    PaintCommand::Rect { color, .. } if *color != Color::BLACK => Some(*color),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(colors, if visible { vec![color] } else { Vec::new() });
+        };
+        assert_marker(&display);
+        let captured = tree
+            .record_repaint_boundary_for_image(root, 1.)
+            .unwrap_or_else(|| {
+                panic!("painted boundary was not capturable on frame {step} (visible={visible})")
+            });
+        assert_eq!(captured.physical_size(), (16, 12));
+        assert_marker(captured.display_list());
+        if !visible {
+            let before = tree.diagnostics().paint_visits;
+            assert_marker(&tree.paint());
+            assert_eq!(
+                tree.diagnostics().paint_visits,
+                before,
+                "hidden paint is not a perpetual frame request"
+            );
+        }
+    }
+}

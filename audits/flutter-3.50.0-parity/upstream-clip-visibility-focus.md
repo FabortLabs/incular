@@ -237,19 +237,6 @@ state. A distinct authored Flutter and native control confirms that
 a GlobalKey still carries the original element across those changes
 in one build. All 18 focused checks passed.
 
-## Actual layer topology of visible maintenance
-
-The pinned :507 and :525 registrations pass at two and six Flutter
-layers, respectively. They remain partial. The native checks now walk
-the connected compositor tree in paint order, in addition to checking
-the flattened display list. Both the box and sliver produce one
-text-bearing picture, no opacity layer, and the same paint/effect
-topology as their bare controls. Each maintained Visibility also
-retains one additional identity placement link compared with its own
-bare control. This is not an additional offscreen paint pass, but it
-does prevent an exact structural layer-count pairing.
-
-
 ## Visibility identity placement bypass
 
 Both unchanged `visibility_test.dart:507,525` originals passed. The
@@ -275,3 +262,25 @@ location, leaves a fully black frame while hidden, and shows at two
 new locations without stale pixels or a border. An adjacent fractional
 SnapshotWidget test fails with the same 17 channel-level pixel
 differences before and after placement bypass; it is tracked separately.
+
+
+## Capturing an ancestor of hidden retained content
+
+The authored pinned visibility-boundary probe keeps one child mounted
+while showing white, hiding it while changing its color to red, and
+showing red. Every captured RGBA8 pixel matches the intended frame
+at each step. The native boundary originally returned no image on the
+hidden frame even though presentation was correctly black. Deferred
+paint on the hidden branch kept the visible ancestor permanently
+pending. The drawing pass now leaves hidden content's dirty flags for
+reveal but clears its pending contribution to this frame.
+
+The native regression records the exact captured display at all three
+steps, confirms no extra paint visit on a quiet hidden frame, then
+shows the new red rather than stale white. Its companion Vulkan
+readback confirms the captured boundary and presented pixels match.
+All 16 focused capture/repaint/sliver/visibility-option cases and
+eight Vulkan snapshot or visibility cases passed. Five old tests in
+the independent Visibility matrix were also red on the unmodified
+baseline; their failures and values are identical before and after
+this repair. The authored probe adds no upstream registration.
