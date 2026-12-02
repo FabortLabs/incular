@@ -60,3 +60,20 @@ or renderer substitution is implied.
 CHROME_EXECUTABLE=/path/to/chrome bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
   tooling-integration widget_preview_smoke_test.dart 'flutter widget-preview start smoke test'
 ```
+
+## Repeat startup reuses the generated scaffold
+
+The unchanged pinned :91 integration test started a real Chrome
+preview twice. Both runs reached readiness and exited normally;
+the scaffold was created only on the first launch.
+
+Incular's mounted project preparation also generates the host
+manifest and cache marker only once. The focused native test pinned
+both real files to a recorded modification time before the second
+preparation; their bytes and timestamps all stayed untouched.
+Deleting the output or changing the template still triggers repair
+or regeneration. All seven focused project tests passed.
+
+This is a paired difference for reuse of generated artifacts:
+Flutter runs the actual browser both times; Incular's native
+project scaffold is Cargo-based and has no corresponding launcher.

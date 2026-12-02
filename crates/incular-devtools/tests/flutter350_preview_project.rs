@@ -90,6 +90,10 @@ fn an_explicit_relative_project_does_not_follow_an_unrelated_invocation_root() {
 #[test]
 fn a_fresh_project_prepares_and_reuses_its_cargo_scaffold_then_repairs_missing_output() {
     use incular_devtools::preview_manifest::{PreviewRegeneration, PreviewScaffoldInvalidation};
+    use std::{
+        fs::FileTimes,
+        time::{Duration, SystemTime},
+    };
 
     const TEMPLATE: &str = "[package]\nname='preview-host'\nversion='0.1.0'\n";
     const UPDATED: &str =
@@ -121,13 +125,30 @@ fn a_fresh_project_prepares_and_reuses_its_cargo_scaffold_then_repairs_missing_o
         parsed["dependencies"]["widget_demo"]["path"].as_str(),
         Some(expected.as_str())
     );
-    let marker = fs::read(manifest.path()).unwrap();
+    let marker_path = manifest.path();
+    let marker = fs::read(&marker_path).unwrap();
+    let files = [&host, &marker_path];
+    let anchor = SystemTime::UNIX_EPOCH + Duration::from_secs(946_684_800);
+    let stored_times = files.map(|path| {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(anchor))
+            .unwrap();
+        fs::metadata(path).unwrap().modified().unwrap()
+    });
     assert_eq!(
         manifest.prepare_cargo_scaffold(TEMPLATE).unwrap(),
         PreviewRegeneration::None
     );
     assert_eq!(fs::read(manifest.path()).unwrap(), marker);
     assert_eq!(fs::read_to_string(&host).unwrap(), generated);
+    assert_eq!(
+        files.map(|path| fs::metadata(path).unwrap().modified().unwrap()),
+        stored_times,
+        "a repeat startup must not rewrite even byte-identical scaffold files",
+    );
 
     assert!(
         manifest
