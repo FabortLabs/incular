@@ -2,12 +2,14 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use incular_config::Constraints;
-use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey, Offset, Rect, Size, time::Instant};
+use incular_core::{
+    Code, KeyboardEvent, KeyboardKey, NamedKey, Offset, Rect, Size, ValueNotifier, time::Instant,
+};
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Builder, CustomScrollView, Focus, FocusNode, Positioned, PrimaryScrollController,
+    Builder, CustomScrollView, Focus, FocusNode, Positioned, PrimaryScrollController, Row,
     ScrollController, SizedBox, Sliver, SliverToBoxAdapter, Stack, Widget, WidgetsApp,
-    internal::Key,
+    internal::{Key, TreeError},
 };
 
 const VIEWPORT: Size = Size {
@@ -157,4 +159,64 @@ fn pushing_a_named_route_keeps_its_primary_position_separate_from_home() {
     assert_eq!(home.borrow().as_ref(), Some(&home_position));
     assert_eq!(home_position.offset(), 160.);
     assert!(!next_position.has_clients());
+}
+
+#[test]
+fn two_primary_sliver_siblings_fail_at_attachment_instead_of_paging_one_arbitrarily() {
+    let captured = Rc::new(RefCell::new(None));
+    let show_second = ValueNotifier::new(false);
+    let root = Builder::new({
+        let captured = captured.clone();
+        let show_second = show_second.clone();
+        move |context| {
+            *captured.borrow_mut() = PrimaryScrollController::maybe_of(context);
+            let list = |side| {
+                let slivers = (0..20).map(|index| {
+                    let key = if side == 0 {
+                        format!("Box {index}")
+                    } else {
+                        format!("Sibling {index}")
+                    };
+                    let child =
+                        Widget::from(SizedBox::new().height(50.)).with_key(Key::from(key.as_str()));
+                    Box::new(SliverToBoxAdapter::new(Focus::new(child))) as Box<dyn Sliver>
+                });
+                SizedBox::new()
+                    .width(400.)
+                    .child(CustomScrollView::new(slivers).primary(true))
+                    .into()
+            };
+            let mut children: Vec<Widget> = vec![list(0)];
+            if show_second.value() {
+                children.push(list(1));
+            }
+            Row::new(children).into()
+        }
+    });
+    let mut runtime = Runtime::new(WidgetsApp::new(root).into()).unwrap();
+    let mut now = Instant::now();
+    runtime
+        .run_frame_at(Constraints::tight(VIEWPORT), now)
+        .unwrap();
+    let initial = Rect::from_origin_size(Offset::ZERO, Size::new(400., 50.));
+    assert_eq!(box_zero(&runtime), initial);
+    let primary = captured.borrow().as_ref().unwrap().clone();
+    assert!(primary.has_clients());
+    assert_eq!((primary.offset(), primary.max_offset()), (0., 400.));
+
+    show_second.set_value(true);
+    now += Duration::from_millis(16);
+    let error = runtime
+        .run_frame_at(Constraints::tight(VIEWPORT), now)
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            TreeError::DuplicateScrollAttachment { owner: Some(owner), attempted, .. }
+                if owner != attempted
+        ),
+        "{error:?}"
+    );
+    assert_eq!((primary.offset(), primary.max_offset()), (0., 400.));
+    assert_eq!(box_zero(&runtime), initial);
 }

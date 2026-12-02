@@ -109,10 +109,17 @@ which exercises lookup through the route scope rather than an ancestor
 scrollable. Native named-route coverage confirms that a pushed route
 gets a different position and popping it returns to the old offset.
 
-The pinned two-position diagnostic also ran successfully, but remains
-open in Incular. The current ScrollController permits one live metric
-writer, whereas Flutter permits multiple independent positions per
-controller and rejects a fallback ScrollAction when it is ambiguous.
-The single-position fix does not simulate or claim that diagnostic.
+The pinned two-position diagnostic (`scroll_view_test.dart:1655`) is a
+paired mismatch. Flutter mounts both 400 px wide primary sliver views
+and rejects Page Down only when the route fallback action is ambiguous.
+The native fixture mounts the first with the same 400 × 50 row geometry
+and 0–400 px range, then tries to mount a second primary sibling.
+Incular rejects the second during layout with `DuplicateScrollAttachment`
+and leaves the first viewport's geometry and metrics unchanged. The
+single-writer guarantee prevents arbitrarily moving one sibling but
+does not implement Flutter's independently attached positions.
+
+The focused rerun covered the mounted primary actions and scroll
+intents (12 passed).
 
 All 31 focused native cases passed across six runtime targets.
