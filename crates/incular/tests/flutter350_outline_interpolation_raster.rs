@@ -1,0 +1,102 @@
+//! Reciprocal outlined-shape interpolation through retained wgpu painting.
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
+
+use incular_config::Constraints;
+use incular_core::{Color, Size};
+use incular_wgpu::{CapturedFrame, WgpuRenderer};
+use incular_widgets::{
+    CircleBorder, ColoredBox, DecoratedShapeBox, OvalBorder, Positioned, RepaintBoundary,
+    RoundedRectangleBorder, ShapeDecoration, SizedBox, Stack, StadiumBorder, StarBorder,
+    internal::WidgetTree,
+};
+
+const SIZE: Size = Size {
+    width: 320.,
+    height: 280.,
+};
+const FILL: Color = Color::from_argb32(0xffff0000);
+
+fn capture(renderer: &mut WgpuRenderer, reverse: bool, size: Size, ratio: u32) -> CapturedFrame {
+    let borders = [
+        ShapeDecoration::new(RoundedRectangleBorder::default()).color(FILL),
+        ShapeDecoration::new(StadiumBorder::default()).color(FILL),
+        ShapeDecoration::new(CircleBorder::default()).color(FILL),
+        ShapeDecoration::new(OvalBorder::default()).color(FILL),
+        ShapeDecoration::new(StarBorder::default()).color(FILL),
+    ];
+    let grid = Stack::new((0..25).map(|i| {
+        let (row, col) = (i / 5, i % 5);
+        let (a, b, t) = if reverse {
+            (col, row, 0.75)
+        } else {
+            (row, col, 0.25)
+        };
+        let shape =
+            ShapeDecoration::lerp_optional(Some(&borders[a]), Some(&borders[b]), t).unwrap();
+        Positioned::new(DecoratedShapeBox::new(
+            shape.into_owned(),
+            SizedBox::from_size(size),
+        ))
+        .left(col as f32 * 64. + (64. - size.width) * 0.5)
+        .top(row as f32 * 56. + (56. - size.height) * 0.5)
+    }));
+    let mut tree = WidgetTree::new();
+    let boundary = tree
+        .mount(RepaintBoundary::new(ColoredBox::new(Color::WHITE, grid)).into())
+        .unwrap();
+    tree.layout(Constraints::tight(SIZE)).unwrap();
+    let _ = tree.paint();
+    let scene = tree
+        .record_repaint_boundary_for_image(boundary, f64::from(ratio))
+        .unwrap();
+    renderer.capture_layer_image(&scene).unwrap()
+}
+
+#[test]
+fn reversing_endpoints_preserves_all_outlines_and_default_no_stroke() {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No headless wgpu renderer: {error}");
+            return;
+        }
+        Err(error) => panic!("Required headless wgpu renderer unavailable: {error}"),
+    };
+    for size in [Size::new(48., 28.), Size::new(26., 44.)] {
+        for ratio in [1, 2] {
+            let a = capture(&mut renderer, false, size, ratio);
+            let b = capture(&mut renderer, true, size, ratio);
+            assert_eq!((a.width, a.height), (320 * ratio, 280 * ratio));
+            assert_eq!((a.width, a.height), (b.width, b.height));
+            let pixel = |bytes: &[u8], x: u32, y: u32| -> [u8; 4] {
+                let at = (4 * (y * a.width + x)) as usize;
+                bytes[at..at + 4].try_into().unwrap()
+            };
+            for y in 0..a.height {
+                for x in 0..a.width {
+                    let forward = pixel(&a.rgba8, x, y);
+                    let backward = pixel(&b.rgba8, x, y);
+                    assert_eq!(forward, backward, "{size:?} at {ratio}× ({x}, {y})");
+                    assert_eq!(forward[0], 255, "unexpected stroke at ({x}, {y})");
+                    assert_eq!(forward[1], forward[2]);
+                    assert_eq!(forward[3], 255);
+                }
+            }
+            for row in 0..5 {
+                for col in 0..5 {
+                    assert_eq!(
+                        pixel(&a.rgba8, (64 * col + 32) * ratio, (56 * row + 28) * ratio),
+                        [255, 0, 0, 255]
+                    );
+                    assert_eq!(
+                        pixel(&a.rgba8, 64 * col * ratio, 56 * row * ratio),
+                        [255; 4]
+                    );
+                }
+            }
+        }
+    }
+}
