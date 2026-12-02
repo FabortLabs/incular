@@ -44,3 +44,19 @@ materialized keys; it is not called on ordinary scrolling. The moved
 page retains its state when revisited. Removing the parked page with
 no new index releases it. Flutter requests retention through its
 automatic keep-alive client; Incular uses explicit `KeepAlive`.
+
+## Resizing the host and changing MediaQuery together
+
+The unchanged `:158` passed. The native fixture now mounts an expanding
+PageView with selected page 1 under an explicit zero-size MediaQuery
+and zero host constraints. It then applies the same 500×400 size to
+the host and scoped MediaQuery in one frame. A real child build sees
+the updated inherited size; the retained viewport measures 500×400,
+the controller still reports page 1, and only that page is visible.
+
+The unchanged `:196` also passes: Flutter's unattached getter raises
+a debug assertion. Incular deliberately returns a typed `None` without
+panicking. Its control then mounts a zero-size viewport and gets
+`Some(0)`, and returns to `None` on removal. The different unattached
+getter behavior is a paired mismatch, not a missing viewport check.
+All seven focused native cases passed.

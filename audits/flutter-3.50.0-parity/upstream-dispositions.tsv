@@ -659,8 +659,8 @@ packages/flutter/test/widgets/sliver_fill_viewport_test.dart	212	SliverFillViewp
 packages/flutter/test/widgets/page_view_test.dart	32	PageView.builder respects findChildIndexCallback	paired-match	upstream-page-view-resize.md
 packages/flutter/test/widgets/page_view_test.dart	65	PageView resize from zero-size viewport should not lose state	paired-match	upstream-page-view-resize.md
 packages/flutter/test/widgets/page_view_test.dart	111	Change the page through the controller when zero-size viewport	paired-match	upstream-page-view-resize.md
-packages/flutter/test/widgets/page_view_test.dart	158	_PagePosition.applyViewportDimension should not throw	partial-match	upstream-page-view-resize.md
-packages/flutter/test/widgets/page_view_test.dart	196	PageController cannot return page while unattached	partial-match	upstream-page-view-resize.md
+packages/flutter/test/widgets/page_view_test.dart	158	_PagePosition.applyViewportDimension should not throw	paired-match	upstream-page-view-resize.md#resizing-the-host-and-changing-mediaquery-together
+packages/flutter/test/widgets/page_view_test.dart	196	PageController cannot return page while unattached	paired-mismatch	upstream-page-view-resize.md#resizing-the-host-and-changing-mediaquery-together
 packages/flutter/test/widgets/page_view_test.dart	310	PageController control test	paired-match	upstream-page-view-resize.md
 packages/flutter/test/widgets/page_view_test.dart	456	PageView in zero-size container	paired-match	upstream-page-view-resize.md
 packages/flutter/test/widgets/page_view_test.dart	202	PageView control test	paired-match	upstream-page-view-gestures.md
