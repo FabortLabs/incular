@@ -66,3 +66,30 @@ these transitions and adds a tight-constraint control where size does
 not change, so layer creation and callback resolution cannot depend
 only on a size change. These are authored checks, not extra original
 tests in the coverage count.
+
+## Original mirrored radial goldens
+
+The unchanged `widgets/shader_mask_test.dart:50` produced the
+800 × 600 top-left and bottom-right screenshots on pinned Flutter.
+The correct opaque area is exactly 100 × 100 in either location;
+everything outside stays transparent. The native retained callback
+ran once with the same local size across the integer translation.
+Both engines render an identical 100 × 100 crop at either position.
+
+The old wgpu output differed on 5,332 pixels per frame, all by one
+RGB code and with identical alpha. Flutter enables dithering for
+gradient paints. The pinned raster's
+[8 × 8 ordered pattern](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/opts/SkRasterPipeline_opts.h#L2121-L2150)
+reproduces all 10,000 reference crop pixels in an independent numeric
+check. The production wgpu mask now applies that sub-byte RGB
+pattern in the isolated mask target, with hard coverage unchanged.
+The last rounding boundary agrees when radius is measured after
+mapping into [unit radial coordinates](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/shaders/gradients/SkRadialGradient.cpp#L26-L36).
+At local (93, 17), red is now 35 rather than 36.
+
+Both full Vulkan captures now match every RGBA byte: 960,000
+pixels across the two original images. The focused blend and
+embedded shader validation tests also passed. The change is for
+gradient-filled ShaderMasks; it does not claim ordinary gradient,
+other GPU backend, or translucent mask composition parity.
+Run `replay-shader-mask-offset-linux.sh` for the exact comparison.

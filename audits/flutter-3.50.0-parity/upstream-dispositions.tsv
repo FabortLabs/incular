@@ -8742,3 +8742,4 @@ packages/flutter/test/widgets/unique_widget_test.dart	21	Unique widget control t
 packages/flutter/test/widgets/stateful_component_test.dart	12	Stateful widget smoke test	paired-match	upstream-tween-transform-and-lifecycle.md#stateful-widget-smoke-test
 packages/flutter/test/widgets/slivers_block_global_key_test.dart	66	Viewport+SliverBlock with GlobalKey reparenting	paired-match	upstream-custom-sliver-protocol.md#object-keyed-rows-through-seven-viewport-changes
 packages/flutter/test/widgets/reparent_state_harder_test.dart	82	Handle GlobalKey reparenting in weird orders	paired-match	upstream-reparent-state.md#a-late-layoutbuilder-adopts-the-earlier-keyed-state
+packages/flutter/test/widgets/shader_mask_test.dart	50	Bounds rect includes offset visual inspection	paired-match	upstream-widget-shader-mask-offset.md#original-mirrored-radial-goldens

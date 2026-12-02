@@ -67,7 +67,13 @@ pub(super) fn shader_mask_fill_instance(
     let mut instance = rrect_instance(
         square, shader, placement, scale, target.width, target.height,
     );
-    instance.surface[2] = 1.; // exact, non-antialiased source geometry
+    // Mask rectangles use hard coverage. Gradient colors additionally
+    // dither into the isolated mask texture, without moving the edge.
+    let gradient = !matches!(shader, Brush::Solid(_));
+    instance.surface[2] = if gradient { 2. } else { 1. };
+    if gradient && placement.is_translation() {
+        instance.surface[3] = 2.;
+    }
     instance
 }
 
