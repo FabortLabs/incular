@@ -15,11 +15,11 @@ that becomes warm can attach on the next scheduled frame without
 interrupting scrolling. An already-pending cache entry joins the
 original bytes request instead of starting another one.
 
-Pinned registrations 435 and 496 remain partial. The relative timing,
-absence of a second load and LRU behavior are represented, but Flutter's
-direct stream-completer assignment and identity assertions are not the
+Pinned :496 remains partial. The LRU and single-load behavior is
+represented, but a manually supplied Dart stream completer is not the
 same surface as Incular's shared decoded handle and callback-backed
-stream. A non-caching asset bundle also cannot shortcut a resolution
+stream. See [cache warm-up before the deferred frame](#cache-warm-up-before-the-deferred-frame)
+for the separate :435 comparison. A non-caching asset bundle also cannot shortcut a resolution
 that would need to read an unretained manifest.
 
 ```sh
@@ -39,3 +39,18 @@ resolution eligibility without invalidating the hash. The focused
 native probe verifies both hashes before and after disposal and checks
 that a different context is not equal. All ten native scroll-aware
 image tests passed.
+
+
+## Cache warm-up before the deferred frame
+
+The unchanged :435 original passed. An actual asynchronous Incular
+bundle starts with no read and no cache entry while the editor scrolls
+quickly. An independent request warms the same cache key with one read.
+Stopping motion and draining tasks does not publish a frame or invoke
+the deferred listener. The scheduled frame then attaches the already
+decoded handle and delivers one asynchronous event; another frame
+does not load or complete the image again.
+
+This is paired with a representation difference: the native pending
+stream exposes its loading state, not Flutter's nullable completer.
+All 13 focused scroll-aware and bundled image tests passed.

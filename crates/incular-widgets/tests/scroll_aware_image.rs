@@ -348,18 +348,12 @@ fn independently_wrapped_provider_has_the_same_hash_for_one_mounted_context() {
 
     let scroll = Captured::fast();
     let raw = counted(13);
-    let a = ScrollAwareImageProvider::new(
-        scroll.context.clone(),
-        AnyImageProvider::new(raw.clone()),
-    );
-    let b = ScrollAwareImageProvider::new(
-        scroll.context.clone(),
-        AnyImageProvider::new(raw.clone()),
-    );
-    let other = ScrollAwareImageProvider::new(
-        ScrollAwareContext::detached(),
-        AnyImageProvider::new(raw),
-    );
+    let a =
+        ScrollAwareImageProvider::new(scroll.context.clone(), AnyImageProvider::new(raw.clone()));
+    let b =
+        ScrollAwareImageProvider::new(scroll.context.clone(), AnyImageProvider::new(raw.clone()));
+    let other =
+        ScrollAwareImageProvider::new(ScrollAwareContext::detached(), AnyImageProvider::new(raw));
     let state = RandomState::new();
     let before = state.hash_one(&a);
     assert_eq!(a, b);
@@ -462,30 +456,30 @@ fn deferred_image_becoming_warm_is_attached_once_on_the_next_frame() {
     scheduler::end_frame(time);
 }
 
+#[derive(Default)]
+struct DeferredAssetSource {
+    reads: std::sync::atomic::AtomicUsize,
+    callback: std::sync::Mutex<Option<incular_assets::AssetLoadCallback>>,
+}
+
+impl incular_assets::AssetBundle for DeferredAssetSource {
+    fn load(&self, _: &str) -> Result<std::sync::Arc<[u8]>, incular_assets::AssetError> {
+        panic!("callback-only test source")
+    }
+
+    fn load_async(&self, _: &str, done: incular_assets::AssetLoadCallback) {
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert!(self.callback.lock().unwrap().replace(done).is_none());
+    }
+}
+
 #[test]
 fn a_pending_asset_is_joined_while_scrolling_instead_of_starting_another_read() {
-    use incular_assets::{AssetBundle, AssetError, AssetLoadCallback};
     use incular_image::ExactAssetImage;
-    use std::sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::{Arc, atomic::Ordering};
 
-    #[derive(Default)]
-    struct AsyncSource {
-        read: AtomicUsize,
-        callback: Mutex<Option<AssetLoadCallback>>,
-    }
-    impl AssetBundle for AsyncSource {
-        fn load(&self, _: &str) -> Result<Arc<[u8]>, AssetError> {
-            panic!("callback-only test source")
-        }
-        fn load_async(&self, _: &str, done: AssetLoadCallback) {
-            self.read.fetch_add(1, Ordering::Relaxed);
-            assert!(self.callback.lock().unwrap().replace(done).is_none());
-        }
-    }
-    let bundle = Arc::new(AsyncSource::default());
+    let bundle = Arc::new(DeferredAssetSource::default());
     let raw = ExactAssetImage::new("image.png").bundle(bundle.clone());
     let cfg = ImageConfiguration::new();
     let first = raw.resolve(&cfg);
@@ -494,13 +488,72 @@ fn a_pending_asset_is_joined_while_scrolling_instead_of_starting_another_read() 
         ScrollAwareImageProvider::new(scroll.context, AnyImageProvider::new(raw)).resolve(&cfg);
     assert_eq!(first.state(), ImageLoadState::Loading(None));
     assert_eq!(second.state(), ImageLoadState::Loading(None));
-    assert_eq!(bundle.read.load(Ordering::Relaxed), 1);
+    assert_eq!(bundle.reads.load(Ordering::Relaxed), 1);
     let done = bundle.callback.lock().unwrap().take().unwrap();
     done(Ok(Arc::from(PNG)));
     while scheduler::run_one_scheduled_task() {}
     assert!(matches!(first.state(), ImageLoadState::Ready(_)));
     assert_eq!(first.state(), second.state());
-    assert_eq!(bundle.read.load(Ordering::Relaxed), 1);
+    assert_eq!(bundle.reads.load(Ordering::Relaxed), 1);
+}
+
+/// The exact :435 ordering: the cache is filled between the deferred
+/// request and its scheduled frame. Draining tasks is not a frame.
+#[test]
+fn cache_warming_before_the_retry_does_not_complete_or_load_the_deferred_stream_twice() {
+    use incular_image::{ExactAssetImage, shared_bundle_image_cache};
+    use std::sync::{Arc, atomic::Ordering};
+
+    let bundle = Arc::new(DeferredAssetSource::default());
+    let raw = ExactAssetImage::new("pending-warm.png").bundle(bundle.clone());
+    let cfg = ImageConfiguration::new();
+    let key = raw.obtain_key(&cfg);
+    let cache = shared_bundle_image_cache();
+    let mut scroll = Captured::fast();
+    let deferred =
+        ScrollAwareImageProvider::new(scroll.context.clone(), AnyImageProvider::new(raw.clone()))
+            .resolve(&cfg);
+    let events = Rc::new(Cell::new(0));
+    let listener = deferred.listen_frame({
+        let events = events.clone();
+        move |result, synchronous| {
+            assert!(result.is_ok());
+            assert!(!synchronous);
+            events.set(events.get() + 1);
+        }
+    });
+    assert_eq!(deferred.state(), ImageLoadState::Loading(None));
+    assert!(!cache.contains_key(&key));
+    assert_eq!(bundle.reads.load(Ordering::Relaxed), 0);
+
+    let preloaded = raw.resolve(&cfg);
+    let decode = bundle.callback.lock().unwrap().take().unwrap();
+    decode(Ok(Arc::from(PNG)));
+    while scheduler::run_one_scheduled_task() {}
+    assert!(cache.contains_key(&key));
+    let ImageLoadState::Ready(image) = preloaded.state() else {
+        panic!("the direct decoder did not warm the shared cache");
+    };
+
+    let stopped_at = scroll.base + Duration::from_secs(1);
+    scroll._tree.pump_scroll_flings(stopped_at, false);
+    assert!(!scroll.context.recommend_deferred_loading());
+    while scheduler::run_one_scheduled_task() {}
+    assert_eq!(deferred.state(), ImageLoadState::Loading(None));
+    assert!(!deferred.is_completed());
+    assert_eq!(events.get(), 0);
+    assert_eq!(bundle.reads.load(Ordering::Relaxed), 1);
+
+    for offset in [16, 32] {
+        let time = stopped_at + Duration::from_millis(offset);
+        scheduler::begin_frame(time);
+        scheduler::end_frame(time);
+        assert_eq!(deferred.state(), ImageLoadState::Ready(image.clone()));
+        assert_eq!(deferred.frames_published(), 1);
+        assert_eq!(events.get(), 1);
+        assert_eq!(bundle.reads.load(Ordering::Relaxed), 1);
+    }
+    drop(listener);
 }
 
 #[test]
