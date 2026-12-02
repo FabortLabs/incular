@@ -812,3 +812,128 @@ fn mounted_pinned_header_replaces_the_show_on_screen_configuration() {
         );
     }
 }
+
+/// The source protocol uses custom RenderSlivers, not persistent headers.
+#[test]
+fn custom_overlapping_slivers_report_paint_positions_at_the_clamped_end() {
+    use incular_config::Axis;
+    use incular_scroll::{SliverConstraints, SliverGeometry};
+    use incular_widgets::internal::{
+        RenderSliver, SliverChildId, SliverChildLayout, SliverChildPlacement, SliverLayout,
+    };
+
+    #[derive(Clone)]
+    struct ProtocolSliver {
+        key: Key,
+        extent: f32,
+        minimum_paint_extent: f32,
+    }
+
+    impl Sliver for ProtocolSliver {
+        fn build(&self, _: &ScrollController) -> Widget {
+            SizedBox::shrink().into()
+        }
+
+        fn create_render_sliver(
+            &self,
+            _: &ScrollController,
+            _: Axis,
+            _: bool,
+        ) -> Box<dyn RenderSliver> {
+            Box::new(self.clone())
+        }
+    }
+
+    impl RenderSliver for ProtocolSliver {
+        fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+            let remaining = self.extent - constraints.scroll_offset;
+            let paint_extent = remaining
+                .max(self.minimum_paint_extent)
+                .min(constraints.remaining_paint_extent);
+            let layout_extent = remaining.clamp(0., constraints.remaining_paint_extent);
+            let marker = Widget::from(SizedBox::shrink()).with_key(self.key.clone());
+            let size = Size::new(constraints.cross_axis_extent, self.extent);
+            SliverLayout {
+                geometry: SliverGeometry {
+                    scroll_extent: self.extent,
+                    paint_extent,
+                    layout_extent,
+                    max_paint_extent: self.extent,
+                    hit_test_extent: paint_extent,
+                    cache_extent: layout_extent,
+                    visible: paint_extent > 0.,
+                    ..SliverGeometry::ZERO
+                },
+                // A nonpainting box makes the mounting paint offset
+                // observable without changing the custom sliver's geometry.
+                children: vec![SliverChildLayout {
+                    id: SliverChildId(0),
+                    widget: marker,
+                    semantic_index: None,
+                    offset: 0.,
+                    cross_offset: 0.,
+                    constraints: Constraints::tight(size),
+                    extent: self.extent,
+                    placement: SliverChildPlacement::Flow,
+                }],
+                absorbed_overlap: 0.,
+            }
+        }
+    }
+
+    let mut slivers = Vec::new();
+    let observations = [
+        (550., 0.),
+        (200., 100.),
+        (200., 100.),
+        (550., 0.),
+        (550., 0.),
+    ]
+    .map(|(extent, minimum_paint_extent)| {
+        let key = Key::from(384_150 + slivers.len() as u64);
+        let (sliver, observation) = observed(ProtocolSliver {
+            key: key.clone(),
+            extent,
+            minimum_paint_extent,
+        });
+        slivers.push(sliver);
+        (key, observation)
+    });
+    let position = ScrollController::new();
+    let mut tree = mount(slivers, &position, ScrollPhysics::CLAMPING);
+    let now = Instant::now();
+    frame(&mut tree, now);
+    assert_eq!(
+        (
+            position.offset(),
+            position.min_offset(),
+            position.max_offset()
+        ),
+        (0., 0., 1450.)
+    );
+    assert!(position.animate_to(
+        10_000.,
+        Duration::from_secs(60),
+        incular_animation::Curve::Linear
+    ));
+    for tick in 0..=1100 {
+        frame(&mut tree, now + Duration::from_millis(10 * tick));
+        if !position.is_scrolling() {
+            break;
+        }
+    }
+    assert!(!position.is_scrolling());
+    assert_eq!(
+        (
+            position.offset(),
+            position.min_offset(),
+            position.max_offset()
+        ),
+        (1450., 0., 1450.)
+    );
+    assert_eq!(
+        observations.map(|(key, observation)| observed_paint_origin(&tree, &key, &observation).0),
+        [0., 0., 0., 0., 50.]
+    );
+    tree.verify_invariants().unwrap();
+}
