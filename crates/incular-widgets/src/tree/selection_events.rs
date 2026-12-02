@@ -159,15 +159,33 @@ impl WidgetTree {
                 return Some(SelectionResult::None);
             }
             SelectionEvent::SelectWord { position } => {
-                let range = self.selectable_text_word_at(paragraph, position)?;
-                self.selectable_text_select(
-                    paragraph,
-                    TextSelection::new(
-                        range.start().clamp(bounds.start, bounds.end),
-                        range.end().clamp(bounds.start, bounds.end),
-                    ),
-                );
-                return Some(SelectionResult::None);
+                let (byte, affinity) =
+                    self.selectable_text_affinity_position_at(paragraph, position)?;
+                let within_fragment = match affinity {
+                    TextAffinity::Downstream => (bounds.start..bounds.end).contains(&byte),
+                    TextAffinity::Upstream => bounds.start < byte && byte <= bounds.end,
+                };
+                if within_fragment
+                    && self.paragraph_selection_contains_position(paragraph, byte, affinity)
+                {
+                    return Some(SelectionResult::End);
+                }
+                let word = self.selectable_text_word_at(paragraph, position)?;
+                if word.start() < bounds.start && word.end() <= bounds.start {
+                    return Some(SelectionResult::Previous);
+                }
+                if word.start() >= bounds.end && word.end() > bounds.end {
+                    return Some(SelectionResult::Next);
+                }
+                return self
+                    .selectable_text_select(
+                        paragraph,
+                        TextSelection::new(
+                            word.start().clamp(bounds.start, bounds.end),
+                            word.end().clamp(bounds.start, bounds.end),
+                        ),
+                    )
+                    .then_some(SelectionResult::End);
             }
             _ => {}
         }

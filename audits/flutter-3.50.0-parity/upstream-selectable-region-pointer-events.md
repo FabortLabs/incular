@@ -86,3 +86,20 @@ the extent, including when handling edge-scroll updates. Both pinned
 probes and 64 focused native checks passed. The original delegates'
 custom selectable event payloads remain partial; this is an authored
 gesture and content comparison, not additional registration credit.
+
+## Direct word commands and inline fragment routing
+
+The pinned authored probe dispatches actual selection commands to the
+paragraph's registered fragments. A word event inside an existing range
+returns End without replacing the range. Once cleared, the same event
+returns End and selects the word. A word on the other side of a
+WidgetSpan instead returns Next or Previous, depending on its direction,
+without altering already selected text.
+
+Incular now applies the same outcomes in its retained paragraph command,
+using the caret and fragment bounds rather than clamping an unrelated
+word to the requested fragment. The portable controller still models one
+active range for the region; this does not claim a general custom Flutter
+Selectable registrar. These authored comparisons add no registration
+credit.
+Both Flutter probes and 14 focused native tests passed with pinned Ahem.

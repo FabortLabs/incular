@@ -2721,6 +2721,15 @@ impl WidgetTree {
         let Some((byte, affinity)) = self.selectable_text_affinity_position_at(id, point) else {
             return false;
         };
+        self.paragraph_selection_contains_position(id, byte, affinity)
+    }
+
+    pub(super) fn paragraph_selection_contains_position(
+        &self,
+        id: ElementId,
+        byte: usize,
+        affinity: TextAffinity,
+    ) -> bool {
         self.retained_paragraph_selections(id).into_iter().any(|selection| {
             !selection.is_collapsed()
                 && (selection.start() < byte
