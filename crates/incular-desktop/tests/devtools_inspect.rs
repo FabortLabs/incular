@@ -1111,6 +1111,151 @@ fn hierarchy_round_trips_through_the_live_target_service() {
     });
 }
 
+/// Pinned widget_inspector_test.dart:968: select the mounted text, obtain
+/// its creation site, and notify the connected inspector exactly once.
+#[test]
+fn user_pick_reports_the_live_text_and_its_source_over_the_wire() {
+    use incular_core::PointerPhase::{Down, Up};
+    use incular_desktop::devtools_runner::RendererMemory;
+    use incular_devtools::{discovery::list_sessions, session::SessionConfig};
+    use incular_devtools_protocol::{
+        DEVTOOLS_VERSION, Hello, Message, PROTOCOL_VERSION, PeerKind, RequestMethod,
+        ResponsePayload, TargetEvent,
+    };
+    use incular_widgets::{Directionality, Text, TextDirection};
+    use std::{
+        net::TcpStream,
+        sync::{Arc, mpsc},
+    };
+    use tungstenite::Message as Frame;
+
+    let label = Widget::from(Text::new("Child 1"));
+    let line = line!() + 1;
+    let label = label.track_inspector_source();
+    let mut app =
+        Application::new(move |_| Directionality::new(TextDirection::Ltr, label.clone()).into())
+            .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    let wire_window = protocol_window(window);
+    let expected = label_id(&app, window, "Child 1");
+    let point = label_center(&app, window, "Child 1");
+    let name = format!(
+        "inspector-user-pick-{}",
+        incular_devtools::session::generate_token().unwrap()
+    );
+    let (wake, wakes) = mpsc::channel();
+    let agent = incular_devtools::spawn(
+        SessionConfig {
+            app_name: name.clone(),
+        },
+        app.tokio_handle(),
+        Arc::new(move || {
+            let _ = wake.send(());
+        }),
+    )
+    .unwrap();
+    let (record, _) = list_sessions()
+        .into_iter()
+        .find(|(record, _)| record.app_name == name)
+        .unwrap();
+    let mut state = DevToolsState::new(Some(agent));
+
+    std::thread::scope(|scope| {
+        let (armed, ready) = mpsc::channel();
+        let client = scope.spawn(move || {
+            let timeout = Duration::from_secs(5);
+            let tcp =
+                TcpStream::connect_timeout(&([127, 0, 0, 1], record.port).into(), timeout).unwrap();
+            tcp.set_read_timeout(Some(timeout)).unwrap();
+            let (mut socket, _) =
+                tungstenite::client(format!("ws://127.0.0.1:{}/", record.port), tcp).unwrap();
+            let mut exchange = |outgoing: Option<String>| {
+                if let Some(outgoing) = outgoing {
+                    socket.send(Frame::Text(outgoing.into())).unwrap();
+                }
+                serde_json::from_str::<Message>(socket.read().unwrap().to_text().unwrap()).unwrap()
+            };
+            let hello = Hello {
+                protocol_version: PROTOCOL_VERSION,
+                devtools_version: DEVTOOLS_VERSION.into(),
+                kind: PeerKind::Devtools,
+                auth_token: record.auth_token,
+                take_over: false,
+            };
+            let request = |request_id, body| {
+                Some(serde_json::to_string(&Message::Request { request_id, body }).unwrap())
+            };
+            assert!(matches!(
+                exchange(Some(serde_json::to_string(&hello).unwrap())),
+                Message::Response {
+                    request_id: 0,
+                    payload: Ok(ResponsePayload::TargetInfo(_))
+                }
+            ));
+            assert!(matches!(
+                exchange(request(
+                    1,
+                    RequestMethod::StartInspectMode {
+                        window: wire_window
+                    }
+                )),
+                Message::Response {
+                    request_id: 1,
+                    payload: Ok(ResponsePayload::Ok)
+                }
+            ));
+            armed.send(()).unwrap();
+            let Message::Event(TargetEvent::WidgetSelectedByUser { window, id }) = exchange(None)
+            else {
+                panic!("the pick must publish its user selection")
+            };
+            assert_eq!((window, id), (wire_window, expected));
+            let Message::Response {
+                request_id: 2,
+                payload: Ok(ResponsePayload::NodeDetails(details)),
+            } = exchange(request(2, RequestMethod::GetNodeDetails { id }))
+            else {
+                panic!("the user selection must resolve to one live node, not a second pick event")
+            };
+            assert_eq!((details.id, details.window), (id, window));
+            assert_eq!(details.type_name, "Text");
+            assert!(details.render.is_some());
+            let source = details
+                .source
+                .expect("the selected widget's own tracked creation site");
+            assert_eq!(source.file, file!());
+            assert_eq!((source.line, source.column), (line, 23));
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while !client.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "DevTools user pick must complete"
+            );
+            if wakes.recv_timeout(Duration::from_millis(10)).is_ok() {
+                let _ = state.drain(&mut app, &RendererMemory::default);
+            }
+            if ready.try_recv().is_ok() {
+                let t = Instant::now();
+                assert!(dispatch_inspected_touch(
+                    &mut state, &mut app, window, Down, point, t
+                ));
+                assert!(dispatch_inspected_touch(
+                    &mut state,
+                    &mut app,
+                    window,
+                    Up,
+                    point,
+                    t + Duration::from_millis(16)
+                ));
+            }
+        }
+        client.join().unwrap();
+    });
+}
+
 fn label_id(
     app: &Application,
     window: WindowId,

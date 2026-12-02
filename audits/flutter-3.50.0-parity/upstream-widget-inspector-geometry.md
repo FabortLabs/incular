@@ -363,3 +363,18 @@ The other two originals additionally assert Dart VM service-extension
 notifications (including a repeat enabled write) and a WidgetsApp
 ValueListenable observer. The native no-rebuild/host-visibility
 comparison is partial for those distinct service behaviors.
+
+## On-device pick reaches the connected inspector
+
+Pinned `widgets/widget_inspector_test.dart:968` passed with
+creation tracking enabled. Its tap selects the mounted text's render
+object and emits one Dart ToolEvent carrying the creation location.
+
+The focused native test starts Select Widget over the authenticated
+loopback protocol. A real translated touch on the painted text emits
+one user-selection event for its window and live widget ID. Requesting
+details for that ID returns the text's retained render ID and the exact
+Rust file, line and column tracked by the widget. This is a paired
+difference: Incular sends selection and resolves source through node
+details, rather than calling `developer.inspect` or publishing a Dart
+VM navigation event. Rust source tracking here is explicit.

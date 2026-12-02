@@ -8787,3 +8787,4 @@ packages/flutter/test/widgets/framework_test.dart	1653	A widget whose element ha
 packages/flutter/test/widgets/semantics_tester_generate_test_semantics_expression_for_current_semantics_tree_test.dart	57	generates code	reference-ran-incular-open	upstream-semantics-test-expression.md
 packages/flutter/test/widgets/semantics_tester_generate_test_semantics_expression_for_current_semantics_tree_test.dart	99	generated code is correct	reference-ran-incular-open	upstream-semantics-test-expression.md
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1060	start exits if no web target is available.	reference-ran-incular-open	upstream-preview-startup-web-targets.md
+packages/flutter/test/widgets/widget_inspector_test.dart	968	On-device selection test	paired-mismatch	upstream-widget-inspector-geometry.md#on-device-pick-reaches-the-connected-inspector
