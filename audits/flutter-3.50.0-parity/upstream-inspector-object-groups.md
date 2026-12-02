@@ -86,3 +86,14 @@ are separate layers.
 
 Six focused native tests passed. :3230 is a recheck of an existing
 entry, not additional credit.
+
+## DevTools inspector deep links
+
+Pinned widgets/widget_inspector_test.dart:6332 and :6343 passed. The
+native builder preserves the inspector route, the connection endpoint
+and the selected object reference as two independent parameters. The
+diagnostic property keeps the human-readable description separate
+from the typed URL in JSON. Three focused native tests passed, with an
+additional control for nested URL escapes, spaces and Unicode. This
+checks link construction and serialization, not a live Dart VM service
+or an active DevTools session.
