@@ -28,3 +28,19 @@ installs the new instance, so the next comparison sees that replacement.
 The exact single-child :121 and multi-child :182 originals both passed
 on the pinned SDK. The two focused native counterparts and eight adjacent
 custom-layout checks also passed.
+
+## Listenable relayout and a genuinely absent child
+
+The exact pinned listener (:156) and zero-area (:172) originals passed.
+A native delegate subscribed to `LayoutRelayout` changes the parent and
+child to 150 × 240, from 100 × 200, with no descriptor replacement and no
+application builder rerun. An unchanged frame has no repeat child layout.
+
+Incular now supports `CustomSingleChildLayout::without_child`. This no
+longer needs a synthetic shrink box. The same notifier-backed delegate
+produces exact zero area at zero viewport size, then grows with relaxed
+constraints and follows a later notification without measuring a child.
+The pinned authored control also changes the real no-child delegate and
+verifies retained element/render identity and no child callback. This
+supersedes the earlier partial comparison for :172. Eighteen focused
+native checks passed.

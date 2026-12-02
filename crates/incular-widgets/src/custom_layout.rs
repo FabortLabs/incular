@@ -744,12 +744,26 @@ impl FlowSlot {
 /// Flutter's `CustomSingleChildLayout`.
 pub struct CustomSingleChildLayout {
     delegate: DelegateCell<dyn SingleChildLayoutDelegate>,
-    child: Widget,
+    child: Option<Widget>,
 }
 
 impl CustomSingleChildLayout {
     #[must_use]
     pub fn new<D: SingleChildLayoutDelegate>(delegate: D, child: impl Into<Widget>) -> Self {
+        Self::with_optional_child(delegate, Some(child.into()))
+    }
+
+    /// Creates a layout whose delegate still sizes the box, but has no child
+    /// to constrain or position.
+    #[must_use]
+    pub fn without_child<D: SingleChildLayoutDelegate>(delegate: D) -> Self {
+        Self::with_optional_child(delegate, None)
+    }
+
+    fn with_optional_child<D: SingleChildLayoutDelegate>(
+        delegate: D,
+        child: Option<Widget>,
+    ) -> Self {
         let delegate = Rc::new(delegate);
         Self {
             delegate: DelegateCell {
@@ -759,7 +773,7 @@ impl CustomSingleChildLayout {
                 changed: single_changed::<D>,
                 relayout_revision: 0,
             },
-            child: child.into(),
+            child,
         }
     }
 }
@@ -768,7 +782,7 @@ impl From<CustomSingleChildLayout> for Widget {
     fn from(value: CustomSingleChildLayout) -> Self {
         Widget::from_kind(WidgetKind::CustomLayout {
             delegate: CustomLayoutDelegate::Single(value.delegate),
-            children: vec![value.child],
+            children: value.child.into_iter().collect(),
         })
     }
 }

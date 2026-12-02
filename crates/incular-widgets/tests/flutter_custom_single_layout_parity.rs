@@ -171,31 +171,20 @@ fn changed_fixed_size_delegate_updates_parent_and_child_geometry() {
     }
 }
 
-// widgets/custom_single_child_layout_test.dart:172,
-// "CustomSingleChildLayout does not crash at zero area": this Rust variant
-// supplies the mandatory inert child and a fixed delegate; no notification fires.
-#[test]
-fn custom_layout_constrains_delegate_size_to_zero_area() {
-    let layout = CustomSingleChildLayout::new(FixedSize(Size::new(100., 200.)), SizedBox::shrink());
-    let scene = Directionality::new(
-        TextDirection::Ltr,
-        Center::new(Widget::from(layout).with_key(LAYOUT)),
-    );
-    let mut tree = WidgetTree::new();
-    tree.mount(scene.into()).expect("mount");
-    tree.layout(Constraints::tight(Size::ZERO))
-        .expect("zero-area layout");
-    assert_eq!(bounds(&tree, LAYOUT).size, Size::ZERO);
-}
-
 struct NotifiedSingle {
     size: Rc<std::cell::Cell<Size>>,
     signal: incular_widgets::LayoutRelayout,
+    child_layouts: Rc<Cell<usize>>,
 }
 
 impl SingleChildLayoutDelegate for NotifiedSingle {
     fn get_size(&self, _: Constraints) -> Size {
         self.size.get()
+    }
+
+    fn get_constraints_for_child(&self, _: Constraints) -> Constraints {
+        self.child_layouts.set(self.child_layouts.get() + 1);
+        Constraints::tight(self.size.get())
     }
 
     fn relayout(&self) -> Option<incular_widgets::LayoutRelayout> {
@@ -215,7 +204,13 @@ fn a_replacement_can_keep_geometry_but_switch_relayout_sources() {
     let second = Rc::new(Cell::new(Size::new(180., 140.)));
     let first_signal = LayoutRelayout::default();
     let second_signal = LayoutRelayout::default();
-    let frame = |size, signal| centered(NotifiedSingle { size, signal });
+    let frame = |size, signal| {
+        centered(NotifiedSingle {
+            size,
+            signal,
+            child_layouts: Rc::new(Cell::new(0)),
+        })
+    };
     let mut tree = WidgetTree::new();
     let root = tree
         .mount(frame(first.clone(), first_signal.clone()))
@@ -236,4 +231,87 @@ fn a_replacement_can_keep_geometry_but_switch_relayout_sources() {
     second_signal.notify();
     tree.layout(constraints).unwrap();
     assert_eq!(bounds(&tree, LAYOUT).size, second.get());
+}
+
+// widgets/custom_single_child_layout_test.dart:156, "Can use listener for relayout".
+#[test]
+fn a_listener_updates_the_retained_delegate_and_sized_child_without_a_build() {
+    use incular_widgets::{Builder, LayoutRelayout};
+
+    let size = Rc::new(Cell::new(Size::new(100., 200.)));
+    let signal = LayoutRelayout::default();
+    let child_layouts = Rc::new(Cell::new(0));
+    let builds = Rc::new(Cell::new(0));
+    let scene = centered(NotifiedSingle {
+        size: size.clone(),
+        signal: signal.clone(),
+        child_layouts: child_layouts.clone(),
+    });
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Builder::new({
+            let builds = builds.clone();
+            move |_| {
+                builds.set(builds.get() + 1);
+                scene.clone()
+            }
+        })
+        .into(),
+    )
+    .unwrap();
+    let constraints = Constraints::tight(VIEWPORT);
+    tree.layout(constraints).unwrap();
+    let owner = tree.element_with_key(&Key::from(LAYOUT)).unwrap();
+    let render = tree.render_id(owner);
+    for key in [LAYOUT, CHILD] {
+        assert_eq!(bounds(&tree, key).size, Size::new(100., 200.));
+    }
+    assert_eq!(child_layouts.get(), 1);
+
+    size.set(Size::new(150., 240.));
+    signal.notify();
+    tree.layout(constraints).unwrap();
+    for key in [LAYOUT, CHILD] {
+        assert_eq!(bounds(&tree, key).size, Size::new(150., 240.));
+    }
+    assert_eq!(tree.element_with_key(&Key::from(LAYOUT)), Some(owner));
+    assert_eq!(tree.render_id(owner), render);
+    assert_eq!(child_layouts.get(), 2);
+    assert_eq!(builds.get(), 1);
+    tree.layout(constraints).unwrap();
+    assert_eq!(child_layouts.get(), 2);
+}
+
+// widgets/custom_single_child_layout_test.dart:172, "CustomSingleChildLayout does not crash at zero area".
+#[test]
+fn a_childless_notifier_delegate_constrains_to_zero_and_never_lays_out_a_child() {
+    use incular_widgets::LayoutRelayout;
+
+    let size = Rc::new(Cell::new(Size::new(100., 200.)));
+    let signal = LayoutRelayout::default();
+    let child_layouts = Rc::new(Cell::new(0));
+    let layout = CustomSingleChildLayout::without_child(NotifiedSingle {
+        size: size.clone(),
+        signal: signal.clone(),
+        child_layouts: child_layouts.clone(),
+    });
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        Center::new(Widget::from(layout).with_key(LAYOUT)),
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(scene.into()).unwrap();
+    tree.layout(Constraints::tight(Size::ZERO)).unwrap();
+    let owner = tree.element_with_key(&Key::from(LAYOUT)).unwrap();
+    assert_eq!(bounds(&tree, LAYOUT).size, Size::ZERO);
+    assert!(tree.children(owner).unwrap_or_default().is_empty());
+    assert_eq!(child_layouts.get(), 0);
+
+    tree.layout(Constraints::tight(VIEWPORT)).unwrap();
+    assert_eq!(bounds(&tree, LAYOUT).size, size.get());
+    size.set(Size::new(150., 240.));
+    signal.notify();
+    tree.layout(Constraints::tight(VIEWPORT)).unwrap();
+    assert_eq!(bounds(&tree, LAYOUT).size, size.get());
+    assert_eq!(child_layouts.get(), 0);
 }

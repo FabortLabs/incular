@@ -390,7 +390,7 @@ packages/flutter/test/widgets/keyboard_listener_test.dart	66	Defunct listeners d
 packages/flutter/test/widgets/custom_single_child_layout_test.dart	100	Control test for CustomSingleChildLayout	paired-match	upstream-custom-layout-and-asset-invalidation.md
 packages/flutter/test/widgets/custom_single_child_layout_test.dart	121	Test SingleChildDelegate shouldRelayout method	paired-match	upstream-custom-layout-and-asset-invalidation.md#current-replacement-delegate-direction
 packages/flutter/test/widgets/custom_single_child_layout_test.dart	144	Delegate can change size	paired-match	upstream-custom-layout-and-asset-invalidation.md
-packages/flutter/test/widgets/custom_single_child_layout_test.dart	172	CustomSingleChildLayout does not crash at zero area	partial-match	upstream-custom-layout-and-asset-invalidation.md
+packages/flutter/test/widgets/custom_single_child_layout_test.dart	172	CustomSingleChildLayout does not crash at zero area	paired-match	upstream-custom-layout-and-asset-invalidation.md#listenable-relayout-and-a-genuinely-absent-child
 packages/flutter/test/services/asset_bundle_test.dart	116	clear clears all cached values'	paired-match	upstream-structured-binary-assets.md
 packages/flutter/test/services/asset_bundle_test.dart	147	evict evicts a particular key from the cache	paired-match	upstream-structured-binary-assets.md
 packages/flutter/test/widgets/raw_menu_anchor_test.dart	474	Submenus call onClose before their parents	paired-match	upstream-raw-menu-animation-observer-and-shadow.md#raw-menu-controller-and-close-lifecycle
@@ -8448,3 +8448,4 @@ packages/flutter/test/widgets/color_filter_test.dart	21	Color filter - red	paire
 packages/flutter/test/widgets/color_filter_test.dart	85	ColorFilter.saturation	paired-mismatch	upstream-filter-widget-goldens.md
 packages/flutter/test/widgets/flutter_logo_test.dart	14	Flutter Logo golden test	paired-mismatch	upstream-filter-widget-goldens.md
 packages/flutter/test/widgets/flutter_logo_test.dart	21	FlutterLogo does not crash at zero area	paired-match	upstream-filter-widget-goldens.md
+packages/flutter/test/widgets/custom_single_child_layout_test.dart	156	Can use listener for relayout	paired-match	upstream-custom-layout-and-asset-invalidation.md#listenable-relayout-and-a-genuinely-absent-child
