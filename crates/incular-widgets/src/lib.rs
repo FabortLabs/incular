@@ -144,6 +144,7 @@ pub use toggleable::{
     DEFAULT_TOGGLE_REACTION_DURATION, Toggleable, ToggleablePainter, ToggleableRadialReaction,
     ToggleableState,
 };
+mod unique_widget;
 mod utilities;
 mod widget_state;
 pub mod widget_previews;
@@ -560,6 +561,7 @@ pub use spell_check::{
     build_text_span_with_spell_check_suggestions,
 };
 pub use stateful_builder::{DependencyEffect, MountedState, StateSetter, StateSetterUnmounted, StatefulBuilder};
+pub use unique_widget::UniqueWidget;
 pub use text_selection_gestures::{
     TextSelectionGestureCallbacks, TextSelectionGestureDetector, TextSelectionGestureDetectorBuilder,
 };

@@ -307,7 +307,10 @@ pub mod prelude {
         lerp_font_variations,
     };
     pub use incular_config::MediaQueryEdges;
-    pub use incular_widgets::{GlobalObjectKey, StateSetter, StateSetterUnmounted, StatefulBuilder, SystemSound, SystemSoundType};
+    pub use incular_widgets::{
+        GlobalObjectKey, MountedState, StateSetter, StateSetterUnmounted, StatefulBuilder,
+        SystemSound, SystemSoundType, UniqueWidget,
+    };
     pub use incular_widgets::{
         DefaultWidgetsLocalizations, WidgetsLocalizations, debug_check_has_media_query,
         debug_check_has_table, debug_check_has_widgets_localizations, debug_children_have_duplicate_keys,

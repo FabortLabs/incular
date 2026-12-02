@@ -80,6 +80,14 @@ impl WidgetTree {
         self.global_keys.elements.len()
     }
 
+    pub(crate) fn mounted_state_for_global_key<T: 'static>(
+        &self,
+        key: GlobalKey,
+    ) -> Option<crate::MountedState<T>> {
+        let id = *self.global_keys.elements.get(&key)?;
+        self.elements.get(id.0)?.widget.mounted_state()
+    }
+
     /// Enables or disables collection of global-key lifecycle transitions.
     /// Collection is off by default and holds at most 256 events per drain.
     pub fn set_global_key_lifecycle_tracing(&mut self, enabled: bool) -> bool {
