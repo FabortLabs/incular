@@ -2321,6 +2321,40 @@ impl WidgetTree {
                     RenderKind::CustomLayout {
                         delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
                     } => Some("SlottedRenderBox"),
+                    RenderKind::Table {
+                        columns,
+                        row_decoration_slots,
+                        ..
+                    } => {
+                        let decorations = row_decoration_slots.as_ref().map_or(0, |slots| slots.len());
+                        let cells = render.children.len().saturating_sub(decorations);
+                        properties.extend([
+                            describe("columns", columns.to_string(), DiagnosticLevel::Info),
+                            describe(
+                                "rows",
+                                cells.div_ceil((*columns).max(1)).to_string(),
+                                DiagnosticLevel::Info,
+                            ),
+                        ]);
+                        Some("RenderTable")
+                    }
+                    RenderKind::Text { text, width_policy, max_lines, .. } => {
+                        let wrapping = if width_policy.soft_wrap() {
+                            "wrapping at box width"
+                        } else {
+                            "no wrapping"
+                        };
+                        properties.extend([
+                            describe("text", text.clone(), DiagnosticLevel::Info),
+                            describe("softWrap", wrapping.into(), DiagnosticLevel::Info),
+                            describe(
+                                "maxLines",
+                                max_lines.map_or_else(|| "unlimited".into(), |limit| limit.to_string()),
+                                DiagnosticLevel::Info,
+                            ),
+                        ]);
+                        Some("RenderParagraph")
+                    }
                     RenderKind::Limited { .. } => Some("RenderLimitedBox"),
                     RenderKind::Constrained { .. } => Some("RenderConstrainedBox"),
                     _ => None,

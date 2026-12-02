@@ -150,3 +150,110 @@ fn keyed_column_diagnostics_report_actual_layout_properties_and_child_order() {
     assert_eq!(description(&reordered.children()[1]), names[3]);
     assert_eq!(description(&reordered.children()[3]), names[1]);
 }
+
+#[test]
+fn the_table_snapshot_exposes_the_nine_real_cells_and_their_paragraphs() {
+    use incular_config::{RuntimeEnvironment, TextDirection};
+    use incular_core::DiagnosticsNode;
+    use incular_widgets::{
+        Directionality, GlobalKey, MediaQuery, Table, TableColumnWidth, TableRow, Text,
+    };
+
+    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH");
+    let pinned_font = font.is_some();
+    let labels = ["A", "B", "C", "D", "EEE", "F", "G", "H", "III"];
+    let rows = std::array::from_fn::<_, 3, _>(|index| {
+        TableRow::new(labels[index * 3..index * 3 + 3].iter().map(|label| {
+            let text = Text::new(*label);
+            if pinned_font {
+                text.style(incular_text::TextStyle::new().font_family("FlutterTest"))
+            } else {
+                text
+            }
+        }))
+    });
+    let key = GlobalKey::new();
+    let table = Widget::from(
+        Table::from_rows(rows)
+            .unwrap()
+            .default_column_width(TableColumnWidth::Intrinsic),
+    )
+    .with_key(key);
+    let scene = MediaQuery::new(
+        RuntimeEnvironment::default(),
+        Directionality::new(TextDirection::Ltr, table),
+    );
+    let mut tree = if let Some(font) = font {
+        let mut engine = incular_text::TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(font).unwrap()));
+        WidgetTree::with_text_engine(engine)
+    } else {
+        WidgetTree::new()
+    };
+    tree.mount(scene.into()).unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    tree.update_compositor(incular_core::time::Instant::now())
+        .unwrap();
+    let _ = tree.paint();
+
+    let element = tree.element_with_key(&key.into()).unwrap();
+    let snapshot = tree.element_diagnostics(element).unwrap();
+    let options = DiagnosticsSerializationOptions::default();
+    let property = |node: &DiagnosticsNode, name| {
+        node.properties()
+            .iter()
+            .map(|entry| entry.to_json(options, &()))
+            .find(|entry| entry["name"] == name)
+            .map(|entry| entry["description"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(snapshot.to_json(options, &())["widgetRuntimeType"], "Table");
+    assert!(
+        property(&snapshot, "renderObject").is_some_and(|name| name.starts_with("RenderTable#"))
+    );
+    assert_eq!(property(&snapshot, "columns").as_deref(), Some("3"));
+    assert_eq!(property(&snapshot, "rows").as_deref(), Some("3"));
+    assert_eq!(snapshot.children().len(), labels.len());
+
+    let mounted = tree.children(element).unwrap();
+    assert_eq!(mounted.len(), labels.len());
+    let mut ids = std::collections::HashSet::new();
+    for (index, (&label, node)) in labels.iter().zip(snapshot.children()).enumerate() {
+        assert_eq!(node.to_json(options, &())["widgetRuntimeType"], "Text");
+        assert_eq!(property(node, "text").as_deref(), Some(label));
+        assert_eq!(
+            property(node, "softWrap").as_deref(),
+            Some("wrapping at box width")
+        );
+        assert_eq!(property(node, "maxLines").as_deref(), Some("unlimited"));
+        let renderer = property(node, "renderObject").unwrap();
+        assert!(renderer.starts_with("RenderParagraph#"));
+        assert!(
+            ids.insert(renderer),
+            "diagnostics must not alias two real cell renderers"
+        );
+        let cell = tree.element_bounds(mounted[index]).unwrap();
+        if pinned_font {
+            let column = index % 3;
+            let row = index / 3;
+            assert_eq!(
+                cell,
+                incular_core::Rect::from_origin_size(
+                    incular_core::Offset::new([0., 248., 524.][column], row as f32 * 14.),
+                    Size::new([248., 276., 276.][column], 14.),
+                )
+            );
+        }
+        assert!(cell.size.height > 0.);
+        if index % 3 != 0 {
+            let previous = tree.element_bounds(mounted[index - 1]).unwrap();
+            assert!(cell.origin.x > previous.origin.x);
+            assert_eq!(cell.origin.y, previous.origin.y);
+        } else if index > 0 {
+            let previous = tree.element_bounds(mounted[index - 3]).unwrap();
+            assert_eq!(cell.origin.x, previous.origin.x);
+            assert!(cell.origin.y > previous.origin.y);
+        }
+    }
+    tree.verify_invariants().unwrap();
+}
