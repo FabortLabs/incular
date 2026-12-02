@@ -25,8 +25,8 @@ and stays on one line under the max-width transform. The separate
 [engine comparison](upstream-long-word-wrap.md) verifies the
 unbreakable-word fallback. See the later direct [paragraph intrinsic check](#paragraph-intrinsic-flow)
 for the assertion in :563. A direct
-painter still runs at zero area; :584 is partial because the original
-uses an empty paragraph's draw call, not a custom painter.
+painter still runs at zero area. The original empty-paragraph draw
+boundary is compared separately below.
 
 ## Childless and zero-area constraints proxies
 
@@ -49,6 +49,22 @@ empty label restores the preset name. Formatting does not execute the
 callback; layout invokes it independently. The exact original, 19
 focused native checks, and the default-feature-free public facade build
 passed.
+
+## Empty paragraphs and zero-area clipping
+
+Pinned `rendering/box_test.dart:584` passed unchanged. The authored
+`zero_area_paragraph_clip_test.dart` repeats its empty paragraph in a
+100×100 mounted capture. Flutter records a paragraph draw, and Incular
+does not allocate a glyph run for an empty string. Neither draws ink.
+This is a paired command-level difference, not a visible mismatch.
+
+The authored positive control puts nonempty text at the top-left of the
+same 0×0 box, allowing the paragraph to size itself. Both captures show
+magenta ink outside the box with `Clip.none`, and none with a hard clip.
+The two 100×100 Incular wgpu captures with no visible ink are byte-for-byte
+white. The native recording has glyph commands in the unclipped nonempty
+case. Neither implementation reports overflow at zero area. This tests
+clip policy and visible ink, not cross-renderer glyph-mask equality.
 
 ## Directional overflow placement
 

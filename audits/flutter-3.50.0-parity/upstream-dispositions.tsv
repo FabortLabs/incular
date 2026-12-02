@@ -1426,7 +1426,7 @@ packages/flutter/test/rendering/box_test.dart	407	UnconstrainedBox expands to fi
 packages/flutter/test/rendering/box_test.dart	482	throws if the resulting constraints are not normalized	paired-match	upstream-constraints-transform.md
 packages/flutter/test/rendering/box_test.dart	499	overflow is reported when insufficient size is given and clipBehavior is Clip.none	paired-match	upstream-constraints-transform.md
 packages/flutter/test/rendering/box_test.dart	563	handles flow layout	paired-match	upstream-constraints-transform.md#paragraph-intrinsic-flow
-packages/flutter/test/rendering/box_test.dart	584	paints even when its size is empty	partial-match	upstream-constraints-transform.md
+packages/flutter/test/rendering/box_test.dart	584	paints even when its size is empty	paired-mismatch	upstream-constraints-transform.md#empty-paragraphs-and-zero-area-clipping
 packages/flutter/test/widgets/basic_test.dart	1044	does not crash at zero area	paired-match	upstream-constraints-transform.md#childless-and-zero-area-constraints-proxies
 packages/flutter/test/widgets/basic_test.dart	1078	ConstraintsTransformBox does not crash at zero area	paired-match	upstream-constraints-transform.md#childless-and-zero-area-constraints-proxies
 packages/flutter/test/rendering/box_test.dart	856	BoxHitTestResult wrapping HitTestResult	paired-match	upstream-hit-transforms.md
