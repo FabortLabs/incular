@@ -483,6 +483,7 @@ pub(crate) enum RenderFeatureState {
     TwoDimensional(Box<RenderTwoDimensionalState>),
     TableBorder(Box<RenderTableBorderState>),
     Flow(Vec<RenderObjectId>),
+    Slotted(Vec<RenderObjectId>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -499,6 +500,7 @@ enum FeatureClass {
     TwoDimensional,
     TableBorder,
     Flow,
+    Slotted,
 }
 
 impl RenderFeatureState {
@@ -517,6 +519,9 @@ impl RenderFeatureState {
             RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Flow(_),
             } => FeatureClass::Flow,
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
+            } => FeatureClass::Slotted,
             RenderKind::Table {
                 border: Some(border),
                 ..
@@ -541,6 +546,7 @@ impl RenderFeatureState {
             Self::TwoDimensional(_) => FeatureClass::TwoDimensional,
             Self::TableBorder(_) => FeatureClass::TableBorder,
             Self::Flow(_) => FeatureClass::Flow,
+            Self::Slotted(_) => FeatureClass::Slotted,
         }
     }
 
@@ -579,6 +585,7 @@ impl RenderFeatureState {
                 FeatureClass::TwoDimensional => Self::TwoDimensional(Box::default()),
                 FeatureClass::TableBorder => Self::TableBorder(Box::default()),
                 FeatureClass::Flow => Self::Flow(Vec::new()),
+                FeatureClass::Slotted => Self::Slotted(Vec::new()),
             },
         }
     }
@@ -632,6 +639,7 @@ impl FeatureClass {
             Self::TwoDimensional => "two-dimensional",
             Self::TableBorder => "table-border",
             Self::Flow => "flow",
+            Self::Slotted => "slotted",
         }
     }
 }
@@ -843,6 +851,13 @@ impl RenderNode {
     pub(crate) fn flow_paint_order(&self) -> Option<&[RenderObjectId]> {
         match &self.object.feature {
             RenderFeatureState::Flow(order) => Some(order),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn ordered_paint_children(&self) -> Option<&[RenderObjectId]> {
+        match &self.object.feature {
+            RenderFeatureState::Flow(order) | RenderFeatureState::Slotted(order) => Some(order),
             _ => None,
         }
     }

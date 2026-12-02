@@ -1978,6 +1978,16 @@ impl WidgetTree {
                 // when every child keeps its identity and position.
                 self.sync_render_children(id);
             }
+        } else if matches!(
+            widget.kind(),
+            WidgetKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
+                ..
+            }
+        ) {
+            // The delegate can change the paint subset or order with exactly
+            // the same mounted children.
+            self.sync_render_children(id);
         }
         self.sync_raw_input_state(id);
         #[cfg(feature = "devtools")]
@@ -4591,6 +4601,25 @@ impl WidgetTree {
                 }
                 node.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT);
             }
+            if matches!(node.object.feature, crate::render_object::RenderFeatureState::Slotted(_)) {
+                let kind = node.object.shared_kind();
+                if let (
+                    RenderKind::CustomLayout {
+                        delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(slotted),
+                    },
+                    crate::render_object::RenderFeatureState::Slotted(order),
+                ) = (&*kind, &mut node.object.feature)
+                {
+                    order.clear();
+                    if let Some(slots) = slotted.paint_order() {
+                        order.extend(
+                            slots.iter().filter_map(|&index| render_children.get(index).copied()),
+                        );
+                    } else {
+                        order.extend_from_slice(&render_children);
+                    }
+                }
+            }
             changed
         };
         if children_changed {
@@ -4628,7 +4657,7 @@ impl WidgetTree {
         };
         let mut child_layers = if let Some(order) = self
             .render_live(render, "mounted render must remain live")
-            .flow_paint_order()
+            .ordered_paint_children()
         {
             order
                 .iter()

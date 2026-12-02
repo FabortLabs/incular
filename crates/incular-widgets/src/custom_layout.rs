@@ -308,6 +308,7 @@ pub enum CustomLayoutDelegate {
     Single(DelegateCell<dyn SingleChildLayoutDelegate>),
     Multi(DelegateCell<dyn MultiChildLayoutDelegate>),
     Flow(FlowRenderDelegate),
+    Slotted(crate::slotted_layout::SlottedLayout),
     /// A single child laid out first under the box's constraints; the box
     /// then takes its size and the child's offset from the child's size.
     ChildSized(ChildSizedLayout),
@@ -417,6 +418,7 @@ impl CustomLayoutDelegate {
             Self::Single(_) => "CustomSingleChildLayout",
             Self::Multi(_) => "CustomMultiChildLayout",
             Self::Flow(_) => "Flow",
+            Self::Slotted(_) => "SlottedRenderObjectWidget",
             Self::ChildSized(_) => "ChildSizedLayout",
         }
     }

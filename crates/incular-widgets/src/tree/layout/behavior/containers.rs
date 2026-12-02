@@ -926,7 +926,14 @@ impl WidgetTree {
         &self,
         callback: impl FnOnce() -> T,
     ) -> Result<T, TreeError> {
-        if !self.preview_layout_active {
+        Self::run_preview_layout_callback(self.preview_layout_active, callback)
+    }
+
+    fn run_preview_layout_callback<T>(
+        preview_layout_active: bool,
+        callback: impl FnOnce() -> T,
+    ) -> Result<T, TreeError> {
+        if !preview_layout_active {
             return Ok(callback());
         }
         // Contain preview code, never the tree's own mutation or assertions.
@@ -1052,6 +1059,27 @@ impl WidgetTree {
                         "delegate did not lay out {} child slot(s): {missing:?}",
                         missing.len()
                     ),
+                })?;
+                Ok((size, offsets.into_iter().collect()))
+            }
+            CustomLayoutDelegate::Slotted(layout) => {
+                let mut child_error = None;
+                let result = Self::run_preview_layout_callback(self.preview_layout_active, || {
+                    layout.perform(constraints, children.len(), &mut |index, limits| {
+                        let child = children[index];
+                        if let Err(error) = self.layout_render(child, limits) {
+                            child_error.get_or_insert(error);
+                            return Size::ZERO;
+                        }
+                        self.render_live(child, "slotted child remains live").size
+                    })
+                })?;
+                if let Some(error) = child_error {
+                    return Err(error);
+                }
+                let (size, offsets) = result.map_err(|index| TreeError::InvalidWidgetConfiguration {
+                    widget: "SlottedRenderObjectWidget",
+                    reason: format!("layout did not measure its mounted child at index {index}"),
                 })?;
                 Ok((size, offsets.into_iter().collect()))
             }

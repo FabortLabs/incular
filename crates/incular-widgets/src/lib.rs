@@ -45,6 +45,7 @@ mod content_insertion;
 mod clipboard_status;
 mod context_menu;
 mod custom_layout;
+mod slotted_layout;
 #[cfg(feature = "devtools")]
 #[doc(hidden)]
 pub mod devtools;
@@ -252,6 +253,9 @@ pub use custom_layout::{
     FlowPaintingContext, IgnoreBaseline, LayoutChildError, LayoutChildId, LayoutId, LayoutRelayout, MissingLayoutChild,
     MultiChildLayoutContext, MultiChildLayoutDelegate, PositionedDirectional,
     SingleChildLayoutDelegate,
+};
+pub use slotted_layout::{
+    DuplicateRenderSlot, RepeatedSlotLayout, SlottedLayoutContext, SlottedRenderObjectWidget,
 };
 pub use dismissible::{DismissDirection, DismissUpdateDetails, Dismissible};
 pub use display_feature_sub_screen::DisplayFeatureSubScreen;

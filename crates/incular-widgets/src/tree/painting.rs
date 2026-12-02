@@ -92,7 +92,7 @@ pub(super) fn children_hidden_by_empty_extent(node: &RenderNode) -> bool {
 fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
     if children_hidden_by_empty_extent(node) {
         &[]
-    } else if let Some(order) = node.flow_paint_order().or_else(|| node.inline_visible_children()) {
+    } else if let Some(order) = node.ordered_paint_children().or_else(|| node.inline_visible_children()) {
         order
     } else if let Some(wheel) = node.wheel_state() {
         &wheel.front_facing_children

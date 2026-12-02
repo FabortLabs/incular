@@ -2288,6 +2288,7 @@ fn gesture_callbacks_eq(left: &GestureCallbacks, right: &GestureCallbacks) -> bo
 pub(crate) enum WidgetType {
     CustomSingleChildLayout,
     CustomMultiChildLayout,
+    SlottedRenderObjectWidget,
     Flow,
     LayoutId,
     Box,
@@ -2451,6 +2452,7 @@ impl WidgetType {
             Self::CustomSingleChildLayout => "CustomSingleChildLayout",
             Self::CustomMultiChildLayout => "CustomMultiChildLayout",
             Self::Flow => "Flow",
+            Self::SlottedRenderObjectWidget => "SlottedRenderObjectWidget",
             Self::LayoutId => "LayoutId",
             Self::Positioned => "Positioned",
             Self::IndexedStack => "IndexedStack",
@@ -2879,6 +2881,9 @@ impl WidgetKind {
                         WidgetType::CustomMultiChildLayout
                     }
                     crate::custom_layout::CustomLayoutDelegate::Flow(_) => WidgetType::Flow,
+                    crate::custom_layout::CustomLayoutDelegate::Slotted(_) => {
+                        WidgetType::SlottedRenderObjectWidget
+                    }
                     crate::custom_layout::CustomLayoutDelegate::ChildSized(_) => {
                         WidgetType::CustomSingleChildLayout
                     }
