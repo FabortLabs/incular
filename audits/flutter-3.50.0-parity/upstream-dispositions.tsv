@@ -8302,3 +8302,10 @@ packages/flutter/test/widgets/platform_view_test.dart	2555	AppKitView survives w
 packages/flutter/test/widgets/platform_view_test.dart	2586	Create AppKitView with params	paired-match	upstream-darwin-platform-view-hosts.md
 packages/flutter/test/widgets/platform_view_test.dart	2420	UiKitView has correct semantics	paired-match	upstream-darwin-platform-view-hosts.md#accessibility-after-host-creation
 packages/flutter/test/widgets/platform_view_test.dart	3296	AppKitView has correct semantics	paired-match	upstream-darwin-platform-view-hosts.md#accessibility-after-host-creation
+packages/flutter/test/widgets/radio_tester_test.dart	12	TestRadio renders and can be selected	paired-match	upstream-design-neutral-radio-tester.md
+packages/flutter/test/widgets/radio_tester_test.dart	36	TestRadio disabled cannot be selected	paired-match	upstream-design-neutral-radio-tester.md
+packages/flutter/test/widgets/radio_tester_test.dart	61	TestRadio provides correct semantics	paired-match	upstream-design-neutral-radio-tester.md
+packages/flutter/test/widgets/radio_tester_test.dart	100	TestRadio disabled provides correct semantics	paired-match	upstream-design-neutral-radio-tester.md
+packages/flutter/test/widgets/radio_tester_test.dart	117	TestRadio has correct size	paired-match	upstream-design-neutral-radio-tester.md
+packages/flutter/test/widgets/radio_tester_test.dart	128	TestRadio accepts an external FocusNode	paired-match	upstream-design-neutral-radio-tester.md
+packages/flutter/test/widgets/radio_tester_test.dart	145	TestRadioGroupRegistry registers and unregisters clients	paired-match	upstream-design-neutral-radio-tester.md

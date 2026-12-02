@@ -388,7 +388,21 @@ fn radio_fixture(values: &[(u32, bool)]) -> (Runtime, Signal<Option<u32>>) {
             Widget::from(
                 RawRadio::new(value, None)
                     .enabled(enabled)
-                    .builder(|_| Widget::box_(Size::new(25., 16.), Color::WHITE)),
+                    .mouse_cursor(incular_widgets::MouseCursor::Click)
+                    .builder(|state| {
+                        use incular_widgets::{Center, DecoratedBox, SizedBox};
+                        SizedBox::square(18.)
+                            .child(Center::new(
+                                DecoratedBox::new(SizedBox::square(10.))
+                                    .radius(5.)
+                                    .background(if state.selected {
+                                        Color::BLACK
+                                    } else {
+                                        Color::TRANSPARENT
+                                    }),
+                            ))
+                            .into()
+                    }),
             )
             .with_key(1 + index as u64)
         }))
@@ -413,6 +427,7 @@ fn radio_fixture(values: &[(u32, bool)]) -> (Runtime, Signal<Option<u32>>) {
     (runtime, selected)
 }
 
+/// radio_tester_test.dart:12, :36, :61, and :100.
 #[test]
 fn radio_group_control_updates_exclusive_semantics_and_a_disabled_tap_does_nothing() {
     use incular_semantics::SemanticAnnotationFlag;
@@ -460,6 +475,12 @@ fn radio_group_control_updates_exclusive_semantics_and_a_disabled_tap_does_nothi
     pick(&mut runtime, 1);
     assert_eq!(selected.get(), None);
     assert_eq!(inspect(&runtime), expected);
+    pick(&mut runtime, 2);
+    assert_eq!(selected.get(), Some(1));
+    assert_eq!(
+        inspect(&runtime),
+        [(Some(Unchecked), Some(false)), (Some(Checked), Some(true))]
+    );
 }
 
 #[test]
@@ -578,4 +599,54 @@ fn removing_a_radio_preserves_other_checked_nodes_and_drops_its_arrow_registrati
     radio_key(&mut runtime, Code::ArrowDown, false);
     assert_eq!(selected.get(), Some(1));
     assert!(nodes[1].has_focus());
+}
+
+/// radio_tester_test.dart:117: the design-neutral visual remains 18 × 18.
+#[test]
+fn raw_radio_keeps_the_custom_visual_extent_inside_a_controlled_group() {
+    let (runtime, selected) = radio_fixture(&[(0, true)]);
+    let element = runtime.tree().element_with_key(&1_u64.into()).unwrap();
+    assert_eq!(
+        runtime.tree().element_bounds(element).unwrap().size,
+        Size::new(18., 18.),
+    );
+    assert_eq!(selected.get(), None);
+}
+
+/// radio_tester_test.dart:128 and :145.
+#[test]
+fn a_custom_registry_gets_one_radio_client_and_releases_its_external_focus_node_on_unmount() {
+    use incular_widgets::{Center, MouseCursor, RadioGroupRegistry, SizedBox};
+
+    let registry = RadioGroupRegistry::new(None, |_: Option<u32>| {});
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(
+        Center::new(
+            RawRadio::new(0, None)
+                .group_registry(registry.clone())
+                .mouse_cursor(MouseCursor::Click)
+                .focus_node(focus.clone())
+                .builder(|_| SizedBox::square(18.).into()),
+        )
+        .into(),
+    )
+    .unwrap();
+    pump(&mut runtime);
+    let clients = registry.registered_clients();
+    let [client] = clients.as_slice() else {
+        panic!("exactly one retained client, got {}", clients.len());
+    };
+    assert_eq!(client.radio_value, 0);
+    assert_eq!(client.focus_node, focus);
+    focus.request_focus();
+    pump(&mut runtime);
+    assert!(focus.has_primary_focus());
+
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, Center::new(SizedBox::shrink()).into())
+        .unwrap();
+    pump(&mut runtime);
+    assert!(registry.registered_clients().is_empty());
+    assert!(!focus.has_focus());
 }
