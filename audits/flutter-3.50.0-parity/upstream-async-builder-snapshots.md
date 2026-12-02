@@ -92,8 +92,11 @@ the same future does not replay the error. Replacing the future or
 unmounting the builder revokes pending observation, even if its old
 descriptor is retained by the caller. An already-completed future
 reports at attachment, and an observer panic is reported without
-blocking another builder observing that future.
+blocking another builder observing that future. Two children mounted
+from one cloned descriptor hold independent bindings: each receives its
+own event while mounted, and removing one does not cancel the other.
+Before the mount-scope repair the two children reported only once.
 
 This is a paired mismatch: the Rust hook does not rethrow through a
 process-wide switch or a Dart asynchronous error zone. It is disabled
-in release builds. The three focused async targets passed 32 tests.
+in release builds. The three focused async targets passed 33 tests.

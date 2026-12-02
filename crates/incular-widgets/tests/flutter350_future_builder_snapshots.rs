@@ -320,3 +320,35 @@ fn a_panicking_debug_observer_does_not_block_the_other_builders() {
         Some(&Snapshot::with_error(ConnectionState::Done, "bad"))
     );
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn cloned_descriptors_observe_once_per_mount_and_unmount_independently() {
+    use incular_widgets::Stack;
+
+    for keep_both in [true, false] {
+        let (future, finish) = Future::pending();
+        let snapshots = Snapshots::default();
+        let errors = DebugErrors::default();
+        let descriptor = observed_future(future, &snapshots, &errors);
+        let a = descriptor.clone().with_key("first");
+        let b = descriptor.with_key("second");
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(Stack::new([a, b.clone()]).into()).unwrap();
+        let bounds = Constraints::tight(Size::new(100., 100.));
+        tree.layout(bounds).unwrap();
+        if !keep_both {
+            tree.update(root, Stack::new([b]).into()).unwrap();
+            tree.layout(bounds).unwrap();
+        }
+
+        assert!(finish.complete_error("bad"));
+        assert_eq!(errors.borrow().len(), if keep_both { 2 } else { 1 });
+        assert!(
+            errors
+                .borrow()
+                .iter()
+                .all(|(error, trace)| *error == "bad" && trace.is_empty())
+        );
+    }
+}

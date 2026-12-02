@@ -619,20 +619,19 @@ impl<T: Clone + 'static, E: Clone + 'static> FutureBuilderState<T, E> {
 impl<T: Clone + 'static, E: Clone + 'static> From<FutureBuilder<T, E>> for Widget {
     fn from(value: FutureBuilder<T, E>) -> Self {
         let config = Rc::new(value);
-        Widget::retained_builder(
+        Widget::mount_scoped_builder(
             |_| FutureBuilderState::<T, E> {
                 future: RefCell::new(None),
                 snapshot: RefCell::new(None),
                 #[cfg(debug_assertions)]
                 debug_binding: RefCell::new(None),
             },
-            move |state, context, _| {
+            move |state, context| {
                 let snapshot = state.snapshot(&config);
                 #[cfg(debug_assertions)]
                 state.bind_debug_error(&config);
                 (config.builder)(context, &snapshot)
             },
-            false,
         )
     }
 }
