@@ -38,12 +38,24 @@ pub struct FlutterRouteSubscription {
     _observer: Rc<RouteObserver>,
 }
 
-#[derive(Default)]
-pub(crate) struct FlutterRouteObservers {
-    observers: RefCell<Vec<Weak<RouteObserver>>>,
+/// Cloneable route registration handle usable by a running observer.
+#[derive(Clone, Default)]
+pub struct FlutterRouteObservers {
+    observers: Rc<RefCell<Vec<Weak<RouteObserver>>>>,
 }
 
 impl FlutterRouteObservers {
+    /// Registers an asynchronous observer for later route pushes.
+    pub fn observe<F>(
+        &self,
+        observer: impl Fn(RouteInformation) -> F + 'static,
+    ) -> FlutterRouteSubscription
+    where
+        F: Future<Output = bool> + 'static,
+    {
+        self.add(move |route| Box::pin(observer(route)))
+    }
+
     fn add(
         &self,
         callback: impl Fn(RouteInformation) -> RouteFuture + 'static,
@@ -101,6 +113,12 @@ impl FlutterRouteObservers {
 }
 
 impl Application {
+    /// Returns a registration handle independent of the mutable host.
+    #[must_use]
+    pub fn flutter_route_observers(&self) -> FlutterRouteObservers {
+        self.flutter_route_observers.clone()
+    }
+
     /// Observes incoming platform routes. Listeners run in registration order
     /// until one claims the route, and may resolve asynchronously.
     pub fn observe_flutter_route_information<F>(
@@ -110,8 +128,7 @@ impl Application {
     where
         F: Future<Output = bool> + 'static,
     {
-        self.flutter_route_observers
-            .add(move |route| Box::pin(observer(route)))
+        self.flutter_route_observers.observe(observer)
     }
 
     /// Observes the URI's legacy path, query, and fragment instead of the

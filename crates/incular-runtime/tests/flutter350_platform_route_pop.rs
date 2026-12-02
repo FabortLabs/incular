@@ -315,3 +315,65 @@ fn a_flutter_pop_route_packet_updates_the_explicit_root_router_on_the_next_frame
     assert!(!painted.contains("initial"));
     assert!(painted.contains("popped"));
 }
+
+#[test]
+fn pop_observers_registered_inside_a_platform_dispatch_wait_for_the_next_pop() {
+    use incular_widgets::{BackGestureObserver, add_back_gesture_observer};
+
+    struct Pop<F>(F);
+    impl<F: Fn() -> bool> BackGestureObserver for Pop<F> {
+        fn handle_pop_route(&self) -> bool {
+            (self.0)()
+        }
+    }
+
+    let mut app = fixture();
+    let window = app.primary_window();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let late = Rc::new(RefCell::new(None));
+    let early = add_back_gesture_observer(Pop({
+        let log = log.clone();
+        let late = late.clone();
+        move || {
+            log.borrow_mut().push("early");
+            if late.borrow().is_none() {
+                let log = log.clone();
+                late.replace(Some(add_back_gesture_observer(Pop(move || {
+                    log.borrow_mut().push("late");
+                    false
+                }))));
+            }
+            true
+        }
+    }));
+    let calls = Calls::default();
+    let send = |app: &mut Application| {
+        let reply = pollster::block_on(app.handle_flutter_navigation_message(
+            window,
+            "flutter/navigation",
+            &pop_packet(),
+            Messenger {
+                calls: calls.clone(),
+                reply_ready: Rc::new(Cell::new(true)),
+                fails: false,
+            },
+            |_| panic!("a synchronous host reply needs no deferred task"),
+        ))
+        .unwrap()
+        .unwrap();
+        JsonMethodCodec::decode_envelope(&reply)
+            .unwrap()
+            .as_bool()
+            .unwrap()
+    };
+    assert!(send(&mut app));
+    assert_eq!(log.take(), ["early"]);
+    assert!(send(&mut app));
+    assert_eq!(log.take(), ["late", "early"]);
+    assert!(calls.borrow().is_empty());
+    drop(early);
+    drop(late.take());
+    assert!(!send(&mut app));
+    assert!(log.borrow().is_empty());
+    assert_host_pop(&calls);
+}

@@ -147,8 +147,8 @@ pub use flutter_app_exit::{
 };
 pub use flutter_keyboard_state::{FlutterKeyboardState, FlutterKeyboardSyncError};
 pub use flutter_lifecycle::{
-    AppLifecycleBinding, AppLifecycleCallback, AppLifecycleError, AppLifecycleState,
-    AppLifecycleStateChange,
+    AppLifecycleBinding, AppLifecycleCallback, AppLifecycleError, AppLifecycleObservers,
+    AppLifecycleState, AppLifecycleStateChange, AppLifecycleSubscription,
 };
 pub use flutter_lifecycle_listener::{
     AppExitRequestCallback, AppLifecycleListener, AppLifecycleListenerOptions,

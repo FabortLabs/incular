@@ -122,6 +122,46 @@ struct LifecycleObservers {
     next_id: u64,
 }
 
+impl LifecycleObservers {
+    fn insert(&mut self, callback: impl FnMut(AppLifecycleStateChange) + 'static) -> u64 {
+        let id = self.next_id;
+        self.next_id = id
+            .checked_add(1)
+            .expect("application lifecycle observer ids exhausted");
+        self.callbacks.insert(id, Rc::new(RefCell::new(callback)));
+        id
+    }
+}
+
+/// Registration access independent of the mutable lifecycle binding.
+#[derive(Clone)]
+pub struct AppLifecycleObservers(Weak<RefCell<LifecycleObservers>>);
+
+/// A lifecycle listener that unregisters when dropped.
+#[must_use = "retain the subscription to receive lifecycle events"]
+pub struct AppLifecycleSubscription {
+    _registration: LifecycleRegistration,
+}
+
+impl AppLifecycleObservers {
+    /// Adds a listener for later events. Returns None after the binding
+    /// has been dropped; this handle does not keep it alive.
+    #[must_use]
+    pub fn observe(
+        &self,
+        callback: impl FnMut(AppLifecycleStateChange) + 'static,
+    ) -> Option<AppLifecycleSubscription> {
+        let observers = self.0.upgrade()?;
+        let id = observers.borrow_mut().insert(callback);
+        Some(AppLifecycleSubscription {
+            _registration: LifecycleRegistration {
+                observers: self.0.clone(),
+                id,
+            },
+        })
+    }
+}
+
 pub(crate) struct LifecycleRegistration {
     observers: Weak<RefCell<LifecycleObservers>>,
     id: u64,
@@ -180,16 +220,14 @@ impl AppLifecycleBinding {
         Ok(true)
     }
 
+    /// Returns an observer handle that can be used from another callback.
+    #[must_use]
+    pub fn observers(&self) -> AppLifecycleObservers {
+        AppLifecycleObservers(Rc::downgrade(self.observers.get_or_init(Rc::default)))
+    }
+
     pub fn add_observer(&mut self, callback: impl FnMut(AppLifecycleStateChange) + 'static) -> u64 {
-        let mut observers = self.observers.get_or_init(Rc::default).borrow_mut();
-        let id = observers.next_id;
-        observers.next_id = id
-            .checked_add(1)
-            .expect("application lifecycle observer ids exhausted");
-        observers
-            .callbacks
-            .insert(id, Rc::new(RefCell::new(callback)));
-        id
+        self.observers.get_or_init(Rc::default).borrow_mut().insert(callback)
     }
 
     pub fn remove_observer(&mut self, id: u64) -> bool {

@@ -23,7 +23,7 @@ mod flutter_app_exit;
 mod flutter_key_transit;
 mod flutter_navigation;
 pub use flutter_navigation::{
-    FlutterNavigationTask, FlutterRouteMessageError, FlutterRouteSubscription,
+    FlutterNavigationTask, FlutterRouteMessageError, FlutterRouteObservers, FlutterRouteSubscription,
 };
 mod flutter_restoration_binding;
 mod flutter_text_input;

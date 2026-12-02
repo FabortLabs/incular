@@ -200,3 +200,42 @@ fn a_paused_root_defers_its_own_redraw_without_blocking_another_live_root() {
     pump(&mut paused, deadline);
     assert!(!paused.frame_requested());
 }
+
+#[test]
+fn lifecycle_registration_during_delivery_starts_with_the_next_state() {
+    let mut runtime = fixture();
+    let observers = runtime.flutter_lifecycle_observers();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let late = Rc::new(RefCell::new(None));
+    let early = observers
+        .observe({
+            let observers = observers.clone();
+            let log = log.clone();
+            let late = late.clone();
+            move |event| {
+                log.borrow_mut().push(("early", event.current));
+                if late.borrow().is_none() {
+                    let log = log.clone();
+                    late.replace(Some(
+                        observers
+                            .observe(move |event| {
+                                log.borrow_mut().push(("late", event.current));
+                            })
+                            .unwrap(),
+                    ));
+                }
+            }
+        })
+        .unwrap();
+
+    deliver(&mut runtime, Resumed);
+    assert_eq!(log.take(), [("early", Resumed)]);
+    deliver(&mut runtime, Inactive);
+    assert_eq!(log.take(), [("early", Inactive), ("late", Inactive)]);
+    drop(early);
+    drop(late.take());
+    deliver(&mut runtime, Resumed);
+    assert!(log.borrow().is_empty());
+    drop(runtime);
+    assert!(observers.observe(|_| {}).is_none());
+}

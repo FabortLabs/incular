@@ -118,3 +118,40 @@ fn unrelated_platform_calls_are_not_consumed_and_the_default_is_exit() {
     );
     assert!(!app.should_exit());
 }
+
+#[test]
+fn registering_during_an_exit_query_cannot_change_that_querys_snapshot() {
+    let app = fixture();
+    let observers = app.flutter_app_exit_observers();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let late = Rc::new(RefCell::new(None));
+    let early = observers.add_observer({
+        let observers = observers.clone();
+        let log = log.clone();
+        let late = late.clone();
+        move || {
+            let observers = observers.clone();
+            let log = log.clone();
+            let late = late.clone();
+            async move {
+                log.borrow_mut().push("early");
+                if late.borrow().is_none() {
+                    let log = log.clone();
+                    late.replace(Some(observers.add_observer(move || {
+                        log.borrow_mut().push("late");
+                        ready(AppExitResponse::Cancel)
+                    })));
+                }
+                AppExitResponse::Exit
+            }
+        }
+    });
+    assert_eq!(request(&app), json!({"response": "exit"}));
+    assert_eq!(log.take(), ["early"]);
+    assert_eq!(request(&app), json!({"response": "cancel"}));
+    assert_eq!(log.take(), ["early", "late"]);
+    drop(early);
+    drop(late.take());
+    assert_eq!(request(&app), json!({"response": "exit"}));
+    assert!(log.borrow().is_empty());
+}

@@ -1864,6 +1864,12 @@ impl Runtime {
         self.flutter_lifecycle.state()
     }
 
+    /// Returns lifecycle registration access that can be used during dispatch.
+    #[must_use]
+    pub fn flutter_lifecycle_observers(&self) -> incular_platform::AppLifecycleObservers {
+        self.flutter_lifecycle.observers()
+    }
+
     /// Registers a Flutter lifecycle observer, returning its removal ID.
     pub fn observe_flutter_lifecycle(
         &mut self,

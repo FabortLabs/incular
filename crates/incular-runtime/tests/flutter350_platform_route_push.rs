@@ -422,3 +422,53 @@ fn a_platform_history_bridge_only_claims_incoming_routes_while_the_provider_has_
     assert_eq!(provider.value().uri(), "mounted");
     assert_eq!(observations.borrow().len(), 1);
 }
+
+#[test]
+fn route_registration_inside_a_pending_callback_waits_for_the_next_push() {
+    let app = fixture();
+    let observers = app.flutter_route_observers();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let late = Rc::new(RefCell::new(None));
+    let early = observers.observe({
+        let observers = observers.clone();
+        let log = log.clone();
+        let late = late.clone();
+        move |route| {
+            let observers = observers.clone();
+            let log = log.clone();
+            let late = late.clone();
+            let mut yielded = false;
+            poll_fn(move |context| {
+                if !std::mem::replace(&mut yielded, true) {
+                    context.waker().wake_by_ref();
+                    return Poll::Pending;
+                }
+                log.borrow_mut()
+                    .push(("early", route.location().to_owned()));
+                if late.borrow().is_none() {
+                    let log = log.clone();
+                    late.replace(Some(observers.observe(move |route| {
+                        log.borrow_mut().push(("late", route.location().to_owned()));
+                        ready(true)
+                    })));
+                }
+                Poll::Ready(false)
+            })
+        }
+    });
+    assert!(!send(&app, "pushRoute", json!("/first")));
+    assert_eq!(log.take(), [("early", "/first".to_owned())]);
+    assert!(send(
+        &app,
+        "pushRouteInformation",
+        json!({"location": "/next"})
+    ));
+    assert_eq!(
+        log.take(),
+        [("early", "/next".to_owned()), ("late", "/next".to_owned())]
+    );
+    drop(early);
+    drop(late.take());
+    assert!(!send(&app, "pushRoute", json!("/after")));
+    assert!(log.borrow().is_empty());
+}
