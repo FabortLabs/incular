@@ -143,6 +143,33 @@ impl<T> TwoDimensionalChildDelegate<T> {
         column_count: usize,
         builder: impl Fn(ChildVicinity) -> Option<T> + 'static,
     ) -> Self {
+        Self::from_source(
+            row_count,
+            column_count,
+            builder,
+            "TwoDimensionalChildBuilderDelegate",
+        )
+    }
+
+    fn from_source(
+        row_count: usize,
+        column_count: usize,
+        builder: impl Fn(ChildVicinity) -> Option<T> + 'static,
+        _allocation_class: &'static str,
+    ) -> Self {
+        #[cfg(debug_assertions)]
+        let builder = {
+            let lifetime = incular_core::memory::allocations::ObjectLifetime::new(
+                "widgets",
+                _allocation_class,
+            );
+            // Keep the identity on the existing shared source, so cloning a
+            // descriptor does not allocate or independently dispose it.
+            move |vicinity| {
+                let _lifetime = &lifetime;
+                builder(vicinity)
+            }
+        };
         Self {
             row_count,
             column_count,
@@ -201,11 +228,16 @@ impl<T> TwoDimensionalChildDelegate<T> {
         let row_count = rows.len();
         let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
         let cells = rows.clone();
-        let mut delegate = Self::new(row_count, column_count, move |vicinity| {
-            cells.get(vicinity.y_index)
-                .and_then(|row| row.get(vicinity.x_index))
-                .cloned()
-        });
+        let mut delegate = Self::from_source(
+            row_count,
+            column_count,
+            move |vicinity| {
+                cells.get(vicinity.y_index)
+                    .and_then(|row| row.get(vicinity.x_index))
+                    .cloned()
+            },
+            "TwoDimensionalChildListDelegate",
+        );
         delegate.eager_rows = Some(rows);
         delegate
     }

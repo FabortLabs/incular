@@ -8617,3 +8617,5 @@ packages/flutter/test/widgets/baseline_test.dart	70	ListTile caches baseline	pai
 packages/flutter/test/widgets/app_lifecycle_listener_test.dart	63	Default Diagnostics	paired-mismatch	upstream-full-app-lifecycle.md#a-disposable-application-listener
 packages/flutter/test/widgets/app_lifecycle_listener_test.dart	73	Diagnostics	paired-mismatch	upstream-full-app-lifecycle.md#a-disposable-application-listener
 packages/flutter/test/widgets/app_lifecycle_listener_test.dart	240	AppLifecycleListener dispatches memory events	paired-match	upstream-full-app-lifecycle.md#a-disposable-application-listener
+packages/flutter/test/widgets/scroll_delegate_test.dart	10	TwoDimensionalChildBuilderDelegate dispatches memory events	paired-match	upstream-two-dimensional-delegate-allocations.md
+packages/flutter/test/widgets/scroll_delegate_test.dart	20	TwoDimensionalChildListDelegate dispatches memory events	paired-match	upstream-two-dimensional-delegate-allocations.md
