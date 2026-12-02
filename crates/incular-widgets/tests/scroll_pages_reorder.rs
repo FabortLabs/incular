@@ -812,64 +812,70 @@ fn sliver_reorderable_list_reorder_permutes_identity() {
 
 #[test]
 fn sliver_reorderable_list_extents_and_replacement() {
-    // Fixed, per-index, and prototype extents all resolve; the last setter
-    // wins and the others clear.
-    for list in [
-        SliverReorderableList::new(3, |_| Widget::box_(Size::new(80., 40.), Color::WHITE))
-            .item_extent(50.),
-        SliverReorderableList::new(3, |_| Widget::box_(Size::new(80., 40.), Color::WHITE))
-            .item_extent_builder(|index| 40. + index as f32 * 10.),
-        SliverReorderableList::new(3, |_| Widget::box_(Size::new(80., 40.), Color::WHITE))
-            .prototype_item(Widget::box_(Size::new(80., 60.), Color::WHITE).with_key("prototype")),
+    let row_key = |index: usize| incular_widgets::internal::Key::Value(850_100 + index as u64);
+    let row = move |index| Widget::box_(Size::new(80., 40.), Color::WHITE).with_key(row_key(index));
+    let rows = |tree: &WidgetTree| {
+        (0..5)
+            .filter_map(|index| tree.element_with_key(&row_key(index)))
+            .collect::<Vec<_>>()
+    };
+    // Probe the actual rows, not the viewport children that also contain
+    // the prototype measurement subtree.
+    for (list, heights) in [
+        (
+            SliverReorderableList::new(3, row).item_extent(50.),
+            [50., 50., 50.],
+        ),
+        (
+            SliverReorderableList::new(3, row)
+                .item_extent_builder(|index| 40. + index as f32 * 10.),
+            [40., 50., 60.],
+        ),
+        (
+            SliverReorderableList::new(3, row).prototype_item(
+                Widget::box_(Size::new(80., 60.), Color::WHITE).with_key("prototype"),
+            ),
+            [60., 60., 60.],
+        ),
     ] {
         let mut tree = WidgetTree::new();
-        let root = tree
-            .mount(CustomScrollView::new(vec![Box::new(list) as Box<dyn Sliver>]).into())
-            .expect("mount");
+        tree.mount(CustomScrollView::new(vec![Box::new(list) as Box<dyn Sliver>]).into())
+            .unwrap();
         tree.layout(Constraints::tight(Size::new(100., 300.)))
-            .expect("layout");
-        let prototype = tree.element_with_key(&"prototype".into());
-        assert_eq!(
-            tree.children(root)
-                .expect("items")
-                .iter()
-                .filter(|&&child| Some(child) != prototype)
-                .count(),
-            3,
-        );
+            .unwrap();
+        let items = rows(&tree);
+        assert_eq!(items.len(), 3);
+        let mut top = 0.;
+        for (item, height) in items.into_iter().zip(heights) {
+            let bounds = tree.element_bounds(item).unwrap();
+            assert_eq!(bounds.origin.y, top);
+            assert_eq!(bounds.size.height, height);
+            top += height;
+        }
     }
     // Controller replacement swaps the attached order source.
     let first = SliverReorderController::new(3);
     let second = SliverReorderController::new(2);
-    let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            CustomScrollView::new(vec![Box::new(
-                SliverReorderableList::new(3, |_| Widget::box_(Size::new(80., 40.), Color::WHITE))
-                    .controller(first.clone()),
-            ) as Box<dyn Sliver>])
-            .into(),
-        )
-        .expect("mount");
-    tree.layout(Constraints::tight(Size::new(100., 300.)))
-        .expect("layout");
-    assert_eq!(tree.children(root).expect("items").len(), 3);
-    tree.update(
-        root,
+    let scene = |controller: &SliverReorderController| {
         CustomScrollView::new(vec![Box::new(
-            SliverReorderableList::new(3, |_| Widget::box_(Size::new(80., 40.), Color::WHITE))
-                .controller(second.clone()),
+            SliverReorderableList::new(3, row).controller(controller.clone()),
         ) as Box<dyn Sliver>])
-        .into(),
-    )
-    .expect("update");
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(&first)).unwrap();
     tree.layout(Constraints::tight(Size::new(100., 300.)))
-        .expect("layout");
-    assert_eq!(tree.children(root).expect("items").len(), 2);
+        .unwrap();
+    assert_eq!(rows(&tree).len(), 3);
+    tree.update(root, scene(&second)).unwrap();
+    tree.layout(Constraints::tight(Size::new(100., 300.)))
+        .unwrap();
+    let retained = rows(&tree);
+    assert_eq!(retained.len(), 2);
     first.set_item_count(5);
     tree.layout(Constraints::tight(Size::new(100., 300.)))
-        .expect("layout");
-    assert_eq!(tree.children(root).expect("items").len(), 2);
+        .unwrap();
+    assert_eq!(rows(&tree), retained);
 }
 
 #[test]

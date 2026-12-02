@@ -24,3 +24,18 @@ behavior.
 Verification: one pinned original, one authored Flutter pointer probe,
 ten native reorder tests, nineteen neighboring scroll/page/reorder tests,
 and all five live-varied-list tests.
+
+## Measure rows rather than prototype wrappers
+
+The older `scroll_pages_reorder` target reported one extra child in
+the prototype case. It was counting a viewport child that belongs to
+the prototype measurement subtree, not a fourth rendered row. Locate
+the three actual keyed rows and assert their exact top offsets and
+heights for fixed, variable, and prototype extents. The controller
+handoff checks that the replacement's two rows remain mounted after
+the old controller changes its count.
+
+All 19 focused native checks now pass. The three unchanged Flutter
+extent registrations at :1341, :1444 and :2000 also passed on recheck.
+The earlier coverage entries stand; this is a native test correction,
+not a production layout change.
