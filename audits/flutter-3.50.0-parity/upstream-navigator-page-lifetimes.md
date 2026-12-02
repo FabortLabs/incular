@@ -57,6 +57,15 @@ All 26 focused native page tests passed.
 
 ## Live secondary animations and pageless results
 
+The transactional outlet tests distinguish a recovered app build error
+from an aborted frame. To exercise an abort, they rethrow the matching
+report through a scoped framework error handler; ordinary ErrorWidget
+recovery remains unchanged. The invalid-child checks inspect the
+generated-child error and its specific duplicate key instead of assuming
+it escapes layout unwrapped. Failed attempts preserve the committed
+focus and task state, and retry restores the original focus save. All
+107 focused RouteOutlet checks passed. No new upstream credit is added.
+
 The older outlet control for :4007 now checks actual paint and timing
 instead of assuming the middle page is complete on the first frame.
 Only the outgoing home and incoming top take part initially. At 30 ms

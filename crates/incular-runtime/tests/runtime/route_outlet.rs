@@ -13,6 +13,39 @@ use incular_widgets::{
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+fn expect_reported_builder_panic<T>(expected: &'static str, operation: impl FnOnce() -> T) {
+    use incular_core::FlutterError;
+    // The normal widget boundary reports and recovers. These tests need an
+    // aborted frame, so rethrow the selected report only in this operation.
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        FlutterError::with_error_handler(
+            move |details| {
+                if details.summary().to_string() == expected {
+                    std::panic::panic_any(expected);
+                }
+                FlutterError::present_error(details);
+            },
+            operation,
+        )
+    }));
+    let Err(error) = result else {
+        panic!("expected the reported builder failure to abort this frame: {expected}");
+    };
+    assert_eq!(error.downcast_ref::<&str>(), Some(&expected));
+}
+
+fn assert_route_duplicate_key(error: OutletError) {
+    use incular_widgets::internal::GeneratedChildIdentity;
+    let OutletError::Frame(TreeError::InvalidGeneratedChild {
+        child: GeneratedChildIdentity::LayoutBuilder,
+        source,
+        ..
+    }) = error else {
+        panic!("expected a generated route-child failure, got {error:?}");
+    };
+    assert!(matches!(*source, TreeError::DuplicateKey { key, .. } if key == Key::from(7_u64)));
+}
+
 fn assert_primary_route_scope(runtime: &Runtime) {
     let element = runtime.focused_element().expect("page scope has primary focus");
     let scope = runtime
@@ -1516,10 +1549,7 @@ fn outlet_rebuild_failure_consumes_nothing() {
         Err(error) => error,
         Ok(_) => panic!("duplicate keys must fail the rebuild"),
     };
-    assert!(
-        matches!(error, OutletError::Frame(TreeError::DuplicateKey { .. })),
-        "unexpected failure: {error:?}"
-    );
+    assert_route_duplicate_key(error);
     // Nothing consumed at the integration level: A still active and bound,
     // and the bad route — alive in the navigator — was never bound. And
     // nothing disturbed at the tree level either: the failed update never
@@ -1608,10 +1638,7 @@ fn outlet_failed_attempt_causes_no_side_effects() {
         Constraints::tight(Size::new(200., 200.)),
     )
     .expect_err("duplicate keys fail the rebuild");
-    assert!(matches!(
-        error,
-        OutletError::Frame(TreeError::DuplicateKey { .. })
-    ));
+    assert_route_duplicate_key(error);
     // Exact fallout: one drive (begin ran, reconcile did not), A's binding
     // untouched, the offender unbound, focus unmoved, and the task still
     // completes through the real scheduler afterwards.
@@ -1666,15 +1693,13 @@ fn outlet_frame_panic_retries_without_overwriting_save() {
     ));
     let rb = navigator.current().expect("route B").id;
     let outlet = harness.outlet.clone();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    expect_reported_builder_panic("builder boom", || {
         RouteOutlet::present_frame(
             &outlet,
             &mut harness.runtime,
             Constraints::tight(Size::new(200., 200.)),
         )
-    }));
-    let error = result.expect_err("builder panic unwinds the frame");
-    assert_eq!(error.downcast_ref::<&str>(), Some(&"builder boom"));
+    });
     // Exact post-failure state: the failed frame committed nothing — B is
     // alive but unbound — while established state holds.
     assert!(navigator.lifetime_of(rb).expect("B alive").is_live());
@@ -2232,14 +2257,13 @@ fn outlet_production_lifecycle_combined() {
         }))]),
     ));
     let outlet = outlet_outer.clone();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    expect_reported_builder_panic("combined boom", || {
         RouteOutlet::present_frame(
             &outlet,
             &mut runtime1,
             Constraints::tight(Size::new(200., 200.)),
         )
-    }));
-    result.expect_err("builder panic unwinds the frame");
+    });
     drop(outlet);
     present_outer_tree(&mut runtime1, &outlet_outer);
     tab_until(&mut runtime1, &node_d);
@@ -3682,14 +3706,13 @@ fn outlet_retry_keeps_original_save_despite_intervening_focus() {
         .presentation(RoutePresentation::popup(None)),
     );
     let outlet = harness.outlet.clone();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    expect_reported_builder_panic("cover boom", || {
         RouteOutlet::present_frame(
             &outlet,
             &mut harness.runtime,
             Constraints::tight(Size::new(200., 200.)),
         )
-    }));
-    result.expect_err("cover panic unwinds the frame");
+    });
     // The outgoing route stayed mounted under its transparent cover, so
     // focus moves within it before the retry.
     tab_until(&mut harness.runtime, &node_a2);
@@ -4908,14 +4931,13 @@ fn outlet_panicking_present_resets_schedule_suppression() {
         }))]),
     ));
     let outlet = outlet_outer.clone();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    expect_reported_builder_panic("schedule boom", || {
         RouteOutlet::present_frame(
             &outlet,
             &mut runtime,
             Constraints::tight(Size::new(200., 200.)),
         )
-    }));
-    result.expect_err("builder panic unwinds the frame");
+    });
     drop(outlet);
     outer
         .set_pages([Page::new("solo", Widget::box_(Size::new(40., 40.), RED))])
@@ -5163,14 +5185,13 @@ fn outlet_retry_after_below_removal_commits_promptly() {
         .key(kb.clone()),
     );
     let outlet = harness.outlet.clone();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    expect_reported_builder_panic("retry boom", || {
         RouteOutlet::present_frame(
             &outlet,
             &mut harness.runtime,
             Constraints::tight(Size::new(200., 200.)),
         )
-    }));
-    result.expect_err("builder panic unwinds the frame");
+    });
     // The failed composition publishes nothing: newer work is still owed
     // even though builders ran before the panic.
     assert!(
@@ -5586,10 +5607,7 @@ fn modal_route_scope_is_on_by_default_and_route_content_still_fails_atomically()
         Constraints::tight(Size::new(200., 200.)),
     )
     .expect_err("duplicate keys fail the rebuild");
-    assert!(
-        matches!(error, OutletError::Frame(TreeError::DuplicateKey { .. })),
-        "the scope does not turn the failure into a generated-child error: {error:?}"
-    );
+    assert_route_duplicate_key(error);
     assert_eq!(
         harness.runtime.tree().element_count(),
         mounted,
