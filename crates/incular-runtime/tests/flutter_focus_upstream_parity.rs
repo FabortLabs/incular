@@ -5,7 +5,8 @@ use incular_config::Constraints;
 use incular_core::Size;
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Align, Alignment, Column, Focus, FocusNode, FocusScope, SizedBox, Widget, internal::Key,
+    Align, Alignment, Column, Focus, FocusNode, FocusScope, FocusScopeNode, SizedBox, Widget,
+    internal::Key,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -35,11 +36,25 @@ fn unattached_focus_request_waits_for_host_attachment() {
     child.request_focus();
     let primary_before_scope = child.has_primary_focus();
 
-    let mut runtime = Runtime::new(scoped_slot(SizedBox::shrink())).expect("mount empty scope");
-    frame(&mut runtime);
+    let scope = FocusScopeNode::new();
+    let scoped = |child: Widget| -> Widget {
+        FocusScope::new(Align::new(Alignment::CENTER, child))
+            .node(scope.clone())
+            .into()
+    };
+    let mut runtime = Runtime::new(scoped(SizedBox::shrink().into())).expect("mount empty scope");
+    let mut unrelated = Runtime::new(SizedBox::shrink().into()).expect("mount unrelated view");
+    for _ in 0..2 {
+        frame(&mut runtime);
+        frame(&mut unrelated);
+        assert_eq!(scope.focused_child(), None);
+        assert_eq!(runtime.focused_element(), None);
+        assert_eq!(unrelated.focused_element(), None);
+        assert!(!child.has_primary_focus());
+        assert!(child.has_pending_focus_request());
+        assert_eq!(grants.get(), 0);
+    }
     let primary_before_child_mount = child.has_primary_focus();
-    assert_eq!(runtime.focused_element(), None);
-    assert_eq!(grants.get(), 0);
 
     let root = runtime.tree().root().expect("stable scope slot");
     let key = Key::from("pending focus");
@@ -47,8 +62,12 @@ fn unattached_focus_request_waits_for_host_attachment() {
         Widget::from(Focus::new(SizedBox::shrink()).node(child.clone())).with_key(key.clone());
     runtime
         .tree_mut()
-        .update(root, scoped_slot(focus))
+        .update(root, scoped(focus))
         .expect("mount requested node");
+    assert!(!child.has_primary_focus());
+    assert_eq!(grants.get(), 0);
+    frame(&mut unrelated);
+    assert!(!child.has_primary_focus());
     frame(&mut runtime);
     let target = runtime
         .tree()
@@ -65,7 +84,10 @@ fn unattached_focus_request_waits_for_host_attachment() {
         (false, false, true, true),
         "only a mounted focus target can become primary"
     );
+    assert_eq!(scope.focused_child(), Some(child.clone()));
+    assert!(!child.has_pending_focus_request());
     assert_eq!(grants.get(), 1);
+    runtime.tree().verify_invariants().unwrap();
 }
 
 #[test]
@@ -115,6 +137,7 @@ fn replacement_autofocus_works_after_focused_child_is_detached() {
 fn surviving_autofocus_is_not_replayed_when_a_different_node_detaches() {
     let first = FocusNode::new();
     let other = FocusNode::new();
+    let scope = FocusScopeNode::new();
     let nodes = |show_first| {
         let mut children = Vec::new();
         if show_first {
@@ -135,7 +158,9 @@ fn surviving_autofocus_is_not_replayed_when_a_different_node_detaches() {
             )
             .with_key(Key::from("other")),
         );
-        scoped_slot(Column::new(children))
+        FocusScope::new(Align::new(Alignment::CENTER, Column::new(children)))
+            .node(scope.clone())
+            .into()
     };
     let mut runtime = Runtime::new(nodes(true)).unwrap();
     frame(&mut runtime);
@@ -154,8 +179,13 @@ fn surviving_autofocus_is_not_replayed_when_a_different_node_detaches() {
     );
     assert!(!other.has_primary_focus());
     // Flutter parks focus on the live scope, not on the surviving child.
-    assert_eq!(runtime.focused_element(), Some(root));
-    assert!(runtime.tree().focus_node_at(root).unwrap().has_primary_focus());
+    // The outer descriptor is not necessarily the actual focus element.
+    let focused = runtime.focused_element().expect("live scope anchor");
+    assert_eq!(
+        runtime.tree().focus_node_at(focused),
+        Some(scope.scope_focus_node())
+    );
+    assert!(scope.has_primary_focus());
 }
 
 #[test]

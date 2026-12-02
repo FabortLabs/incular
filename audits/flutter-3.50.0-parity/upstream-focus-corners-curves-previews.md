@@ -185,3 +185,22 @@ Flutter checks and their native counterparts pass. The builder and paragraph ove
 in [the dedicated text-style comparison](upstream-text-style-height-and-identity.md).
 
 Eleven focused native text-style, text-paint and box-shadow tests passed.
+
+## Ownership of deferred focus requests
+
+The unchanged `focus_manager_test.dart:633` passed again. The retained
+counterpart now checks the scoped state at every boundary. Requesting
+before mounting the child does not grant primary focus, notify a grant,
+or put the child into the empty scope's history. Multiple frames from
+another window do not consume the pending request, even after the
+element has been added to the intended widget tree. The owning frame
+grants it once and records the actual mounted child as the scope's
+focused child.
+
+Dart's application-owned `FocusAttachment` can attach and reparent
+manually before the mounted grant. Incular exposes the same useful
+observable focus behavior through the retained widget and does not
+offer that separate public lifecycle. The case is now a paired API
+difference. The neighboring detachment test now verifies the explicit
+scope anchor, not the outer widget's element ID. All 13 selected native
+focus tests passed.

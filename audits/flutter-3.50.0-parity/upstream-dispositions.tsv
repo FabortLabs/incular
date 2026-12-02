@@ -157,7 +157,7 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1170	no onSelecte
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1415	onSelectedItemChanged and controller are in sync	paired-match	upstream-wheel-drag-and-position.md
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1540	controller can be reused	paired-match	upstream-wheel-drag-and-position.md#fixed-initial-position-after-detachment
 packages/flutter/test/painting/gradient_test.dart	800	SweepGradient lerp test with stops	paired-match	upstream-sweep-gradients.md#box-relative-descriptor
-packages/flutter/test/widgets/focus_manager_test.dart	633	Requesting focus before adding to tree results in a request after adding	partial-match	upstream-focus-corners-curves-previews.md
+packages/flutter/test/widgets/focus_manager_test.dart	633	Requesting focus before adding to tree results in a request after adding	paired-mismatch	upstream-focus-corners-curves-previews.md#ownership-of-deferred-focus-requests
 packages/flutter/test/widgets/focus_manager_test.dart	1752	works when the previous focused node is detached	paired-match	upstream-focus-widget-semantics.md#retained-identity-across-focus-reparenting
 packages/flutter/test/widgets/focus_manager_test.dart	1801	autofocus the first candidate	paired-match	upstream-focus-corners-curves-previews.md
 packages/flutter/test/widgets/focus_scope_test.dart	1233	Focus is ignored when set to not focusable.	paired-match	upstream-focus-policy-tween-dtd.md#mounted-focus-callbacks-and-permissions
