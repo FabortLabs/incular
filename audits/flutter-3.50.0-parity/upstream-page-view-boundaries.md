@@ -275,3 +275,28 @@ a separate numeric defect: a fully settled PageController sometimes
 reported 1.9999999 instead of 2. Normalizing the logical read at the
 nearest representable pixel avoids changing the physical offset or
 hiding fractional motion. Native paint commands are not WGPU bitmap output.
+
+## The original fractional text scene exposed an unrequested scrollbar
+
+The unchanged `page_view_test.dart:1253` produced a local 800 × 600
+reference PNG on pinned Flutter and matched it on a second run. This
+recreates the original text, weight, color, and double underline; the
+official remote golden was not fetched.
+
+Incular settled exactly on page 2, but the animated raster differed
+from the same static third page by 824 pixels. Every extra pixel was
+in a translucent scrollbar thumb along the bottom of the viewport.
+The neutral PageView now disables its own inherited automatic
+scrollbar, as Flutter's `copyWith(scrollbars: false)` does. A
+controller-scoped override leaves other scrollables' policies intact.
+An explicit PageView behavior can still enable the thumb.
+
+The regression drives the mounted page animation at the original
+411.42857142857144 logical width (nearest native f32), then compares
+all 480,000 pixels with a static page. They are now identical. A
+separate actual render opts into the scrollbar and confirms it is
+still possible. The complete cross-renderer image was also compared:
+476,197 pixels match exactly; the 3,803 differing pixels include
+text antialiasing, underline coverage, and a separately observed
+extra trailing-space underline segment. This is a paired difference
+for the original, not a claim of byte-identical text rendering.

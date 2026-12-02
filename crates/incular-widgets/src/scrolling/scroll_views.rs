@@ -2177,6 +2177,10 @@ pub struct PageView {
     pad_ends: bool,
     #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
+    /// A local policy. Without one, PageView inherits the surrounding
+    /// behavior but suppresses its own automatic scrollbar.
+    #[builder(default, setter(strip_option))]
+    scroll_behavior: Option<crate::ScrollBehavior>,
     /// Flutter `clipBehavior`; defaults to `Clip.hardEdge`.
     #[builder(default = WidgetDefaults::DEFAULT.scroll_clip_behavior)]
     clip_behavior: Clip,
@@ -2220,6 +2224,7 @@ impl PageView {
             viewport_fraction: 1.0,
             pad_ends: true,
             physics: None,
+            scroll_behavior: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
@@ -2261,6 +2266,7 @@ impl PageView {
             viewport_fraction: 1.0,
             pad_ends: true,
             physics: None,
+            scroll_behavior: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
@@ -2385,6 +2391,14 @@ impl PageView {
     #[must_use]
     pub fn physics(mut self, value: ScrollPhysics) -> Self {
         self.physics = Some(value);
+        self
+    }
+
+    /// Overrides the policy for this PageView's own viewport. The supplied
+    /// behavior may opt in to scrollbars, unlike PageView's inherited mode.
+    #[must_use]
+    pub fn scroll_behavior(mut self, behavior: crate::ScrollBehavior) -> Self {
+        self.scroll_behavior = Some(behavior);
         self
     }
 
@@ -2594,11 +2608,26 @@ fn build_mounted_page_view(
         InheritedPhysics::Scroll
     });
     state.sync_storage(context, key, &controller, fraction);
+    let scroll = controller.scroll_controller();
+    let behavior = value
+        .scroll_behavior
+        .take()
+        .unwrap_or_else(|| crate::ScrollConfiguration::of(context).scrollbars(false));
     value.controller = Some(controller);
     let restoration_id = value.restoration_id.take();
     let view = inherit_physics(
         page_view_widget(value).with_sliver_restoration_id(restoration_id),
         inherit,
+    );
+    // Apply it only to this controller. Nested or sibling scrollables
+    // still resolve their own inherited and explicit policies.
+    let view = Widget::environment_scope(
+        ScopedScrollableBehavior {
+            controller: scroll,
+            behavior: Some(Rc::new(behavior)),
+            allow_primary_scroll_actions: true,
+        },
+        view,
     );
     let listener = on_page_changed.map(|callback| {
         let state = state.clone();
