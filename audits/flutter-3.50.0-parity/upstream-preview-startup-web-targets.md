@@ -8,15 +8,21 @@ host components, but has no corresponding Flutter-style browser
 launcher or web enablement flag. This registration is reference-only,
 not a comparison with the native preview UI.
 
-The three exact browser-target registrations (:1060, :1086, :1113)
-were selected in a separate pinned run. Their generated projects failed
-during Dart package resolution, before preview startup, with
-`flutter_test from sdk ... the Flutter SDK is not available`. The
-source expects no eligible target to exit, Chrome to win even when
-listed after Edge, and Edge to be selected in the absence of Chrome.
-These results do not show that any of those three assertions passed.
-They remain open; the available retained Rust preview components do
-not exercise a browser selection contract.
+The first browser-target run stopped during Dart package resolution.
+The shallow checkout was at the right source commit, but Flutter
+reported its SDK version as `0.0.0-unknown` without the release tag.
+Fetching the upstream `3.50.0` tag (exactly
+`ab2912035e160d9cad6306df307576da6128ebdb`) and running
+`flutter --version --machine` restored the official SDK metadata
+without changing the source or dependencies. A focused offline
+resolver check then found both `flutter` and `flutter_test`.
+
+The repeated run passed the original no-target case (:1060) after
+creating the real SDK project. It then reached project creation for
+the Chrome-preference case before the batch deadline elapsed. That
+run did not verify the Chrome (:1086) or Edge (:1113) assertions.
+The available retained Rust preview components do not exercise this
+browser-selection contract, so the no-target result is reference-only.
 
 The successful isolated reference command was:
 
