@@ -184,3 +184,131 @@ fn installing_a_view_at_the_top_is_also_valid() {
     assert_eq!(scoped(&runtime, body), Some(ViewId::PRIMARY));
     assert!(runtime.tree().element_layout_size(body).is_some());
 }
+
+fn implicit_view_owner(runtime: &Runtime, child: ElementId) -> ElementId {
+    runtime
+        .tree()
+        .with_element_context(child, |context| {
+            let mut found = None;
+            context.visit_ancestor_elements(|id, ancestor| {
+                if matches!(ancestor.key(), Some(Key::GlobalObject(_))) {
+                    found = Some(id);
+                    false
+                } else {
+                    true
+                }
+            });
+            found.expect("the controller's implicit raw view key")
+        })
+        .unwrap()
+}
+
+fn wrap_view(view: &Widget, wrapped: bool) -> Widget {
+    host(if wrapped {
+        Widget::from(SizedBox::new().child(view.clone())).with_key("external view wrapper")
+    } else {
+        view.clone()
+    })
+}
+
+#[test]
+fn a_view_keeps_its_implicit_owner_and_sized_child_across_wrapper_changes() {
+    let body = Widget::from(SizedBox::new()).with_key("stable view child");
+    let descriptor = Widget::from(View::new(SECONDARY, body));
+    let mut runtime = Runtime::new(wrap_view(&descriptor, false)).unwrap();
+    let _ = frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let child = runtime
+        .tree()
+        .element_with_key(&Key::from("stable view child"))
+        .unwrap();
+    let view = implicit_view_owner(&runtime, child);
+    let renders = [view, child].map(|element| runtime.tree().render_id(element).unwrap());
+
+    for wrapped in [true, false] {
+        runtime
+            .schedule_update(root, wrap_view(&descriptor, wrapped))
+            .unwrap();
+        let _ = frame(&mut runtime);
+        assert_eq!(
+            runtime
+                .tree()
+                .element_with_key(&Key::from("stable view child")),
+            Some(child)
+        );
+        assert_eq!(implicit_view_owner(&runtime, child), view);
+        assert_eq!(
+            [view, child].map(|element| runtime.tree().render_id(element).unwrap()),
+            renders
+        );
+        assert_eq!(scoped(&runtime, child), Some(SECONDARY));
+        assert_eq!(runtime.tree().element_layout_size(child), Some(BOUNDS));
+        let through_wrapper = runtime
+            .tree()
+            .with_element_context(view, |context| {
+                context
+                    .find_ancestor_widget(|ancestor| {
+                        ancestor.key() == Some(&Key::from("external view wrapper"))
+                    })
+                    .is_some()
+            })
+            .unwrap();
+        assert_eq!(through_wrapper, wrapped);
+        runtime.tree().verify_invariants().unwrap();
+    }
+}
+
+#[test]
+fn wrapping_a_view_keeps_the_published_semantics_node_and_its_real_action() {
+    use incular_semantics::SemanticAction;
+    use incular_widgets::Semantics;
+    use std::{cell::Cell, rc::Rc};
+
+    let taps = Rc::new(Cell::new(0));
+    let labelled = Widget::from(
+        Semantics::new(SizedBox::new())
+            .container(true)
+            .label("Hello")
+            .on_tap({
+                let taps = taps.clone();
+                move || taps.set(taps.get() + 1)
+            }),
+    )
+    .with_key("semantic greeting");
+    let descriptor = Widget::from(View::primary(labelled));
+    let mut runtime = Runtime::new(wrap_view(&descriptor, false)).unwrap();
+    runtime.tree_mut().set_semantics_enabled(true);
+    let _ = frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let element = runtime
+        .tree()
+        .element_with_key(&Key::from("semantic greeting"))
+        .unwrap();
+    let render = runtime.tree().render_id(element).unwrap();
+    let semantics = runtime.tree().semantic_node_for_element(element).unwrap();
+    // Flutter also keeps the same ID, but reserves a separate root node (0).
+    assert_eq!(semantics.0.index(), 0);
+    assert_eq!(runtime.tree().semantics().roots(), [semantics]);
+
+    for (index, wrapped) in [false, true, false].into_iter().enumerate() {
+        if index > 0 {
+            runtime
+                .schedule_update(root, wrap_view(&descriptor, wrapped))
+                .unwrap();
+            let _ = frame(&mut runtime);
+        }
+        let tree = runtime.tree();
+        assert_eq!(
+            tree.element_with_key(&Key::from("semantic greeting")),
+            Some(element)
+        );
+        assert_eq!(tree.render_id(element), Some(render));
+        assert_eq!(tree.semantic_node_for_element(element), Some(semantics));
+        assert_eq!(
+            tree.semantics().node(semantics).unwrap().label.as_deref(),
+            Some("Hello")
+        );
+        assert!(runtime.dispatch_semantic_action(semantics, SemanticAction::Activate));
+        assert_eq!(taps.get(), index + 1);
+    }
+}

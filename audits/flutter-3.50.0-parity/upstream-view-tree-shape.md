@@ -86,3 +86,24 @@ therefore remains open even though the root rebuild now succeeds.
 Forty focused native cases passed across the two window types, anchor
 lifetime, window scope and focus, sensitive-content policy, and reactive
 teardown. The separate root fix did not change the registration count.
+
+## Implicit view identity and accessibility under wrappers
+
+Originals :901 and :942 passed on pinned Flutter. Native :901 uses a
+transparent wrapper in place of the Flutter ViewCollection API, which
+is not an Incular descriptor. The live implicit view owner (with no app
+key on View), its actual render ID, and the locally keyed SizedBox
+child's element/render IDs stay stable through wrapping and unwrapping.
+The wrapper really appears above the view and then leaves; layout and
+the resolved view ID do not change.
+
+For :942, wrapping and unwrapping retain the same published Hello
+semantics node and its owning element/render, and activation by that
+same node still calls the real handler each time. The registration
+is a paired numeric/ownership difference: Flutter reports node ID 1
+under its separate semantic root, while the native independently
+allocated tree has the labelled node as its root at arena index 0.
+The identity stability behavior agrees within one render tree.
+This does not imply transfers between independent native windows.
+
+Two pinned and sixteen focused native cases passed. No production change.
