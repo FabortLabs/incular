@@ -318,3 +318,28 @@ against fixed occupancy like the actual layout. Independently rounded
 flex shares cannot create a false overflow. All 31 focused native
 Inspector checks passed. This authored comparison adds no upstream
 registration credit.
+
+## Candidate cleanup keeps an on-device selection
+
+The pinned `InspectorSelection` registrations :3230 and :3198 passed.
+For :3230, the native desktop picker captures a real press and release
+where at least two mounted alternatives are painted. Starting and
+cancelling another pick clears the alternatives without clearing the
+selected widget. Its display list matches the one produced by explicitly
+highlighting the same retained node, and the application did no
+additional layout. Before the fix the new selection existed only as an
+event for an external client; with no client the highlight disappeared.
+
+A successful local pick now commits the same window-specific highlight
+as an explicit selection, but does not clear alternatives until the
+next inspection. Hover is cleared without releasing the consumed
+contact early. The original five-notification sequence (:3198) remains
+reference-only: desktop emits a user-pick event but does not expose
+Flutter's separate render-object and element setters with a shared
+listener contract. All 31 focused desktop Inspector checks passed,
+including the live session round-trip.
+
+```sh
+XDG_DATA_HOME="$(mktemp -d)" cargo test --locked --offline -j1 -p incular-desktop --features devtools \
+  --test devtools_inspect -- --test-threads=1
+```

@@ -1589,3 +1589,38 @@ fn verify_transformed_inspector_pixels(art: DisplayList, overlay: DisplayList, s
         }
     }
 }
+
+/// widget_inspector_test.dart:3230, through the desktop picker with no client.
+#[test]
+fn clearing_pick_candidates_keeps_the_current_selected_outline_without_a_client() {
+    let (mut app, window) = application();
+    frame(&mut app, window);
+    let diagnostics = app.window_diagnostics(window);
+    let mut picker = DevToolsState::new(None);
+    let point = Offset::new(20., 20.);
+    let candidates = app.devtools_inspector_candidates(window, point);
+    assert!(candidates.len() >= 2);
+    picker.begin_inspection(window);
+    assert!(picker.inspect_pointer(&app, window, point, PRESS));
+    assert!(picker.inspect_pointer(&app, window, point, RELEASE));
+    assert_eq!(picker.inspection_candidates()[0], candidates[0].0);
+
+    // Starting and canceling another pick drops the original alternatives
+    // without choosing a different node or asking a separate DevTools client.
+    picker.begin_inspection(window);
+    assert!(picker.inspection_candidates().is_empty());
+    assert!(picker.cancel_inspection(window));
+    let mut actual = DisplayList::new();
+    let size = Size::new(200., 120.);
+    picker.paint_overlay(window, size, &mut actual);
+
+    let mut expected = DisplayList::new();
+    let mut explicit = DevToolsState::new(None);
+    explicit
+        .highlight_node(&app, window, Some(candidates[0].0))
+        .unwrap();
+    explicit.paint_overlay(window, size, &mut expected);
+    assert!(!expected.is_empty());
+    assert_eq!(actual.commands(), expected.commands());
+    assert_eq!(app.window_diagnostics(window), diagnostics);
+}

@@ -596,26 +596,35 @@ impl DevToolsState {
         id: Option<DevWidgetId>,
     ) -> Result<(), ErrorCode> {
         if let Some(id) = id {
-            let geometry = application
-                .devtools_window_node_overlay_geometry(window, id)
-                .ok_or(ErrorCode::UnknownId)?;
-            let type_name = application
-                .devtools_window_node_type_name(window, id)
-                .ok_or(ErrorCode::UnknownId)?;
+            let highlight = Self::node_highlight(application, window, id)?;
             self.inspection_candidates.clear();
             self.inspection_candidate_window = None;
-            self.highlight = Some(NodeHighlight {
-                window,
-                id,
-                geometry,
-                label: chip_text(&type_name, geometry.bounds),
-                type_name,
-            });
+            self.highlight = Some(highlight);
         } else if self.highlight.as_ref().is_some_and(|node| node.window == window) {
             self.highlight = None;
         }
         self.last_layout_bounds_sample = None;
         Ok(())
+    }
+
+    fn node_highlight(
+        application: &incular_runtime::Application,
+        window: WindowId,
+        id: DevWidgetId,
+    ) -> Result<NodeHighlight, ErrorCode> {
+        let geometry = application
+            .devtools_window_node_overlay_geometry(window, id)
+            .ok_or(ErrorCode::UnknownId)?;
+        let type_name = application
+            .devtools_window_node_type_name(window, id)
+            .ok_or(ErrorCode::UnknownId)?;
+        Ok(NodeHighlight {
+            window,
+            id,
+            geometry,
+            label: chip_text(&type_name, geometry.bounds),
+            type_name,
+        })
     }
 
     fn refresh_highlight(&mut self, application: &incular_runtime::Application, window: WindowId) {
@@ -1180,6 +1189,22 @@ impl DevToolsState {
                 self.clear_inspection_hover();
                 return true;
             };
+            if input.pressed {
+                // Commit the local selection even without an attached
+                // DevTools client. Candidate maintenance and hover cleanup
+                // must not remove the selected widget.
+                let Ok(highlight) = Self::node_highlight(application, window, id) else {
+                    self.clear_inspection_hover();
+                    return true;
+                };
+                self.highlight = Some(highlight);
+                self.last_layout_bounds_sample = None;
+                self.clear_inspection_hover();
+                self.emit_selection(window, id);
+                self.select_window = None;
+                self.pick_capture = Some(window);
+                return true;
+            }
             if self.hover != Some((id, bounds)) {
                 self.hover_label = application
                     .devtools_window_node_type_name(window, id)
@@ -1189,11 +1214,6 @@ impl DevToolsState {
             self.hover_content = application
                 .devtools_window_node_overlay_geometry(window, id)
                 .and_then(|geometry| geometry.content_bounds);
-            if input.pressed {
-                self.emit_selection(window, id);
-                self.select_window = None;
-                self.pick_capture = Some(window);
-            }
         }
         true
     }
