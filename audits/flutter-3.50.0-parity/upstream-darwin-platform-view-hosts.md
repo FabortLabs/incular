@@ -30,7 +30,16 @@ transport ordering. Both focused native host tests passed.
 
 ## Creation failure reporting
 
-The unchanged :1568 reference passes. It also requires the framework's
-error observer to receive the original platform failure code and the
-context “while creating a Darwin platform view.” The lifecycle fixture
-above does not cover that exception path.
+The unchanged :1568 case passes. With a native factory failure, the
+Incular regression initially observed the typed error but no framework
+report. A widget-owned Darwin creation rejection now reports through
+the framework's error handler exactly once, with the original typed
+platform failure, its detail `CREATION_ERROR: Failed to create view`, and
+the context `while creating a Darwin platform view`. The existing host
+observer still receives the same failure and addressed view ID. Repeat
+failures and a late success cannot revive the rejected view. All nine
+focused native Darwin host and focus tests passed.
+
+The transport remains Incular's typed host protocol; the paired error
+assertion compares the reported cause and operation context, not a Dart
+exception instance or an actual Apple embedder.

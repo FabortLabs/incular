@@ -213,6 +213,13 @@ impl PlatformViewController {
         self.state.focus_protocol.get() != PlatformFocusProtocol::Darwin
     }
 
+    /// Framework error context for a widget-owned Darwin creation request.
+    #[doc(hidden)]
+    pub fn framework_creation_failure_context(&self) -> Option<&'static str> {
+        (self.state.focus_protocol.get() == PlatformFocusProtocol::Darwin)
+            .then_some("while creating a Darwin platform view")
+    }
+
     /// The host error if this controller's creation was rejected.
     #[must_use]
     pub fn creation_error(&self) -> Option<PlatformOperationError> {

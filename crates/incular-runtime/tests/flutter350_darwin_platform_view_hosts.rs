@@ -202,3 +202,75 @@ fn darwin_owned_removal_before_creation_rejects_the_late_host_acknowledgment() {
         assert!(runtime.tree().platform_view_placements().is_empty());
     }
 }
+
+/// platform_view_test.dart:1568: the original native error and the context
+/// are observable through the framework during mounted UIKit creation.
+#[test]
+fn uikit_creation_failure_reports_the_original_failure_with_framework_context() {
+    use incular_core::{DiagnosticLevel, FlutterError};
+    use incular_platform::{
+        PlatformOperationError, PlatformOperationErrorKind, PlatformViewCreationError,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    let mut runtime = Runtime::new(scene(
+        TargetPlatform::Ios,
+        Some("webview"),
+        &[],
+        GlobalKey::new(),
+    ))
+    .unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Ios);
+    let expected = Rc::new(RefCell::new(Vec::new()));
+    runtime.observe_platform_view_creation_error({
+        let expected = expected.clone();
+        move |error| expected.borrow_mut().push(error.clone())
+    });
+    let mut host = Host::default();
+    assert_eq!(host.frame(&mut runtime).len(), 1);
+    let id = host.only_view("webview");
+    let error = PlatformViewCreationError {
+        id,
+        error: PlatformOperationError::with_context(
+            PlatformOperationErrorKind::NativeFailure,
+            "CREATION_ERROR: Failed to create view",
+        ),
+    };
+    host.views.remove(&id);
+
+    let framework_reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let framework_reports = framework_reports.clone();
+            move |details| {
+                let diagnostics = details.to_diagnostics_node();
+                let heading = diagnostics.properties()[0].to_string_shallow(DiagnosticLevel::Info);
+                framework_reports
+                    .borrow_mut()
+                    .push((details.to_string(), heading));
+            }
+        },
+        || {
+            for _ in 0..2 {
+                let _ = runtime.handle_platform_event(PlatformEvent::PlatformView(
+                    PlatformViewHostEvent::CreationFailed(error.clone()),
+                ));
+            }
+        },
+    );
+
+    assert_eq!(expected.borrow().as_slice(), [error]);
+    let reports = framework_reports.borrow();
+    assert_eq!(reports.len(), 1);
+    assert!(
+        reports[0]
+            .0
+            .contains("CREATION_ERROR: Failed to create view")
+    );
+    assert_eq!(
+        reports[0].1,
+        "The following PlatformOperationError was thrown while creating a Darwin platform view:"
+    );
+    host.complete(&mut runtime, id);
+    assert!(host.frame(&mut runtime).is_empty());
+}

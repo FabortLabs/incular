@@ -7633,14 +7633,23 @@ impl Runtime {
                     return;
                 }
                 let id = report.id;
+                let context = record.controller.framework_creation_failure_context();
                 self.platform_view_commands.retain(|command| command.id() != id);
-                if self.platform_view_creation_error_observers.is_empty() {
+                if context.is_none() && self.platform_view_creation_error_observers.is_empty() {
                     tracing::error!(?id, error = %report.error, "platform view creation failed");
                 }
                 for observer in &self.platform_view_creation_error_observers {
                     observer(&report);
                 }
                 self.request_frame();
+                if let Some(context) = context {
+                    use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+                    FlutterError::report_error(
+                        &FlutterErrorDetails::from_error(&report.error)
+                            .library("widgets")
+                            .context(ErrorDescription::new(context)),
+                    );
+                }
             }
             // A layout can collapse or hide the view while the host is
             // still creating it. Retain that acknowledgement for a remount.
