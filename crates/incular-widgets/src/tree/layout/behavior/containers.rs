@@ -921,9 +921,11 @@ impl WidgetTree {
         Ok(self.stack_positioning_on(render).filter(|position| position.is_positioned()))
     }
 
-    /// `RenderCustomSingleChildLayoutBox`, `RenderCustomMultiChildLayoutBox`
-    /// and `RenderFlow`.
-    fn call_preview_layout<T>(&self, callback: impl FnOnce() -> T) -> Result<T, TreeError> {
+    /// Keeps layout-time callbacks inside the active preview error boundary.
+    pub(in crate::tree) fn call_preview_layout<T>(
+        &self,
+        callback: impl FnOnce() -> T,
+    ) -> Result<T, TreeError> {
         if !self.preview_layout_active {
             return Ok(callback());
         }

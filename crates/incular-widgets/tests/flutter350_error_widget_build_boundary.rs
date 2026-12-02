@@ -213,3 +213,88 @@ fn an_error_widget_at_zero_size_completes_layout_and_paint() {
     let id = tree.element_with_key(&Key::from("zero error")).unwrap();
     assert_eq!(tree.element_layout_size(id), Some(Size::ZERO));
 }
+
+#[test]
+fn a_custom_error_builder_can_replace_a_failed_builder_with_ordinary_text() {
+    use incular_widgets::Text;
+
+    let expected = {
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            SizedBox::new()
+                .child(Text::new("oopsie!").text_direction(TextDirection::Ltr))
+                .into(),
+        )
+        .unwrap();
+        glyphs(&layout(&mut tree))
+    };
+    assert!(!expected.is_empty());
+
+    let reports = Messages::default();
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            ErrorWidget::with_builder(
+                |details| {
+                    assert_eq!(details.summary().as_str(), "test");
+                    Widget::from(Text::new("oopsie!").text_direction(TextDirection::Ltr))
+                        .with_key("custom error text")
+                },
+                || {
+                    let mut tree = WidgetTree::new();
+                    let child = Builder::new(|_| panic!("test"));
+                    tree.mount(SizedBox::new().child(child).into()).unwrap();
+                    let frame = layout(&mut tree);
+                    assert_eq!(glyphs(&frame), expected);
+                    assert!(
+                        tree.element_with_key(&Key::from("custom error text"))
+                            .is_some()
+                    );
+                    assert_eq!(*reports.borrow(), ["test"]);
+                },
+            );
+        },
+    );
+}
+
+#[test]
+fn a_custom_empty_error_message_draws_its_surface_without_any_glyphs() {
+    let reports = Messages::default();
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            ErrorWidget::with_builder(
+                |_| Widget::from(ErrorWidget::with_message("")).with_key("empty error"),
+                || {
+                    let mut tree = WidgetTree::new();
+                    let child = Builder::new(|_| panic!("test"));
+                    tree.mount(SizedBox::new().child(child).into()).unwrap();
+                    let frame = layout(&mut tree);
+                    assert!(glyphs(&frame).is_empty());
+                    let id = tree.element_with_key(&Key::from("empty error")).unwrap();
+                    assert_eq!(tree.element_layout_size(id), Some(Size::new(600., 400.)));
+                    assert!(frame.commands().iter().any(|command| matches!(
+                        command,
+                        PaintCommand::Rect { rect, .. }
+                            if *rect == incular_core::Rect::from_origin_size(incular_core::Offset::ZERO, Size::new(600., 400.))
+                    )));
+                    assert_eq!(*reports.borrow(), ["test"]);
+                },
+            );
+        },
+    );
+}

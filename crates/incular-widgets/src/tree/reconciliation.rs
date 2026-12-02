@@ -2784,6 +2784,7 @@ impl WidgetTree {
             failure,
             sensitivity,
             sensitivity_ready,
+            preview_constraint_callback,
         ) = {
             let element = self.element_live(element_id, "layout-builder element must remain live");
             let WidgetKind::LayoutBuilder {
@@ -2831,6 +2832,7 @@ impl WidgetTree {
                     .and_then(|state| state.preview_layout_failure.clone()),
                 sensitivity,
                 sensitivity.is_none_or(|desired| self.sensitive_child_ready(element, desired)),
+                self.preview_layout_active && *constraint_dependent,
             )
         };
         if !before_layout && revision_value != previous_revision {
@@ -2845,16 +2847,22 @@ impl WidgetTree {
         self.run_dependency_effect(element_id);
         let child = build_context.build(|context| {
             if !sensitivity_ready {
-                return crate::SizedBox::shrink().into();
+                return Ok(crate::SizedBox::shrink().into());
             }
             if let Some(failure) = failure {
-                return failure.widget();
+                return Ok(failure.widget());
             }
             let context = BuildContext::for_layout_builder(context, self, element_id);
+            // Flutter builds ordinary Builder children before layout. Even
+            // when Incular materializes one here, only a constraint-dependent
+            // builder should report a preview layout failure.
+            if preview_constraint_callback {
+                return self.call_preview_layout(|| builder(&context, constraints));
+            }
             // Recover only the mounted callback. Framework validation,
             // retained reconciliation and dependency effects stay outside
             // the fallback boundary.
-            crate::ErrorWidget::recover_build(
+            Ok(crate::ErrorWidget::recover_build(
                 || builder(&context, constraints),
                 || {
                     let name = self
@@ -2863,8 +2871,8 @@ impl WidgetTree {
                         .ancestry_diagnostic_name();
                     incular_core::ErrorDescription::new(format!("while building {name}"))
                 },
-            )
-        });
+            ))
+        })?;
         let owner = &self
             .element_live(element_id, "layout-builder element must remain live")
             .widget;

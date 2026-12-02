@@ -341,3 +341,81 @@ fn infinite_custom_paint_preserves_its_header_and_a_finite_preview_still_renders
     assert!(tree.take_preview_layout_errors().is_empty());
     assert_eq!(labels_containing(&tree, "unconstrained dimensions"), 0);
 }
+
+#[test]
+#[cfg(panic = "unwind")]
+fn a_nested_ordinary_preview_builder_keeps_generic_recovery_and_the_neighbor() {
+    use incular_core::FlutterError;
+    use incular_rendering::PaintCommand;
+    use incular_widgets::{Builder, SizedBox};
+    let diagnostics = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let diagnostics = diagnostics.clone();
+            move |error| {
+                diagnostics
+                    .borrow_mut()
+                    .push(error.summary().as_str().to_owned())
+            }
+        },
+        || {
+            let mut tree = WidgetTree::new();
+            let bad = SizedBox::new()
+                .width(160.)
+                .height(60.)
+                .child(Builder::new(|_| panic!("Bad state: nested build failure")));
+            tree.mount(gallery_with_preview("Broken preview", bad))
+                .unwrap();
+            layout(&mut tree);
+            assert!(tree.take_preview_layout_errors().is_empty());
+            assert_eq!(*diagnostics.borrow(), ["Bad state: nested build failure"]);
+            assert_eq!(labels_containing(&tree, "Broken preview"), 1);
+            assert_eq!(labels_containing(&tree, "Healthy preview"), 1);
+            let fallback = if cfg!(debug_assertions) {
+                0xf0900000
+            } else {
+                0xf0c0c0c0
+            };
+            assert!(tree.paint().commands().iter().any(|command| matches!(
+                command, PaintCommand::Rect { color, .. } if color.to_argb32() == fallback
+            )));
+        },
+    );
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn a_nested_constraint_builder_reports_a_preview_layout_error_and_can_retry() {
+    use incular_widgets::{LayoutBuilder, SizedBox};
+    let fixed = Rc::new(std::cell::Cell::new(false));
+    let dynamic = LayoutBuilder::new({
+        let fixed = fixed.clone();
+        move |_, _| {
+            assert!(fixed.get(), "Bad state: nested layout builder failure");
+            Text::new("Recovered layout builder").into()
+        }
+    });
+    let mut tree = WidgetTree::new();
+    let bad = SizedBox::new().width(160.).height(60.).child(dynamic);
+    tree.mount(gallery_with_preview("Broken preview", bad))
+        .unwrap();
+    layout(&mut tree);
+    let errors = tree.take_preview_layout_errors();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].to_string(),
+        "Bad state: nested layout builder failure"
+    );
+    assert!(!errors[0].unconstrained);
+    layout(&mut tree);
+    assert_eq!(labels_containing(&tree, "nested layout builder failure"), 1);
+    assert_eq!(labels_containing(&tree, "Broken preview"), 1);
+    assert_eq!(labels_containing(&tree, "Healthy preview"), 1);
+
+    fixed.set(true);
+    tree.retry_failed_preview_layouts();
+    layout(&mut tree);
+    assert!(tree.take_preview_layout_errors().is_empty());
+    assert_eq!(labels_containing(&tree, "nested layout builder failure"), 0);
+    assert_eq!(labels_containing(&tree, "Recovered layout builder"), 1);
+}

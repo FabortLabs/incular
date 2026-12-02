@@ -355,6 +355,33 @@ checks passed. This covers the scaffold's stated behavior, not Material
 TextField or its decorations, Dart stack-frame decoding, or panics in the
 framework itself.
 
+### Nested builder failures are classified by phase
+
+Two authored probes ran against the pinned scaffold. An ordinary nested
+`Builder` failure paints Flutter's generic `ErrorWidget` and leaves the
+healthy neighbor visible, without installing the preview layout card.
+A nested `LayoutBuilder` failure is instead reported once and installs the
+preview layout card after another frame. Its header and neighbor remain
+visible, and reassembly recovers the original declaration.
+
+The first native probe already passed. Before the fix, the constraint
+callback also produced a generic fallback and no preview layout report.
+Incular now routes only constraint-dependent callbacks inside active
+preview layout through the preview boundary, retaining the original
+message and allowing the same declaration to retry. This does not catch
+framework failures or change ordinary widget build recovery. These
+authored probes do not add to the registered Flutter coverage count.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold-probe \
+  preview_nested_builder_failures_test.dart \
+  'An ordinary nested preview Builder uses ErrorWidget' \
+  'A nested preview LayoutBuilder uses the layout error card'
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test flutter350_preview_diagnostic --test flutter350_error_widget_build_boundary \
+  --test flutter350_preview_gallery --test flutter350_preview_composition -- --test-threads=1
+```
+
 ## Manifest edits refresh live build inputs before restart
 
 The unchanged pinned `widget_preview_pubspec_test.dart:31` launched the

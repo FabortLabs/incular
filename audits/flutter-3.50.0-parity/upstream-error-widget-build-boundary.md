@@ -28,3 +28,18 @@ error-widget factory. Framework validation and reconciliation stay
 outside that boundary, and an aborting panic profile cannot unwind.
 Thirty-one focused Incular build, fallback, ancestor, and sliver cases
 passed.
+
+## Custom replacement and intentional silence
+
+Both unchanged `widgets/error_widget_builder_test.dart` registrations
+(:9 and :28) passed on pinned Flutter. The tests have the same description,
+but assert different behavior. A custom fallback can render ordinary
+explicitly left-to-right text, or keep the error surface with an empty
+message and no paragraph. Both leave the original "test" report intact.
+
+The native mounted tests verify the real replacement glyph sequence against
+independently mounted text, and verify that the empty fallback still draws
+its full paint rect but emits no glyphs. The native override is scoped to
+the UI thread, and a Rust panic supplies the original report instead of a
+Dart thrown string. This comparison is about the observable replacement
+and paint, not the signature or global lifetime of Dart's override.
