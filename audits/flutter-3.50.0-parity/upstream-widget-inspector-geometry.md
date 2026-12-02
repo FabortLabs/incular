@@ -344,3 +344,22 @@ including the live session round-trip.
 XDG_DATA_HOME="$(mktemp -d)" cargo test --locked --offline -j1 -p incular-desktop --features devtools \
   --test devtools_inspect -- --test-threads=1
 ```
+
+## Host picker visibility without an injected widget
+
+Pinned `widgets/widget_inspector_test.dart:946, :4852, :4946` passed.
+The native test mounts a real neutral WidgetsApp showing Foo and
+captures its complete retained widget ID/type/label list. Starting the
+host picker twice and canceling twice keeps that list and the root
+builder count unchanged. There is no WidgetInspector element to
+inject or rebuild. The end request reports that no new state changed
+when repeated. The neighboring native input test verifies picker
+gestures do not scroll the actual app. Both focused tests passed.
+
+Flutter :946 disables automatic WidgetInspector injection with a
+binding override. Incular keeps active picker state and its paint
+outside the widget tree rather than supporting that binding property.
+The other two originals additionally assert Dart VM service-extension
+notifications (including a repeat enabled write) and a WidgetsApp
+ValueListenable observer. The native no-rebuild/host-visibility
+comparison is partial for those distinct service behaviors.

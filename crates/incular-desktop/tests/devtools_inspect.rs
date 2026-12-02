@@ -1624,3 +1624,52 @@ fn clearing_pick_candidates_keeps_the_current_selected_outline_without_a_client(
     assert_eq!(actual.commands(), expected.commands());
     assert_eq!(app.window_diagnostics(window), diagnostics);
 }
+
+#[test]
+fn host_picker_mode_never_injects_a_widget_or_rebuilds_a_live_widgets_app() {
+    use std::{cell::Cell, rc::Rc};
+
+    use incular_widgets::{Text, WidgetsApp};
+
+    let builds = Rc::new(Cell::new(0));
+    let mut app = Application::new({
+        let builds = builds.clone();
+        move |_| {
+            builds.set(builds.get() + 1);
+            WidgetsApp::new(Text::new("Foo")).into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    let snapshot = |app: &Application| {
+        let deltas = app.devtools_widget_tree(protocol_window(window)).unwrap();
+        let TreeDelta::Snapshot { root, nodes, .. } = &deltas[0] else {
+            panic!("retained widget snapshot");
+        };
+        std::iter::once(root.as_ref())
+            .chain(nodes)
+            .map(|node| (node.id, node.type_name.clone(), node.label.clone()))
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot(&app);
+    assert!(
+        before
+            .iter()
+            .any(|(_, _, name)| name.as_deref() == Some("Foo"))
+    );
+    assert!(before.iter().all(|(_, kind, _)| kind != "WidgetInspector"));
+    let build_count = builds.get();
+    let mut picker = DevToolsState::new(None);
+    for _ in 0..2 {
+        picker.begin_inspection(window);
+        picker.frame_update(&app, window);
+        assert!(picker.is_selecting(window));
+        assert_eq!(snapshot(&app), before);
+    }
+    assert!(picker.cancel_inspection(window));
+    assert!(!picker.cancel_inspection(window));
+    frame(&mut app, window);
+    assert_eq!(snapshot(&app), before);
+    assert_eq!(builds.get(), build_count);
+}
