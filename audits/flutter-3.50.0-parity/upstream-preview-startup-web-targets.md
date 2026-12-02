@@ -26,6 +26,14 @@ stubbed device manager, not claims that real Chrome and Edge processes
 started. The retained Rust preview components have no comparable
 browser launcher, so all three results are reference-only.
 
+The original dependency-install case (:1006) also passed. The
+fixture started with real online Dart Pub, cleaned its generated
+scaffold, and started it again with `--pub --offline`. It verifies
+both subprocess invocations, including the presence or absence of
+the offline flag. Incular's preview discovery deliberately uses
+offline Cargo metadata and has no matching two-mode web-preview
+command. This is a reference-only result.
+
 The successful isolated reference command was:
 
 ```bash
