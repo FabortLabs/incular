@@ -23,10 +23,26 @@ tests passed.
 
 ## Single-entry navigation cases
 
-The other four originals exercise Flutter Navigator rather than Router:
-named push and pop (:34), the default opt-out for a plain Navigator (:98),
-named replacement (:136), and silence when a nameless route moves to the
-top (:201). Their reference phase passed. These require separately checking
-single-entry startup, opt-in, transitions, duplicate suppression and
-nameless routes through the mounted host. This Router probe earns no
-credit for those cases.
+The named push/pop (:34) and named replacement (:136) registrations ran
+unchanged. The native app now accepts an explicit Flutter-compatible host
+messenger through `WidgetsApp::with_platform_route_history`. A mounted app
+selects single-entry history exactly once, then reports its initial route
+and emits one update for each change of the top route name. Push, pop and
+replacement are triggered by actual taps and checked against the decoded
+`flutter/navigation` messages. Navigator route arguments are not history
+state, and `replace` remains false even for named replacement. A pending
+mode acknowledgement does not block the initial or later URI reports.
+
+The native companion also checks that duplicating the current route name
+and rebuilding the same app do not resend the latest URI. An unmounted app
+cannot report subsequent controller changes. No claim is made about a
+plain Navigator's opt-in/opt-out (:98), a nameless route moving to the top
+(:201), or wiring the explicit host messenger into every embedder by
+default. The new tests and adjacent named navigation and Router targets
+passed 24 focused tests.
+
+```sh
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_single_entry_route_history \
+  --test flutter350_widgets_app_router_reporting -- --test-threads=1
+```

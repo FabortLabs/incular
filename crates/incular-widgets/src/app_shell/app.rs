@@ -23,6 +23,8 @@ use incular_core::{
     Color, FlutterError, FlutterErrorDetails, KeyboardKey, Modifiers, NamedKey, RestorationKey,
     RestorationScope, Size, UniqueKey,
 };
+use super::platform_route_provider::{HistoryCall, RouteHistoryTask, dispatch_history_calls};
+use incular_platform::{FlutterPlatformMessenger, RouteInformationUpdate, SystemNavigator};
 use incular_scroll::ScrollController;
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -1004,6 +1006,54 @@ impl<T> Default for WidgetsAppRouterOptions<T> {
     }
 }
 
+type SingleEntryHistoryReporter = Rc<dyn Fn(bool, RouteInformation)>;
+
+#[derive(Clone)]
+struct SingleEntryHistory {
+    key: UniqueKey,
+    report: SingleEntryHistoryReporter,
+}
+
+struct MountedSingleEntryHistory(RefCell<Option<NavigationNotificationSubscription>>);
+
+impl crate::tree::RetainedState for MountedSingleEntryHistory {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
+
+    fn dispose(&self) {
+        self.0.borrow_mut().take();
+    }
+}
+
+impl SingleEntryHistory {
+    fn wrap(&self, controller: WidgetsAppController, child: Widget) -> Widget {
+        let report = self.report.clone();
+        Widget::mount_scoped_builder(
+            move |_| {
+                let initial_route = controller.current_route();
+                let last_name = RefCell::new(initial_route.location().to_owned());
+                let subscription = controller.on_navigation_notification({
+                    let report = report.clone();
+                    move |event| {
+                        let Some(route) = event.route_information else {
+                            return;
+                        };
+                        if *last_name.borrow() != route.location() {
+                            last_name.replace(route.location().to_owned());
+                            report(false, route);
+                        }
+                    }
+                });
+                report(true, initial_route);
+                MountedSingleEntryHistory(RefCell::new(Some(subscription)))
+            },
+            move |_, _| child.clone(),
+        )
+        .with_key(self.key)
+    }
+}
+
 /// Application-level localization selection and root-widget policy.
 #[derive(Clone)]
 pub struct WidgetsApp {
@@ -1020,6 +1070,7 @@ pub struct WidgetsApp {
     catalog: Option<Rc<dyn LocalizationCatalog>>,
     builder: Option<Rc<dyn Fn(Widget) -> Widget>>,
     router_root: Option<Widget>,
+    single_entry_history: Option<SingleEntryHistory>,
     shortcuts: Rc<incular_gestures::ErasedShortcutScope>,
     actions: Option<Rc<incular_gestures::ErasedActionScope>>,
     show_checked_mode_banner: bool,
@@ -1060,6 +1111,7 @@ impl WidgetsApp {
             catalog: None,
             builder: None,
             router_root: None,
+            single_entry_history: None,
             shortcuts: default_app_shortcuts(),
             actions: None,
             show_checked_mode_banner: true,
@@ -1074,6 +1126,55 @@ impl WidgetsApp {
         let mut app = Self::new(SizedBox::shrink());
         app.router_root = Some(router.into_app_widget());
         app
+    }
+
+    /// Connects this app's mounted named routes to a host navigation channel.
+    /// The navigator chooses single-entry history once and reports top route
+    /// name changes without forwarding route arguments as history state.
+    /// A Router supplies its own history provider; this option ignores it.
+    #[must_use]
+    pub fn with_platform_route_history<M>(
+        mut self,
+        messenger: M,
+        schedule: impl Fn(RouteHistoryTask) + 'static,
+        on_error: impl Fn(RouterError) + 'static,
+    ) -> Self
+    where
+        M: FlutterPlatformMessenger + Clone + 'static,
+        M::Error: fmt::Display,
+    {
+        let on_error = Rc::new(on_error);
+        self.single_entry_history = Some(SingleEntryHistory {
+            key: UniqueKey::new(),
+            report: Rc::new(move |first, route| {
+                let mut route_channel = SystemNavigator::new(messenger.clone());
+                let route_call: HistoryCall = Box::pin(async move {
+                    route_channel
+                        .route_information_updated(
+                            route.uri(),
+                            RouteInformationUpdate::default(),
+                        )
+                        .await
+                        .map_err(|error| RouterError::Provider(error.to_string()))
+                });
+                let on_error = on_error.clone();
+                if first {
+                    let mut mode_channel = SystemNavigator::new(messenger.clone());
+                    let mode_call: HistoryCall = Box::pin(async move {
+                        mode_channel
+                            .select_single_entry_history()
+                            .await
+                            .map_err(|error| RouterError::Provider(error.to_string()))
+                    });
+                    dispatch_history_calls([mode_call, route_call], &schedule, move |error| {
+                        on_error(error);
+                    });
+                } else {
+                    dispatch_history_calls([route_call], &schedule, move |error| on_error(error));
+                }
+            }),
+        });
+        self
     }
 
     /// Validates independently supplied router inputs before mounting anything.
@@ -1409,10 +1510,14 @@ impl WidgetsApp {
                 .set(&title, opaque_title_color(self.color));
             title
         });
-        let routing = self
-            .router_root
-            .clone()
-            .unwrap_or_else(|| self.controller.clone().into_widget());
+        let routing = self.router_root.clone().unwrap_or_else(|| {
+            let child = self.controller.clone().into_widget();
+            if let Some(history) = &self.single_entry_history {
+                history.wrap(self.controller.clone(), child)
+            } else {
+                child
+            }
+        });
         let scope = Widget::from(crate::FocusScope::new(routing).debug_label("Navigator Scope"))
             .with_navigation_scope_autofocus();
         let mut child = if let Some(builder) = &self.builder {

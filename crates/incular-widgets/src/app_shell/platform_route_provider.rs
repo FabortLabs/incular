@@ -18,7 +18,7 @@ use std::{
 pub type RouteHistoryTask = Pin<Box<dyn Future<Output = ()> + 'static>>;
 
 type HistoryReporter = dyn Fn(RouteInformation, bool);
-type HistoryCall = Pin<Box<dyn Future<Output = Result<(), RouterError>> + 'static>>;
+pub(super) type HistoryCall = Pin<Box<dyn Future<Output = Result<(), RouterError>> + 'static>>;
 
 struct ProviderState {
     value: RouteInformation,
@@ -80,14 +80,7 @@ impl PlatformRouteInformationProvider {
                 }),
             ];
             let on_error = on_error.clone();
-            let mut task = Box::pin(await_history_calls(calls, move |error| on_error(error)));
-            if task
-                .as_mut()
-                .poll(&mut Context::from_waker(Waker::noop()))
-                .is_pending()
-            {
-                schedule(task);
-            }
+            dispatch_history_calls(calls, &schedule, move |error| on_error(error));
         };
         Self {
             state: Rc::new(RefCell::new(ProviderState {
@@ -109,7 +102,25 @@ impl PlatformRouteInformationProvider {
     }
 }
 
-async fn await_history_calls(calls: [HistoryCall; 2], on_error: impl Fn(RouterError)) {
+pub(super) fn dispatch_history_calls<const N: usize>(
+    calls: [HistoryCall; N],
+    schedule: &impl Fn(RouteHistoryTask),
+    on_error: impl Fn(RouterError) + 'static,
+) {
+    let mut task = Box::pin(await_history_calls(calls, on_error));
+    if task
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+        .is_pending()
+    {
+        schedule(task);
+    }
+}
+
+async fn await_history_calls<const N: usize>(
+    calls: [HistoryCall; N],
+    on_error: impl Fn(RouterError),
+) {
     let mut calls = calls.map(Some);
     poll_fn(|cx| {
         let outcomes = calls.each_mut().map(|slot| {

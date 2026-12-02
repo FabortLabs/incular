@@ -8276,9 +8276,9 @@ packages/flutter/test/widgets/pageable_list_test.dart	71	PageView control test (
 packages/flutter/test/widgets/pageable_list_test.dart	99	PageView with reverse (LTR)	paired-match	upstream-pageable-list-directions.md
 packages/flutter/test/widgets/pageable_list_test.dart	133	PageView control test (RTL)	paired-match	upstream-pageable-list-directions.md
 packages/flutter/test/widgets/pageable_list_test.dart	167	PageView with reverse (RTL)	paired-match	upstream-pageable-list-directions.md
-packages/flutter/test/widgets/route_notification_messages_test.dart	34	Push and Pop should send platform messages	reference-ran-incular-open	upstream-mounted-route-notifications.md#single-entry-navigation-cases
+packages/flutter/test/widgets/route_notification_messages_test.dart	34	Push and Pop should send platform messages	paired-match	upstream-mounted-route-notifications.md#single-entry-navigation-cases
 packages/flutter/test/widgets/route_notification_messages_test.dart	98	Navigator does not report route name by default	reference-ran-incular-open	upstream-mounted-route-notifications.md#single-entry-navigation-cases
-packages/flutter/test/widgets/route_notification_messages_test.dart	136	Replace should send platform messages	reference-ran-incular-open	upstream-mounted-route-notifications.md#single-entry-navigation-cases
+packages/flutter/test/widgets/route_notification_messages_test.dart	136	Replace should send platform messages	paired-match	upstream-mounted-route-notifications.md#single-entry-navigation-cases
 packages/flutter/test/widgets/route_notification_messages_test.dart	201	Nameless routes should send platform messages	reference-ran-incular-open	upstream-mounted-route-notifications.md#single-entry-navigation-cases
 packages/flutter/test/widgets/route_notification_messages_test.dart	254	PlatformRouteInformationProvider reports URL	paired-match	upstream-mounted-route-notifications.md#router-url-and-state
 packages/flutter/test/widgets/async_test.dart	67	FutureBuilder	paired-match	upstream-async-builder-snapshots.md#delivering-a-completed-future-and-an-iterable-stream
