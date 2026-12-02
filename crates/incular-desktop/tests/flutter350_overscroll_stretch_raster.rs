@@ -533,7 +533,10 @@ fn mounted_stretch_shader_matches_pinned_pixels_without_moving_the_hit_target() 
 
 #[test]
 fn overscroll_indicator_drives_the_shader_and_drops_its_stage_after_release() {
-    use incular_widgets::{SizedBox, internal::PointerEvent};
+    use incular_config::{Clip, TargetPlatform};
+    use incular_widgets::{
+        AndroidOverscrollIndicator, Column, SingleChildScrollView, SizedBox, internal::PointerEvent,
+    };
 
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => renderer,
@@ -543,81 +546,126 @@ fn overscroll_indicator_drives_the_shader_and_drops_its_stage_after_release() {
         }
         Err(error) => panic!("required wgpu renderer unavailable: {error}"),
     };
-    let red = Color::rgba(255, 0, 0, 255);
-    let rows = [
-        Box::new(SliverToBoxAdapter::new(Widget::box_(
-            Size::new(800., 50.),
-            red,
-        ))) as Box<dyn Sliver>,
-        Box::new(SliverToBoxAdapter::new(SizedBox::new().height(900.))),
-    ];
-    let controller = ScrollController::new();
-    let list = CustomScrollView::new(rows).controller(controller.clone());
-    let indicator =
-        StretchingOverscrollIndicator::new(AxisDirection::Down, list).shader_filter(true);
-    let root = RepaintBoundary::new(Directionality::new(
-        TextDirection::Ltr,
-        ScrollConfiguration::new(indicator).behavior(ScrollBehavior::new().overscroll(false)),
-    ));
-    let mut tree = WidgetTree::new();
-    let boundary = tree.mount(root.into()).unwrap();
-    let limits = Constraints::tight(WINDOW);
-    tree.layout(limits).unwrap();
+    let mut run = |single_child, automatic, clip| {
+        let red = || Widget::box_(Size::new(800., 50.), Color::rgba(255, 0, 0, 255));
+        let remainder = || SizedBox::new().height(900.);
+        let controller = ScrollController::new();
+        let view: Widget = if single_child {
+            SingleChildScrollView::new(Column::new([red(), remainder().into()]))
+                .controller(controller.clone())
+                .clip_behavior(clip)
+                .into()
+        } else {
+            let rows = [
+                Box::new(SliverToBoxAdapter::new(red())) as Box<dyn Sliver>,
+                Box::new(SliverToBoxAdapter::new(remainder())),
+            ];
+            CustomScrollView::new(rows)
+                .controller(controller.clone())
+                .clip_behavior(clip)
+                .into()
+        };
+        let behavior = ScrollBehavior::new().platform(TargetPlatform::Android);
+        let (view, behavior) = if automatic {
+            (
+                view,
+                behavior
+                    .overscroll_indicator_style(AndroidOverscrollIndicator::Stretch)
+                    .stretch_shader_filter(true),
+            )
+        } else {
+            (
+                StretchingOverscrollIndicator::new(AxisDirection::Down, view)
+                    .shader_filter(true)
+                    .into(),
+                behavior.overscroll(false),
+            )
+        };
+        let root = RepaintBoundary::new(Directionality::new(
+            TextDirection::Ltr,
+            ScrollConfiguration::new(view).behavior(behavior),
+        ));
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(root.into()).unwrap();
+        let limits = Constraints::tight(WINDOW);
+        tree.layout(limits).unwrap();
 
-    let mut capture = |tree: &mut WidgetTree| {
-        let _ = tree.paint();
-        let scene = tree
-            .record_repaint_boundary_for_image(boundary, 1.)
-            .unwrap();
-        renderer.capture_layer_image(&scene).unwrap()
-    };
-    let count_red = |image: &incular_wgpu::CapturedFrame| {
-        image
-            .rgba8
-            .chunks_exact(800 * 4)
-            .filter(|row| &row[4 * 400..4 * 401] == [255, 0, 0, 255])
-            .count()
-    };
-    let rest = capture(&mut tree);
-    assert_eq!(count_red(&rest), 50);
+        let mut capture = |tree: &mut WidgetTree| {
+            let _ = tree.paint();
+            let scene = tree
+                .record_repaint_boundary_for_image(boundary, 1.)
+                .unwrap();
+            renderer.capture_layer_image(&scene).unwrap()
+        };
+        let count_red = |image: &incular_wgpu::CapturedFrame| {
+            image
+                .rgba8
+                .chunks_exact(800 * 4)
+                .filter(|row| &row[4 * 400..4 * 401] == [255, 0, 0, 255])
+                .count()
+        };
+        let rest = capture(&mut tree);
+        assert_eq!(count_red(&rest), 50);
 
-    let mut instant = Instant::now();
-    for (phase, y) in [(PointerPhase::Down, 75.), (PointerPhase::Move, 275.)] {
+        let mut instant = Instant::now();
+        for (phase, y) in [(PointerPhase::Down, 75.), (PointerPhase::Move, 275.)] {
+            instant += Duration::from_millis(16);
+            tree.dispatch_gesture(PointerEvent {
+                pointer: 42,
+                position: Offset::new(400., y),
+                phase,
+                time: instant,
+            });
+        }
+        tree.update_compositor(instant).unwrap();
+        tree.layout(limits).unwrap();
+        let pulled = capture(&mut tree);
+        assert_eq!(controller.offset(), 0.);
+        assert!(
+            count_red(&pulled) > 50,
+            "overscroll should stretch actual raster pixels while the scroll position stays clamped"
+        );
+
         instant += Duration::from_millis(16);
         tree.dispatch_gesture(PointerEvent {
             pointer: 42,
-            position: Offset::new(400., y),
-            phase,
+            position: Offset::new(400., 275.),
+            phase: PointerPhase::Up,
             time: instant,
         });
+        for duration in [16, 1_000, 1_000] {
+            instant += Duration::from_millis(duration);
+            tree.update_compositor(instant).unwrap();
+            tree.layout(limits).unwrap();
+        }
+        let settled = capture(&mut tree);
+        assert_eq!(settled.rgba8, rest.rgba8);
+        assert!(!tree.paint().commands().iter().any(|command| {
+            matches!(
+                command,
+                incular_rendering::PaintCommand::PushViewportStretch { .. }
+            )
+        }));
+        pulled.rgba8
+    };
+    let explicit = run(false, false, Clip::HardEdge);
+    for (single_child, automatic, clip) in [
+        (false, true, Clip::HardEdge),
+        (true, true, Clip::HardEdge),
+        (true, false, Clip::HardEdge),
+        (false, true, Clip::None),
+        (true, true, Clip::None),
+    ] {
+        let pulled = run(single_child, automatic, clip);
+        assert_eq!(explicit.len(), pulled.len());
+        let differences = explicit
+            .chunks_exact(4)
+            .zip(pulled.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(
+            differences, 0,
+            "stretch pixels differ: single child={single_child}, automatic={automatic}, {clip:?}"
+        );
     }
-    tree.update_compositor(instant).unwrap();
-    tree.layout(limits).unwrap();
-    let pulled = capture(&mut tree);
-    assert_eq!(controller.offset(), 0.);
-    assert!(
-        count_red(&pulled) > 50,
-        "overscroll should stretch actual raster pixels while the scroll position stays clamped"
-    );
-
-    instant += Duration::from_millis(16);
-    tree.dispatch_gesture(PointerEvent {
-        pointer: 42,
-        position: Offset::new(400., 275.),
-        phase: PointerPhase::Up,
-        time: instant,
-    });
-    for duration in [16, 1_000, 1_000] {
-        instant += Duration::from_millis(duration);
-        tree.update_compositor(instant).unwrap();
-        tree.layout(limits).unwrap();
-    }
-    let settled = capture(&mut tree);
-    assert_eq!(settled.rgba8, rest.rgba8);
-    assert!(!tree.paint().commands().iter().any(|command| {
-        matches!(
-            command,
-            incular_rendering::PaintCommand::PushViewportStretch { .. }
-        )
-    }));
 }

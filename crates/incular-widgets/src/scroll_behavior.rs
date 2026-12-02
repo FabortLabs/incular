@@ -196,6 +196,7 @@ pub struct ScrollBehavior {
     platform: Option<TargetPlatform>,
     keyboard_dismiss_behavior: Option<ScrollViewKeyboardDismissBehavior>,
     overscroll_style: Option<AndroidOverscrollIndicator>,
+    stretch_shader_filter: bool,
     glow_color: Color,
 }
 
@@ -220,6 +221,7 @@ impl ScrollBehavior {
             platform: None,
             keyboard_dismiss_behavior: None,
             overscroll_style: None,
+            stretch_shader_filter: crate::overscroll_indicator::default_stretch_shader(),
             glow_color: DEFAULT_GLOW_COLOR,
         }
     }
@@ -229,6 +231,14 @@ impl ScrollBehavior {
     #[must_use]
     pub const fn overscroll_indicator_style(mut self, style: AndroidOverscrollIndicator) -> Self {
         self.overscroll_style = Some(style);
+        self
+    }
+
+    /// Selects the wgpu nonlinear stretch effect instead of its matrix
+    /// fallback. This applies only when the stretch indicator is selected.
+    #[must_use]
+    pub const fn stretch_shader_filter(mut self, enabled: bool) -> Self {
+        self.stretch_shader_filter = enabled;
         self
     }
 
@@ -432,7 +442,8 @@ impl ScrollBehavior {
                 GlowingOverscrollIndicator::new(details.direction, self.glow_color, child).into()
             }
             Some(AndroidOverscrollIndicator::Stretch) => {
-                let indicator = StretchingOverscrollIndicator::new(details.direction, child);
+                let indicator = StretchingOverscrollIndicator::new(details.direction, child)
+                    .shader_filter(self.stretch_shader_filter);
                 match details.decoration_clip_behavior {
                     Some(clip) => indicator.clip_behavior(clip).into(),
                     None => indicator.into(),
@@ -503,7 +514,9 @@ impl ScrollBehavior {
             keyboard_dismiss: self.get_keyboard_dismiss_behavior(),
             overscroll: match self.overscroll_indicator() {
                 None => OverscrollStyle::None,
-                Some(AndroidOverscrollIndicator::Stretch) => OverscrollStyle::Stretch,
+                Some(AndroidOverscrollIndicator::Stretch) => OverscrollStyle::Stretch {
+                    shader_filter: self.stretch_shader_filter,
+                },
                 Some(AndroidOverscrollIndicator::Glow) => OverscrollStyle::Glow {
                     color: self.glow_color,
                 },
@@ -548,7 +561,7 @@ pub(crate) enum OverscrollStyle {
     /// Flutter's glow in `color`.
     Glow { color: Color },
     /// Flutter's stretch.
-    Stretch,
+    Stretch { shader_filter: bool },
 }
 
 impl ResolvedScrollBehavior {

@@ -71,7 +71,7 @@ pub struct StretchEffect {
     child: Widget,
 }
 
-const fn default_stretch_shader() -> bool {
+pub(crate) const fn default_stretch_shader() -> bool {
     cfg!(any(target_os = "android", target_os = "ios"))
 }
 
@@ -1157,7 +1157,7 @@ impl ScrollOverscrollIndicator {
         let dispatcher = self.dispatcher.borrow().clone();
         match self.style.get() {
             OverscrollStyle::None => {}
-            OverscrollStyle::Stretch => self.stretch.handle(notification, &dispatcher),
+            OverscrollStyle::Stretch { .. } => self.stretch.handle(notification, &dispatcher),
             OverscrollStyle::Glow { .. } => self.glow.handle(notification, &dispatcher),
         }
     }
@@ -1181,26 +1181,36 @@ impl ScrollOverscrollIndicator {
             || self.glow.trailing.is_active()
     }
 
-    /// The scale about the pulled edge that stretches the viewport's content
-    /// (Flutter's `StretchEffect`), or `None` when it is not stretching.
+    fn stretch_strength(&self) -> (Axis, f32) {
+        let direction = self.axis_direction.get();
+        let overscroll = self.stretch.overscroll.get();
+        let strength = if matches!(direction, AxisDirection::Up | AxisDirection::Left) {
+            overscroll
+        } else {
+            -overscroll
+        };
+        (axis_of(direction), strength)
+    }
+
+    pub(crate) fn shader_stretch(&self) -> Option<(Axis, f32)> {
+        matches!(self.style.get(), OverscrollStyle::Stretch { shader_filter: true })
+            .then(|| self.stretch_strength())
+    }
+
+    /// The desktop matrix fallback, anchored at the pulled edge.
     /// Paint-only: layout and hit testing keep the plain scroll translation.
     pub(crate) fn stretch_transform(&self, viewport: Size) -> Option<CoreTransform> {
-        if self.style.get() != OverscrollStyle::Stretch {
+        if !matches!(self.style.get(), OverscrollStyle::Stretch { shader_filter: false }) {
             return None;
         }
-        let stretch = self.stretch.overscroll.get();
-        if stretch == 0. {
+        let (axis, strength) = self.stretch_strength();
+        if strength == 0. {
             return None;
-        }
-        let direction = self.axis_direction.get();
-        let mut strength = -stretch;
-        if matches!(direction, AxisDirection::Up | AxisDirection::Left) {
-            strength = -strength;
         }
         let scale = 1. + strength.abs();
         // The pulled edge stays put: the far edge for a backward stretch.
         let far_edge = strength <= 0.;
-        let (scale, anchor) = match axis_of(direction) {
+        let (scale, anchor) = match axis {
             Axis::Vertical => (
                 CoreTransform::scale_non_uniform(1., scale),
                 Offset::new(0., if far_edge { viewport.height } else { 0. }),

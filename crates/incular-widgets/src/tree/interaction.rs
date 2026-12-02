@@ -4883,6 +4883,7 @@ impl WidgetTree {
             // paint-only stretch about the pulled edge. Views without one
             // (every non-Android view) skip this with one lookup.
             let mut stretch = None;
+            let mut shader_stretch = None;
             if matches!(
                 *kind,
                 RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. }
@@ -4898,12 +4899,23 @@ impl WidgetTree {
                 let was_animating = indicator.is_animating();
                 let animating = indicator.tick(now);
                 stretch = indicator.stretch_transform(viewport);
+                shader_stretch = indicator.shader_stretch();
                 active |= animating;
-                if animating || was_animating {
+                if shader_stretch.is_none() && (animating || was_animating) {
                     // The glow lives in the overlay picture.
                     changed = true;
                     self.mark_render_paint(_render);
                 }
+            }
+            let mut stretch_paint_changed = false;
+            if matches!(*kind, RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. })
+                && let Some(node) = self.renders.get_mut(_render.0)
+            {
+                stretch_paint_changed = node.object.layers.update_scroll_stretch(
+                    &mut self.compositor,
+                    node.size,
+                    shader_stretch,
+                );
             }
             let scroll_transform = |offset: Offset| {
                 let translation = CoreTransform::translation(offset);
@@ -5392,7 +5404,7 @@ impl WidgetTree {
                 _ => {}
             }
             let node_changed = changed;
-            changed |= changed_before_node;
+            changed |= changed_before_node || stretch_paint_changed;
             // Scrolling, transforms and the like move every semantic bound
             // below this node without any layout. Opacity, filters and
             // blends change pixels only: no bound and no semantic value.
@@ -5402,6 +5414,7 @@ impl WidgetTree {
                     RenderKind::Opacity { .. }
                         | RenderKind::Blur { .. }
                         | RenderKind::Morphology { .. }
+                        | RenderKind::ViewportStretch { .. }
                         | RenderKind::DropShadow { .. }
                         | RenderKind::ColorFiltered { .. }
                         | RenderKind::Blend { .. }

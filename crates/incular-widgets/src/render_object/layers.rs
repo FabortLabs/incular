@@ -1,4 +1,4 @@
-use incular_config::Clip;
+use incular_config::{Axis, Clip};
 use incular_core::{Color, Offset, Rect, Size, Transform as CoreTransform};
 use incular_rendering::{
     Brush, CornerRadii, DisplayList, DropShadowEffect, FillRule, FollowerLayer, GaussianBlur,
@@ -548,6 +548,7 @@ pub(crate) struct RenderLayers {
     #[cfg(debug_assertions)]
     debug_image_filter: Option<LayerId>,
     pub(crate) attachment: LayerAttachment,
+    scroll_stretch: Option<LayerId>,
     /// Retained even through Clip::None so clipping-only updates do not
     /// need to remeasure the positioned children.
     layout_overflow: Cell<bool>,
@@ -889,6 +890,7 @@ impl RenderLayers {
             #[cfg(debug_assertions)]
             debug_image_filter: None,
             attachment,
+            scroll_stretch: None,
             layout_overflow: Cell::new(false),
             clip_geometry: caches_clip_geometry.then(|| Rc::new(RefCell::new(None))),
         }
@@ -1081,6 +1083,9 @@ impl RenderLayers {
     }
 
     fn remove_owned_except_root(&mut self, compositor: &mut LayerTree) {
+        if let Some(stretch) = self.scroll_stretch.take() {
+            compositor.remove(stretch);
+        }
         #[cfg(debug_assertions)]
         if let Some(filter) = self.debug_image_filter.take() {
             compositor.remove(filter);
@@ -1154,6 +1159,51 @@ impl RenderLayers {
             _ => None,
         }
     }
+    /// Places stretch outside the scroll translation, in viewport
+    /// coordinates. Allocate only on first pull; zero strength bypasses
+    /// the effect without detaching the viewport's retained content.
+    pub(crate) fn update_scroll_stretch(
+        &mut self,
+        compositor: &mut LayerTree,
+        size: Size,
+        stretch: Option<(Axis, f32)>,
+    ) -> bool {
+        let (axis, strength) = stretch.unwrap_or((Axis::Vertical, 0.));
+        if let Some(layer) = self.scroll_stretch {
+            return compositor.update_viewport_stretch(layer, axis, strength, size);
+        }
+        if strength == 0. {
+            return false;
+        }
+        let Some(content) = self.content() else {
+            return false;
+        };
+        let active_clip = match &self.attachment {
+            LayerAttachment::Clip { clip, overflow_active, .. }
+                if overflow_active.get().unwrap_or(true) => Some(*clip),
+            _ => None,
+        };
+        let parent = active_clip.unwrap_or(self.root);
+        let mut siblings = compositor
+            .layer(parent)
+            .expect("live viewport layer")
+            .1
+            .to_vec();
+        let index = siblings
+            .iter()
+            .position(|layer| *layer == content)
+            .expect("viewport content is attached");
+        let stretch = compositor.create_viewport_stretch(axis, strength);
+        // Attach the wrapper before moving its child. Linked layers and
+        // composition callbacks must not see the content detach on a pull.
+        siblings.insert(index, stretch);
+        compositor.set_children(parent, siblings);
+        compositor.set_children(stretch, vec![content]);
+        compositor.update_viewport_stretch(stretch, axis, strength, size);
+        self.scroll_stretch = Some(stretch);
+        true
+    }
+
     pub(crate) fn opacity(&self) -> Option<LayerId> {
         match self.attachment {
             LayerAttachment::Opacity { layer } => Some(layer),
@@ -1861,7 +1911,11 @@ impl RenderLayers {
             }
         }
         if let LayerAttachment::Clip { clip, content, overflow_active, .. } = &self.attachment {
-            let stage = if overflow_active.get().unwrap_or(true) { *clip } else { *content };
+            let stage = if overflow_active.get().unwrap_or(true) {
+                *clip
+            } else {
+                self.scroll_stretch.unwrap_or(*content)
+            };
             compositor.set_children(
                 self.root,
                 std::iter::once(stage)
@@ -2220,12 +2274,13 @@ impl RenderLayers {
             return;
         };
         if overflow_active.get() != Some(enabled) {
+            let content = self.scroll_stretch.unwrap_or(*content);
             if enabled {
-                compositor.set_children(*clip, vec![*content]);
+                compositor.set_children(*clip, vec![content]);
             } else {
                 compositor.set_children(*clip, Vec::new());
             }
-            let stage = if enabled { *clip } else { *content };
+            let stage = if enabled { *clip } else { content };
             compositor.set_children(
                 self.root,
                 std::iter::once(stage)

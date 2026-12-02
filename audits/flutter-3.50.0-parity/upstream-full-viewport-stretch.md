@@ -74,3 +74,24 @@ the new size. A real overscroll pull stretches pixels without moving
 the scroll offset; release restores the complete rest frame.
 All five focused mounted GPU tests passed, including both desktop
 fallback checks.
+
+## Stretch selected by ScrollBehavior
+
+Ordinary scroll views previously used the matrix fallback even when
+their explicit indicator would choose the nonlinear filter. Both
+paths now use the same platform default and allow explicit opt-in
+or out. The neutrality of the default ScrollBehavior is unchanged:
+Android and Fuchsia still select glow unless stretch is requested.
+
+Six mounted 800 × 600 scenes used real pointer down, drag, and
+release events. The explicitly wrapped CustomScrollView was the
+control. Both an ordinary CustomScrollView and a
+SingleChildScrollView using the inherited stretch policy produced
+exactly the control's 480,000 RGBA pixels, with hard clip or no
+clip. The explicitly wrapped single-child variant also matched.
+The controller stayed at zero during the clamped pull; release
+restored each scene's complete rest frame and stopped emitting the
+effect. The viewport owns the effect layer, outside the scroll
+translation, and does not use it for hit testing or semantics.
+This is Linux Vulkan evidence, not an Android device run or new
+upstream registration credit.

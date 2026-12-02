@@ -2740,6 +2740,18 @@ impl WidgetTree {
         } else if size != geometry_before.0 {
             self.mark_render_semantics(id, SemanticsDirty::OwnBounds);
         }
+        if matches!(kind.as_ref(), RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. }) {
+            let shader_stretch = self.element_for_render(id).and_then(|element| {
+                self.scroll_overscroll_indicator(element)
+                    .and_then(|indicator| indicator.shader_stretch())
+                    .filter(|_| !self.animation_muted(element))
+            });
+            if let Some(node) = self.renders.get_mut(id.0) {
+                node.object.layers.update_scroll_stretch(
+                    &mut self.compositor, size, shader_stretch,
+                );
+            }
+        }
         let object = &self
             .renders
             .get(id.0)
