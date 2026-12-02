@@ -238,6 +238,7 @@ fn flow_paint_changed<T: FlowDelegate>(new: &dyn Any, old: &dyn Any) -> bool {
 #[doc(hidden)]
 pub struct FlowRenderDelegate {
     base: DelegateCell<dyn FlowDelegate>,
+    type_name: &'static str,
     relayout: fn(&dyn Any, &dyn Any) -> bool,
     repaint: Option<Rc<FlowRepaintSource>>,
     clip_behavior: incular_config::Clip,
@@ -268,6 +269,10 @@ impl PartialEq for FlowRenderDelegate {
 impl FlowRenderDelegate {
     pub(crate) fn get(&self) -> &dyn FlowDelegate {
         self.base.get()
+    }
+
+    pub(crate) fn type_name(&self) -> &'static str {
+        self.type_name
     }
 
     fn tracked(&self) -> Self {
@@ -578,7 +583,10 @@ pub struct FlowPaintingContext<'a> {
     child_sizes: &'a [Size],
     painted: Vec<Option<(CoreTransform, f32)>>,
     order: Vec<usize>,
+    failed: Option<FlowPaintError>,
 }
+
+type FlowPaintOperations = (Vec<Option<(CoreTransform, f32)>>, Vec<usize>);
 
 impl<'a> FlowPaintingContext<'a> {
     pub(crate) fn new(size: Size, child_sizes: &'a [Size]) -> Self {
@@ -587,6 +595,7 @@ impl<'a> FlowPaintingContext<'a> {
             child_sizes,
             painted: vec![None; child_sizes.len()],
             order: Vec::with_capacity(child_sizes.len()),
+            failed: None,
         }
     }
 
@@ -609,12 +618,14 @@ impl<'a> FlowPaintingContext<'a> {
     /// Paints the child at `index` with `transform` and `opacity`. Paint
     /// and hit testing follow the order of these calls.
     ///
-    /// # Panics
-    /// Panics when `index` is out of range or the child was already
-    /// painted, as Flutter asserts.
+    /// An out-of-range or repeated child invalidates this paint pass.
+    /// The render object reports the failure without committing any
+    /// partial work. Use the fallible form to handle invalid requests
+    /// inside the delegate instead.
     pub fn paint_child(&mut self, index: usize, transform: CoreTransform, opacity: f32) {
-        self.try_paint_child(index, transform, opacity)
-            .expect("flow child must exist and be painted once; use try_paint_child");
+        if let Err(error) = self.try_paint_child(index, transform, opacity) {
+            self.failed = Some(error);
+        }
     }
 
     /// Paints the child at `index` like [`Self::paint_child`], or reports why
@@ -630,6 +641,9 @@ impl<'a> FlowPaintingContext<'a> {
         transform: CoreTransform,
         opacity: f32,
     ) -> Result<(), FlowPaintError> {
+        if let Some(error) = self.failed {
+            return Err(error);
+        }
         let slot = self
             .painted
             .get_mut(index)
@@ -642,8 +656,11 @@ impl<'a> FlowPaintingContext<'a> {
         Ok(())
     }
 
-    pub(crate) fn into_painted(self) -> (Vec<Option<(CoreTransform, f32)>>, Vec<usize>) {
-        (self.painted, self.order)
+    pub(crate) fn into_painted(self) -> Result<FlowPaintOperations, FlowPaintError> {
+        match self.failed {
+            Some(error) => Err(error),
+            None => Ok((self.painted, self.order)),
+        }
     }
 }
 
@@ -880,6 +897,7 @@ impl Flow {
         let delegate = Rc::new(delegate);
         Self {
             delegate: FlowRenderDelegate {
+                type_name: std::any::type_name::<D>(),
                 base: DelegateCell {
                     delegate: delegate.clone(),
                     relayout: None,

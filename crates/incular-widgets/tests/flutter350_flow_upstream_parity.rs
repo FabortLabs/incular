@@ -1,16 +1,15 @@
 //! Flow paint scheduling, input order, opacity and degenerate geometry.
 use incular_animation::AnimationController;
 use incular_config::Constraints;
-use incular_core::{Color, Offset, PointerPhase, Size, Transform};
+use incular_core::{Color, FlutterError, Offset, PointerPhase, Size, Transform};
 use incular_gestures::PointerEvent;
-use incular_rendering::PaintCommand;
+use incular_rendering::{LayerKind, PaintCommand};
 use incular_widgets::{
     Flow, FlowDelegate, FlowPaintingContext, GestureDetector, Placeholder, Widget,
     internal::WidgetTree,
 };
 use std::{
     cell::{Cell, RefCell},
-    panic::AssertUnwindSafe,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -139,34 +138,74 @@ fn flow_repaint_moves_overlap_hit_without_replacing_the_delegate() {
 }
 
 #[test]
-fn duplicate_child_paint_reports_the_child_and_rejects_the_frame() {
+fn duplicate_child_paint_reports_once_and_keeps_the_previous_scene_until_recovery() {
     let mut tree = WidgetTree::new();
-    let descriptor = Layout {
-        shift: Rc::new(Cell::new(0.)),
-        order: vec![0, 1, 0],
-        spacing: 0.,
-        alpha: 1.,
+    let white = Widget::box_(Size::new(100., 100.), Color::WHITE);
+    let black = Widget::box_(Size::new(100., 100.), Color::BLACK);
+    let descriptor = |order: Vec<usize>| {
+        Flow::new(
+            Layout {
+                shift: Rc::new(Cell::new(0.)),
+                order,
+                spacing: 0.,
+                alpha: 1.,
+            },
+            [white.clone(), black.clone()],
+        )
+        .into()
     };
-    let box_ = || Widget::box_(Size::new(100., 100.), Color::WHITE);
-    tree.mount(Flow::new(descriptor, [box_(), box_()]).into())
-        .unwrap();
-    let err = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        layout(&mut tree, Size::new(800., 600.))
-    }))
-    .expect_err("duplicate paint must report an error");
-    let message = err
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| err.downcast_ref::<&str>().copied())
-        .unwrap();
-    assert!(message.contains("AlreadyPainted(0)"), "{message}");
+    let root = tree.mount(descriptor(vec![0, 1])).unwrap();
+    let dimension = Constraints::tight(Size::new(800., 600.));
+    tree.layout(dimension).unwrap();
+    let previous = tree.try_paint().unwrap();
+    tree.update(root, descriptor(vec![0, 1, 0])).unwrap();
+    tree.layout(dimension).unwrap();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let rejected = FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.flutter_error().unwrap().to_string())
+            }
+        },
+        || tree.try_paint().unwrap(),
+    );
+    let errors = reports.borrow();
+    let [error] = errors.as_slice() else {
+        panic!("reports: {errors:?}")
+    };
+    assert!(error.starts_with("Cannot call paintChild twice for the same child."));
+    assert!(error.contains("Layout attempted to paint child 0 multiple times."));
+    assert_eq!(
+        previous.commands(),
+        rejected.commands(),
+        "no partial paint replaces the good scene"
+    );
+
+    tree.update(root, descriptor(vec![1, 0])).unwrap();
+    tree.layout(dimension).unwrap();
+    let corrected = tree.try_paint().unwrap();
+    let ink: Vec<_> = corrected
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } => {
+                Some(*color)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ink, [Color::BLACK, Color::WHITE]);
+    tree.verify_invariants().unwrap();
 }
 
 #[test]
 fn flow_child_is_painted_with_requested_twenty_percent_opacity() {
     let mut tree = WidgetTree::new();
     let descriptor = Layout {
-        shift: Rc::new(Cell::new(0.)),
+        shift: Rc::new(Cell::new(12.)),
         order: vec![0],
         spacing: 0.,
         alpha: 0.2,
@@ -190,6 +229,24 @@ fn flow_child_is_painted_with_requested_twenty_percent_opacity() {
         })
         .collect();
     assert_eq!(alphas, [0.2]);
+    let layers = tree.compositor_layers();
+    let target = Transform::translation(Offset::new(0., 12.));
+    let mut pending = vec![(layers.root().unwrap(), false)];
+    let mut retained_opacity = Vec::new();
+    while let Some((id, below_delegate_transform)) = pending.pop() {
+        let (kind, children) = layers.layer(id).unwrap();
+        let below_delegate_transform = below_delegate_transform
+            || matches!(kind, LayerKind::Transform { transform, .. } if *transform == target);
+        if let LayerKind::Opacity { alpha } = kind {
+            retained_opacity.push((*alpha, below_delegate_transform));
+        }
+        pending.extend(
+            children
+                .iter()
+                .map(|&child| (child, below_delegate_transform)),
+        );
+    }
+    assert_eq!(retained_opacity, [(51. / 255., true)]);
 }
 
 #[test]

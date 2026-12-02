@@ -1116,7 +1116,29 @@ impl WidgetTree {
         }).collect::<Vec<_>>();
         let mut context = crate::custom_layout::FlowPaintingContext::new(node.size, &sizes);
         delegate.get().paint_children(&mut context);
-        let (painted, ordered) = context.into_painted();
+        let painted = context.into_painted();
+        let (painted, ordered) = match painted {
+            Ok(operations) => operations,
+            Err(error) => {
+                use crate::FlowPaintError;
+                use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+                let delegate_name = delegate.type_name();
+                let message = match error {
+                    FlowPaintError::AlreadyPainted(index) => format!(
+                        "Cannot call paintChild twice for the same child.\nThe flow delegate {delegate_name} attempted to paint child {index} multiple times."
+                    ),
+                    FlowPaintError::IndexOutOfRange(index) => format!(
+                        "Cannot paint a child outside the Flow child list.\nThe flow delegate {delegate_name} attempted to paint child {index}."
+                    ),
+                };
+                let details = FlutterErrorDetails::from_flutter_error(FlutterError::new(message))
+                    .library("rendering library")
+                    .context(ErrorDescription::new("while painting a Flow"));
+                FlutterError::report_error(&details);
+                // No paint calls from the failing pass have been committed.
+                return;
+            }
+        };
         for (&child, painted) in children.iter().zip(painted) {
             self.apply_flow_slot(child, painted);
         }

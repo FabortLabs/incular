@@ -63,3 +63,24 @@ draw clip and the isolated save layer, use overflowing translated
 content, and confirm these updates do not remeasure the delegate.
 The regular constructor adds child repaint boundaries; unwrapped
 leaves them out. The existing Flow and repaint tests still pass.
+
+### Flow paint errors and retained opacity
+
+The unchanged :117 and :142 originals both passed again. An invalid
+infallible native Flow paint request now fails the whole paint
+transaction without panicking. The draw records from the failing
+delegate are not published. In the mounted two-child regression one
+structured framework error identifies the actual delegate and child
+zero, the prior compatible scene remains unchanged, and a later valid
+delegate paints successfully in the corrected order. Flutter throws
+inside the delegate and reports the failure through the pipeline;
+Incular reports after the delegate returns, so this is a paired
+difference, not a claim about user side effects after the failed call.
+
+The opacity scene still emits exactly one .2 operation and retains
+alpha 51/255. Inspection of its live composition tree shows the
+delegate's translation above the opacity layer; Flutter reports an
+OpacityLayer above its TransformLayer. This is a paired layer-order
+difference, even though the opacity value agrees. No renderer change
+or pixel-equivalence claim is involved. All 12 focused native tests
+passed.
