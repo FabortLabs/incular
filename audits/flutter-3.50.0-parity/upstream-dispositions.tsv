@@ -8477,3 +8477,6 @@ packages/flutter/test/widgets/set_state_2_test.dart	9	setState() overbuild test	
 packages/flutter/test/widgets/set_state_3_test.dart	59	three-way setState() smoke test	paired-match	upstream-state-setter-events-and-contract.md
 packages/flutter/test/widgets/set_state_4_test.dart	32	setState() catches being used with an async callback	paired-mismatch	upstream-state-setter-events-and-contract.md
 packages/flutter/test/widgets/set_state_5_test.dart	30	setState() catches being used inside a constructor	paired-mismatch	upstream-state-setter-events-and-contract.md
+packages/flutter/test/widgets/did_update_widget_test.dart	9	Can call setState from didUpdateWidget	paired-mismatch	upstream-mounted-state-lifecycle.md
+packages/flutter/test/widgets/init_state_test.dart	31	initState() is called when we are in the tree	paired-mismatch	upstream-mounted-state-lifecycle.md
+packages/flutter/test/widgets/mark_needs_build_test.dart	9	setState can be called from build, initState, didChangeDependencies, and didUpdateWidget	paired-mismatch	upstream-mounted-state-lifecycle.md
