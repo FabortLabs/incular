@@ -181,7 +181,11 @@ fn physical_shape_sends_its_circle_fill_shadow_color_and_elevation_to_painting()
     };
     let mut tree = WidgetTree::new();
     let root = tree.mount(scene(2.)).unwrap();
-    for elevation in [2., 4., 0.] {
+    for (elevation, dpr) in [(2., 1.), (2., 2.), (4., 2.), (0., 1.)] {
+        tree.set_environment(incular_config::RuntimeEnvironment {
+            scale_factor: dpr,
+            ..Default::default()
+        });
         tree.update(root, scene(elevation)).unwrap();
         tree.layout(Constraints::tight(view)).unwrap();
         tree.update_compositor(Instant::now()).unwrap();
@@ -204,16 +208,20 @@ fn physical_shape_sends_its_circle_fill_shadow_color_and_elevation_to_painting()
             ))
         );
         assert!(fills.next().is_none());
-        let shadow = display.commands().iter().find_map(|op| match op {
+        let shadows: Vec<_> = display.commands().iter().filter_map(|op| match op {
             PaintCommand::PushDropShadow { shadow, .. } => Some(shadow),
             _ => None,
-        });
+        }).collect();
         if elevation == 0. {
-            assert!(shadow.is_none());
+            assert!(shadows.is_empty());
         } else {
-            let shadow = shadow.unwrap();
-            assert_eq!(shadow.color, green);
-            assert_eq!(shadow.offset, Offset::new(0., elevation * 0.18));
+            let [ambient, spot] = shadows.as_slice() else {
+                panic!("expected ambient and spot shadows");
+            };
+            assert_eq!(ambient.color, Color::rgba(0, 0, 0, 18));
+            assert_eq!(ambient.offset, Offset::ZERO);
+            assert_eq!(spot.color, Color::rgba(0, 160, 0, 136));
+            assert_eq!(spot.offset, Offset::new(0., elevation * dpr as f32));
         }
     }
 }

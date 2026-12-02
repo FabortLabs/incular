@@ -12,7 +12,7 @@ use super::{
     decoration::{BorderSide, BoxShape},
 };
 use crate::{
-    ClipPath, ClipRRect, CustomPaint, CustomPainter, DropShadow, Positioned,
+    ClipPath, ClipRRect, CustomPaint, CustomPainter, Positioned,
     Stack, StackFit, Widget,
 };
 
@@ -359,25 +359,12 @@ impl From<PhysicalModel> for Widget {
             .into()
         };
         let fill = (!isolated).then_some(value.color).unwrap_or(Color::TRANSPARENT);
-        let background = if value.elevation > 0. && value.shadow_color.alpha != 0 {
-            // Only the surface outline casts this shadow: content can be
-            // translucent or overflow the box and must not alter the mask.
-            let mask = physical_outline_shadow(value.elevation, value.shadow_color, surface(Color::WHITE));
-            if fill.alpha == 0 {
-                mask
-            } else {
-                Stack::new([mask, surface(fill)]).fit(StackFit::Passthrough)
-                    .clip_behavior(Clip::None).into()
-            }
-        } else {
-            surface(fill)
-        };
-        let background = physical_debug_shadow(
-            background,
-            || surface(fill),
-            PhysicalShadowOutline::Model { shape: value.shape, corners: value.border_radius },
+        let background = physical_elevation_background(
             value.elevation,
             value.shadow_color,
+            || surface(Color::WHITE),
+            surface(fill),
+            PhysicalShadowOutline::Model { shape: value.shape, corners: value.border_radius },
         );
         Stack::new([Positioned::fill(background).into(), child])
             .fit(StackFit::Passthrough)
@@ -421,37 +408,74 @@ impl CustomPainter for PhysicalModelSurface {
     }
 }
 
-fn physical_outline_shadow(elevation: f32, color: Color, mask: Widget) -> Widget {
-    // Flutter has an ambient and spot shadow. The WGPU path currently
-    // approximates them with one offset and a Gaussian blur.
-    Widget::drop_shadow_with_mode(
-        Offset::new(0., elevation * 0.18),
-        (elevation * 0.55).max(1.),
-        color,
-        true,
-        mask,
-    )
+/// Flutter's directional light has a height of 600 and radius 800; the
+/// spot shifts by the receiver's DPR-scaled elevation along +y. WGPU
+/// approximates the resulting ambient and spot masks as two Gaussian
+/// lobes instead of using the engine's tessellated shadow geometry.
+fn physical_elevation_background(
+    elevation: f32,
+    color: Color,
+    mask: impl FnOnce() -> Widget,
+    fill: Widget,
+    outline: PhysicalShadowOutline,
+) -> Widget {
+    if elevation <= 0. || color.alpha == 0 {
+        return fill;
+    }
+    let mask = mask();
+    let normal: Widget = crate::Builder::new({
+        let fill = fill.clone();
+        move |context| {
+            let z = elevation * context.scale_factor() as f32;
+            let (ambient, spot) = physical_shadow_tints(color);
+            let ambient = Widget::drop_shadow_with_mode(
+                Offset::ZERO,
+                z * 0.22,
+                ambient,
+                true,
+                mask.clone(),
+            );
+            let spot = Widget::drop_shadow_with_mode(
+                Offset::new(0., z),
+                z * (800. / 600. / 2.),
+                spot,
+                true,
+                mask.clone(),
+            );
+            Stack::new([ambient, spot, fill.clone()])
+                .fit(StackFit::Passthrough)
+                .clip_behavior(Clip::None)
+                .into()
+        }
+    }).into();
+    physical_debug_shadow(normal, || fill, outline, elevation, color)
 }
 
-/// The elevation shadow both physical widgets cast: an offset, blurred copy
-/// of the surface. Flutter's `Canvas.drawShadow` uses a different
-/// ambient/spot model; this keeps the existing approximation for both.
-fn elevation_shadow(elevation: f32, shadow_color: Color, surface: impl Into<Widget>) -> Widget {
-    DropShadow::new(
-        Offset::new(0.0, elevation * 0.18),
-        if elevation > 0.0 {
-            (elevation * 0.55).max(1.0)
-        } else {
-            0.0
-        },
-        if elevation > 0.0 {
-            shadow_color
-        } else {
-            Color::TRANSPARENT
-        },
-        surface,
-    )
-    .into()
+fn physical_shadow_tints(color: Color) -> (Color, Color) {
+    // The ambient penumbra renderer peaks at the occluder boundary.
+    // A Gaussian of the occluder mask has half coverage there.
+    let ambient_alpha = (f32::from(color.alpha) * 0.039).floor() as u8;
+    let ambient = Color::rgba(0, 0, 0, ambient_alpha.saturating_mul(2));
+
+    // Widgets hand Flutter a raw shadow color, not the final spot color.
+    // Match the engine's ambient/spot split and tonal transform before
+    // asking WGPU to colorize the two masks.
+    let alpha = f32::from(color.alpha / 4) / 255.;
+    let min = color.red.min(color.green).min(color.blue);
+    let max = color.red.max(color.green).max(color.blue);
+    let luminance = (f32::from(min) + f32::from(max)) / 510.;
+    let alpha_adjust = (2.6 + (-2.666_67 + 1.066_67 * alpha) * alpha) * alpha;
+    let tonal = (3.544_762 + (-4.891_428 + 2.346_6 * luminance) * luminance) * luminance;
+    let gray_alpha = alpha * (1. - 0.4 * luminance);
+    let color_scale = (alpha_adjust * tonal).clamp(0., 1.) * (1. - gray_alpha);
+    let spot_alpha = color_scale + gray_alpha;
+    let rgb_scale = if spot_alpha > 0. { color_scale / spot_alpha } else { 0. };
+    let channel = |input| (f32::from(input) * rgb_scale).round() as u8;
+    let spot = Color::rgba(
+        channel(color.red), channel(color.green), channel(color.blue),
+        (spot_alpha * 255.).round() as u8,
+    );
+    (ambient, spot)
 }
 
 /// A physical layer widget with custom path shape and elevation.
@@ -526,47 +550,23 @@ impl From<PhysicalShape> for Widget {
         // when only the paint mode changes.
         let inside = clip_behavior == Clip::AntiAliasWithSaveLayer;
         let fill_inside = if inside { color } else { Color::TRANSPARENT };
-        let shadow_mask_only = inside && elevation > 0. && shadow_color.alpha != 0;
-        let fill_outside = if shadow_mask_only {
-            Color::WHITE
-        } else if inside {
-            Color::TRANSPARENT
-        } else {
-            color
-        };
         let child = physical_fill_in_clip(fill_inside, clipper.tight_bounds(), child);
         let child: Widget = ClipPath::new(clipper.clone(), child)
             .clip_behavior(clip_behavior)
             .into();
-        // The path is already local geometry. A tightly positioned
-        // CustomPaint adopts the Stack size without a fresh layout closure.
-        let surface: Widget = CustomPaint::from_painter(
-            Size::ZERO,
-            PhysicalPathSurface { path: clipper.clone(), color: fill_outside },
-        ).into();
-        let fill = if shadow_mask_only {
-            // The mask casts a shadow only. The real fill is inside the
-            // isolated clip so the path edge is covered once, not twice.
-            physical_outline_shadow(elevation, shadow_color, surface)
-        } else if elevation > 0.0 {
-            elevation_shadow(elevation, shadow_color, surface)
-        } else {
-            surface
+        // The outline, not the child's painted content, casts both masks.
+        let surface = |color| {
+            CustomPaint::from_painter(
+                Size::ZERO,
+                PhysicalPathSurface { path: clipper.clone(), color },
+            ).into()
         };
-        let fill = physical_debug_shadow(
-            fill,
-            || {
-                CustomPaint::from_painter(
-                    Size::ZERO,
-                    PhysicalPathSurface {
-                        path: clipper.clone(),
-                        color: if inside { Color::TRANSPARENT } else { color },
-                    },
-                ).into()
-            },
-            PhysicalShadowOutline::Path(clipper.clone()),
+        let fill = physical_elevation_background(
             elevation,
             shadow_color,
+            || surface(Color::WHITE),
+            surface(if inside { Color::TRANSPARENT } else { color }),
+            PhysicalShadowOutline::Path(clipper.clone()),
         );
         Stack::new([Positioned::fill(fill).into(), child])
             .fit(StackFit::Passthrough)

@@ -38,7 +38,12 @@ macro_rules! shape_golden {
 fn scene(body: impl Into<Widget>) -> Runtime {
     let key = Key::from("physical boundary");
     let boundary = Widget::from(RepaintBoundary::new(body)).with_key(key);
-    Runtime::new(Center::new(boundary).into()).unwrap()
+    let mut runtime = Runtime::new(Center::new(boundary).into()).unwrap();
+    runtime.set_environment(incular_config::RuntimeEnvironment {
+        scale_factor: 3.,
+        ..Default::default()
+    });
+    runtime
 }
 
 fn renderer() -> Option<WgpuRenderer> {
@@ -138,7 +143,7 @@ fn a_physical_model_uses_a_hard_elevation_stroke_only_in_debug_mode() {
 
     rt.set_debug_disable_physical_shadows(false);
     let (enabled, strokes, blurs) = paint(&mut rt, &mut renderer);
-    assert_eq!((strokes, blurs), (vec![], 1));
+    assert_eq!((strokes, blurs), (vec![], 2));
     assert_eq!(rt.tree().element_with_key(&key), Some(id));
     assert_eq!(rt.tree().element_bounds(id), bounds);
     assert_eq!(pixel(&enabled, 200, 200), [13, 71, 161, 255]);
@@ -154,14 +159,14 @@ fn a_physical_model_uses_a_hard_elevation_stroke_only_in_debug_mode() {
         ),
         (0, 0, 0)
     );
-    let (_, _, sum) = compare(
+    let (_, peak, sum) = compare(
         "PhysicalModel.enabled",
         &enabled,
         golden!("PhysicalModel.enabled"),
     );
     assert!(
-        sum <= 250_000,
-        "physical model shadow differs more than the measured baseline"
+        peak <= 12 && sum <= 55_000,
+        "physical model shadow differs more than the measured directional baseline"
     );
 }
 
@@ -194,7 +199,7 @@ fn every_physical_shape_elevation_keeps_its_fill_and_casts_its_own_path() {
             Padding::new(EdgeInsets::all(150.), physical),
         ));
         let (enabled, strokes, blurs) = paint(&mut rt, &mut renderer);
-        assert_eq!((strokes, blurs), (vec![], usize::from(elevation > 0)));
+        assert_eq!((strokes, blurs), (vec![], 2 * usize::from(elevation > 0)));
         assert_eq!(pixel(&enabled, 200, 200), [27, 94, 32, 255]);
         assert_eq!(pixel(&enabled, 0, 0), [255, 245, 157, 255]);
         let name = format!("PhysicalShape.{elevation}");
@@ -203,7 +208,7 @@ fn every_physical_shape_elevation_keeps_its_fill_and_casts_its_own_path() {
             assert!(peak <= 1 && sum <= 100, "zero-elevation fill must match");
         } else {
             assert!(
-                peak <= 115 && sum <= 1_750_000,
+                peak <= 20 && sum <= 210_000,
                 "the shadow drifted at {elevation}"
             );
         }

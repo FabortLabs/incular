@@ -55,8 +55,34 @@ and spot lights. The shaped zero-elevation fill differs in 56 pixels
 by no more than one channel step. At elevation 24, the normal shadow
 differs in 54,999 pixels (maximum channel error 115). The native path
 fixture separately confirms that each nonzero shape can use the proper
-(2 \times \text{elevation}) debug stroke without changing its green fill.
+twice-elevation debug stroke without changing its green fill.
 The normal-mode results are paired mismatches, not equivalent shadows.
 
 All focused BoxDecoration, ShapeDecoration and physical-shadow WGPU
 harness tests passed with a required Vulkan backend.
+
+### Directional WGPU shadow
+
+The unchanged model test's view reports DPR 3, independently confirmed
+via a scratch trace. Flutter's pinned engine sources pass DPR-scaled
+elevation into the directional shadow, with light direction (0, −1, 1),
+ambient alpha 0.039, spot alpha 0.25, and light radius/height 800/600.
+Incular now uses the view's actual scale and the same tonal spot-color
+calculation and light direction. It approximates the resulting ambient
+and spot volumes as two Gaussian masks through WGPU. The ambient
+amplitude compensates for the Gaussian's half coverage at the hard edge;
+the spot sigma is half the projected light radius. These are raster
+approximations, not a port of the reference tessellator.
+
+The updated model's maximum RGBA channel error fell from **106 to 10**
+and summed channel error from **236,918 to 51,366**. For the bevel at
+elevation 24, the maximum fell from **115 to 18** and the sum from
+**1,731,702 to 199,118**. Every nonzero bevel elevation has lower summed
+error, although lightly changed fringe pixels can increase in some
+frames. The hard model remains pixel-exact. Tests enforce the tighter
+error bounds and verify that changing view scale changes the spot
+offset without affecting the physical fill. The two original
+registrations remain paired mismatches, with no additional credit.
+
+All 12 focused native clip, hit-test, focus and scale checks passed,
+as did both required WGPU capture tests.
