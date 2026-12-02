@@ -301,3 +301,19 @@ window publishes its own text, keeps its original window ID, and is not
 recreated. The side window supplies its own LTR scope because it owns a
 separate tree. This exercises the rebuild from the original, not live
 code injection. All six focused view lifetime tests passed.
+
+### Starting without an implicit view
+
+Both pinned `widgets/multi_view_no_implicit_view_binding_test.dart`
+fixtures passed. :15 toggles the Dart test harness's implicit-view
+property and stays reference-only. :27 confirms Flutter refuses
+runApp without that view and recommends runWidget.
+
+An actual native offscreen Runtime has no implicitly scoped View.
+Its bare root lays out at 800 × 600 and produces real paint with
+a null View lookup. Installing a nearby explicit view changes the
+lookup to that ID without replacing the globally keyed element or
+its render object, and the same leaf still paints. Incular's bare
+offscreen Runtime and explicit view do not have Flutter's separate
+global binding entry points. The difference is paired on :27.
+The targeted native view-tree and implicit-host controls passed.

@@ -646,3 +646,25 @@ fn manually_adopting_the_attached_native_root_does_not_remount_its_child() {
     assert_eq!(scoped(&runtime, child), Some(SECONDARY));
     runtime.tree().verify_invariants().unwrap();
 }
+
+#[test]
+fn a_bare_offscreen_root_paints_without_an_implicit_view_then_accepts_an_explicit_one() {
+    let key = GlobalKey::new();
+    let leaf = named_box(key);
+    let mut runtime = Runtime::new(host(leaf.clone())).unwrap();
+    paint_is_live(&frame(&mut runtime));
+    let root = runtime.tree().root().unwrap();
+    let element = runtime.tree().element_with_key(&key.into()).unwrap();
+    let render = runtime.tree().render_id(element);
+    assert_eq!(scoped(&runtime, element), None);
+    assert_eq!(runtime.tree().element_layout_size(element), Some(BOUNDS));
+
+    runtime
+        .schedule_update(root, host(View::new(SECONDARY, leaf)))
+        .unwrap();
+    paint_is_live(&frame(&mut runtime));
+    assert_eq!(scoped(&runtime, element), Some(SECONDARY));
+    assert_eq!(runtime.tree().element_with_key(&key.into()), Some(element));
+    assert_eq!(runtime.tree().render_id(element), render);
+    runtime.tree().verify_invariants().unwrap();
+}
