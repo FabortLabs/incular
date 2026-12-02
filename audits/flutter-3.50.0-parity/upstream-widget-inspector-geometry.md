@@ -527,3 +527,28 @@ provenance separately. :2878 is partial because Incular does not
 offer an alternate encoding that omits every node's type. :2944 and
 :3009 are partial because the full snapshot has no Flutter-style
 previews or reduced-detail option.
+
+## Flutter diagnostic transforms and source-keyed work profiling
+
+The unchanged DebugCreator ordering cases :1362 and :1428 passed
+with creation tracking disabled. :1428 is explicitly skipped when
+tracking is enabled. The tracked :1362 run in the standalone fixture
+instead classified its file as already local before the test's own
+root registration, so it failed the initial locality assertion and
+did not exercise the tracked ordering branch. The three tracked
+deep-link originals :1498, :1538 and :1575 passed: Flutter adds the
+link only for RenderFlex overflow with a configured DevTools server.
+
+Incular's [typed Flex debug reports](upstream-flex-semantics-clipping.md#debug-overflow-summary)
+are not routed through a Dart error-node transformer or the VM
+DevTools deep-link generator. These five originals are reference
+observations, not native matches.
+
+The four unchanged profiling originals :4429, :4456, :4502 and :4724
+passed with creation tracking. Incular has per-mounted-node creation
+metadata, bounded build/layout/paint counters, and opt-in parented
+traces. All 18 focused native widget diagnostics tests passed. The
+three comparisons for source lookup, rebuilds and repaints remain
+partial: native reads do not emit Dart's per-file location-ID arrays,
+count aggregation by call site, or extension-controlled event stream.
+Dart constructor tear-offs (:4429) are reference-only.
