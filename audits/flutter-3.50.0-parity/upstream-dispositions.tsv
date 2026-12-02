@@ -8659,3 +8659,7 @@ packages/flutter/test/widgets/framework_test.dart	1711	debugFillProperties sorts
 packages/flutter/test/widgets/framework_test.dart	1352	Element diagnostics	paired-mismatch	upstream-inherited-diagnostics.md#mounted-element-layout-diagnostics
 packages/flutter/test/widgets/framework_test.dart	1698	Can access debugFillProperties without _LateInitializationError	reference-ran-incular-open	upstream-inherited-diagnostics.md#mounted-element-layout-diagnostics
 packages/flutter/test/widgets/framework_test.dart	1393	scheduleBuild while debugBuildingDirtyElements is true	paired-mismatch	upstream-build-during-frame.md
+packages/flutter/test/widgets/view_test.dart	143	ViewCollection may start with zero views	reference-ran-incular-open	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal
+packages/flutter/test/widgets/view_test.dart	147	ViewAnchor.child does not see surrounding view	paired-mismatch	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal
+packages/flutter/test/widgets/view_test.dart	197	visitChildren of ViewAnchor visits both children	paired-mismatch	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal
+packages/flutter/test/widgets/view_test.dart	332	correctly switches between view configurations	reference-ran-incular-open	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal

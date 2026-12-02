@@ -229,3 +229,26 @@ The current native ViewAnchor takes one typed View; independent native
 windows are not one non-rendering collection subtree. These five are
 reference-only rather than implied matches or failures of some other
 native widget. All 27 focused native view/tree/window tests passed.
+
+## Independent view branches and anchor removal
+
+Pinned widgets/view_test.dart:147 and :197 passed. The native tagged
+scope and real application frames show that the ordinary child sees
+the surrounding view and its own inherited value. The auxiliary child
+sees only its own View ID, not the inherited value from the parent.
+Each branch paints its own marker only in its own window. Removing the
+side view closes it when the host drains its queued native commands,
+while the ordinary child retains the same mount.
+
+These are paired topology differences: Flutter also tests the
+pre-View builder's null lookup and visits both children through one
+Element. Native receives an already-constructed View descriptor and
+uses separate window trees; the side is never an ordinary retained
+descendant of the surrounding anchor. All 16 selected native
+window, focus, and auxiliary-host cases passed.
+
+Pinned :143 and :332 passed as reference-only cases. Incular does not
+have a Flutter-style non-rendering ViewCollection to instantiate empty,
+or a switch between deprecated and newly allocated engine pipeline
+owners. The pinned runApp :18 was rechecked without changing its
+previous partial disposition.

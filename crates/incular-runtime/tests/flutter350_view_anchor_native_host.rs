@@ -443,3 +443,107 @@ fn changing_an_opted_in_anchor_repositions_the_same_native_window() {
     assert!(app.close_window(child));
     assert!(app.native_auxiliary_placement(child).is_none());
 }
+
+#[test]
+fn an_auxiliary_view_remains_outside_its_anchors_inherited_and_paint_branches() {
+    use incular_rendering::{DisplayList, PaintCommand};
+
+    #[derive(Clone, Copy)]
+    struct ParentOnly;
+
+    const LOCAL: Color = Color::rgba(2, 91, 173, 255);
+    const SIDE: Color = Color::rgba(147, 61, 5, 255);
+    let side_id = ViewId::new(812_300);
+    let display_side = Signal::new(true);
+    let local_mounts = Rc::new(RefCell::new(Vec::new()));
+    let local_seen = Rc::new(RefCell::new(Vec::new()));
+    let side_seen = Rc::new(RefCell::new(Vec::new()));
+    let local = Widget::from(Builder::new({
+        let local_seen = local_seen.clone();
+        move |context| {
+            local_seen.borrow_mut().push((
+                View::maybe_of(context).unwrap().id,
+                context.find::<ParentOnly>().is_some(),
+            ));
+            Widget::box_(Size::new(160., 100.), LOCAL)
+        }
+    }))
+    .observe_retained_mount({
+        let local_mounts = local_mounts.clone();
+        move |mounted| local_mounts.borrow_mut().push(mounted)
+    });
+    let view = View::with_controller(
+        ViewController::new(
+            side_id,
+            ViewMetrics::new(80, 40, 1.),
+            RuntimeEnvironment::default(),
+        ),
+        Builder::new({
+            let side_seen = side_seen.clone();
+            move |context| {
+                side_seen.borrow_mut().push((
+                    View::maybe_of(context).unwrap().id,
+                    context.find::<ParentOnly>().is_some(),
+                ));
+                Widget::box_(Size::new(80., 40.), SIDE)
+            }
+        }),
+    );
+    let mut app = Application::new({
+        let display_side = display_side.clone();
+        move |_| {
+            let anchor = if display_side.get() {
+                ViewAnchor::with_view(view.clone(), local.clone())
+            } else {
+                ViewAnchor::new(local.clone())
+            };
+            Widget::environment_scope(ParentOnly, anchor.into())
+        }
+    })
+    .unwrap();
+    let parent = app.primary_window();
+    let _ = app.take_native_window_commands();
+    let paint = |app: &mut Application, view, size| {
+        app.run_window_frame_at(view, Constraints::tight(size), Instant::now())
+            .unwrap()
+            .unwrap()
+            .0
+    };
+    let has_color = |list: &DisplayList, wanted| {
+        list.commands()
+            .iter()
+            .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == wanted))
+    };
+    let parent_size = Size::new(160., 100.);
+    let first = paint(&mut app, parent, parent_size);
+    assert!(has_color(&first, LOCAL));
+    assert!(!has_color(&first, SIDE));
+    assert_eq!(app.auxiliary_window_ids(parent).len(), 1);
+    let side_window = app.auxiliary_window_ids(parent)[0];
+    let side = paint(&mut app, side_window, Size::new(80., 40.));
+    assert!(has_color(&side, SIDE));
+    assert!(!has_color(&side, LOCAL));
+    assert!(
+        local_seen
+            .borrow()
+            .iter()
+            .all(|&(id, is_local)| id != side_id && is_local)
+    );
+    assert!(!local_seen.borrow().is_empty());
+    assert_eq!(side_seen.borrow().as_slice(), [(side_id, false)]);
+    assert_eq!(local_mounts.borrow().as_slice(), [true]);
+    let _ = app.take_native_window_commands();
+
+    display_side.set(false);
+    let restored = paint(&mut app, parent, parent_size);
+    assert!(has_color(&restored, LOCAL));
+    assert!(!has_color(&restored, SIDE));
+    assert_eq!(local_mounts.borrow().as_slice(), [true]);
+    let commands = app.take_native_window_commands();
+    assert!(app.auxiliary_window_ids(parent).is_empty());
+    assert!(commands.iter().any(|command| matches!(
+        command,
+        NativeWindowCommand::Operate(command)
+            if command.window_id == side_window && matches!(command.operation, WindowOperation::Close)
+    )));
+}
