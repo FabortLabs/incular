@@ -1044,6 +1044,31 @@ impl RenderSliver for CustomGridRenderSliver {
 }
 
 
+/// Extrapolates from a contiguous measured sample using Flutter's default
+/// SliverMultiBoxAdaptorElement policy. The end of a counted list is exact.
+pub(super) fn estimate_sliver_list_scroll_extent(
+    count: Option<usize>,
+    first: usize,
+    last: usize,
+    leading: f64,
+    trailing: f64,
+) -> Option<f64> {
+    let Some(count) = count else {
+        return Some(f64::INFINITY);
+    };
+    if first > last || last >= count || !leading.is_finite() || !trailing.is_finite()
+        || trailing < leading
+    {
+        return None;
+    }
+    let remaining = count - last - 1;
+    if remaining == 0 {
+        return Some(trailing);
+    }
+    let average = (trailing - leading) / (last - first + 1) as f64;
+    Some(trailing + average * remaining as f64)
+}
+
 pub(super) struct VariableExtentRenderSliver {
     pub(super) index: MeasuredExtentIndex,
     pub(super) open_end_lower_bound: Option<usize>,
@@ -1597,9 +1622,24 @@ impl RenderSliver for VariableExtentRenderSliver {
                 self.last_sampled_extent
                     .unwrap_or_else(|| f64::from(self.index.estimated_extent()))
             };
-            let estimate = f64::from(offsets[0] + bias)
-                + sum
-                + sample * (count - range.start - measured) as f64;
+            let estimate = if measured == range.len() && self.open_end_lower_bound.is_none() {
+                // A complete contiguous sample has real edges. In particular,
+                // a measured final row closes the range at its trailing edge.
+                estimate_sliver_list_scroll_extent(
+                    Some(count),
+                    range.start,
+                    range.end - 1,
+                    f64::from(offsets[0] + bias),
+                    f64::from(offsets[range.len()] + bias),
+                )
+            } else {
+                None
+            }
+            .unwrap_or_else(|| {
+                f64::from(offsets[0] + bias)
+                    + sum
+                    + sample * (count - range.start - measured) as f64
+            });
             let estimate = estimate.clamp(0., f64::from(f32::MAX)) as f32;
             self.last_sampled_scroll_extent = estimate;
             estimate

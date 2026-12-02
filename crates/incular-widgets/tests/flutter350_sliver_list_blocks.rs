@@ -113,3 +113,46 @@ fn sliver_box_parent_data_formats_unattached_and_laid_out_values() {
     assert_eq!(layout.children.len(), 1);
     assert_eq!(layout.children[0].parent_data().to_string(), "index=1; layoutOffset=100.0");
 }
+
+#[test]
+fn a_counted_sample_ending_at_the_last_row_uses_the_exact_trailing_edge() {
+    let children = [4., 9., 12., 0.5, 0.5]
+        .into_iter()
+        .enumerate()
+        .map(|(index, height)| Widget::from(SizedBox::new().height(height)).with_key(index as u64));
+    let list = SliverList::list(children);
+    // Exact upstream inputs: five rows, sampled slots 3 and 4.
+    assert_eq!(list.estimate_max_scroll_offset(3, 4, 25., 26.), Some(26.));
+    assert_eq!(list.estimate_max_scroll_offset(1, 2, 4., 24.), Some(44.));
+
+    let position = ScrollController::new();
+    let view = Viewport::new([Box::new(list) as Box<dyn Sliver>])
+        .controller(position.clone())
+        .scroll_cache_extent(ScrollCacheExtent::pixels(100.));
+    let mut tree = WidgetTree::new();
+    tree.mount(view.into()).unwrap();
+    let bounds = Constraints::tight(Size::new(20., 1.));
+    tree.layout(bounds).unwrap();
+    assert_eq!(position.metrics().max_scroll_extent, 25.);
+    assert!(position.jump_to(25.));
+    tree.layout(bounds).unwrap();
+    let last = tree.element_with_key(&Key::from(4_u64)).unwrap();
+    let bounds = tree.element_bounds(last).unwrap();
+    assert_eq!(position.offset(), 25.);
+    assert_eq!(bounds.origin.y, 0.5);
+    assert_eq!(bounds.size.height, 0.5);
+}
+
+#[test]
+fn an_open_sample_stays_unknown_but_invalid_counted_samples_are_rejected() {
+    let open = SliverList::builder_unbounded(|_| SizedBox::shrink());
+    assert_eq!(
+        open.estimate_max_scroll_offset(3, 4, 25., 26.),
+        Some(f64::INFINITY)
+    );
+    let closed = SliverList::builder(5, |_| SizedBox::shrink());
+    assert_eq!(closed.estimate_max_scroll_offset(4, 3, 25., 26.), None);
+    assert_eq!(closed.estimate_max_scroll_offset(3, 5, 25., 26.), None);
+    assert_eq!(closed.estimate_max_scroll_offset(3, 4, 26., 25.), None);
+    assert_eq!(closed.estimate_max_scroll_offset(3, 4, f64::NAN, 26.), None);
+}

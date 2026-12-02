@@ -255,6 +255,27 @@ impl SliverList {
         }
     }
 
+    /// Estimates the total scroll extent from a contiguous laid-out sample.
+    /// Indices are physical delegate slots, including any separators. The
+    /// trailing offset is exact when the sample reaches the final slot. An
+    /// open child count reports infinity; malformed known samples return None.
+    #[must_use]
+    pub fn estimate_max_scroll_offset(
+        &self,
+        first_index: usize,
+        last_index: usize,
+        leading_offset: f64,
+        trailing_offset: f64,
+    ) -> Option<f64> {
+        super::layout::estimate_sliver_list_scroll_extent(
+            self.item_count,
+            first_index,
+            last_index,
+            leading_offset,
+            trailing_offset,
+        )
+    }
+
     /// Adds an offset to the accessibility index of each logical item.
     /// Separator slots remain unindexed.
     #[must_use]
