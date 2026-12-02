@@ -52,3 +52,14 @@ context to perform each of the six equivalent reads in `Drop`.
 The compiler rejects the escaping borrow. This typed prevention
 is recorded as partial rather than claiming parity with Flutter's
 runtime exceptions and their diagnostic paths.
+
+## Asking whether the exact provider is observed
+
+The unchanged `framework_test.dart:1967` returns false before registering
+an inherited dependency and true afterwards. The mounted native control
+does the same through `BuildContext::depends_on_provider`; resolving the
+provider snapshot alone is not a subscription. The recorded subscription
+also remains inspectable between builds. A separate native fixture
+observes the inner of two equal-valued providers, and never confuses it
+with the outer ancestor. The query inspects existing sources without
+registering a new source or invalidating any consumer.

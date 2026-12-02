@@ -8387,3 +8387,4 @@ packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	104	findAncestor
 packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	122	visitAncestorElements() called from dispose() throws error	partial-match	upstream-inherited-lifecycle-render.md#ancestor-queries-from-disposal
 packages/flutter/test/widgets/dispose_ancestor_lookup_test.dart	140	dispose() method does not unconditionally throw an error	paired-match	upstream-inherited-lifecycle-render.md#ancestor-queries-from-disposal
 packages/flutter/test/widgets/framework_test.dart	1448	didUpdateDependencies is not called on a State that never rebuilds	paired-match	upstream-inherited-lifecycle-render.md#dependents-that-are-removed-rather-than-rebuilt
+packages/flutter/test/widgets/framework_test.dart	1967	doesDependOnInheritedElement	paired-match	upstream-inherited-lifecycle-render.md#asking-whether-the-exact-provider-is-observed

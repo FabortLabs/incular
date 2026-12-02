@@ -757,6 +757,14 @@ impl<'a> BuildContext<'a> {
             .map(crate::InheritedProvider::new)
     }
 
+    /// Whether this context already observes this exact inherited provider.
+    /// A provider lookup alone does not create a dependency. Equal values
+    /// from another retained scope are not interchangeable.
+    #[must_use]
+    pub fn depends_on_provider<T: Any>(&self, provider: &crate::InheritedProvider<T>) -> bool {
+        self.inner.observes_inherited_provider::<T>(provider.owner())
+    }
+
     pub(crate) fn provider_below_lookup_boundary<T: Any>(
         &self,
     ) -> Option<crate::InheritedProvider<T>> {

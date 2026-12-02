@@ -67,6 +67,13 @@ impl ObservedSources {
         }
     }
 
+    fn contains(&self, source: u64) -> bool {
+        match self {
+            Self::Few(entries) => entries.iter().any(|(id, _)| *id == source),
+            Self::Many(entries) => entries.contains_key(&source),
+        }
+    }
+
     fn len(&self) -> usize {
         match self {
             Self::Few(entries) => entries.len(),
@@ -261,6 +268,26 @@ impl TrackerInner {
             source.notify();
         }
     }
+    fn observes_environment(&self, consumer: ConsumerId, key: DependencyKey) -> bool {
+        let Some(source) = self.sources.borrow().get(&key).map(DependencySource::id) else {
+            return false;
+        };
+        self.dependencies
+            .borrow()
+            .get(&consumer)
+            .is_some_and(|group| group.sources.contains(source))
+            || self
+                .pinned_sources
+                .borrow()
+                .get(&consumer)
+                .is_some_and(|group| group.sources.contains(source))
+            || self
+                .inherited_projections
+                .borrow()
+                .get(&consumer)
+                .is_some_and(|groups| groups.iter().any(|(_, group)| group.sources.contains(source)))
+    }
+
     fn dependency_count(&self, consumer: ConsumerId) -> usize {
         let direct = self
             .dependencies
@@ -692,6 +719,19 @@ impl BuildContext {
         };
         with_active_scope(|scope| scope.tracker.record(scope.consumer, key))
             .unwrap_or_else(|| self.tracker.record(self.consumer, key));
+    }
+
+    /// Tests a subscription to one exact, typed environment provider without
+    /// creating a source or a registration.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn observes_inherited_provider<T: Any>(&self, environment: u64) -> bool {
+        let key = DependencyKey::Environment {
+            environment,
+            type_id: TypeId::of::<T>(),
+        };
+        with_active_scope(|scope| scope.tracker.observes_environment(scope.consumer, key))
+            .unwrap_or_else(|| self.tracker.observes_environment(self.consumer, key))
     }
 
     /// Reads a value and records the environment lookup as a dependency.

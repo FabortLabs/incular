@@ -1562,6 +1562,10 @@ impl<T> InheritedProvider<T> {
         &self.value
     }
 
+    pub(crate) const fn owner(&self) -> u64 {
+        self.owner
+    }
+
     /// True when the snapshots came from the same mounted provider, even
     /// if its value has changed since the first lookup.
     #[must_use]
