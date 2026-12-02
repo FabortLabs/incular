@@ -300,3 +300,29 @@ maximum alpha delta fell from 10 to 3. The three other original
 captures were unchanged. The four full originals remain partial,
 not pixel-identical matches. All eight focused WGPU image-filter
 checks passed with the actual Vulkan adapter.
+
+A follow-up WGPU byte-alpha experiment eliminated both rounding ties
+in the white identical-source fixture. It rounded each aligned 8-bit
+pass explicitly and rescaled premultiplied RGB. That change was not
+adopted: the actual original offset capture fell from 465,493 to
+461,151 exact pixels, and visible differences over one level rose
+from 6,114 to 7,326, even though the alpha-only error count improved.
+The selected implementation keeps the better full-color result.
+
+### An active narrow axis keeps its weights
+
+A uniform 176-pixel-long stripe isolates the center profile of a
+sigma-3 blur. In pinned Flutter the entire 64-sample profile stays
+unchanged when the other axis is also blurred at sigma 16. This
+holds for the horizontal and vertical transposes.
+
+The native narrow-only control matched, but adding the large axis
+replaced its full-resolution kernel with Gaussian weights. Center
+alpha changed from the reference 199 to 208. The renderer now
+preserves the selected profile for an axis whose own factor is
+one, leaving downsampled axes on their existing path. All 256
+center-profile alpha values match in WGPU, and the counters confirm
+that the broad cases still downsample once. The comparison establishes
+the center profile, not all pixels near the long stripe's ends.
+All ten focused Vulkan filter tests passed. This authored control
+adds no registration-site credit.

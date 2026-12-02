@@ -972,8 +972,17 @@ impl WgpuRenderer {
             false,
         )?;
         self.counters.blur_downsample_passes += 1;
-        let kernel_x = self.blur_kernel(sigma[0] / scales[0], factors[0], BlurProfile::Gaussian);
-        let kernel_y = self.blur_kernel(sigma[1] / scales[1], factors[1], BlurProfile::Gaussian);
+        // Downsampling one axis does not change the convolution selected
+        // for the axis that still runs at full source resolution.
+        let axis_profile = |factor| {
+            if factor == 1 {
+                profile
+            } else {
+                BlurProfile::Gaussian
+            }
+        };
+        let kernel_x = self.blur_kernel(sigma[0] / scales[0], factors[0], axis_profile(factors[0]));
+        let kernel_y = self.blur_kernel(sigma[1] / scales[1], factors[1], axis_profile(factors[1]));
         self.record_effect_pass(
             passes,
             &downsample.color_view,
