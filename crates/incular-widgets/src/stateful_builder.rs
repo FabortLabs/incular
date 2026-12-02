@@ -44,6 +44,14 @@ impl RetainedState for StatefulBuilderState {
 
 /// An update handle for one mounted [`StatefulBuilder`] instance.
 ///
+/// A setter is supplied to the mounted builder callback; it cannot be
+/// constructed before a builder is mounted.
+///
+/// ```compile_fail,E0277
+/// use incular_widgets::StateSetter;
+/// let _: StateSetter = Default::default();
+/// ```
+///
 /// Cloning the handle does not keep the mounted builder alive.
 #[derive(Clone)]
 pub struct StateSetter(Weak<StatefulBuilderState>);
@@ -67,6 +75,23 @@ impl StateSetter {
     /// Returns false without running the update when the builder is no
     /// longer mounted. Store mutable values outside the build callback so
     /// they survive the rebuild.
+    ///
+    /// The callback returns unit. Await any asynchronous work before
+    /// invoking the setter, then check whether it is still mounted.
+    ///
+    /// ```compile_fail,E0308
+    /// use incular_widgets::StateSetter;
+    /// fn update(setter: &StateSetter) {
+    ///     setter.set_state(|| async {});
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0308
+    /// use incular_widgets::StateSetter;
+    /// fn update(setter: &StateSetter) {
+    ///     setter.set_state(|| 1);
+    /// }
+    /// ```
     pub fn set_state(&self, update: impl FnOnce()) -> bool {
         self.try_set_state(update).is_ok()
     }

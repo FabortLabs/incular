@@ -8472,3 +8472,8 @@ packages/flutter/test/widgets/semantics_7_test.dart	11	Semantics 7 - Merging	pai
 packages/flutter/test/widgets/semantics_8_test.dart	11	Semantics 8 - Merging with reset	paired-match	upstream-semantic-choice-fork-merge.md
 packages/flutter/test/widgets/restoration_scopes_moving_test.dart	9	widget moves scopes during restore	paired-match	upstream-restoration-nested-snapshot-order.md
 packages/flutter/test/widgets/restoration_scopes_moving_test.dart	91	restoration is turned on later	paired-mismatch	upstream-restoration-nested-snapshot-order.md
+packages/flutter/test/widgets/set_state_1_test.dart	62	setState() smoke test	paired-match	upstream-state-setter-events-and-contract.md
+packages/flutter/test/widgets/set_state_2_test.dart	9	setState() overbuild test	paired-match	upstream-state-setter-events-and-contract.md
+packages/flutter/test/widgets/set_state_3_test.dart	59	three-way setState() smoke test	paired-match	upstream-state-setter-events-and-contract.md
+packages/flutter/test/widgets/set_state_4_test.dart	32	setState() catches being used with an async callback	paired-mismatch	upstream-state-setter-events-and-contract.md
+packages/flutter/test/widgets/set_state_5_test.dart	30	setState() catches being used inside a constructor	paired-mismatch	upstream-state-setter-events-and-contract.md
