@@ -36,3 +36,11 @@ dropping an already disposed handle adds no event. This behavior
 matches the exact original. The handle remains on the UI thread with
 its tree and observers. All 18 focused native context, phase and
 inherited-dependency checks passed.
+
+## App facade
+
+The focused facade build exposed a bad re-export: the handle and its
+error live in widgets, not runtime. An app-facing test now imports both
+through the prelude, reads RTL direction from the actual mounted
+context, rejects a different tree, and verifies disposal. This does not
+add an upstream registration.

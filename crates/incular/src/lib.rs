@@ -258,7 +258,6 @@ pub mod prelude {
     pub use incular_runtime::{
         AccessibilityDiagnostics, Application, ApplicationDiagnostics, ApplicationLifecycle,
         AsyncState, AsyncValue, BudgetStatistics, BuildContext, ClaimedRestorationScope,
-        DisposableBuildContext, DisposableBuildContextError,
         EditingDiagnostics, FileRestorationStore, FocusDiagnostics, FrameHistory, FrameRecord,
         FrameStatistics, GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
         KeyMessageHandlerError, LastWindowPolicy, Memo, NativeOperationCompletionStatus,
@@ -317,6 +316,7 @@ pub mod prelude {
         debug_check_has_table, debug_check_has_widgets_localizations, debug_children_have_duplicate_keys,
         debug_items_have_duplicate_keys, debug_widget_builder_value,
     };
+    pub use incular_widgets::{DisposableBuildContext, DisposableBuildContextError};
     pub use incular_widgets::UndoHistoryController as WidgetUndoHistoryController;
     pub use incular_widgets::{RadioClient, RadioGroupRegistry, RawRadioState};
     pub use incular_widgets::{RedoTextIntent, SelectAllTextIntent, UndoTextIntent};
