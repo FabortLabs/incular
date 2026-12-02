@@ -41,6 +41,8 @@ struct WidgetAllocation {
     validation: Cell<u8>,
     // Public diagnostic identity for a composition lowered to another kind.
     is_container: bool,
+    #[cfg(feature = "devtools")]
+    inspector_source: Option<&'static std::panic::Location<'static>>,
 }
 
 /// A cheap immutable declarative widget handle.

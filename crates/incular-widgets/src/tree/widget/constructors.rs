@@ -15,7 +15,40 @@ impl Widget {
                 node,
                 validation: Cell::new(0),
                 is_container: false,
+                #[cfg(feature = "devtools")]
+                inspector_source: None,
             })),
+        }
+    }
+
+    /// Records the Rust call site for this widget in DevTools. This does not
+    /// change widget identity, layout, or the behavior of a no-DevTools build.
+    #[must_use]
+    #[track_caller]
+    pub fn track_inspector_source(self) -> Self {
+        #[cfg(feature = "devtools")]
+        {
+            let mut widget = self;
+            widget.set_inspector_source(Some(std::panic::Location::caller()));
+            widget
+        }
+        #[cfg(not(feature = "devtools"))]
+        self
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn inspector_source(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.node.as_ref()?.inspector_source
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(in crate::tree) fn set_inspector_source(
+        &mut self,
+        location: Option<&'static std::panic::Location<'static>>,
+    ) {
+        if self.inspector_source() != location {
+            Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle"))
+                .inspector_source = location;
         }
     }
 

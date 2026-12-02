@@ -8637,3 +8637,5 @@ packages/flutter/test/widgets/widget_inspector_test.dart	1655	removes multiple d
 packages/flutter/test/widgets/widget_inspector_test.dart	1662	removes multiple directories separately	paired-match	upstream-inspector-object-groups.md#inspector-project-roots-and-uri-paths
 packages/flutter/test/widgets/widget_inspector_test.dart	1671	handles duplicates	paired-match	upstream-inspector-object-groups.md#inspector-project-roots-and-uri-paths
 packages/flutter/test/widgets/widget_inspector_test.dart	1683	does nothing if the directories doesn't exist 	paired-match	upstream-inspector-object-groups.md#inspector-project-roots-and-uri-paths
+packages/flutter/test/widgets/widget_inspector_test.dart	2278	creationLocation	paired-mismatch	upstream-inspector-object-groups.md#creation-location-of-a-selected-widget
+packages/flutter/test/widgets/widget_inspector_test.dart	3150	ext.flutter.inspector creationLocation	paired-mismatch	upstream-inspector-object-groups.md#creation-location-of-a-selected-widget

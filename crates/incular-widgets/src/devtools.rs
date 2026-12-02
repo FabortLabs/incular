@@ -495,13 +495,22 @@ impl WidgetTree {
                     u64::from(semantic.0.generation()),
                 )
             }),
-            source: self.preview_inspector_source(id).and_then(|source| {
-                Some(incular_devtools_protocol::SourceLocation {
-                    file: source.uri.clone(),
-                    line: source.line?,
-                    column: source.column?,
+            source: element
+                .widget
+                .inspector_source()
+                .map(|source| incular_devtools_protocol::SourceLocation {
+                    file: source.file().into(),
+                    line: source.line(),
+                    column: source.column(),
                 })
-            }),
+                .or_else(|| {
+                    let source = self.preview_inspector_source(id)?;
+                    Some(incular_devtools_protocol::SourceLocation {
+                        file: source.uri.clone(),
+                        line: source.line?,
+                        column: source.column?,
+                    })
+                }),
         })
     }
 

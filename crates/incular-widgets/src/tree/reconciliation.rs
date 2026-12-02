@@ -1408,9 +1408,10 @@ impl WidgetTree {
         if current.widget.can_skip_update(widget) {
             // This update satisfies only this element's build request. Dirty
             // descendants and independently scheduled layout work remain live.
-            self.element_live_mut(id, "skipped element must remain live")
-                .dirty
-                .remove(DirtyFlags::BUILD);
+            let element = self.element_live_mut(id, "skipped element must remain live");
+            #[cfg(feature = "devtools")]
+            element.widget.set_inspector_source(widget.inspector_source());
+            element.dirty.remove(DirtyFlags::BUILD);
             self.diagnostics.identical_child_bailouts += 1;
             return Ok(false);
         }

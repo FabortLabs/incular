@@ -43,3 +43,25 @@ a permission or filesystem inspection check.
 Twenty-four focused native tests passed across inspector roots, inspector
 objects, URI serialization and platform route history. This slice
 does not claim Dart creation metadata or selected-widget VM extensions.
+
+## Creation location of a selected widget
+
+Both pinned originals `widgets/widget_inspector_test.dart:2278, :3150`
+passed with Flutter's creation tracking. Incular now exposes exact
+application source file, line and column in live DevTools node details
+when a widget opts in through `track_inspector_source()`. The native
+fixture verifies three mounted Text nodes with consecutive line numbers,
+equal nonzero columns and matching Rust call locations. The reported
+source can be classified with the same project-root API.
+
+Changing just the location on an otherwise identical retained widget
+updates the inspected metadata without changing element, render, or
+layout counters. Removing the annotation clears it. Preview-provided
+source remains the fallback when the widget has no explicit location.
+Builds without DevTools do not attach source metadata.
+
+These pairs record an API and transport difference: Incular uses
+opt-in Rust call sites and typed native node details, not Dart's
+compiler-generated constructor names or VM service extension payload.
+Fourteen focused tests passed with DevTools enabled, and nine project
+root tests also passed with the default features.
