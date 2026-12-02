@@ -4,6 +4,7 @@ use incular_core::{ChangeNotifier, ChangeNotifierSubscription};
 use incular_widgets::internal::{ElementId, RenderObjectId};
 use incular_widgets::{
     FlutterInspectorObjectError, FlutterInspectorObjectId, FlutterInspectorObjects,
+    FlutterInspectorProjectRoots,
 };
 
 use crate::Runtime;
@@ -155,6 +156,19 @@ impl FlutterInspectorSelection {
         self.check_runtime(runtime).ok()?;
         self.element
             .filter(|&element| runtime.tree().element_exists(element))
+    }
+
+    /// Classifies the selected element's own call site against current project
+    /// roots. Window changes and root-list edits do not make cached results
+    /// stick to an old element; untracked elements are not local.
+    #[must_use]
+    pub fn selected_element_is_local(
+        &self,
+        runtime: &Runtime,
+        roots: &FlutterInspectorProjectRoots,
+    ) -> Option<bool> {
+        self.current_element(runtime)
+            .map(|element| runtime.tree().is_element_local_creation(element, roots))
     }
 
     /// Projects the selected render object to its actual owning element.

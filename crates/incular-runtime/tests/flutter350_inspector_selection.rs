@@ -235,3 +235,101 @@ fn explicit_selection_projects_live_elements_renders_and_grouped_ids_once() {
     assert_eq!(selection.current_element(&runtime), Some(b));
     assert_eq!(notifications.get(), before);
 }
+
+#[cfg(all(feature = "devtools", debug_assertions, unix))]
+mod tracked_project_roots {
+    use super::*;
+    use incular_config::EdgeInsets;
+    use incular_runtime::FlutterInspectorTarget;
+    use incular_widgets::{Container, FlutterInspectorProjectRoots};
+
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/support/flutter_inspector_creation_site.rs"
+    ));
+
+    #[test]
+    fn a_selected_tracked_node_follows_live_project_roots_without_rebuilding() {
+        let (label, source) = tracked_label();
+        assert!(std::path::Path::new(source).is_absolute(), "{source}");
+        let root = source.rsplit_once('/').unwrap().0;
+        let mut runtime = Runtime::new(
+            Directionality::new(
+                TextDirection::Ltr,
+                Container::with_child(label).padding(EdgeInsets::all(8.)),
+            )
+            .into(),
+        )
+        .unwrap();
+        frame(&mut runtime);
+        let label = element(&runtime, "tracked");
+        let padding = runtime.tree().parent(label).unwrap();
+        let render = runtime.tree().render_id(label);
+        let mut selection = FlutterInspectorSelection::new(&runtime);
+        let mut roots = FlutterInspectorProjectRoots::default();
+        roots.reset();
+        assert_eq!(selection.selected_element_is_local(&runtime, &roots), None);
+        let label_target = FlutterInspectorTarget::for_element(&runtime, label).unwrap();
+        assert!(
+            selection
+                .set_selection(&runtime, Some(label_target))
+                .unwrap()
+        );
+        let before = runtime.tree().diagnostics();
+
+        let correct_uri = format!("file://{root}");
+        let false_prefix = format!("/invalid{root}");
+        let false_suffix = format!("{root}/different");
+        for (paths, local) in [
+            (vec![], false),
+            (vec![root], true),
+            (vec![false_prefix.as_str()], false),
+            (vec![correct_uri.as_str()], true),
+            (vec![false_suffix.as_str()], false),
+            (vec![false_prefix.as_str(), root], true),
+        ] {
+            roots.reset();
+            roots.add(paths);
+            assert_eq!(
+                selection.selected_element_is_local(&runtime, &roots),
+                Some(local)
+            );
+        }
+        roots.remove([false_prefix.as_str()]);
+        assert_eq!(
+            selection.selected_element_is_local(&runtime, &roots),
+            Some(true)
+        );
+        roots.remove([correct_uri.as_str()]);
+        assert_eq!(
+            selection.selected_element_is_local(&runtime, &roots),
+            Some(false)
+        );
+        roots.add([root]);
+        assert_eq!(
+            selection.selected_element_is_local(&runtime, &roots),
+            Some(true)
+        );
+
+        // Generated padding is mounted but has no inherited creation site.
+        let padding = FlutterInspectorTarget::for_element(&runtime, padding).unwrap();
+        assert!(selection.set_selection(&runtime, Some(padding)).unwrap());
+        assert_eq!(
+            selection.selected_element_is_local(&runtime, &roots),
+            Some(false)
+        );
+        assert!(
+            selection
+                .set_selection(&runtime, Some(label_target))
+                .unwrap()
+        );
+        assert_eq!(
+            selection.selected_element_is_local(&runtime, &roots),
+            Some(true)
+        );
+        assert_eq!(runtime.tree().render_id(label), render);
+        let after = runtime.tree().diagnostics();
+        assert_eq!(after.layouts, before.layouts);
+        assert_eq!(after.rebuilds, before.rebuilds);
+    }
+}

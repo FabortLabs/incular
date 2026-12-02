@@ -149,3 +149,25 @@ These are paired differences: the native operations are typed local
 calls rather than Dart VM extensions, and group references are weak.
 The native tests do not claim Dart ToolEvent navigation messages.
 All four runtime selection tests and six object-group tests passed.
+
+## Live selected-widget roots
+
+Seven unchanged pinned creation-tracking originals, :1972, :1991,
+:2007, :2022, :2037, :2052 and :2067, passed. The first six are paired
+transport differences. Incular classifies the currently selected
+mounted element using its own opt-in Rust call site, not Dart's
+serialized `createdByLocalProject` field. The native test uses an actual
+absolute source call site and reclassifies the same selected Text as
+the root list is reset, populated, given a bad prefix or suffix, supplied
+as a file URI, or supplied with two candidates. Removing an unrelated
+root changes nothing; URI removal of the matching plain root invalidates
+the cached positive result. No element, render, rebuild or layout
+changes are needed to classify the selection.
+
+:2067 remains partial. A generated native Padding has no application
+source and does not inherit its child's creation site, but Flutter's
+generated RichText carries its own framework file and can become
+local if that framework root is configured. Incular does not synthesize
+an equivalent extra RichText node or compiler-owned location.
+
+All five focused runtime selection tests passed with DevTools enabled.
