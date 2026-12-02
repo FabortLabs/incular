@@ -245,11 +245,10 @@ fn builders_are_consistent_with_constructors_and_defaults() {
         ScrollPhysics::clamping().page().snap,
         SnapPhysics::PageViewport
     );
-    // Composition: explicit child choices win, defaults inherit, range
-    // maintenance ORs, and operand order does not matter.
+    // Scrollability, boundaries, and range maintenance compose separately.
     let first = ScrollPhysics::clamping()
         .bouncing()
-        .then(ScrollPhysics::clamping().always_scrollable())
+        .then(ScrollPhysics::ALWAYS_SCROLLABLE)
         .range_maintaining();
     let second = ScrollPhysics::clamping()
         .range_maintaining()
@@ -262,12 +261,8 @@ fn builders_are_consistent_with_constructors_and_defaults() {
     assert!(second.is_range_maintaining());
     assert!(!ScrollPhysics::clamping().is_range_maintaining());
     let parented = ScrollPhysics::clamping().parent(ScrollPhysics::clamping().bouncing());
-    assert_eq!(
-        parented.boundary,
-        BoundaryPhysics::Bouncing {
-            deceleration_rate: ScrollDecelerationRate::Normal,
-        }
-    );
+    assert_eq!(parented.boundary, BoundaryPhysics::Clamping);
+    assert_eq!(parented.min_fling_velocity(), 100.);
     // Threshold constants are locked API.
     assert_eq!(ScrollPhysics::clamping().min_fling_velocity(), 50.0);
     assert_eq!(ScrollPhysics::clamping().max_fling_velocity(), 8000.0);

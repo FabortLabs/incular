@@ -55,6 +55,11 @@ fn main() {
 
 ## ScrollPhysics
 
+Use `apply_to` (or the `parent` builder) to compose with another policy.
+Explicit clamping keeps its boundaries and release behavior, even over a
+bouncing parent. The bouncing parent still supplies input resistance and
+fling limits. Choose a bouncing receiver if dragging should cross the bounds.
+
 ```rust
 use incular::prelude::*;
 

@@ -135,21 +135,116 @@ fn update_compares_effective_policy_not_the_identity_of_its_parent() {
 }
 
 #[test]
-fn flattened_composition_cannot_represent_clamping_over_bouncing_precedence() {
-    let bounce = ScrollPhysics::BOUNCING;
-    let clamp = ScrollPhysics::CLAMPING;
+fn clamping_keeps_boundaries_and_ballistics_but_inherits_bounce_input() {
+    use incular_scroll::{BoundaryPhysics, FlingSimulationKind};
+    let outside = ScrollMetrics {
+        pixels: 120.,
+        ..position()
+    };
+    let middle = ScrollMetrics {
+        pixels: 50.,
+        ..position()
+    };
+    for (rate, easing, tension, max_fling, mass) in [
+        (ScrollDecelerationRate::Normal, 4.212, -3.328, 8000., 0.5),
+        (ScrollDecelerationRate::Fast, 10., -1.664, 64000., 0.3),
+    ] {
+        let bounce = ScrollPhysics::clamping().bouncing_with(rate);
+        let policy = ScrollPhysics::CLAMPING.apply_to(bounce);
+        assert_eq!(policy, ScrollPhysics::CLAMPING.parent(bounce));
+        assert_eq!(policy.boundary, BoundaryPhysics::Clamping);
+        assert_eq!(policy.apply_boundary_conditions(position(), 110.), Ok(10.));
+        assert_eq!(policy.apply_boundary_conditions(outside, 110.), Ok(0.));
+        assert_eq!(policy.apply_boundary_conditions(outside, 125.), Ok(5.));
+        assert_eq!(policy.apply_physics_to_user_offset(position(), -10.), -10.);
+        assert!((policy.apply_physics_to_user_offset(outside, 10.) - easing).abs() < 1e-5);
+        assert!((policy.apply_physics_to_user_offset(outside, -10.) - tension).abs() < 1e-5);
+        assert_eq!(policy.min_fling_velocity(), 100.);
+        assert_eq!(policy.max_fling_velocity(), max_fling);
+        assert_eq!(policy.drag_start_distance_motion_threshold(), Some(3.5));
+        assert_eq!(
+            policy.carried_momentum(1500.),
+            bounce.carried_momentum(1500.)
+        );
+        assert_eq!(policy.spring().mass, mass);
+        assert_eq!(
+            policy.ballistic_for_metrics(middle, 1000.).unwrap().kind(),
+            FlingSimulationKind::Clamping
+        );
+        assert_eq!(
+            policy.ballistic_for_metrics(outside, 750.).unwrap().kind(),
+            FlingSimulationKind::Spring
+        );
+
+        let inward = policy.apply_delta_in_viewport(120., -10., 0., 100., 100.);
+        assert!((inward.position - (120. - easing)).abs() < 1e-5);
+        assert_eq!(inward.overscroll, 0.);
+        let outward = policy.apply_delta_in_viewport(120., 10., 0., 100., 100.);
+        assert_eq!(outward.position, 120.);
+        assert!((outward.overscroll + tension).abs() < 1e-5);
+
+        let transparent = ScrollPhysics::ALWAYS_SCROLLABLE.apply_to(policy);
+        assert_eq!(
+            transparent.apply_boundary_conditions(position(), 110.),
+            Ok(10.)
+        );
+        assert_eq!(
+            transparent.apply_physics_to_user_offset(outside, 10.),
+            policy.apply_physics_to_user_offset(outside, 10.)
+        );
+    }
+}
+
+#[test]
+fn reversing_precedence_keeps_the_outer_bounce_and_its_fast_rate() {
+    use incular_scroll::FlingSimulationKind;
+    let mixed = ScrollPhysics::clamping()
+        .bouncing_with(ScrollDecelerationRate::Fast)
+        .apply_to(ScrollPhysics::CLAMPING);
+    let outside = ScrollMetrics {
+        pixels: 120.,
+        ..position()
+    };
+    let middle = ScrollMetrics {
+        pixels: 50.,
+        ..position()
+    };
+    assert_eq!(mixed.apply_boundary_conditions(position(), 110.), Ok(0.));
+    assert_eq!(mixed.apply_physics_to_user_offset(outside, 10.), 10.);
+    assert!((mixed.apply_physics_to_user_offset(outside, -10.) + 1.664).abs() < 1e-5);
+    assert_eq!(mixed.min_fling_velocity(), 100.);
+    assert_eq!(mixed.max_fling_velocity(), 64000.);
     assert_eq!(
-        bounce
-            .parent(clamp)
-            .apply_boundary_conditions(position(), 110.),
-        Ok(0.)
+        mixed.ballistic_for_metrics(middle, 1000.).unwrap().kind(),
+        FlingSimulationKind::Bouncing
     );
-    // In Flutter a ClampingScrollPhysics receiver still rejects the 10px
-    // here. The legacy Rust composer treats clamping as its fallback value.
-    assert_eq!(
-        clamp
-            .parent(bounce)
-            .apply_boundary_conditions(position(), 110.),
-        Ok(0.)
-    );
+}
+
+#[test]
+fn a_mixed_controller_eases_inward_without_teleporting_to_the_extent() {
+    let controller = ScrollController::new();
+    controller.update_extents(200., 100.).unwrap();
+    assert!(controller.apply_spring_step(ScrollSpringStep {
+        position: 120.,
+        velocity: 0.,
+        settled: false,
+    }));
+    let policy = ScrollPhysics::CLAMPING.apply_to(ScrollPhysics::BOUNCING);
+    let outward = controller.apply_physics(policy, 10.);
+    assert_eq!(controller.offset(), 120.);
+    assert!((outward.overscroll - 3.328).abs() < 1e-5);
+    let inward = controller.apply_physics(policy, -10.);
+    assert!((controller.offset() - 115.788).abs() < 1e-5);
+    assert_eq!(inward.overscroll, 0.);
+}
+
+#[test]
+fn a_very_large_mixed_clamp_step_still_lands_exactly_on_a_finite_edge() {
+    let policy = ScrollPhysics::CLAMPING.apply_to(ScrollPhysics::BOUNCING);
+    let start = f32::MAX * 0.75;
+    let edge = f32::MAX * 0.875;
+    let result = policy.apply_delta_in_viewport(start, start, 0., edge, 100.);
+    assert_eq!(result.position, edge);
+    assert!(result.unconsumed.is_finite());
+    assert_eq!(result.consumed, edge - start);
 }

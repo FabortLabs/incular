@@ -259,6 +259,9 @@ pub struct ScrollPhysics {
     pub snap: SnapPhysics,
     // Always/NeverScrollable override acceptance, not platform boundaries.
     inherit_boundary: bool,
+    // Clamping supplies bounds and ballistics, but can inherit the input
+    // response of a bouncing ancestor.
+    inherited_bounce: Option<ScrollDecelerationRate>,
     maintain_range: bool,
     /// Device pixel ratio that scales the tolerances (Flutter reads it from
     /// `ScrollMetrics.devicePixelRatio`).
@@ -275,6 +278,7 @@ impl Hash for ScrollPhysics {
         self.boundary.hash(state);
         self.snap.hash(state);
         self.inherit_boundary.hash(state);
+        self.inherited_bounce.hash(state);
         self.maintain_range.hash(state);
         hashable_float_bits(self.device_pixel_ratio).hash(state);
         self.page_geometry_fraction
@@ -340,6 +344,7 @@ impl ScrollPhysics {
             boundary: BoundaryPhysics::Clamping,
             snap: SnapPhysics::None,
             inherit_boundary: false,
+            inherited_bounce: None,
             maintain_range: false,
             device_pixel_ratio: 1.,
             page_geometry_fraction: None,
@@ -368,6 +373,7 @@ impl ScrollPhysics {
         self.boundary = BoundaryPhysics::Bouncing {
             deceleration_rate: ScrollDecelerationRate::Normal,
         };
+        self.inherited_bounce = None;
         self.inherit_boundary = false;
         self
     }
@@ -376,6 +382,7 @@ impl ScrollPhysics {
     #[must_use]
     pub const fn bouncing_with(mut self, deceleration_rate: ScrollDecelerationRate) -> Self {
         self.boundary = BoundaryPhysics::Bouncing { deceleration_rate };
+        self.inherited_bounce = None;
         self.inherit_boundary = false;
         self
     }
@@ -391,6 +398,7 @@ impl ScrollPhysics {
             // also an explicit override.
             if self.boundary == BoundaryPhysics::Clamping {
                 self.boundary = ambient.boundary;
+                self.inherited_bounce = ambient.inherited_bounce;
             }
             self.maintain_range |= ambient.maintain_range;
             self.deferred_loading_heuristic = self
@@ -434,13 +442,20 @@ impl ScrollPhysics {
         }
     }
 
+    const fn bounce_input_rate(self) -> Option<ScrollDecelerationRate> {
+        match self.boundary {
+            BoundaryPhysics::Bouncing { deceleration_rate } => Some(deceleration_rate),
+            BoundaryPhysics::Clamping => self.inherited_bounce,
+        }
+    }
+
     /// Flutter `ScrollPhysics.spring`: mass 0.5, stiffness 100, damping
     /// ratio 1.1, or mass 0.3, stiffness 75, ratio 1.3 for fast bouncing.
     #[must_use]
     pub fn spring(&self) -> ScrollSpring {
-        match self.deceleration_rate() {
-            ScrollDecelerationRate::Fast => ScrollSpring::with_damping_ratio(0.3, 75., 1.3),
-            ScrollDecelerationRate::Normal => ScrollSpring::with_damping_ratio(0.5, 100., 1.1),
+        match self.bounce_input_rate() {
+            Some(ScrollDecelerationRate::Fast) => ScrollSpring::with_damping_ratio(0.3, 75., 1.3),
+            _ => ScrollSpring::with_damping_ratio(0.5, 100., 1.1),
         }
     }
 
@@ -559,16 +574,18 @@ impl ScrollPhysics {
     /// A resting mobile scroll begins at 0.52; fast physics begin at 0.26.
     #[must_use]
     pub fn friction_factor(&self, overscroll_fraction: f32) -> f32 {
-        self.deceleration_rate().friction_factor(overscroll_fraction)
+        self.bounce_input_rate()
+            .unwrap_or(ScrollDecelerationRate::Normal)
+            .friction_factor(overscroll_fraction)
     }
 
     /// Resists a user drag delta in finger coordinates before applying it to
-    /// the position. Clamping and in-range bouncing pass the delta through.
+    /// the position. An in-range position passes through the delta. A
+    /// clamping policy can inherit out-of-range friction from its parent.
     #[must_use]
     pub fn apply_physics_to_user_offset(&self, metrics: crate::ScrollMetrics, offset: f32) -> f32 {
-        match self.boundary {
-            BoundaryPhysics::Bouncing { deceleration_rate }
-                if offset != 0. && metrics.out_of_range() =>
+        match self.bounce_input_rate() {
+            Some(deceleration_rate) if offset != 0. && metrics.out_of_range() =>
             {
                 bouncing_finger_offset(
                     deceleration_rate,
@@ -610,18 +627,12 @@ impl ScrollPhysics {
                 proposed_position,
             });
         }
-        let rejected = if (proposed_position < pixels && pixels <= min)
-            || (max <= pixels && pixels < proposed_position)
-        {
-            proposed_position - pixels
-        } else if proposed_position < min && min < pixels {
-            proposed_position - min
-        } else if pixels < max && max < proposed_position {
-            proposed_position - max
-        } else {
+        let accepted = clamping_position(pixels, min, max, proposed_position);
+        Ok(if accepted == proposed_position {
             0.
-        };
-        Ok(rejected)
+        } else {
+            proposed_position - accepted
+        })
     }
 
     /// Applies a raw logical delta. Bounds are normalized, non-finite input is
@@ -667,8 +678,22 @@ impl ScrollPhysics {
                 ..ScrollDelta::default()
             };
         }
-        match self.boundary {
-            BoundaryPhysics::Clamping => {
+        match (self.boundary, self.inherited_bounce) {
+            (BoundaryPhysics::Clamping, Some(rate)) => {
+                let applied = bouncing_user_offset(rate, current, delta, min, max, viewport);
+                let proposed = current + applied;
+                let position = clamping_position(current, min, max, proposed);
+                let consumed = position - current;
+                let rejected = if position == proposed { 0. } else { applied - consumed };
+                ScrollDelta {
+                    position,
+                    consumed,
+                    unconsumed: rejected,
+                    overscroll: rejected,
+                    accepted: consumed != 0. || self.scrollability == Scrollability::Always,
+                }
+            }
+            (BoundaryPhysics::Clamping, None) => {
                 let position = (current + delta).clamp(min, max);
                 let consumed = position - current;
                 ScrollDelta {
@@ -681,7 +706,7 @@ impl ScrollPhysics {
                     accepted: consumed != 0. || self.scrollability == Scrollability::Always,
                 }
             }
-            BoundaryPhysics::Bouncing { deceleration_rate } => {
+            (BoundaryPhysics::Bouncing { deceleration_rate }, _) => {
                 let applied =
                     bouncing_user_offset(deceleration_rate, current, delta, min, max, viewport);
                 let position = current + applied;
@@ -826,13 +851,19 @@ impl ScrollPhysics {
         }
     }
 
+    /// Composes this policy with an ancestor. Explicit clamping still owns
+    /// boundaries and ballistics, but inherits input behavior from a
+    /// bouncing ancestor. Scrollability-only wrappers inherit both.
     #[must_use]
-    pub fn parent(mut self, parent: Self) -> Self {
+    pub fn apply_to(mut self, parent: Self) -> Self {
         if self.scrollability == Scrollability::WhenScrollable {
             self.scrollability = parent.scrollability;
         }
-        if self.boundary == BoundaryPhysics::Clamping {
+        if self.inherit_boundary && self.boundary == BoundaryPhysics::Clamping {
             self.boundary = parent.boundary;
+        }
+        if self.boundary == BoundaryPhysics::Clamping {
+            self.inherited_bounce = self.inherited_bounce.or(parent.bounce_input_rate());
         }
         // A scrollability-only wrapper defers its boundary to an explicit
         // parent before considering the viewport's ambient scroll behavior.
@@ -847,9 +878,15 @@ impl ScrollPhysics {
         self
     }
 
+    /// Sets the ancestor for this policy. See [`Self::apply_to`].
+    #[must_use]
+    pub fn parent(self, parent: Self) -> Self {
+        self.apply_to(parent)
+    }
+
     #[must_use]
     pub fn then(self, next: Self) -> Self {
-        next.parent(self)
+        next.apply_to(self)
     }
 
     #[must_use]
@@ -878,9 +915,10 @@ impl ScrollPhysics {
     /// fling.
     #[must_use]
     pub const fn min_fling_velocity(&self) -> f32 {
-        match self.boundary {
-            BoundaryPhysics::Bouncing { .. } => MIN_FLING_VELOCITY * 2.,
-            BoundaryPhysics::Clamping => MIN_FLING_VELOCITY,
+        if self.bounce_input_rate().is_some() {
+            MIN_FLING_VELOCITY * 2.
+        } else {
+            MIN_FLING_VELOCITY
         }
     }
 
@@ -888,9 +926,9 @@ impl ScrollPhysics {
     /// times that for fast bouncing physics.
     #[must_use]
     pub const fn max_fling_velocity(&self) -> f32 {
-        match self.deceleration_rate() {
-            ScrollDecelerationRate::Fast => MAX_FLING_VELOCITY * 8.,
-            ScrollDecelerationRate::Normal => MAX_FLING_VELOCITY,
+        match self.bounce_input_rate() {
+            Some(ScrollDecelerationRate::Fast) => MAX_FLING_VELOCITY * 8.,
+            _ => MAX_FLING_VELOCITY,
         }
     }
 
@@ -936,11 +974,11 @@ impl ScrollPhysics {
 
     /// Flutter `BouncingScrollPhysics.carriedMomentum`: how much of the
     /// velocity of a fling that was held is added to the next fling in the
-    /// same direction. Clamping physics carry nothing.
+    /// same direction. Clamping without a bouncing parent carries nothing.
     #[must_use]
     pub fn carried_momentum(&self, existing_velocity: f32) -> f32 {
-        match self.boundary {
-            BoundaryPhysics::Bouncing { .. } if existing_velocity.is_finite() => {
+        match self.bounce_input_rate() {
+            Some(_) if existing_velocity.is_finite() => {
                 existing_velocity.signum()
                     * (0.000_816 * existing_velocity.abs().powf(1.967)).min(40_000.)
             }
@@ -1205,13 +1243,26 @@ impl ScrollPhysics {
     /// Flutter `ScrollPhysics.dragStartDistanceMotionThreshold`: the distance a
     /// drag must travel from rest before it moves the content. Only
     /// `BouncingScrollPhysics` has one (3.5, `scroll_physics.dart:788`);
-    /// clamping physics report `None` and transmit every drag offset.
+    /// clamping physics inherit it when the parent is bouncing.
     #[must_use]
     pub const fn drag_start_distance_motion_threshold(&self) -> Option<f32> {
-        match self.boundary {
-            BoundaryPhysics::Bouncing { .. } => Some(3.5),
-            BoundaryPhysics::Clamping => None,
+        if self.bounce_input_rate().is_some() {
+            Some(3.5)
+        } else {
+            None
         }
+    }
+}
+
+fn clamping_position(pixels: f32, min: f32, max: f32, proposed: f32) -> f32 {
+    if (proposed < pixels && pixels <= min) || (max <= pixels && pixels < proposed) {
+        pixels
+    } else if proposed < min && min < pixels {
+        min
+    } else if pixels < max && max < proposed {
+        max
+    } else {
+        proposed
     }
 }
 

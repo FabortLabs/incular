@@ -188,3 +188,40 @@ fn changing_bounce_rate_reconfigures_the_retained_position() {
     assert_eq!(controller.attachment_id(), lease);
     assert_eq!(controller.offset(), 100.);
 }
+
+#[test]
+fn layered_clamping_stops_a_real_touch_drag_without_bounce() {
+    let controller = ScrollController::new();
+    let policy = ScrollPhysics::CLAMPING.apply_to(ScrollPhysics::BOUNCING);
+    let (mut tree, _) = mount(configured_list(&controller, policy));
+    let edge = controller.max_offset();
+    assert!(controller.jump_to(edge - 5.));
+    layout(&mut tree);
+
+    let start = Instant::now();
+    for (index, (phase, y)) in [
+        (PointerPhase::Down, 320.),
+        (PointerPhase::Move, 290.),
+        (PointerPhase::Move, 260.),
+        (PointerPhase::Move, 230.),
+        (PointerPhase::Up, 230.),
+    ].into_iter().enumerate() {
+        tree.dispatch_pointer_gesture_in_window(
+            0,
+            1,
+            PointerDeviceKind::Touch,
+            PointerEvent {
+                phase,
+                pointer: 41,
+                position: Offset::new(400., y),
+                time: start + Duration::from_millis(index as u64 * 80),
+            },
+        );
+        if index == 3 {
+            assert_eq!(controller.offset(), edge);
+        }
+    }
+    layout(&mut tree);
+    assert_eq!(controller.offset(), edge);
+    tree.verify_invariants().unwrap();
+}

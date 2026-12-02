@@ -7,6 +7,11 @@ a version and date when publishing.
 
 ### Added
 
+- **Breaking (`scroll`):** Explicit `ScrollPhysics::clamping().parent(...)`
+  and `apply_to(...)` keep clamping bounds and release. Use a bouncing
+  receiver for bouncing bounds; a bouncing ancestor only supplies drag
+  resistance and fling input defaults to explicit clamping.
+
 - **Breaking (`widgets`):** `StateSetter::try_set_state` now returns
   `StateSetterError`. Replace matches for `StateSetterUnmounted` with
   `StateSetterError::Unmounted`. Debug builds report `DuringBuild` when

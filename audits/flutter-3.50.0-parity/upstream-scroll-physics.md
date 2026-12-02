@@ -67,8 +67,35 @@ effective policy does not change.
 
 The native policies are flattened configuration values, so :43's
 custom subtype chain remains reference-only. :67 is partial: native
-composition keeps the fast bounce rate, but doesn't expose ordered
-subtype chains, and the legacy value composer treats bare clamping as
-its fallback boundary. The probe confirms that a direct Dart
-`ClampingScrollPhysics.applyTo(BouncingScrollPhysics())` rejects the
-10px that Incular accepts for that specific composition.
+composition keeps the fast bounce rate but doesn't expose ordered
+subtype chains. The old value composer treated bare clamping as a
+fallback; the [mixed precedence follow-up](#mixed-clamping-and-bouncing-precedence)
+compares and repairs that behavior.
+
+## Mixed clamping and bouncing precedence
+
+The exact :67 original ran again, and the authored pinned probes separate
+the parts of the effective policy. With clamping outside bouncing, the
+outer policy rejects 10 px past the edge and chooses a clamping ballistic.
+The bouncing ancestor supplies normal or fast out-of-range drag resistance,
+100 px/s minimum fling velocity, the corresponding maximum and momentum,
+the 3.5 px motion threshold, and the inherited spring. For example a 10 px
+normal drag back from 20 px overscroll moves only 4.212 px; the same input
+with fast physics moves 10 px. The reverse order leaves fast bouncing in
+control of bounds as well as input and release.
+
+Native `ScrollPhysics::apply_to` and the existing `parent` builder keep the
+outer boundary/ballistic policy independent of inherited input. A real
+controller easing inward moves from 120 to 115.788 px, rather than jumping
+to 100; pushing outward rejects the filtered 3.328 px. The transparent
+scrollability presets continue to inherit explicit boundaries and keep
+their input gate. :67 is still partial because there is no ordered Dart
+subtype graph; the concrete mixed-policy mismatch is repaired. The
+arbitrary custom subtype case at :43 remains reference-only.
+
+The mounted ListView controls start 5 px before the trailing edge and
+send three real touch moves followed by release. Both frameworks stop
+at the edge during the drag and stay there. A native extreme-value
+control also verifies finite clamping when the sum of two finite
+logical values would overflow. Three authored Flutter probes and 57
+focused native scroll and mounted-position checks passed.
