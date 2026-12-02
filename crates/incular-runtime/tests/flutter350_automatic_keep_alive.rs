@@ -630,3 +630,157 @@ fn flutter_original_global_key_moves_the_request_between_parked_rows() {
         check(&runtime, &[1, 2], &[1, 2]);
     }
 }
+
+#[test]
+fn a_custom_render_sliver_can_park_and_release_its_own_keep_alive_child() {
+    use incular_config::Axis;
+    use incular_rendering::PaintCommand;
+    use incular_scroll::{SliverConstraints, SliverGeometry};
+    use incular_widgets::{
+        CustomScrollView, Sliver, SliverKeepAliveSource,
+        internal::{
+            RenderSliver, SliverChildId, SliverChildLayout, SliverChildPlacement, SliverLayout,
+            SliverScrollDependency,
+        },
+    };
+
+    const ROW: SliverChildId = SliverChildId(1);
+    const MARKER: Color = Color::rgba(22, 82, 143, 255);
+
+    struct Custom {
+        child: Widget,
+        requests: Rc<RefCell<Vec<bool>>>,
+    }
+
+    struct Retained {
+        child: Widget,
+        requests: Rc<RefCell<Vec<bool>>>,
+        keep_alive: bool,
+        revision: u64,
+    }
+
+    impl Sliver for Custom {
+        fn build(&self, _: &ScrollController) -> Widget {
+            self.child.clone()
+        }
+
+        fn create_render_sliver(
+            &self,
+            _: &ScrollController,
+            axis: Axis,
+            reverse: bool,
+        ) -> Box<dyn RenderSliver> {
+            assert_eq!(axis, Axis::Vertical);
+            assert!(!reverse);
+            Box::new(Retained {
+                child: self.child.clone(),
+                requests: self.requests.clone(),
+                keep_alive: false,
+                revision: 0,
+            })
+        }
+    }
+
+    impl RenderSliver for Retained {
+        fn perform_layout(&mut self, limits: SliverConstraints) -> SliverLayout {
+            let placement = if limits.scroll_offset < 40. {
+                Some(SliverChildPlacement::Flow)
+            } else if self.keep_alive {
+                Some(SliverChildPlacement::Parked)
+            } else {
+                None
+            };
+            let children = placement
+                .map(|placement| SliverChildLayout {
+                    id: ROW,
+                    widget: self.child.clone(),
+                    semantic_index: Some(0),
+                    offset: 0.,
+                    cross_offset: 0.,
+                    constraints: Constraints::tight(Size::new(limits.cross_axis_extent, 40.)),
+                    extent: 40.,
+                    placement,
+                })
+                .into_iter()
+                .collect();
+            SliverLayout {
+                geometry: SliverGeometry::from_scroll_extent(limits, 1000.),
+                children,
+                absorbed_overlap: 0.,
+            }
+        }
+
+        fn scroll_layout_dependency(&self) -> SliverScrollDependency {
+            SliverScrollDependency::ScrollOffset
+        }
+
+        fn revision(&self) -> u64 {
+            self.revision
+        }
+
+        fn update_child_retention(
+            &mut self,
+            child: SliverChildId,
+            grid_tile: Option<usize>,
+            source: SliverKeepAliveSource,
+            keep_alive: bool,
+        ) -> bool {
+            assert_eq!(child, ROW);
+            assert_eq!(grid_tile, None);
+            if source != SliverKeepAliveSource::Automatic || self.keep_alive == keep_alive {
+                return false;
+            }
+            self.keep_alive = keep_alive;
+            self.requests.borrow_mut().push(keep_alive);
+            self.revision += 1;
+            true
+        }
+    }
+
+    let sender = Rc::new(RefCell::new(None));
+    let key = Key::from("custom-sliver-kept");
+    let row = Widget::from(Builder::new({
+        let sender = sender.clone();
+        move |context| {
+            sender.replace(Some(NotificationDispatcher::of(context)));
+            Semantics::new(Widget::box_(Size::new(60., 40.), MARKER))
+                .container(true)
+                .label("retained row")
+                .into()
+        }
+    }))
+    .with_key(key.clone());
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let sliver = Custom {
+        child: AutomaticKeepAlive::new(row).into(),
+        requests: requests.clone(),
+    };
+    let controller = ScrollController::new();
+    let scene = CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>])
+        .controller(controller.clone())
+        .cache_extent(0.);
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, scene).into()).unwrap();
+    let bounds = Constraints::tight(Size::new(100., 120.));
+    let paints_row = |runtime: &mut Runtime| {
+        runtime.run_frame(bounds).unwrap().0.commands().iter().any(|command| {
+            matches!(command, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } if *color == MARKER)
+        })
+    };
+    assert!(paints_row(&mut runtime));
+    let element = runtime.tree().element_with_key(&key).unwrap();
+    let render = runtime.tree().render_id(element);
+    let handle = KeepAliveHandle::new();
+    let sender = sender.borrow().clone().unwrap();
+    sender.dispatch(&KeepAliveNotification::new(handle.clone()));
+    assert!(controller.jump_to(320.));
+    assert!(!paints_row(&mut runtime));
+    assert_eq!(*requests.borrow(), [true]);
+    assert_parked(&runtime, &key, element);
+    assert_eq!(runtime.tree().render_id(element), render);
+
+    handle.release();
+    assert!(!paints_row(&mut runtime));
+    assert_eq!(*requests.borrow(), [true, false]);
+    assert!(!runtime.tree().element_exists(element));
+    assert_eq!(controller.offset(), 320.);
+}

@@ -78,3 +78,20 @@ remembers the full notification route for its lease, releases the old
 route after reparenting, and unregisters on unmount.
 
 Fifteen focused runtime and notification regressions passed.
+
+## Keep-alive on a custom render sliver
+
+The unchanged pinned `widgets/automatic_keep_alive_test.dart:557`
+passed. The upstream smoke test inserts a box in a nonstandard
+RenderSliver composed with Flutter's keep-alive mixin and verifies
+it becomes that sliver's child.
+
+A native custom Sliver returns its own retained layout and paint
+geometry, not a built-in list. Its mounted AutomaticKeepAlive child
+is inserted and paints; a real notification followed by scrolling
+to 320 px parks the same element and render ID without painting or
+exposing its semantics. The automatic source reaches the custom
+owner once as true and once as false on release. The owner removes
+its parked child immediately without scrolling back. This checks the
+native extension protocol in place of Dart mixin/subclass dispatch.
+All ten focused automatic keep-alive tests passed.
