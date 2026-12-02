@@ -175,6 +175,12 @@ macro_rules! date_property {
                 self.0.value.rebind_scope(next)
             }
 
+            /// Replaces the live date with the saved date or the supplied
+            /// default. A nullable property's saved null is not missing.
+            pub fn restore_checkpoint(&self, scope: RestorationScope, default: $value) -> bool {
+                self.0.value.restore_checkpoint(scope, default)
+            }
+
             /// Releases the shared property lifetime and keeps the checkpoint.
             pub fn dispose(&self) -> Result<(), RestorablePropertyDisposed> {
                 self.0.dispose()

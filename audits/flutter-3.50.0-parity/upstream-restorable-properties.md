@@ -5,9 +5,7 @@ passed on pinned Flutter. For the dynamic registration at :61 the actual
 reporter title was `RestorableProperty<dynamic> dispatches creation in constructor`.
 
 - :70 and :134 now compare [the full mounted property set](#mounted-property-types-and-restart).
-- :224 remains partial. Native tests exercise live checkpoint replacement
-  without remounting the editor and an empty rollback to its initial value.
-  They do not yet cover live rollback of the complete property set.
+- :224 now compares [live rollback and empty defaults](#live-checkpoint-rollback).
 - :10 now compares [registration-checked reads](#registration-checked-values).
   The legacy detached getter intentionally remains available for local state.
 - :321 and :502 remain partial. Native editing observers persist only when
@@ -91,3 +89,23 @@ declare explicitly keyed properties instead of a RestorationMixin class,
 use a transparent serde value instead of a Dart subclass, and store UTC
 epoch instants. The restart uses a shared in-memory persistence store,
 not a disk or platform channel test. Both focused Rust cases passed.
+
+
+## Live checkpoint rollback
+
+The exact pinned :224 test passed. The native fixture saves all sixteen
+edited values into real snapshot bytes, changes every field again, and
+restores the previous snapshot while the message and editor stay mounted.
+It verifies both widget identities, the mounted text and controller, and
+all typed values. The replacement controller cannot be overwritten by
+edits through the old handle. Rolling back next to an empty checkpoint
+restores defaults, not the most recent live edits. A subsequent edit
+writes only to the newly active checkpoint.
+
+Unlike Flutter's test binding and RestorationMixin, the portable runtime
+hands the saved scope to each live property explicitly; this is not an
+application-global rollback hook or a transactional group API. A checked
+native guard rejects a registry-owned property's transfer to a foreign
+scope. Supplemental cases verify same-address restoration, explicit null,
+invalid enum names, corrupt integer data, and disabled/disposed properties.
+All 42 focused Rust tests passed.

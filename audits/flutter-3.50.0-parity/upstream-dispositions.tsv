@@ -7971,7 +7971,7 @@ packages/flutter/test/widgets/restorable_property_test.dart	10	value is not acce
 packages/flutter/test/widgets/restorable_property_test.dart	61	'$RestorableProperty dispatches creation in constructor'	paired-match	upstream-restorable-properties.md
 packages/flutter/test/widgets/restorable_property_test.dart	70	work when not in restoration scope	paired-mismatch	upstream-restorable-properties.md#mounted-property-types-and-restart
 packages/flutter/test/widgets/restorable_property_test.dart	134	restart and restore	paired-mismatch	upstream-restorable-properties.md#mounted-property-types-and-restart
-packages/flutter/test/widgets/restorable_property_test.dart	224	restore to older state	partial-match	upstream-restorable-properties.md
+packages/flutter/test/widgets/restorable_property_test.dart	224	restore to older state	paired-mismatch	upstream-restorable-properties.md#live-checkpoint-rollback
 packages/flutter/test/widgets/restorable_property_test.dart	321	call notifiers when value changes	partial-match	upstream-restorable-properties.md
 packages/flutter/test/widgets/restorable_property_test.dart	502	RestorableValue calls didUpdateValue	partial-match	upstream-restorable-properties.md
 packages/flutter/test/widgets/restorable_property_test.dart	525	RestorableEnum and RestorableEnumN assert if default value is not in enum	paired-match	upstream-restorable-properties.md

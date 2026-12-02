@@ -112,6 +112,29 @@ impl<T: Clone + PartialEq + 'static> EnumProperty<T> {
         }
         Ok(self.wire.set(name.map(str::to_owned)))
     }
+
+    fn restore_checkpoint(
+        &self,
+        scope: RestorationScope,
+        default: Option<&T>,
+        nullable: bool,
+    ) -> Result<bool, RestorableEnumError> {
+        use RestorableEnumError as Error;
+        self.wire.restore_checkpoint_with(scope, |key, scope| {
+            let default = Self::name_for(&self.choices, default, nullable)
+                .map_err(|_| Error::DefaultNotAllowed)?;
+            match scope.get_json(key) {
+                None => Ok((default.map(str::to_owned), true)),
+                Some(Value::String(name))
+                    if self.choices.iter().any(|(_, label)| *label == name) =>
+                {
+                    Ok((Some(name), false))
+                }
+                Some(Value::Null) if nullable => Ok((None, false)),
+                Some(_) => Err(Error::SavedValueNotAllowed),
+            }
+        })
+    }
 }
 
 /// A non-nullable enum property with an explicit set of allowed variants
@@ -169,6 +192,16 @@ impl<T: Clone + PartialEq + 'static> RestorableEnum<T> {
     pub fn set(&self, value: T) -> Result<bool, RestorableEnumError> {
         self.0.set(Some(&value), false)
     }
+
+    /// Loads the saved name into the mounted property. Missing data uses
+    /// the default; an unknown name keeps both the live value and binding.
+    pub fn restore_checkpoint(
+        &self,
+        scope: RestorationScope,
+        default: T,
+    ) -> Result<bool, RestorableEnumError> {
+        self.0.restore_checkpoint(scope, Some(&default), false)
+    }
 }
 
 /// An enum restoration property which also permits an explicit null.
@@ -222,5 +255,15 @@ impl<T: Clone + PartialEq + 'static> RestorableEnumN<T> {
     /// Changes to an allowed variant or null and suppresses equal writes.
     pub fn set(&self, value: Option<T>) -> Result<bool, RestorableEnumError> {
         self.0.set(value.as_ref(), true)
+    }
+
+    /// Loads a saved name or explicit null. Missing data uses the default;
+    /// invalid data leaves the live value and binding unchanged.
+    pub fn restore_checkpoint(
+        &self,
+        scope: RestorationScope,
+        default: Option<T>,
+    ) -> Result<bool, RestorableEnumError> {
+        self.0.restore_checkpoint(scope, default.as_ref(), true)
     }
 }

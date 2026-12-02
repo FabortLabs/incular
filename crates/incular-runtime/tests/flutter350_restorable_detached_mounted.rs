@@ -6,12 +6,13 @@ use incular_core::{RestorationKey, RestorationScope, Size};
 use incular_platform::WindowOptions;
 use incular_runtime::{
     Application, InMemoryRestorationStore, Restorable, RestorableDateTime, RestorableDateTimeN,
-    RestorableEnum, RestorableEnumN, RestorableTextEditingController, RestorationConfig,
-    RestorationDateTime, Runtime,
+    RestorableEnum, RestorableEnumError, RestorableEnumN, RestorableTextEditingController,
+    RestorationConfig, RestorationDateTime, RestorationHandle, RestorationPropertyRegistry,
+    Runtime,
 };
 use incular_text::TextEditingValue;
 use incular_widgets::{
-    Builder, Column, EditableText, Text, UnmanagedRestorationScope, Widget,
+    Builder, Column, EditableText, SizedBox, Text, UnmanagedRestorationScope, Widget,
     current_restoration_scope, internal::Key,
 };
 use serde::{Deserialize, Serialize};
@@ -65,7 +66,7 @@ fn value_binding<T: Clone + PartialEq + Serialize + serde::de::DeserializeOwned 
 
 impl Properties {
     fn new(scope: Option<&RestorationScope>) -> Self {
-        let choices = [(1_u8, "one"), (2, "two"), (3, "three")];
+        let choices = [(1_u8, "one"), (2, "two"), (3, "three"), (4, "four")];
         let (ordinary_date, nullable_date, choice, nullable_choice, editor) = match scope {
             Some(scope) => (
                 RestorableDateTime::from_scope(scope.clone(), key("date"), date(START_DATE)),
@@ -149,6 +150,53 @@ impl Properties {
         self.nullable_choice.set(Some(3)).unwrap();
         self.editor.controller().set_text("blabla");
         self.score.set(UserScore(53));
+    }
+
+    fn edit_again(&self) {
+        self.number.set(Number::from(20));
+        self.double.set(20.);
+        self.integer.set(20);
+        self.string.set("ciao".into());
+        self.boolean.set(false);
+        self.date.set(date(1_583_107_200_000));
+        self.choice.set(4).unwrap();
+        self.nullable_number.set(Number::from_f64(20.));
+        self.nullable_double.set(Some(20.));
+        self.nullable_integer.set(Some(20));
+        self.nullable_string.set(Some("ni hao".into()));
+        self.nullable_boolean.set(None);
+        self.nullable_date.set(Some(date(1_588_636_800_000)));
+        self.nullable_choice.set(Some(2)).unwrap();
+        self.editor.controller().set_text("blub");
+        self.score.set(UserScore(20));
+    }
+
+    fn restore(&self, scope: &RestorationScope) {
+        macro_rules! restore {
+            ($field:ident, $default:expr) => {
+                assert!(self.$field.restore_checkpoint(scope.clone(), $default))
+            };
+        }
+        restore!(number, Number::from(99));
+        restore!(double, 123.2);
+        restore!(integer, 42);
+        restore!(string, "hello world".into());
+        restore!(boolean, false);
+        restore!(date, date(START_DATE));
+        assert!(self.choice.restore_checkpoint(scope.clone(), 1).unwrap());
+        restore!(nullable_number, None);
+        restore!(nullable_double, None);
+        restore!(nullable_integer, None);
+        restore!(nullable_string, None);
+        restore!(nullable_boolean, None);
+        restore!(nullable_date, None);
+        assert!(
+            self.nullable_choice
+                .restore_checkpoint(scope.clone(), None)
+                .unwrap()
+        );
+        assert!(self.editor.restore_checkpoint(scope.clone()));
+        restore!(score, UserScore(55));
     }
 }
 
@@ -325,4 +373,193 @@ fn a_fresh_application_restores_the_complete_property_set_before_first_paint() {
     assert_eq!(restored.read(), edited_values());
     paint_app(&mut app);
     assert_eq!(next_display.borrow().as_deref(), Some("guten tag"));
+}
+
+fn open_scope(
+    store: Arc<InMemoryRestorationStore>,
+) -> (Application, RestorationScope, RestorationHandle) {
+    let root = Rc::new(RefCell::new(None));
+    let app = Application::new_with_restoration(
+        WindowOptions::default(),
+        RestorationConfig::new("org.incular.flutter350.all-local-property-types", 1, store),
+        {
+            let root = root.clone();
+            move |context| {
+                root.replace(Some((
+                    context
+                        .restoration_scope()
+                        .unwrap()
+                        .child(key("restorable-widget")),
+                    context.restoration().unwrap(),
+                )));
+                SizedBox::shrink().into()
+            }
+        },
+    )
+    .unwrap();
+    let (scope, handle) = root.take().unwrap();
+    (app, scope, handle)
+}
+
+#[test]
+fn a_mounted_owner_restores_an_older_snapshot_then_loads_defaults_from_an_empty_one() {
+    use std::{thread, time::Duration};
+
+    let active_store = Arc::new(InMemoryRestorationStore::new());
+    let (mut active_app, active, handle) = open_scope(active_store.clone());
+    let state = Rc::new(Properties::new(Some(&active)));
+    let child: Widget = Builder::new({
+        let state = state.clone();
+        move |_| view_contents(&state)
+    })
+    .into();
+    let scene = |scope| UnmanagedRestorationScope::with_scope(scope, child.clone()).into();
+    let mut runtime = Runtime::new(scene(active.clone())).unwrap();
+    let frame = |runtime: &mut Runtime| {
+        runtime
+            .run_frame(Constraints::tight(Size::new(200., 120.)))
+            .unwrap();
+    };
+    let message = Key::from("message");
+    let editor = Key::from("editor");
+    frame(&mut runtime);
+    let message_id = runtime.tree().element_with_key(&message).unwrap();
+    let editor_id = runtime.tree().element_with_key(&editor).unwrap();
+    let check_view = |runtime: &Runtime, label: &str, text: &str| {
+        assert_eq!(runtime.tree().element_with_key(&message), Some(message_id));
+        assert_eq!(runtime.tree().element_with_key(&editor), Some(editor_id));
+        assert_eq!(
+            runtime
+                .tree()
+                .element_widget(message_id)
+                .unwrap()
+                .text_if_any()
+                .as_deref(),
+            Some(label)
+        );
+        assert_eq!(
+            runtime.tree().text_controller(editor_id).unwrap().text(),
+            text
+        );
+    };
+    check_view(&runtime, "hello world", "FooBar");
+    state.edit();
+    frame(&mut runtime);
+    check_view(&runtime, "guten tag", "blabla");
+    handle.flush();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let bytes = loop {
+        active_app.process_runtime_work();
+        let diag = handle.diagnostics();
+        assert_eq!(diag.last_save_error, None);
+        if diag.persisted_generation == diag.dirty_generation {
+            break active_store.bytes().unwrap();
+        }
+        assert!(Instant::now() < deadline, "checkpoint did not finish");
+        thread::sleep(Duration::from_millis(1));
+    };
+
+    state.edit_again();
+    frame(&mut runtime);
+    check_view(&runtime, "ciao", "blub");
+    let old_editor = state.editor.controller();
+    let historical_store = Arc::new(InMemoryRestorationStore::new());
+    historical_store.set_bytes(Some(bytes));
+    let (_history_app, historical, history_handle) = open_scope(historical_store);
+    let saved_requests = history_handle.diagnostics().save_requests;
+    state.restore(&historical);
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(historical.clone()))
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(state.read(), edited_values());
+    check_view(&runtime, "guten tag", "blabla");
+    assert_ne!(old_editor, state.editor.controller());
+    assert_eq!(history_handle.diagnostics().save_requests, saved_requests);
+    old_editor.set_text("stale writer");
+    assert_eq!(active.get_json(&key("editor")), Some(json!("blub")));
+    assert_eq!(historical.get_json(&key("editor")), Some(json!("blabla")));
+
+    let (_empty_app, empty, _) = open_scope(Arc::new(InMemoryRestorationStore::new()));
+    state.restore(&empty);
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(empty.clone()))
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(state.read(), initial_values());
+    check_view(&runtime, "hello world", "FooBar");
+    state.string.set("from the restored owner".into());
+    assert_eq!(
+        empty.get_json(&key("string")),
+        Some(json!("from the restored owner"))
+    );
+    assert_eq!(
+        historical.get_json(&key("string")),
+        Some(json!("guten tag"))
+    );
+}
+
+#[test]
+fn a_checkpoint_at_the_same_address_validates_names_and_preserves_registry_ownership() {
+    let (_app, active, handle) = open_scope(Arc::new(InMemoryRestorationStore::new()));
+    let (_other_app, other, _) = open_scope(Arc::new(InMemoryRestorationStore::new()));
+    let id = key("owned");
+    let registry = RestorationPropertyRegistry::new(active.clone());
+    let owned = Restorable::detached(id.clone(), 10);
+    registry.register(&owned, id.clone(), 10).unwrap();
+    assert!(owned.set(30));
+    active.set_json(&id, json!(20));
+    let writes = handle.diagnostics().save_requests;
+    assert!(owned.restore_checkpoint(active.clone(), 10));
+    assert_eq!(owned.get_registered().unwrap(), 20);
+    assert_eq!(handle.diagnostics().save_requests, writes);
+    assert!(!owned.restore_checkpoint(other.clone(), 10));
+    assert_eq!(owned.get(), 20);
+    assert_eq!(other.get_json(&id), None);
+    drop(registry);
+    assert!(!owned.restore_checkpoint(active.clone(), 10));
+
+    let damaged = key("damaged");
+    let fallback = Restorable::from_scope(active.clone(), damaged.clone(), 10);
+    other.set_json(&damaged, json!("not an integer"));
+    assert!(fallback.restore_checkpoint(other.clone(), 42));
+    assert_eq!(fallback.get(), 42);
+    assert_eq!(other.get_json(&damaged), Some(json!("not an integer")));
+
+    let nullable = key("nullable-date");
+    let some_date = Some(date(START_DATE));
+    let date = RestorableDateTimeN::from_scope(active.clone(), nullable.clone(), some_date);
+    other.set_json(&nullable, Value::Null);
+    assert!(date.restore_checkpoint(other.clone(), some_date));
+    assert_eq!(date.get(), None);
+    assert_eq!(other.get_json(&nullable), Some(Value::Null));
+
+    let id = key("choice");
+    let choice =
+        RestorableEnum::from_scope(active.clone(), id.clone(), 1, [(1, "one"), (2, "two")])
+            .unwrap();
+    other.set_json(&id, json!("unknown"));
+    assert_eq!(
+        choice.restore_checkpoint(other.clone(), 1),
+        Err(RestorableEnumError::SavedValueNotAllowed)
+    );
+    assert!(choice.set(2).unwrap());
+    assert_eq!(active.get_json(&id), Some(json!("two")));
+    assert_eq!(other.get_json(&id), Some(json!("unknown")));
+    assert_eq!(
+        choice.restore_checkpoint(other.clone(), 4),
+        Err(RestorableEnumError::DefaultNotAllowed)
+    );
+    assert_eq!(choice.get(), 2);
+
+    let id = key("disabled");
+    let local = Restorable::from_scope(active.clone(), id.clone(), 10);
+    assert!(local.set_enabled(false));
+    assert!(local.set(99));
+    assert!(local.restore_checkpoint(active.clone(), 10));
+    assert_eq!(local.get(), 10);
+    assert_eq!(active.get_json(&id), None);
+    local.dispose().unwrap();
+    assert!(!local.restore_checkpoint(other.clone(), 50));
+    assert_eq!(other.get_json(&id), None);
 }

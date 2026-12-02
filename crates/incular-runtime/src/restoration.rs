@@ -1497,6 +1497,70 @@ where
         self.change_scope(next, RestorableScopeChange::Restore) != RestorableScopeUpdate::Unchanged
     }
 
+    /// Loads a checkpoint into this mounted property, even if its scope
+    /// address did not change. A missing or malformed value restores the
+    /// supplied default instead of transferring an unsaved live edit.
+    /// A malformed entry is reported and left intact. Returns false for a
+    /// released property or if the new scope would bypass its registry.
+    /// Call outside pure widget builds.
+    pub fn restore_checkpoint(&self, scope: RestorationScope, default: T) -> bool {
+        let result: Result<_, std::convert::Infallible> =
+            self.restore_checkpoint_with(scope, |key, scope| {
+                Ok(match scope.get_json(key) {
+                    None => (default, true),
+                    Some(saved) => match serde_json::from_value(saved) {
+                        Ok(value) => (value, false),
+                        Err(_) => {
+                            scope.note_restoration_outcome(0, 1);
+                            (default, false)
+                        }
+                    },
+                })
+            });
+        match result {
+            Ok(restored) => restored,
+            Err(never) => match never {},
+        }
+    }
+
+    fn restore_checkpoint_with<E>(
+        &self,
+        scope: RestorationScope,
+        load: impl FnOnce(&RestorationKey, &RestorationScope) -> Result<(T, bool), E>,
+    ) -> Result<bool, E> {
+        let can_restore = |binding: &RestorableRegistration| {
+            binding.registry.is_none()
+                || binding
+                    .scope
+                    .as_ref()
+                    .is_some_and(|owner| owner.same_location(&scope))
+        };
+        let key = {
+            let binding = self.registration.borrow();
+            let Some(binding) = binding.active().filter(|binding| can_restore(binding)) else {
+                return Ok(false);
+            };
+            binding.key.clone()
+        };
+        let (value, missing) = load(&key, &scope)?;
+        let (previous, enabled) = {
+            let mut registration = self.registration.borrow_mut();
+            let Some(binding) = registration
+                .active_mut()
+                .filter(|binding| binding.key == key && can_restore(binding))
+            else {
+                return Ok(false);
+            };
+            (binding.scope.replace(scope.clone()), binding.enabled)
+        };
+        drop(previous);
+        if missing && enabled && let Ok(default) = serde_json::to_value(&value) {
+            scope.set_json(&key, default);
+        }
+        self.signal.set(value);
+        Ok(true)
+    }
+
     /// Attaches an already-initialized property to a new scope without
     /// restoring from it. The current live value takes precedence over a
     /// stale checkpoint at the destination; this is appropriate when a
