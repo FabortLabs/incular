@@ -437,6 +437,14 @@ impl WindowRegistry {
             .as_ref()
     }
 
+    pub(crate) fn get_mut(&mut self, id: WindowId) -> Option<&mut WindowRecord> {
+        self.slots
+            .get_mut(id.index() as usize)
+            .filter(|slot| slot.reserved && slot.generation == id.generation())?
+            .record
+            .as_mut()
+    }
+
     pub(crate) fn visible_count(&self) -> usize {
         self.slots
             .iter()

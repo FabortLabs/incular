@@ -20,3 +20,19 @@ synthetic binding entry on the hit-test path.
 All eighteen focused native window, semantics and input cases
 passed. These tests dispatch simulated native events to application
 windows and do not open actual desktop windows.
+
+## Late native frame reports
+
+An authored native regression submits redraw, present, skip and timing
+reports after a window closes and its slot is reused, and for a foreign
+application's primary window. The baseline inflated each application-wide
+scheduler total by two even though neither window was valid. Late metrics
+also used frame IDs without producing timing samples. All three host
+report methods now resolve the live generational record before mutating
+accounting. The next valid frame gets the next consecutive timing ID.
+
+The scheduler timing and multi-view targets passed (12 tests). The
+performance target passed 10 of 11 controls; its existing tiny signal
+update guard also reported five rebuilds without this fix, as verified
+separately on the parent commit. This host-only regression adds no
+pinned registration-site credit.

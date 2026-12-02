@@ -2306,13 +2306,15 @@ impl Application {
     }
 
     pub fn note_frame_requested(&mut self, window_id: WindowId) {
+        let mut registry = self.registry.borrow_mut();
+        let Some(record) = registry.get_mut(window_id) else {
+            return;
+        };
+        record.requested_frames = record.requested_frames.wrapping_add(1);
+        record.frame_scheduled = true;
         scheduler_counters::REDRAW_REQUESTS.fetch_add(1, Ordering::Relaxed);
         self.scheduler_counters.redraw_requests =
             self.scheduler_counters.redraw_requests.wrapping_add(1);
-        let _ = self.with_window_mut(window_id, |record| {
-            record.requested_frames = record.requested_frames.wrapping_add(1);
-            record.frame_scheduled = true;
-        });
     }
 
     /// Records one UI-relevant runtime wake (async completion or message).
@@ -2749,34 +2751,28 @@ impl Application {
         mut render: RenderFrameMetrics,
         gpu: Option<GpuSample>,
     ) {
-        let frame_id = self.profiler.next_frame_id();
-        render.frame = frame_id;
-        let mut completed = None;
-        {
+        let completed = {
             let mut registry = self.registry.borrow_mut();
-            if let Some(slot) = registry.slots.get_mut(window_id.index() as usize)
-                && slot.generation == window_id.generation()
-                && let Some(record) = slot.record.as_mut()
-            {
-                record.render_metrics = render;
-                record.gpu_sample = gpu;
-                record.last_frame.frame = frame_id;
-                // Renderer prepare/encode/submit completes the CPU picture.
-                let mut timings = record.last_frame.timings;
-                timings.cpu_total = timings
-                    .cpu_total
-                    .saturating_add(render.prepare_us)
-                    .saturating_add(render.encode_us)
-                    .saturating_add(render.submit_us);
-                record.last_frame.timings = timings;
-                completed = Some(record.last_frame);
-            }
-        }
-        if let Some(record) = completed {
-            self.profiler.record(record);
-            if let Some(callbacks) = &self.timing_callbacks {
-                callbacks.report(std::slice::from_ref(&record));
-            }
+            let Some(record) = registry.get_mut(window_id) else {
+                return;
+            };
+            let frame_id = self.profiler.next_frame_id();
+            render.frame = frame_id;
+            record.render_metrics = render;
+            record.gpu_sample = gpu;
+            record.last_frame.frame = frame_id;
+            // Renderer prepare/encode/submit completes the CPU picture.
+            let timings = &mut record.last_frame.timings;
+            timings.cpu_total = timings
+                .cpu_total
+                .saturating_add(render.prepare_us)
+                .saturating_add(render.encode_us)
+                .saturating_add(render.submit_us);
+            record.last_frame
+        };
+        self.profiler.record(completed);
+        if let Some(callbacks) = &self.timing_callbacks {
+            callbacks.report(std::slice::from_ref(&completed));
         }
         // WidgetsApp explicitly opting in gets samples even in Normal mode.
         // Manually installed diagnostic overlays still obey the profiler mode.
@@ -2924,23 +2920,22 @@ impl Application {
     }
 
     pub fn note_presented(&mut self, window_id: WindowId, presented: bool) {
+        let mut registry = self.registry.borrow_mut();
+        let Some(record) = registry.get_mut(window_id) else {
+            return;
+        };
         if presented {
+            record.presented_frames = record.presented_frames.wrapping_add(1);
             scheduler_counters::FRAMES_PRESENTED.fetch_add(1, Ordering::Relaxed);
             self.scheduler_counters.frames_presented =
                 self.scheduler_counters.frames_presented.wrapping_add(1);
         } else {
+            record.skipped_frames = record.skipped_frames.wrapping_add(1);
             scheduler_counters::FRAMES_SKIPPED.fetch_add(1, Ordering::Relaxed);
             self.scheduler_counters.frames_skipped =
                 self.scheduler_counters.frames_skipped.wrapping_add(1);
         }
         self.profiler.note_present(presented);
-        let _ = self.with_window_mut(window_id, |record| {
-            if presented {
-                record.presented_frames = record.presented_frames.wrapping_add(1);
-            } else {
-                record.skipped_frames = record.skipped_frames.wrapping_add(1);
-            }
-        });
     }
 
     pub fn request_close(&mut self, window_id: WindowId) -> bool {

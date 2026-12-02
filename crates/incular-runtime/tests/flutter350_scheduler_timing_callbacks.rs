@@ -197,3 +197,77 @@ fn native_timeline_event_preserves_exact_flutter_sample_and_units() {
         ]
     );
 }
+
+#[test]
+fn late_frame_reports_from_closed_or_foreign_windows_do_not_count() {
+    use incular_platform::WindowOptions;
+
+    let root = || Widget::box_(Size::new(30., 30.), Color::WHITE);
+    let mut app = Application::new(|_| Widget::box_(Size::new(30., 30.), Color::WHITE)).unwrap();
+    let foreign = Application::new(|_| Widget::box_(Size::new(30., 30.), Color::WHITE)).unwrap();
+    let live = app.primary_window();
+    assert_eq!(live.index(), foreign.primary_window().index());
+    let closed = app
+        .open_window(WindowOptions::default(), root())
+        .unwrap()
+        .id();
+    assert!(app.close_window(closed));
+    let replacement = app
+        .open_window(WindowOptions::default(), root())
+        .unwrap()
+        .id();
+    assert_eq!(closed.index(), replacement.index());
+    assert_ne!(closed.generation(), replacement.generation());
+
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = app.frame_timing_callbacks().add({
+        let reports = reports.clone();
+        move |frames| reports.borrow_mut().extend(frames.iter().map(|f| f.frame))
+    });
+    let start = Instant::now();
+    let bounds = Constraints::tight(Size::new(100., 100.));
+    app.run_window_frame_at(live, bounds, start)
+        .unwrap()
+        .unwrap();
+    app.note_render_metrics(live, RenderFrameMetrics::default(), None);
+    let first_id = reports.borrow()[0];
+    let before = app.performance_snapshot();
+
+    for invalid in [closed, foreign.primary_window()] {
+        assert!(!app.contains_window(invalid));
+        app.note_frame_requested(invalid);
+        app.note_presented(invalid, false);
+        app.note_presented(invalid, true);
+        app.note_render_metrics(
+            invalid,
+            RenderFrameMetrics {
+                prepare_us: 100_000,
+                ..RenderFrameMetrics::default()
+            },
+            None,
+        );
+    }
+    let after = app.performance_snapshot();
+    assert_eq!(after.scheduler, before.scheduler);
+    assert_eq!(after.budget, before.budget);
+    assert_eq!(after.windows, before.windows);
+    assert_eq!(*reports.borrow(), [first_id]);
+
+    app.note_frame_requested(live);
+    app.run_window_frame_at(live, bounds, start)
+        .unwrap()
+        .unwrap();
+    app.note_presented(live, true);
+    app.note_render_metrics(live, RenderFrameMetrics::default(), None);
+    assert_eq!(*reports.borrow(), [first_id, first_id + 1]);
+    let counters = app.performance_snapshot().scheduler;
+    assert_eq!(
+        counters.redraw_requests,
+        before.scheduler.redraw_requests + 1
+    );
+    assert_eq!(
+        counters.frames_presented,
+        before.scheduler.frames_presented + 1
+    );
+    assert_eq!(counters.frames_skipped, before.scheduler.frames_skipped);
+}
