@@ -8444,3 +8444,7 @@ packages/flutter/test/widgets/error_widget_builder_test.dart	28	ErrorWidget.buil
 packages/flutter/test/widgets/layout_builder_and_parent_data_test.dart	36	Applying parent data inside a LayoutBuilder	paired-match	upstream-layout-builder-retained-edges.md
 packages/flutter/test/widgets/layout_builder_and_state_test.dart	47	Calling setState on a widget that moves into a LayoutBuilder in the same frame	paired-match	upstream-layout-builder-retained-edges.md
 packages/flutter/test/widgets/build_fail_test.dart	9	Build method that returns context.widget throws FlutterError	paired-match	upstream-widget-debug-diagnostics.md#a-recursive-result-does-not-abort-the-frame
+packages/flutter/test/widgets/color_filter_test.dart	21	Color filter - red	paired-mismatch	upstream-filter-widget-goldens.md
+packages/flutter/test/widgets/color_filter_test.dart	85	ColorFilter.saturation	paired-mismatch	upstream-filter-widget-goldens.md
+packages/flutter/test/widgets/flutter_logo_test.dart	14	Flutter Logo golden test	paired-mismatch	upstream-filter-widget-goldens.md
+packages/flutter/test/widgets/flutter_logo_test.dart	21	FlutterLogo does not crash at zero area	paired-match	upstream-filter-widget-goldens.md
