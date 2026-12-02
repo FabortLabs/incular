@@ -6203,8 +6203,8 @@ packages/flutter/test/widgets/navigator_test.dart	3167	Navigator.maybeOf able to
 packages/flutter/test/widgets/navigator_test.dart	3178	Navigator.maybeOf able to handle input context is a navigator context - root navigator	paired-match	upstream-navigator-context.md
 packages/flutter/test/widgets/pop_scope_test.dart	366	identical PopScopes	partial-match	upstream-pop-scope-mounted-lifetime.md
 packages/flutter/test/widgets/pop_scope_test.dart	415	nested navigators with PopScope(canPop: false) in between keeps setFrameworkHandlesBack true	partial-match	upstream-pop-scope-mounted-lifetime.md
-packages/flutter/test/widgets/pop_scope_test.dart	40	toggling canPop on root route allows/prevents backs	partial-match	upstream-pop-scope-mounted-lifetime.md#mounted-route-disposition
-packages/flutter/test/widgets/pop_scope_test.dart	321	removing PopScope from the tree removes its effect on navigation	partial-match	upstream-pop-scope-mounted-lifetime.md#mounted-route-disposition
+packages/flutter/test/widgets/pop_scope_test.dart	40	toggling canPop on root route allows/prevents backs	paired-match	upstream-pop-scope-mounted-lifetime.md#live-secondary-toggle-and-back-ownership
+packages/flutter/test/widgets/pop_scope_test.dart	321	removing PopScope from the tree removes its effect on navigation	paired-match	upstream-pop-scope-mounted-lifetime.md#live-secondary-toggle-and-back-ownership
 packages/flutter/test/widgets/pop_scope_test.dart	79	pop scope can receive result	paired-match	upstream-pop-scope-mounted-lifetime.md#results-from-programmatic-pop-attempts
 packages/flutter/test/widgets/pop_scope_test.dart	107	pop scope can have Object? generic type while route has stricter generic type	paired-match	upstream-pop-scope-mounted-lifetime.md#results-from-programmatic-pop-attempts
 packages/flutter/test/widgets/navigator_test.dart	6515	Navigator.pop throws FlutterError when popped with mismatched type	paired-match	upstream-navigator-result-type-rejection.md#structured-direct-and-guarded-failures
@@ -8734,3 +8734,4 @@ packages/flutter/test/widgets/platform_view_test.dart	1479	AndroidViewSurface us
 packages/flutter/test/widgets/platform_view_test.dart	1499	AndroidViewSurface can switch to view-based rendering after creation	reference-ran-incular-open	upstream-embedded-view-composition.md
 packages/flutter/test/widgets/platform_view_test.dart	4389	HtmlElementView can be instantiated	reference-ran-incular-open	upstream-embedded-view-composition.md
 packages/flutter/test/widgets/physical_model_test.dart	70	PhysicalModel - clips when overflows and elevation is 0	paired-mismatch	upstream-physical-surfaces.md#zero-elevation-overflow
+packages/flutter/test/widgets/pop_scope_test.dart	158	toggling canPop on secondary route allows/prevents backs	paired-match	upstream-pop-scope-mounted-lifetime.md#live-secondary-toggle-and-back-ownership

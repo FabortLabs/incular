@@ -215,7 +215,7 @@ fn modal_disposition(runtime: &Runtime, key: &str) -> incular_navigation::RouteP
     .unwrap()
 }
 
-/// pop_scope_test.dart:40 (route disposition; Android host bit is separate).
+/// pop_scope_test.dart:40 (route disposition and Android host ownership).
 #[test]
 fn toggling_a_mounted_root_scope_switches_between_do_not_pop_and_bubble() {
     use incular_navigation::RoutePopDisposition::{Bubble, DoNotPop, Pop};
@@ -228,10 +228,12 @@ fn toggling_a_mounted_root_scope_switches_between_do_not_pop_and_bubble() {
     let (mut runtime, outlet, _) = scene(&nav, None);
     begin(&mut runtime, &outlet, None);
     assert_eq!(modal_disposition(&runtime, "root probe"), DoNotPop);
+    assert!(runtime.framework_handles_back());
 
     veto.set_can_pop(true);
     draw(&mut runtime, &outlet);
     assert_eq!(modal_disposition(&runtime, "root probe"), Bubble);
+    assert!(!runtime.framework_handles_back());
     assert_eq!(nav.current().unwrap().id, home);
 
     nav.push(Route::new(
@@ -243,7 +245,7 @@ fn toggling_a_mounted_root_scope_switches_between_do_not_pop_and_bubble() {
     assert_eq!(modal_disposition(&runtime, "root probe"), Bubble);
 }
 
-/// pop_scope_test.dart:321 (route disposition; Android host bit is separate).
+/// pop_scope_test.dart:321 (route disposition and Android host ownership).
 #[test]
 fn removing_the_veto_widget_restores_the_same_roots_bubbling_disposition() {
     use incular_navigation::RoutePopDisposition::{Bubble, DoNotPop};
@@ -268,10 +270,12 @@ fn removing_the_veto_widget_restores_the_same_roots_bubbling_disposition() {
     let (mut runtime, outlet, _) = scene(&nav, None);
     begin(&mut runtime, &outlet, None);
     assert_eq!(modal_disposition(&runtime, "root probe"), DoNotPop);
+    assert!(runtime.framework_handles_back());
 
     revision.set(1);
     draw(&mut runtime, &outlet);
     assert_eq!(modal_disposition(&runtime, "root probe"), Bubble);
+    assert!(!runtime.framework_handles_back());
     assert_eq!(nav.current().unwrap().id, home);
     assert!(!runtime.handle_back_button());
 }
@@ -376,4 +380,133 @@ fn a_typed_parent_maybe_pop_delivers_its_result_to_the_mounted_nested_handler_on
     draw(&mut runtime, &outlet);
     assert!(visible(&runtime, "Home page"));
     assert_eq!(results.borrow().len(), 1);
+}
+/// pop_scope_test.dart:158, mounted page disposition and host Back ownership.
+#[test]
+fn a_live_secondary_scope_toggles_programmatic_and_system_back() {
+    use std::cell::Cell;
+
+    use incular_config::TextDirection;
+    use incular_core::{InputEvent, Offset, PointerPhase};
+    use incular_navigation::{PopResult, RoutePopDisposition};
+    use incular_widgets::{GestureDetector, HitTestBehavior, Text};
+
+    let nav = Navigator::new();
+    let revision = Rc::new(Cell::new(0));
+    let callbacks = Rc::new(RefCell::new(Vec::new()));
+    let page_text = |label, key| {
+        Widget::from(Text::new(label).text_direction(TextDirection::Ltr)).with_key(key)
+    };
+    let home =
+        GestureDetector::new(SizedBox::expand().child(page_text("Home Page", "home route probe")))
+            .behavior(HitTestBehavior::Opaque)
+            .on_tap({
+                let nav = nav.clone();
+                let revision = revision.clone();
+                let callbacks = callbacks.clone();
+                move || {
+                    nav.push(Route::new(
+                        "/one",
+                        Widget::stateful_builder(revision.clone(), {
+                            let revision = revision.clone();
+                            let callbacks = callbacks.clone();
+                            move |_| {
+                                PopScope::new(
+                                    SizedBox::expand()
+                                        .child(page_text("PopScope Page", "detail route probe")),
+                                )
+                                .can_pop(revision.get() != 1)
+                                .on_pop_invoked({
+                                    let callbacks = callbacks.clone();
+                                    move |success| callbacks.borrow_mut().push(success)
+                                })
+                                .into()
+                            }
+                        }),
+                    ));
+                }
+            });
+    nav.push(Route::new("/", home));
+    let (mut runtime, outlet, _) = scene(&nav, None);
+    begin(&mut runtime, &outlet, None);
+
+    let expect_page = |runtime: &Runtime, detail: bool, blocked: bool| {
+        let expected = if detail { "PopScope Page" } else { "Home Page" };
+        let onstage: Vec<_> = runtime
+            .tree()
+            .semantics()
+            .iter()
+            .filter_map(|(_, node)| node.label.as_deref())
+            .filter(|label| matches!(*label, "Home Page" | "PopScope Page"))
+            .collect();
+        assert_eq!(onstage, [expected]);
+        assert_eq!(runtime.framework_handles_back(), detail);
+        assert_eq!(
+            modal_disposition(
+                runtime,
+                if detail {
+                    "detail route probe"
+                } else {
+                    "home route probe"
+                }
+            ),
+            match (detail, blocked) {
+                (true, true) => RoutePopDisposition::DoNotPop,
+                (true, false) => RoutePopDisposition::Pop,
+                (false, _) => RoutePopDisposition::Bubble,
+            }
+        );
+    };
+    let next = |runtime: &mut Runtime| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(160., 120.),
+            });
+        }
+        draw(runtime, &outlet);
+        assert_eq!(nav.current().unwrap().name, "/one");
+        expect_page(runtime, true, false);
+    };
+    expect_page(&runtime, false, false);
+
+    next(&mut runtime);
+    assert!(matches!(nav.maybe_pop(), PopResult::Popped(_)));
+    draw(&mut runtime, &outlet);
+    expect_page(&runtime, false, false);
+
+    next(&mut runtime);
+    assert!(runtime.handle_pop_route());
+    draw(&mut runtime, &outlet);
+    expect_page(&runtime, false, false);
+
+    next(&mut runtime);
+    let detail = nav.current().unwrap().id;
+    let detail_key = "detail route probe".into();
+    let before = runtime.tree().element_with_key(&detail_key).unwrap();
+    revision.set(1);
+    draw(&mut runtime, &outlet);
+    expect_page(&runtime, true, true);
+    assert!(matches!(nav.maybe_pop(), PopResult::Blocked));
+    draw(&mut runtime, &outlet);
+    expect_page(&runtime, true, true);
+    assert!(runtime.handle_pop_route());
+    draw(&mut runtime, &outlet);
+    expect_page(&runtime, true, true);
+    assert_eq!(nav.current().unwrap().id, detail);
+    assert_eq!(runtime.tree().element_with_key(&detail_key), Some(before));
+
+    revision.set(2);
+    draw(&mut runtime, &outlet);
+    expect_page(&runtime, true, false);
+    assert_eq!(runtime.tree().element_with_key(&detail_key), Some(before));
+    assert!(matches!(nav.maybe_pop(), PopResult::Popped(_)));
+    draw(&mut runtime, &outlet);
+    expect_page(&runtime, false, false);
+
+    next(&mut runtime);
+    assert!(runtime.handle_pop_route());
+    draw(&mut runtime, &outlet);
+    expect_page(&runtime, false, false);
+    assert_eq!(*callbacks.borrow(), [true, true, false, false, true, true]);
 }

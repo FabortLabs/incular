@@ -72,3 +72,27 @@ is marked ended before notification, and a panicking observer cannot
 lose the owned result or leave the caller pending. Ordinary system Back
 uses the scoped dispatcher's existing notification instead of delivering
 the same result twice. Three direct and 30 nearby native tests passed.
+
+## Live secondary toggle and Back ownership
+
+Pinned `pop_scope_test.dart:158` passed on all six TargetPlatform
+variants with the unchanged system Back helper. A real native tap
+pushes the detail. Both programmatic maybe-pop and the host
+pop-route entry point succeed while allowed, fail with the same
+detail still onstage while vetoed, and succeed again after a
+stateful rebuild allows the pop. The detail's route and probe
+element do not remount during the toggles. The six callbacks are
+exactly true, true, false, false, true, true.
+
+The host's framework ownership bit stays true any time the
+secondary route is onstage, including while it vetoes Back, and
+becomes false on the unguarded root. The existing :40 and :321
+controls now also check the actual host-facing bit: a vetoed
+root owns Back and allowing the same scope, or removing it,
+returns ownership to the host while preserving the root route.
+The three unchanged registrations ran in all 18 Flutter variant
+expansions; 20 mounted native Back and PopScope tests passed.
+
+These pair the boolean consumed by the Android bridge after a
+committed frame. They do not claim Flutter's method-channel
+transport or physical device animations as a native API.
