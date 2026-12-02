@@ -807,3 +807,36 @@ fn a_released_list_retires_only_its_own_unmeasured_start_pixels() {
     next.update_extents(extents(2_000., 200.)).unwrap();
     assert_eq!(controller.offset(), 600.);
 }
+
+#[test]
+fn an_unmeasured_position_can_be_dropped_without_leaking_metric_ownership() {
+    let controller = ScrollController::new();
+    let (notifications, _subscription) = notification_log(&controller);
+    let unmeasured = controller
+        .try_attach_fresh_scroll_position(owner(1))
+        .unwrap();
+    let first_id = unmeasured.id();
+    assert!(controller.has_clients());
+    assert!(!controller.has_content_dimensions());
+    assert_eq!(controller.try_offset().unwrap(), 0.);
+    assert!(notifications.borrow().is_empty());
+
+    drop(unmeasured);
+    assert!(!controller.has_clients());
+    assert!(!controller.has_content_dimensions());
+    assert!(controller.try_offset().is_err());
+    assert!(
+        notifications.borrow().is_empty(),
+        "no geometry was ever published"
+    );
+
+    let replacement = controller
+        .try_attach_fresh_scroll_position(owner(2))
+        .unwrap();
+    assert_ne!(replacement.id(), first_id);
+    replacement.update_extents(extents(120., 40.)).unwrap();
+    assert!(controller.has_content_dimensions());
+    assert_eq!(controller.max_offset(), 80.);
+    assert_eq!(controller.try_offset().unwrap(), 0.);
+    assert_eq!(&*notifications.borrow(), &[ScrollNotificationType::Metrics]);
+}

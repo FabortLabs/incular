@@ -13,9 +13,14 @@ detaches that controller. The actual retained-tree invariants hold
 through all three frames.
 
 :9 destroys a standalone Flutter ScrollPosition whose pixels are unset.
-Incular does not expose that independent nullable-pixels position.
-Revealing and detaching the mounted viewport is a different case and
-does not count as a comparison for the standalone object.
+The native standalone comparison owns a fresh metric lease with no
+published content dimensions. Dropping it releases ownership silently;
+the next owner can publish its own 80-pixel range and one initial
+Metrics notification without inheriting work or activity. Incular
+exposes zero as the attached controller's provisional offset, rather
+than Flutter's absent pixels. This is a paired API mismatch, not a
+claim that the hidden overlay case is the same comparison. The exact
+pinned case and 27 focused attachment checks passed.
 
 The separate pinned `discard_hidden_scroll_position_test.dart` probe and
 mounted Rust fixture discard the lower entry without ever revealing it.
