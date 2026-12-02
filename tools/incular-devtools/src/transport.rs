@@ -847,9 +847,13 @@ async fn apply_message<S>(
                 if requested_window.is_some() && requested_window != state.active_window {
                     return;
                 }
-                state.apply_tree(tree_revision, deltas);
                 state.tree_resync_pending = false;
-                state.selected
+                if tree_revision < state.tree_revision {
+                    None
+                } else {
+                    state.apply_tree(tree_revision, deltas);
+                    state.selected
+                }
             } else {
                 None
             };
@@ -1229,6 +1233,22 @@ async fn apply_message<S>(
             request_id,
             payload: Err(code),
         } => {
+            if code == ErrorCode::StaleId
+                && let Some(RequestMethod::GetNodeDetails { id }) = request.as_ref()
+            {
+                let obsolete = model.lock().is_ok_and(|mut state| {
+                    if state.selected != Some(*id) {
+                        return true;
+                    }
+                    state.remove_subtree(*id);
+                    state.rebuild_rows();
+                    false
+                });
+                if obsolete {
+                    notify(model, updates, Change::Content);
+                    return;
+                }
+            }
             record_property_error(model, request.as_ref(), &format!("{code:?}"));
             let request = request
                 .as_ref()
@@ -1573,4 +1593,150 @@ pub(crate) fn note_request_error(
         state.error = Some(message);
     }
     notify(model, updates, Change::Content);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use incular::prelude::{Column, Constraints, Size, Text, TextDirection};
+    use incular::runtime::Application;
+    use incular_devtools_protocol::{DevWindowId, TreeDelta};
+
+    #[test]
+    fn repaired_tree_refreshes_only_the_live_inspector_selection() {
+        // Start with details produced by a mounted target, not invented JSON.
+        let (window, root, nodes, child_details, root_details) = {
+            let mut app = Application::new(|_| {
+                Column::new([Text::new("Retired child").text_direction(TextDirection::Ltr)]).into()
+            })
+            .unwrap();
+            let window = app.primary_window();
+            app.run_window_frame_at(
+                window,
+                Constraints::tight(Size::new(200., 100.)),
+                Instant::now(),
+            )
+            .unwrap();
+            let window = DevWindowId::new(
+                u64::from(window.index()) + 1,
+                u64::from(window.generation()),
+            );
+            let TreeDelta::Snapshot { root, nodes, .. } =
+                app.devtools_widget_tree(window).unwrap().pop().unwrap()
+            else {
+                panic!("the mounted target must return a complete snapshot")
+            };
+            let child = nodes
+                .iter()
+                .find(|node| node.label.as_deref() == Some("Retired child"))
+                .expect("mounted text");
+            let child_details = app.devtools_node_details(child.id).unwrap();
+            let root_details = app.devtools_node_details(root.id).unwrap();
+            (window, root, nodes, child_details, root_details)
+        };
+        let child = child_details.id;
+        let root_id = root.id;
+        let snapshot = |include_child: bool, truncated: bool| {
+            let mut root = root.clone();
+            if !include_child && !truncated {
+                root.child_ids.clear();
+            }
+            TreeDelta::Snapshot {
+                window,
+                root,
+                nodes: if include_child {
+                    nodes.clone()
+                } else {
+                    Vec::new()
+                },
+                truncated,
+            }
+        };
+
+        let mut state = InspectorModel::default();
+        state.apply_tree(1, [snapshot(true, false)]);
+        assert!(state.select_node(child));
+        let model = Arc::new(crate::inspector::ModelCell::new(state));
+        let updates = Arc::new(tokio::sync::Notify::new());
+
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let mut sink = futures_util::sink::drain();
+            let mut next = 1;
+            let mut pending = HashMap::new();
+            macro_rules! request {
+                ($body:expr) => {{
+                    let id = next;
+                    send_internal_request(&model, &mut sink, &mut next, &mut pending, $body)
+                        .await.unwrap();
+                    id
+                }};
+            }
+            macro_rules! reply {
+                ($id:expr, $payload:expr) => {
+                    apply_message(
+                        &model, &updates,
+                        Message::Response { request_id: $id, payload: $payload },
+                        0, &mut sink, &mut next, &mut pending,
+                    ).await
+                };
+            }
+            macro_rules! tree_reply {
+                ($revision:expr, $include_child:expr, $truncated:expr) => {{
+                    let id = request!(RequestMethod::GetWidgetTree { window });
+                    reply!(id, Ok(ResponsePayload::WidgetTree {
+                        deltas: vec![snapshot($include_child, $truncated)],
+                        tree_revision: $revision,
+                    }));
+                }};
+            }
+            let selected = request!(RequestMethod::GetNodeDetails { id: child });
+            reply!(selected, Ok(ResponsePayload::NodeDetails(Box::new(child_details.clone()))));
+
+            tree_reply!(2, true, false);
+            assert_eq!(model.lock().unwrap().details, Some(child_details.clone()));
+            let refresh = next - 1;
+            assert!(matches!(pending[&refresh].body, RequestMethod::GetNodeDetails { id } if id == child));
+            reply!(refresh, Ok(ResponsePayload::NodeDetails(Box::new(child_details.clone()))));
+
+            // Omission from a truncated snapshot does not establish removal.
+            tree_reply!(3, false, true);
+            {
+                let state = model.lock().unwrap();
+                assert_eq!(state.selected, Some(child));
+                assert_eq!(state.details, Some(child_details.clone()));
+            }
+            let obsolete = next - 1;
+            assert!(matches!(pending[&obsolete].body, RequestMethod::GetNodeDetails { id } if id == child));
+            let late_success = request!(RequestMethod::GetNodeDetails { id: child });
+
+            tree_reply!(4, false, false);
+            {
+                let state = model.lock().unwrap();
+                assert_eq!(state.selected, Some(root_id));
+                assert!(state.details.is_none());
+            }
+            let live = next - 1;
+            assert!(matches!(pending[&live].body, RequestMethod::GetNodeDetails { id } if id == root_id));
+            reply!(live, Ok(ResponsePayload::NodeDetails(Box::new(root_details.clone()))));
+            reply!(late_success, Ok(ResponsePayload::NodeDetails(Box::new(child_details))));
+            reply!(obsolete, Err(ErrorCode::StaleId));
+            {
+                let state = model.lock().unwrap();
+                assert_eq!(state.details, Some(root_details));
+                assert!(state.error.is_none());
+            }
+
+            let before = next;
+            tree_reply!(2, true, false);
+            assert_eq!(next, before + 1, "an older snapshot does not reschedule details");
+            assert_eq!(model.lock().unwrap().selected, Some(root_id));
+
+            let current = request!(RequestMethod::GetNodeDetails { id: root_id });
+            reply!(current, Err(ErrorCode::StaleId));
+            let state = model.lock().unwrap();
+            assert!(state.selected.is_none());
+            assert!(state.details.is_none());
+            assert!(!state.nodes.contains_key(&root_id));
+        });
+    }
 }

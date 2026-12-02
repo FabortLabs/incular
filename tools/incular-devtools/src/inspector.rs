@@ -953,9 +953,9 @@ impl InspectorModel {
                         }
                         self.nodes.clear();
                         self.tree_payload_bytes = 0;
-                        self.roots.insert(window, root.id);
-                        self.expanded.insert(root.id);
-                        self.selected.get_or_insert(root.id);
+                        let root_id = root.id;
+                        self.roots.insert(window, root_id);
+                        self.expanded.insert(root_id);
                         let (root, root_trimmed) = normalize_widget_node(*root);
                         self.tree_payload_bytes = widget_node_bytes(&root);
                         self.nodes.insert(root.id, root);
@@ -980,6 +980,18 @@ impl InspectorModel {
                             payload_truncated |= trimmed;
                         }
                         self.tree_truncated = truncated || oversized || payload_truncated;
+                        // Only a complete snapshot can prove that a widget
+                        // no longer exists. Keep live details across a
+                        // partial view, but never display an authoritatively
+                        // retired selection after a full resync.
+                        if self.selected.is_none()
+                            || (!self.tree_truncated
+                                && self.selected.is_some_and(|id| !self.nodes.contains_key(&id)))
+                        {
+                            self.selected = Some(root_id);
+                            self.details = None;
+                            self.selection_revision = self.selection_revision.saturating_add(1);
+                        }
                     }
                 }
                 TreeDelta::Insert { node } | TreeDelta::Update { node } => {

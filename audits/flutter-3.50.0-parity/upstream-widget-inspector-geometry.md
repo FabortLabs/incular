@@ -459,3 +459,20 @@ passed after the fix. The protocol round trip also preserves the
 full tree and local generation ranges. All 74 focused inspector,
 runtime, property editor and protocol tests passed. This is a native
 window isolation regression, not an extra Flutter registration.
+
+## A full tree refresh retires missing selections
+
+A native DevTools client regression starts with real selected-node
+details from a mounted app. An unchanged refresh retains the
+selection and its properties. A truncated refresh also preserves
+them: omitting a node is not evidence it was removed.
+
+A newer complete refresh without that widget now selects the
+live root, clears the retired details, and requests only the
+root's details. Delayed successes or stale-ID replies for the
+retired widget cannot overwrite the new details or raise a
+spurious error. Older snapshots do not schedule a second refresh.
+A stale-ID reply for the actual current selection does retire its
+details. The baseline kept the removed child selected; the fixed
+transport, tree and connection targets passed all 11 focused
+tests. This is authored native regression evidence.
