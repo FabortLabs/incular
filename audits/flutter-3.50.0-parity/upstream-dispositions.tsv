@@ -8666,3 +8666,10 @@ packages/flutter/test/widgets/view_test.dart	197	visitChildren of ViewAnchor vis
 packages/flutter/test/widgets/view_test.dart	332	correctly switches between view configurations	reference-ran-incular-open	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal
 packages/flutter/test/widgets/binding_test.dart	381	Rentrant observer callbacks do not result in exceptions	paired-mismatch	upstream-binding-reentrant-observers.md#lifecycle-push-pop-and-exit-delivery
 packages/flutter/test/widgets/global_keys_moving_test.dart	59	moving subtrees with global keys - smoketest	paired-match	upstream-global-key-layout-order.md#dirty-leaves-inside-moving-global-keyed-subtrees
+packages/flutter/test/widgets/page_transitions_builder_test.dart	10	PageTransitionsBuilder buildTransitions method is called correctly	scope-excluded	upstream-custom-page-transition-builder.md
+packages/flutter/test/widgets/page_transitions_builder_test.dart	85	PageTransitionsBuilder works with custom Navigator and PageRoute	paired-match	upstream-custom-page-transition-builder.md
+packages/flutter/test/widgets/page_transitions_builder_test.dart	180	FadeUpwardsPageTransitionsBuilder test	scope-excluded	upstream-custom-page-transition-builder.md
+packages/flutter/test/widgets/page_transitions_builder_test.dart	257	FadeUpwardsPageTransitionsBuilder test with Material PageTransitionTheme	scope-excluded	upstream-custom-page-transition-builder.md
+packages/flutter/test/widgets/page_transitions_builder_test.dart	325	PageTransitionsTheme override builds a _OpenUpwardsPageTransition	scope-excluded	upstream-custom-page-transition-builder.md
+packages/flutter/test/widgets/page_transitions_builder_test.dart	375	OpenUpwardsPageTransitionsBuilder test	scope-excluded	upstream-custom-page-transition-builder.md
+packages/flutter/test/widgets/page_transitions_builder_test.dart	448	OpenUpwardsPageTransitionsBuilder test with Material PageTransitionTheme	scope-excluded	upstream-custom-page-transition-builder.md

@@ -840,3 +840,130 @@ fn reusing_an_installed_route_value_keeps_each_presentation_completion_independe
     assert!(first.is_complete());
     assert!(first_completed.is_complete());
 }
+
+#[test]
+fn tapped_custom_page_route_builds_live_fade_and_scale_until_it_covers_home() {
+    use incular_animation::{Curve, TweenValue};
+    use incular_core::{
+        InputEvent, Offset, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
+    };
+    use incular_widgets::{Center, ColoredBox, GestureDetector, ScaleTransition, SizedBox};
+
+    let navigator = Navigator::new();
+    let callback_inputs = Rc::new(RefCell::new(Vec::new()));
+    let route = |name: &str, child: Widget| {
+        PageRouteBuilder::new(name, child)
+            .transitions_builder({
+                let callback_inputs = callback_inputs.clone();
+                move |primary, secondary, child| {
+                    callback_inputs
+                        .borrow_mut()
+                        .push((primary.clone(), secondary.clone()));
+                    let scale = primary
+                        .clone()
+                        .curved(Curve::EaseInOut)
+                        .drive(TweenValue::new(0.5, 1.0));
+                    FadeTransition::from_animation(
+                        primary.clone(),
+                        ScaleTransition::from_animation(scale, child),
+                    )
+                }
+            })
+            .build()
+    };
+    let blue = Color::rgba(33, 150, 243, 255);
+    let paints = |picture: &DisplayList, ink| {
+        picture.commands().iter().any(|command| match command {
+            PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } => {
+                *color == ink
+            }
+            _ => false,
+        })
+    };
+    let green = Color::rgba(76, 175, 80, 255);
+    let incoming = route(
+        "/second",
+        Center::new(Widget::box_(Size::new(200., 50.), green).with_key("page-two")).into(),
+    );
+    let home = Widget::from(
+        GestureDetector::new(
+            SizedBox::new()
+                .width(200.)
+                .height(50.)
+                .child(ColoredBox::new(blue, Text::new("Navigate"))),
+        )
+        .on_tap({
+            let navigator = navigator.clone();
+            let incoming = RefCell::new(Some(incoming));
+            move || {
+                navigator.push(incoming.borrow_mut().take().expect("one tap"));
+            }
+        }),
+    )
+    .with_key("home-button");
+    navigator.push(route("/", Center::new(home).into()));
+    let mut mounted = Mounted::for_navigator(navigator);
+    assert!(mounted.reading("Navigate"));
+    assert!(
+        mounted
+            .runtime
+            .tree()
+            .element_with_key(&"page-two".into())
+            .is_none()
+    );
+
+    for (offset, phase) in [(2, PointerPhase::Down), (3, PointerPhase::Up)] {
+        let _ = mounted.runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer: 1,
+                device: 1,
+                kind: PointerDeviceKind::Touch,
+                buttons: u32::from(phase == PointerPhase::Down),
+                button: Some(1),
+                sample: PointerSampleMetadata::default(),
+                phase,
+                position: Offset::new(400., 300.),
+            },
+            mounted.origin + Duration::from_millis(offset),
+        );
+    }
+    let first = mounted.draw(4);
+    assert!(paints(&first, blue));
+    let incoming_key = "page-two".into();
+    let page = mounted
+        .runtime
+        .tree()
+        .element_with_key(&incoming_key)
+        .unwrap();
+    let (primary, secondary) = callback_inputs.borrow().last().unwrap().clone();
+    assert_eq!(primary.value(), 0.);
+    assert_eq!(secondary.value(), 0.);
+
+    let picture = mounted.draw(54);
+    let alpha = primary.value();
+    assert!((alpha - 1. / 6.).abs() < 1e-6);
+    assert!(picture.commands().iter().any(|command| matches!(
+        command, PaintCommand::PushOpacity { alpha: opacity, .. } if (*opacity - (alpha * 255.).round() / 255.).abs() < 1e-6
+    )));
+    let x = |local| {
+        mounted
+            .runtime
+            .tree()
+            .element_local_to_global(page, local, None)
+            .unwrap()
+            .x
+    };
+    let scale = (x(Offset::new(200., 0.)) - x(Offset::ZERO)) / 200.;
+    assert!((scale - (0.5 + Curve::EaseInOut.transform(alpha) * 0.5)).abs() < 1e-5);
+    assert!((x(Offset::new(100., 0.)) - 400.).abs() < 1e-4);
+    assert!(paints(&picture, blue) && paints(&picture, green));
+
+    let settled = mounted.draw(305);
+    assert!(paints(&settled, green) && !paints(&settled, blue));
+    assert_eq!(primary.value(), 1.);
+    assert!(!mounted.reading("Navigate"));
+    assert_eq!(
+        mounted.runtime.tree().element_with_key(&incoming_key),
+        Some(page)
+    );
+}
