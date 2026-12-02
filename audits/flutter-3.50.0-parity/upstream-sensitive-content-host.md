@@ -105,3 +105,34 @@ during each policy update, and the upgraded child's glyphs are absent while
 new protection is pending. No duplicate or transient weaker command is
 sent. These are paired mismatches for the exact native command sequence,
 not regressions to reproduce by adding a weaker transient policy.
+
+## Rejected native policy changes and retained registrations
+
+All four unchanged registrations in `sensitive_content_error_handling_test.dart`
+and `sensitive_content_unknown_test.dart` passed. The three native
+application comparisons use the same AutoSensitive baseline and inject a
+real rejection into the matching request ID. They verify the retained
+calculation independently of the effective window diagnostic:
+
+- The initial Sensitive request is rejected. The backend remains
+  AutoSensitive, the tree still calculates Sensitive, and protected
+  glyphs do not enter the display list.
+- Restoring AutoSensitive after the final scope unmounts is rejected.
+  The backend remains Sensitive and there are no registered requests.
+- Restoring AutoSensitive with a surviving AutoSensitive scope is
+  rejected. The backend remains Sensitive and the tree still calculates
+  AutoSensitive. The retained scene withholds the surviving child on
+  the unconfirmed delivery state.
+
+The rejection is exposed as a typed window error rather than Flutter's
+global error hook. No rejected request is silently treated as applied,
+and quiet frames do not continually retry it. The three error cases are
+paired with that reporting difference. An unknown host wire integer
+remains reference-only because the native adapter boundary reports a
+normalized enum rather than reading an unchecked platform channel value.
+
+```sh
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_sensitive_content_widget --test flutter350_sensitive_content_host \
+  -- --test-threads=1
+```

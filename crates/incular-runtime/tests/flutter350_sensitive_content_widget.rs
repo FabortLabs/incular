@@ -206,22 +206,28 @@ fn policy_change_hides_the_child_until_the_second_request_applies() {
     assert!(native_requests(&mut app).is_empty());
 }
 
+/// sensitive_content_error_handling_test.dart:21.
 #[test]
 fn rejection_keeps_the_child_hidden_without_retrying_forever() {
     use ContentSensitivity::Sensitive;
-    let (mut app, _backend) = supported_policy_window(Signal::new(Sensitive));
+    let (mut app, backend) = supported_policy_window(Signal::new(Sensitive));
+    let error = PlatformOperationError::unavailable();
     assert!(!display_list_paints_text(&pump(&mut app)));
     let request = one_request(&mut app, Sensitive);
     assert_eq!(
-        acknowledge(
-            &mut app,
-            &request,
-            Err(PlatformOperationError::unavailable())
-        ),
+        acknowledge(&mut app, &request, Err(error.clone())),
         NativeOperationCompletionStatus::Completed
     );
     assert!(!display_list_paints_text(&pump(&mut app)));
     assert!(native_requests(&mut app).is_empty());
+    assert_eq!(backend.current(), ContentSensitivity::AutoSensitive);
+    let diagnostics = app.window_diagnostics(app.primary_window()).unwrap();
+    assert_eq!(diagnostics.last_platform_error, Some(error));
+    assert_eq!(diagnostics.content_sensitivity, Sensitive);
+    assert_eq!(
+        app.into_runtime().tree().calculated_content_sensitivity(),
+        Some(Sensitive)
+    );
 }
 
 #[test]
@@ -608,4 +614,84 @@ fn simultaneous_siblings_skip_the_intermediate_weaker_native_policy() {
             "line {line}, no duplicate"
         );
     }
+}
+
+fn verify_rejected_policy_restore(survivor: bool) {
+    use ContentSensitivity::{AutoSensitive, Sensitive};
+    use incular_platform::PlatformOperationErrorKind;
+    use incular_widgets::{Column, SizedBox};
+
+    let keep_sensitive = Signal::new(true);
+    let app = Application::new({
+        let keep_sensitive = keep_sensitive.clone();
+        move |_| {
+            Builder::new({
+                let keep_sensitive = keep_sensitive.clone();
+                move |_| {
+                    let primary: Widget = if keep_sensitive.get() {
+                        SensitiveContent::new(child()).into()
+                    } else {
+                        SizedBox::shrink().into()
+                    };
+                    let mut children = vec![primary];
+                    if survivor {
+                        children.push(
+                            SensitiveContent::with_sensitivity(AutoSensitive, child()).into(),
+                        );
+                    }
+                    Column::new(children).into()
+                }
+            })
+            .into()
+        }
+    })
+    .unwrap();
+    let (mut app, mut backend) = configure_supported_policy_window(app);
+    pump(&mut app);
+    let initial = one_request(&mut app, Sensitive);
+    backend.apply(Sensitive);
+    assert_eq!(
+        acknowledge(&mut app, &initial, Ok(())),
+        NativeOperationCompletionStatus::Completed
+    );
+    assert!(display_list_paints_text(&pump(&mut app)));
+    assert!(native_requests(&mut app).is_empty());
+
+    keep_sensitive.set(false);
+    pump(&mut app);
+    let restore = one_request(&mut app, AutoSensitive);
+    let rejection = PlatformOperationError::with_context(
+        PlatformOperationErrorKind::RejectedByPlatform,
+        "test exception",
+    );
+    assert_eq!(
+        acknowledge(&mut app, &restore, Err(rejection.clone())),
+        NativeOperationCompletionStatus::Completed
+    );
+    assert!(!display_list_paints_text(&pump(&mut app)));
+    assert!(native_requests(&mut app).is_empty());
+    assert_eq!(
+        backend.current(),
+        Sensitive,
+        "a rejected restore did not change the host"
+    );
+    let diagnostics = app.window_diagnostics(app.primary_window()).unwrap();
+    assert_eq!(diagnostics.last_platform_error, Some(rejection));
+    assert_eq!(diagnostics.content_sensitivity, AutoSensitive);
+    assert_eq!(
+        app.into_runtime().tree().calculated_content_sensitivity(),
+        survivor.then_some(AutoSensitive)
+    );
+}
+
+/// sensitive_content_error_handling_test.dart:57.
+#[test]
+fn a_rejected_final_unregistration_keeps_no_retained_policy() {
+    verify_rejected_policy_restore(false);
+}
+
+/// sensitive_content_error_handling_test.dart:91.
+#[test]
+fn a_rejected_unregistration_keeps_the_surviving_retained_policy() {
+    verify_rejected_policy_restore(true);
 }
