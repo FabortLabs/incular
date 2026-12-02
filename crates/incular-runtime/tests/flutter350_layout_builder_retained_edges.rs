@@ -267,3 +267,90 @@ fn a_dirty_dependent_moves_out_before_the_layout_builder_runs_again() {
     );
     runtime.tree().verify_invariants().unwrap();
 }
+
+#[test]
+fn dirty_nested_global_key_state_survives_unkeyed_wrapper_reordering() {
+    use incular_widgets::{Container, Text};
+
+    let outer = Rc::<RefCell<Option<StateSetter>>>::default();
+    let setters: Rc<[RefCell<Option<StateSetter>>; 2]> = Rc::default();
+    let builds = Rc::new(RefCell::new([0_u32; 2]));
+    let order = Rc::new(Cell::new([1, 0]));
+    let containers = [GlobalKey::new(), GlobalKey::new()];
+    let leaves = [GlobalKey::new(), GlobalKey::new()];
+    let mut runtime = Runtime::new(
+        StatefulBuilder::new({
+            let outer = outer.clone();
+            let order = order.clone();
+            let setters = setters.clone();
+            let builds = builds.clone();
+            move |_, setter| {
+                outer.replace(Some(setter));
+                Column::new(order.get().map(|i| {
+                    // The outer Builder deliberately has no key. Both the
+                    // container it produces and the stateful leaf do.
+                    Widget::from(Builder::new({
+                        let setters = setters.clone();
+                        let builds = builds.clone();
+                        move |_| {
+                            let leaf = Widget::from(StatefulBuilder::new({
+                                let setters = setters.clone();
+                                let builds = builds.clone();
+                                move |_, setter| {
+                                    setters[i].replace(Some(setter));
+                                    builds.borrow_mut()[i] += 1;
+                                    Text::new("leaf").text_direction(TextDirection::Ltr).into()
+                                }
+                            }))
+                            .with_key(leaves[i]);
+                            Widget::from(Container::new().child(leaf)).with_key(containers[i])
+                        }
+                    }))
+                }))
+                .into()
+            }
+        })
+        .into(),
+    )
+    .unwrap();
+
+    let locate = |runtime: &Runtime, keys: [GlobalKey; 2]| {
+        keys.map(|key| runtime.tree().element_with_key(&Key::Global(key)).unwrap())
+    };
+    frame(&mut runtime);
+    let initial_containers = locate(&runtime, containers);
+    let initial_leaves = locate(&runtime, leaves);
+    let initial_renders = initial_leaves.map(|leaf| runtime.tree().render_id(leaf));
+    let initial_rects = initial_leaves.map(|leaf| runtime.tree().element_bounds(leaf).unwrap());
+    assert!(initial_rects[1].origin.y < initial_rects[0].origin.y);
+    assert_eq!(*builds.borrow(), [1, 1]);
+
+    let first_leaf = setters[1].borrow().as_ref().unwrap().clone();
+    assert!(first_leaf.set_state(|| {}));
+    frame(&mut runtime);
+    assert_eq!(*builds.borrow(), [1, 2]);
+
+    assert!(
+        outer
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .set_state(|| order.set([0, 1]))
+    );
+    frame(&mut runtime);
+    assert_eq!(locate(&runtime, containers), initial_containers);
+    assert_eq!(locate(&runtime, leaves), initial_leaves);
+    assert_eq!(
+        initial_leaves.map(|leaf| runtime.tree().render_id(leaf)),
+        initial_renders
+    );
+    assert_eq!(
+        initial_leaves.map(|leaf| runtime.tree().element_bounds(leaf).unwrap()),
+        [initial_rects[1], initial_rects[0]]
+    );
+    let before = *builds.borrow();
+    assert!(first_leaf.set_state(|| {}));
+    frame(&mut runtime);
+    assert_eq!(*builds.borrow(), [before[0], before[1] + 1]);
+    runtime.tree().verify_invariants().unwrap();
+}

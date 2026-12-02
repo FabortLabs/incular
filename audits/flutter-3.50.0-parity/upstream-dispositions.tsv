@@ -8665,3 +8665,4 @@ packages/flutter/test/widgets/view_test.dart	147	ViewAnchor.child does not see s
 packages/flutter/test/widgets/view_test.dart	197	visitChildren of ViewAnchor visits both children	paired-mismatch	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal
 packages/flutter/test/widgets/view_test.dart	332	correctly switches between view configurations	reference-ran-incular-open	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal
 packages/flutter/test/widgets/binding_test.dart	381	Rentrant observer callbacks do not result in exceptions	paired-mismatch	upstream-binding-reentrant-observers.md#lifecycle-push-pop-and-exit-delivery
+packages/flutter/test/widgets/global_keys_moving_test.dart	59	moving subtrees with global keys - smoketest	paired-match	upstream-global-key-layout-order.md#dirty-leaves-inside-moving-global-keyed-subtrees

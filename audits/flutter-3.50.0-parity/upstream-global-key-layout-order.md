@@ -80,3 +80,14 @@ checks passed. A separate centered translucent-hit fixture also failed
 at the prior commit, confirming that it is not a side effect of keyed
 adoption. This custom reorder is separate from the original nested
 cross-builder GlobalKey case and does not increment the upstream count.
+
+## Dirty leaves inside moving global-keyed subtrees
+
+The unchanged `widgets/global_keys_moving_test.dart:59` smoke test
+passed. The native companion first marks only the first mounted leaf
+dirty, pumps that build, then reverses the two unkeyed outer builders.
+Both keyed containers and both keyed stateful leaves keep their mounted
+identities; the leaves retain their render objects and swap their
+complete layout rectangles. The original setter still rebuilds only its
+own leaf after the move, and the tree's ownership invariants pass.
+All five focused native tests passed.
