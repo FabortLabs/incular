@@ -24,3 +24,36 @@ All four variants are opaque after composition. Antialias coverage is
 not byte-identical between backends, but the intended absence of dark
 underfill for the opaque border is verified. Both Flutter probes and the
 wgpu counterpart passed without changing production paint code.
+
+## Full-size overlapping originals
+
+Both unchanged pinned registrations now render their full 75-shape
+spirals at 2400 × 1800. Flutter's Goldctl did not supply official PNGs;
+the standalone pinned fixture regenerated the four local reference
+images for this cross-renderer comparison. On the native side the
+same retained 800 × 600 geometry was captured at 3× with the complete
+paint order. Readback used 50-logical-pixel strips when the single
+large submission exceeded SwiftShader's five-second readback budget.
+This is not a SwiftShader performance benchmark.
+
+| Scene | Alpha | Exact RGBA pixels of 4,320,000 |
+| --- | ---: | ---: |
+| Rounded rectangles | 255 | 4,307,979 |
+| Rounded rectangles | 254 | 4,269,682 |
+| Circles | 255 | 4,307,698 |
+| Circles | 254 | 4,267,719 |
+
+The fully painted white bands, underlying backgrounds, and blank
+outside corners matched at the sampled coordinates. Setting only the
+border alpha to 254 introduces dark overlap seams on both renderers.
+Where the opaque render is fully covered and red=255, and the control
+is still fully covered but red≤215, the rounded scene has 21,872
+such pixels on Flutter and 23,894 on wgpu; the circle scene has
+18,715 and 23,521. Both original registrations are therefore paired
+differences, not byte-identical matches. The opacity behavior is
+verified; differences in antialiasing and overlap coverage remain.
+
+Both focused Vulkan tests passed. The
+[comparison script](compare-original-opaque-border-spirals.py) reads
+the generated Flutter PNGs and the optional native RGBA output from
+`flutter350_opaque_border_pixels` (`INCULAR_BORDER_SPIRAL_DIR`).
