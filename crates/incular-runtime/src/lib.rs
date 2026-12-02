@@ -110,6 +110,8 @@ pub use semantics_activation::{GlobalSemanticsHandle, SemanticsEnabledSubscripti
 pub use focus_keys::FocusKeySubscription;
 pub use first_frame::FirstFrameController;
 pub use render_debug::{RenderDebugFlags, RenderDebugFlagsEnabled};
+mod widget_debug;
+pub use widget_debug::{WidgetDebugFlags, WidgetDebugFlagsEnabled};
 pub use frame::{
     EditingDiagnostics, EditorClipboardError, EditorClipboardOperation, EventTarget, FocusDiagnostics, FrameStats, HardwareKeyHandlerError,
     KeyMessage, KeyMessageHandlerError, MouseCursorUpdate, PointerPacketCancellation,

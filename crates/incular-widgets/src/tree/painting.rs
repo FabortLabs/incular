@@ -511,6 +511,12 @@ impl WidgetTree {
         Ok(list)
     }
 
+    /// Whether this view currently paints Flutter-style debug focus outlines.
+    #[must_use]
+    pub fn debug_paint_focus_boxes_enabled(&self) -> bool {
+        cfg!(debug_assertions) && self.debug_focus_boxes.as_ref().is_some_and(|state| state.enabled)
+    }
+
     /// Toggles Flutter-style focus outlines in debug builds. Disabled by
     /// default; this never affects layout, focus or accessibility.
     pub fn set_debug_paint_focus_boxes(&mut self, enabled: bool) -> bool {

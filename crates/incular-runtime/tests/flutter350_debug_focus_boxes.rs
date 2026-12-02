@@ -130,3 +130,47 @@ fn a_focus_scope_does_not_add_a_second_outline_over_its_focus_child() {
     assert!(child.has_primary_focus());
     assert_eq!(colors(&list), [PRIMARY]);
 }
+
+#[test]
+fn the_widget_debug_guard_detects_live_effects_in_only_the_affected_view() {
+    use incular_runtime::WidgetDebugFlags;
+    use incular_widgets::GlobalKey;
+
+    let node = FocusNode::new();
+    let key = GlobalKey::new();
+    let mut runtime = scene(Widget::from(boxed(&node, 100.)).with_key(key));
+    let mut independent = scene(boxed(&FocusNode::new(), 100.));
+    let reason = "The value of a widget debug variable was changed by the test.";
+    assert!(runtime.debug_assert_all_widget_vars_unset(reason));
+    assert!(colors(&draw(&mut runtime)).is_empty());
+
+    runtime.set_debug_paint_focus_boxes(true);
+    assert!(runtime.tree_mut().set_global_key_lifecycle_tracing(true));
+    let error = runtime
+        .try_assert_all_widget_vars_unset(reason)
+        .unwrap_err();
+    assert_eq!(error.to_string(), reason);
+    assert_eq!(
+        error.flags,
+        WidgetDebugFlags::PAINT_FOCUS_BOXES | WidgetDebugFlags::TRACE_GLOBAL_KEY_LIFECYCLE
+    );
+    assert_eq!(colors(&draw(&mut runtime)), [FOCUSABLE]);
+    assert!(colors(&draw(&mut independent)).is_empty());
+    assert!(independent.debug_assert_all_widget_vars_unset(reason));
+
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(
+            root,
+            Directionality::new(TextDirection::Ltr, SizedBox::shrink()).into(),
+        )
+        .unwrap();
+    let _ = draw(&mut runtime);
+    let trace = runtime.tree_mut().take_global_key_lifecycle_trace();
+    assert!(trace.events.iter().any(|event| event.key == key));
+    assert!(runtime.try_assert_all_widget_vars_unset(reason).is_err());
+    runtime.set_debug_paint_focus_boxes(false);
+    assert!(runtime.tree_mut().set_global_key_lifecycle_tracing(false));
+    assert!(runtime.debug_assert_all_widget_vars_unset(reason));
+    assert!(colors(&draw(&mut runtime)).is_empty());
+}

@@ -22,3 +22,13 @@ scopes its finder to the mounted fixture, excluding the test
 binding's own wrappers. The native baseline drew both outlines.
 The corrected five outline tests and four scope-semantics tests
 passed. This authored control does not add an original case.
+
+The original `widgets/debug_test.dart:252` also passed on Flutter.
+Incular's widget leak guard preserves the supplied reason and reports
+the active native flags. A mounted two-runtime regression verifies that
+a real focus outline and keyed-child lifecycle tracing are reported only
+for the affected view. Disabling both removes the outline and clears
+the guard. This is a paired difference: Flutter checks global Dart flags
+(including deprecated-widget highlighting) and throws a FlutterError;
+Incular checks live per-view focus and GlobalKey diagnostics instead.
+All 12 targeted native tests passed.
