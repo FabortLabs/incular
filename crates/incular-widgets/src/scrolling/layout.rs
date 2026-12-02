@@ -4719,6 +4719,7 @@ impl SequenceRenderSliver {
         let mut scroll_offset = constraints.scroll_offset;
         let mut max_paint_offset = layout_offset + constraints.overlap;
         let mut preceding = 0.;
+        let mut preceding_is_open = false;
         let mut preceding_obstruction = 0.;
         let mut children = Vec::new();
         let mut total_correction = None;
@@ -4750,7 +4751,11 @@ impl SequenceRenderSliver {
                 constraints.axis,
                 constraints.reverse,
                 sliver_scroll_offset,
-                preceding_scroll_extent,
+                if preceding_is_open {
+                    f32::INFINITY
+                } else {
+                    preceding_scroll_extent
+                },
                 if self.main_axis_group {
                     overlap.max(0.)
                 } else {
@@ -4765,7 +4770,14 @@ impl SequenceRenderSliver {
             sliver_constraints.text_direction = constraints.text_direction;
             sliver_constraints.growth_direction = constraints.growth_direction;
             sliver_constraints.safe_insets = constraints.safe_insets;
-            let layout = sliver.borrow_mut().perform_layout(sliver_constraints);
+            let layout = {
+                let mut render = sliver.borrow_mut();
+                let layout = render.perform_layout(sliver_constraints);
+                // Preserve a finite estimate for seeking and placement,
+                // but don't expose that estimate as a resolved prefix.
+                preceding_is_open |= render.has_open_trailing_extent();
+                layout
+            };
             let geometry = layout.geometry.normalized();
             if total_correction.is_none() {
                 total_correction = geometry.scroll_offset_correction;
@@ -4926,6 +4938,12 @@ impl SequenceRenderSliver {
 }
 
 impl RenderSliver for SequenceRenderSliver {
+    fn has_open_trailing_extent(&self) -> bool {
+        self.children
+            .iter()
+            .any(|child| child.borrow().has_open_trailing_extent())
+    }
+
     fn append_padding_hit_path(
         &self,
         child: SliverChildId,

@@ -153,7 +153,13 @@ impl SliverConstraints {
             text_direction: None,
             safe_insets: EdgeInsets::ZERO,
             scroll_offset: finite_non_negative(scroll_offset),
-            preceding_scroll_extent: finite_non_negative(preceding_scroll_extent),
+            // Unlike geometry used for positioning, this is a logical
+            // prefix. A preceding lazy sliver need not know its end yet.
+            preceding_scroll_extent: if preceding_scroll_extent == f32::INFINITY {
+                f32::INFINITY
+            } else {
+                finite_non_negative(preceding_scroll_extent)
+            },
             overlap: finite_or_zero(overlap),
             remaining_paint_extent: finite_non_negative(remaining_paint_extent),
             cross_axis_extent: finite_non_negative(cross_axis_extent),
