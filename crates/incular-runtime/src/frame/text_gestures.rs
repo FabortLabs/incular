@@ -742,25 +742,60 @@ impl Runtime {
     /// of the in-widget toolbar. The feature is exposed by capable iOS hosts.
     #[must_use]
     pub fn supports_system_context_menu_for_field(&self, field: ElementId) -> bool {
-        self.text_shortcut_platform == TextShortcutPlatform::Ios
+        !cfg!(target_arch = "wasm32")
+            && self.text_target_platform == incular_config::TargetPlatform::Ios
             && self.tree.system_context_menu_field_eligible(field)
+    }
+
+    /// Builds the focused editor's native menu only if the mounted field
+    /// and effective host capability support it. A rejected request leaves
+    /// the selection, focus and menu ownership unchanged.
+    ///
+    /// `None` chooses the editor defaults. A supplied list uses that exact
+    /// order; an empty list opts out without a platform request. The lower
+    /// level menu builders remain available for replaying platform messages.
+    pub fn show_focused_system_context_menu_checked(
+        &mut self,
+        menus: &mut incular_platform::SystemContextMenus,
+        controller: &incular_platform::SystemContextMenuController,
+        items: Option<Vec<incular_platform::SystemContextMenuItem>>,
+    ) -> Result<Option<incular_platform::SystemContextMenuCommand>, incular_platform::CheckedSystemContextMenuError>
+    {
+        use incular_platform::CheckedSystemContextMenuError;
+        if items.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(None);
+        }
+        let (field, client, rect) = self.focused_system_context_menu_target()?;
+        if !self.supports_system_context_menu_for_field(field) {
+            return Err(CheckedSystemContextMenuError::Unsupported);
+        }
+        let items = items.unwrap_or_else(|| self.default_system_context_menu_items(field));
+        Ok(menus.show_with_items(controller, Some(client), rect, items)?)
     }
 
     /// Queries the focused text editor's default system menu and builds its
     /// platform command. This does not open an in-widget toolbar or move focus.
-    /// Widget integrations should first check [Self::supports_system_context_menu_for_field]
-    /// to decide whether the host can display this command.
+    /// Use [Self::show_focused_system_context_menu_checked] to enforce
+    /// the editor's effective host capability before building a command.
     pub fn show_focused_system_context_menu(
         &mut self,
         menus: &mut incular_platform::SystemContextMenus,
         controller: &incular_platform::SystemContextMenuController,
     ) -> Result<Option<incular_platform::SystemContextMenuCommand>, incular_platform::SystemContextMenuError>
     {
-        use incular_platform::SystemContextMenuItem;
         let (field, client, rect) = self.focused_system_context_menu_target()?;
+        let items = self.default_system_context_menu_items(field);
+        menus.show_with_items(controller, Some(client), rect, items)
+    }
+
+    fn default_system_context_menu_items(
+        &mut self,
+        field: ElementId,
+    ) -> Vec<incular_platform::SystemContextMenuItem> {
+        use incular_platform::SystemContextMenuItem;
         let kinds = self.text_field_context_menu_button_types(field, None);
         let label = |kind| self.adaptive_text_menu_label(field, kind);
-        let items = kinds
+        kinds
             .into_iter()
             .filter_map(|kind| {
                 Some(match kind {
@@ -775,8 +810,7 @@ impl Runtime {
                     _ => return None,
                 })
             })
-            .collect();
-        menus.show_with_items(controller, Some(client), rect, items)
+            .collect()
     }
 
     /// Builds a system menu anchored to the focused field's live selection,

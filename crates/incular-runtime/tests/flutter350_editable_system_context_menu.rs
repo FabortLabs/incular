@@ -690,3 +690,113 @@ fn focused_editors_route_independent_custom_menu_callbacks_and_dismissals() {
         last_action = Some(id.to_owned());
     }
 }
+
+#[test]
+fn checked_editor_menu_rejects_unsupported_mounted_fields_without_claiming_a_menu() {
+    use incular_config::{RuntimeEnvironment, TargetPlatform};
+    use incular_platform::{CheckedSystemContextMenuError, SystemContextMenuItem};
+    use incular_widgets::MediaQuery;
+
+    let targets = [
+        (TargetPlatform::Android, false),
+        (TargetPlatform::Fuchsia, false),
+        (TargetPlatform::Ios, false),
+        (TargetPlatform::Linux, false),
+        (TargetPlatform::MacOs, false),
+        (TargetPlatform::Windows, false),
+        (TargetPlatform::Linux, true),
+    ];
+    for (platform, supports) in targets {
+        let text = TextEditingController::with_text("one two three");
+        let environment = RuntimeEnvironment {
+            supports_showing_system_context_menu: supports,
+            ..Default::default()
+        };
+        let editor = Align::new(Alignment::TOP_LEFT, ios_editor(&text, false, false));
+        let mut runtime = Runtime::new(MediaQuery::new(environment, editor).into()).unwrap();
+        runtime.set_text_target_platform(platform);
+        frame(&mut runtime);
+        focus_by_press(&mut runtime);
+        let focus = runtime.focused_element().expect("the editor has focus");
+        let selection = TextSelection::new(0, 3);
+        text.set_selection(selection);
+        frame(&mut runtime);
+
+        let mut menus = SystemContextMenus::default();
+        let owner = SystemContextMenuController::new();
+        for items in [None, Some(vec![SystemContextMenuItem::Copy])] {
+            let result =
+                runtime.show_focused_system_context_menu_checked(&mut menus, &owner, items);
+            match result {
+                Err(CheckedSystemContextMenuError::Unsupported) => {}
+                Err(error) => panic!("{platform:?} returned the wrong error: {error}"),
+                Ok(_) => panic!("{platform:?} accepted an unsupported menu"),
+            }
+            assert!(!menus.is_visible(&owner));
+            assert_eq!(runtime.focused_element(), Some(focus));
+            assert_eq!(text.selection(), selection);
+        }
+    }
+}
+
+#[test]
+fn checked_editor_menu_delivers_supported_explicit_items_once_and_keeps_the_live_selection() {
+    use incular_config::TargetPlatform;
+    use incular_platform::{CheckedSystemContextMenuError, SystemContextMenuItem};
+
+    let text = TextEditingController::with_text("one two three");
+    let editor = Align::new(Alignment::TOP_LEFT, ios_editor(&text, false, false));
+    let mut runtime = Runtime::new(with_ios_capability(editor).into()).unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Ios);
+    let owner = SystemContextMenuController::new();
+    let mut menus = SystemContextMenus::default();
+    assert!(matches!(
+        runtime.show_focused_system_context_menu_checked(&mut menus, &owner, None),
+        Err(CheckedSystemContextMenuError::Protocol(
+            SystemContextMenuError::NoTextInput
+        ))
+    ));
+    frame(&mut runtime);
+    focus_by_press(&mut runtime);
+    let focus = runtime.focused_element().expect("the editor has focus");
+    let selection = TextSelection::new(4, 7);
+    text.set_selection(selection);
+    frame(&mut runtime);
+    assert!(
+        runtime
+            .show_focused_system_context_menu_checked(&mut menus, &owner, Some(vec![]))
+            .unwrap()
+            .is_none()
+    );
+    assert!(!menus.is_visible(&owner));
+
+    let items = vec![
+        SystemContextMenuItem::Copy,
+        SystemContextMenuItem::Share("Share selection".into()),
+    ];
+    let mut wire = Wire::default();
+    wire.send(
+        runtime
+            .show_focused_system_context_menu_checked(&mut menus, &owner, Some(items.clone()))
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(wire.0.len(), 1);
+    assert_eq!(wire.0[0].method, "ContextMenu.showSystemContextMenu");
+    assert_eq!(
+        wire.0[0].arguments["items"],
+        serde_json::json!([
+            {"type": "copy", "callbackId": 0},
+            {"type": "share", "callbackId": 0, "title": "Share selection"},
+        ])
+    );
+    assert!(menus.is_visible(&owner));
+    assert!(
+        runtime
+            .show_focused_system_context_menu_checked(&mut menus, &owner, Some(items))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(runtime.focused_element(), Some(focus));
+    assert_eq!(text.selection(), selection);
+}

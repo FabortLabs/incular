@@ -169,10 +169,26 @@ reference runner because the Linux host is not a browser.
 - **:295** is partial: default editor items use localized titles and
   explicit lists preserve supplied titles, but a specifically selected
   item in an explicit list still requires its title from the caller.
-- **:35/:750** are partial differences. The native capability query
-  rejects unsupported media/platform combinations. The wire facility
-  still relies on its caller checking that capability instead of
-  asserting on Widget construction like Flutter.
+- **:35/:750** now compare a real checked activation; see
+  [native editor capability guard](#native-editor-capability-guard).
 
 The protocols were replayed on Linux; these are not actual UIKit
 rendering or gesture tests.
+
+
+## Native editor capability guard
+
+All six named :35 platform expansions and the separate :750 regression
+passed unchanged. The checked native entry point rejects a mounted
+focused editor with an unsupported platform or effective MediaQuery
+capability before sending any command or taking menu ownership. Both
+default and explicit-item requests preserve the focus and selection.
+A supported iOS-host fixture emits the exact explicit items and title
+once; an empty list does not claim ownership, a duplicate sends nothing,
+and a request with no live text client remains a distinct error.
+
+Both cases are paired mismatches: the Rust editor-facing request
+returns a typed error instead of building a Flutter widget that
+asserts. The lower-level channel builder remains usable for protocol
+replay. These are 28 Linux protocol and mounted runtime tests, not
+actual UIKit or browser integration.

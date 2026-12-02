@@ -214,7 +214,7 @@ pub use spell_check::{
     SpellCheckCallback, SpellCheckResults, SpellCheckService, SuggestionSpan,
 };
 pub use system_context_menu::{
-    SystemContextMenuCommand, SystemContextMenuController, SystemContextMenuError,
+    CheckedSystemContextMenuError, SystemContextMenuCommand, SystemContextMenuController, SystemContextMenuError,
     SystemContextMenuItem, SystemContextMenus,
 };
 pub use system_chrome::{

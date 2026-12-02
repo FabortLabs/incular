@@ -172,6 +172,18 @@ impl SystemContextMenuCommand {
     }
 }
 
+/// An editor-facing menu request was rejected before or during delivery.
+#[derive(Debug, thiserror::Error)]
+pub enum CheckedSystemContextMenuError {
+    /// The current editor, platform or effective view capability cannot
+    /// display the native editor menu.
+    #[error("the focused editor does not support the native system context menu")]
+    Unsupported,
+    /// The otherwise supported request could not create a platform command.
+    #[error(transparent)]
+    Protocol(#[from] SystemContextMenuError),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SystemContextMenuError {
     #[error("the system menu requires an active text input connection")]
