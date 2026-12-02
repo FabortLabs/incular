@@ -1148,6 +1148,19 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_paint_baselines(enabled);
     }
 
+    /// Whether BoxDecoration shadows are being painted as hard masks.
+    #[must_use]
+    pub fn debug_disable_box_shadow_blur(&self) -> bool {
+        self.tree.debug_disable_box_shadow_blur()
+    }
+
+    /// Draws BoxDecoration shadow shapes without blur on the next debug
+    /// frame. Color, spread and offset remain unchanged; release builds
+    /// ignore the option.
+    pub fn set_debug_disable_box_shadow_blur(&mut self, disabled: bool) {
+        self.frame_requested |= self.tree.set_debug_disable_box_shadow_blur(disabled);
+    }
+
     /// Whether this debug scene bypasses retained clip layers.
     #[must_use]
     pub fn debug_disable_clip_layers(&self) -> bool {

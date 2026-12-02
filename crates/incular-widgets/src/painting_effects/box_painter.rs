@@ -32,6 +32,11 @@ pub enum DecorationPosition {
     Foreground,
 }
 
+/// Host debug switch for box-decoration masks. The underlying painted
+/// shape, offset, spread and color remain unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DebugDisableBoxShadowBlur(pub(crate) bool);
+
 impl BoxDecoration {
     /// Whether painting this decoration needs more than a fill and one
     /// uniform positive-width inside border: shadows, a circle, an
@@ -860,9 +865,17 @@ fn decorated_with_source(
             && decoration
                 .rounded_box(rect)
                 .is_some_and(|rrect| rrect.radii.is_zero());
+        let disable_shadow_blur = cfg!(debug_assertions)
+            && !decoration.box_shadow.is_empty()
+            && context
+                .depend_on::<DebugDisableBoxShadowBlur>()
+                .is_some_and(|setting| setting.0);
         // Shadows plus at most three layers pushed below: background, image, border.
         let mut layers = Vec::with_capacity(decoration.box_shadow.len() + 3);
         layers.extend(decoration.box_shadow.iter().map(|shadow| {
+            if disable_shadow_blur {
+                return CustomPaint::new(size, decoration.paint_shadow(size, shadow)).into();
+            }
             let mask_bounds = rectangular
                 .then(|| shadow.paint_bounds(rect))
                 .filter(|bounds| bounds.size.width > 0. && bounds.size.height > 0.);

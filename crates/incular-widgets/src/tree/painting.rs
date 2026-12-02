@@ -526,6 +526,27 @@ impl WidgetTree {
         false
     }
 
+    /// Gets the box-decoration shadow-mask debug switch.
+    #[must_use]
+    pub fn debug_disable_box_shadow_blur(&self) -> bool {
+        cfg!(debug_assertions)
+            && self
+                .dependency_root
+                .read::<crate::painting_effects::DebugDisableBoxShadowBlur>()
+                .is_some_and(|setting| setting.0)
+    }
+
+    /// Suppresses blur on BoxDecoration shadows in debug builds. Only
+    /// mounted painters that read this switch are invalidated.
+    pub fn set_debug_disable_box_shadow_blur(&mut self, disabled: bool) -> bool {
+        if cfg!(debug_assertions) {
+            self.dependency_root
+                .set(crate::painting_effects::DebugDisableBoxShadowBlur(disabled))
+        } else {
+            false
+        }
+    }
+
     /// Changes the debug scene's fractional opacity bypass without
     /// rebuilding, laying out, or repainting retained children.
     pub fn set_debug_disable_opacity_layers(&mut self, disabled: bool) -> bool {

@@ -53,6 +53,8 @@ impl WidgetTree {
     #[must_use]
     pub fn with_text_engine(text_engine: TextEngine) -> Self {
         let dependency_root = DependencyContext::new();
+        #[cfg(debug_assertions)]
+        dependency_root.insert(crate::painting_effects::DebugDisableBoxShadowBlur::default());
         let haptic_feedback = HapticFeedbackSink::default();
         dependency_root.insert(haptic_feedback.clone());
         let semantic_events = SemanticEventSink::default();
