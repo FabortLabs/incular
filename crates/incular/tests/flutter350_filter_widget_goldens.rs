@@ -177,3 +177,42 @@ fn flutter_logo_at_zero_area_completes_layout_and_paint() {
     tree.update_compositor(Instant::now()).unwrap();
     let _ = tree.paint();
 }
+
+#[test]
+fn paint_inversion_pixels_compare_with_the_existing_color_filter_pipeline() {
+    // Pinned display-list paint inversion, not the CSS 1-RGB convenience.
+    let invert = ColorFilter::matrix([
+        -1., 0., 0., 1., 0., 0., -1., 0., 1., 0., 0., 0., -1., 1., 0., 1., 1., 1., 1., 0.,
+    ]);
+    let plus = ColorFilter::blend(Color::rgba(0, 255, 0, 128), BlendMode::Plus);
+    for (filter, original) in [
+        (
+            invert,
+            include_bytes!("../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/invert_colors_test.0.png").as_slice(),
+        ),
+        (
+            plus.then(invert),
+            include_bytes!("../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/invert_colors_test.1.png").as_slice(),
+        ),
+    ] {
+        let image = ImageHandle::from_bytes(original).unwrap();
+        let reference = image.decoded();
+        let (width, height, actual) = boundary_image(
+            SizedBox::square(200.)
+                .child(ColorFiltered::new(
+                    filter,
+                    ColoredBox::empty(Color::rgba(255, 0, 0, 255)),
+                ))
+                .into(),
+            1.,
+        );
+        assert_eq!((width, height), (reference.width(), reference.height()));
+        let pixels = reference.pixels();
+        let expected = &pixels[..4];
+        assert!(pixels.chunks_exact(4).all(|p| p == expected));
+        let differences = actual.chunks_exact(4).filter(|p| *p != expected).count();
+        eprintln!("pinned {expected:?}, native {:?}, differences {differences}", &actual[..4]);
+        assert_eq!(actual.len(), pixels.len());
+        assert_eq!(differences, 0);
+    }
+}

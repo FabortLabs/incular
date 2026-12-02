@@ -8452,3 +8452,5 @@ packages/flutter/test/widgets/custom_single_child_layout_test.dart	156	Can use l
 packages/flutter/test/widgets/hyperlink_test.dart	10	Can tap a hyperlink	paired-match	upstream-rich-text-taps-and-image-headers.md
 packages/flutter/test/widgets/image_headers_test.dart	16	Headers	paired-match	upstream-rich-text-taps-and-image-headers.md
 packages/flutter/test/widgets/coordinates_test.dart	9	Comparing coordinates	paired-match	upstream-positioned-coordinate-points.md
+packages/flutter/test/widgets/invert_colors_test.dart	15	InvertColors	paired-mismatch	upstream-filter-widget-goldens.md#paint-inversion-and-filter-order
+packages/flutter/test/widgets/invert_colors_test.dart	28	InvertColors and ColorFilter	paired-mismatch	upstream-filter-widget-goldens.md#paint-inversion-and-filter-order

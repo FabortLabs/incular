@@ -32,3 +32,22 @@ All four focused native checks passed.
 The tests enforce the sampled interior outputs and bounds on the
 measured differences; the three nonidentical goldens remain classified
 as compared differences. No backend or renderer was changed.
+
+## Paint inversion and filter order
+
+The unchanged pinned `widgets/invert_colors_test.dart:14,28` goldens
+compare an opaque red draw with inversion alone and with a half-alpha
+green Plus filter followed by inversion. The existing Incular wgpu color
+filter pipeline reproduces every one of the 480,000 pixels in both
+frames: RGBA `[0, 255, 255, 255]` and `[0, 127, 255, 255]` respectively.
+The test uses the pinned paint inversion matrix, not the CSS invert
+convenience. The combination proves the existing filter stage runs
+before inversion for these inputs. All five focused native checks passed.
+
+These remain compared differences in public API. Flutter applies
+`Paint.invertColors` per draw; Incular currently expresses the scene
+using an isolated ColorFiltered layer. This does not establish equivalent
+single-draw filtering, shader/edge coverage, or overlap ordering on
+arbitrary draws. A native paint flag needs to apply both effects before
+primitive coverage and compositing rather than filtering a wider layer
+as a substitute.
