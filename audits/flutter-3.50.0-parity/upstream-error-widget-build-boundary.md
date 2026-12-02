@@ -1,0 +1,30 @@
+# ErrorWidget fallback at a mounted build boundary
+
+The three originals in `widgets/error_widget_test.dart` passed on
+pinned Flutter 3.50.0. Before the fix, a panic from a native regular
+Builder propagated out of layout instead of recovering the failed child.
+
+- **:13:** the original diagnostic is reported through the scoped
+  FlutterError handler. The displayed fallback receives that same
+  message and submits actual glyphs. The red ancestor and independent
+  green sibling both paint. An unchanged frame does not report the error
+  again. A subsequent valid build removes only the fallback while keeping
+  both surrounding elements. This retains a paired language difference:
+  Dart reports a typed UnsupportedError; the Rust callback panics with a
+  message in an unwind-enabled build.
+- **:49:** when a custom error-widget factory also fails, Incular reports
+  the original and the secondary failures once each, then renders the
+  secondary message with the standard fallback without re-entering the
+  custom factory. The actual glyph sequence is compared to a separately
+  painted standard ErrorWidget, along with the live parent and sibling.
+  This is a paired difference because Flutter's secondary fault occurs
+  in a custom Element's debugFillProperties, not a Rust error factory.
+- **:85:** a real ErrorWidget in a tight zero-sized box lays out at 0 × 0
+  and completes painting without a crash. The upstream case makes no
+  assertion about whether the painter records text commands.
+
+Recovery catches the mounted build callback and, if needed, the
+error-widget factory. Framework validation and reconciliation stay
+outside that boundary, and an aborting panic profile cannot unwind.
+Thirty-one focused Incular build, fallback, ancestor, and sliver cases
+passed.

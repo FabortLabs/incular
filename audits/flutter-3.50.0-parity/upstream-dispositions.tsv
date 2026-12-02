@@ -8436,3 +8436,6 @@ packages/flutter/test/widgets/image_filter_quality_test.dart	21	Image at high fi
 packages/flutter/test/widgets/image_filter_quality_test.dart	25	Image at none filterQuality	paired-match	upstream-image-filter-quality-pixels.md
 packages/flutter/test/widgets/basic_test.dart	1209	ColoredBox golden test - anti-aliasing and rotation variations	paired-mismatch	upstream-colored-box.md#scaled-and-tilted-coloredbox-pixels
 packages/flutter/test/widgets/basic_test.dart	1402	Inconsequential golden test	paired-match	upstream-colored-box.md#translucent-golden-control
+packages/flutter/test/widgets/error_widget_test.dart	13	ErrorWidget displays actual error when throwing during build	paired-mismatch	upstream-error-widget-build-boundary.md
+packages/flutter/test/widgets/error_widget_test.dart	49	when constructing an ErrorWidget due to a build failure throws an error, fail gracefully	paired-mismatch	upstream-error-widget-build-boundary.md
+packages/flutter/test/widgets/error_widget_test.dart	85	ErrorWidget does not crash at zero area	paired-match	upstream-error-widget-build-boundary.md

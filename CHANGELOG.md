@@ -791,6 +791,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A failed mounted widget build shows its error without losing the parent
+  or siblings, including when a custom error fallback also fails.
+
 - Images default to Medium filtering, matching Flutter when downscaled.
 
 - Declarative application windows can change their root widget type

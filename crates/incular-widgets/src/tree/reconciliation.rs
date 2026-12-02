@@ -2851,7 +2851,19 @@ impl WidgetTree {
                 return failure.widget();
             }
             let context = BuildContext::for_layout_builder(context, self, element_id);
-            builder(&context, constraints)
+            // Recover only the mounted callback. Framework validation,
+            // retained reconciliation and dependency effects stay outside
+            // the fallback boundary.
+            crate::ErrorWidget::recover_build(
+                || builder(&context, constraints),
+                || {
+                    let name = self
+                        .element_live(element_id, "layout-builder owner remains live")
+                        .widget
+                        .ancestry_diagnostic_name();
+                    incular_core::ErrorDescription::new(format!("while building {name}"))
+                },
+            )
         });
         let owner = &self
             .element_live(element_id, "layout-builder element must remain live")

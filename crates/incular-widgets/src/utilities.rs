@@ -4,9 +4,14 @@ use crate::{BoxShadow, Widget};
 use incular_config::EdgeInsets;
 use incular_config::TextDirection;
 use incular_core::finite_non_negative;
-use incular_core::{Color, FlutterErrorDetails, Offset, Rect, Size};
+use incular_core::{Color, ErrorDescription, FlutterError, FlutterErrorDetails, Offset, Rect, Size};
 use incular_text::{FontWeight, TextStyle};
-use std::{cell::RefCell, f32::consts::FRAC_PI_4, rc::Rc};
+use std::{
+    cell::RefCell,
+    f32::consts::FRAC_PI_4,
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+};
 use typed_builder::TypedBuilder;
 
 type ErrorWidgetFactory = Rc<dyn Fn(&FlutterErrorDetails) -> Widget>;
@@ -72,7 +77,39 @@ impl ErrorWidget {
 
     pub(crate) fn from_build_error(details: &FlutterErrorDetails, message: &str) -> Widget {
         let builder = ERROR_WIDGET_FACTORY.with(|factory| factory.borrow().clone());
-        builder.map_or_else(|| Self::with_message(message).into(), |builder| builder(details))
+        let Some(builder) = builder else {
+            return Self::with_message(message).into();
+        };
+        match catch_unwind(AssertUnwindSafe(|| builder(details))) {
+            Ok(widget) => widget,
+            Err(payload) => {
+                // The fallback itself failed. Do not call the same custom
+                // factory again or let the secondary error abort the frame.
+                let message = widget_panic_message(payload.as_ref(), "ErrorWidget builder failed");
+                let fallback = FlutterErrorDetails::new(message)
+                    .library("widgets library")
+                    .context(ErrorDescription::new("while building the ErrorWidget fallback"));
+                FlutterError::report_error(&fallback);
+                Self::with_message(message).into()
+            }
+        }
+    }
+
+    pub(crate) fn recover_build(
+        build: impl FnOnce() -> Widget,
+        describe: impl FnOnce() -> ErrorDescription,
+    ) -> Widget {
+        match catch_unwind(AssertUnwindSafe(build)) {
+            Ok(widget) => widget,
+            Err(payload) => {
+                let message = widget_panic_message(payload.as_ref(), "widget builder failed");
+                let details = FlutterErrorDetails::new(message)
+                    .library("widgets library")
+                    .context(describe());
+                FlutterError::report_error(&details);
+                Self::from_build_error(&details, message)
+            }
+        }
     }
 
     /// Overrides the minimum text width required to use horizontal padding.
@@ -95,6 +132,15 @@ impl ErrorWidget {
         self.padding = padding.normalized();
         self
     }
+}
+
+fn widget_panic_message<'a>(
+    payload: &'a (dyn std::any::Any + Send),
+    fallback: &'static str,
+) -> &'a str {
+    payload.downcast_ref::<&str>().copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or(fallback)
 }
 
 impl From<ErrorWidget> for Widget {
