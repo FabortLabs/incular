@@ -435,3 +435,78 @@ fn new_controller_continues_unsnapped_fractional_position_instead_of_its_initial
     host.frame();
     assert_eq!(second.offset(), 1080.);
 }
+/// pageable_list_test.dart:62: the default constructor with no pages lays out.
+#[test]
+fn pageable_list_default_has_no_mounted_pages() {
+    let view = Widget::from(PageView::default()).with_key(Key::Value(VIEW));
+    let host = Host::new(Directionality::new(TextDirection::Ltr, Center::new(view)).into());
+    assert_eq!(host.bounds(VIEW).unwrap().size, SURFACE);
+    assert!(host.visible().is_empty());
+}
+
+/// pageable_list_test.dart:71, :99, :133, and :167.
+#[test]
+fn pageable_list_physical_swipes_follow_direction_and_reverse_without_retaining_other_pages() {
+    const PAGE_SIZE: Size = Size {
+        width: 600.,
+        height: 300.,
+    };
+
+    for (direction, reverse, forward) in [
+        (TextDirection::Ltr, false, -600.),
+        (TextDirection::Ltr, true, 600.),
+        (TextDirection::Rtl, false, 600.),
+        (TextDirection::Rtl, true, -600.),
+    ] {
+        let log: Log = Rc::default();
+        let pages = (0..6).map(|page| {
+            Widget::from(SizedBox::from_size(PAGE_SIZE).child(Text::new(page.to_string())))
+                .with_key(Key::Value(page))
+        });
+        let view = PageView::new(pages).reverse(reverse).on_page_changed({
+            let log = log.clone();
+            move |page| log.borrow_mut().push(page)
+        });
+        let view = Widget::from(view).with_key(Key::Value(VIEW));
+        let mut host = Host::new(
+            Directionality::new(
+                direction,
+                Center::new(SizedBox::from_size(PAGE_SIZE).child(view)),
+            )
+            .into(),
+        );
+        let mounted = |host: &Host| {
+            (0..6)
+                .filter(|page| host.r.tree().element_with_key(&Key::Value(*page)).is_some())
+                .collect::<Vec<_>>()
+        };
+        let check = |host: &Host, page: u64| {
+            assert_eq!(mounted(host), [page], "{direction:?}, reverse={reverse}");
+            assert_eq!(host.visible(), [page]);
+            assert_eq!(host.bounds(page), host.bounds(VIEW));
+        };
+
+        assert!(
+            log.borrow().is_empty(),
+            "the initial page is not a change event"
+        );
+        assert_eq!(host.bounds(VIEW).unwrap().size, PAGE_SIZE);
+        check(&host, 0);
+        host.drag(forward, false);
+        host.settle();
+        assert_eq!(&*log.borrow(), &[1], "{direction:?}, reverse={reverse}");
+        check(&host, 1);
+        host.drag(-forward, false);
+        host.settle();
+        assert_eq!(&*log.borrow(), &[1, 0], "{direction:?}, reverse={reverse}");
+        check(&host, 0);
+        host.drag(-forward, false);
+        host.settle();
+        assert_eq!(
+            &*log.borrow(),
+            &[1, 0],
+            "boundary drag emits no duplicate page"
+        );
+        check(&host, 0);
+    }
+}

@@ -8273,3 +8273,8 @@ packages/flutter/test/widgets/app_overrides_test.dart	52	debugAllowBannerOverrid
 packages/flutter/test/widgets/app_overrides_test.dart	64	debugAllowBannerOverride true	paired-match	upstream-widgets-app-overrides.md#debug-banner
 packages/flutter/test/widgets/app_overrides_test.dart	30	showPerformanceOverlayOverride true	paired-match	upstream-widgets-app-overrides.md#performance-overlay
 packages/flutter/test/widgets/app_overrides_test.dart	41	showPerformanceOverlayOverride false	paired-match	upstream-widgets-app-overrides.md#performance-overlay
+packages/flutter/test/widgets/pageable_list_test.dart	62	PageView default control	paired-match	upstream-pageable-list-directions.md
+packages/flutter/test/widgets/pageable_list_test.dart	71	PageView control test (LTR)	paired-match	upstream-pageable-list-directions.md
+packages/flutter/test/widgets/pageable_list_test.dart	99	PageView with reverse (LTR)	paired-match	upstream-pageable-list-directions.md
+packages/flutter/test/widgets/pageable_list_test.dart	133	PageView control test (RTL)	paired-match	upstream-pageable-list-directions.md
+packages/flutter/test/widgets/pageable_list_test.dart	167	PageView with reverse (RTL)	paired-match	upstream-pageable-list-directions.md
