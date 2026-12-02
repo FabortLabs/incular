@@ -19,6 +19,9 @@ use crate::drag_drop::DragDropContext;
 use crate::tree::{Key as WidgetKey, WidgetKind};
 use crate::{Column, Draggable, Padding, Row, SizedBox, Widget};
 
+mod edge_drag_auto_scroll;
+pub use edge_drag_auto_scroll::{EdgeDragScrollError, EdgeDragViewport, EdgeDraggingAutoScroller};
+
 type FixedSliverExtentEstimate = Rc<dyn Fn(incular_scroll::FixedExtentSliverMetrics) -> f64>;
 type FindChildIndex = Rc<dyn Fn(&WidgetKey) -> Option<usize>>;
 #[derive(Clone)]

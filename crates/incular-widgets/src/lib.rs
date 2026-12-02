@@ -495,7 +495,8 @@ pub use scroll_behavior::{
     ScrollableDetails, ScrollableDetailsUpdate, TOUCH_LIKE_DEVICE_KINDS,
 };
 pub use scrolling::{
-    CustomScrollView, DecoratedSliver, EnsureVisible, FloatingHeaderSnapMode, GridView, ListBody,
+    CustomScrollView, DecoratedSliver, EdgeDragScrollError, EdgeDragViewport, EdgeDraggingAutoScroller,
+    EnsureVisible, FloatingHeaderSnapMode, GridView, ListBody,
     ListView, NestedScrollView, NotificationListener, PageController, PageView,
     PersistentHeaderBuilder, PinnedHeaderSliver, ReorderableDelayedDragStartListener,
     ReorderableDragStartListener, ReorderableList, ScrollCacheExtent, ScrollNotificationObserver,

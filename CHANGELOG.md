@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- EdgeDraggingAutoScroller drives a mounted viewport during custom drags,
+  with transformed geometry and cancellable frame-driven steps.
+
 - ScrollableDetails can copy selected fields and produce concise viewport
   decoration diagnostics, with consistent equality and hashing.
 

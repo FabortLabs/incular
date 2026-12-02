@@ -63,3 +63,14 @@ Viewport decorators receive `ScrollableDetails`. Use
 `copy_with(ScrollableDetailsUpdate { .. })` to replace selected fields,
 or format the details to inspect which optional values are set.
 `decoration_clip_behavior` clips decoration, not viewport content.
+
+### Edge dragging
+
+Use `EdgeDraggingAutoScroller` for a custom drag interaction. Construct it
+with a mounted `ScrollableState` and one positive velocity scalar, then
+call `start_auto_scroll_if_necessary` with the viewport's laid-out size
+and local-to-window transform, plus the drag proxy's rectangle in
+**viewport-local** coordinates. Refresh that geometry after a viewport
+change. The current step finishes before using a valid replacement
+target. Call `stop_auto_scroll` when the drag ends. The optional
+`on_scroll_view_scrolled` callback runs after each completed step.

@@ -151,3 +151,21 @@ and fully populated details have the pinned diagnostic field order and
 omit unset optional fields. Both the modern and legacy clip accessors
 read the same decoration-only field. All four focused native cases and
 15 scrolling behavior regressions passed.
+
+## Edge dragging a full-size proxy under scale
+
+The original `scrollable_helpers_test.dart:653` passed unchanged. Its
+20-row list is laid out inside a 400 × 400 viewport and painted at half
+scale. The native test opens the real mounted viewport, obtains its
+actual affine geometry, confirms that both rectangles paint at
+200 × 200, submits the full-size proxy without an error, and stops it.
+
+For custom drag surfaces, the native API accepts the proxy rectangle
+in viewport-local coordinates. It measures the overhang along the
+logical scroll axis in transformed units and caps each step at 20.
+The pinned registration checks that scale does not trigger the size
+assertion, not the exact active offset under arbitrary transforms.
+Native controls verify a half-scale overhang drives offsets 0, 7.5 and
+15 on successive frames, that one callback runs at step completion,
+that explicit stop notifies observers and prevents further movement,
+and that oversize proxies and disabled physics do not move the view.
