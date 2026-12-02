@@ -8460,3 +8460,7 @@ packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	864	do no
 packages/flutter/test/widgets/key_test.dart	22	Keys	paired-mismatch	upstream-typed-widget-keys.md
 packages/flutter/test/widgets/semantics_zero_surface_size_test.dart	11	has only root node if surface size is 0x0	paired-match	upstream-retained-semantics-edges.md
 packages/flutter/test/widgets/text_semantics_test.dart	13	SemanticsNode ids are stable	paired-match	upstream-retained-semantics-edges.md
+packages/flutter/test/widgets/semantics_10_test.dart	12	can cease to be semantics boundary after markNeedsSemanticsUpdate() has already been called once	paired-match	upstream-semantic-boundary-updates.md
+packages/flutter/test/widgets/semantics_11_test.dart	12	markNeedsSemanticsUpdate() called on non-boundary with non-boundary parent	paired-match	upstream-semantic-boundary-updates.md
+packages/flutter/test/widgets/semantics_5_test.dart	11	Semantics 5	paired-match	upstream-semantic-boundary-updates.md
+packages/flutter/test/widgets/semantics_6_test.dart	11	can change semantics in a branch blocked by BlockSemantics	paired-match	upstream-semantic-boundary-updates.md

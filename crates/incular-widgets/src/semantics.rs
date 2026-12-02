@@ -104,6 +104,9 @@ pub struct Semantics {
     on_dismiss: Option<Rc<dyn Fn() + 'static>>,
     #[builder(default)]
     state: SemanticState,
+    /// Explicit container values keep the annotation when switched off.
+    #[builder(default, setter(skip))]
+    container_configured: bool,
     #[builder(default)]
     block_user_actions: bool,
     /// Explicit true and false keep the same annotation when toggled.
@@ -185,6 +188,7 @@ impl Semantics {
             on_long_press: None,
             on_dismiss: None,
             state: SemanticState::default(),
+            container_configured: false,
             block_user_actions: false,
             exclude_semantics: None,
             tag_for_children: None,
@@ -469,11 +473,13 @@ impl Semantics {
         self
     }
 
-    /// Flutter's `container`: this annotation is always its own accessibility
-    /// node, even without a label or role.
+    /// Flutter's `container`: when true, this annotation has its own
+    /// accessibility node even without a label or role. Explicitly setting
+    /// either value retains the same widget when the flag changes.
     #[must_use]
     pub fn container(mut self, container: bool) -> Self {
         self.state.container = container;
+        self.container_configured = true;
         self
     }
 
@@ -1192,8 +1198,11 @@ impl From<Semantics> for Widget {
             .any(|binding| binding.kind == SemanticActionKind::Focus)
             && matches!(widget.kind(), WidgetKind::Gesture { callbacks, .. }
                 if callbacks.annotates_focus && callbacks.include_semantics && callbacks.focus_node.is_some());
+        let keeps_container_annotation = value.container_configured
+            && !widget.blocks_preceding_semantic_siblings();
         if tags_children
             || configures_exclusion
+            || keeps_container_annotation
             || (explicit.is_some()
                 && ((value.state.container && !widget.blocks_preceding_semantic_siblings())
                     || value.state.explicit_child_nodes
@@ -1205,7 +1214,9 @@ impl From<Semantics> for Widget {
             // child's type and from changes to explicitChildNodes. A
             // direct BlockSemantics is already the owning sibling boundary.
             // An excluded child must not exclude its parent's annotation.
-            // Keep the same owning annotation across explicit exclusion toggles.
+            // Keep the same owning annotation across explicit exclusion or
+            // container toggles. A fused default annotation need not allocate
+            // a proxy solely for unspecified container behavior.
             widget = Widget::from_kind(WidgetKind::ProxyLayout {
                 mode: ChildLayoutMode::SemanticAnnotation,
                 child: Some(widget),
