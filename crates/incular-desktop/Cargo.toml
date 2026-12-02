@@ -51,6 +51,7 @@ incular-navigation = { workspace = true }
 wgpu = { workspace = true, features = ["wgsl"] }
 incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] }
 tempfile = { workspace = true }
+tungstenite = { workspace = true }
 # Live GPU churn regression builds raw image handles; dev-dependencies are
 # excluded from the reviewed dependency boundary so integration tests may
 # compose layers.

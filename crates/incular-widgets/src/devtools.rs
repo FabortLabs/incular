@@ -3,13 +3,15 @@
 //! Enabled only by the `devtools` feature. Everything here is read-only:
 //! requesting data never marks anything dirty and never triggers rebuilds.
 
+use crate::inspector_scope::InspectorScope;
 use crate::tree::{ElementId, InvalidationCause, Key, RenderKind, WidgetKind, WidgetTree};
 use crate::util::truncate;
 use incular_config::{Alignment, Axis};
 use incular_core::{ArenaId, Rect, Size};
 use incular_devtools_protocol::{
     DebugValue, DevSemanticsId, DevWidgetId, DevWindowId, ElementState, FlexChildInspection,
-    InvalidationReason, LayoutDetails, LayoutHistoryEntry, LayoutInspection, NodeDetails,
+    ErrorCode, InspectorNode, InspectorPathNode, InvalidationReason, LayoutDetails,
+    LayoutHistoryEntry, LayoutInspection, NodeDetails,
     StackChildInspection, WidgetNode, WorkReasons,
 };
 
@@ -166,6 +168,86 @@ impl WidgetTree {
                 visible.push(child);
             }
         }
+    }
+
+    /// Returns the actual element path, even through hidden inspector scopes.
+    /// Each step reports its unfiltered immediate children, not a full tree.
+    pub fn devtools_parent_chain(
+        &self,
+        target: ElementId,
+    ) -> Result<Vec<InspectorPathNode>, ErrorCode> {
+        let mut path = Vec::new();
+        let mut current = Some(target);
+        let mut next = None;
+        let mut remaining = MAX_SNAPSHOT_NODES;
+        while let Some(id) = current {
+            let element = self.dev_elements().get(id.0).ok_or(ErrorCode::StaleId)?;
+            remaining = remaining
+                .checked_sub(1 + element.children.len())
+                .ok_or(ErrorCode::InternalError)?;
+            let child_index = next
+                .map(|next_id| {
+                    element
+                        .children
+                        .iter()
+                        .position(|&child| child == next_id)
+                        .ok_or(ErrorCode::InternalError)
+                })
+                .transpose()?;
+            let children = element
+                .children
+                .iter()
+                .map(|&child| {
+                    let element = self.dev_elements().get(child.0).ok_or(ErrorCode::StaleId)?;
+                    Ok(inspector_node(child, element))
+                })
+                .collect::<Result<_, ErrorCode>>()?;
+            path.push(InspectorPathNode {
+                node: inspector_node(id, element),
+                children,
+                child_index,
+            });
+            next = current;
+            current = element.parent;
+        }
+        path.reverse();
+        Ok(path)
+    }
+
+    /// Returns immediate diagnostic children, promoting descendants through
+    /// disabled scopes in place. An enable scope encountered while already
+    /// enabled is itself visible; a scope that changes visibility is elided.
+    pub fn devtools_inspector_children(
+        &self,
+        id: ElementId,
+    ) -> Result<Vec<InspectorNode>, ErrorCode> {
+        let root = self.dev_elements().get(id.0).ok_or(ErrorCode::StaleId)?;
+        // Iterator frames preserve sibling order and use O(depth) work
+        // memory, including for wide, hidden subtrees.
+        let mut frames = vec![(root.children.iter(), false)];
+        let mut result = Vec::new();
+        while let Some((siblings, disabled)) = frames.last_mut() {
+            let Some(&child) = siblings.next() else {
+                frames.pop();
+                continue;
+            };
+            let disabled = *disabled;
+            let element = self.dev_elements().get(child.0).ok_or(ErrorCode::StaleId)?;
+            let next_disabled = match element.widget.environment_value::<InspectorScope>() {
+                Some(InspectorScope::Disabled) => true,
+                Some(InspectorScope::Enabled) => false,
+                None => disabled,
+            };
+            if disabled || next_disabled {
+                frames.push((element.children.iter(), next_disabled));
+            } else {
+                if result.len() == MAX_SNAPSHOT_NODES {
+                    return Err(ErrorCode::InternalError);
+                }
+                result.push(inspector_node(child, element));
+            }
+        }
+        Ok(result)
     }
 
     /// Resolves an opaque DevTools id to a currently mounted element.  The
@@ -950,6 +1032,19 @@ fn dev_revision(element: &crate::tree::Element) -> u64 {
     {
         let _ = element;
         0
+    }
+}
+
+fn inspector_node(id: ElementId, element: &crate::tree::Element) -> InspectorNode {
+    let widget = &element.widget;
+    InspectorNode {
+        id: dev_id(id),
+        type_name: match widget.environment_value::<InspectorScope>() {
+            Some(scope) => scope.type_name().into(),
+            None => widget.kind().dev_type_name_widget(),
+        },
+        key: widget.key().map(key_display),
+        label: leaf_label(widget.kind()),
     }
 }
 

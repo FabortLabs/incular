@@ -25,6 +25,19 @@ messages). The standalone DevTools application under `tools/` is unpublished.
 exist only with the feature enabled, so they stay out of runnable programs —
 gate any use behind the `devtools` feature like the `Cargo.toml` above.
 
+## Widget hierarchy queries
+
+Protocol 5 provides two read-only, window-scoped requests. `get_parent_chain`
+returns the live ancestry in root-to-widget order, with each ancestor's
+direct children and the index of the next path entry. `get_children` returns
+the immediate children shown by the detailed diagnostic query, in widget order.
+
+Use `incular::widgets::DisableWidgetInspectorScope::new(child)` to hide
+scaffolding from `get_children`. A nested
+`EnableWidgetInspectorScope::new(child)` makes that child's subtree visible
+again. These scopes do not affect the widget's layout, painting, or input and
+are not a privacy boundary.
+
 ## Privacy
 
 DevTools is an authenticated **local** diagnostic interface, not a network

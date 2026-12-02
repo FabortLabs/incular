@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- DevTools protocol 5 can query a mounted widget's ancestor path or its
+  immediate children. Inspector scopes can hide scaffolding and re-expose
+  a nested widget in child queries.
+
 - Retained debug layers can identify their creating widget.
 
 - SliverResizingHeader can measure optional extent prototypes and use

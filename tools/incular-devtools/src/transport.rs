@@ -1262,6 +1262,8 @@ fn request_kind(request: &RequestMethod) -> &'static str {
     match request {
         RequestMethod::GetTargetInfo => "GetTargetInfo",
         RequestMethod::GetWidgetTree { .. } => "GetWidgetTree",
+        RequestMethod::GetParentChain { .. } => "GetParentChain",
+        RequestMethod::GetChildren { .. } => "GetChildren",
         RequestMethod::GetNodeDetails { .. } => "GetNodeDetails",
         RequestMethod::EditProperty { .. } => "EditProperty",
         RequestMethod::StartInspectMode { .. } => "StartInspectMode",
@@ -1427,6 +1429,7 @@ fn response_matches_request(
     match (request, payload) {
         (RequestMethod::GetTargetInfo, ResponsePayload::TargetInfo(_))
         | (RequestMethod::GetWidgetTree { .. }, ResponsePayload::WidgetTree { .. })
+        | (RequestMethod::GetChildren { .. }, ResponsePayload::Children { .. })
         | (RequestMethod::EditProperty { .. }, ResponsePayload::Edited)
         | (RequestMethod::StartInspectMode { .. }, ResponsePayload::Ok)
         | (RequestMethod::StopInspectMode { .. }, ResponsePayload::Ok)
@@ -1439,6 +1442,9 @@ fn response_matches_request(
         | (RequestMethod::ListSignals, ResponsePayload::Signals { .. })
         | (RequestMethod::EditSignal { .. }, ResponsePayload::Edited)
         | (RequestMethod::ResetOverrides, ResponsePayload::OverridesReset) => true,
+        (RequestMethod::GetParentChain { id, .. }, ResponsePayload::ParentChain { path }) => {
+            path.last().is_some_and(|selected| selected.node.id == *id)
+        }
         (RequestMethod::GetNodeDetails { id }, ResponsePayload::NodeDetails(details)) => {
             details.id == *id
         }
@@ -1484,6 +1490,8 @@ fn request_is_mutation(request: &RequestMethod) -> bool {
         request,
         RequestMethod::GetTargetInfo
             | RequestMethod::GetWidgetTree { .. }
+            | RequestMethod::GetParentChain { .. }
+            | RequestMethod::GetChildren { .. }
             | RequestMethod::GetNodeDetails { .. }
             | RequestMethod::TakeMemorySnapshot { .. }
             | RequestMethod::ListSignals

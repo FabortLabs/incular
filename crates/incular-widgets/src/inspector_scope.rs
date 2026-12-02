@@ -1,0 +1,60 @@
+use crate::Widget;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InspectorScope {
+    Disabled,
+    Enabled,
+}
+
+impl InspectorScope {
+    #[cfg(feature = "devtools")]
+    pub(crate) fn type_name(self) -> &'static str {
+        match self {
+            Self::Disabled => "DisableWidgetInspectorScope",
+            Self::Enabled => "EnableWidgetInspectorScope",
+        }
+    }
+}
+
+/// Hides implementation widgets from inspector child queries until an
+/// [`EnableWidgetInspectorScope`] is reached. Layout, painting and input
+/// remain unchanged.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DisableWidgetInspectorScope(Widget);
+
+impl DisableWidgetInspectorScope {
+    #[must_use]
+    pub fn new(child: impl Into<Widget>) -> Self {
+        Self(child.into())
+    }
+}
+
+impl From<DisableWidgetInspectorScope> for Widget {
+    fn from(scope: DisableWidgetInspectorScope) -> Self {
+        Widget::environment_scope_with_notification(
+            InspectorScope::Disabled,
+            scope.0,
+            |old, new| old != new,
+        )
+    }
+}
+
+/// Makes the wrapped subtree visible again to inspector child queries
+/// under a [`DisableWidgetInspectorScope`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnableWidgetInspectorScope(Widget);
+
+impl EnableWidgetInspectorScope {
+    #[must_use]
+    pub fn new(child: impl Into<Widget>) -> Self {
+        Self(child.into())
+    }
+}
+
+impl From<EnableWidgetInspectorScope> for Widget {
+    fn from(scope: EnableWidgetInspectorScope) -> Self {
+        Widget::environment_scope_with_notification(InspectorScope::Enabled, scope.0, |old, new| {
+            old != new
+        })
+    }
+}

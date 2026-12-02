@@ -772,3 +772,304 @@ fn inspector_pick_prefers_the_nested_navigator_over_its_outer_overlay_route() {
         [60.]
     );
 }
+
+fn inspector_abc() -> (Application, WindowId) {
+    use incular_widgets::{
+        Column, Directionality, DisableWidgetInspectorScope, EnableWidgetInspectorScope, Stack,
+        Text, TextDirection,
+    };
+    let mut app = Application::new(|_| {
+        let text = |label| Widget::from(Text::new(label).text_direction(TextDirection::Ltr));
+        let hidden = Column::new([
+            text("implementation"),
+            EnableWidgetInspectorScope::new(text("visible")).into(),
+        ]);
+        Directionality::new(
+            TextDirection::Ltr,
+            Stack::new([
+                text("a"),
+                text("b"),
+                text("c"),
+                DisableWidgetInspectorScope::new(hidden).into(),
+            ]),
+        )
+        .into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    (app, window)
+}
+
+/// widget_inspector_test.dart:1862.
+#[test]
+fn parent_chain_is_root_first_with_exact_sibling_order_and_child_indices() {
+    let (app, window) = inspector_abc();
+    let id = protocol_window(window);
+    let tree = app.devtools_widget_tree(id).unwrap();
+    let TreeDelta::Snapshot { root, nodes, .. } = &tree[0] else {
+        panic!("tree snapshot")
+    };
+    let b = nodes
+        .iter()
+        .find(|node| node.label.as_deref() == Some("b"))
+        .unwrap();
+    let before = app.window_diagnostics(window);
+    let path = app.devtools_parent_chain(id, b.id).unwrap();
+    // The full chain can include framework wrappers omitted from snapshots.
+    assert!(path.iter().any(|entry| entry.node.id == root.id));
+    assert_eq!(
+        app.devtools_parent_chain(id, path[0].node.id)
+            .unwrap()
+            .len(),
+        1
+    );
+    for pair in path.windows(2) {
+        let index = pair[0].child_index.expect("ancestor has a next child");
+        assert_eq!(pair[0].children[index], pair[1].node);
+    }
+    let selected = path.last().unwrap();
+    assert_eq!(selected.node.id, b.id);
+    assert_eq!(selected.node.label.as_deref(), Some("b"));
+    assert_eq!(selected.child_index, None);
+    assert!(selected.children.is_empty());
+
+    let stack = &path[path.len() - 2];
+    assert_eq!(stack.node.type_name, "Stack");
+    assert_eq!(stack.child_index, Some(1));
+    assert_eq!(stack.children.len(), 4);
+    assert_eq!(
+        stack
+            .children
+            .iter()
+            .map(|node| node.label.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("a"), Some("b"), Some("c"), None],
+    );
+    assert_eq!(stack.children[3].type_name, "DisableWidgetInspectorScope");
+    assert_eq!(app.window_diagnostics(window), before);
+}
+
+/// widget_inspector_test.dart:1930.
+#[test]
+fn children_promote_the_reenabled_widget_in_place_without_exposing_scaffolding() {
+    let (app, window) = inspector_abc();
+    let id = protocol_window(window);
+    let tree = app.devtools_widget_tree(id).unwrap();
+    let TreeDelta::Snapshot { root, nodes, .. } = &tree[0] else {
+        panic!("tree snapshot")
+    };
+    let stack = std::iter::once(root.as_ref())
+        .chain(nodes)
+        .find(|node| node.type_name == "Stack")
+        .unwrap();
+    let children = app.devtools_inspector_children(id, stack.id).unwrap();
+    assert_eq!(
+        children
+            .iter()
+            .map(|node| node.label.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c", "visible"],
+    );
+    for child in children {
+        assert!(
+            app.devtools_inspector_children(id, child.id)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            app.devtools_parent_chain(id, child.id)
+                .unwrap()
+                .last()
+                .unwrap()
+                .node,
+            child
+        );
+    }
+}
+
+#[test]
+fn hierarchy_uses_the_requested_window_and_rejects_stale_or_overflowed_ids() {
+    use incular_devtools_protocol::{DevWidgetId, ErrorCode};
+    use incular_platform::WindowOptions;
+    use incular_widgets::{Stack, Text, TextDirection};
+
+    let (mut app, window) = inspector_abc();
+    let id = protocol_window(window);
+    let second = app
+        .open_window(
+            WindowOptions::default(),
+            Stack::new([Text::new("second").text_direction(TextDirection::Ltr)]).into(),
+        )
+        .unwrap()
+        .id();
+    frame(&mut app, second);
+    let second_id = protocol_window(second);
+    let root = root_id(&app, second);
+    assert_eq!(
+        app.devtools_inspector_children(second_id, root).unwrap()[0]
+            .label
+            .as_deref(),
+        Some("second")
+    );
+    assert_ne!(
+        app.devtools_inspector_children(id, root)
+            .unwrap_or_default(),
+        app.devtools_inspector_children(second_id, root).unwrap(),
+    );
+    assert_eq!(
+        app.devtools_inspector_children(
+            DevWindowId::new(id.index() + u64::from(u32::MAX) + 1, id.generation()),
+            root,
+        ),
+        Err(ErrorCode::StaleId)
+    );
+    assert_eq!(
+        app.devtools_parent_chain(id, DevWidgetId::new(root.index(), u64::MAX)),
+        Err(ErrorCode::StaleId)
+    );
+    assert!(app.close_window(second));
+    assert_eq!(
+        app.devtools_parent_chain(second_id, root),
+        Err(ErrorCode::StaleId)
+    );
+}
+
+/// widget_inspector_test.dart:3507 and :3570, through the authenticated
+/// desktop command pump rather than direct Application calls.
+#[test]
+fn hierarchy_round_trips_through_the_live_target_service() {
+    use incular_desktop::devtools_runner::RendererMemory;
+    use incular_devtools::{discovery::list_sessions, session::SessionConfig};
+    use incular_devtools_protocol::{
+        DEVTOOLS_VERSION, Hello, Message, PROTOCOL_VERSION, PeerKind, RequestMethod,
+        ResponsePayload,
+    };
+    use std::{
+        net::TcpStream,
+        sync::{Arc, mpsc},
+    };
+    use tungstenite::Message as Frame;
+
+    let (mut app, window) = inspector_abc();
+    let window = protocol_window(window);
+    let tree = app.devtools_widget_tree(window).unwrap();
+    let TreeDelta::Snapshot { root, nodes, .. } = &tree[0] else {
+        panic!("tree snapshot")
+    };
+    let stack = std::iter::once(root.as_ref())
+        .chain(nodes)
+        .find(|node| node.type_name == "Stack")
+        .unwrap()
+        .id;
+    let b = nodes
+        .iter()
+        .find(|node| node.label.as_deref() == Some("b"))
+        .unwrap()
+        .id;
+
+    let name = format!(
+        "inspector-hierarchy-{}",
+        incular_devtools::session::generate_token().unwrap()
+    );
+    let (wake, wakes) = mpsc::channel();
+    let agent = incular_devtools::spawn(
+        SessionConfig {
+            app_name: name.clone(),
+        },
+        app.tokio_handle(),
+        Arc::new(move || {
+            let _ = wake.send(());
+        }),
+    )
+    .unwrap();
+    let (record, _) = list_sessions()
+        .into_iter()
+        .find(|(record, _)| record.app_name == name)
+        .unwrap();
+    let mut state = DevToolsState::new(Some(agent));
+
+    std::thread::scope(|scope| {
+        let (done, finished) = mpsc::channel();
+        let client = scope.spawn(move || {
+            let timeout = Duration::from_secs(5);
+            let tcp =
+                TcpStream::connect_timeout(&([127, 0, 0, 1], record.port).into(), timeout).unwrap();
+            tcp.set_read_timeout(Some(timeout)).unwrap();
+            tcp.set_write_timeout(Some(timeout)).unwrap();
+            let (mut socket, _) =
+                tungstenite::client(format!("ws://127.0.0.1:{}/", record.port), tcp).unwrap();
+            let hello = Hello {
+                protocol_version: PROTOCOL_VERSION,
+                devtools_version: DEVTOOLS_VERSION.into(),
+                kind: PeerKind::Devtools,
+                auth_token: record.auth_token,
+                take_over: false,
+            };
+            socket
+                .send(Frame::Text(serde_json::to_string(&hello).unwrap().into()))
+                .unwrap();
+            assert!(matches!(
+                serde_json::from_str::<Message>(socket.read().unwrap().to_text().unwrap()).unwrap(),
+                Message::Response {
+                    request_id: 0,
+                    payload: Ok(ResponsePayload::TargetInfo(_))
+                }
+            ));
+
+            let mut request = |request_id, body| {
+                let message = Message::Request { request_id, body };
+                socket
+                    .send(Frame::Text(serde_json::to_string(&message).unwrap().into()))
+                    .unwrap();
+                let message =
+                    serde_json::from_str::<Message>(socket.read().unwrap().to_text().unwrap())
+                        .unwrap();
+                let Message::Response {
+                    request_id: response_id,
+                    payload,
+                } = message
+                else {
+                    panic!("expected hierarchy response, got {message:?}")
+                };
+                assert_eq!(response_id, request_id);
+                payload.unwrap()
+            };
+            let ResponsePayload::ParentChain { path } =
+                request(1, RequestMethod::GetParentChain { window, id: b })
+            else {
+                panic!("expected parent chain")
+            };
+            let target = path.last().unwrap();
+            assert_eq!(target.node.id, b);
+            assert!(target.children.is_empty());
+            assert_eq!(target.child_index, None);
+            for pair in path.windows(2) {
+                assert_eq!(pair[0].children[pair[0].child_index.unwrap()], pair[1].node);
+            }
+            let ResponsePayload::Children { nodes } =
+                request(2, RequestMethod::GetChildren { window, id: stack })
+            else {
+                panic!("expected children")
+            };
+            assert_eq!(
+                nodes
+                    .iter()
+                    .map(|node| node.label.as_deref().unwrap())
+                    .collect::<Vec<_>>(),
+                ["a", "b", "c", "visible"],
+            );
+            assert_eq!(nodes[1], target.node);
+            done.send(()).unwrap();
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while matches!(finished.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+            assert!(Instant::now() < deadline, "DevTools commands must complete");
+            if wakes.recv_timeout(Duration::from_millis(10)).is_ok() {
+                let _ = state.drain(&mut app, &RendererMemory::default);
+            }
+        }
+        client.join().unwrap();
+    });
+}

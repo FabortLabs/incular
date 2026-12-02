@@ -864,6 +864,61 @@ impl Application {
         }])
     }
 
+    /// Traverses one mounted window's exact ancestry without subscribing to
+    /// tree snapshots or materializing any new layout.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_parent_chain(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Result<
+        Vec<incular_devtools_protocol::InspectorPathNode>,
+        incular_devtools_protocol::ErrorCode,
+    > {
+        self.devtools_inspect_mounted(window, id, |tree, element| {
+            tree.devtools_parent_chain(element)
+        })
+    }
+
+    /// Returns one mounted element's immediate inspector-visible children.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_inspector_children(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Result<Vec<incular_devtools_protocol::InspectorNode>, incular_devtools_protocol::ErrorCode>
+    {
+        self.devtools_inspect_mounted(window, id, |tree, element| {
+            tree.devtools_inspector_children(element)
+        })
+    }
+
+    #[cfg(feature = "devtools")]
+    fn devtools_inspect_mounted<T>(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+        inspect: impl FnOnce(
+            &incular_widgets::internal::WidgetTree,
+            incular_widgets::internal::ElementId,
+        ) -> Result<T, incular_devtools_protocol::ErrorCode>,
+    ) -> Result<T, incular_devtools_protocol::ErrorCode> {
+        use incular_devtools_protocol::ErrorCode;
+        let index = window
+            .index()
+            .checked_sub(1)
+            .and_then(|index| u32::try_from(index).ok())
+            .ok_or(ErrorCode::StaleId)?;
+        let generation = u32::try_from(window.generation()).map_err(|_| ErrorCode::StaleId)?;
+        let registry = self.registry.borrow();
+        let record = registry
+            .get(WindowId::from_parts(index, generation))
+            .ok_or(ErrorCode::StaleId)?;
+        let tree = record.runtime.tree();
+        let element = tree.devtools_resolve_id(id).ok_or(ErrorCode::StaleId)?;
+        inspect(tree, element)
+    }
+
     /// Returns curated details for a live DevTools element id, rejecting stale
     /// ids before touching the retained tree.
     #[cfg(feature = "devtools")]

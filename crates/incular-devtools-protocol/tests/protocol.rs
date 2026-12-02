@@ -323,7 +323,6 @@ fn older_peers_decode_without_new_fields() {
 
 #[test]
 fn protocol_four_property_editor_metadata_round_trips() {
-    assert_eq!(PROTOCOL_VERSION, 4);
     let property = DebugProperty {
         name: "mainAxisAlignment".into(),
         value: DebugValue::Enum("Start".into()),
@@ -442,4 +441,65 @@ fn memory_snapshot_adds_process_totals_and_owners_compatibly() {
         serde_json::from_str(r#"{"private_bytes": 7, "future_field": 1}"#).unwrap();
     assert_eq!(partial.private_bytes, 7);
     assert_eq!(partial.heap_live_bytes, None);
+}
+
+#[test]
+fn protocol_five_hierarchy_requests_and_payloads_round_trip() {
+    assert_eq!(PROTOCOL_VERSION, 5);
+    let window = DevWindowId::new(1, 1);
+    let node = InspectorNode {
+        id: DevWidgetId::new(4, 2),
+        type_name: "Text".into(),
+        key: None,
+        label: Some("b".into()),
+    };
+    for (body, result, method_name, result_name) in [
+        (
+            RequestMethod::GetParentChain {
+                window,
+                id: node.id,
+            },
+            ResponsePayload::ParentChain {
+                path: vec![InspectorPathNode {
+                    node: node.clone(),
+                    children: Vec::new(),
+                    child_index: None,
+                }],
+            },
+            "get_parent_chain",
+            "parent_chain",
+        ),
+        (
+            RequestMethod::GetChildren {
+                window,
+                id: node.id,
+            },
+            ResponsePayload::Children {
+                nodes: vec![node.clone()],
+            },
+            "get_children",
+            "children",
+        ),
+    ] {
+        for (message, wire_name) in [
+            (
+                Message::Request {
+                    request_id: 65,
+                    body,
+                },
+                method_name,
+            ),
+            (
+                Message::Response {
+                    request_id: 65,
+                    payload: Ok(result),
+                },
+                result_name,
+            ),
+        ] {
+            let json = serde_json::to_string(&message).unwrap();
+            assert!(json.contains(&format!("\"{wire_name}\"")), "{json}");
+            assert_eq!(serde_json::from_str::<Message>(&json).unwrap(), message);
+        }
+    }
 }

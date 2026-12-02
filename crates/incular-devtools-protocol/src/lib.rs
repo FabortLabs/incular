@@ -18,8 +18,9 @@ pub const MIN_SUPPORTED_PROTOCOL_VERSION: u32 = 1;
 /// `min`, `max`, `step`) and [`DebugOption::PerformanceOverlay`]; all additions
 /// decode with defaults on older peers. [`MemorySnapshot`] later gained process
 /// totals and per-owner buckets without a version change: they are optional
-/// fields an older peer omits or ignores.
-pub const PROTOCOL_VERSION: u32 = 4;
+/// fields an older peer omits or ignores. Protocol 5 adds on-demand widget
+/// ancestry and immediate-child inspection, without a tree subscription.
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// DevTools implementation version carried in the handshake for diagnostics.
 pub const DEVTOOLS_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -281,6 +282,26 @@ pub struct WidgetNode {
     /// Bumped whenever inspected configuration changes; deltas compare this
     /// instead of resending unchanged subtrees.
     pub revision: u64,
+}
+
+/// Compact identity and display data for a live widget in a hierarchy query.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectorNode {
+    pub id: DevWidgetId,
+    pub type_name: String,
+    pub key: Option<String>,
+    /// Short label for Text-like leaves (truncated; sensitive → redacted).
+    pub label: Option<String>,
+}
+
+/// One step on a root-to-selection path, including its direct siblings at
+/// the next depth so the client need not load their descendants.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectorPathNode {
+    pub node: InspectorNode,
+    pub children: Vec<InspectorNode>,
+    /// Index of the next step in `children`; absent at the selected node.
+    pub child_index: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -754,6 +775,16 @@ pub enum RequestMethod {
     GetWidgetTree {
         window: DevWindowId,
     },
+    /// Root-to-selection path over the actual retained element hierarchy.
+    GetParentChain {
+        window: DevWindowId,
+        id: DevWidgetId,
+    },
+    /// Immediate inspector-visible children in retained sibling order.
+    GetChildren {
+        window: DevWindowId,
+        id: DevWidgetId,
+    },
     GetNodeDetails {
         id: DevWidgetId,
     },
@@ -971,6 +1002,12 @@ pub enum ResponsePayload {
     WidgetTree {
         deltas: Vec<TreeDelta>,
         tree_revision: u64,
+    },
+    ParentChain {
+        path: Vec<InspectorPathNode>,
+    },
+    Children {
+        nodes: Vec<InspectorNode>,
     },
     NodeDetails(Box<NodeDetails>),
     RecordingStarted,

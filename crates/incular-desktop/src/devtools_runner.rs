@@ -322,6 +322,12 @@ impl DevToolsState {
                         Err(code) => Err(code),
                     }
                 }
+                RequestMethod::GetParentChain { window, id } => application
+                    .devtools_parent_chain(window, id)
+                    .map(|path| ResponsePayload::ParentChain { path }),
+                RequestMethod::GetChildren { window, id } => application
+                    .devtools_inspector_children(window, id)
+                    .map(|nodes| ResponsePayload::Children { nodes }),
                 RequestMethod::GetNodeDetails { id } => match application.devtools_node_details(id)
                 {
                     Ok(mut details) => {

@@ -8331,3 +8331,7 @@ packages/flutter/test/widgets/widget_inspector_test.dart	3401	setSelection clear
 packages/flutter/test/widgets/widget_inspector_test.dart	1818	defunct selection regression test	partial-match	upstream-widget-inspector-geometry.md#destroyed-candidates-and-deep-paint-paths
 packages/flutter/test/widgets/widget_inspector_test.dart	3246	inspector selection candidates are scoped to the active modal route	paired-match	upstream-widget-inspector-geometry.md#current-and-nested-modal-route-scopes
 packages/flutter/test/widgets/widget_inspector_test.dart	3317	inspector selection scopes to nested navigator inside overlay route	paired-match	upstream-widget-inspector-geometry.md#current-and-nested-modal-route-scopes
+packages/flutter/test/widgets/widget_inspector_test.dart	1862	getParentChain	paired-match	upstream-widget-inspector-geometry.md#mounted-element-paths-and-inspector-visible-children
+packages/flutter/test/widgets/widget_inspector_test.dart	1930	getChildren	paired-match	upstream-widget-inspector-geometry.md#mounted-element-paths-and-inspector-visible-children
+packages/flutter/test/widgets/widget_inspector_test.dart	3507	ext.flutter.inspector.getParentChain	paired-match	upstream-widget-inspector-geometry.md#mounted-element-paths-and-inspector-visible-children
+packages/flutter/test/widgets/widget_inspector_test.dart	3570	ext.flutter.inspector.getChildren	paired-match	upstream-widget-inspector-geometry.md#mounted-element-paths-and-inspector-visible-children

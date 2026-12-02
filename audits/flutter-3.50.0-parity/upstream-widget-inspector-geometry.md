@@ -129,3 +129,26 @@ its numeric route ID, prevents the outer popup's text from leaking
 into the nested candidate list.
 
 All nineteen focused desktop inspector checks passed.
+
+## Mounted element paths and inspector-visible children
+
+Four unchanged pinned Flutter checks passed: direct service queries
+(:1862, :1930), and the corresponding service-extension calls (:3507, :3570).
+The native fixture mounts Directionality and a Stack with ordered text
+children a/b/c, plus a disabled Column whose second child re-enables a
+visible widget. The ancestor query returns the actual path back to the
+window's root, raw immediate siblings at each step, the correct index for
+b, and no next index or children at the text leaf. The child query returns
+a/b/c and the promoted visible widget, and no implementation scaffolding.
+Both results resolve to the same retained identities.
+
+A desktop integration test sends both requests through the authenticated
+loopback WebSocket and real UI command pump; it verifies response
+correlation, path links, and scoped child order. Additional tests confirm
+window routing and stale ID rejection. Incular uses window-scoped
+generational IDs instead of Dart VM object-group handles. Queries only
+read the mounted tree; they do not schedule a frame or subscribe the
+caller to tree updates. This batch does not cover subtree serialization,
+creation-location metadata, or selection subscriptions.
+
+Focused checks: 23 desktop tests and 18 protocol tests passed.

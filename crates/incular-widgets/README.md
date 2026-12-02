@@ -569,3 +569,7 @@ and paint.
 Text fields can accept a borrowed formatter through `input_formatter`.
 Use a `static` formatter when multiple editors should share immutable
 configuration but keep separate controllers and selections.
+
+`DisableWidgetInspectorScope` hides implementation widgets from DevTools'
+detailed child query. Nest `EnableWidgetInspectorScope` to show user content
+again without affecting layout, painting, or input.
