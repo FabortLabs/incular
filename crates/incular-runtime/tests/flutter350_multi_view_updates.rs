@@ -160,7 +160,7 @@ fn independent_window_words_update_without_rebuilding_each_others_views() {
 }
 
 #[test]
-fn mounted_anchor_updates_each_side_but_unkeyed_outer_reparent_remounts_it() {
+fn mounted_anchor_updates_each_side_and_keeps_side_state_when_the_body_moves() {
     let body = Mounts::default();
     let side = Mounts::default();
     let wrap_body = Signal::new(false);
@@ -223,8 +223,8 @@ fn mounted_anchor_updates_each_side_but_unkeyed_outer_reparent_remounts_it() {
     rendered_word(&mut app, a, "Hello");
     let _ = app.take_native_window_commands();
     let c = app.auxiliary_window_ids(a)[0];
-    assert_ne!(c, b);
-    rendered_word(&mut app, c, "Hello");
+    assert_eq!(c, b);
+    rendered_word(&mut app, c, "Morgen");
     assert_eq!(body.borrow().len(), 2);
-    assert_eq!(side.borrow().len(), 3);
+    assert_eq!(side.borrow().len(), 2);
 }

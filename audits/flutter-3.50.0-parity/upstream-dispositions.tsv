@@ -8417,7 +8417,7 @@ packages/flutter/test/widgets/tree_shape_test.dart	512	Can move stuff out of a v
 packages/flutter/test/widgets/tree_shape_test.dart	570	Can move stuff out of a view that is going away, viewB -> ViewA	paired-mismatch	upstream-view-tree-shape.md#transferring-a-child-between-independent-windows
 packages/flutter/test/widgets/tree_shape_test.dart	828	RenderObjects are disposed when a view goes away from a ViewAnchor	paired-match	upstream-view-tree-shape.md#closing-anchored-and-explicit-views
 packages/flutter/test/widgets/tree_shape_test.dart	858	RenderObjects are disposed when a view goes away from a ViewCollection	paired-match	upstream-view-tree-shape.md#closing-anchored-and-explicit-views
-packages/flutter/test/widgets/tree_shape_test.dart	920	ViewAnchor with View can be wrapped and unwrapped	paired-mismatch	upstream-view-tree-shape.md#closing-anchored-and-explicit-views
+packages/flutter/test/widgets/tree_shape_test.dart	920	ViewAnchor with View can be wrapped and unwrapped	paired-match	upstream-view-tree-shape.md#reattaching-the-same-auxiliary-view-within-a-frame
 packages/flutter/test/widgets/tree_shape_test.dart	901	View can be wrapped and unwrapped	paired-match	upstream-view-tree-shape.md#implicit-view-identity-and-accessibility-under-wrappers
 packages/flutter/test/widgets/tree_shape_test.dart	942	Moving a View keeps its semantics tree stable	paired-mismatch	upstream-view-tree-shape.md#implicit-view-identity-and-accessibility-under-wrappers
 packages/flutter/test/widgets/view_test.dart	78	child of view finds view, parentPipelineOwner, mediaQuery	partial-match	upstream-view-tree-shape.md#view-scope-and-buildcontext-render-lookup

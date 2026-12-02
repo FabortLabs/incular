@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use incular_core::{Rect, Size};
+use incular_core::{IdGenerator, Rect, Size};
 use incular_platform::{WindowId, WindowOptions};
 use incular_widgets::{
     AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost, AuxiliaryViewRequest, View,
@@ -27,7 +27,7 @@ pub struct NativeAuxiliaryPlacement {
 pub(crate) fn default_auxiliary_view_host(
     manager: Option<&WindowManager>,
     owner: Option<WindowId>,
-) -> Option<Rc<dyn AuxiliaryViewHost>> {
+) -> Option<Rc<ApplicationAuxiliaryViewHost>> {
     if !cfg!(all(
         not(target_arch = "wasm32"),
         any(
@@ -51,10 +51,32 @@ pub(crate) struct ApplicationAuxiliaryViewHost {
     parent: WindowId,
     options: WindowOptions,
     windows: RefCell<BTreeMap<ViewId, AuxiliaryWindow>>,
+    frame_depth: Cell<usize>,
+    parked: RefCell<Vec<AuxiliaryViewHandle>>,
+}
+
+static NEXT_VIEW_LEASE: IdGenerator = IdGenerator::new();
+
+pub(crate) struct AuxiliaryViewFrame(Rc<ApplicationAuxiliaryViewHost>);
+
+impl Drop for AuxiliaryViewFrame {
+    fn drop(&mut self) {
+        let host = &self.0;
+        let depth = host.frame_depth.get() - 1;
+        host.frame_depth.set(depth);
+        if depth == 0 {
+            let discarded = std::mem::take(&mut *host.parked.borrow_mut());
+            for handle in discarded {
+                host.retire(handle);
+            }
+        }
+    }
 }
 
 struct AuxiliaryWindow {
     native: WindowHandle,
+    lease: u64,
+    parked: bool,
     view: ViewController,
     child: Rc<RefCell<Widget>>,
     revision: Rc<Cell<u64>>,
@@ -74,6 +96,32 @@ impl ApplicationAuxiliaryViewHost {
             parent,
             options,
             windows: RefCell::new(BTreeMap::new()),
+            frame_depth: Cell::new(0),
+            parked: RefCell::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn enter_frame(self: &Rc<Self>) -> AuxiliaryViewFrame {
+        self.frame_depth.set(self.frame_depth.get() + 1);
+        AuxiliaryViewFrame(self.clone())
+    }
+
+    fn retire(&self, handle: AuxiliaryViewHandle) {
+        let removed = {
+            let mut windows = self.windows.borrow_mut();
+            if windows
+                .get(&handle.view_id)
+                .is_some_and(|entry| entry.lease == handle.token)
+            {
+                windows.remove(&handle.view_id)
+            } else {
+                None
+            }
+        };
+        if let Some(window) = removed
+            && self.is_live_window(window.native.id())
+        {
+            let _ = window.native.close();
         }
     }
 
@@ -89,9 +137,7 @@ impl ApplicationAuxiliaryViewHost {
         if registry
             .slots
             .get(self.parent.index() as usize)
-            .is_some_and(|slot| {
-                slot.reserved && slot.generation == self.parent.generation()
-            })
+            .is_some_and(|slot| slot.reserved && slot.generation == self.parent.generation())
         {
             Ok(())
         } else {
@@ -102,9 +148,10 @@ impl ApplicationAuxiliaryViewHost {
     fn is_live_window(&self, id: WindowId) -> bool {
         self.manager.registry.upgrade().is_some_and(|registry| {
             registry.try_borrow().is_ok_and(|registry| {
-                registry.slots.get(id.index() as usize).is_some_and(|slot| {
-                    slot.reserved && slot.generation == id.generation()
-                })
+                registry
+                    .slots
+                    .get(id.index() as usize)
+                    .is_some_and(|slot| slot.reserved && slot.generation == id.generation())
             })
         })
     }
@@ -127,13 +174,40 @@ impl ApplicationAuxiliaryViewHost {
         controller: Option<&ViewController>,
     ) -> Result<AuxiliaryViewHandle, AuxiliaryViewError> {
         self.ensure_owner()?;
-        if self.windows.borrow().contains_key(&request.view_id) {
-            return Err(rejected("the same view is already attached"));
-        }
         if controller.is_some_and(|controller| controller.id() != request.view_id) {
             return Err(rejected(
                 "the request and view controller have different identities",
             ));
+        }
+        let existing = self.windows.borrow().get(&request.view_id).map(|window| {
+            (
+                AuxiliaryViewHandle {
+                    view_id: request.view_id,
+                    token: window.lease,
+                },
+                window.parked,
+                controller.is_some_and(|controller| window.view.same_view(controller)),
+            )
+        });
+        if let Some((old, parked, same_controller)) = existing {
+            if !parked {
+                return Err(rejected("the same view is already attached"));
+            }
+            if same_controller {
+                // A view that moves within this frame keeps its native root
+                // and mounted child state, but acquires a new owner lease.
+                self.update_window(old, request, controller, true)?;
+                let lease = NEXT_VIEW_LEASE.next();
+                let mut windows = self.windows.borrow_mut();
+                let window = windows.get_mut(&old.view_id).expect("updated view is live");
+                window.lease = lease;
+                window.parked = false;
+                return Ok(AuxiliaryViewHandle {
+                    view_id: old.view_id,
+                    token: lease,
+                });
+            }
+            self.retire(old);
         }
         let mut options = self.options.clone();
         let logical = request.metrics.logical_size();
@@ -172,11 +246,14 @@ impl ApplicationAuxiliaryViewHost {
             let record = registry.borrow_mut().take(native.id());
             if let Some(mut record) = record {
                 record.auxiliary_parent = Some(self.parent);
-                record.auxiliary_placement = request.positioner.map(|positioner| NativeAuxiliaryPlacement {
-                    owner: self.parent,
-                    anchor: request.anchor,
-                    positioner,
-                });
+                record.auxiliary_placement =
+                    request
+                        .positioner
+                        .map(|positioner| NativeAuxiliaryPlacement {
+                            owner: self.parent,
+                            anchor: request.anchor,
+                            positioner,
+                        });
                 record.runtime.bind_auxiliary_view(view.clone());
                 record.runtime.set_host_view_lifecycle(record.lifecycle);
                 registry.borrow_mut().restore(native.id(), record);
@@ -184,12 +261,14 @@ impl ApplicationAuxiliaryViewHost {
         }
         let result = AuxiliaryViewHandle {
             view_id: request.view_id,
-            token: window_token(native.id()),
+            token: NEXT_VIEW_LEASE.next(),
         };
         self.windows.borrow_mut().insert(
             request.view_id,
             AuxiliaryWindow {
                 native,
+                lease: result.token,
+                parked: false,
                 view,
                 child,
                 revision,
@@ -206,14 +285,16 @@ impl ApplicationAuxiliaryViewHost {
         handle: AuxiliaryViewHandle,
         request: AuxiliaryViewRequest,
         controller: Option<&ViewController>,
+        reclaiming: bool,
     ) -> Result<(), AuxiliaryViewError> {
         self.ensure_owner()?;
         let mut windows = self.windows.borrow_mut();
         let window = windows
             .get_mut(&handle.view_id)
             .filter(|window| {
-                window_token(window.native.id()) == handle.token
+                window.lease == handle.token
                     && handle.view_id == request.view_id
+                    && window.parked == reclaiming
             })
             .ok_or_else(|| rejected("the auxiliary window handle is stale"))?;
         if controller.is_some_and(|controller| !window.view.same_view(controller)) {
@@ -244,11 +325,13 @@ impl ApplicationAuxiliaryViewHost {
                 .map_err(rejected)?;
             window.title = request.title;
         }
-        let placement = request.positioner.map(|positioner| NativeAuxiliaryPlacement {
-            owner: self.parent,
-            anchor: request.anchor,
-            positioner,
-        });
+        let placement = request
+            .positioner
+            .map(|positioner| NativeAuxiliaryPlacement {
+                owner: self.parent,
+                anchor: request.anchor,
+                positioner,
+            });
         let placement_changed = self.manager.registry.upgrade().is_some_and(|registry| {
             let mut registry = registry.borrow_mut();
             let Some(slot) = registry.slots.get_mut(window.native.id().index() as usize) else {
@@ -298,7 +381,7 @@ impl AuxiliaryViewHost for ApplicationAuxiliaryViewHost {
         handle: AuxiliaryViewHandle,
         request: AuxiliaryViewRequest,
     ) -> Result<(), AuxiliaryViewError> {
-        self.update_window(handle, request, None)
+        self.update_window(handle, request, None, false)
     }
 
     fn create_attached(
@@ -315,19 +398,23 @@ impl AuxiliaryViewHost for ApplicationAuxiliaryViewHost {
         request: AuxiliaryViewRequest,
         controller: &ViewController,
     ) -> Result<(), AuxiliaryViewError> {
-        self.update_window(handle, request, Some(controller))
+        self.update_window(handle, request, Some(controller), false)
     }
 
     fn dispose(&self, handle: AuxiliaryViewHandle) {
+        if self.frame_depth.get() == 0 {
+            self.retire(handle);
+            return;
+        }
         let mut windows = self.windows.borrow_mut();
-        if windows
-            .get(&handle.view_id)
-            .is_some_and(|entry| window_token(entry.native.id()) == handle.token)
-            && let Some(window) = windows.remove(&handle.view_id)
+        if let Some(window) = windows.get_mut(&handle.view_id)
+            && window.lease == handle.token
+            && !window.parked
         {
-            if self.is_live_window(window.native.id()) {
-                let _ = window.native.close();
-            }
+            // A later layout step can encounter this same ViewController
+            // under a new anchor. Only unmatched releases retire at frame end.
+            window.parked = true;
+            self.parked.borrow_mut().push(handle);
         }
     }
 }
@@ -341,10 +428,6 @@ impl Drop for ApplicationAuxiliaryViewHost {
             }
         }
     }
-}
-
-fn window_token(id: WindowId) -> u64 {
-    (u64::from(id.generation()) << 32) | u64::from(id.index())
 }
 
 fn usable_size(size: Size) -> bool {

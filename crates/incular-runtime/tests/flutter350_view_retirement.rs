@@ -151,10 +151,12 @@ fn removing_one_explicit_native_window_disposes_only_its_content() {
 fn wrap_anchor_round_trip(keyed: bool) {
     let wrapped = Signal::new(false);
     let lifetimes = Rc::new(Lifetimes::default());
-    let anchor = Widget::from(ViewAnchor::with_view(
+    let anchor = ViewAnchor::with_view(
         side_view(observed(&lifetimes, YELLOW)),
         ColoredBox::empty(GREEN),
-    ));
+    );
+    let controller = anchor.controller();
+    let anchor = Widget::from(anchor);
     let anchor = if keyed {
         anchor.with_key(GlobalKey::new())
     } else {
@@ -173,11 +175,12 @@ fn wrap_anchor_round_trip(keyed: bool) {
     .unwrap();
     let parent = app.primary_window();
     assert!(contains(&frame(&mut app, parent), GREEN));
-    let [mut previous]: [WindowId; 1] = app.auxiliary_window_ids(parent).try_into().unwrap();
+    let [previous]: [WindowId; 1] = app.auxiliary_window_ids(parent).try_into().unwrap();
+    let mut lease = controller.active_handle().unwrap();
     assert!(contains(&frame(&mut app, previous), YELLOW));
     let _ = app.take_native_window_commands();
 
-    for (index, should_wrap) in [true, false].into_iter().enumerate() {
+    for should_wrap in [true, false] {
         wrapped.set(should_wrap);
         let root_paint = frame(&mut app, parent);
         assert!(contains(&root_paint, GREEN));
@@ -204,28 +207,62 @@ fn wrap_anchor_round_trip(keyed: bool) {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        if keyed {
-            assert_eq!(current, previous);
-            assert!(created.is_empty() && closed.is_empty());
-            assert_eq!(lifetimes.mounted.get(), 1);
-            assert_eq!(lifetimes.retired.get(), 0);
-        } else {
-            assert_ne!(current, previous);
-            assert_eq!(created, [current]);
-            assert_eq!(closed, [previous]);
-            assert_eq!(lifetimes.mounted.get(), index as u32 + 2);
-            assert_eq!(lifetimes.retired.get(), index as u32 + 1);
-        }
-        previous = current;
+        assert_eq!(current, previous);
+        assert!(created.is_empty() && closed.is_empty());
+        assert_eq!(lifetimes.mounted.get(), 1);
+        assert_eq!(lifetimes.retired.get(), 0);
+        let new_lease = controller.active_handle().unwrap();
+        assert_eq!(new_lease == lease, keyed);
+        lease = new_lease;
     }
 }
 
 #[test]
-fn an_unkeyed_anchor_reopens_its_side_when_wrapped_without_replacing_the_parent_window() {
+fn an_unkeyed_anchor_transfers_its_side_lease_without_reopening_the_window() {
     wrap_anchor_round_trip(false);
 }
 
 #[test]
 fn an_explicit_global_key_preserves_the_side_state_and_handle_through_root_wraps() {
     wrap_anchor_round_trip(true);
+}
+
+#[test]
+fn another_controller_cannot_inherit_a_parked_views_window_or_mounted_state() {
+    let replace = Signal::new(false);
+    let old_life = Rc::new(Lifetimes::default());
+    let new_life = Rc::new(Lifetimes::default());
+    let old = side_view(observed(&old_life, YELLOW));
+    let next = side_view(observed(&new_life, RED));
+    assert_eq!(old.data().id, next.data().id);
+    let mut app = Application::new({
+        let replace = replace.clone();
+        move |_| {
+            if replace.get() {
+                SizedBox::new()
+                    .child(ViewAnchor::with_view(
+                        next.clone(),
+                        ColoredBox::empty(GREEN),
+                    ))
+                    .into()
+            } else {
+                ViewAnchor::with_view(old.clone(), ColoredBox::empty(GREEN)).into()
+            }
+        }
+    })
+    .unwrap();
+    let primary = app.primary_window();
+    assert!(contains(&frame(&mut app, primary), GREEN));
+    let previous = app.auxiliary_window_ids(primary)[0];
+    assert!(contains(&frame(&mut app, previous), YELLOW));
+    let _ = app.take_native_window_commands();
+
+    replace.set(true);
+    assert!(contains(&frame(&mut app, primary), GREEN));
+    let _ = app.take_native_window_commands();
+    let [current]: [WindowId; 1] = app.auxiliary_window_ids(primary).try_into().unwrap();
+    assert_ne!(previous, current);
+    assert_eq!(old_life.retired.get(), 1);
+    assert!(contains(&frame(&mut app, current), RED));
+    assert_eq!(new_life.mounted.get(), 1);
 }

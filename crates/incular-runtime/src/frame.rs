@@ -513,6 +513,7 @@ pub struct Runtime {
     pub(crate) window_id: Option<WindowId>,
     pub(crate) window_scope: TaskScope,
     pub(crate) window_manager: Option<WindowManager>,
+    default_auxiliary_host: Option<Rc<crate::auxiliary_view_host::ApplicationAuxiliaryViewHost>>,
     /// Stable driver identity shared with outlet ownership claims: the id
     /// names this runtime in [`OutletError`](super::route_outlet::OutletError)s,
     /// while the shared ownership doubles as a liveness token — dropping
@@ -703,10 +704,11 @@ impl Runtime {
         tree.install_host_view(window_id.map(|window| {
             (host_view_id(window), incular_widgets::ViewLifecycle::Creating)
         }));
-        tree.install_auxiliary_view_host(crate::auxiliary_view_host::default_auxiliary_view_host(
+        let default_auxiliary_host = crate::auxiliary_view_host::default_auxiliary_view_host(
             window_manager.as_ref(),
             window_id,
-        ));
+        );
+        tree.install_auxiliary_view_host(default_auxiliary_host.clone().map(|host| host as _));
         tree.install_window_scope(None);
         tree.install_visual_update_notifier(scheduler.borrow().visual_update_notifier());
         let application_locale = incular_platform::ApplicationLocale::default();
@@ -907,6 +909,7 @@ impl Runtime {
             window_id,
             window_scope,
             window_manager,
+            default_auxiliary_host,
             driver_domain: Rc::new(RUNTIME_SEQUENCE.next()),
         };
         // Focus nodes live outside the retained tree so they may be shared by
@@ -924,10 +927,12 @@ impl Runtime {
     }
 
     pub(crate) fn refresh_default_auxiliary_view_host(&mut self) {
-        self.tree.install_auxiliary_view_host(crate::auxiliary_view_host::default_auxiliary_view_host(
+        let host = crate::auxiliary_view_host::default_auxiliary_view_host(
             self.window_manager.as_ref(),
             self.window_id,
-        ));
+        );
+        self.tree.install_auxiliary_view_host(host.clone().map(|host| host as _));
+        self.default_auxiliary_host = host;
     }
 
     pub(crate) fn bind_auxiliary_view(&mut self, controller: incular_widgets::ViewController) {
@@ -7201,6 +7206,10 @@ impl Runtime {
         self.flush_text_editing_callback_errors();
         let runtime_messages = message_span.elapsed_us();
         drop(message_guard);
+        let _auxiliary_views = self
+            .default_auxiliary_host
+            .as_ref()
+            .map(|host| host.enter_frame());
         let before = self.tree.diagnostics();
         let build_guard =
             tracing::info_span!("incular.build", elements_updated = tracing::field::Empty,)

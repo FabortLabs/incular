@@ -168,3 +168,28 @@ GlyphRun output, mounted render text or per-window semantics.
 These are paired differences. The three native update tests and four
 adjacent retirement tests passed. No production code changed in this
 batch.
+
+## Reattaching the same auxiliary view within a frame
+
+The initial unkeyed reparent result above has been fixed for the default
+application host. During the owning window's build and layout, a released
+side view is parked until the frame exits. A new anchor can reclaim it only
+with the identical ViewController. The underlying native window, active view
+controller, mounted content and paint survive; a new lease invalidates the
+old anchor's handle. A real removal closes the old window at frame exit.
+A different controller with the same nominal ID gets fresh state and a
+different native window. Custom hosts and out-of-frame releases retain
+their existing immediate behavior.
+
+For `tree_shape_test.dart:920`, wrapping and then unwrapping the unkeyed
+anchor now keeps the same native side window and subtree on each step.
+Neither step submits a native create or close, and the old mounted content
+does not drop. This changes that comparison to a match. The explicit-key
+control remains stable without renewing its lease.
+
+For `multi_view_tree_updates_test.dart:92`, the unkeyed outer move now
+resets the local body to Hello and preserves Morgen in the side, as
+Flutter does. This original remains a paired mismatch at its earlier
+ViewCollection step: replacing the auxiliary content's local ancestor
+is not the same operation as wrapping an independent ViewCollection node,
+and the locally keyed content still remounts there.
