@@ -33,6 +33,12 @@ pub struct ElementAddress {
     pub(super) element: ElementId,
 }
 
+impl ElementAddress {
+    pub(crate) fn element_in(self, tree: &WidgetTree) -> Option<ElementId> {
+        (self.tree == tree.tree_id()).then_some(self.element)
+    }
+}
+
 /// Why a retained element does not currently expose a render object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ElementRenderLookupError {

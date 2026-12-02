@@ -11,9 +11,9 @@ use incular_animation::{AnimationController, AnimationStatus, Curve};
 use incular_config::{Alignment, AlignmentGeometry, Clip, Constraints, TextDirection};
 use incular_core::{Offset, Size};
 
-use crate::{BuildContext, Widget};
 use crate::custom_layout::{ChildSizedLayout, CustomLayoutDelegate};
-use crate::tree::{RetainedState, WidgetKind};
+use crate::tree::{ElementAddress, RetainedState, WidgetKind, WidgetTree};
+use crate::{BuildContext, Widget};
 
 /// Flutter's `AnimatedSize`: when the child's size changes, this widget's
 /// size animates from its current size to the child's over `duration`,
@@ -81,6 +81,30 @@ impl AnimatedSize {
         self
     }
 
+    /// Reads the current layout phase and running-animation status of a
+    /// mounted AnimatedSize. This does not schedule layout or a tick.
+    /// Returns `None` for another tree, other widgets, stale addresses,
+    /// and mounts not yet built.
+    #[must_use]
+    pub fn mounted_status(
+        tree: &WidgetTree,
+        address: ElementAddress,
+    ) -> Option<AnimatedSizeStatus> {
+        let element = address.element_in(tree)?;
+        let WidgetKind::LayoutBuilder {
+            retained: Some(slot),
+            ..
+        } = tree.element_widget(element)?.kind()
+        else {
+            return None;
+        };
+        let state = slot.mounted::<SizeState>()?;
+        Some(AnimatedSizeStatus {
+            phase: state.phase.get(),
+            is_animating: state.controller.is_animating(),
+        })
+    }
+
     /// Called when a size animation completes.
     #[must_use]
     pub fn on_end(mut self, callback: impl Fn() + 'static) -> Self {
@@ -91,7 +115,7 @@ impl AnimatedSize {
 
 /// Flutter's `RenderAnimatedSizeState`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
+pub enum AnimatedSizePhase {
     /// No child size measured yet.
     Start,
     /// The child's size has not changed since the last layout.
@@ -103,10 +127,17 @@ enum Phase {
     Unstable,
 }
 
+/// Read-only information from the measured size animation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnimatedSizeStatus {
+    pub phase: AnimatedSizePhase,
+    pub is_animating: bool,
+}
+
 struct SizeState {
     config: RefCell<Option<Rc<AnimatedSize>>>,
     controller: AnimationController,
-    phase: Cell<Phase>,
+    phase: Cell<AnimatedSizePhase>,
     begin: Cell<Size>,
     end: Cell<Size>,
     /// The size laid out last, Flutter's `_currentSize`.
@@ -167,17 +198,17 @@ impl SizeState {
     fn child_laid_out(&self, child: Size) {
         let end = self.end.get();
         match self.phase.get() {
-            Phase::Start => {
+            AnimatedSizePhase::Start => {
                 self.begin.set(child);
                 self.end.set(child);
-                self.phase.set(Phase::Stable);
+                self.phase.set(AnimatedSizePhase::Stable);
             }
-            Phase::Stable => {
+            AnimatedSizePhase::Stable => {
                 if end != child {
                     self.begin.set(self.current.get());
                     self.end.set(child);
                     self.restart();
-                    self.phase.set(Phase::Changed);
+                    self.phase.set(AnimatedSizePhase::Changed);
                 } else if self.controller.value() >= self.controller.bounds().1 {
                     // The animation finished: reset the target sizes.
                     self.begin.set(child);
@@ -186,27 +217,27 @@ impl SizeState {
                     self.controller.forward_on_next_tick();
                 }
             }
-            Phase::Changed => {
+            AnimatedSizePhase::Changed => {
                 if end != child {
                     self.begin.set(child);
                     self.end.set(child);
                     self.restart();
-                    self.phase.set(Phase::Unstable);
+                    self.phase.set(AnimatedSizePhase::Unstable);
                 } else {
-                    self.phase.set(Phase::Stable);
+                    self.phase.set(AnimatedSizePhase::Stable);
                     if !self.controller.is_active() {
                         self.controller.forward_on_next_tick();
                     }
                 }
             }
-            Phase::Unstable => {
+            AnimatedSizePhase::Unstable => {
                 if end != child {
                     self.begin.set(child);
                     self.end.set(child);
                     self.restart();
                 } else {
                     self.controller.stop();
-                    self.phase.set(Phase::Stable);
+                    self.phase.set(AnimatedSizePhase::Stable);
                 }
             }
         }
@@ -232,7 +263,7 @@ impl SizeState {
             self.begin.set(smallest);
             self.end.set(smallest);
             self.current.set(smallest);
-            self.phase.set(Phase::Start);
+            self.phase.set(AnimatedSizePhase::Start);
             return (smallest, Offset::ZERO);
         }
         self.child_laid_out(child);
@@ -290,7 +321,7 @@ impl From<AnimatedSize> for Widget {
                     SizeState {
                         config: RefCell::new(None),
                         controller,
-                        phase: Cell::new(Phase::Start),
+                        phase: Cell::new(AnimatedSizePhase::Start),
                         begin: Cell::new(Size::ZERO),
                         end: Cell::new(Size::ZERO),
                         current: Cell::new(Size::ZERO),

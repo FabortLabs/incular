@@ -3,7 +3,7 @@ use incular_config::Constraints;
 use incular_core::{Color, Size};
 use incular_rendering::PaintCommand;
 use incular_widgets::{
-    AnimatedSize, SizedBox, Text, TextDirection, Widget,
+    AnimatedSize, AnimatedSizePhase, AnimatedSizeStatus, SizedBox, Text, TextDirection, Widget,
     internal::{ElementId, WidgetTree},
 };
 use std::{
@@ -138,6 +138,13 @@ fn unchanged_size_has_no_activation_or_completion_over_twenty_frames() {
     for i in 1..=20 {
         let start = 100 + 10 * i;
         assert_eq!(probe.frame(start), Size::new(100., 100.));
+        assert_eq!(
+            size_status(&probe.tree, probe.root),
+            Some(AnimatedSizeStatus {
+                phase: AnimatedSizePhase::Stable,
+                is_animating: false
+            }),
+        );
         assert!(
             !probe
                 .tree
@@ -412,26 +419,28 @@ fn unstable_child_is_followed_each_frame_then_size_animates_again() {
         tree.update_compositor(epoch + Duration::from_millis(millis))
             .unwrap();
         tree.layout(Constraints::tight(LARGE)).unwrap();
-        tree.element_bounds(tree.element_with_key(&key).unwrap())
-            .unwrap()
-            .size
+        let id = tree.element_with_key(&key).unwrap();
+        let size = tree.element_bounds(id).unwrap().size;
+        let phase = size_status(tree, id).unwrap().phase;
+        (size, phase)
     };
-    assert_eq!(frame(&mut tree, 0), Size::new(100., 100.));
+    use AnimatedSizePhase::{Changed, Stable, Unstable};
+    assert_eq!(frame(&mut tree, 0), (Size::new(100., 100.), Stable));
     tree.update(root, build(200., 100)).unwrap();
-    assert_eq!(frame(&mut tree, 1_000), Size::new(100., 100.));
+    assert_eq!(frame(&mut tree, 1_000), (Size::new(100., 100.), Stable));
     frame(&mut tree, 1_000);
-    frame(&mut tree, 1_001);
-    assert_eq!(frame(&mut tree, 1_050), Size::new(150., 150.));
-    assert_eq!(frame(&mut tree, 1_100), Size::new(200., 200.));
-    assert_eq!(frame(&mut tree, 1_150), Size::new(200., 200.));
+    assert_eq!(frame(&mut tree, 1_001).1, Changed);
+    assert_eq!(frame(&mut tree, 1_050), (Size::new(150., 150.), Unstable));
+    assert_eq!(frame(&mut tree, 1_100), (Size::new(200., 200.), Unstable));
+    assert_eq!(frame(&mut tree, 1_150), (Size::new(200., 200.), Stable));
 
     tree.update(root, build(100., 1)).unwrap();
-    assert_eq!(frame(&mut tree, 1_200), Size::new(200., 200.));
+    assert_eq!(frame(&mut tree, 1_200), (Size::new(200., 200.), Stable));
     frame(&mut tree, 1_200);
+    assert_eq!(frame(&mut tree, 1_201).1, Changed);
     frame(&mut tree, 1_201);
-    frame(&mut tree, 1_201);
-    assert_eq!(frame(&mut tree, 1_301), Size::new(150., 150.));
-    assert_eq!(frame(&mut tree, 1_401), Size::new(100., 100.));
+    assert_eq!(frame(&mut tree, 1_301), (Size::new(150., 150.), Stable));
+    assert_eq!(frame(&mut tree, 1_401), (Size::new(100., 100.), Stable));
 }
 
 #[test]
@@ -613,4 +622,23 @@ fn dropping_the_tree_also_disposes_the_mounted_controller() {
         animated_size_controller(&tree, root)
     };
     assert!(controller.is_disposed());
+}
+
+fn size_status(tree: &WidgetTree, element: ElementId) -> Option<AnimatedSizeStatus> {
+    AnimatedSize::mounted_status(tree, tree.element_address(element)?)
+}
+
+#[test]
+fn mounted_size_status_rejects_foreign_and_retired_addresses() {
+    let mut first = Fixture::new(100., Constraints::loose(LARGE));
+    let second = Fixture::new(80., Constraints::loose(LARGE));
+    let current = first.tree.element_address(first.root).unwrap();
+    let foreign = second.tree.element_address(second.root).unwrap();
+    assert!(AnimatedSize::mounted_status(&first.tree, current).is_some());
+    assert!(AnimatedSize::mounted_status(&first.tree, foreign).is_none());
+    let other = first.tree.mount(SizedBox::square(20.).into()).unwrap();
+    first.tree.layout(first.constraints).unwrap();
+    let other = first.tree.element_address(other).unwrap();
+    assert!(AnimatedSize::mounted_status(&first.tree, other).is_none());
+    assert!(AnimatedSize::mounted_status(&first.tree, current).is_none());
 }

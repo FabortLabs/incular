@@ -11,9 +11,9 @@ Pinned Flutter 3.50.0 `ab2912035e`; unchanged Incular production `c647cb85`.
   animated layout in ClipRect regardless of child overflow.
   onEnd fires once per completed run (:83), tight dimensions
   clamp (:129), and a text child at zero size works (:491).
-  The 20-frame idle check (:276) matches public size/ticker behavior
-  but not Flutter's private phase enum. See
-  `flutter350_animated_size_upstream_parity`.
+  The 20-frame idle check (:276) now compares the actual stable phase
+  as well as dimensions and ticker inactivity. See the
+  [mounted size phase](upstream-animated-size-lifecycle.md#observing-the-mounted-size-phase).
 - Three original SizedOverflowBox cases pass. Absolute RTL
   alignment matches (:115); explicit resolution of directional
   alignment (:142) and a zero-area adapter (:169) are partial.

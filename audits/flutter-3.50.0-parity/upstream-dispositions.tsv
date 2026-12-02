@@ -414,7 +414,7 @@ packages/flutter/test/painting/box_decoration_test.dart	187	BoxDecorations with 
 packages/flutter/test/widgets/animated_size_test.dart	20	animates forwards then backwards with stable-sized children	paired-match	upstream-animated-size-overflow-controller-and-navigation.md#current-animatedsize-clipping
 packages/flutter/test/widgets/animated_size_test.dart	83	calls onEnd when animation is completed	paired-match	upstream-animated-size-overflow-controller-and-navigation.md
 packages/flutter/test/widgets/animated_size_test.dart	129	clamps animated size to constraints	paired-match	upstream-animated-size-overflow-controller-and-navigation.md
-packages/flutter/test/widgets/animated_size_test.dart	276	does not run animation unnecessarily	partial-match	upstream-animated-size-overflow-controller-and-navigation.md
+packages/flutter/test/widgets/animated_size_test.dart	276	does not run animation unnecessarily	paired-match	upstream-animated-size-lifecycle.md#observing-the-mounted-size-phase
 packages/flutter/test/widgets/animated_size_test.dart	491	AnimatedSize does not crash at zero size	paired-match	upstream-animated-size-overflow-controller-and-navigation.md
 packages/flutter/test/widgets/overflow_box_test.dart	115	SizedOverflowBox alignment	paired-match	upstream-sized-overflow-retained.md
 packages/flutter/test/widgets/overflow_box_test.dart	142	SizedOverflowBox alignment (direction-sensitive)	paired-match	upstream-sized-overflow-retained.md
@@ -3639,7 +3639,7 @@ packages/flutter/test/widgets/animated_container_test.dart	345	AnimatedContainer
 packages/flutter/test/widgets/animated_container_test.dart	363	AnimatedContainer does not crash at zero area	paired-match	upstream-animated-container.md
 packages/flutter/test/widgets/animated_size_test.dart	296	can set and update clipBehavior	paired-match	upstream-animated-size-intrinsic-direction.md
 packages/flutter/test/widgets/animated_size_test.dart	324	works wrapped in IntrinsicHeight and Wrap	paired-match	upstream-animated-size-intrinsic-direction.md
-packages/flutter/test/widgets/animated_size_test.dart	166	tracks unstable child, then resumes animation when child stabilizes	partial-match	upstream-animated-size-lifecycle.md
+packages/flutter/test/widgets/animated_size_test.dart	166	tracks unstable child, then resumes animation when child stabilizes	paired-match	upstream-animated-size-lifecycle.md#observing-the-mounted-size-phase
 packages/flutter/test/widgets/animated_size_test.dart	251	resyncs its animation controller	paired-match	upstream-animated-size-lifecycle.md
 packages/flutter/test/widgets/animated_size_test.dart	386	re-attach with interrupted animation	paired-match	upstream-animated-size-lifecycle.md
 packages/flutter/test/widgets/animated_size_test.dart	456	disposes animation and controller	partial-match	upstream-animated-size-lifecycle.md

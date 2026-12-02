@@ -5,10 +5,17 @@ continues a width-only change to 150×100 at 100 ms and preserves the ongoing
 100→150 animation and node identity when a globally keyed subtree moves
 between siblings. Those two are paired.
 
-The visible part of Flutter's unstable-child sequence also matches at the
-same clock samples: hard-follow the changing child to 150 and 200, remain
-at 200 while stable, then animate a sudden smaller child via 150 to 100.
-Flutter's test also inspects internal phase names; that part stays partial.
+## Observing the mounted size phase
+
+The exact unstable-child (:166) and idle-child (:276) originals pass.
+The native mounted inspector now reads the real retained size phase.
+At the same logical clock samples as Flutter, the resumed tween visits
+Stable → Changed → Unstable, hard-follows the child through 150 and
+200, settles to Stable at 200, then moves from Changed to Stable while
+animating a sudden smaller child via 150 to 100. The idle control stays
+Stable and not animating for every one of 20 samples. Inspection
+does not create a ticker, and rejects foreign-tree and retired
+addresses instead of reading a new element with the same slot number.
 
 Unmount previously left a controller live if an inspector or another
 descriptor held a handle. It now explicitly disposes the controller, confirms
@@ -18,4 +25,4 @@ failed before the fix. The original Dart controller diagnostic is partial:
 the native curve is a value, not a second inspectable animation object,
 and the duplicate-disposal wording is checked without the Dart object dump.
 
-All 16 tests in the named native target passed.
+All 24 focused native AnimatedSize tests passed.

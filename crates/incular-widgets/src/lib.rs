@@ -190,7 +190,7 @@ pub use advanced_slivers::{
     TreeSliverIndentation, TreeSliverNode, TreeSliverNodeId,
 };
 pub use animated_cross_fade::{AnimatedCrossFade, AnimatedCrossFadeBuilder, CrossFadeState};
-pub use animated_size::AnimatedSize;
+pub use animated_size::{AnimatedSize, AnimatedSizePhase, AnimatedSizeStatus};
 pub use animated_switcher::{
     AnimatedSwitcher, AnimatedSwitcherAnimatedTransitionBuilder, AnimatedSwitcherLayoutBuilder,
     AnimatedSwitcherTransitionBuilder,
