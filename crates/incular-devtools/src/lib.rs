@@ -28,6 +28,8 @@ pub mod preview_reload;
 pub mod preview_source_scaffold;
 #[cfg(feature = "preview-watch")]
 pub mod preview_watcher;
+#[cfg(feature = "preview-watch")]
+mod preview_workspace_topology;
 pub mod session;
 
 pub use preview_preferences::PreviewPreferences;

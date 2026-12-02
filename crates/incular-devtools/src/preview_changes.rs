@@ -9,6 +9,9 @@ use std::{
 
 use tokio::sync::watch;
 
+#[cfg(feature = "preview-watch")]
+use crate::preview_workspace_topology::WorkspaceTopology;
+
 /// One preview invalidation delivered by a host file watcher.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PreviewChange {
@@ -35,6 +38,8 @@ pub(crate) struct PreviewChangeScope {
     sources: BTreeSet<PathBuf>,
     source_dirs: BTreeSet<PathBuf>,
     excluded: BTreeSet<PathBuf>,
+    #[cfg(feature = "preview-watch")]
+    workspace_topology: WorkspaceTopology,
 }
 
 impl PreviewChangeRouter {
@@ -87,6 +92,14 @@ impl PreviewChangeRouter {
         self.scope.subscribe()
     }
 
+    #[cfg(all(feature = "preview-watch", feature = "preview-discovery"))]
+    pub(crate) fn track_workspace_members(&mut self) -> io::Result<()> {
+        self.configure(|scope| {
+            scope.workspace_topology = WorkspaceTopology::read(&scope.root)?;
+            Ok(())
+        })
+    }
+
     /// Registers a source context for a custom Cargo target directory.
     pub fn include_source_directory(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
         self.include_source_directories(std::iter::once(path))
@@ -128,7 +141,8 @@ impl PreviewChangeRouter {
 
     /// Maps an event into the corresponding invalidation. Relative paths are
     /// interpreted from the workspace root. The router and watcher use the
-    /// same lexical path namespace without resolving symlinks on each event.
+    /// same lexical path namespace without canonicalizing ordinary source
+    /// events. A new workspace candidate is checked for linked paths.
     #[must_use]
     pub fn route(&self, path: impl AsRef<Path>) -> Option<PreviewChange> {
         self.scope.borrow().route(path)
@@ -162,6 +176,8 @@ impl PreviewChangeScope {
             sources: BTreeSet::new(),
             source_dirs: BTreeSet::new(),
             excluded: BTreeSet::from([Self::absolute(&cwd, scaffold)?]),
+            #[cfg(feature = "preview-watch")]
+            workspace_topology: WorkspaceTopology::default(),
         };
         for manifest in std::iter::once(Ok(root_manifest))
             .chain(members.iter().map(|path| Self::absolute(&cwd, path)))
@@ -195,19 +211,154 @@ impl PreviewChangeScope {
         if self.manifests.contains(&path) {
             return Some(PreviewChange::Manifest(path));
         }
+        let rust_source = path.extension().is_some_and(|extension| extension == "rs");
         if self.sources.contains(&path)
-            || path.extension().is_some_and(|extension| extension == "rs")
-                && self.source_dirs.iter().any(|dir| path.starts_with(dir))
+            || rust_source && self.source_dirs.iter().any(|dir| path.starts_with(dir))
         {
             return Some(PreviewChange::Source(path));
         }
+        #[cfg(feature = "preview-watch")]
+        if self.is_workspace_candidate_event(&path, rust_source) {
+            return Some(PreviewChange::Manifest(self.root.join("Cargo.toml")));
+        }
         None
+    }
+
+    #[cfg(feature = "preview-watch")]
+    fn is_workspace_candidate_event(&self, path: &Path, rust_source: bool) -> bool {
+        let Some(parent) = path
+            .parent()
+            .filter(|parent| parent.starts_with(&self.root))
+        else {
+            return false;
+        };
+        if path.file_name().is_some_and(|name| name == "Cargo.toml") {
+            return self.workspace_topology.matches_package(&self.root, parent)
+                && !self.has_link_in_workspace_path(path);
+        }
+
+        // Some generators write a manifest before a library exists. The
+        // first Cargo lookup can legitimately fail; a later source create
+        // in that unregistered candidate is also a metadata retry signal.
+        rust_source && self.inside_pending_package(parent) && !self.has_link_in_workspace_path(path)
+    }
+
+    #[cfg(feature = "preview-watch")]
+    fn inside_pending_package(&self, path: &Path) -> bool {
+        path.ancestors()
+            .take_while(|directory| *directory != self.root)
+            .any(|directory| {
+                let manifest = directory.join("Cargo.toml");
+                self.workspace_topology
+                    .matches_package(&self.root, directory)
+                    && !self.manifests.contains(&manifest)
+                    && std::fs::symlink_metadata(&manifest).is_ok_and(|metadata| metadata.is_file())
+            })
     }
 
     #[cfg(feature = "preview-watch")]
     pub(crate) fn is_source_directory(&self, path: &Path) -> bool {
         self.source_dirs.iter().any(|dir| path.starts_with(dir))
             && !self.excluded.iter().any(|dir| path.starts_with(dir))
+    }
+
+    #[cfg(feature = "preview-watch")]
+    fn has_link_in_workspace_path(&self, path: &Path) -> bool {
+        path.ancestors()
+            .take_while(|ancestor| *ancestor != self.root)
+            .any(|ancestor| {
+                std::fs::symlink_metadata(ancestor).is_ok_and(|metadata| metadata.is_symlink())
+            })
+    }
+
+    #[cfg(feature = "preview-watch")]
+    pub(crate) fn source_roots(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.source_dirs
+            .iter()
+            .filter(|path| self.is_source_directory(path))
+            .cloned()
+    }
+
+    /// A moved directory may have arrived with a complete package and no
+    /// individual create events for its children. Look only in that subtree.
+    #[cfg(feature = "preview-watch")]
+    pub(crate) fn moved_workspace_package(&self, path: &Path) -> io::Result<Option<PreviewChange>> {
+        use std::fs;
+
+        let excluded = |path: &Path| self.excluded.iter().any(|dir| path.starts_with(dir));
+        if !path.starts_with(&self.root) || excluded(path) {
+            return Ok(None);
+        }
+        let changed = || PreviewChange::Manifest(self.root.join("Cargo.toml"));
+        if path
+            .parent()
+            .is_some_and(|parent| self.inside_pending_package(parent))
+            && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+            && !self.has_link_in_workspace_path(path)
+        {
+            // A newly created source directory may already contain its
+            // library, before a recursive backend can watch individual files.
+            return Ok(Some(changed()));
+        }
+        if !self
+            .workspace_topology
+            .could_contain_package(&self.root, path)
+            || self.has_link_in_workspace_path(path)
+        {
+            return Ok(None);
+        }
+        if !path.exists() {
+            // A removed/moved-out tree has no manifest left to read.
+            return Ok(self
+                .manifests
+                .iter()
+                .any(|manifest| {
+                    manifest.starts_with(path)
+                        && manifest.parent().is_some_and(|parent| {
+                            self.workspace_topology.matches_package(&self.root, parent)
+                        })
+                })
+                .then(changed));
+        }
+
+        let mut dirs = vec![path.to_owned()];
+        while let Some(directory) = dirs.pop() {
+            if excluded(&directory)
+                || !self
+                    .workspace_topology
+                    .could_contain_package(&self.root, &directory)
+            {
+                continue;
+            }
+            let entries = match fs::symlink_metadata(&directory) {
+                Ok(metadata) if metadata.is_dir() => fs::read_dir(&directory),
+                Ok(_) => continue,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            let manifest = directory.join("Cargo.toml");
+            if !self.manifests.contains(&manifest)
+                && self
+                    .workspace_topology
+                    .matches_package(&self.root, &directory)
+                && fs::symlink_metadata(&manifest).is_ok_and(|metadata| metadata.is_file())
+            {
+                return Ok(Some(changed()));
+            }
+            match entries {
+                Ok(entries) => {
+                    for entry in entries {
+                        let entry = entry?;
+                        if entry.file_type()?.is_dir() {
+                            dirs.push(entry.path());
+                        }
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
     }
 
     #[cfg(feature = "preview-watch")]
@@ -235,9 +386,16 @@ impl PreviewChangeScope {
                 register_parent(&mut plan, file);
             }
         }
-        for root in &self.source_dirs {
-            let mut directories = vec![root.clone()];
-            while let Some(path) = directories.pop() {
+        let source_roots = self.source_dirs.iter().map(|path| (path, None));
+        let topology_roots = self
+            .workspace_topology
+            .watch_roots
+            .iter()
+            .filter(|path| !self.has_link_in_workspace_path(path))
+            .map(|path| (path, self.workspace_topology.depth_limit()));
+        for (root, limit) in source_roots.chain(topology_roots) {
+            let mut directories = vec![(root.clone(), limit)];
+            while let Some((path, limit)) = directories.pop() {
                 if self
                     .excluded
                     .iter()
@@ -245,6 +403,26 @@ impl PreviewChangeScope {
                 {
                     continue;
                 }
+                let remaining = if let Some(limit) = limit {
+                    let relative = path
+                        .strip_prefix(&self.root)
+                        .expect("topology is inside the workspace");
+                    let depth = relative.components().count();
+                    let package = self.workspace_topology.matches_package(&self.root, &path);
+                    if depth > limit || (depth == limit && !package) {
+                        continue;
+                    }
+                    // A new candidate can receive a manifest and source in
+                    // either order. Temporarily watch it recursively. Once
+                    // Cargo registers it, the ordinary source scopes take over.
+                    if package && !self.manifests.contains(&path.join("Cargo.toml")) {
+                        None
+                    } else {
+                        Some(limit - depth)
+                    }
+                } else {
+                    None
+                };
                 match fs::symlink_metadata(&path) {
                     Ok(metadata) if !metadata.is_dir() => continue,
                     Ok(_) => {}
@@ -254,22 +432,28 @@ impl PreviewChangeScope {
                     }
                     Err(error) => return Err(error),
                 }
-                if self
-                    .excluded
-                    .iter()
-                    .any(|excluded| excluded.starts_with(&path))
-                {
-                    // A recursive watch cannot exclude any descendants.
-                    // Only branch where necessary to avoid generated trees.
-                    plan.entry(path.clone()).or_insert(false);
-                    for entry in fs::read_dir(path)? {
-                        let entry = entry?;
-                        if entry.file_type()?.is_dir() {
-                            directories.push(entry.path());
-                        }
-                    }
-                } else {
+                // Constrain fixed-depth glob hints to their candidate depths.
+                // A truly recursive watch still has to branch around excluded
+                // output, packages' target directories, and git internals.
+                let branch = remaining.is_some()
+                    || self
+                        .excluded
+                        .iter()
+                        .any(|excluded| excluded.starts_with(&path));
+                if !branch {
                     plan.insert(path, true);
+                    continue;
+                }
+                plan.entry(path.clone()).or_insert(false);
+                if remaining == Some(0) {
+                    continue;
+                }
+                for entry in fs::read_dir(&path)? {
+                    let entry = entry?;
+                    if entry.file_type()?.is_dir() {
+                        let child_limit = remaining.and(limit);
+                        directories.push((entry.path(), child_limit));
+                    }
                 }
             }
         }

@@ -143,8 +143,7 @@ impl PreviewWatcher {
                     | EventKind::Modify(ModifyKind::Name(_))
             ) {
                 let changed = if self.refresh_scope()? {
-                    self.refresh_source_directories()?;
-                    true
+                    self.refresh_source_directories()?
                 } else {
                     let mut changed = false;
                     for path in &event.paths {
@@ -152,6 +151,16 @@ impl PreviewWatcher {
                     }
                     changed
                 };
+                // Install any newly required watches before looking for
+                // complete packages, so a manifest written between these
+                // operations is either observed here or queued by the OS.
+                for path in &event.paths {
+                    if let Some(change) = self.scope.moved_workspace_package(path)?
+                        && !self.pending.contains(&change)
+                    {
+                        self.pending.push_back(change);
+                    }
+                }
                 if changed {
                     // Recursive backends may report only the directory for
                     // a subtree move, leaving no events for its source files.
@@ -185,15 +194,15 @@ impl PreviewWatcher {
         Ok(())
     }
 
-    fn refresh_source_directories(&mut self) -> io::Result<()> {
-        let stack = self
-            .installed
-            .iter()
-            .filter(|(path, _)| self.scope.is_source_directory(path))
-            .map(|(path, recursive)| (path.clone(), *recursive))
-            .collect();
-        self.source_directories = self.collect_source_directories(stack)?;
-        Ok(())
+    fn refresh_source_directories(&mut self) -> io::Result<bool> {
+        // A broader topology watch can cover several known source roots.
+        // Preserve the local source inventory even when that watch dedupes
+        // the corresponding explicit watches.
+        let stack = self.scope.source_roots().map(|path| (path, true)).collect();
+        let next = self.collect_source_directories(stack)?;
+        let changed = next != self.source_directories;
+        self.source_directories = next;
+        Ok(changed)
     }
 
     fn refresh_source_subtree(&mut self, path: &Path) -> io::Result<bool> {

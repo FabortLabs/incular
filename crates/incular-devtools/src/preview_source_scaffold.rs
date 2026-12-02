@@ -306,6 +306,10 @@ impl SourceInputs {
         router
             .include_source_directories(directories)
             .map_err(PreviewSourceScaffoldError::WatchScope)?;
+        #[cfg(feature = "preview-watch")]
+        router
+            .track_workspace_members()
+            .map_err(PreviewSourceScaffoldError::WatchScope)?;
         Ok(router)
     }
 

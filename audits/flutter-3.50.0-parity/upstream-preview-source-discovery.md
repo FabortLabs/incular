@@ -74,3 +74,35 @@ while conventional source paths stay watched. All 42 focused tests
 across source scaffolding, discovery, reload, IDE, and watcher
 passed. This is native authored coverage only; it does not claim the
 Dart browser restart original or compilation of the new host.
+
+## Workspace members added without editing Cargo.toml
+
+Cargo can add a package through a workspace member glob such as
+`members = ["members/*"]`, without changing the root manifest.
+The watcher used to listen only to packages already returned by
+metadata. Moving a complete new package into that glob produced
+no update and left its preview absent. See [Cargo's workspace
+membership rules](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-members-and-exclude-fields).
+
+The source host now uses the manifest's glob prefixes as watch
+hints. Ordinary fixed-depth globs watch candidate locations,
+not the whole repository recursively. Only eligible additions
+or removals request a metadata refresh. Cargo still decides
+which packages belong to the workspace. Once a candidate is
+registered, its ordinary source watches take over. The
+generated scaffold and registered target directories keep
+their exclusions, and linked paths cannot add a new scope.
+
+A real Linux watcher test added a package by renaming a complete
+directory, then edited its newly registered library, moved the
+package out, and added it again with the manifest arriving
+first. The incomplete package preserved the previous registry;
+creating its source triggered a retry and published the recovered
+preview. A complete excluded package did not request a restart.
+The test checks the actual generated Rust while the connected
+execution gate delivers HotRestart or HotReload. This is authored
+native workspace behavior, not a Flutter registration or a live
+browser startup claim.
+
+All 38 focused native checks passed. The watch-only and
+discovery-only feature profiles also compiled independently.

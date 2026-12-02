@@ -559,3 +559,254 @@ async fn moving_a_custom_library_retargets_the_live_watcher_and_reload_coordinat
         "an invalid manifest and the retired path must not request reload or restart",
     );
 }
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn adding_a_package_to_a_workspace_glob_refreshes_live_previews() {
+    use std::time::Duration;
+
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{PreviewReload, PreviewReloadCoordinator, PreviewReloadError},
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use tokio::time::timeout;
+
+    async fn next_change(
+        watcher: &mut PreviewWatcher,
+        accept: impl Fn(&PreviewChange) -> bool,
+    ) -> PreviewChange {
+        loop {
+            let update = watcher.next_update().await.unwrap().expect("live watcher");
+            if let PreviewWatchUpdate::Change(change) = update
+                && accept(&change)
+            {
+                return change;
+            }
+        }
+    }
+    async fn check_next_request(
+        exec: &mut PreviewExecution,
+        registry: &Path,
+        kind: PreviewExecutionKind,
+        later: Option<&str>,
+    ) {
+        assert_eq!(
+            timeout(
+                Duration::from_secs(2),
+                exec.perform_next(|op| {
+                    let generated = fs::read_to_string(registry).unwrap();
+                    assert!(generated.contains("Existing"));
+                    assert!(!generated.contains("Ignored"));
+                    assert_eq!(generated.contains("::later_preview"), later.is_some());
+                    if let Some(title) = later {
+                        assert!(generated.contains(title), "{generated}");
+                    }
+                    std::future::ready(op)
+                }),
+            )
+            .await
+            .unwrap(),
+            Some(kind),
+        );
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().canonicalize().unwrap();
+    let root = path.join("workspace");
+    let manifest = root.join("Cargo.toml");
+    let member = root.join("members/later");
+    let original_manifest =
+        "[workspace]\nmembers=['members/*']\nexclude=['members/ignored']\nresolver='2'\n";
+    let cargo = |name| format!("[package]\nname='{name}'\nversion='0.1.0'\n");
+    let source = |title| {
+        format!("incular::widget_preview! {{ \"{title}\"; pub fn sample() {{ todo!() }} }}")
+    };
+    put(&root, "Cargo.toml", original_manifest);
+    put(
+        &root,
+        "members/existing/Cargo.toml",
+        &cargo("existing-preview"),
+    );
+    put(&root, "members/existing/src/lib.rs", &source("Existing"));
+    let pending = path.join("incoming");
+    put(&pending, "Cargo.toml", &cargo("later-preview"));
+    put(&pending, "src/lib.rs", &source("Later"));
+    let ignored = path.join("excluded");
+    put(&ignored, "Cargo.toml", &cargo("excluded-preview"));
+    put(&ignored, "src/lib.rs", &source("Ignored"));
+
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let (host, startup) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+    assert_eq!(startup.preview_count, 1);
+    let router = host.change_router().unwrap();
+    let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+    let mut execution = PreviewExecution::new();
+    let requests = execution.requests();
+    assert!(requests.connected());
+    let coordinator =
+        PreviewReloadCoordinator::new(router.clone(), host).with_execution_requests(requests);
+    let registry = startup.registry_path;
+
+    fs::rename(ignored, root.join("members/ignored")).unwrap();
+    assert!(router.route("members/ignored/Cargo.toml").is_none());
+    let is_manifest = |change: &PreviewChange| matches!(change, PreviewChange::Manifest(_));
+    assert!(
+        timeout(
+            Duration::from_millis(250),
+            next_change(&mut watcher, is_manifest)
+        )
+        .await
+        .is_err(),
+        "excluded workspace directories must not request a restart"
+    );
+
+    // The directory can arrive complete, without a separate create
+    // event for its manifest or an edit to the root Cargo.toml.
+    fs::rename(pending, &member).unwrap();
+    let root_change = PreviewChange::Manifest(manifest.clone());
+    assert_eq!(
+        timeout(
+            Duration::from_secs(3),
+            next_change(&mut watcher, is_manifest)
+        )
+        .await
+        .expect("watcher must notice a new workspace member"),
+        root_change,
+    );
+    assert_eq!(
+        coordinator.handle(&manifest).await.unwrap(),
+        PreviewReload::ManifestRefreshed(manifest.clone()),
+    );
+    check_next_request(
+        &mut execution,
+        &registry,
+        PreviewExecutionKind::HotRestart,
+        Some("Later"),
+    )
+    .await;
+    assert_eq!(
+        timeout(Duration::from_secs(3), watcher.next_update())
+            .await
+            .unwrap()
+            .unwrap(),
+        Some(PreviewWatchUpdate::RescanRequired),
+    );
+    assert_eq!(
+        router.route("members/later/Cargo.toml"),
+        Some(PreviewChange::Manifest(member.join("Cargo.toml")))
+    );
+
+    // The broad workspace watch must not hide ordinary edits in the
+    // newly registered source root.
+    let library = member.join("src/lib.rs");
+    fs::write(&library, source("Later updated")).unwrap();
+    let library_change = PreviewChange::Source(library.clone());
+    assert_eq!(
+        timeout(
+            Duration::from_secs(3),
+            next_change(&mut watcher, |change| change == &library_change)
+        )
+        .await
+        .expect("watcher must notice a new member's source edit"),
+        library_change,
+    );
+    assert!(matches!(
+        coordinator.handle(&library).await.unwrap(),
+        PreviewReload::Reloaded { previews, .. } if previews.preview_count() == 2
+    ));
+    check_next_request(
+        &mut execution,
+        &registry,
+        PreviewExecutionKind::HotReload,
+        Some("Later updated"),
+    )
+    .await;
+
+    // A moved-out member no longer has a manifest to read. Its old
+    // registration is sufficient to schedule the metadata refresh.
+    fs::rename(&member, path.join("retired")).unwrap();
+    assert_eq!(
+        timeout(
+            Duration::from_secs(3),
+            next_change(&mut watcher, |change| change == &root_change)
+        )
+        .await
+        .expect("watcher must notice a removed workspace member"),
+        root_change,
+    );
+    assert_eq!(
+        coordinator.handle(&manifest).await.unwrap(),
+        PreviewReload::ManifestRefreshed(manifest.clone()),
+    );
+    check_next_request(
+        &mut execution,
+        &registry,
+        PreviewExecutionKind::HotRestart,
+        None,
+    )
+    .await;
+    assert!(router.route("members/later/src/lib.rs").is_none());
+    assert_eq!(
+        timeout(Duration::from_secs(3), watcher.next_update())
+            .await
+            .unwrap()
+            .unwrap(),
+        Some(PreviewWatchUpdate::RescanRequired),
+    );
+
+    // A package generator can write its manifest before creating a
+    // target. Keep the last good snapshot through that intermediate state.
+    let before_incomplete = fs::read_to_string(&registry).unwrap();
+    put(&member, "Cargo.toml", &cargo("later-preview"));
+    assert_eq!(
+        timeout(
+            Duration::from_secs(3),
+            next_change(&mut watcher, |change| change == &root_change)
+        )
+        .await
+        .expect("watcher must notice an ordinary manifest create"),
+        root_change,
+    );
+    assert!(matches!(
+        coordinator.handle(&manifest).await,
+        Err(PreviewReloadError::Manifest(_))
+    ));
+    assert_eq!(fs::read_to_string(&registry).unwrap(), before_incomplete);
+    // Ignore duplicate create notifications that have nothing new to
+    // publish. The retry below must come from the target file appearing.
+    assert!(
+        timeout(Duration::from_millis(160), async {
+            loop {
+                watcher.next_update().await.unwrap().expect("live watcher");
+            }
+        })
+        .await
+        .is_err()
+    );
+    put(&member, "src/lib.rs", &source("Later recovered"));
+    assert_eq!(router.route(&library), Some(root_change.clone()));
+    assert_eq!(
+        timeout(
+            Duration::from_secs(3),
+            next_change(&mut watcher, |change| change == &root_change)
+        )
+        .await
+        .expect("the new target retries an incomplete workspace lookup"),
+        root_change,
+    );
+    assert_eq!(
+        coordinator.handle(&manifest).await.unwrap(),
+        PreviewReload::ManifestRefreshed(manifest.clone()),
+    );
+    check_next_request(
+        &mut execution,
+        &registry,
+        PreviewExecutionKind::HotRestart,
+        Some("Later recovered"),
+    )
+    .await;
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original_manifest);
+}

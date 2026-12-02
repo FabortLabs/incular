@@ -34,6 +34,7 @@ futures-util = { workspace = true }
 directories = { workspace = true }
 tempfile = { workspace = true }
 notify = { version = "=8.2.1", optional = true }
+glob = { version = "0.3.4", optional = true }
 toml = "1.1.5"
 syn = { version = "2.0.119", features = ["full"], optional = true }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"], optional = true }
@@ -51,7 +52,7 @@ incular-widgets = { workspace = true }
 [features]
 default = []
 preview-discovery = ["dep:syn", "dep:proc-macro2"]
-preview-watch = ["dep:notify"]
+preview-watch = ["dep:notify", "dep:glob"]
 
 [package.metadata.docs.rs]
 all-features = true
