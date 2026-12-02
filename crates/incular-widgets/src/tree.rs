@@ -1295,6 +1295,11 @@ pub struct SliverViewportDiagnostics {
     pub logical_item_count: usize,
     pub materialized_range: std::ops::Range<usize>,
     pub materialized_item_count: usize,
+    /// Indices of children participating in layout, including cache rows.
+    /// In a compound viewport these are per-sliver indices.
+    pub laid_out_item_indices: Vec<usize>,
+    /// Indices of parked keep-alive children, retained but not laid out.
+    pub kept_alive_item_indices: Vec<usize>,
     pub scroll_offset: f32,
     pub viewport_extent: f32,
     pub cache_extent: f32,

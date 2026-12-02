@@ -8641,3 +8641,5 @@ packages/flutter/test/widgets/widget_inspector_test.dart	3150	ext.flutter.inspec
 packages/flutter/test/widgets/widget_inspector_test.dart	3198	receives notifications when selection changes	paired-match	upstream-inspector-object-groups.md#inspector-selection-notifications
 packages/flutter/test/widgets/linked_scroll_view_test.dart	386	LinkedScrollController - 1	paired-match	upstream-linked-scroll-positions.md
 packages/flutter/test/widgets/linked_scroll_view_test.dart	464	LinkedScrollController - 2	paired-match	upstream-linked-scroll-positions.md
+packages/flutter/test/widgets/keep_alive_test.dart	42	KeepAlive debugTypicalAncestorWidgetClass	reference-ran-incular-open	upstream-keep-alive-diagnostics.md
+packages/flutter/test/widgets/keep_alive_test.dart	196	KeepAlive render tree description	paired-mismatch	upstream-keep-alive-diagnostics.md

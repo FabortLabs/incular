@@ -1856,6 +1856,23 @@ impl WidgetTree {
                 (min.min(index), max.max(index + 1))
             })
         });
+        let mut laid_out_item_indices = Vec::new();
+        let mut kept_alive_item_indices = Vec::new();
+        for (&child, id) in element.children.iter().zip(element.sliver_child_ids()) {
+            let Some(index) = id.item_index() else {
+                continue;
+            };
+            let Some(render) = self.render_id(child).and_then(|id| self.renders.get(id.0)) else {
+                continue;
+            };
+            if render.parked {
+                kept_alive_item_indices.push(index);
+            } else {
+                laid_out_item_indices.push(index);
+            }
+        }
+        laid_out_item_indices.sort_unstable();
+        kept_alive_item_indices.sort_unstable();
         Some(SliverViewportDiagnostics {
             logical_item_count: config
                 .delegate
@@ -1863,6 +1880,8 @@ impl WidgetTree {
                 .unwrap_or(element.sliver_child_ids().len()),
             materialized_item_count: element.sliver_child_ids().len(),
             materialized_range: start..end,
+            laid_out_item_indices,
+            kept_alive_item_indices,
             scroll_offset: config.controller.offset(),
             viewport_extent: config.axis.main_extent(render.size),
             cache_extent: config
