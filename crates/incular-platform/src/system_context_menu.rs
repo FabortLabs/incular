@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     FlutterPlatformChannelError, FlutterPlatformMessenger, TextInputClientId,
     flutter_platform_channel::invoke_optional_json,
-    message_codecs::{JsonMethodCodec, JsonMethodCodecError},
+    message_codecs::{JsonMethodCodec, JsonMethodCodecError, PlatformException},
 };
 
 const CHANNEL: &str = "flutter/platform";
@@ -325,5 +325,32 @@ impl SystemContextMenus {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// Replies to an inbound `flutter/platform` method using a JSON method
+    /// envelope. Late messages and unknown action IDs report a diagnostic
+    /// in checked builds and are ignored in release. A method for another
+    /// service returns `None` so the host can route it.
+    pub fn reply_to_platform_message(
+        &mut self,
+        payload: &[u8],
+    ) -> Result<Option<Vec<u8>>, JsonMethodCodecError> {
+        match self.handle_platform_message(payload) {
+            Ok(true) => JsonMethodCodec::encode_success_envelope(&Value::Null).map(Some),
+            Ok(false) => Ok(None),
+            Err(SystemContextMenuError::Codec(error)) => Err(error),
+            Err(SystemContextMenuError::NoVisibleMenu | SystemContextMenuError::UnknownAction(_))
+                if !cfg!(debug_assertions) =>
+            {
+                JsonMethodCodec::encode_success_envelope(&Value::Null).map(Some)
+            }
+            Err(error) => JsonMethodCodec::encode_error_envelope(&PlatformException {
+                code: "error".into(),
+                message: Some(error.to_string()),
+                details: Value::Null,
+                stacktrace: None,
+            })
+            .map(Some),
+        }
     }
 }

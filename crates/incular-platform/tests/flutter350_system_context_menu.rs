@@ -1,5 +1,6 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    collections::VecDeque,
     convert::Infallible,
     future::{Future, ready},
     pin::pin,
@@ -9,14 +10,95 @@ use std::{
 
 use incular_core::{Offset, Rect, Size};
 use incular_platform::{
-    FlutterPlatformMessenger, SystemContextMenuCommand as Command,
-    SystemContextMenuController as Controller, SystemContextMenuError as Error,
-    SystemContextMenuItem as Item, SystemContextMenus as Menus, TextInputClientId,
-    message_codecs::{JsonMethodCodec, MethodCall},
+    FlutterChannelMicrotask, FlutterInboundMessenger, FlutterPlatformMessenger,
+    SystemContextMenuCommand as Command, SystemContextMenuController as Controller,
+    SystemContextMenuError as Error, SystemContextMenuItem as Item, SystemContextMenus as Menus,
+    TextInputClientId,
+    message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall},
 };
 use serde_json::{Value, json};
 
 const CLIENT: Option<TextInputClientId> = Some(TextInputClientId::new(1));
+
+// services/system_context_menu_controller_test.dart:687.
+#[test]
+fn a_late_menu_action_replies_once_without_breaking_the_inbound_pump() {
+    let tasks = Rc::new(RefCell::new(VecDeque::<FlutterChannelMicrotask>::new()));
+    let inbound = FlutterInboundMessenger::new({
+        let tasks = tasks.clone();
+        move |work| tasks.borrow_mut().push_back(work)
+    });
+    let menus = Rc::new(RefCell::new(Menus::default()));
+    let channel = "flutter/platform";
+    inbound.set_message_handler(channel, {
+        let menus = menus.clone();
+        move |packet, respond| {
+            let result = menus
+                .borrow_mut()
+                .reply_to_platform_message(&packet.unwrap())
+                .unwrap();
+            respond(result.or_else(|| {
+                Some(JsonMethodCodec::encode_success_envelope(&json!("other service")).unwrap())
+            }));
+        }
+    });
+    let send = |method: &str, arguments: Value| {
+        let answer = Rc::new(RefCell::new(Vec::new()));
+        let payload = JsonMethodCodec::encode_method_call(&MethodCall {
+            method: method.into(),
+            arguments,
+        })
+        .unwrap();
+        inbound.push(channel, Some(payload), {
+            let answer = answer.clone();
+            move |reply| answer.borrow_mut().push(reply)
+        });
+        loop {
+            let work = tasks.borrow_mut().pop_front();
+            let Some(work) = work else { break };
+            work();
+        }
+        let payloads = answer.borrow();
+        assert_eq!(payloads.len(), 1);
+        JsonMethodCodec::decode_envelope(payloads[0].as_deref().unwrap())
+    };
+    let check_ignored = |reply, diagnostic: &str| {
+        if cfg!(debug_assertions) {
+            assert!(matches!(reply, Err(JsonMethodCodecError::Platform(error))
+                if error.code == "error" && error.details.is_null() && error.stacktrace.is_none()
+                && error.message.as_deref().is_some_and(|message| message.contains(diagnostic))));
+        } else {
+            assert_eq!(reply.unwrap(), Value::Null);
+        }
+    };
+    let action = "ContextMenu.onPerformCustomAction";
+    check_ignored(
+        send(action, json!([0, "test-id"])),
+        "no visible system menu",
+    );
+    assert_eq!(
+        send("System.requestAppExit", Value::Null).unwrap(),
+        "other service"
+    );
+
+    let owner = Controller::new();
+    let (item, calls) = custom("Active");
+    let id = custom_ids(
+        &mut menus.borrow_mut(),
+        &owner,
+        rect(0., 20.),
+        vec![item],
+        &["Active"],
+    )
+    .remove(0);
+    check_ignored(send(action, json!([1, "unknown"])), "no action with ID");
+    assert_eq!(calls.get(), 0);
+    assert_eq!(send(action, json!([1, &id])).unwrap(), Value::Null);
+    assert_eq!(calls.get(), 1);
+    assert!(menus.borrow_mut().hide(&owner).is_some());
+    check_ignored(send(action, json!([1, &id])), "no visible system menu");
+    assert_eq!(calls.get(), 1);
+}
 
 #[derive(Default)]
 struct Wire(Vec<MethodCall<Value>>);

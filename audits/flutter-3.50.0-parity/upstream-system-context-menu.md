@@ -34,12 +34,17 @@ platform dismissal and explicit hide revoke old actions, an unknown ID
 cannot invoke anything, and replacing an existing menu revokes its IDs.
 IDs are opaque and not derived from Rust pointer addresses or Dart hashes.
 
-The pinned :687 test also ran, but is partial: Dart's default messenger
-absorbs the unregistered-client error and the inbound call returns
-normally. This controller deliberately exposes the typed error to its
-embedding dispatcher; no full messenger error-envelope behavior is
-claimed. Ten native context-menu tests and four native receiver controls
-passed.
+Pinned :687 now pairs at the channel boundary. The exact original
+returns normally, and an authored Flutter probe confirms the reply is
+an `error` envelope with null details in a checked build. Incular's
+`reply_to_platform_message` sends one equivalent envelope through its
+real inbound messenger without aborting delivery or consuming other
+platform services. The native test also rejects an unknown ID, invokes
+the current action once, then leaves it untouched after hide. Direct
+controller calls still return typed errors. The diagnostic wording is
+runtime-specific. Release behavior is implemented from the pinned code;
+the comparison ran in checked builds only. All 26 focused native menu
+and receiver tests passed.
 
 ## Mounted editor defaults and selection rectangle
 
