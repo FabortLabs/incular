@@ -8428,3 +8428,6 @@ packages/flutter/test/widgets/view_test.dart	78	child of view finds view, parent
 packages/flutter/test/widgets/view_test.dart	170	ViewAnchor layout order	paired-mismatch	upstream-view-tree-shape.md#view-scope-and-buildcontext-render-lookup
 packages/flutter/test/widgets/view_test.dart	262	ancestors of view see RenderView as renderObject	paired-mismatch	upstream-view-tree-shape.md#view-scope-and-buildcontext-render-lookup
 packages/flutter/test/widgets/view_test.dart	305	ancestors of a ViewAnchor see the right RenderObject	paired-match	upstream-view-tree-shape.md#view-scope-and-buildcontext-render-lookup
+packages/flutter/test/widgets/default_colors_test.dart	24	Default background	paired-match	upstream-default-color-pixels.md
+packages/flutter/test/widgets/default_colors_test.dart	56	Default text color	paired-match	upstream-default-color-pixels.md
+packages/flutter/test/widgets/default_colors_test.dart	91	Default text selection color	paired-match	upstream-default-color-pixels.md
