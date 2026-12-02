@@ -8300,3 +8300,5 @@ packages/flutter/test/widgets/platform_view_test.dart	2516	Dispose AppKitView 	p
 packages/flutter/test/widgets/platform_view_test.dart	2534	Dispose AppKitView before creation completed 	paired-match	upstream-darwin-platform-view-hosts.md
 packages/flutter/test/widgets/platform_view_test.dart	2555	AppKitView survives widget tree change	paired-match	upstream-darwin-platform-view-hosts.md
 packages/flutter/test/widgets/platform_view_test.dart	2586	Create AppKitView with params	paired-match	upstream-darwin-platform-view-hosts.md
+packages/flutter/test/widgets/platform_view_test.dart	2420	UiKitView has correct semantics	paired-match	upstream-darwin-platform-view-hosts.md#accessibility-after-host-creation
+packages/flutter/test/widgets/platform_view_test.dart	3296	AppKitView has correct semantics	paired-match	upstream-darwin-platform-view-hosts.md#accessibility-after-host-creation

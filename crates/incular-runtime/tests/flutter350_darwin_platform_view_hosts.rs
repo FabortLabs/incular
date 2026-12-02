@@ -274,3 +274,69 @@ fn uikit_creation_failure_reports_the_original_failure_with_framework_context() 
     host.complete(&mut runtime, id);
     assert!(host.frame(&mut runtime).is_empty());
 }
+/// platform_view_test.dart:2420 and :3296: the actual accessibility leaf
+/// refers to the created host view and has the bottom-right geometry.
+#[test]
+fn darwin_semantic_leaves_publish_the_original_platform_id_and_local_transform() {
+    use incular_config::Alignment;
+    use incular_core::Transform;
+    use incular_widgets::{Align, Semantics};
+
+    for target in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+        let child: Widget = match target {
+            TargetPlatform::Ios => UiKitView::new("webview")
+                .layout_direction(TextDirection::Ltr)
+                .into(),
+            TargetPlatform::MacOs => AppKitView::new("webview")
+                .layout_direction(TextDirection::Ltr)
+                .into(),
+            _ => unreachable!(),
+        };
+        let scene = Semantics::new(Align::new(
+            Alignment::BOTTOM_RIGHT,
+            SizedBox::from_size(VIEW_SIZE).child(child),
+        ))
+        .container(true);
+        let mut runtime = Runtime::new(scene.into()).unwrap();
+        runtime.set_text_target_platform(target);
+        let layout = Constraints::tight(ROOT_SIZE);
+        runtime.run_frame(layout).unwrap();
+        let commands = runtime.take_platform_view_commands();
+        let [PlatformViewCommand::Create { id, .. }] = commands.as_slice() else {
+            panic!("expected exactly one creation: {commands:?}");
+        };
+        let id = *id;
+        assert!(
+            !runtime
+                .tree()
+                .semantics()
+                .iter()
+                .any(|(_, node)| node.state.platform_view_id.is_some())
+        );
+        let _ = runtime.handle_platform_event(PlatformEvent::PlatformView(
+            PlatformViewHostEvent::Created(id),
+        ));
+        runtime.run_frame(layout).unwrap();
+
+        let tree = runtime.tree();
+        let mut leaves = tree
+            .semantics()
+            .iter()
+            .filter_map(|(_, node)| (node.state.platform_view_id == Some(id.0)).then_some(node));
+        let leaf = leaves
+            .next()
+            .expect("native view owns an accessibility leaf");
+        assert!(leaves.next().is_none());
+        assert!(leaf.children.is_empty());
+        assert_eq!(
+            leaf.bounds,
+            Rect::from_origin_size(Offset::new(600., 500.), VIEW_SIZE)
+        );
+        let element = tree.element_for_semantic_node(leaf.id).unwrap();
+        let (transform, size) = tree.element_geometry(element).unwrap();
+        assert_eq!(
+            (transform, size),
+            (Transform::translation(Offset::new(600., 500.)), VIEW_SIZE)
+        );
+    }
+}

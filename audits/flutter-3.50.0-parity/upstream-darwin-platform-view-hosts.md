@@ -43,3 +43,14 @@ focused native Darwin host and focus tests passed.
 The transport remains Incular's typed host protocol; the paired error
 assertion compares the reported cause and operation context, not a Dart
 exception instance or an actual Apple embedder.
+
+## Accessibility after host creation
+
+The unchanged UIKit :2420 and AppKit :3296 originals passed. The mounted
+Incular fixture starts each view at the bottom right of an 800 × 600 frame.
+Before the fake host acknowledges Create, no semantic node publishes a
+native view ID. The next frame publishes exactly one leaf referencing the
+acknowledged ID, with no semantic children. Its local rectangle is
+200 × 100 and its transform translates by (600, 500), giving the same
+window-space bounds. The native fixture reads the retained semantics tree
+and actual element transform. All four focused Darwin host tests passed.
