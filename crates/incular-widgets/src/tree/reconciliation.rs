@@ -2772,6 +2772,8 @@ impl WidgetTree {
             previous_child_count,
             flush_dependencies,
             failure,
+            sensitivity,
+            sensitivity_ready,
         ) = {
             let element = self.element_live(element_id, "layout-builder element must remain live");
             let WidgetKind::LayoutBuilder {
@@ -2803,6 +2805,7 @@ impl WidgetTree {
             {
                 return Ok(());
             }
+            let sensitivity = element.widget.environment_value::<incular_config::ContentSensitivity>().copied();
             (
                 builder.clone(),
                 element.build_context.clone(),
@@ -2816,6 +2819,8 @@ impl WidgetTree {
                     .auxiliary_state
                     .as_ref()
                     .and_then(|state| state.preview_layout_failure.clone()),
+                sensitivity,
+                sensitivity.is_none_or(|desired| self.sensitive_child_ready(element, desired)),
             )
         };
         if !before_layout && revision_value != previous_revision {
@@ -2829,6 +2834,9 @@ impl WidgetTree {
         }
         self.run_dependency_effect(element_id);
         let child = build_context.build(|context| {
+            if !sensitivity_ready {
+                return crate::SizedBox::shrink().into();
+            }
             if let Some(failure) = failure {
                 return failure.widget();
             }
@@ -2850,10 +2858,17 @@ impl WidgetTree {
         if before_layout && self.render_needs_layout(id) == Some(true) {
             self.invalidate_enclosing_sliver_measurement(element_id);
         }
+        let confirmed = sensitivity.filter(|_| {
+            sensitivity_ready && matches!(
+                self.content_sensitivity_delivery,
+                crate::environment::ContentSensitivityDelivery::Managed { .. }
+            )
+        });
         let element = self.element_live_mut(element_id, "layout-builder element must remain live");
         let auxiliary = element.auxiliary_state_mut();
         auxiliary.layout_builder_constraints = Some(constraints);
         auxiliary.layout_builder_revision = revision_value;
+        auxiliary.last_visible_content_sensitivity = confirmed;
         Ok(())
     }
 

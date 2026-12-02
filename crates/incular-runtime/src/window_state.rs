@@ -109,7 +109,9 @@ pub(crate) struct WindowRecord {
     pub(crate) surface_generation: u64,
     pub(crate) accessibility: AccessibilityDiagnostics,
     pub(crate) fallback_content_sensitivity: ContentSensitivity,
-    pub(crate) last_content_sensitivity: Option<ContentSensitivity>,
+    pub(crate) requested_content_sensitivity: Option<ContentSensitivity>,
+    pub(crate) applied_content_sensitivity: Option<ContentSensitivity>,
+    pub(crate) pending_content_sensitivity: Option<(incular_platform::NativeRequestId, ContentSensitivity)>,
     pub(crate) content_sizing: ContentSizeCoordinator,
     pub(crate) restoration: Option<RestorableWindowMetadata>,
     pub(crate) _restoration_scope_lease: Option<restoration::ScopeLease>,
@@ -121,6 +123,53 @@ pub(crate) struct WindowRecord {
 }
 
 impl WindowRecord {
+    pub(crate) fn publish_capabilities(&mut self, capabilities: PlatformCapabilities) {
+        let previous_managed = {
+            let mut snapshot = self
+                .capabilities
+                .write()
+                .expect("window capability snapshot lock");
+            let previous = snapshot.window.content_sensitivity.is_supported();
+            *snapshot = capabilities;
+            previous
+        };
+        if previous_managed != capabilities.window.content_sensitivity.is_supported() {
+            // A new host capability does not certify any earlier operation.
+            self.applied_content_sensitivity = None;
+            self.pending_content_sensitivity = None;
+            self.requested_content_sensitivity = None;
+            self.update_content_sensitivity_delivery();
+        }
+    }
+
+    pub(crate) fn manages_content_sensitivity(&self) -> bool {
+        self.capabilities
+            .read()
+            .expect("window capability snapshot lock")
+            .window
+            .content_sensitivity
+            .is_supported()
+    }
+
+    pub(crate) fn update_content_sensitivity_delivery(&mut self) {
+        use incular_widgets::internal::ContentSensitivityDelivery;
+        let delivery = if self.manages_content_sensitivity() {
+            ContentSensitivityDelivery::Managed {
+                applied: self.applied_content_sensitivity,
+                pending: self.pending_content_sensitivity.map(|(_, policy)| policy),
+            }
+        } else {
+            ContentSensitivityDelivery::Unmanaged
+        };
+        if self
+            .runtime
+            .tree_mut()
+            .set_content_sensitivity_delivery(delivery)
+        {
+            self.runtime.request_frame();
+        }
+    }
+
     pub(crate) fn publish_native_activation(&mut self, id: WindowId, focused: bool) {
         self.native_focused = focused;
         self.refresh_window_scope(id);
@@ -627,7 +676,9 @@ impl WindowManager {
                 surface_generation: 1,
                 accessibility: AccessibilityDiagnostics::default(),
                 fallback_content_sensitivity: ContentSensitivity::default(),
-                last_content_sensitivity: None,
+                requested_content_sensitivity: None,
+                applied_content_sensitivity: None,
+                pending_content_sensitivity: None,
                 content_sizing: ContentSizeCoordinator::default(),
                 restoration,
                 _restoration_scope_lease: restoration_lease,

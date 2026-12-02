@@ -52,18 +52,24 @@ passed. The Incular fixture separately verified that a real sensitive
 widget mounts and paints without a platform handler (:23), and that the
 scope under a Center lays out to zero in a zero-sized surface (:138).
 
-Initial registration (:33) and a keyed policy change (:74) diverge.
-Flutter keeps the child out of the tree behind a zero-size placeholder
-while the native protection request is unresolved. Incular emits the
-correct requests, once each, but its presentable display list already
-contains the child's glyphs. The native comparison delays application to
-the in-memory backend and inspects the actual generated display list before
-applying the request. It demonstrates an acknowledgement gap at the
-framework boundary, not a verified screen-capture leak on a shipping OS.
+Initial registration (:33) and a retained policy change (:74) originally
+diverged: Flutter built a zero-sized placeholder while Incular painted
+the child before the supported backend completed. The original comparison
+used real retained display lists and a delayed in-memory backend, not a
+screen-capture or Android-device test.
 
-Next fix: distinguish policy requested from policy applied. Supported
-hosts should acknowledge the exact window and request generation; pending
-and rejected requests should not publish newly sensitive content.
-Unsupported hosts should retain today's usable fallback. Verify that
-replacement requests, repeated values and disposal cannot release stale
-content or send duplicate native operations.
+The fixed runtime separates requested, in-flight, and applied policy.
+While a supporting backend has not confirmed a required change, the
+retained scope mounts a real zero-sized placeholder, not the child's
+element or render object. The exact acknowledgement schedules the next
+frame to restore the child; subsequent frames do not repeat the request.
+Unsupported hosts still mount the content without claiming capture
+protection. Only registered sensitivity scopes are rebuilt as native
+state changes.
+
+The native tests cover stale and duplicate replies, wrong window and
+generation, native rejection, and a stronger replacement arriving during
+an outstanding downgrade. A potential unacknowledged downgrade constrains
+the safe policy without being mistaken for acknowledgement of that
+downgrade. Both the initial and changed policy now match the corresponding
+pinned Flutter behavior.

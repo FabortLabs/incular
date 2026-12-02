@@ -1725,7 +1725,25 @@ impl From<LookupBoundary> for Widget {
     }
 }
 
-/// Marks content as sensitive to obscure it from window sharing, screen recording, and diagnostics.
+/// Native policy state relevant to sensitive child materialization.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContentSensitivityDelivery {
+    /// No native protection is managed on this window.
+    #[default]
+    Unmanaged,
+    /// A supporting host's last successfully applied policy, if it is known.
+    Managed {
+        applied: Option<ContentSensitivity>,
+        pending: Option<ContentSensitivity>,
+    },
+}
+
+/// Requests protection from window sharing and recording on supporting hosts.
+///
+/// The child stays unmounted until a required native policy is applied.
+/// Hosts that cannot enforce capture protection may show the child without
+/// protection; this setting does not control diagnostic access.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct SensitiveContent {
     #[builder(default = ContentSensitivity::Sensitive)]

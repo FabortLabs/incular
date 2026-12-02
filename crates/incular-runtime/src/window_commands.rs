@@ -524,6 +524,10 @@ impl WindowCommandBridge {
             })
             .map_err(channel_error)
     }
+    pub(crate) fn reserve_native_request_id(&self) -> Option<NativeRequestId> {
+        self.channel.reserve_id().map(NativeRequestId::new)
+    }
+
     pub(crate) fn cancel_request(&self, request_id: NativeRequestId) {
         self.channel.cancel(&self.cancellation_sender, request_id);
     }

@@ -110,7 +110,8 @@ fn is_pointer_packet(event: &PlatformEvent) -> bool {
 
 struct PendingNativeRequest {
     window_id: WindowId,
-    sender: oneshot::Sender<PlatformOperationResult>,
+    /// Absent for framework-generated requests without an application future.
+    sender: Option<oneshot::Sender<PlatformOperationResult>>,
 }
 
 struct PendingFileDialogRequest {
@@ -726,12 +727,9 @@ impl Application {
             .platform_capabilities
             .write()
             .expect("application capability snapshot lock") = capabilities;
-        for slot in &self.registry.borrow().slots {
-            if let Some(record) = slot.record.as_ref() {
-                *record
-                    .capabilities
-                    .write()
-                    .expect("window capability snapshot lock") = capabilities;
+        for slot in &mut self.registry.borrow_mut().slots {
+            if let Some(record) = slot.record.as_mut() {
+                record.publish_capabilities(capabilities);
             }
         }
     }
@@ -756,15 +754,8 @@ impl Application {
         window_id: WindowId,
         capabilities: PlatformCapabilities,
     ) -> bool {
-        let registry = self.registry.borrow();
-        let Some(record) = registry.get(window_id) else {
-            return false;
-        };
-        *record
-            .capabilities
-            .write()
-            .expect("window capability snapshot lock") = capabilities;
-        true
+        self.with_window_mut(window_id, |record| record.publish_capabilities(capabilities))
+            .is_some()
     }
 
     /// Publishes the native adapter's resolved presentation for the visible
@@ -2143,7 +2134,10 @@ impl Application {
     ) -> bool {
         self.with_window_mut(window_id, |record| {
             record.fallback_content_sensitivity = sensitivity;
-            record.last_content_sensitivity = Some(sensitivity);
+            record.requested_content_sensitivity = Some(sensitivity);
+            record.applied_content_sensitivity = Some(sensitivity);
+            record.pending_content_sensitivity = None;
+            record.update_content_sensitivity_delivery();
             record.runtime.request_frame();
         })
         .is_some()
@@ -2254,9 +2248,11 @@ impl Application {
         let mut sensitivity_update = None;
         let mut content_size_request = None;
         let mut ran_frame = false;
+        let bridge = self.manager.bridge.clone();
         let outcome = self
             .with_window_mut(window_id, |record| {
                 record.frame_scheduled = false;
+                record.update_content_sensitivity_delivery();
                 if record.metrics.physical_size.is_zero() {
                     record.skipped_frames = record.skipped_frames.wrapping_add(1);
                     scheduler_counters::FRAMES_SKIPPED.fetch_add(1, Ordering::Relaxed);
@@ -2290,14 +2286,23 @@ impl Application {
                             let scoped = record.runtime.tree().calculated_content_sensitivity();
                             let desired = scoped.or_else(|| {
                                 record
-                                    .last_content_sensitivity
+                                    .requested_content_sensitivity
                                     .map(|_| record.fallback_content_sensitivity)
                             });
                             if let Some(sensitivity) = desired
-                                && record.last_content_sensitivity != Some(sensitivity)
+                                && record.requested_content_sensitivity != Some(sensitivity)
+                                && record.pending_content_sensitivity.is_none()
                             {
-                                record.last_content_sensitivity = Some(sensitivity);
-                                sensitivity_update = Some(sensitivity);
+                                let operation = WindowOperation::SetContentSensitivity(sensitivity);
+                                if !record.manages_content_sensitivity() {
+                                    record.requested_content_sensitivity = Some(sensitivity);
+                                    sensitivity_update = Some(WindowCommand::new(window_id, operation));
+                                } else if let Some(id) = bridge.reserve_native_request_id() {
+                                    record.requested_content_sensitivity = Some(sensitivity);
+                                    record.pending_content_sensitivity = Some((id, sensitivity));
+                                    sensitivity_update =
+                                        Some(WindowCommand::with_request(window_id, id, operation));
+                                }
                             }
                             content_size_request = record.content_sizing.reconcile(
                                 &record.options,
@@ -2332,13 +2337,16 @@ impl Application {
                     WindowOperation::SetLogicalSize(size),
                 )));
         }
-        if let Some(sensitivity) = sensitivity_update {
+        if let Some(command) = sensitivity_update {
+            if let Some(id) = command.request_id {
+                self.pending_native_requests.insert(id, PendingNativeRequest {
+                    window_id,
+                    sender: None,
+                });
+            }
             self.native_commands
                 .borrow_mut()
-                .push_back(NativeWindowCommand::Operate(WindowCommand::new(
-                    window_id,
-                    WindowOperation::SetContentSensitivity(sensitivity),
-                )));
+                .push_back(NativeWindowCommand::Operate(command));
         }
         if matches!(outcome, Ok(None)) && self.contains_window(window_id) {
             self.scheduler_counters.frames_skipped =
@@ -2995,7 +3003,7 @@ impl Application {
                                 if record.runtime.tree().calculated_content_sensitivity().is_none() {
                                     record.fallback_content_sensitivity = *sensitivity;
                                 }
-                                record.last_content_sensitivity = Some(*sensitivity);
+                                record.requested_content_sensitivity = Some(*sensitivity);
                             }
                             WindowOperation::RequestFocus => {}
                             WindowOperation::RequestRedraw => record.runtime.request_frame(),
@@ -3013,7 +3021,7 @@ impl Application {
                                     request_id,
                                     PendingNativeRequest {
                                         window_id,
-                                        sender: request.sender,
+                                        sender: Some(request.sender),
                                     },
                                 );
                             }
@@ -3080,8 +3088,10 @@ impl Application {
             })
             .collect::<Vec<_>>();
         for request_id in request_ids {
-            if let Some(request) = self.pending_native_requests.remove(&request_id) {
-                let _ = request.sender.send(Err(error.clone()));
+            if let Some(request) = self.pending_native_requests.remove(&request_id)
+                && let Some(sender) = request.sender
+            {
+                let _ = sender.send(Err(error.clone()));
             }
         }
     }
@@ -3089,7 +3099,9 @@ impl Application {
     fn fail_all_native_requests(&mut self, error: PlatformOperationError) {
         while self.request_cancellation_receiver.try_recv().is_ok() {}
         for (_, request) in self.pending_native_requests.drain() {
-            let _ = request.sender.send(Err(error.clone()));
+            if let Some(sender) = request.sender {
+                let _ = sender.send(Err(error.clone()));
+            }
         }
         while let Ok(queued) = self.command_receiver.try_recv() {
             if let Some(request) = queued.request {
@@ -3436,19 +3448,49 @@ impl Application {
             Err(_) => return NativeOperationCompletionStatus::UnknownRequest,
         };
         if !self.contains_window(completion.window_id) {
-            let _ = pending
-                .sender
-                .send(Err(PlatformOperationError::stale_resource()));
+            if let Some(sender) = pending.sender {
+                let _ = sender.send(Err(PlatformOperationError::stale_resource()));
+            }
             return NativeOperationCompletionStatus::StaleTarget;
         }
+        let Some(sender) = pending.sender else {
+            return self.complete_content_sensitivity(completion);
+        };
         if let Err(error) = &completion.result {
             let error = error.clone();
             let _ = self.with_window_mut(completion.window_id, |record| {
                 record.last_platform_error = Some(error);
             });
         }
-        let _ = pending.sender.send(completion.result);
+        let _ = sender.send(completion.result);
         NativeOperationCompletionStatus::Completed
+    }
+
+    fn complete_content_sensitivity(
+        &mut self,
+        completion: NativeOperationCompletion,
+    ) -> NativeOperationCompletionStatus {
+        self.with_window_mut(completion.window_id, |record| {
+            let Some((request, sensitivity)) = record.pending_content_sensitivity else {
+                return NativeOperationCompletionStatus::UnknownRequest;
+            };
+            if completion.request_id != request {
+                return NativeOperationCompletionStatus::UnknownRequest;
+            }
+            record.pending_content_sensitivity = None;
+            record.applied_content_sensitivity = match completion.result {
+                Ok(()) => Some(sensitivity),
+                Err(error) => {
+                    record.last_platform_error = Some(error);
+                    None
+                }
+            };
+            record.update_content_sensitivity_delivery();
+            // A newer desired policy may have arrived during the request.
+            record.runtime.request_frame();
+            NativeOperationCompletionStatus::Completed
+        })
+        .unwrap_or(NativeOperationCompletionStatus::UnknownRequest)
     }
 
     /// Takes all UI-thread native operations. Adapters must call this only

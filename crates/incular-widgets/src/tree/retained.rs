@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::environment::{ContentSensitivity, SensitiveContentHost};
+use crate::environment::{ContentSensitivity, ContentSensitivityDelivery, SensitiveContentHost};
 use crate::platform_widgets::PlatformMenuRetainedMarker;
 use crate::transient::{
     RetainedTransientPlacement, TransientPlacementInput, TransientPortalMarker, TransientSurfaceId,
@@ -96,6 +96,7 @@ impl WidgetTree {
             autofill_registry: None,
             autofill_context_completions: Vec::new(),
             content_sensitivity_host: SensitiveContentHost::new(),
+            content_sensitivity_delivery: ContentSensitivityDelivery::Unmanaged,
             global_keys: super::global_keys::GlobalKeyRegistry::default(),
             departures: super::departing::Departures::default(),
             view_transitions: Vec::new(),
@@ -365,6 +366,57 @@ impl WidgetTree {
         }
         if let Some(after) = after {
             self.content_sensitivity_host.register(after);
+        }
+    }
+
+    /// Publishes an updated native capture policy only to the builders that
+    /// own sensitive content. This value is window-wide, including across
+    /// inherited environment boundaries.
+    #[doc(hidden)]
+    pub fn set_content_sensitivity_delivery(
+        &mut self,
+        delivery: ContentSensitivityDelivery,
+    ) -> bool {
+        if self.content_sensitivity_delivery == delivery {
+            return false;
+        }
+        self.content_sensitivity_delivery = delivery;
+        let scopes = std::mem::take(&mut self.tracked.sensitive_content_scopes);
+        for &id in &scopes {
+            if let Some(element) = self.elements.get_mut(id.0) {
+                element.reset_layout_builder_state();
+                let render = element.render;
+                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+            }
+        }
+        let changed = !scopes.is_empty();
+        self.tracked.sensitive_content_scopes = scopes;
+        changed
+    }
+
+    pub(super) fn sensitive_child_ready(
+        &self,
+        element: &Element,
+        desired: ContentSensitivity,
+    ) -> bool {
+        match self.content_sensitivity_delivery {
+            ContentSensitivityDelivery::Unmanaged => true,
+            ContentSensitivityDelivery::Managed { applied: None, .. } => false,
+            ContentSensitivityDelivery::Managed {
+                applied: Some(applied),
+                pending,
+            } => {
+                let winner = self.content_sensitivity();
+                let remained_visible = element
+                    .auxiliary_state
+                    .as_ref()
+                    .is_some_and(|state| state.last_visible_content_sensitivity == Some(desired));
+                // An in-flight downgrade might already be active even before
+                // its reply. It provides a lower safety bound, not an ack.
+                let confirmed_floor = pending.map_or(applied, |pending| applied.min(pending));
+                confirmed_floor >= desired
+                    && (applied == winner || desired < winner || remained_visible)
+            }
         }
     }
 

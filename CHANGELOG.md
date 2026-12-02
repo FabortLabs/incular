@@ -773,6 +773,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- On a supporting host, SensitiveContent no longer mounts or paints newly
+  protected content before the required native policy is acknowledged.
+
 - TreeSliver resolves duplicate content to the shallowest matching node
   and distinguishes unassigned depth from root depth in diagnostics.
 

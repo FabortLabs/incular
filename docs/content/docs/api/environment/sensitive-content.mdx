@@ -8,6 +8,11 @@ icon: EyeOff
 [`SensitiveContentHost`](/docs/api/environment/sensitive-content) resolves priority (`Sensitive` > `AutoSensitive` >
 `NotSensitive`) snapshotted at the window boundary.
 
+On a host that reports capture-protection support, the subtree's child is
+replaced by a zero-size placeholder while a required policy change awaits
+native acknowledgement. A host without this capability can still show
+the child, but does not provide capture protection.
+
 ```rust
 use incular::prelude::*;
 

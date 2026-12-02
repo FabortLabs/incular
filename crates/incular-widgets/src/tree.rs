@@ -556,6 +556,7 @@ struct IndexedVisibilityBinding {
 /// layout builder can coexist with scrolling state without enlarging every node.
 #[derive(Default)]
 struct ElementAuxiliaryState {
+    last_visible_content_sensitivity: Option<incular_config::ContentSensitivity>,
     /// RAII registrations are rebuilt after layout so lazy children are included.
     notification_subscriptions: Vec<ScrollNotificationSubscription>,
     /// The overscroll indicator of a scroll view that paints one, fed by its own
@@ -2075,6 +2076,7 @@ pub struct WidgetTree {
     autofill_context_completions: Vec<incular_platform::autofill::AutofillContextAction>,
     /// Window-wide capture policy counted at element mutation boundaries.
     content_sensitivity_host: crate::SensitiveContentHost,
+    content_sensitivity_delivery: crate::environment::ContentSensitivityDelivery,
     /// Live elements keyed by a [`GlobalKey`], those parked for a move,
     /// and the keys claimed by the running reconciliation.
     global_keys: global_keys::GlobalKeyRegistry,
@@ -2419,6 +2421,7 @@ struct TrackedElements {
     sliver_viewports: BTreeSet<ElementId>,
     advanced_scrollers: BTreeSet<ElementId>,
     stateful_layout_builders: BTreeSet<ElementId>,
+    sensitive_content_scopes: BTreeSet<ElementId>,
     selection_boundaries: BTreeSet<ElementId>,
     notification_listeners: BTreeSet<ElementId>,
     transient_portals: BTreeSet<ElementId>,
@@ -2455,6 +2458,11 @@ impl TrackedElements {
     /// updating an ordinary element costs no index operation at all.
     fn track(&mut self, id: ElementId, element: &Element, render: &RenderKind) -> u16 {
         let kind = element.widget.kind();
+        if element.widget.environment_value::<incular_config::ContentSensitivity>().is_some() {
+            self.sensitive_content_scopes.insert(id);
+        } else if !self.sensitive_content_scopes.is_empty() {
+            self.sensitive_content_scopes.remove(&id);
+        }
         if matches!(render, RenderKind::RawScrollbar { .. }) {
             if self.raw_scrollbars.insert(id) && cfg!(debug_assertions) {
                 self.notification_subscriptions_dirty = true;
@@ -2637,6 +2645,9 @@ impl TrackedElements {
     /// Drops `id` from every index; `tracked` is its recorded membership.
     /// An element filed nowhere, as most are, costs nothing.
     fn untrack(&mut self, id: ElementId, tracked: u16) {
+        if !self.sensitive_content_scopes.is_empty() {
+            self.sensitive_content_scopes.remove(&id);
+        }
         if !self.raw_scrollbars.is_empty()
             && self.raw_scrollbars.remove(&id)
             && cfg!(debug_assertions)
