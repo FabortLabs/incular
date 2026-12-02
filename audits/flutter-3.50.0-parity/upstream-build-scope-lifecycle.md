@@ -37,3 +37,24 @@ All four originals in `widgets/build_scope_test.dart` and both in
 
 Fourteen focused native lifecycle, retained layout, inherited state, and
 GlobalKey handoff tests passed after the fix.
+
+## Explicit duplicate scheduling and lifecycle boundaries
+
+Five unchanged `widgets/framework_test.dart` originals passed. For
+:2089 Flutter rejects calling its low-level BuildOwner entry point on
+an element already in the dirty list. Incular's public explicit update
+queue deliberately coalesces instead. The mounted native control
+submits two actual text descriptors to the same element and verifies
+one insertion, one deduplication, one actual rebuild, and only the
+latest text becoming visible and accessible. The element and render
+remain the originals. This registration is a paired difference.
+
+:2005 and :2052 remain reference-only. Built-in deferred layout
+builders and global-key moves are covered elsewhere, but they are
+not a public user-created BuildScope with a manually flushable dirty
+list. :2109 and :2130 remain reference-only because native mounted
+values do not expose Flutter's separate throwing deactivate/activate
+virtual hooks. Disposal failure is a different registration and
+already has a native retained-state comparison.
+
+All nine selected native state and retained layout checks passed.

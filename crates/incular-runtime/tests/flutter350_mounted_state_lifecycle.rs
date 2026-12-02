@@ -213,3 +213,45 @@ fn same_build_state_updates_coalesce_across_replacement_dirty_and_dependency_fra
     frame(&mut runtime);
     assert_eq!(trace.counts.get(), [4, 1, 2, 1]);
 }
+
+#[test]
+fn duplicate_explicit_build_scheduling_is_coalesced_for_the_same_live_element() {
+    let text = |label| Widget::from(Text::new(label).text_direction(TextDirection::Ltr));
+    let mut runtime = Runtime::new(text("initial")).unwrap();
+    frame(&mut runtime);
+    let element = runtime.tree().root().unwrap();
+    let render = runtime.tree().render_id(element);
+    assert!(!runtime.tree().is_build_dirty(element));
+    assert_eq!(labels(&runtime, "initial"), 1);
+    let before = runtime.tree().diagnostics();
+
+    runtime
+        .schedule_update(element, text("superseded"))
+        .unwrap();
+    assert!(runtime.tree().is_build_dirty(element));
+    runtime.schedule_update(element, text("latest")).unwrap();
+    assert!(runtime.tree().is_build_dirty(element));
+    assert!(runtime.frame_requested());
+    let queued = runtime.tree().diagnostics();
+    assert_eq!(
+        queued.dirty_queue_insertions - before.dirty_queue_insertions,
+        1
+    );
+    assert_eq!(
+        queued.dirty_queue_deduplicated - before.dirty_queue_deduplicated,
+        1
+    );
+    assert_eq!(labels(&runtime, "superseded"), 0);
+
+    let (_, stats) = runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    assert_eq!(stats.updated_elements, 1);
+    assert_eq!(stats.rebuilt_elements, 1);
+    assert_eq!(runtime.tree().root(), Some(element));
+    assert_eq!(runtime.tree().render_id(element), render);
+    assert_eq!(labels(&runtime, "latest"), 1);
+    assert_eq!(labels(&runtime, "superseded"), 0);
+    assert!(!runtime.tree().is_build_dirty(element));
+    assert!(!runtime.frame_requested());
+}
