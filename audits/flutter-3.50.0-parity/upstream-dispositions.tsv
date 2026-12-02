@@ -8748,3 +8748,4 @@ packages/flutter/test/widgets/table_test.dart	709	Table widget diagnostics	paire
 packages/flutter/test/widgets/view_test.dart	226	visitChildren of ViewCollection visits all children	reference-ran-incular-open	upstream-view-tree-shape.md#collection-traversal-and-render-lookup
 packages/flutter/test/widgets/view_test.dart	281	ancestors of ViewCollection get null for renderObject	reference-ran-incular-open	upstream-view-tree-shape.md#collection-traversal-and-render-lookup
 packages/flutter/test/widgets/multi_view_parent_data_test.dart	11	Hot reload does not crash if ViewAnchor is used between ParentDataWidget and the render object it is applied to	paired-match	upstream-view-tree-shape.md#positioned-parent-data-across-an-anchor-rebuild
+packages/flutter/test/widgets/performance_overlay_test.dart	9	Performance overlay smoke test	paired-match	upstream-standalone-performance-overlay.md

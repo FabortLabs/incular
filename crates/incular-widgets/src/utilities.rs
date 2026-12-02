@@ -513,25 +513,47 @@ impl From<CheckedModeBanner> for Widget {
     }
 }
 
-/// Mount point for the runtime performance overlay.
+/// Standalone runtime performance overlay.
 ///
-/// The widget itself is intentionally inert until the application installs a
-/// runtime overlay with `Runtime::install_performance_overlay`. Keeping the
-/// mount point as a real keyed retained node means installation updates one
-/// element instead of rebuilding the application root.
+/// The default constructor stays inert and can also serve as the legacy
+/// mount point for explicit runtime installation. Use [Self::all_enabled] to
+/// subscribe to the owning application's diagnostics declaratively.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PerformanceOverlay;
+pub struct PerformanceOverlay {
+    enabled: bool,
+}
+
+/// Preserves the shorthand for the original default overlay mount point.
+#[allow(non_upper_case_globals)]
+pub const PerformanceOverlay: PerformanceOverlay = PerformanceOverlay::new();
 
 impl PerformanceOverlay {
     #[must_use]
-    pub fn new() -> Self {
-        Self
+    pub const fn new() -> Self {
+        Self { enabled: false }
+    }
+
+    /// Shows the host's complete performance panel while the widget is mounted.
+    /// A standalone tree without an application host has no metrics to show.
+    #[must_use]
+    pub const fn all_enabled() -> Self {
+        Self { enabled: true }
     }
 }
 
 impl From<PerformanceOverlay> for Widget {
-    fn from(_: PerformanceOverlay) -> Self {
-        crate::tree::performance_overlay_placeholder()
+    fn from(value: PerformanceOverlay) -> Self {
+        if value.enabled {
+            crate::tree::performance_overlay_mount(
+                crate::Directionality::new(
+                    crate::TextDirection::Ltr,
+                    HostPerformanceOverlay::widget(),
+                )
+                .into(),
+            )
+        } else {
+            crate::tree::performance_overlay_placeholder()
+        }
     }
 }
 

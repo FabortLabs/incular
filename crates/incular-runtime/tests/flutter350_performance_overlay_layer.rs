@@ -87,3 +87,51 @@ fn relocating_an_installed_performance_overlay_reuses_its_layer_content() {
     assert!(!offset.set_offset(shift));
     assert_eq!(panel_bounds(&frame(&mut app).0), moved);
 }
+
+#[test]
+fn standalone_overlay_can_enable_and_release_metrics_without_manual_installation() {
+    use incular_runtime::Signal;
+
+    let enabled = Signal::new(false);
+    let mut app = Application::new({
+        let enabled = enabled.clone();
+        move |_| {
+            if enabled.get() {
+                PerformanceOverlay::all_enabled().into()
+            } else {
+                PerformanceOverlay.into()
+            }
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let frame = |app: &mut Application| {
+        app.run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(800., 600.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .unwrap()
+        .0
+    };
+    let contains_panel = |frame: &DisplayList| {
+        frame.commands().iter().any(|command| {
+            matches!(
+                command,
+                PaintCommand::RRect { brush: Brush::Solid(color), .. }
+                    if *color == Color::rgba(12, 14, 18, 216)
+            )
+        })
+    };
+    assert!(!contains_panel(&frame(&mut app)));
+    assert!(!app.performance_hub().observed());
+
+    enabled.set(true);
+    assert!(contains_panel(&frame(&mut app)));
+    assert!(app.performance_hub().observed());
+
+    enabled.set(false);
+    assert!(!contains_panel(&frame(&mut app)));
+    assert!(!app.performance_hub().observed());
+}
