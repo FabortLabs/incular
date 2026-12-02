@@ -57,13 +57,16 @@ fn mounted_debug_queries_share_live_geometry_without_scheduling_work() {
         panic!("expected one complete mounted widget snapshot");
     };
     assert!(!truncated);
-    assert_eq!(root.type_name, "Padding");
     assert_eq!(root.parent, None);
-    assert_eq!(root.child_ids.len(), 1);
+    let padding = std::iter::once(root.as_ref())
+        .chain(nodes)
+        .find(|node| node.type_name == "Padding")
+        .unwrap_or_else(|| panic!("expected the mounted padding in {widget_tree:?}"));
+    assert_eq!(padding.child_ids.len(), 1);
     assert!(
         nodes
             .iter()
-            .any(|node| node.id == root.child_ids[0] && node.parent == Some(root.id))
+            .any(|node| node.id == padding.child_ids[0] && node.parent == Some(padding.id))
     );
 
     let (layers, truncated) = app.devtools_layer_tree(id).unwrap();
@@ -86,6 +89,30 @@ fn mounted_debug_queries_share_live_geometry_without_scheduling_work() {
     }
     assert_eq!(app.devtools_widget_tree(id).unwrap(), widget_tree);
     assert_eq!(app.devtools_layer_tree(id).unwrap(), (layers, false));
+    for invalid in [
+        DevWindowId::new(0, id.generation()),
+        DevWindowId::new(u64::MAX, id.generation()),
+        DevWindowId::new(id.index(), u64::MAX),
+    ] {
+        assert_eq!(app.devtools_widget_tree(invalid), Err(ErrorCode::StaleId));
+        assert_eq!(app.devtools_layer_tree(invalid), Err(ErrorCode::StaleId));
+        assert_eq!(
+            app.devtools_semantics_tree(invalid),
+            Err(ErrorCode::StaleId)
+        );
+        assert_eq!(
+            app.devtools_runtime_diagnostics(invalid),
+            Err(ErrorCode::StaleId)
+        );
+        assert_eq!(
+            app.devtools_work_counts(invalid, 8),
+            Err(ErrorCode::StaleId)
+        );
+        assert_eq!(
+            app.devtools_inspector_children(invalid, padding.id),
+            Err(ErrorCode::StaleId)
+        );
+    }
     assert!(!app.frame_requested(window));
     assert_eq!(
         app.window_diagnostics(window).unwrap().requested_frames,

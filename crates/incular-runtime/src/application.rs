@@ -876,31 +876,19 @@ impl Application {
         window: incular_devtools_protocol::DevWindowId,
     ) -> Result<Vec<incular_devtools_protocol::TreeDelta>, incular_devtools_protocol::ErrorCode>
     {
-        let id = WindowId::from_parts(
-            window.index().saturating_sub(1) as u32,
-            window.generation() as u32,
-        );
-        let registry = self.registry.borrow();
-        let record = registry
-            .get(id)
-            .ok_or(incular_devtools_protocol::ErrorCode::StaleId)?;
-        let root = record
-            .runtime
-            .tree()
-            .root()
-            .ok_or(incular_devtools_protocol::ErrorCode::UnknownId)?;
-        let (mut nodes, truncated) = record.runtime.tree().devtools_snapshot(root, false);
-        let root = nodes
-            .first()
-            .cloned()
-            .ok_or(incular_devtools_protocol::ErrorCode::UnknownId)?;
-        nodes.remove(0);
-        Ok(vec![incular_devtools_protocol::TreeDelta::Snapshot {
-            window,
-            root: Box::new(root),
-            nodes,
-            truncated,
-        }])
+        use incular_devtools_protocol::{ErrorCode, TreeDelta};
+        self.with_devtools_window_tree(window, |tree| {
+            let root = tree.root().ok_or(ErrorCode::UnknownId)?;
+            let (mut nodes, truncated) = tree.devtools_snapshot(root, false);
+            let root = nodes.first().cloned().ok_or(ErrorCode::UnknownId)?;
+            nodes.remove(0);
+            Ok(vec![TreeDelta::Snapshot {
+                window,
+                root: Box::new(root),
+                nodes,
+                truncated,
+            }])
+        })?
     }
 
     /// Traverses one mounted window's exact ancestry without subscribing to
@@ -943,19 +931,10 @@ impl Application {
         ) -> Result<T, incular_devtools_protocol::ErrorCode>,
     ) -> Result<T, incular_devtools_protocol::ErrorCode> {
         use incular_devtools_protocol::ErrorCode;
-        let index = window
-            .index()
-            .checked_sub(1)
-            .and_then(|index| u32::try_from(index).ok())
-            .ok_or(ErrorCode::StaleId)?;
-        let generation = u32::try_from(window.generation()).map_err(|_| ErrorCode::StaleId)?;
-        let registry = self.registry.borrow();
-        let record = registry
-            .get(WindowId::from_parts(index, generation))
-            .ok_or(ErrorCode::StaleId)?;
-        let tree = record.runtime.tree();
-        let element = tree.devtools_resolve_id(id).ok_or(ErrorCode::StaleId)?;
-        inspect(tree, element)
+        self.with_devtools_window_tree(window, |tree| {
+            let element = tree.devtools_resolve_id(id).ok_or(ErrorCode::StaleId)?;
+            inspect(tree, element)
+        })?
     }
 
     /// Returns curated details for a live DevTools element id, rejecting stale

@@ -405,6 +405,16 @@ the app already owned also keeps its release if selection starts
 mid-gesture. All 34 focused desktop inspector tests passed after this
 authored regression; it adds no upstream registration credit.
 
+## Invalid window identifiers do not resolve to an inspector tree
+
+The native read-only diagnostics now share one checked window lookup.
+Malformed or stale IDs return `StaleId` consistently across widget,
+layer, semantics, runtime counter, work-count and child queries. The
+mounted regression verifies that valid reads still return the authored
+Padding and its child, and that neither failed nor successful reads
+schedule a frame. Eight focused native diagnostics and selection tests
+passed. This is a native boundary regression, not a paired Dart case.
+
 The other originals verify moving the controls horizontally in both
 writing directions (:1121/:1166), changing tap behavior while
 selection remains active (:1215), and keeping the buttons above the
