@@ -271,3 +271,101 @@ fn late_frame_reports_from_closed_or_foreign_windows_do_not_count() {
     );
     assert_eq!(counters.frames_skipped, before.scheduler.frames_skipped);
 }
+
+#[test]
+fn delayed_timing_from_a_submitted_view_survives_deferral_of_a_new_view() {
+    use incular_platform::WindowOptions;
+    use incular_runtime::{FirstFrameController, NativeFrameTiming};
+
+    let size = Size::new(100., 100.);
+    let bounds = Constraints::tight(size);
+    let mut app = Application::new(move |_| Widget::box_(size, Color::WHITE)).unwrap();
+    let old_view = app.primary_window();
+    let now = Instant::now();
+    let (_, submitted) = app
+        .run_window_frame_at(old_view, bounds, now)
+        .unwrap()
+        .unwrap();
+    app.note_presented(old_view, true);
+
+    let startup = Rc::new(RefCell::new(None::<FirstFrameController>));
+    let new_view = app
+        .open_window_with(WindowOptions::new("deferred view"), {
+            let startup = startup.clone();
+            move |context| {
+                if startup.borrow().is_none() {
+                    let gate = context.first_frame_controller();
+                    gate.defer_first_frame();
+                    startup.replace(Some(gate));
+                }
+                Widget::box_(size, Color::BLACK)
+            }
+        })
+        .unwrap()
+        .id();
+    let gate = startup.borrow().as_ref().unwrap().clone();
+    assert!(!gate.send_frames_to_engine());
+    assert!(
+        app.run_window_frame_at(new_view, bounds, now)
+            .unwrap()
+            .is_none()
+    );
+
+    let callbacks = app.frame_timing_callbacks();
+    let reports = Rc::new(RefCell::new(Vec::<FrameRecord>::new()));
+    let stamps = Rc::new(RefCell::new(Vec::new()));
+    let _report = callbacks.add({
+        let reports = reports.clone();
+        move |records| reports.borrow_mut().extend_from_slice(records)
+    });
+    let _timeline = callbacks.add_timeline({
+        let stamps = stamps.clone();
+        move |entry| stamps.borrow_mut().push(entry)
+    });
+    let render = RenderFrameMetrics {
+        prepare_us: 11,
+        ..Default::default()
+    };
+    app.note_render_metrics(old_view, render, None);
+    app.report_native_frame_timings(&[NativeFrameTiming {
+        frame_number: 31,
+        vsync_start_us: 10,
+        build_start_us: 20,
+        build_finish_us: 30,
+        raster_start_us: 40,
+        raster_finish_us: 50,
+    }]);
+    assert_eq!(reports.borrow().len(), 1);
+    assert_eq!(
+        reports.borrow()[0].timings.cpu_total,
+        submitted.timings.cpu_total + 11
+    );
+    assert_eq!(
+        stamps
+            .borrow()
+            .iter()
+            .map(|entry| entry.number)
+            .collect::<Vec<_>>(),
+        [31]
+    );
+    assert!(!gate.send_frames_to_engine());
+    assert_eq!(
+        app.window_diagnostics(old_view).unwrap().presented_frames,
+        1
+    );
+    assert_eq!(
+        app.window_diagnostics(new_view).unwrap().presented_frames,
+        0
+    );
+
+    gate.allow_first_frame();
+    assert!(
+        app.run_window_frame_at(new_view, bounds, now)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(reports.borrow().len(), 1);
+    app.note_presented(new_view, true);
+    app.note_render_metrics(new_view, RenderFrameMetrics::default(), None);
+    assert_eq!(reports.borrow().len(), 2);
+}

@@ -43,3 +43,23 @@ sequence is a paired architecture difference.
 The Dart developer UserTag reset test is reference-only. Native frame
 metrics and host presentation reports do not manipulate a Dart VM user
 tag. All 17 selected native deferral, lifecycle and timing checks passed.
+
+## A delayed timing report during a new first-frame hold
+
+The unchanged `widgets/binding_live_test.dart:12` ran successfully with
+Flutter's live test binding. An earlier submitted frame's pending timing
+callback remains valid when the binding starts a new root and defers its
+first frame; the new content still builds without sending a frame.
+
+The native test submits a real scene from one view, opens a second
+view with its first-frame gate held, and drives a withheld draw. The
+earlier view's delayed renderer record and separately delivered timing
+timestamps still reach observers with their original values. Its
+renderer contribution is exactly 11 microseconds; the deferred view
+has no presentation and its gate stays closed. Releasing that gate
+produces the new scene and its separately acknowledged timing record.
+
+Incular's timing boundary is per native view, not one Flutter test
+binding whose first-frame state gets reset for another root. This is a
+paired architecture difference. All ten focused frame-timing and
+deferral tests passed.
