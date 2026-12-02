@@ -435,3 +435,23 @@ do not build more children or alter the published viewport extent.
 Unchecked queries still return no value. The four viewport and four
 nearby intrinsic tests passed, as did the separate 13 decoration
 controls.
+
+## Raw shrink-wrapping viewport clip policy
+
+The pinned `widgets/shrink_wrapping_viewport_test.dart:12` registration
+passed unchanged. Both raw viewport descriptors now expose clip policy.
+A mounted shrink-wrapping viewport starts with hard-edge clipping and
+retains its render identity when the scroll controller is replaced and
+the policy becomes anti-aliased. The actual retained paint list forwards
+one 800 × 600 clip using the requested coverage, not an added painted
+border or a different rect. Switching to no clip removes that command.
+
+A plain raw Viewport passes the same native paint checks; it is an
+authored companion, not a second upstream pair. The two focused paint
+targets passed six native checks.
+
+```sh
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test flutter350_shrink_viewport_clip_policy --test flutter350_viewport_paint_clip \
+  -- --test-threads=1
+```

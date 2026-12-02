@@ -1508,6 +1508,8 @@ pub struct Viewport {
     axis_direction: Axis,
     #[builder(default)]
     reverse: bool,
+    #[builder(default = WidgetDefaults::DEFAULT.scroll_clip_behavior)]
+    clip_behavior: Clip,
     /// Flutter `Viewport.paintOrder`; defaults to `firstIsTop`.
     #[builder(default)]
     paint_order: SliverPaintOrder,
@@ -1554,6 +1556,7 @@ impl Viewport {
             scroll_cache_extent: ScrollCacheExtent::pixels(WidgetDefaults::DEFAULT.sliver_cache_extent),
             axis_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
+            clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             paint_order: SliverPaintOrder::FirstIsTop,
             center: 0,
             center_key: None,
@@ -1625,6 +1628,19 @@ impl Viewport {
     pub fn get_axis_direction(&self) -> Axis {
         self.axis_direction
     }
+
+    /// Configures how content that overflows the viewport is clipped.
+    /// Defaults to hard-edge clipping.
+    #[must_use]
+    pub fn clip_behavior(mut self, behavior: Clip) -> Self {
+        self.clip_behavior = behavior;
+        self
+    }
+
+    #[must_use]
+    pub const fn get_clip_behavior(&self) -> Clip {
+        self.clip_behavior
+    }
 }
 
 impl From<Viewport> for Widget {
@@ -1637,6 +1653,7 @@ impl From<Viewport> for Widget {
             .paint_order(value.paint_order)
             .center(value.center)
             .anchor(value.anchor)
+            .clip_behavior(value.clip_behavior)
             // RenderViewport itself is not the opaque Scrollable surface.
             // Space between sliver children exposes the underlying hit path.
             .hit_test_behavior(crate::gestures::HitTestBehavior::DeferToChild);
@@ -1662,6 +1679,8 @@ pub struct ShrinkWrappingViewport {
     axis_direction: Axis,
     #[builder(default)]
     reverse: bool,
+    #[builder(default = WidgetDefaults::DEFAULT.scroll_clip_behavior)]
+    clip_behavior: Clip,
 }
 
 impl Default for ShrinkWrappingViewport {
@@ -1678,6 +1697,7 @@ impl ShrinkWrappingViewport {
             controller: None,
             axis_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
+            clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
         }
     }
 
@@ -1702,6 +1722,19 @@ impl ShrinkWrappingViewport {
         self.reverse = reverse;
         self
     }
+
+    /// Configures how content that overflows the viewport is clipped.
+    /// Defaults to hard-edge clipping.
+    #[must_use]
+    pub fn clip_behavior(mut self, behavior: Clip) -> Self {
+        self.clip_behavior = behavior;
+        self
+    }
+
+    #[must_use]
+    pub const fn get_clip_behavior(&self) -> Clip {
+        self.clip_behavior
+    }
 }
 
 impl From<ShrinkWrappingViewport> for Widget {
@@ -1720,7 +1753,7 @@ impl From<ShrinkWrappingViewport> for Widget {
             ScrollPhysics::default(),
             DEFAULT_SLIVER_CACHE_EXTENT,
             true,
-            WidgetDefaults::DEFAULT.scroll_clip_behavior,
+            value.clip_behavior,
             DragStartBehavior::Start,
             // The raw viewport has no self hit, unlike a Scrollable.
             crate::gestures::HitTestBehavior::DeferToChild,
