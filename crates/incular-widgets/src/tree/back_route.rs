@@ -34,7 +34,7 @@ impl WidgetTree {
             };
             let scope = element
                 .environment_override
-                .as_ref()
+                .as_deref()
                 .map(|scope| &scope.value);
             if !Self::pop_branch_is_current(element) {
                 continue;
@@ -54,7 +54,7 @@ impl WidgetTree {
         let matches = self
             .elements
             .get(scope.0)
-            .and_then(|element| element.environment_override.as_ref())
+            .and_then(|element| element.environment_override.as_deref())
             .and_then(|scope| scope.value.downcast_ref::<T>())
             .is_some_and(|value| std::ptr::eq(value, expected));
         if !matches {
@@ -79,7 +79,7 @@ impl WidgetTree {
             WidgetKind::Visibility { visible: false, .. }
         ) && !element
             .environment_override
-            .as_ref()
+            .as_deref()
             .and_then(|scope| scope.value.downcast_ref::<TapRegionRouteCurrent>())
             .is_some_and(|status| !status.0)
     }

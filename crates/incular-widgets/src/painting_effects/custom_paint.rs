@@ -116,14 +116,52 @@ pub trait CustomPainter {
 /// paint time. Equality is identity; a changed delegate asks its own
 /// `should_repaint` before the render object repaints.
 #[derive(Clone)]
-pub struct PainterDelegate {
-    painter: Rc<dyn Any>,
-    paint: fn(&dyn Any, incular_core::Size) -> DisplayList,
-    should_repaint: fn(&dyn Any, &dyn Any) -> bool,
-    hit_test: fn(&dyn Any, Offset) -> Option<bool>,
-    should_rebuild_semantics: fn(&dyn Any, &dyn Any) -> bool,
+pub struct PainterDelegate(Rc<dyn PainterOperations>);
+
+struct RetainedPainter<P> {
+    painter: P,
     semantics: Option<SemanticsBuilder>,
     repaint_source: Option<incular_core::reactivity::DependencySource>,
+}
+
+trait PainterOperations {
+    fn value(&self) -> &dyn Any;
+    fn paint(&self, size: Size) -> DisplayList;
+    fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource>;
+    fn hit_test(&self, position: Offset) -> Option<bool>;
+    fn semantics_builder(&self) -> Option<SemanticsBuilder>;
+    fn should_rebuild_semantics(&self, old: &dyn Any) -> bool;
+    fn should_repaint(&self, old: &dyn Any) -> bool;
+}
+
+impl<P: CustomPainter + 'static> PainterOperations for RetainedPainter<P> {
+    fn value(&self) -> &dyn Any {
+        &self.painter
+    }
+
+    fn paint(&self, size: Size) -> DisplayList {
+        paint_erased::<P>(&self.painter, size)
+    }
+
+    fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource> {
+        self.repaint_source.clone()
+    }
+
+    fn hit_test(&self, position: Offset) -> Option<bool> {
+        self.painter.hit_test(position)
+    }
+
+    fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+        self.semantics.clone()
+    }
+
+    fn should_rebuild_semantics(&self, old: &dyn Any) -> bool {
+        should_rebuild_semantics_erased::<P>(&self.painter, old)
+    }
+
+    fn should_repaint(&self, old: &dyn Any) -> bool {
+        should_repaint_erased::<P>(&self.painter, old)
+    }
 }
 
 fn paint_erased<P: CustomPainter + 'static>(
@@ -263,13 +301,6 @@ fn report_scope_violation(painter: &str, violation: ScopeViolation) {
     }));
 }
 
-fn hit_test_erased<P: CustomPainter + 'static>(
-    painter: &dyn Any,
-    position: Offset,
-) -> Option<bool> {
-    painter.downcast_ref::<P>()?.hit_test(position)
-}
-
 fn should_repaint_erased<P: CustomPainter + 'static>(new: &dyn Any, old: &dyn Any) -> bool {
     match (new.downcast_ref::<P>(), old.downcast_ref::<P>()) {
         (Some(new), Some(old)) => new.should_repaint(old),
@@ -288,51 +319,48 @@ fn should_rebuild_semantics_erased<P: CustomPainter + 'static>(
 }
 
 impl PainterDelegate {
-    /// Retains a painter delegate.
+    /// Retains a painter delegate. Its state and captured callbacks share
+    /// one allocation rather than enlarging every render descriptor.
     #[must_use]
     pub fn new<P: CustomPainter + 'static>(painter: P) -> Self {
         let semantics = painter.semantics_builder();
         let repaint_source = painter.repaint_source();
-        Self {
+        Self(Rc::new(RetainedPainter {
+            painter,
             semantics,
             repaint_source,
-            painter: Rc::new(painter),
-            paint: paint_erased::<P>,
-            should_repaint: should_repaint_erased::<P>,
-            hit_test: hit_test_erased::<P>,
-            should_rebuild_semantics: should_rebuild_semantics_erased::<P>,
-        }
+        }))
     }
 
     /// Produces the display list for a laid-out size.
     #[must_use]
-    pub(crate) fn paint(&self, size: incular_core::Size) -> DisplayList {
-        (self.paint)(&*self.painter, size)
+    pub(crate) fn paint(&self, size: Size) -> DisplayList {
+        self.0.paint(size)
     }
 
     pub(crate) fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource> {
-        self.repaint_source.clone()
+        self.0.repaint_source()
     }
 
     pub(crate) fn hit_test(&self, position: Offset) -> Option<bool> {
-        (self.hit_test)(&*self.painter, position)
+        self.0.hit_test(position)
     }
 
     /// The painter's semantics builder, read once when it was retained.
     #[must_use]
     pub(crate) fn semantics_builder(&self) -> Option<SemanticsBuilder> {
-        self.semantics.clone()
+        self.0.semantics_builder()
     }
 
     pub(crate) fn should_rebuild_semantics_over(&self, old: &Self) -> bool {
-        (self.should_rebuild_semantics)(&*self.painter, &*old.painter)
+        self.0.should_rebuild_semantics(old.0.value())
     }
 
     /// Flutter's `shouldRepaint` gate: whether this painter requires a repaint
     /// over `old`. A changed painter type always repaints.
     #[must_use]
     pub(crate) fn should_repaint_over(&self, old: &Self) -> bool {
-        (self.should_repaint)(&*self.painter, &*old.painter)
+        self.0.should_repaint(old.0.value())
     }
 }
 
@@ -344,6 +372,6 @@ impl std::fmt::Debug for PainterDelegate {
 
 impl PartialEq for PainterDelegate {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.painter, &other.painter)
+        Rc::ptr_eq(&self.0, &other.0)
     }
 }

@@ -473,7 +473,7 @@ pub struct Element {
     render_context: DependencyContext,
     /// Environment supplied directly by this element, if any. The value lives
     /// in the retained BuildContext environment rather than an ambient stack.
-    environment_override: Option<InheritedScopeValue>,
+    environment_override: Option<Box<InheritedScopeValue>>,
     /// Whether this element cuts off all environments installed above it.
     environment_boundary: bool,
     /// A retained Focus attempts autofocus once per attachment.
@@ -1143,7 +1143,7 @@ pub enum RenderKind {
     },
     RawScrollbar {
         controller: ScrollController,
-        style: RawScrollbarStyle,
+        style: Rc<RawScrollbarStyle>,
         shape: Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarThumbShape>,
         notification_snapshot: Option<
             crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot,
@@ -2608,7 +2608,7 @@ impl TrackedElements {
             ),
             (
                 &mut self.transient_portals,
-                element.environment_override.as_ref().is_some_and(|scope| {
+                element.environment_override.as_deref().is_some_and(|scope| {
                     scope.value.is::<crate::transient::TransientPortalMarker>()
                 }),
             ),

@@ -1522,7 +1522,7 @@ impl WidgetTree {
             if let Some(request) = request_focus
                 && let Some(action) = entry
                     .environment_override
-                    .as_ref()
+                    .as_deref()
                     .and_then(|scope| scope.value.downcast_ref::<crate::RequestFocusAction>())
             {
                 action.invoke(self, request);
@@ -1534,7 +1534,7 @@ impl WidgetTree {
             if dismiss
                 && entry
                     .environment_override
-                    .as_ref()
+                    .as_deref()
                     .and_then(|scope| scope.value.downcast_ref::<crate::raw_menu_anchor::AnchorScope>())
                     .is_some_and(crate::raw_menu_anchor::AnchorScope::dismiss_if_open)
             {
@@ -1605,7 +1605,7 @@ impl WidgetTree {
             if let Some(request) = request_focus
                 && let Some(action) = entry
                     .environment_override
-                    .as_ref()
+                    .as_deref()
                     .and_then(|scope| scope.value.downcast_ref::<crate::RequestFocusAction>())
             {
                 action.invoke(self, request);
@@ -1886,7 +1886,7 @@ impl WidgetTree {
             if menu_escape
                 && element
                     .environment_override
-                    .as_ref()
+                    .as_deref()
                     .and_then(|scope| {
                         scope.value.downcast_ref::<crate::raw_menu_anchor::AnchorScope>()
                     })

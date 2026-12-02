@@ -18,16 +18,18 @@ fn ordinary_elements_keep_cold_state_out_of_common_record() {
         .expect("mount ordinary elements");
 
     assert_eq!(tree.element_count(), 1_001);
+    let size = size_of::<Element>();
     #[cfg(all(target_pointer_width = "64", not(feature = "devtools")))]
-    assert!(size_of::<Element>() <= 160);
+    assert!(size <= 160, "common Element record is {size} bytes");
     eprintln!(
-        "element_size={} common_element_bytes={}",
-        size_of::<Element>(),
-        tree.element_count() * size_of::<Element>()
+        "element_size={size} common_element_bytes={}",
+        tree.element_count() * size
     );
 }
 
 #[test]
 fn render_descriptors_keep_the_general_backdrop_filter_out_of_line() {
-    assert!(size_of::<incular_widgets::internal::RenderKind>() <= 128);
+    let size = size_of::<incular_widgets::internal::RenderKind>();
+    assert!(size <= 128, "retained RenderKind is {size} bytes");
+    eprintln!("render_kind_size={size}");
 }

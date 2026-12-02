@@ -51,7 +51,7 @@ impl WidgetTree {
             }
             RenderKind::RawScrollbar {
                 ref controller,
-                style,
+                ref style,
                 ref notification_snapshot,
                 text_direction,
                 ..
@@ -83,8 +83,8 @@ impl WidgetTree {
                     state.scrollbar = Some(RawScrollbar::new(controller.clone()));
                 }
                 if let Some(scrollbar) = state.scrollbar.as_mut() {
-                    if scrollbar.style() != style {
-                        scrollbar.set_style(style);
+                    if scrollbar.style() != **style {
+                        scrollbar.set_style(**style);
                     }
                     scrollbar.set_notification_snapshot(notification_snapshot.clone());
                     scrollbar.set_text_direction(text_direction);

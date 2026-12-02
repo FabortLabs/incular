@@ -353,7 +353,7 @@ impl WidgetTree {
             .filter_map(|(_, element)| {
                 element
                     .environment_override
-                    .as_ref()?
+                    .as_deref()?
                     .value
                     .downcast_ref::<PlatformMenuRetainedMarker>()
                     .filter(|marker| marker.binding.auto_connect_native_delegate())
@@ -531,7 +531,7 @@ impl WidgetTree {
         fn controller(element: &Element) -> Option<&crate::navigation_scopes::PortalBinding> {
             element
                 .environment_override
-                .as_ref()?
+                .as_deref()?
                 .value
                 .downcast_ref::<TransientPortalMarker>()?
                 .controller
@@ -960,7 +960,7 @@ impl WidgetTree {
             let marker = self
                 .elements
                 .get(id.0)
-                .and_then(|node| node.environment_override.as_ref())
+                .and_then(|node| node.environment_override.as_deref())
                 .and_then(|scope| scope.value.downcast_ref::<TransientPortalMarker>());
             if let Some(marker) = marker
                 && let Some(controller) = &marker.tooltip_timer
@@ -1319,7 +1319,7 @@ impl WidgetTree {
         self.elements
             .get(id.0)?
             .environment_override
-            .as_ref()?
+            .as_deref()?
             .value
             .downcast_ref::<TransientPortalMarker>()
             .filter(|marker| {
@@ -1347,7 +1347,7 @@ impl WidgetTree {
             let entry = self.elements.get(id.0)?;
             if entry
                 .environment_override
-                .as_ref()
+                .as_deref()
                 .and_then(|scope| scope.value.downcast_ref::<TransientPortalMarker>())
                 .is_some_and(|marker| marker.show)
             {
@@ -1534,7 +1534,7 @@ impl WidgetTree {
         let scope = self.elements.get(scope_id.0)?;
         let marker = scope
             .environment_override
-            .as_ref()?
+            .as_deref()?
             .value
             .downcast_ref::<TransientPortalMarker>()?;
         (marker.show && stack_element.children.get(marker.popup_child_index) == Some(&element))
@@ -1559,7 +1559,7 @@ impl WidgetTree {
         let element = self.elements.get(id.0)?;
         let marker = element
             .environment_override
-            .as_ref()?
+            .as_deref()?
             .value
             .downcast_ref::<TransientPortalMarker>()?
             .clone();
@@ -1580,7 +1580,7 @@ impl WidgetTree {
                 && transient_parent.is_none()
                 && ancestor_element
                     .environment_override
-                    .as_ref()
+                    .as_deref()
                     .and_then(|scope| scope.value.downcast_ref::<TransientPortalMarker>())
                     .is_some_and(|ancestor_marker| ancestor_marker.show)
             {
@@ -2149,7 +2149,7 @@ impl WidgetTree {
             let element = self.elements.get(id.0)?;
             if let Some(boundary) = element
                 .environment_override
-                .as_ref()
+                .as_deref()
                 .and_then(|scope| scope.value.downcast_ref::<InspectorBoundary>())
             {
                 return match boundary {
@@ -2169,7 +2169,7 @@ impl WidgetTree {
         id: ElementId,
     ) -> Option<&crate::widget_previews::PreviewSourceLocation> {
         let element = self.elements.get(id.0)?;
-        let scope = element.environment_override.as_ref()?;
+        let scope = element.environment_override.as_deref()?;
         let source = scope
             .value
             .downcast_ref::<crate::widget_previews::InspectorSource>()?;
@@ -2217,7 +2217,7 @@ impl WidgetTree {
         self.elements
             .get(id.0)?
             .environment_override
-            .as_ref()?
+            .as_deref()?
             .value
             .downcast_ref()
     }
@@ -2227,7 +2227,7 @@ impl WidgetTree {
             WidgetKind::Flex { axis: Axis::Horizontal, .. } => "Row",
             WidgetKind::Flex { axis: Axis::Vertical, .. } => "Column",
             _ => {
-                if let Some(scope) = element.environment_override.as_ref() {
+                if let Some(scope) = element.environment_override.as_deref() {
                     if scope.value.is::<TextDirection>() {
                         return "Directionality";
                     }

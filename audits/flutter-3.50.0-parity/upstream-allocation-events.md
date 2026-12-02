@@ -110,3 +110,19 @@ worker-thread drops or driver memory retirement.
 Incular does not register mutable Dart Image/Picture SDK callbacks or
 produce Dart's picture lifecycle event count. The two cases record
 interface differences. Nine focused native allocation tests passed.
+
+## Native retained-record size budgets
+
+The adjacent memory guards passed unchanged in their thresholds after
+moving seldom-used fields out of the common records. On the same
+64-bit Linux profile, Element shrank from 200 to 152 bytes (limit
+160), and RenderKind from 192 to 120 bytes (limit 128).
+
+Inherited-scope metadata is boxed only on the Elements that publish a
+scope, and an update can reuse the box. RawScrollbar style is shared
+out of line. A custom painter's erased operations, state and captured
+callbacks share one allocation rather than being copied into every
+render descriptor. The existing paint, repaint, inherited-context,
+scrollbar, and allocation-lifetime checks all passed: 46 focused Rust
+tests, including the two size guards. No extra Flutter registration
+credit is assigned to this native performance repair.

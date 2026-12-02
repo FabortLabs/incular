@@ -3328,7 +3328,7 @@ impl WidgetTree {
         while let Some(element) = current.and_then(|id| self.elements.get(id.0)) {
             if let Some(environment) = element
                 .environment_override
-                .as_ref()
+                .as_deref()
                 .and_then(|scope| scope.value.downcast_ref::<RuntimeEnvironment>())
             {
                 return environment.gesture_settings;

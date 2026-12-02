@@ -77,7 +77,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             }
             RenderKind::RawScrollbar {
                 controller: controller.clone(),
-                style,
+                style: Rc::new(style),
                 shape: shape.clone(),
                 notification_snapshot: notification_snapshot.clone(),
                 text_direction,

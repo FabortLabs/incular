@@ -740,7 +740,7 @@ impl WidgetTree {
             };
             let parent = element.parent;
             let boundary = element.environment_boundary;
-            let scope = element.environment_override.clone();
+            let scope = element.environment_override.as_deref().cloned();
             let build_consumer = element.build_context.consumer_id();
             let render_consumer = element.render_context.consumer_id();
             let old_build = element.build_context.clone();
@@ -1198,7 +1198,7 @@ impl WidgetTree {
             auxiliary_state,
             build_context: build_context.clone(),
             render_context: render_context.clone(),
-            environment_override,
+            environment_override: environment_override.map(Box::new),
             environment_boundary,
             did_autofocus: false,
             tracked: 0,
@@ -1209,7 +1209,7 @@ impl WidgetTree {
         self.register_layer_debug_creator(id, &widget);
         if matches!(widget.kind(), WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }) {
             bind_scrollable_scope_to_owner(
-                self.element_live(id, "mounted scroll scope").environment_override.as_ref(),
+                self.element_live(id, "mounted scroll scope").environment_override.as_deref(),
                 id,
             );
         }
@@ -1425,7 +1425,7 @@ impl WidgetTree {
         let old_scope = self
             .elements
             .get(id.0)
-            .and_then(|element| element.environment_override.clone())?;
+            .and_then(|element| element.environment_override.as_deref().cloned())?;
         let old_marker = old_scope
             .value
             .downcast_ref::<crate::platform_widgets::PlatformMenuRetainedMarker>()?;
@@ -1565,7 +1565,7 @@ impl WidgetTree {
         let (old_override, old_boundary, render_context) = {
             let element = self.element_live(id, "retained element must remain live");
             (
-                element.environment_override.clone(),
+                element.environment_override.as_deref().cloned(),
                 element.environment_boundary,
                 element.render_context.clone(),
             )
@@ -1815,7 +1815,10 @@ impl WidgetTree {
         {
             let element = self.element_live_mut(id, "retained element must remain live");
             element.widget = widget.clone();
-            element.environment_override = new_override;
+            match (&mut element.environment_override, new_override) {
+                (Some(existing), Some(next)) => **existing = next,
+                (slot, next) => *slot = next.map(Box::new),
+            }
             element.environment_boundary = new_boundary;
             if (environment_topology_changed || environment_value_changed)
                 && let Some(auxiliary) = element.auxiliary_state.as_mut()
@@ -1912,7 +1915,7 @@ impl WidgetTree {
                     element.render_context.clone(),
                     element
                         .environment_override
-                        .clone()
+                        .as_deref().cloned()
                         .expect("value change retains a scope"),
                 )
             };
@@ -3025,7 +3028,7 @@ impl WidgetTree {
         };
         let effect = element
             .environment_override
-            .as_ref()
+            .as_deref()
             .and_then(|scope| scope.value.downcast_ref::<Rc<DependencyEffectCallback>>())
             .cloned();
         let Some(effect) = effect else {
@@ -3837,7 +3840,7 @@ impl WidgetTree {
             if let Some(Key::PageStorage(key)) = entry.widget.key() {
                 keys.push(key.clone());
             }
-            if entry.environment_override.as_ref().is_some_and(|scope| {
+            if entry.environment_override.as_deref().is_some_and(|scope| {
                 scope.value.is::<crate::PageStorageBucket>()
             }) {
                 return (!keys.is_empty()).then(|| crate::PageStorageIdentifier::new(keys));
@@ -3862,7 +3865,7 @@ impl WidgetTree {
         let Some(bucket) = context.read::<crate::PageStorageBucket>() else { return };
         if entry.parent
             .and_then(|parent| self.elements.get(parent.0))
-            .and_then(|parent| parent.environment_override.as_ref())
+            .and_then(|parent| parent.environment_override.as_deref())
             .is_some_and(|scope| scope.value.is::<crate::scrolling::ExplicitScrollStorage>())
         {
             return;
@@ -4191,7 +4194,7 @@ impl WidgetTree {
                     };
                     self.feedback_targets.unmount(id);
                     self.update_content_sensitivity_registration(
-                        element.environment_override.as_ref(),
+                        element.environment_override.as_deref(),
                         None,
                     );
                     if let Some(layers) = element.scrolling_state.as_mut()

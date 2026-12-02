@@ -1264,7 +1264,7 @@ impl WidgetTree {
             let Some(node) = self.elements.get(id.0) else {
                 break;
             };
-            if node.environment_override.as_ref().is_some_and(|scope| {
+            if node.environment_override.as_deref().is_some_and(|scope| {
                 scope.value.is::<crate::context_menu::TextToolbarSurface>()
             }) {
                 return true;

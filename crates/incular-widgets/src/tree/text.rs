@@ -3802,7 +3802,7 @@ impl WidgetTree {
             if self.selection_boundary_policy(parent).is_some() {
                 return None;
             }
-            if let Some(registrar) = element.environment_override.as_ref().and_then(|scope| {
+            if let Some(registrar) = element.environment_override.as_deref().and_then(|scope| {
                 scope.value.downcast_ref::<crate::SelectionRegistrar>()
             }) {
                 return Some(registrar.clone());

@@ -8,7 +8,7 @@ impl WidgetTree {
         self.elements
             .get(element.0)?
             .environment_override
-            .as_ref()?
+            .as_deref()?
             .value
             .downcast_ref::<ExternalDropTargetMarker>()
             .map(|marker| marker.binding.clone())
