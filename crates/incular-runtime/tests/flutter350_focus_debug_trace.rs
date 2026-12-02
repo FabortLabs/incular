@@ -180,6 +180,107 @@ fn diagnostics_follow_reparented_focus_topology_and_show_unlabeled_nodes() {
 }
 
 #[test]
+fn diagnostics_preserve_both_scope_branches_and_the_active_leaf_history() {
+    let scopes = [FocusScopeNode::new(), FocusScopeNode::new()];
+    scopes[0]
+        .scope_focus_node()
+        .set_debug_label(Some("Scope 1".into()));
+    let named = |label: &str| {
+        let node = FocusNode::new();
+        node.set_debug_label(Some(label.into()));
+        node
+    };
+    let parents = [named("Parent 1"), named("Parent 2")];
+    let children = [
+        named("Child 1"),
+        FocusNode::new(),
+        named("Child 3"),
+        named("Child 4"),
+    ];
+    let branches = std::array::from_fn::<_, 2, _>(|i| {
+        FocusScope::with_external_focus_node(
+            Focus::with_external_focus_node(
+                Column::new([
+                    options(children[2 * i].clone()),
+                    options(children[2 * i + 1].clone()),
+                ]),
+                parents[i].clone(),
+            ),
+            scopes[i].clone(),
+        )
+    });
+    let mut runtime = Runtime::new(Column::new(branches).into()).unwrap();
+    frame(&mut runtime);
+    children[3].request_focus();
+    frame(&mut runtime);
+    assert_eq!(scopes[0].focused_child(), None);
+    assert_eq!(scopes[1].focused_child(), Some(children[3].clone()));
+    assert!(!scopes[0].has_focus() && !parents[0].has_focus());
+    assert!(scopes[1].has_focus() && parents[1].has_focus());
+    assert!(children[3].has_primary_focus());
+    assert!(!children[..3].iter().any(FocusNode::has_focus));
+
+    let dump = runtime.debug_describe_focus_tree();
+    let expected = [
+        (
+            "   ├─Child 1: ",
+            scopes[0].scope_focus_node().to_string_short(),
+        ),
+        ("   │ └─Child 1: ", parents[0].to_string_short()),
+        ("   │   ├─Child 1: ", children[0].to_string_short()),
+        ("   │   └─Child 2: ", children[1].to_string_short()),
+        (
+            "   └─Child 2: ",
+            scopes[1].scope_focus_node().to_string_short(),
+        ),
+        ("     └─Child 1: ", parents[1].to_string_short()),
+        ("       ├─Child 1: ", children[2].to_string_short()),
+        ("       └─Child 2: ", children[3].to_string_short()),
+    ];
+    let expected = expected.map(|(edge, node)| format!("{edge}{node}"));
+    let branches = dump
+        .lines()
+        .filter(|line| line.contains("─Child "))
+        .collect::<Vec<_>>();
+    assert_eq!(branches, expected, "{dump}");
+    assert_eq!(dump.matches("focusedChildren:").count(), 2);
+    assert!(dump.contains(&format!(
+        " │ primaryFocus: {}\n",
+        children[3].to_string_short()
+    )));
+    assert!(dump.contains(" │ primaryFocusCreator: "));
+    assert!(
+        !dump.contains("_DeprecatedRawViewKey"),
+        "native tree must not invent a Dart host"
+    );
+}
+
+#[test]
+fn diagnostics_do_not_report_a_detached_primary_focus_while_fallback_is_pending() {
+    let child = FocusNode::new();
+    let mut runtime = Runtime::new(Column::new([options(child.clone())]).into()).unwrap();
+    frame(&mut runtime);
+    child.request_focus();
+    frame(&mut runtime);
+    assert!(
+        runtime
+            .debug_describe_focus_tree()
+            .contains("primaryFocus:")
+    );
+
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .tree_mut()
+        .update(root, Column::new(Vec::<Widget>::new()).into())
+        .unwrap();
+    assert!(!child.has_primary_focus());
+    let dump = runtime.debug_describe_focus_tree();
+    assert!(!dump.contains("primaryFocus:"), "{dump}");
+    assert!(!dump.contains("focusedChildren:"), "{dump}");
+    assert!(!dump.contains("IN FOCUS PATH"), "{dump}");
+}
+
+#[test]
 fn only_enabled_diagnostics_describe_focus_and_removal() {
     for enabled in [false, true] {
         let (mut runtime, _, child) = debug_fixture();

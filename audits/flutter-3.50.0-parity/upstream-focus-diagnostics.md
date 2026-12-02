@@ -27,9 +27,18 @@ A separate control runs focus and removal with diagnostics off and on.
 It emits nothing with diagnostics off and reports three genuinely dirty
 nodes on initial child focus when enabled. The disabled path does not
 construct diagnostic labels or snapshots. The enabled and disabled
-logging cases are paired. The full tree spelling remains partial:
-Flutter's private Dart test-view creator chain and object hashes have
-no native equivalent.
+logging cases are paired.
+
+The :1659 comparison now mounts both scopes, both parents and all four
+children. It verifies the exact nesting/order of all eight native
+diagnostic entries, the real primary and ancestor roles, inactive scope
+history, and the active scope's remembered leaf. The native creator line
+describes the actual widget ancestry instead of Flutter's private test
+view, and native diagnostics have no Dart synthetic traversal group or
+object hashes. This is a paired mismatch. A separate control removes
+the focused leaf between frames: the snapshot no longer labels a retired
+node as primary or draws a stale focus path while fallback is pending.
+The exact original and seven focused native checks passed.
 
 All four new runtime checks passed. The nearby focus scope target returned
 30 passes and four failures; a clean baseline at `22f000d` reproduced

@@ -33,7 +33,7 @@ impl WidgetTree {
             .hosted_focus_chain
             .entries
             .iter()
-            .find(|(_, primary)| *primary)
+            .find(|(node, primary)| *primary && node.has_primary_focus())
             .map(|(node, _)| node);
         if let Some(primary) = primary {
             let _ = writeln!(text, " │ primaryFocus: {}", primary.to_string_short());

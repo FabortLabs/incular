@@ -140,9 +140,15 @@ fn a_global_key_moves_a_focus_node_into_and_out_of_an_inactive_branch() {
     assert!(node.has_primary_focus());
     assert_eq!(parent.focused_child(), Some(node.clone()));
 
-    runtime.schedule_update(root, branch(1)).unwrap();
-    frame(&mut runtime);
+    runtime.tree_mut().update(root, branch(1)).unwrap();
+    runtime.tree_mut().refresh_hosted_scope_membership();
+    let new_scope = runtime.tree().element_with_key(&scope_key.into()).unwrap();
+    assert_eq!(runtime.tree().element_layout_size(new_scope), None);
+    assert_eq!(child.scope_focus_node().parent(), Some(parent.scope_focus_node()));
     assert!(parent.set_first_focus(&child));
+    assert!(child.is_first_focus());
+    assert!(!child.has_primary_focus());
+    assert!(node.has_primary_focus());
     frame(&mut runtime);
     assert!(child.is_first_focus() && child.has_primary_focus());
     assert!(!node.has_focus());

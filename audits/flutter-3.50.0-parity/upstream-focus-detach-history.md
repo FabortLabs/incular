@@ -104,9 +104,15 @@ both an active Focus and its owning FocusScope clears primary focus,
 the retained parent and descendant links, and the scope's remembered
 child.
 
-:128 remains partial. The second scope is selected after mounting it,
-not via Flutter's early FocusAttachment. The native host also uses
-different root diagnostics.
+:128 is a paired mismatch. The retained test now selects the newly
+registered empty scope before its first layout. History records it
+immediately, the old leaf still owns primary focus until the frame
+boundary, and the new scope owns primary focus after the frame. Moving
+the existing leaf in and out retains its element and updates its parent
+without stealing focus. Flutter can register a detached scope via a
+BuildContext before mounting its widget; Incular registers the retained
+scope descriptor first. The native host also uses different root
+diagnostics. The exact original and ten focused native checks passed.
 
 :1331 is a paired difference. The unchanged original verifies that
 only Flutter's two synthetic root descendants survive complete removal.
