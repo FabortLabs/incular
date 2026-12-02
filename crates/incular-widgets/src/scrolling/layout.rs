@@ -4290,6 +4290,56 @@ impl NestedLayoutBuilderRenderSliver {
             self.preserve_anchor_on_rebuild = preserve_anchor;
         }
     }
+
+    fn take_inner(&mut self) -> Box<dyn RenderSliver> {
+        self.inner_key = None;
+        self.last_constraints = None;
+        std::mem::replace(&mut self.inner, Box::new(EmptyRenderSliver))
+    }
+
+    fn layout_with_handoff(
+        &mut self,
+        constraints: SliverConstraints,
+        mut handoff: Option<&mut SliverBuilderHandoff<'_>>,
+    ) -> SliverLayout {
+        if self.last_constraints != Some(constraints) {
+            let descriptor = (self.builder)(constraints);
+            let next_key = descriptor.sliver_key().cloned();
+            let mut next =
+                descriptor.create_render_sliver(&self.controller, self.axis, self.reverse);
+            let preserve_anchor = std::mem::take(&mut self.preserve_anchor_on_rebuild);
+            if next_key == self.inner_key {
+                transfer_retained_sliver_state(
+                    &mut *next,
+                    &mut *self.inner,
+                    &mut 0,
+                    preserve_anchor,
+                );
+            } else if let Some(handoff) = handoff.as_deref_mut() {
+                if let Some(key) = self.inner_key.as_ref().and_then(WidgetKey::global_identity) {
+                    let previous = self.take_inner();
+                    handoff.release(key, previous);
+                }
+                if let Some(key) = next_key.as_ref().and_then(WidgetKey::global_identity)
+                    && let Some(mut previous) = handoff.take(key)
+                {
+                    // Geometry in the old slot is not an anchor for the new slot.
+                    transfer_retained_sliver_state(&mut *next, &mut *previous, &mut 0, false);
+                }
+            }
+            next.set_reduced_motion(self.reduced_motion);
+            self.inner = next;
+            self.inner_key = next_key;
+            self.last_constraints = Some(constraints);
+            self.revision = self.revision.checked_add(1).expect("revision exhausted");
+        }
+        if let Some(handoff) = handoff
+            && let Some(key) = self.inner_key.as_ref().and_then(WidgetKey::global_identity)
+        {
+            handoff.claimed.insert(key);
+        }
+        self.inner.perform_layout(constraints)
+    }
 }
 
 impl RenderSliver for NestedLayoutBuilderRenderSliver {
@@ -4306,25 +4356,7 @@ impl RenderSliver for NestedLayoutBuilderRenderSliver {
     }
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        if self.last_constraints != Some(constraints) {
-            let descriptor = (self.builder)(constraints);
-            let next_key = descriptor.sliver_key().cloned();
-            let mut next = descriptor.create_render_sliver(
-                &self.controller, self.axis, self.reverse,
-            );
-            let preserve_anchor = std::mem::take(&mut self.preserve_anchor_on_rebuild);
-            // Position alone cannot identify a newly keyed render sliver.
-            // An unrelated key must start with its own geometry and state.
-            if next_key == self.inner_key {
-                transfer_retained_sliver_state(&mut *next, &mut *self.inner, &mut 0, preserve_anchor);
-            }
-            next.set_reduced_motion(self.reduced_motion);
-            self.inner = next;
-            self.inner_key = next_key;
-            self.last_constraints = Some(constraints);
-            self.revision = self.revision.checked_add(1).expect("revision exhausted");
-        }
-        self.inner.perform_layout(constraints)
+        self.layout_with_handoff(constraints, None)
     }
 
     fn reported_cross_axis_extent(&self) -> Option<f32> {
@@ -4671,11 +4703,122 @@ impl RenderSliver for WidgetWrapRenderSliver {
     }
 }
 
+/// Temporary ownership for globally keyed children returned by sibling
+/// layout builders. A child can be claimed before or after its old slot
+/// lays out, without running a builder before its constraints are known.
+type ReleasedSliverBuilders =
+    std::collections::HashMap<crate::GlobalKey, Option<Box<dyn RenderSliver>>>;
+
+#[derive(Clone, Copy)]
+enum SliverBuilderDonor {
+    Released,
+    Sibling(usize),
+    Ambiguous,
+}
+
+struct SliverBuilderHandoff<'a> {
+    siblings: &'a SequenceRenderSliver,
+    released: ReleasedSliverBuilders,
+    claimed: std::collections::HashSet<crate::GlobalKey>,
+    // Initialize only when a key actually crosses slots. An ambiguous old
+    // key is never used to pick a donor, even if one slot later releases it.
+    donors: Option<std::collections::HashMap<crate::GlobalKey, SliverBuilderDonor>>,
+}
+
+impl<'a> SliverBuilderHandoff<'a> {
+    fn new(siblings: &'a SequenceRenderSliver) -> Self {
+        Self {
+            siblings,
+            released: std::mem::take(&mut *siblings.pending_builder_handoff.borrow_mut()),
+            claimed: Default::default(),
+            donors: None,
+        }
+    }
+
+    fn release(&mut self, key: crate::GlobalKey, previous: Box<dyn RenderSliver>) {
+        if !self.claimed.contains(&key) {
+            self.released
+                .entry(key)
+                .and_modify(|previous| *previous = None)
+                .or_insert(Some(previous));
+        }
+    }
+
+    fn take(&mut self, key: crate::GlobalKey) -> Option<Box<dyn RenderSliver>> {
+        if self.claimed.contains(&key) {
+            return None;
+        }
+        let donors = self.donors.get_or_insert_with(|| {
+            let mut index = std::collections::HashMap::new();
+            for (&key, previous) in &self.released {
+                index.insert(
+                    key,
+                    if previous.is_some() {
+                        SliverBuilderDonor::Released
+                    } else {
+                        SliverBuilderDonor::Ambiguous
+                    },
+                );
+            }
+            for &slot in &self.siblings.layout_builders {
+                // The currently executing builder already lent its old key
+                // to this scope, and is the only borrowed sibling.
+                let Ok(mut sibling) = self.siblings.children[slot].try_borrow_mut() else {
+                    continue;
+                };
+                let Some(key) = sibling
+                    .as_any_mut()
+                    .and_then(|any| any.downcast_mut::<NestedLayoutBuilderRenderSliver>())
+                    .and_then(|builder| builder.inner_key.as_ref())
+                    .and_then(WidgetKey::global_identity)
+                else {
+                    continue;
+                };
+                index
+                    .entry(key)
+                    .and_modify(|donor| *donor = SliverBuilderDonor::Ambiguous)
+                    .or_insert(SliverBuilderDonor::Sibling(slot));
+            }
+            index
+        });
+        let donor = donors.get(&key).copied();
+        if matches!(donor, Some(SliverBuilderDonor::Ambiguous)) {
+            return None;
+        }
+        if let Some(previous) = self.released.remove(&key) {
+            return previous;
+        }
+        let SliverBuilderDonor::Sibling(slot) = donor? else {
+            return None;
+        };
+        let mut sibling = self.siblings.children.get(slot)?.try_borrow_mut().ok()?;
+        let builder = sibling
+            .as_any_mut()?
+            .downcast_mut::<NestedLayoutBuilderRenderSliver>()?;
+        (builder
+            .inner_key
+            .as_ref()
+            .and_then(WidgetKey::global_identity)
+            == Some(key))
+        .then(|| builder.take_inner())
+    }
+
+    fn finish(self, retry: bool) {
+        if retry {
+            // A scroll-offset correction can stop layout before a later
+            // claimant is reached. Keep released children for its retry.
+            *self.siblings.pending_builder_handoff.borrow_mut() = self.released;
+        }
+    }
+}
+
 /// Sequential viewport implementation shared by `CustomScrollView` and
 /// sliver groups. It computes the same per-sliver constraint fields used by a
 /// real viewport and scopes child identity at each boundary.
 pub(super) struct SequenceRenderSliver {
     pub(super) children: Vec<RefCell<Box<dyn RenderSliver>>>,
+    layout_builders: Vec<usize>,
+    pending_builder_handoff: RefCell<ReleasedSliverBuilders>,
     reveal_geometry: RefCell<Vec<SliverRevealGeometry>>,
     #[cfg(debug_assertions)]
     debug_padding_sources: Cell<bool>,
@@ -4685,10 +4828,22 @@ pub(super) struct SequenceRenderSliver {
 }
 
 impl SequenceRenderSliver {
-    pub(super) fn new(children: Vec<Box<dyn RenderSliver>>) -> Self {
+    pub(super) fn new(mut children: Vec<Box<dyn RenderSliver>>) -> Self {
+        let layout_builders = children
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(slot, child)| {
+                child
+                    .as_any_mut()?
+                    .is::<NestedLayoutBuilderRenderSliver>()
+                    .then_some(slot)
+            })
+            .collect();
         let reveal_geometry = RefCell::new(vec![SliverRevealGeometry::default(); children.len()]);
         Self {
             children: children.into_iter().map(RefCell::new).collect(),
+            layout_builders,
+            pending_builder_handoff: RefCell::default(),
             reveal_geometry,
             #[cfg(debug_assertions)]
             debug_padding_sources: Cell::new(false),
@@ -4736,11 +4891,18 @@ impl SequenceRenderSliver {
 
     fn layout_sequence(&self, constraints: SliverConstraints) -> SliverLayout {
         let children = 0..self.children.len();
-        if self.main_axis_group && constraints.growth_direction == SliverGrowthDirection::Reverse {
-            self.layout_run(constraints, children.rev(), 0.)
+        let mut handoff = (self.layout_builders.len() > 1).then(|| SliverBuilderHandoff::new(self));
+        let result = if self.main_axis_group
+            && constraints.growth_direction == SliverGrowthDirection::Reverse
+        {
+            self.layout_run(constraints, children.rev(), 0., handoff.as_mut())
         } else {
-            self.layout_run(constraints, children, 0.)
+            self.layout_run(constraints, children, 0., handoff.as_mut())
+        };
+        if let Some(handoff) = handoff {
+            handoff.finish(result.geometry.scroll_offset_correction.is_some());
         }
+        result
     }
 
     /// Lays out `slivers` (indices into the children) one after another in
@@ -4756,6 +4918,7 @@ impl SequenceRenderSliver {
         constraints: SliverConstraints,
         slivers: impl Iterator<Item = usize>,
         parked: f32,
+        mut handoff: Option<&mut SliverBuilderHandoff<'_>>,
     ) -> SliverLayout {
         // These are the same independent cursors used by Flutter's
         // RenderViewport.layoutChildSequence. `preceding_scroll_extent` is
@@ -4828,7 +4991,17 @@ impl SequenceRenderSliver {
             sliver_constraints.safe_insets = constraints.safe_insets;
             let layout = {
                 let mut render = sliver.borrow_mut();
-                let layout = render.perform_layout(sliver_constraints);
+                let layout = if handoff.is_some()
+                    && self.layout_builders.binary_search(&sliver_index).is_ok()
+                {
+                    let builder = render
+                        .as_any_mut()
+                        .and_then(|any| any.downcast_mut::<NestedLayoutBuilderRenderSliver>())
+                        .expect("layout builder slots keep their render type");
+                    builder.layout_with_handoff(sliver_constraints, handoff.as_deref_mut())
+                } else {
+                    render.perform_layout(sliver_constraints)
+                };
                 // Preserve a finite estimate for seeking and placement,
                 // but don't expose that estimate as a resolved prefix.
                 preceding_is_open |= render.has_open_trailing_extent();
@@ -5965,6 +6138,7 @@ impl SequenceViewportDelegate {
     /// and reverse children mirror before it.
     fn layout_centered(&self, constraints: SliverConstraints) -> SliverViewportLayout {
         let sequence = self.sequence.borrow();
+        let mut handoff = (sequence.layout_builders.len() > 1).then(|| SliverBuilderHandoff::new(&sequence));
         let extent = constraints.viewport_main_axis_extent;
         let cache = (-constraints.cache_origin).max(0.);
         let pixels = constraints.scroll_offset + constraints.overlap;
@@ -6006,6 +6180,7 @@ impl SequenceViewportDelegate {
                 // Flutter starts the reverse run at the viewport's leading
                 // edge while the center line is above it.
                 center_offset.min(0.),
+                handoff.as_mut(),
             );
             // Reverse content that moved shifts the position the other way.
             // Like a forward sequence, the laid out children stay so the
@@ -6035,6 +6210,7 @@ impl SequenceViewportDelegate {
             side(-center_offset, forward_overlap),
             self.center.index..sequence.children.len(),
             0.,
+            handoff.as_mut(),
         );
         children.reserve(forward.children.len());
         children.extend(forward.children.into_iter().map(|mut child| {
@@ -6049,6 +6225,9 @@ impl SequenceViewportDelegate {
         geometry.has_visual_overflow |= reverse_overflow || forward.geometry.has_visual_overflow;
         geometry.scroll_offset_correction =
             correction.or(forward.geometry.scroll_offset_correction);
+        if let Some(handoff) = handoff {
+            handoff.finish(geometry.scroll_offset_correction.is_some());
+        }
         SliverViewportLayout {
             geometry,
             children,

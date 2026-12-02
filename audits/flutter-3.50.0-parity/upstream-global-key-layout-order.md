@@ -46,11 +46,22 @@ same time as it tightens the leaf constraint from 20 to 10 inside the
 LayoutBuilder. The count goes from exactly one to exactly two, not three.
 All five focused native checks passed.
 
-:81 remains reference-only. The compared padded objects are the direct
-render slivers, not their box descendants. Incular's existing sliver keys
-identify direct viewport entries for centering; nested render-sliver
-builder results currently have no equivalent mounted GlobalKey handoff.
-A no-throw rendering check that ignores those keys would not validate it.
+For :81, the pinned original moves [A, B, unkeyed] to [B, unkeyed, A]
+between three real SliverLayoutBuilders. The native mounted equivalent uses
+the same unequal padding and records the exact prefix extents 0, 6, 26,
+46 before and after, with the same viewport attachment. An authored
+equal-constraints case checks the nested builder caches: both forward
+and backward handoffs retain the correct cached result, local keys do not
+cross parent boundaries, and a key absent for a completed frame rebuilds
+when it returns. Another mounted probe releases a key, corrects the scroll
+offset by one pixel before reaching the new slot, and claims the same cached
+result on the retry. The exact :81 original and all 18 focused native
+sliver-builder tests passed.
+
+The handoff is for compatible retained render state among sibling raw
+sliver builders in one sequence. It is not an assertion that Incular
+has Flutter's globally addressable SliverPadding element or that raw
+render keys can move through unrelated wrapper trees.
 
 ## Replacing a nested sliver key
 
@@ -60,9 +71,9 @@ callback result, while replacing the key recreates both. The native
 test reproduced an unwanted cache transfer on the key change, then the
 fix made adoption conditional on compatible nested keys. It preserves
 the viewport attachment, the size of the real child, and the unchanged
-key's cache. All 13 focused native sliver-builder checks passed. The
-upstream :81 cross-builder GlobalKey case remains open; this narrower
-custom comparison does not increment the upstream count.
+key's cache. All 13 focused native sliver-builder checks passed at the
+time. This narrower custom comparison does not increment the upstream
+count; the cross-builder case is compared separately above.
 
 ## Direct keyed sliver reordering
 

@@ -707,3 +707,206 @@ fn direct_keyed_builder_state_follows_the_sliver_when_reordered() {
     assert_eq!(controller.offset(), 0.);
     host.runtime.tree().verify_invariants().unwrap();
 }
+
+#[test]
+fn globally_keyed_padding_moves_between_layout_builders_with_flutters_insets() {
+    let controller = ScrollController::new();
+    let keys = [
+        incular_widgets::GlobalKey::new(),
+        incular_widgets::GlobalKey::new(),
+    ];
+    let preceding = Rc::new(Cell::new([f32::NAN; 4]));
+    let scene = |key_order: [Option<usize>; 3]| {
+        let slivers = key_order
+            .into_iter()
+            .chain([None])
+            .enumerate()
+            .map(|(slot, index)| {
+                let key = index.map(|index| keys[index]);
+                let preceding = preceding.clone();
+                let outer = SliverLayoutBuilder::sliver(move |constraints| -> Box<dyn Sliver> {
+                    let mut samples = preceding.get();
+                    samples[slot] = constraints.preceding_scroll_extent;
+                    preceding.set(samples);
+                    let insets = match slot {
+                        0 => EdgeInsets::only(1., 2., 3., 4.),
+                        1 | 2 => EdgeInsets::only(5., 7., 11., 13.),
+                        _ => EdgeInsets::ZERO,
+                    };
+                    let padding = SliverPadding::empty(insets);
+                    match key {
+                        Some(key) => Box::new(padding.with_key(key)),
+                        None => Box::new(padding),
+                    }
+                });
+                Box::new(outer) as Box<dyn Sliver>
+            });
+        viewport(&controller, slivers, false)
+    };
+    let mut host = Host::new(scene([Some(0), Some(1), None]));
+    assert_eq!(preceding.get(), [0., 6., 26., 46.]);
+    let lease = controller.attachment_id();
+    host.change(scene([Some(1), None, Some(0)]));
+    assert_eq!(preceding.get(), [0., 6., 26., 46.]);
+    assert_eq!(controller.attachment_id(), lease);
+    assert_eq!(controller.offset(), 0.);
+    host.runtime.tree().verify_invariants().unwrap();
+}
+
+#[test]
+fn globally_keyed_padding_keeps_its_nested_builder_state_across_layout_builders() {
+    let keys = [
+        incular_widgets::GlobalKey::new().into(),
+        incular_widgets::GlobalKey::new().into(),
+    ];
+    let (initial, moved, reversed, returned) = move_between_layout_builders(keys);
+    assert_eq!(
+        moved, initial,
+        "both early and late claims must keep the cached builders"
+    );
+    assert_eq!(
+        reversed, initial,
+        "a move back must also keep the cached builders"
+    );
+    assert_eq!(
+        returned,
+        [initial[0] + 1, initial[1]],
+        "an absent key must not retain a stale cached builder"
+    );
+}
+
+#[test]
+fn local_padding_keys_do_not_adopt_state_from_other_layout_builders() {
+    let keys = [Key::Value(1), Key::Value(2)];
+    let (initial, moved, reversed, _) = move_between_layout_builders(keys);
+    assert_eq!(moved, [initial[0] + 1, initial[1] + 1]);
+    assert_eq!(reversed, [moved[0] + 1, moved[1] + 1]);
+}
+
+fn move_between_layout_builders(
+    keys: [Key; 2],
+) -> ([usize; 2], [usize; 2], [usize; 2], [usize; 2]) {
+    let controller = ScrollController::new();
+    let calls = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+    let counts = || [calls[0].get(), calls[1].get()];
+    let inner = calls.clone().map(|counter| {
+        SliverLayoutBuilder::sliver(move |_| {
+            counter.set(counter.get() + 1);
+            Box::new(SliverPadding::empty(EdgeInsets::ZERO))
+        })
+    });
+    let scene = |which: [Option<usize>; 3]| {
+        let slivers = which.into_iter().map(|index| {
+            let selected = index.map(|index| (inner[index].clone(), keys[index].clone()));
+            let outer = SliverLayoutBuilder::sliver(move |_| -> Box<dyn Sliver> {
+                if let Some((inner, key)) = &selected {
+                    Box::new(
+                        SliverPadding::new(EdgeInsets::ZERO, inner.clone()).with_key(key.clone()),
+                    )
+                } else {
+                    Box::new(SliverPadding::empty(EdgeInsets::ZERO))
+                }
+            });
+            Box::new(outer) as Box<dyn Sliver>
+        });
+        viewport(&controller, slivers, false)
+    };
+    let mut host = Host::new(scene([Some(0), Some(1), None]));
+    let initial = counts();
+    assert_eq!(initial, [1, 1]);
+    let lease = controller.attachment_id();
+
+    host.change(scene([Some(1), None, Some(0)]));
+    let moved = counts();
+    host.frame();
+    assert_eq!(counts(), moved);
+    host.change(scene([Some(0), Some(1), None]));
+    let reversed = counts();
+    host.change(scene([None, Some(1), None]));
+    assert_eq!(counts(), reversed);
+    host.change(scene([Some(0), Some(1), None]));
+
+    assert_eq!(controller.attachment_id(), lease);
+    assert_eq!(controller.offset(), 0.);
+    host.runtime.tree().verify_invariants().unwrap();
+    (initial, moved, reversed, counts())
+}
+
+#[test]
+fn a_scroll_correction_does_not_discard_a_released_global_sliver_before_its_new_slot() {
+    #[derive(Clone)]
+    struct CorrectionOnce(Rc<Cell<bool>>);
+
+    impl Sliver for CorrectionOnce {
+        fn build(&self, _: &ScrollController) -> Widget {
+            SizedBox::shrink().into()
+        }
+
+        fn create_render_sliver(
+            &self,
+            _: &ScrollController,
+            _: Axis,
+            _: bool,
+        ) -> Box<dyn RenderSliver> {
+            Box::new(self.clone())
+        }
+    }
+
+    impl RenderSliver for CorrectionOnce {
+        fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+            let mut geometry = SliverGeometry::from_scroll_extent(constraints, 0.);
+            if self.0.replace(false) {
+                geometry = SliverGeometry {
+                    scroll_offset_correction: Some(1.),
+                    ..SliverGeometry::ZERO
+                };
+            }
+            SliverLayout {
+                geometry,
+                children: Vec::new(),
+                absorbed_overlap: 0.,
+            }
+        }
+    }
+
+    let controller = ScrollController::new();
+    let key = incular_widgets::GlobalKey::new();
+    let correction = Rc::new(Cell::new(false));
+    let calls = Rc::new(Cell::new(0));
+    let inner = SliverLayoutBuilder::sliver({
+        let calls = calls.clone();
+        move |_| {
+            calls.set(calls.get() + 1);
+            Box::new(SliverPadding::empty(EdgeInsets::ZERO))
+        }
+    });
+    let scene = |move_after_correction: bool| {
+        let slot = |owns_key| {
+            let inner = inner.clone();
+            Box::new(SliverLayoutBuilder::sliver(move |_| {
+                if owns_key {
+                    Box::new(SliverPadding::new(EdgeInsets::ZERO, inner.clone()).with_key(key))
+                } else {
+                    Box::new(SliverPadding::empty(EdgeInsets::ZERO))
+                }
+            })) as Box<dyn Sliver>
+        };
+        let slivers: [Box<dyn Sliver>; 4] = [
+            Box::new(SliverPadding::empty(EdgeInsets::only(0., 1_000., 0., 0.))),
+            slot(!move_after_correction),
+            Box::new(CorrectionOnce(correction.clone())),
+            slot(move_after_correction),
+        ];
+        viewport(&controller, slivers, false)
+    };
+    let mut host = Host::new(scene(false));
+    assert_eq!(calls.get(), 1);
+    correction.set(true);
+    host.change(scene(true));
+    // Both slots are beyond paint and cache. Their constraints remain
+    // equivalent after the correction, so the adopted result need not rebuild.
+    assert_eq!(calls.get(), 1);
+    assert!(!correction.get());
+    assert_eq!(controller.offset(), 1.);
+    host.runtime.tree().verify_invariants().unwrap();
+}
