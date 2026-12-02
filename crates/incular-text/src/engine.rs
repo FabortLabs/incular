@@ -137,7 +137,7 @@ fn is_breakable_unicode_separator(c: char) -> bool {
     matches!(c, '\u{1680}' | '\u{2000}'..='\u{2006}' | '\u{2008}'..='\u{200a}' | '\u{205f}' | '\u{3000}')
 }
 
-fn hangs_at_flutter_line_end(c: char) -> bool {
+pub(crate) fn hangs_at_flutter_line_end(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{2028}' | '\u{2029}') || is_breakable_unicode_separator(c)
 }
 

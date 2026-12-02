@@ -300,3 +300,26 @@ still possible. The complete cross-renderer image was also compared:
 text antialiasing, underline coverage, and a separately observed
 extra trailing-space underline segment. This is a paired difference
 for the original, not a claim of byte-identical text rendering.
+
+### Trim only trailing breakable whitespace from text decorations
+
+The same original revealed a separate text bug: after wrapping
+`Third Page`, Incular's first underline was 48 px too long because
+it followed the selectable range through the wrap separator.
+The fix bounds decoration paint to the logical line's last
+non-hanging character. It does not remove whitespace from caret
+or selection geometry and does not remove interior or nonbreaking
+spaces from decorations.
+
+A [pinned Flutter probe](reference-probes/test/text_decoration_trailing_spaces_test.dart)
+and native wgpu regression check actual yellow ink for wrapping,
+hard breaks, explicit trailing spaces, leading/interior space,
+all-space lines, NBSP, em space and an RTL paragraph. The RTL case
+matches the 60 px decoration extent relative to its own glyphs,
+but its line origin remains 20 px different in the unbounded-text
+setup. The authored probe adds no upstream registration credit.
+
+The unchanged fractional PageView and its static native control
+still match all 480,000 pixels. Both engines now cover the same
+21,314 pixel locations in the original frame; 3,611 pixels still
+differ in their RGBA values. Both focused Vulkan checks passed.

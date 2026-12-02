@@ -52,12 +52,13 @@ impl WidgetTree {
                     if let Some(spans) = spans {
                         if spans.iter().any(|span| has_text_decoration(&span.style)) {
                             for line in layout.lines() {
-                                push_line_decorations(cache, line, spans, &mut metrics);
+                                push_line_decorations(cache, line, text, spans, &mut metrics);
                             }
                         }
                     } else if has_text_decoration(style) {
                         for line in layout.lines() {
-                            push_text_decoration(cache, line, 0..text.len(), style, &mut metrics);
+                            let end = line.decoration_end(text);
+                            push_text_decoration(cache, line, 0..end, style, &mut metrics);
                         }
                     }
                 }
@@ -559,9 +560,11 @@ impl WidgetTree {
                     // `TextLine::paint` draws them after the text.
                     if !shows_placeholder && !decorations.is_empty() {
                         let mut metrics = DecorationMetricsCache::default();
-                        for line in lines() {
-                            push_line_decorations(cache, line, &decorations, &mut metrics);
-                        }
+                        with_text_field_display(controller, placeholder, mask, |display| {
+                            for line in lines() {
+                                push_line_decorations(cache, line, display, &decorations, &mut metrics);
+                            }
+                        });
                     }
                     cache.push(PaintCommand::PopTransform);
                     if let Some(command) = background_caret {
@@ -965,11 +968,14 @@ impl DecorationMetricsCache {
 fn push_line_decorations(
     cache: &mut DisplayList,
     line: incular_text::TextLineRef<'_>,
+    text: &str,
     runs: &[incular_text::StyledTextRun],
     metrics: &mut DecorationMetricsCache,
 ) {
+    let end = line.decoration_end(text);
     for run in runs {
-        push_text_decoration(cache, line, run.range.clone(), &run.style, metrics);
+        let range = run.range.start..run.range.end.min(end);
+        push_text_decoration(cache, line, range, &run.style, metrics);
     }
 }
 
