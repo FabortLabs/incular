@@ -7,7 +7,7 @@
 
 use incular_config::Constraints;
 use incular_core::{Offset, Size};
-use incular_runtime::{Application, FrameHistory, PerformanceHub, ProfilerMode, Signal};
+use incular_runtime::{Application, FrameHistory, PerformanceHub, ProfilerMode, Runtime, Signal};
 use incular_scroll::MeasuredExtentIndex;
 use incular_text::{TextAlign, TextEngine};
 use incular_widgets::internal::{TranslationController, performance_overlay_placeholder};
@@ -19,8 +19,8 @@ fn tight(size: f32) -> Constraints {
 }
 
 fn wide_row_tree(items: usize, label: &Signal<u64>) -> Widget {
-    // Exactly three dependents of `label`, embedded among inert filler so the
-    // rebuild contract is independent of total tree size.
+    // Three changed labels in one root builder. The cold sibling
+    // descriptors should compare equal when the root is built again.
     let hot_positions = [items / 7, items / 2, items - 1];
     let mut children: Vec<Widget> = Vec::with_capacity(items);
     for index in 0..items {
@@ -41,42 +41,94 @@ fn wide_row_tree(items: usize, label: &Signal<u64>) -> Widget {
     Widget::from(incular_widgets::Column::new(children))
 }
 
-/// Contract: a signal read by three widgets invalidates exactly those
-/// dependents; the work is independent of unrelated retained-tree size.
+/// Contract: a root-driven descriptor update does not rebuild identical
+/// siblings even though the root builder reconstructs their descriptions.
 #[test]
-fn tiny_signal_update_rebuilds_only_dependents_in_large_tree() {
-    let counter = Signal::new(0_u64);
+fn root_signal_rebuild_only_updates_changed_text_and_two_ancestor_descriptors() {
     for tree_size in [1_000usize, 10_000] {
+        let counter = Signal::new(0_u64);
         let mut app = Application::new({
             let counter = counter.clone();
             move |_cx| wide_row_tree(tree_size, &counter)
         })
         .expect("application");
-        // Warm frame: establishes layout/paint caches for the whole tree.
-        // (The root mounted during Application::new, so this frame is idle.)
         let now = Instant::now();
-        let (_, warm) = app
-            .run_window_frame_at(primary(&app), tight(600.), now)
+        app.run_window_frame_at(primary(&app), tight(600.), now)
             .expect("warm frame")
             .expect("presented frame");
-        let _ = warm;
+        assert_eq!(counter.dependent_count(), 1);
+        assert!(counter.set(1));
 
-        counter.set(1);
         let (_, stats) = app
             .run_window_frame_at(primary(&app), tight(600.), Instant::now())
             .expect("update frame")
             .expect("frame");
-        // Three hot texts + the root scope that reads them on their behalf —
-        // bounded and independent of unrelated retained-tree size.
-        assert!(
-            stats.updated_elements <= 4,
-            "tree size {tree_size}: {} elements rebuilt",
-            stats.updated_elements
+        // The root closure replaces the hosted ConstrainedBox and Flex
+        // descriptors. Its three changed Text descriptors are the only
+        // rebuilt leaves, at either scale.
+        assert_eq!(stats.updated_elements, 1, "tree size {tree_size}");
+        assert_eq!(stats.rebuilt_elements, 5, "tree size {tree_size}");
+    }
+}
+
+/// Contract: a signal with three real subscriptions rebuilds just those
+/// leaves and never performs a full sibling reconciliation.
+#[test]
+fn tiny_signal_update_rebuilds_only_dependents_in_large_tree() {
+    use std::{cell::Cell, rc::Rc};
+
+    for tree_size in [1_000usize, 10_000] {
+        let counter = Signal::new(0_u64);
+        let mut runtime = Runtime::new(
+            incular_widgets::Column::new((0..tree_size).map(|index| {
+                Text::new(format!("item {index}"))
+                    .text_direction(incular_widgets::TextDirection::Ltr)
+            }))
+            .into(),
+        )
+        .unwrap();
+        let root = runtime.tree().root().unwrap();
+        let hot = [tree_size / 7, tree_size / 2, tree_size - 1];
+        let elements = hot.map(|index| runtime.tree().children(root).unwrap()[index]);
+        let calls = Rc::new(Cell::new(0));
+        for (index, element) in hot.into_iter().zip(elements) {
+            runtime
+                .register_builder(element, {
+                    let counter = counter.clone();
+                    let calls = calls.clone();
+                    move || {
+                        calls.set(calls.get() + 1);
+                        Text::new(format!("hot {index} {}", counter.get()))
+                            .text_direction(incular_widgets::TextDirection::Ltr)
+                            .into()
+                    }
+                })
+                .unwrap();
+        }
+        runtime.run_frame(tight(600.)).unwrap();
+        assert_eq!(counter.dependent_count(), 3);
+        let renders = elements.map(|element| runtime.tree().render_id(element));
+        let before = runtime.tree().diagnostics();
+        calls.set(0);
+        assert!(counter.set(1));
+        let (_, stats) = runtime.run_frame(tight(600.)).unwrap();
+        let after = runtime.tree().diagnostics();
+
+        assert_eq!(calls.get(), 3, "tree size {tree_size}");
+        assert_eq!(stats.updated_elements, 3);
+        assert_eq!(stats.rebuilt_elements, 3);
+        // An empty child-list reconciliation is counted as a scan too.
+        // No child is matched on the update, so the parent's large
+        // sibling list was not scanned.
+        assert!(after.child_list_scans - before.child_list_scans <= 6);
+        assert_eq!(
+            after.reconciliation_fast_paths,
+            before.reconciliation_fast_paths
         );
-        assert!(
-            stats.rebuilt_elements <= 4,
-            "{} render objects rebuilt",
-            stats.rebuilt_elements
+        assert_eq!(after.elements_reused, before.elements_reused);
+        assert_eq!(
+            elements.map(|element| runtime.tree().render_id(element)),
+            renders
         );
     }
 }
