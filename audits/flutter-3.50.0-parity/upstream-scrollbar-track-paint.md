@@ -54,3 +54,28 @@ remains partial because standalone Dart Canvas sees the two nominal
 oversized radii before rasterization, and Incular submits fitted radii.
 All 77 selected native checks passed, covering the standalone painter,
 raw paint, padding, pointer hit tests, and two-dimensional scrolling.
+
+## Tiny track and thumb in actual raster output
+
+The unchanged :570 original passed again. A pinned Flutter
+companion draws the original standalone 600 × 10 scene with its
+2.5 px thickness, 3.5 px minimum extent, 3 px thumb radius and
+2 px track radius. It also renders a visible-track control, then
+captures both with pixel ratios 1 and 3. These are real painter
+captures, not assertions against a fake canvas.
+
+The native Vulkan/wgpu replay matches 119,908 of 120,000 RGBA
+pixels. Overall ink bounds, solid interior colors, and the absent
+default track all match. No pixel acquires ink outside Flutter's
+paint. The four frames differ only on rounded edges (10 and 28
+pixels without a track, 13 and 41 with the visible track). The
+regression confines tolerated differences to those regions and
+bounds opacity and premultiplied color separately.
+INCULAR_SCROLLBAR_RADIUS_REQUIRE_EXACT exposes the remaining
+fringe differences.
+
+The :570 registration is now paired with the known distinction:
+Flutter's test records the requested radii before rasterization;
+Incular's retained painter stores the fitted radii. The original,
+pinned raster probe, and 21 focused native checks passed. The
+authored raster scenes add no registration credit.
