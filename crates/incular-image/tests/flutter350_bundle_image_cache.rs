@@ -920,17 +920,27 @@ fn decoded_pixels_live_until_the_last_cache_listener_or_image_info_owner_release
         let weak = frame.image().downgrade();
         assert_eq!(frame.image().size_bytes(), BYTES);
         assert!(cache.status_for_key(&asset).keep_alive);
+        let before_removal = weak.strong_handle_count();
         drop(stream);
 
         let mut consumer = Some(consumer);
         if !listener_during_eviction {
             drop(consumer.take());
         }
+        let before_eviction = weak.strong_handle_count();
         assert!(cache.evict(&asset));
         assert_eq!(cache.retained(), (0, 0));
         assert!(weak.upgrade().is_some());
+        let after_eviction = weak.strong_handle_count();
         drop(consumer);
         assert!(weak.upgrade().is_some());
+        let final_consumer = weak.strong_handle_count();
+        let counts = if listener_during_eviction {
+            [3, 3, 2, 1]
+        } else {
+            [3, 2, 1, 1]
+        };
+        assert_eq!([before_removal, before_eviction, after_eviction, final_consumer], counts);
         drop(frame);
         assert!(
             weak.is_dropped(),
