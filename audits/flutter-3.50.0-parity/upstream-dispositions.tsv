@@ -8266,3 +8266,4 @@ packages/flutter/test/widgets/localizations_test.dart	36	Locale is available whe
 packages/flutter/test/widgets/localizations_test.dart	64	Locale is sent to engine if this is a top level Localizations	paired-match	upstream-localizations.md#host-view-application-locale
 packages/flutter/test/widgets/platform_menu_bar_test.dart	218	character constructor	paired-match	upstream-platform-menu-shortcuts.md
 packages/flutter/test/widgets/platform_menu_bar_test.dart	236	modifier constructor	paired-match	upstream-platform-menu-shortcuts.md
+packages/flutter/test/widgets/platform_menu_bar_test.dart	49	using onSelected	partial-match	upstream-platform-menu-structure.md#nested-groups-and-empty-menus

@@ -475,6 +475,119 @@ fn platform_menu_snapshot_distinguishes_empty_menu_from_command_item() {
     assert!(snapshot.menus[1].children[0].selectable);
 }
 
+/// platform_menu_bar_test.dart:49, the structural portion of the native payload.
+#[test]
+fn platform_menu_groups_insert_only_interior_dividers_and_disable_empty_submenus() {
+    use incular_widgets::{PlatformMenuEntry, PlatformMenuItemGroup};
+
+    fn group(label: &'static str) -> PlatformMenuEntry {
+        PlatformMenuItemGroup::new([PlatformMenuItem::new(label).on_selected(|| {})]).into()
+    }
+
+    let delegate = Rc::new(PlatformMenuState::default());
+    let controller = PlatformMenuBarController::new(delegate.clone());
+    let menus = [
+        PlatformMenu::new(
+            "Menu 1",
+            [
+                group("Sub Menu 10"),
+                PlatformMenu::new(
+                    "Sub Menu 11",
+                    [
+                        group("Sub Sub Menu 110"),
+                        group("Sub Sub Menu 111"),
+                        PlatformMenuItem::new("Sub Sub Menu 112")
+                            .on_selected(|| {})
+                            .into(),
+                        group("Sub Sub Menu 113"),
+                    ],
+                )
+                .into(),
+                PlatformMenuItem::new("Sub Menu 12")
+                    .on_selected(|| {})
+                    .into(),
+            ],
+        ),
+        PlatformMenu::with_items("Menu 2", [PlatformMenuItem::new("Sub Menu 20")]),
+        PlatformMenu::new("Menu 3", []),
+    ];
+    assert_eq!(controller.install(&menus), Ok(PlatformMenuUpdate::Applied));
+
+    let snapshot = delegate.snapshot.borrow();
+    let roots = &snapshot.as_ref().unwrap().menus;
+    let visible_order = |nodes: &[incular_widgets::PlatformMenuSnapshotNode]| {
+        nodes
+            .iter()
+            .map(|node| {
+                if node.separator {
+                    "|"
+                } else {
+                    node.label.as_str()
+                }
+                .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        visible_order(&roots[0].children),
+        ["Sub Menu 10", "|", "Sub Menu 11", "Sub Menu 12"]
+    );
+    assert_eq!(
+        visible_order(&roots[0].children[2].children),
+        [
+            "Sub Sub Menu 110",
+            "|",
+            "Sub Sub Menu 111",
+            "|",
+            "Sub Sub Menu 112",
+            "|",
+            "Sub Sub Menu 113"
+        ]
+    );
+    assert!(roots[0].enabled && roots[1].enabled);
+    assert!(!roots[1].children[0].enabled);
+    assert!(!roots[2].enabled && !roots[2].selectable);
+}
+
+#[test]
+fn platform_menu_explicit_and_group_dividers_share_the_same_boundaries() {
+    use incular_widgets::{PlatformMenuEntry::Divider, PlatformMenuItemGroup};
+
+    let delegate = Rc::new(PlatformMenuState::default());
+    let controller = PlatformMenuBarController::new(delegate.clone());
+    let menus = [PlatformMenu::new(
+        "Tools",
+        [
+            Divider,
+            PlatformMenuItem::new("Before").into(),
+            Divider,
+            PlatformMenuItemGroup::new([
+                PlatformMenuItem::new("First"),
+                PlatformMenuItem::new("Last"),
+            ])
+            .into(),
+            Divider,
+            Divider,
+            PlatformMenuItem::new("After").into(),
+            Divider,
+        ],
+    )];
+    assert_eq!(controller.install(&menus), Ok(PlatformMenuUpdate::Applied));
+    let snapshot = delegate.snapshot.borrow();
+    let children = &snapshot.as_ref().unwrap().menus[0].children;
+    let labels = children
+        .iter()
+        .map(|node| {
+            if node.separator {
+                "|"
+            } else {
+                node.label.as_str()
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["Before", "|", "First", "Last", "|", "After"]);
+}
+
 #[test]
 fn native_menu_callback_may_detach_controller_reentrantly() {
     let delegate = Rc::new(PlatformMenuState::default());

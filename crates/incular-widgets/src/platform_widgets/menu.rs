@@ -207,7 +207,7 @@ impl PlatformMenuItem {
     }
 }
 
-/// A group of leaf menu items.
+/// A group of leaf menu items separated from adjacent items by dividers.
 #[derive(Clone, Debug)]
 pub struct PlatformMenuItemGroup {
     items: Vec<PlatformMenuItem>,
@@ -1095,19 +1095,29 @@ fn build_menu_node(
         callbacks.closed.insert(id.clone(), callback);
     }
     let mut children = Vec::with_capacity(menu.entries.len());
+    // Keep the first pending divider across group boundaries, but materialize
+    // it only when another actual item follows. This drops leading, adjacent,
+    // and trailing dividers without allocating nodes for them.
+    let mut pending_divider = None;
     for (index, entry) in menu.entries.iter().enumerate() {
         match entry {
             PlatformMenuEntry::Menu(child) => {
+                append_menu_divider(&mut pending_divider, path, ids, &mut children)?;
                 children.push(with_path(path, format_args!(".menu.{index}"), |path| {
                     build_menu_node(child, path, ids, callbacks)
-                })?)
+                })?);
             }
             PlatformMenuEntry::Item(item) => {
+                append_menu_divider(&mut pending_divider, path, ids, &mut children)?;
                 children.push(with_path(path, format_args!(".item.{index}"), |path| {
                     build_item_node(item, path.as_str(), ids, callbacks)
-                })?)
+                })?);
             }
-            PlatformMenuEntry::Group(group) => {
+            PlatformMenuEntry::Group(group) if !group.items.is_empty() => {
+                if !children.is_empty() {
+                    pending_divider.get_or_insert((index, "group-start"));
+                }
+                append_menu_divider(&mut pending_divider, path, ids, &mut children)?;
                 for (group_index, item) in group.items.iter().enumerate() {
                     children.push(with_path(
                         path,
@@ -1115,21 +1125,12 @@ fn build_menu_node(
                         |path| build_item_node(item, path.as_str(), ids, callbacks),
                     )?);
                 }
+                pending_divider = Some((index, "group-end"));
             }
-            PlatformMenuEntry::Divider => {
-                children.push(with_path(path, format_args!(".divider.{index}"), |path| {
-                    PlatformMenuSnapshotNode {
-                        id: MenuItemId::generated(path.as_str()),
-                        label: String::new(),
-                        tooltip: None,
-                        shortcut: None,
-                        enabled: false,
-                        selectable: false,
-                        separator: true,
-                        children: Vec::new(),
-                    }
-                }))
+            PlatformMenuEntry::Divider if !children.is_empty() => {
+                pending_divider.get_or_insert((index, "divider"));
             }
+            PlatformMenuEntry::Group(_) | PlatformMenuEntry::Divider => {}
         }
     }
     Ok(PlatformMenuSnapshotNode {
@@ -1137,11 +1138,37 @@ fn build_menu_node(
         label: menu.label.clone(),
         tooltip: menu.tooltip.clone(),
         shortcut: None,
-        enabled: true,
+        enabled: !menu.entries.is_empty(),
         selectable: false,
         separator: false,
         children,
     })
+}
+
+fn append_menu_divider(
+    pending: &mut Option<(usize, &'static str)>,
+    path: &mut String,
+    ids: &mut BTreeSet<MenuItemId>,
+    children: &mut Vec<PlatformMenuSnapshotNode>,
+) -> Result<(), PlatformMenuBuildError> {
+    let Some((index, source)) = pending.take() else {
+        return Ok(());
+    };
+    let id = with_path(path, format_args!(".{source}.{index}"), |path| {
+        MenuItemId::generated(path.as_str())
+    });
+    insert_id(ids, id.clone())?;
+    children.push(PlatformMenuSnapshotNode {
+        id,
+        label: String::new(),
+        tooltip: None,
+        shortcut: None,
+        enabled: false,
+        selectable: false,
+        separator: true,
+        children: Vec::new(),
+    });
+    Ok(())
 }
 
 fn build_item_node(
