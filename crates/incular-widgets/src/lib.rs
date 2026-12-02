@@ -85,8 +85,11 @@ mod implicit_animations;
 mod indexed_semantics;
 mod inherited_data;
 mod inspector_objects;
+mod inspector_project_roots;
+mod uri_escapes;
 mod inspector_scope;
 pub use inspector_objects::{FlutterInspectorObjectError, FlutterInspectorObjectId, FlutterInspectorObjects};
+pub use inspector_project_roots::FlutterInspectorProjectRoots;
 pub use inspector_scope::{DisableWidgetInspectorScope, EnableWidgetInspectorScope};
 mod interactive_viewer;
 #[doc(hidden)]

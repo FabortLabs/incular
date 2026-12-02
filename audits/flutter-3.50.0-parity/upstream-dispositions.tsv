@@ -8630,3 +8630,10 @@ packages/flutter/test/widgets/widget_inspector_test.dart	1694	null id	paired-mat
 packages/flutter/test/widgets/widget_inspector_test.dart	1700	dispose group	paired-match	upstream-inspector-object-groups.md
 packages/flutter/test/widgets/widget_inspector_test.dart	1716	dispose id	paired-match	upstream-inspector-object-groups.md
 packages/flutter/test/widgets/widget_inspector_test.dart	1747	object id test	paired-match	upstream-inspector-object-groups.md
+packages/flutter/test/widgets/widget_inspector_test.dart	1623	can add multiple directories	paired-match	upstream-inspector-object-groups.md#inspector-project-roots-and-uri-paths
+packages/flutter/test/widgets/widget_inspector_test.dart	1631	can add multiple directories separately	paired-match	upstream-inspector-object-groups.md#inspector-project-roots-and-uri-paths
+packages/flutter/test/widgets/widget_inspector_test.dart	1640	handles duplicates	paired-match	upstream-inspector-object-groups.md#inspector-project-roots-and-uri-paths
+packages/flutter/test/widgets/widget_inspector_test.dart	1655	removes multiple directories	paired-match	upstream-inspector-object-groups.md#inspector-project-roots-and-uri-paths
+packages/flutter/test/widgets/widget_inspector_test.dart	1662	removes multiple directories separately	paired-match	upstream-inspector-object-groups.md#inspector-project-roots-and-uri-paths
+packages/flutter/test/widgets/widget_inspector_test.dart	1671	handles duplicates	paired-match	upstream-inspector-object-groups.md#inspector-project-roots-and-uri-paths
+packages/flutter/test/widgets/widget_inspector_test.dart	1683	does nothing if the directories doesn't exist 	paired-match	upstream-inspector-object-groups.md#inspector-project-roots-and-uri-paths

@@ -1,6 +1,7 @@
 //! Shared parsing for public route information and platform navigation messages.
 
 use super::router::RouteInformation;
+use crate::uri_escapes::normalize_percent_escapes;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -32,7 +33,7 @@ pub(super) fn parse(input: &str, state: Option<Value>) -> RouteInformation {
         }
         None => input.to_owned(),
     };
-    let uri = normalize_percent_escapes(&serialized);
+    let uri = normalize_percent_escapes(&serialized, |byte| byte <= b' ');
     let (path, query, fragment) = if let Some(parsed) = parsed.as_ref() {
         (parsed.path(), parsed.query(), parsed.fragment())
     } else {
@@ -91,46 +92,6 @@ fn append_legacy_query_part(location: &mut String, part: &str) {
         part.chars()
             .map(|character| if character == ' ' { '+' } else { character }),
     );
-}
-
-fn normalize_percent_escapes(value: &str) -> String {
-    fn hex(byte: u8) -> Option<u8> {
-        match byte {
-            b'0'..=b'9' => Some(byte - b'0'),
-            b'a'..=b'f' => Some(byte - b'a' + 10),
-            b'A'..=b'F' => Some(byte - b'A' + 10),
-            _ => None,
-        }
-    }
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut result = Vec::with_capacity(value.len());
-    let mut bytes = value.as_bytes();
-    while let Some((&first, rest)) = bytes.split_first() {
-        if first == b'%'
-            && let [high, low, tail @ ..] = rest
-            && let (Some(high), Some(low)) = (hex(*high), hex(*low))
-        {
-            let decoded = high * 16 + low;
-            if decoded.is_ascii_alphanumeric() || matches!(decoded, b'-' | b'.' | b'_' | b'~') {
-                result.push(decoded);
-            } else {
-                result.extend_from_slice(&[b'%', HEX[high as usize], HEX[low as usize]]);
-            }
-            bytes = tail;
-        } else {
-            if !first.is_ascii() || first <= b' ' || first == b'%' {
-                result.extend_from_slice(&[
-                    b'%',
-                    HEX[(first >> 4) as usize],
-                    HEX[(first & 15) as usize],
-                ]);
-            } else {
-                result.push(first);
-            }
-            bytes = rest;
-        }
-    }
-    String::from_utf8(result).expect("URI serialization is ASCII")
 }
 
 /// Dart's platform-history equivalence ignores authority and scheme, then
