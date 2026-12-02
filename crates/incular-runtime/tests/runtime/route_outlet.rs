@@ -5607,8 +5607,8 @@ fn fading_page(name: &str, color: Color) -> (Page, incular_navigation::RouteAnim
     (page, animation)
 }
 
-/// navigation-011: Flutter's `DefaultTransitionDelegate` pushes only the new
-/// top of a declarative update; the pages added below it appear at once.
+/// Flutter's `DefaultTransitionDelegate` pushes only the new top. The middle
+/// page is admitted without a transition after the top finishes (:4007).
 #[test]
 fn set_pages_animates_only_the_new_top_page() {
     let navigator = Navigator::new();
@@ -5619,12 +5619,26 @@ fn set_pages_animates_only_the_new_top_page() {
     let (middle, middle_animation) = fading_page("middle", RED);
     let (top, top_animation) = fading_page("top", GREEN);
     navigator.set_pages([home, middle, top]).expect("pages");
-    present_at(&mut harness, start);
-    assert!(middle_animation.animation().is_completed());
+    let first = present_at(&mut harness, start);
+    assert!(paints(first.commands(), BLUE));
+    assert!(!paints(first.commands(), RED));
+    assert!(middle_animation.animation().is_dismissed());
     assert_eq!(
         top_animation.animation().status(),
         incular_widgets::AnimationStatus::Forward
     );
+    let during = present_at(&mut harness, start + Duration::from_millis(30));
+    assert!(paints(during.commands(), BLUE));
+    assert!(!paints(during.commands(), RED));
+    assert!(middle_animation.animation().is_dismissed());
+    assert!((top_animation.animation().value() - 0.3).abs() < 1e-6);
+
+    present_at(&mut harness, start + Duration::from_millis(150));
+    let settled = present_at(&mut harness, start + Duration::from_millis(166));
+    assert!(paints(settled.commands(), GREEN));
+    assert!(!paints(settled.commands(), RED));
+    assert!(top_animation.animation().is_completed());
+    assert!(middle_animation.animation().is_completed());
 }
 
 /// The removed old top pops where it was; a page removed below it leaves at

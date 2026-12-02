@@ -57,6 +57,14 @@ All 26 focused native page tests passed.
 
 ## Live secondary animations and pageless results
 
+The older outlet control for :4007 now checks actual paint and timing
+instead of assuming the middle page is complete on the first frame.
+Only the outgoing home and incoming top take part initially. At 30 ms
+the top is at 0.3 while the middle is still dismissed and unpainted.
+Once the top settles, the middle completes without its own transition
+and remains covered. The unchanged original and both focused native
+checks passed. This backfill adds no original registration.
+
 Pinned cases :4007, :4141, :4442, :4555 and :4607 passed, as did the
 31-test native target. The native probes capture animations from the
 actual route transition builders. They verify the middle page has
