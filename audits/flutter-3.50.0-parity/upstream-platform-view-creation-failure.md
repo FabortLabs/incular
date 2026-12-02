@@ -31,11 +31,8 @@ does not create a view. The Android case (:20) also verifies a valid
 creation with the **same explicit ID** after registering the factory;
 Incular's process-unique controller IDs do not expose that retry, so it
 is partial. The Android and iOS duplicate-ID originals (:208, :625)
-remain unpaired. Ignoring a stale acknowledgement is not the same as
-testing the host-side rejection of a second Create with the same ID.
-The iOS double-dispose case (:662) is also unpaired: Flutter sends a
-second request that the fake host rejects; the portable Incular
-controller intentionally avoids that redundant disposal.
+are compared using one actually reserved link ID below. The iOS
+double-dispose case (:662) has a separate paired host-boundary control.
 
 ## Disposing the same iOS controller twice
 
@@ -48,3 +45,27 @@ view. A second call emits no request, leaves the first view mounted,
 and does not change any other view's placement. This is an intentional
 paired difference at the host boundary. All five focused Darwin
 runtime cases passed; this does not claim iOS device execution.
+
+
+## Single claim of a linked view ID
+
+The exact Android :208 and iOS :625 originals both pass. Flutter's
+second request with the same ID reaches the fake host and is rejected.
+Incular ordinarily allocates process-unique IDs, but a Link factory
+could previously create two independent controllers from clones of one
+reservation. The native fixture reproduced that alias before the fix.
+
+A link now issues exactly one controller for its reserved ID;
+`try_create_controller` returns a typed error on a duplicate, changed
+ID, or retired reservation. The existing factory convenience method
+rejects the same operations by panicking at the call. In the mounted
+two-case fixture, a wrong ID cannot make the genuine surface ready;
+the bridge emits one Create with the original type, bytes, dimensions
+and direction. A real host acknowledgement builds the legitimate
+surface once, and retirement issues exactly one Dispose. Invalid or
+retired claims neither overwrite that controller nor send a request.
+
+These are paired mismatches for the rejection boundary (pre-dispatch
+rather than host rejection). All 52 focused native lifecycle,
+host-command and rejection tests passed. This is normalized runtime
+host evidence, not Android or UIKit device compositing.

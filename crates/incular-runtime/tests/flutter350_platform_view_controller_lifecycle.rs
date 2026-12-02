@@ -172,3 +172,107 @@ fn detached_render_surface_accepts_host_creation_without_waking_or_repainting() 
             .any(|command| matches!(command, PlatformViewCommand::Create { .. }))
     );
 }
+
+#[test]
+fn linked_view_factory_cannot_issue_two_controllers_for_its_reserved_id() {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, PlatformViewIdClaimError, PlatformViewLink};
+    use std::{
+        cell::Cell,
+        panic::{AssertUnwindSafe, catch_unwind},
+    };
+
+    for (view_type, direction) in [
+        ("android.webview", TextDirection::Ltr),
+        ("uikit.webview", TextDirection::Rtl),
+    ] {
+        let saved = Rc::new(RefCell::new(None));
+        let retain = saved.clone();
+        let surfaces = Rc::new(Cell::new(0));
+        let observe_surface = surfaces.clone();
+        let link = PlatformViewLink::new(
+            view_type,
+            move |params| {
+                let mut wrong = params.clone();
+                wrong.id = PlatformViewId(params.id.0.wrapping_add(1));
+                assert_eq!(
+                    wrong.try_create_controller(vec![0], direction).unwrap_err(),
+                    PlatformViewIdClaimError::WrongId {
+                        expected: params.id,
+                        actual: wrong.id
+                    }
+                );
+                wrong.on_platform_view_created(wrong.id);
+                let controller = params.create_controller(vec![1, 2], direction);
+                let second = catch_unwind(AssertUnwindSafe(|| {
+                    params.clone().create_controller(vec![3, 4], direction)
+                }));
+                assert!(
+                    second.is_err(),
+                    "one reservation must not create two controllers"
+                );
+                assert_eq!(
+                    params
+                        .try_create_controller(vec![5], direction)
+                        .unwrap_err(),
+                    PlatformViewIdClaimError::AlreadyClaimed(params.id)
+                );
+                *retain.borrow_mut() = Some(params);
+                controller
+            },
+            move |_, controller| {
+                observe_surface.set(observe_surface.get() + 1);
+                PlatformViewSurface::new(controller).into()
+            },
+        );
+
+        let mut runtime = Runtime::new(Align::new(Alignment::CENTER, link).into()).unwrap();
+        frame(&mut runtime);
+        let issued = runtime.take_platform_view_commands();
+        let id = created(&issued);
+        assert_eq!(
+            surfaces.get(),
+            0,
+            "an altered reservation must not acknowledge the genuine view"
+        );
+        assert!(issued.iter().any(|command| matches!(
+            command,
+            PlatformViewCommand::Create {
+                view_type: name,
+                creation_params,
+                layout_direction,
+                initial_layout: Some(bounds),
+                ..
+            } if name == view_type && creation_params == &[1, 2]
+                && *layout_direction == direction && bounds.size == Size::new(200., 120.)
+        )));
+
+        acknowledge(&mut runtime, id);
+        frame(&mut runtime);
+        let following = runtime.take_platform_view_commands();
+        assert_eq!(surfaces.get(), 1);
+        assert!(issued.iter().chain(&following).any(|command| matches!(
+            command, PlatformViewCommand::Place { id: actual, visible: true, .. } if *actual == id
+        )));
+        assert!(!following.iter().any(|command| matches!(
+            command,
+            PlatformViewCommand::Create { .. } | PlatformViewCommand::Dispose { .. }
+        )));
+
+        let root = runtime.tree().root().unwrap();
+        runtime
+            .schedule_update(root, Align::new(Alignment::CENTER, SizedBox::shrink()).into())
+            .unwrap();
+        frame(&mut runtime);
+        assert_eq!(
+            runtime.take_platform_view_commands(),
+            [PlatformViewCommand::Dispose { id }]
+        );
+        let params = saved.borrow_mut().take().unwrap();
+        assert_eq!(
+            params.try_create_controller(vec![], direction).unwrap_err(),
+            PlatformViewIdClaimError::Retired(id)
+        );
+        assert!(runtime.take_platform_view_commands().is_empty());
+    }
+}

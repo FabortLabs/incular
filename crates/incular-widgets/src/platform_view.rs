@@ -1053,6 +1053,25 @@ owned_platform_widget!(
     AppKitView, APPKIT_VIEW
 );
 
+/// A linked platform view can claim its reserved ID only once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PlatformViewIdClaimError {
+    /// The link has already retired this reservation.
+    #[error("platform view reservation {0:?} is no longer live")]
+    Retired(PlatformViewId),
+    /// A cloned factory parameter changed its public ID.
+    #[error("platform view ID {actual:?} does not match reservation {expected:?}")]
+    WrongId {
+        /// The ID originally reserved by the link.
+        expected: PlatformViewId,
+        /// The supplied ID.
+        actual: PlatformViewId,
+    },
+    /// Another controller already owns this reservation.
+    #[error("platform view reservation {0:?} already owns a controller")]
+    AlreadyClaimed(PlatformViewId),
+}
+
 /// The reserved identity and lifecycle callbacks supplied to a
 /// [`PlatformViewLink`] controller factory.
 #[derive(Clone)]
@@ -1065,26 +1084,54 @@ pub struct PlatformViewCreationParams {
 }
 
 impl PlatformViewCreationParams {
-    /// Creates a controller with the ID reserved by the link. By default
+    /// Creates the controller with the ID reserved by the link. By default
     /// its Create command waits for a nonempty layout.
+    ///
+    /// Panics if the reservation is invalid, already claimed, or retired.
+    /// Use [Self::try_create_controller] to handle that error explicitly.
     #[must_use]
     pub fn create_controller(
         &self,
         creation_params: impl Into<Vec<u8>>,
         layout_direction: TextDirection,
     ) -> PlatformViewController {
-        PlatformViewController::with_id(
-            self.id,
+        self.try_create_controller(creation_params, layout_direction)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Claims this link's reservation without creating a second controller
+    /// or sending a host request when the ID is already in use.
+    pub fn try_create_controller(
+        &self,
+        creation_params: impl Into<Vec<u8>>,
+        layout_direction: TextDirection,
+    ) -> Result<PlatformViewController, PlatformViewIdClaimError> {
+        let creation_params = creation_params.into();
+        let id = self.connection.reserved_id;
+        if self.id != id {
+            return Err(PlatformViewIdClaimError::WrongId {
+                expected: id,
+                actual: self.id,
+            });
+        }
+        if !self.connection.live.get() {
+            return Err(PlatformViewIdClaimError::Retired(id));
+        }
+        if self.connection.claimed.replace(true) {
+            return Err(PlatformViewIdClaimError::AlreadyClaimed(id));
+        }
+        Ok(PlatformViewController::with_id(
+            id,
             self.view_type.clone(),
-            creation_params.into(),
+            creation_params,
             layout_direction,
-        )
+        ))
     }
 
     /// Confirms creation when the factory manages acknowledgements itself.
     /// Normally the host sends a `PlatformViewHostEvent::Created` instead.
     pub fn on_platform_view_created(&self, id: PlatformViewId) {
-        if self.id == id && self.connection.live.get() {
+        if self.id == id && self.connection.reserved_id == id && self.connection.live.get() {
             if let Some(state) = self.connection.controller.borrow().upgrade() {
                 PlatformViewController { state }.acknowledge_creation();
             } else {
@@ -1098,7 +1145,7 @@ impl PlatformViewCreationParams {
     /// Transfers native focus into the framework. A native notification
     /// that focus was lost does not override the next framework target.
     pub fn on_focus_changed(&self, focused: bool) {
-        if !focused || !self.connection.live.get() {
+        if !focused || self.id != self.connection.reserved_id || !self.connection.live.get() {
             return;
         }
         let controller = self.connection.controller.borrow().upgrade();
@@ -1138,6 +1185,8 @@ impl PlatformViewLink {
 }
 
 struct PlatformViewLinkConnection {
+    reserved_id: PlatformViewId,
+    claimed: Cell<bool>,
     live: Cell<bool>,
     ready: Cell<bool>,
     controller: RefCell<Weak<ControllerState>>,
@@ -1202,6 +1251,8 @@ impl From<PlatformViewLink> for Widget {
                 let view = active.get_or_insert_with(|| {
                     let id = next_platform_view_id();
                     let connection = Rc::new(PlatformViewLinkConnection {
+                        reserved_id: id,
+                        claimed: Cell::new(false),
                         live: Cell::new(true),
                         ready: Cell::new(false),
                         controller: RefCell::new(Weak::new()),

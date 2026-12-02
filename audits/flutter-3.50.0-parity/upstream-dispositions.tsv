@@ -5671,9 +5671,9 @@ packages/flutter/test/services/raw_keyboard_test.dart	2859	Code points with more
 packages/flutter/test/services/raw_keyboard_test.dart	2922	data.toString	paired-match	upstream-raw-key-diagnostics.md
 packages/flutter/test/services/raw_keyboard_test.dart	859	RawKeyboard asserts if no keys are in keysPressed after receiving a key down event	paired-match	upstream-raw-key-reconciliation-error.md
 packages/flutter/test/services/platform_views_test.dart	20	create Android view of unregistered type	partial-match	upstream-platform-view-creation-failure.md#pinned-original-cases
-packages/flutter/test/services/platform_views_test.dart	208	reuse Android view id	reference-ran-incular-open	upstream-platform-view-creation-failure.md#pinned-original-cases
+packages/flutter/test/services/platform_views_test.dart	208	reuse Android view id	paired-mismatch	upstream-platform-view-creation-failure.md#pinned-original-cases
 packages/flutter/test/services/platform_views_test.dart	594	create iOS view of unregistered type	paired-match	upstream-platform-view-creation-failure.md#pinned-original-cases
-packages/flutter/test/services/platform_views_test.dart	625	reuse iOS view id	reference-ran-incular-open	upstream-platform-view-creation-failure.md#pinned-original-cases
+packages/flutter/test/services/platform_views_test.dart	625	reuse iOS view id	paired-mismatch	upstream-platform-view-creation-failure.md#pinned-original-cases
 packages/flutter/test/services/platform_views_test.dart	662	dispose inexisting iOS view	paired-mismatch	upstream-platform-view-creation-failure.md#disposing-the-same-ios-controller-twice
 packages/flutter/test/widgets/navigator_test.dart	5180	Navigator doesn't override FocusTraversalPolicy of ancestors	paired-match	upstream-navigator-focus-order-and-direction.md#inherited-and-default-tab-order
 packages/flutter/test/widgets/navigator_test.dart	5205	Navigator inserts ReadingOrderTraversalPolicy if no ancestor has a policy	paired-match	upstream-navigator-focus-order-and-direction.md#inherited-and-default-tab-order

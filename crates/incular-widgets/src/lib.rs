@@ -463,7 +463,8 @@ pub use painting_effects::{
 };
 pub use platform_view::{
     AndroidView, AppKitView, PlatformViewController, PlatformViewCreationParams,
-    PlatformViewHitTestBehavior, PlatformViewLink, PlatformViewPlacement, PlatformViewSurface,
+    PlatformViewHitTestBehavior, PlatformViewIdClaimError, PlatformViewLink, PlatformViewPlacement,
+    PlatformViewSurface,
     UiKitView,
 };
 pub use platform_widgets::{
