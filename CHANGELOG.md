@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Custom widget notifications can use the standard single-line description
+  and dispatch from an optional source context.
+
 - DevTools protocol 5 can query a mounted widget's ancestor path or its
   immediate children. Inspector scopes can hide scaffolding and re-expose
   a nested widget in child queries.

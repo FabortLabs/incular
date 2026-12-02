@@ -429,7 +429,7 @@ pub use navigation::{
     require_restoration_scope,
 };
 pub use navigation_scopes::{OverlayHost, OverlayPortal, OverlayPortalController};
-pub use notification::{LayoutChangedNotification, NotificationDispatcher};
+pub use notification::{LayoutChangedNotification, Notification, NotificationDispatcher};
 pub use overscroll_indicator::{
     GlowingOverscrollIndicator, OverscrollIndicatorNotification, StretchEffect, StretchingOverscrollIndicator,
 };

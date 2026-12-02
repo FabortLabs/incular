@@ -13,6 +13,41 @@ use crate::{
     BuildContext, ScrollNotification, ScrollNotificationType, SizeChangedLayoutNotification, Widget,
 };
 
+/// A named widget notification with the default Flutter diagnostic shape.
+///
+/// Any typed payload can still use [`NotificationDispatcher`]; implement
+/// this trait to expose an event's conventional description and allow
+/// dispatch directly from an optional source context.
+pub trait Notification: Any {
+    /// Adds event-specific diagnostic values, in display order.
+    fn debug_fill_description(&self, _description: &mut Vec<String>) {}
+
+    /// Returns `EventName(values)`, or `Notification(values)` in release.
+    #[must_use]
+    fn diagnostic_description(&self) -> String {
+        let name = if cfg!(debug_assertions) {
+            let qualified = std::any::type_name::<Self>();
+            let outer = qualified.split('<').next().unwrap_or(qualified);
+            let short = outer.rsplit("::").next().unwrap_or(outer);
+            &qualified[outer.len() - short.len()..]
+        } else {
+            "Notification"
+        };
+        let mut descriptions = Vec::new();
+        self.debug_fill_description(&mut descriptions);
+        format!("{name}({})", descriptions.join(", "))
+    }
+
+    /// Dispatches from the given context, returning whether an ancestor
+    /// consumed the notification. A missing context is an exact no-op.
+    fn dispatch(&self, context: Option<&BuildContext<'_>>) -> bool
+    where
+        Self: Sized,
+    {
+        context.is_some_and(|source| NotificationDispatcher::of(source).dispatch(self))
+    }
+}
+
 /// A layout-change notification or one of the two framework notifications
 /// that extend it in Flutter. Viewport metrics changes are not scroll
 /// activity and do not reach this listener.

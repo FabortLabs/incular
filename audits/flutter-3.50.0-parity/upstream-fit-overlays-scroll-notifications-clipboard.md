@@ -258,3 +258,18 @@ Paste to a read-only editor, nor Cut or Copy to an obscured editor.
 Each case retains the original value and focus. The 14 focused native
 checks cover behavior and action items, not Material/Cupertino artwork,
 localized label strings or a browser-owned menu.
+
+## Notification descriptions and unconsumed delivery
+
+The three unchanged registrations in `notification_test.dart` at :11, :71
+and :92 all passed. The optional native `Notification` trait formats a
+custom event as one clean line, including the no-fields case, with Flutter's
+generic release label. Plain Rust payloads remain dispatchable without it.
+
+The first of the two identically titled upstream cases explicitly returns
+false from both callbacks. The native test verifies both listeners see
+the same borrowed payload in child-to-parent order and consumption remains
+false. The second case is actually a fixed scroll metrics conversion:
+the exact out-of-range offset of 3 with bounds 1 and 2 survives unchanged
+together with the axis, extent, viewport size, and pixel ratio. It becomes
+a non-drag scroll update. All five focused native notification checks passed.

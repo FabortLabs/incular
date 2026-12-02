@@ -573,3 +573,8 @@ configuration but keep separate controllers and selections.
 `DisableWidgetInspectorScope` hides implementation widgets from DevTools'
 detailed child query. Nest `EnableWidgetInspectorScope` to show user content
 again without affecting layout, painting, or input.
+
+Implement `Notification` for a custom event to get a short diagnostic
+description and to dispatch from a widget's optional build context.
+`NotificationDispatcher` also accepts typed events that do not implement
+the trait.
