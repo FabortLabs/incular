@@ -28,3 +28,30 @@ accessibility labels as a proxy for pixels.
 
 Eighty-seven selected native checks passed, including route focus,
 reverse endpoints, Hero preparation, and dialog input.
+
+## The original translucent PageRouteBuilder barrier
+
+The unchanged `widgets/page_route_builder_test.dart:86` ran on the
+pinned Flutter Linux tester. Native activates the bottom-right
+control by a real tap, allows the route transition to complete, then
+captures the actual retained scene on Vulkan/wgpu at the original
+2400 × 1800 resolution.
+
+The barrier is below the newly presented panel and above the old
+page. Its bare pixel is RGBA [0, 0, 0, 138], and it dims the old
+white text to [117, 117, 117, 255]. The new teal panel starts at
+physical row 1350 exactly and all 1,080,000 panel pixels agree.
+The paired input probe additionally confirms neither the empty
+outside area nor the covered plus button changes the current route.
+A programmatic pop removes it and reveals the home page.
+
+The full frame matches 4,305,843 of 4,320,000 RGBA pixels. The
+remaining 14,157 are in the debug ribbon (13,485, including its
+shadow) and the old page glyph fringe (672), not the barrier
+geometry or opacity. The registration remains a compared mismatch,
+rather than claiming an exact original golden.
+
+`replay-page-route-barrier-linux.sh` runs only this original, the
+dependent authored input probe and the native capture. It copies the
+original Flutter page and button helper unchanged and verifies the
+pinned package roots when reusing a resolved project.
