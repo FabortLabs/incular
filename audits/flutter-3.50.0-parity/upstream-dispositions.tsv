@@ -250,9 +250,9 @@ packages/flutter/test/gestures/long_press_test.dart	596	A secondary long press s
 packages/flutter/test/gestures/long_press_test.dart	640	A tertiary long press should not trigger primary or secondary	paired-match	upstream-long-press-release.md#button-competition-and-late-mask-changes
 packages/flutter/test/gestures/long_press_test.dart	701	Switching buttons mid-stream does not fail to send "end" event	paired-match	upstream-long-press-release.md#button-competition-and-late-mask-changes
 packages/flutter/test/gestures/long_press_test.dart	742	Switching buttons mid-stream does not fail to send "end" event (alternative sequence)	paired-match	upstream-long-press-release.md#button-competition-and-late-mask-changes
-packages/flutter/test/widgets/opacity_test.dart	19	Opacity	partial-match	upstream-opacity-hover-flex-notifier-futures.md
-packages/flutter/test/widgets/opacity_test.dart	152	offset is correctly handled in Opacity	partial-match	upstream-opacity-hover-flex-notifier-futures.md
-packages/flutter/test/widgets/opacity_test.dart	179	empty opacity does not crash	partial-match	upstream-opacity-hover-flex-notifier-futures.md
+packages/flutter/test/widgets/opacity_test.dart	19	Opacity	paired-match	upstream-opacity-hover-flex-notifier-futures.md#full-originals-opacity-semantics-padded-stripes-and-empty-capture
+packages/flutter/test/widgets/opacity_test.dart	152	offset is correctly handled in Opacity	paired-match	upstream-opacity-hover-flex-notifier-futures.md#full-originals-opacity-semantics-padded-stripes-and-empty-capture
+packages/flutter/test/widgets/opacity_test.dart	179	empty opacity does not crash	paired-match	upstream-opacity-hover-flex-notifier-futures.md#full-originals-opacity-semantics-padded-stripes-and-empty-capture
 packages/flutter/test/widgets/mouse_region_test.dart	366	doesn't trigger pointer exit when widget disappears	paired-match	upstream-opacity-hover-flex-notifier-futures.md
 packages/flutter/test/widgets/mouse_region_test.dart	393	triggers pointer enter when widget moves in	paired-match	upstream-mouse-region-local-motion.md#stationary-pointer
 packages/flutter/test/widgets/mouse_region_test.dart	433	triggers pointer exit when widget moves out	paired-match	upstream-mouse-region-local-motion.md#stationary-pointer

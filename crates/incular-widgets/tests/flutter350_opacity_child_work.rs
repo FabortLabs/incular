@@ -1,7 +1,7 @@
 //! Compare the first real child painter call, separate from pixel visibility.
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Rect, Size};
-use incular_rendering::{Canvas, DisplayList};
+use incular_rendering::{Canvas, DisplayList, PaintCommand};
 use incular_widgets::{
     Center, CustomPaint, CustomPainter, Opacity, Text, TextDirection, internal::WidgetTree,
 };
@@ -80,13 +80,37 @@ fn retained_opacity_toggles_child_label_at_the_original_thresholds() {
         tree.update(root, build(alpha, keep)).unwrap();
         tree.layout(Constraints::tight(Size::new(800., 600.)))
             .unwrap();
-        let _ = tree.paint();
+        let display = tree.paint();
+        let paragraph_count = display
+            .commands()
+            .iter()
+            .filter(|command| matches!(command, PaintCommand::GlyphRun { .. }))
+            .count();
+        assert_eq!(
+            paragraph_count,
+            usize::from(alpha > 0.),
+            "alpha={alpha} keep={keep}"
+        );
+
         tree.update_semantics();
-        let label = tree
+        let labels = tree
             .semantics()
             .iter()
-            .any(|(_, node)| node.label.as_deref() == Some("a"));
-        assert_eq!(label, visible, "alpha={alpha} keep={keep}");
+            .filter(|(_, node)| node.label.as_deref() == Some("a"))
+            .map(|(_, node)| node)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels.len(),
+            usize::from(visible),
+            "alpha={alpha} keep={keep}"
+        );
+        if let [node] = labels.as_slice() {
+            assert_eq!(
+                node.bounds,
+                Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.))
+            );
+            assert_eq!(node.state.text_direction, Some(TextDirection::Rtl));
+        }
     }
 }
 

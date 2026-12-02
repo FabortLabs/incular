@@ -121,3 +121,26 @@ composition, and disposal controls were rerun. Listener failures preserve
 registration order; composition preserves the order of the owner's state
 change and its callback without Dart mixin inheritance. These are
 explicit native contracts, not Dart source compatibility claims.
+
+## Full originals: opacity, semantics, padded stripes and empty capture
+
+Three unchanged pinned originals ran and passed twice: `opacity_test.dart`
+:19, :152 and :179. The first run regenerated a local offset PNG
+for :152; the second compared it again. The official remote baseline
+was not fetched.
+
+Incular's mounted :19 comparison now checks its actual paragraph paint
+and semantic label in every original step. Zero opacity emits no glyph
+paint, including with semantics explicitly retained; at 0.1 painting
+returns. Whenever the label is present, its 800 × 600 bounds and RTL
+direction match. The focused child-work target also confirms initial
+custom painting is skipped at effective alpha zero.
+
+The mounted :152 counterpart captures the original ten padded blue
+stripes with real Vulkan wgpu. Every one of the 480,000 RGBA pixels
+matches local Flutter 3.50.0, including 395,000 blue pixels at
+alpha 128 and 85,000 transparent pixels. :179 captures the actual
+empty mounted opacity scene in a 1 × 1 retained offset-layer region:
+transparent, with no crash. The three originals pair for the observed
+behavior, not backend-private layer identities. All four child-work
+and two original GPU tests passed.
