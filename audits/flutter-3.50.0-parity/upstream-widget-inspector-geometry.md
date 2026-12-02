@@ -245,8 +245,7 @@ match observable behavior. For the latter, a detached selection returns
 no native details without throwing, and cannot resolve to a replacement
 that reuses its arena slot. The flex data registration (:5503) is paired
 with a typed-protocol difference; the complete regular-box serializer
-(:5390) stays partial. Root RenderView and the original deep Dart
-serialization cases (:5547, :5730, :5752) remain reference-only.
+(:5390) stays partial. Root and nested lookups are checked below.
 
 Both focused native widget targets passed 19 tests. The protocol target
 passed 19, including a round-trip and absent-field compatibility check,
@@ -255,4 +254,25 @@ and the standalone DevTools UI compiled.
 ```sh
 cargo test --locked --offline -j1 -p incular-widgets --features devtools \
   --test devtools --test devtools_tree_variants -- --test-threads=1
+```
+
+## Root and nested layout queries
+
+The already executed pinned :5547, :5730 and :5752 originals have
+retained native counterparts. The root explicit View reports 800 × 600
+tight constraints, exactly that size and no parent data. The selected
+painted leaf of a mounted WidgetsApp returns its unchanged 800 × 600
+layout on repeat inspection, without incrementing its layout work.
+The native root and leaf reports use typed retained IDs rather than
+Dart RenderView and diagnostics-object serialization.
+
+A zero-padding witness at the original nested position under a loose
+flex child returns its parent's retained identity, unchanged positive
+geometry on repeated reads, and no flex metadata. This case checks the
+lookup completes without recursively replaying layout, not equality of
+font metrics. All three focused checks passed.
+
+```sh
+cargo test --locked --offline -j1 -p incular-widgets --features devtools \
+  --test flutter350_widget_inspector_layout_depth -- --test-threads=1
 ```
