@@ -189,3 +189,95 @@ fn batched_updates_have_stable_kind_order_and_unsubscribing_stops_delivery() {
     assert!(app.set_window_environment(window, state));
     assert!(observed.borrow().is_empty());
 }
+
+#[test]
+fn every_environment_category_allows_registration_inside_its_notification() {
+    for kind in [
+        Change::Metrics,
+        Change::TextScale,
+        Change::Brightness,
+        Change::AccessibilityFeatures,
+        Change::Locales,
+    ] {
+        let (mut app, build) = fixture();
+        let window = app.primary_window();
+        let mut baseline = build.borrow().clone();
+        let diagnostics = app.window_diagnostics(window).unwrap();
+        baseline.physical_width = diagnostics.physical_size.width;
+        baseline.physical_height = diagnostics.physical_size.height;
+        baseline.scale_factor = diagnostics.scale_factor;
+        let registrar = app.window_environment_observers();
+        let late = Rc::new(RefCell::new(None));
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let early = registrar.observe({
+            let registrar = registrar.clone();
+            let late = late.clone();
+            let log = log.clone();
+            move |event| {
+                if event.kind != kind {
+                    return;
+                }
+                assert_eq!(event.window, window);
+                log.borrow_mut().push("early");
+                if late.borrow().is_none() {
+                    let log = log.clone();
+                    late.replace(Some(registrar.observe(move |event| {
+                        if event.kind == kind {
+                            assert_eq!(event.window, window);
+                            log.borrow_mut().push("late");
+                        }
+                    })));
+                }
+            }
+        });
+
+        let send = |app: &mut Application, index: usize| {
+            let event = if kind == Change::Metrics {
+                let size = [
+                    PhysicalSize::new(321, 123),
+                    PhysicalSize::new(432, 234),
+                    PhysicalSize::new(543, 345),
+                ][index];
+                PlatformEvent::Metrics(WindowMetrics::new(size, 1.))
+            } else {
+                let mut next = baseline.clone();
+                match kind {
+                    Change::Metrics => unreachable!(),
+                    Change::TextScale => next.text_scale = [1.25, 1.5, 1.75][index],
+                    Change::Brightness => {
+                        let opposite = match baseline.brightness {
+                            Brightness::Light => Brightness::Dark,
+                            Brightness::Dark => Brightness::Light,
+                        };
+                        next.brightness = [opposite, baseline.brightness, opposite][index];
+                    }
+                    Change::AccessibilityFeatures => {
+                        next.high_contrast = if index == 1 {
+                            baseline.high_contrast
+                        } else {
+                            !baseline.high_contrast
+                        };
+                    }
+                    Change::Locales => {
+                        next.locales = vec![
+                            ["fr-CA", "es-MX", "ja-JP"][index]
+                                .parse::<Locale>()
+                                .unwrap(),
+                        ]
+                    }
+                }
+                PlatformEvent::Environment(next)
+            };
+            app.handle_window_event(WindowEvent::platform(window, event));
+        };
+
+        send(&mut app, 0);
+        assert_eq!(log.take(), ["early"], "{kind:?}");
+        send(&mut app, 1);
+        assert_eq!(log.take(), ["early", "late"], "{kind:?}");
+        drop(early);
+        drop(late.take());
+        send(&mut app, 2);
+        assert!(log.borrow().is_empty(), "{kind:?}");
+    }
+}

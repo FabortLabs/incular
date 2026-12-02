@@ -58,7 +58,8 @@ mod undo;
 mod window_commands;
 mod window_environment_observers;
 pub use window_environment_observers::{
-    WindowEnvironmentChange, WindowEnvironmentChangeKind, WindowEnvironmentSubscription,
+    WindowEnvironmentChange, WindowEnvironmentChangeKind, WindowEnvironmentObservers,
+    WindowEnvironmentSubscription,
 };
 mod window_state;
 
@@ -68,7 +69,8 @@ pub use app_log::{
 #[cfg(feature = "devtools")]
 pub use app_log::{drain_logs, logs_pending, set_log_wake};
 pub use application::{
-    Application, PERFORMANCE_OVERLAY_KEY, SemanticViewLookupError, WindowFocusSubscription,
+    Application, PERFORMANCE_OVERLAY_KEY, SemanticViewLookupError, WindowFocusObservers,
+    WindowFocusSubscription,
 };
 pub use application_activations::{
     ActivationRouteBridge, ApplicationActivationListener, ApplicationActivationService,

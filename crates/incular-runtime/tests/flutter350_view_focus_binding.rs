@@ -181,3 +181,42 @@ fn a_throwing_view_focus_observer_is_reported_without_starving_the_next_observer
         ["failing observer", "report", "receiving observer"]
     );
 }
+
+#[test]
+fn a_focus_callback_can_register_another_observer_without_borrowing_the_application() {
+    let mut app = Application::new(|_| Widget::box_(SIZE, Color::WHITE)).unwrap();
+    let window = app.primary_window();
+    let registrar = app.window_focus_observers();
+    let late = Rc::new(RefCell::new(None));
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let first = registrar.observe({
+        let registrar = registrar.clone();
+        let log = log.clone();
+        let late = late.clone();
+        move |event| {
+            log.borrow_mut().push(("first", event.focused));
+            if late.borrow().is_none() {
+                let log = log.clone();
+                late.replace(Some(registrar.observe(move |event| {
+                    log.borrow_mut().push(("late", event.focused));
+                })));
+            }
+        }
+    });
+    let event = WindowFocusEvent {
+        window_id: window,
+        focused: true,
+        direction: WindowFocusDirection::Forward,
+    };
+    app.handle_window_event(WindowEvent::focus(event));
+    assert_eq!(log.take(), [("first", true)]);
+    app.handle_window_event(WindowEvent::focus(WindowFocusEvent {
+        focused: false,
+        ..event
+    }));
+    assert_eq!(log.take(), [("first", false), ("late", false)]);
+    drop(first);
+    drop(late.take());
+    app.handle_window_event(WindowEvent::focus(event));
+    assert!(log.borrow().is_empty());
+}

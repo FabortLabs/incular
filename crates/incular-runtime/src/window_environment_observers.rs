@@ -50,9 +50,11 @@ pub struct WindowEnvironmentSubscription {
     _observer: Rc<Observer>,
 }
 
-#[derive(Default)]
-pub(crate) struct WindowEnvironmentObservers {
-    observers: RefCell<Vec<Weak<Observer>>>,
+/// A registration handle that can be cloned into an environment callback.
+/// New listeners join the next notification, not the snapshot in progress.
+#[derive(Clone, Default)]
+pub struct WindowEnvironmentObservers {
+    observers: Rc<RefCell<Vec<Weak<Observer>>>>,
 }
 
 const METRICS_FIELDS: EnvironmentFields = EnvironmentFields::VIEWPORT
@@ -86,7 +88,8 @@ const OBSERVED_FIELDS: [(EnvironmentFields, WindowEnvironmentChangeKind); 5] = [
 ];
 
 impl WindowEnvironmentObservers {
-    fn add(
+    /// Observes each changed environment category in registration order.
+    pub fn observe(
         &self,
         callback: impl for<'a> Fn(WindowEnvironmentChange<'a>) + 'static,
     ) -> WindowEnvironmentSubscription {
@@ -154,12 +157,18 @@ impl WindowEnvironmentObservers {
 }
 
 impl Application {
+    /// Returns a registration handle that does not borrow the application.
+    #[must_use]
+    pub fn window_environment_observers(&self) -> WindowEnvironmentObservers {
+        self.window_environment_observers.clone()
+    }
+
     /// Observes committed metrics, text scale, brightness, accessibility
     /// settings, and locale changes for live application views.
     pub fn observe_window_environment(
         &self,
         observer: impl for<'a> Fn(WindowEnvironmentChange<'a>) + 'static,
     ) -> WindowEnvironmentSubscription {
-        self.window_environment_observers.add(observer)
+        self.window_environment_observers.observe(observer)
     }
 }

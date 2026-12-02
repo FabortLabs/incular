@@ -89,6 +89,31 @@ pub struct WindowFocusSubscription {
     _listener: Rc<WindowFocusHandler>,
 }
 
+/// A registration handle that can be used during a view focus callback.
+#[derive(Clone, Default)]
+pub struct WindowFocusObservers(Rc<RefCell<Vec<Weak<WindowFocusHandler>>>>);
+
+impl WindowFocusObservers {
+    /// Registers a callback for the next focus notification.
+    pub fn observe(
+        &self,
+        listener: impl Fn(WindowFocusEvent) + 'static,
+    ) -> WindowFocusSubscription {
+        let listener: Rc<WindowFocusHandler> = Rc::new(listener);
+        let mut observers = self.0.borrow_mut();
+        observers.retain(|observer| observer.strong_count() != 0);
+        observers.push(Rc::downgrade(&listener));
+        WindowFocusSubscription { _listener: listener }
+    }
+
+    fn snapshot(&self) -> Vec<Rc<WindowFocusHandler>> {
+        let mut observers = self.0.borrow_mut();
+        observers.retain(|observer| observer.strong_count() != 0);
+        observers.iter().filter_map(Weak::upgrade).collect()
+    }
+}
+
+
 /// Flutter's GestureBinding queues pointer packets while a warm-up frame
 /// rebuilds. Key events and window/lifecycle operations are separate.
 fn is_pointer_packet(event: &PlatformEvent) -> bool {
@@ -165,7 +190,7 @@ pub struct Application {
     pub(crate) last_window_policy: LastWindowPolicy,
     pub(crate) should_exit: bool,
     pub(crate) close_request: Option<Box<dyn FnMut(WindowId) -> bool>>,
-    window_focus_observers: Vec<Weak<WindowFocusHandler>>,
+    window_focus_observers: WindowFocusObservers,
     pub(crate) window_environment_observers:
         crate::window_environment_observers::WindowEnvironmentObservers,
     pub(crate) flutter_route_observers: crate::flutter_navigation::FlutterRouteObservers,
@@ -394,7 +419,7 @@ impl Application {
             last_window_policy: LastWindowPolicy::ExitOnLastWindow,
             should_exit: false,
             close_request: None,
-            window_focus_observers: Vec::new(),
+            window_focus_observers: WindowFocusObservers::default(),
             window_environment_observers: Default::default(),
             flutter_route_observers: Default::default(),
             flutter_app_exit_observers: Default::default(),
@@ -1674,16 +1699,18 @@ impl Application {
         .unwrap_or_default()
     }
 
+    /// Returns a registration handle that does not borrow the application.
+    #[must_use]
+    pub fn window_focus_observers(&self) -> WindowFocusObservers {
+        self.window_focus_observers.clone()
+    }
+
     /// Observes focus delivered by the platform for a currently retained window.
     pub fn observe_window_focus(
         &mut self,
         listener: impl Fn(WindowFocusEvent) + 'static,
     ) -> WindowFocusSubscription {
-        let listener: Rc<WindowFocusHandler> = Rc::new(listener);
-        self.window_focus_observers
-            .retain(|observer| observer.strong_count() != 0);
-        self.window_focus_observers.push(Rc::downgrade(&listener));
-        WindowFocusSubscription { _listener: listener }
+        self.window_focus_observers.observe(listener)
     }
 
     fn handle_window_focus(&mut self, event: WindowFocusEvent, apply_view_entry: bool) {
@@ -1708,14 +1735,7 @@ impl Application {
         {
             return;
         }
-        self.window_focus_observers
-            .retain(|observer| observer.strong_count() != 0);
-        let observers: Vec<_> = self
-            .window_focus_observers
-            .iter()
-            .filter_map(Weak::upgrade)
-            .collect();
-        for observer in observers {
+        for observer in self.window_focus_observers.snapshot() {
             if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 observer(event);
             })) {
