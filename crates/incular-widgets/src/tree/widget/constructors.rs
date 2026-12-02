@@ -2296,7 +2296,7 @@ impl Widget {
         )
     }
 
-    fn blur_stage_with_profile(
+    pub(crate) fn blur_stage_with_profile(
         [sigma_x, sigma_y]: [f32; 2],
         controller: Option<BlurController>,
         profile: incular_rendering::BlurProfile,

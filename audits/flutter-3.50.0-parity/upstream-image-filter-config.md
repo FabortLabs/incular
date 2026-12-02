@@ -270,3 +270,33 @@ checkout cannot resolve packages from scratch, pass an already-resolved
 test project through `INCULAR_FILTER_REFERENCE_PROJECT`; the runner
 checks both Flutter package roots against the pinned checkout before
 running it. No authored scene adds registration-site credit.
+
+### Matching the full-resolution subtree blur kernel
+
+An ordinary unbounded ImageFiltered blur now selects the existing
+WGPU three-box coverage weights at moderate, full-resolution sigma.
+The explicit unbounded decal option and the basic ImageFiltered blur
+constructors use the same choice. This changes kernel weights, not
+the renderer or pass count. Low sigma, downsampled large blur, bounded
+alpha normalization, and explicit non-decal edge modes retain their
+existing paths.
+
+In the identical-source comparison, the untranslated and translated
+sigma-3 scenes each go from a maximum alpha delta of 12 to 1.
+Both now have 3,070 of 3,072 exact RGBA pixels and identical alpha
+support. The two remaining differences in each are one alpha level.
+Source, sigma 1, dilation and erosion remain byte-identical; the
+downsampled sigma-10 control still differs by at most one alpha level.
+The focused capture regression now checks those bounds. A separate
+fixed-point reconstruction of the reference's integer divider also
+matches the last two sigma-3 samples, isolating that error from
+the shape of the kernel; the GPU still uses its float sampling pass.
+
+Replaying all four unchanged Flutter original goldens with native
+captures from before and after the change improved the offset blur
+at :32 from 430,133 to 465,493 exact pixels out of 480,000. Visible
+pixels differing by more than one level fell from 39,939 to 6,114;
+maximum alpha delta fell from 10 to 3. The three other original
+captures were unchanged. The four full originals remain partial,
+not pixel-identical matches. All eight focused WGPU image-filter
+checks passed with the actual Vulkan adapter.

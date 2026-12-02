@@ -517,18 +517,50 @@ fn capture_filters_with_identical_source_alpha() {
             .unwrap();
         let frame = renderer.capture_layer_image(&record).unwrap();
         assert_eq!((frame.width, frame.height), (64, 48));
-        if name == "source" {
-            let pinned = std::fs::read(directory.join("flutter_source.rgba")).unwrap();
-            assert_eq!(pinned.len(), frame.rgba8.len());
-            assert!(
-                pinned
-                    .iter()
-                    .skip(3)
-                    .step_by(4)
-                    .eq(frame.rgba8.iter().skip(3).step_by(4)),
-                "the unfiltered input alpha must be identical"
-            );
-        }
+        let pinned = std::fs::read(directory.join(format!("flutter_{name}.rgba"))).unwrap();
+        assert_eq!(pinned.len(), frame.rgba8.len());
         std::fs::write(directory.join(format!("incular_{name}.rgba")), &frame.rgba8).unwrap();
+        let samples = pinned.chunks_exact(4).zip(frame.rgba8.chunks_exact(4));
+        match name {
+            "source" | "blur_1" | "dilate" | "erode" => {
+                assert!(
+                    samples
+                        .clone()
+                        .all(|(reference, actual)| reference == actual),
+                    "{name}: every RGBA byte should match"
+                );
+            }
+            "blur_3" | "blur_offset" => {
+                let mut rounding_differences = 0;
+                for (index, (reference, actual)) in samples.enumerate() {
+                    let location = (index % 64, index / 64);
+                    assert_eq!(reference[..3], actual[..3], "{name} RGB at {location:?}");
+                    assert_eq!(
+                        reference[3] == 0,
+                        actual[3] == 0,
+                        "{name} alpha support at {location:?}"
+                    );
+                    let delta = reference[3].abs_diff(actual[3]);
+                    assert!(
+                        delta <= 1,
+                        "{name} alpha at {location:?}: {} versus {}",
+                        reference[3],
+                        actual[3]
+                    );
+                    rounding_differences += usize::from(delta != 0);
+                }
+                assert!(
+                    rounding_differences <= 2,
+                    "{name}: {rounding_differences} rounding differences"
+                );
+            }
+            "blur_10" => assert!(
+                samples
+                    .clone()
+                    .all(|(reference, actual)| reference[3].abs_diff(actual[3]) <= 1),
+                "the downsampled blur differs by more than one alpha level",
+            ),
+            _ => unreachable!("all isolation fixtures are listed above"),
+        }
     }
 }

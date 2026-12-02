@@ -1033,7 +1033,9 @@ pub enum BlurProfile {
     /// Ordinary separable Gaussian image filtering.
     #[default]
     Gaussian,
-    /// Coverage-mask filtering for the inner and outer shadow styles.
+    /// Discrete full-resolution taps for coverage masks and ordinary
+    /// image-filter blur. A low sigma and downsampled image filtering
+    /// use the Gaussian path.
     CoverageMask,
     /// Hard rectangular coverage whose normal or solid shadow may use the
     /// analytic rectangular mask instead of raster convolution.

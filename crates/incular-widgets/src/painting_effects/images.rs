@@ -529,24 +529,36 @@ impl From<ImageFiltered> for Widget {
             return stages
                 .into_iter()
                 .fold(value.child, |child, stage| match stage {
-                    ImageFilter::Blur(blur) => Widget::blur_stage(
-                        blur.sigma_x,
-                        blur.sigma_y,
+                    ImageFilter::Blur(blur) => Widget::blur_stage_with_profile(
+                        [blur.sigma_x, blur.sigma_y],
                         None,
+                        incular_rendering::BlurProfile::CoverageMask,
                         incular_rendering::TileMode::Decal,
                         None,
                         value.enabled,
                         child,
                     ),
-                    ImageFilter::SampledBlur(sampled) => Widget::blur_stage(
-                        sampled.blur.sigma_x,
-                        sampled.blur.sigma_y,
-                        None,
-                        sampled.tile_mode,
-                        sampled.bounds,
-                        value.enabled,
-                        child,
-                    ),
+                    ImageFilter::SampledBlur(sampled) => {
+                        // An unbounded explicit decal uses the same kernel as
+                        // the default subtree blur. Leave tiled/bounded paths
+                        // on their existing sampling and normalization.
+                        let profile = if sampled.tile_mode == incular_rendering::TileMode::Decal
+                            && sampled.bounds.is_none()
+                        {
+                            incular_rendering::BlurProfile::CoverageMask
+                        } else {
+                            incular_rendering::BlurProfile::Gaussian
+                        };
+                        Widget::blur_stage_with_profile(
+                            [sampled.blur.sigma_x, sampled.blur.sigma_y],
+                            None,
+                            profile,
+                            sampled.tile_mode,
+                            sampled.bounds,
+                            value.enabled,
+                            child,
+                        )
+                    }
                     ref stage @ (ImageFilter::Dilate { radius_x, radius_y }
                     | ImageFilter::Erode { radius_x, radius_y }) => {
                         let op = if matches!(stage, ImageFilter::Dilate { .. }) {
@@ -585,10 +597,10 @@ impl From<ImageFiltered> for Widget {
             .controller
             .as_ref()
             .map_or(value.sigma, BlurController::sigma);
-        Widget::blur_stage(
-            sigma,
-            sigma,
+        Widget::blur_stage_with_profile(
+            [sigma, sigma],
             value.controller,
+            incular_rendering::BlurProfile::CoverageMask,
             incular_rendering::TileMode::Decal,
             None,
             value.enabled,
