@@ -394,6 +394,8 @@ impl WindowHandle {
     /// Requests the window's normalized content-capture policy. The command
     /// is applied by the native adapter on its event-loop thread. Unsupported
     /// adapters resolve the returned request with a typed platform error.
+    /// A supporting host rejects a manual request while a widget override
+    /// owns the policy or an earlier policy request awaits acknowledgement.
     pub fn set_content_sensitivity(
         &self,
         sensitivity: incular_config::ContentSensitivity,

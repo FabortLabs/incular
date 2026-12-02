@@ -389,3 +389,118 @@ fn nested_sensitive_scopes_register_in_order_without_early_text() {
         assert!(native_requests(&mut app).is_empty());
     }
 }
+
+#[test]
+fn a_manual_request_cannot_override_a_mounted_capture_scope() {
+    use ContentSensitivity::{NotSensitive, Sensitive};
+    use incular_platform::PlatformOperationErrorKind;
+
+    let (mut app, mut backend) = supported_policy_window(Signal::new(Sensitive));
+    assert!(!display_list_paints_text(&pump(&mut app)));
+    let initial = one_request(&mut app, Sensitive);
+    backend.apply(Sensitive);
+    assert_eq!(
+        acknowledge(&mut app, &initial, Ok(())),
+        NativeOperationCompletionStatus::Completed
+    );
+    assert!(display_list_paints_text(&pump(&mut app)));
+
+    let handle = app.window_handle(app.primary_window()).unwrap();
+    let mut manual = handle.set_content_sensitivity(NotSensitive).unwrap();
+    assert!(native_requests(&mut app).is_empty());
+    assert_eq!(
+        manual.try_result().unwrap().unwrap_err().kind(),
+        PlatformOperationErrorKind::InvalidState
+    );
+    assert!(display_list_paints_text(&pump(&mut app)));
+    assert_eq!(backend.current(), Sensitive);
+}
+
+#[test]
+fn abandoned_manual_reply_is_still_ordered_before_a_new_scope_request() {
+    use ContentSensitivity::{NotSensitive, Sensitive};
+    let visible = Signal::new(false);
+    let app = Application::new({
+        let visible = visible.clone();
+        move |_| {
+            Builder::new({
+                let visible = visible.clone();
+                move |_| {
+                    if visible.get() {
+                        SensitiveContent::new(child()).into()
+                    } else {
+                        incular_widgets::SizedBox::shrink().into()
+                    }
+                }
+            })
+            .into()
+        }
+    })
+    .unwrap();
+    let (mut app, mut backend) = configure_supported_policy_window(app);
+    let _ = pump(&mut app);
+    let handle = app.window_handle(app.primary_window()).unwrap();
+    let manual = handle.set_content_sensitivity(NotSensitive).unwrap();
+    let id = manual.id();
+    drop(manual);
+    let fallback = one_request(&mut app, NotSensitive);
+    assert_eq!(fallback.request_id, Some(id));
+
+    visible.set(true);
+    assert!(!display_list_paints_text(&pump(&mut app)));
+    assert!(native_requests(&mut app).is_empty());
+
+    backend.apply(NotSensitive);
+    assert_eq!(
+        acknowledge(&mut app, &fallback, Ok(())),
+        NativeOperationCompletionStatus::Completed
+    );
+    assert!(!display_list_paints_text(&pump(&mut app)));
+    let protect = one_request(&mut app, Sensitive);
+    backend.apply(Sensitive);
+    assert_eq!(
+        acknowledge(&mut app, &protect, Ok(())),
+        NativeOperationCompletionStatus::Completed
+    );
+    assert!(display_list_paints_text(&pump(&mut app)));
+
+    visible.set(false);
+    assert!(!display_list_paints_text(&pump(&mut app)));
+    let restore = one_request(&mut app, NotSensitive);
+    backend.apply(NotSensitive);
+    assert_eq!(
+        acknowledge(&mut app, &restore, Ok(())),
+        NativeOperationCompletionStatus::Completed
+    );
+    assert!(native_requests(&mut app).is_empty());
+}
+
+#[test]
+fn replacement_native_baseline_withdraws_queued_and_dispatched_replies() {
+    use ContentSensitivity::{AutoSensitive, Sensitive};
+    let (mut app, mut backend) = supported_policy_window(Signal::new(Sensitive));
+    let window = app.primary_window();
+
+    assert!(!display_list_paints_text(&pump(&mut app)));
+    assert_eq!(app.diagnostics().pending_native_requests, 1);
+    assert!(app.record_native_content_sensitivity(window, AutoSensitive));
+    assert_eq!(app.diagnostics().pending_native_requests, 0);
+    assert!(native_requests(&mut app).is_empty());
+
+    assert!(!display_list_paints_text(&pump(&mut app)));
+    let first = one_request(&mut app, Sensitive);
+    assert!(app.record_native_content_sensitivity(window, AutoSensitive));
+    assert_eq!(
+        acknowledge(&mut app, &first, Ok(())),
+        NativeOperationCompletionStatus::UnknownRequest
+    );
+    assert!(!display_list_paints_text(&pump(&mut app)));
+    let replacement = one_request(&mut app, Sensitive);
+    assert_ne!(first.request_id, replacement.request_id);
+    backend.apply(Sensitive);
+    assert_eq!(
+        acknowledge(&mut app, &replacement, Ok(())),
+        NativeOperationCompletionStatus::Completed
+    );
+    assert!(display_list_paints_text(&pump(&mut app)));
+}

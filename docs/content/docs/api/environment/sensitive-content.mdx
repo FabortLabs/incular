@@ -13,6 +13,10 @@ replaced by a zero-size placeholder while a required policy change awaits
 native acknowledgement. A host without this capability can still show
 the child, but does not provide capture protection.
 
+On supporting hosts, a manual window setting establishes the fallback only
+after the native host applies it. It cannot replace a mounted widget policy
+or bypass an earlier policy request awaiting acknowledgement.
+
 ```rust
 use incular::prelude::*;
 

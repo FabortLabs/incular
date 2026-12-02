@@ -86,6 +86,15 @@ pub struct ApplicationDiagnostics {
     pub pending_file_dialog_requests: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PendingContentSensitivity {
+    pub(crate) id: incular_platform::NativeRequestId,
+    pub(crate) policy: ContentSensitivity,
+    /// A successful explicit request outside any mounted override sets
+    /// the default restored after widget scopes eventually disappear.
+    pub(crate) sets_fallback: bool,
+}
+
 pub(crate) struct WindowRecord {
     pub(crate) runtime: Runtime,
     pub(crate) scope: TaskScope,
@@ -111,7 +120,7 @@ pub(crate) struct WindowRecord {
     pub(crate) fallback_content_sensitivity: ContentSensitivity,
     pub(crate) requested_content_sensitivity: Option<ContentSensitivity>,
     pub(crate) applied_content_sensitivity: Option<ContentSensitivity>,
-    pub(crate) pending_content_sensitivity: Option<(incular_platform::NativeRequestId, ContentSensitivity)>,
+    pub(crate) pending_content_sensitivity: Option<PendingContentSensitivity>,
     pub(crate) content_sizing: ContentSizeCoordinator,
     pub(crate) restoration: Option<RestorableWindowMetadata>,
     pub(crate) _restoration_scope_lease: Option<restoration::ScopeLease>,
@@ -123,7 +132,10 @@ pub(crate) struct WindowRecord {
 }
 
 impl WindowRecord {
-    pub(crate) fn publish_capabilities(&mut self, capabilities: PlatformCapabilities) {
+    pub(crate) fn publish_capabilities(
+        &mut self,
+        capabilities: PlatformCapabilities,
+    ) -> Option<PendingContentSensitivity> {
         let previous_managed = {
             let mut snapshot = self
                 .capabilities
@@ -136,10 +148,12 @@ impl WindowRecord {
         if previous_managed != capabilities.window.content_sensitivity.is_supported() {
             // A new host capability does not certify any earlier operation.
             self.applied_content_sensitivity = None;
-            self.pending_content_sensitivity = None;
+            let retired = self.pending_content_sensitivity.take();
             self.requested_content_sensitivity = None;
             self.update_content_sensitivity_delivery();
+            return retired;
         }
+        None
     }
 
     pub(crate) fn manages_content_sensitivity(&self) -> bool {
@@ -156,7 +170,7 @@ impl WindowRecord {
         let delivery = if self.manages_content_sensitivity() {
             ContentSensitivityDelivery::Managed {
                 applied: self.applied_content_sensitivity,
-                pending: self.pending_content_sensitivity.map(|(_, policy)| policy),
+                pending: self.pending_content_sensitivity.map(|pending| pending.policy),
             }
         } else {
             ContentSensitivityDelivery::Unmanaged

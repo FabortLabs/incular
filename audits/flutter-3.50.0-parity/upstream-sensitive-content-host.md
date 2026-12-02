@@ -83,3 +83,11 @@ request order exactly matches the originals. The child glyphs are absent
 from both pending frames and appear only after the inner reply. Neither
 callback emits a duplicate request. The non-supporting path still resolves
 mounted policies without waiting for native protection it cannot provide.
+
+Manual window capture settings also use the same acknowledgement boundary
+on supporting hosts. An explicit weaker policy cannot bypass a mounted
+scope, and an accepted earlier manual operation stays ordered even if
+its caller drops the future. Replacing a native baseline retires the old
+queued or dispatched registration; a late reply cannot unhide the child.
+The 12 widget cases, six supporting runtime cases and seven general
+native-operation cases passed.
