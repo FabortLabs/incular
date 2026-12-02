@@ -42,3 +42,27 @@ state handle.
 
 Nine focused native checks passed across disposal, inherited removal,
 mounted state and state synchronization.
+
+## Reparenting and removal from an inherited provider
+
+Pinned `widgets/framework_test.dart:1816, :1863` passed. The native
+fixtures exercise the same state transitions on mounted trees:
+
+- **:1816:** Wrapping an unkeyed child disposes the original state,
+  creates fresh state and builds it. A globally keyed child instead
+  retains the same element/render and existing state with native
+  Deactivated/Adopted tracing. Subsequent removal traces
+  Deactivated/Discarded and disposes exactly once. Timing differs:
+  Incular releases the unkeyed state before building its replacement,
+  whereas Flutter reports deactivation first and disposes after the
+  replacement builds. Native tracing is not Dart's virtual activation
+  or widget-update callback.
+- **:1863:** Removing a keyed inherited reader without altering provider
+  data leaves no build of the removed child. On the next change the
+  provider consults only the remaining aspect, which rebuilds exactly
+  once. This verifies detachment through real notifications, not
+  Flutter's subclass override of `InheritedElement.removeDependent`;
+  it remains a paired API difference.
+
+Five focused native reparenting, inherited removal and cleanup cases
+passed. No production change in this slice.

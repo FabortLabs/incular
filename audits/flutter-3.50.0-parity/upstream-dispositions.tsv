@@ -8623,3 +8623,5 @@ packages/flutter/test/widgets/syncing_test.dart	50	no change	paired-match	upstre
 packages/flutter/test/widgets/syncing_test.dart	82	remove one	paired-match	upstream-widget-state-sync.md
 packages/flutter/test/widgets/syncing_test.dart	113	swap instances around	paired-match	upstream-widget-state-sync.md
 packages/flutter/test/widgets/framework_test.dart	2153	widget is unmounted if throw in dispose	paired-match	upstream-widget-state-sync.md#a-failure-while-disposing-widget-state
+packages/flutter/test/widgets/framework_test.dart	1816	Deactivate and activate are called correctly	paired-mismatch	upstream-widget-state-sync.md#reparenting-and-removal-from-an-inherited-provider
+packages/flutter/test/widgets/framework_test.dart	1863	Element.deactivate reports its deactivation to the InheritedElement it depends on	paired-mismatch	upstream-widget-state-sync.md#reparenting-and-removal-from-an-inherited-provider
