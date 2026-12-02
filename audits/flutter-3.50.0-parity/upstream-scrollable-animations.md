@@ -49,3 +49,20 @@ without a pending drive retains the existing physics path. The trace
 is additional evidence, not a separate original registration.
 Seventeen focused native animation, activity, and reentrancy tests
 passed.
+
+## Start a drive in the same tap that rebuilds the list
+
+The unchanged `widgets/state_setting_in_scrollables_test.dart:84`
+passed against the pin. An authored check reuses its actual Foo
+widget and shows that the same ScrollableState and ScrollPosition
+survive that rebuild. The original constant ScrollBehavior does not
+change; the drive progresses to 50, 100, 150 and 200 logical pixels
+at 125 ms intervals, then becomes idle.
+
+Both native mounted cases send a real tap through a transparent
+decorated row. The callback schedules the state rebuild and starts
+the 500 ms linear drive in the same turn. The 600 px range,
+same mounted list, exact quarter offsets, final 200 px and idle
+state agree. The second native control also changes an inert glow
+color so a genuinely changed inherited configuration does not drop
+the drive. This additional control is not another original site.

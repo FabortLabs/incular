@@ -8736,3 +8736,4 @@ packages/flutter/test/widgets/platform_view_test.dart	4389	HtmlElementView can b
 packages/flutter/test/widgets/physical_model_test.dart	70	PhysicalModel - clips when overflows and elevation is 0	paired-mismatch	upstream-physical-surfaces.md#zero-elevation-overflow
 packages/flutter/test/widgets/pop_scope_test.dart	158	toggling canPop on secondary route allows/prevents backs	paired-match	upstream-pop-scope-mounted-lifetime.md#live-secondary-toggle-and-back-ownership
 packages/flutter/test/widgets/page_route_builder_test.dart	86	Barriers show when using PageRouteBuilder	paired-mismatch	upstream-forward-route-transitions.md#the-original-translucent-pageroutebuilder-barrier
+packages/flutter/test/widgets/state_setting_in_scrollables_test.dart	84	Can animate scroll after setState	paired-match	upstream-scrollable-animations.md#start-a-drive-in-the-same-tap-that-rebuilds-the-list
