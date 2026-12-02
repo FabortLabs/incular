@@ -503,3 +503,27 @@ window-level query rejects stale IDs. All 12 focused native tests
 passed. The no-preview comparison is paired with a typed, per-branch
 transport difference. The preview variant remains partial because the
 native response does not serialize Flutter's preview payloads.
+
+## Scope visibility in full snapshots
+
+All four pinned `widget_inspector_test.dart` full-tree cases (:2813,
+:2878, :2944 and :3009) passed with creation tracking. Each original
+requires the explicitly enabled widget to appear and the implementation
+widget under a disabled scope to be absent.
+
+Incular's full window snapshot had been listing the disabled wrapper
+instead of promoting its visible descendant, even though the direct
+child query hid it. The native regression first failed with only
+`a, b, c, <wrapper>` as the Stack's direct children. The full snapshot
+now reports `a, b, c, visible` in order, with consistent parent and
+child IDs and no hidden implementation column. The logical ancestor
+query still includes both mounted scope wrappers. Snapshot reads
+leave the window's build, layout and paint diagnostics unchanged.
+All 37 focused desktop Inspector tests passed.
+
+This pairs the ordinary full-tree case :2813 with a serialization
+difference: Incular uses a typed retained tree and reports source
+provenance separately. :2878 is partial because Incular does not
+offer an alternate encoding that omits every node's type. :2944 and
+:3009 are partial because the full snapshot has no Flutter-style
+previews or reduced-detail option.

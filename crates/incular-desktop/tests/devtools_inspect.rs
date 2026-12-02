@@ -955,6 +955,55 @@ fn children_promote_the_reenabled_widget_in_place_without_exposing_scaffolding()
     }
 }
 
+/// widget_inspector_test.dart:2813 and :2878 (scope visibility).
+#[test]
+fn full_snapshot_promotes_reenabled_children_and_preserves_logical_ancestry() {
+    let (app, window) = inspector_abc();
+    let id = protocol_window(window);
+    let before = app.window_diagnostics(window);
+    let tree = app.devtools_widget_tree(id).unwrap();
+    let TreeDelta::Snapshot {
+        root,
+        nodes,
+        truncated,
+        ..
+    } = &tree[0]
+    else {
+        panic!("tree snapshot")
+    };
+    assert!(!truncated);
+    let stack = std::iter::once(root.as_ref())
+        .chain(nodes)
+        .find(|node| node.type_name == "Stack")
+        .unwrap();
+    let children = stack
+        .child_ids
+        .iter()
+        .map(|child| nodes.iter().find(|node| node.id == *child).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        children
+            .iter()
+            .map(|child| child.label.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("a"), Some("b"), Some("c"), Some("visible")],
+    );
+    assert!(children.iter().all(|child| child.parent == Some(stack.id)));
+    assert!(!nodes.iter().any(|node| {
+        node.label.as_deref() == Some("implementation") || node.type_name == "Column"
+    }));
+    let path = app
+        .devtools_parent_chain(id, children[3].id)
+        .expect("logical path stays available for a promoted child");
+    assert!(path.iter().any(|step| {
+        step.node.type_name == "DisableWidgetInspectorScope" && step.child_index.is_some()
+    }));
+    assert!(path.iter().any(|step| {
+        step.node.type_name == "EnableWidgetInspectorScope" && step.child_index.is_some()
+    }));
+    assert_eq!(app.window_diagnostics(window), before);
+}
+
 #[test]
 fn hierarchy_uses_the_requested_window_and_rejects_stale_or_overflowed_ids() {
     use incular_devtools_protocol::{DevWidgetId, ErrorCode};

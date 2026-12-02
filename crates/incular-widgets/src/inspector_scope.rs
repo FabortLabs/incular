@@ -16,9 +16,9 @@ impl InspectorScope {
     }
 }
 
-/// Hides implementation widgets from inspector child queries until an
-/// [`EnableWidgetInspectorScope`] is reached. Layout, painting and input
-/// remain unchanged.
+/// Hides implementation widgets from visible inspector snapshots and child
+/// queries until an [`EnableWidgetInspectorScope`] is reached. Logical
+/// ancestry, layout, painting and input remain unchanged.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisableWidgetInspectorScope(Widget);
 
@@ -39,8 +39,8 @@ impl From<DisableWidgetInspectorScope> for Widget {
     }
 }
 
-/// Makes the wrapped subtree visible again to inspector child queries
-/// under a [`DisableWidgetInspectorScope`].
+/// Makes the wrapped subtree visible again to the inspector under a
+/// [`DisableWidgetInspectorScope`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnableWidgetInspectorScope(Widget);
 

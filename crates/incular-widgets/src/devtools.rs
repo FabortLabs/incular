@@ -85,8 +85,9 @@ pub struct DevPhaseNode {
 
 impl WidgetTree {
     /// Serializes the application-facing tree under `root`. Framework
-    /// plumbing widgets are excluded unless `include_internal`. Returns the
-    /// depth-first node list plus a mapping used for follow-up requests.
+    /// plumbing and explicitly hidden descendants are excluded unless
+    /// `include_internal`. Returns the depth-first nodes and whether the
+    /// traversal reached the snapshot limit.
     pub fn devtools_snapshot(
         &self,
         root: ElementId,
@@ -116,8 +117,9 @@ impl WidgetTree {
         // like a completely new tree and rendered incremental deltas useless.
         let widget_id = dev_id(self.tree_id(), id);
 
-        if !include_internal && element_is_internal(element) {
-            for &child in &element.children {
+        let children = self.dev_visible_child_elements(element, include_internal);
+        if !include_internal && is_element_internal(element) {
+            for child in children {
                 if self.walk_dev(child, parent, include_internal, out, max_nodes) {
                     return true;
                 }
@@ -125,13 +127,10 @@ impl WidgetTree {
             return false;
         }
 
-        let mut children = Vec::new();
-        self.dev_visible_child_elements(id, include_internal, &mut children);
-
         out.push(WidgetNode {
             id: widget_id,
             parent,
-            type_name: element.widget.kind().dev_type_name_widget(),
+            type_name: inspector_type_name(element),
             key: element.widget.key().map(key_display),
             label: leaf_label(element.widget.kind()),
             child_ids: children.iter().map(|&child| dev_id(self.tree_id(), child)).collect(),
@@ -146,28 +145,43 @@ impl WidgetTree {
         false
     }
 
-    /// Appends the visible children of `id`, looking through internal wrappers.
+    /// Collapses hidden wrappers without changing mounted ancestry. An
+    /// explicit enable scope encountered below a disabled scope promotes
+    /// its visible descendants into the nearest visible parent's children.
     fn dev_visible_child_elements(
         &self,
-        id: ElementId,
+        root: &crate::tree::Element,
         include_internal: bool,
-        visible: &mut Vec<ElementId>,
-    ) {
-        let Some(element) = self.dev_elements().get(id.0) else {
-            return;
-        };
-        for &child in &element.children {
-            if !include_internal
-                && self
-                    .dev_elements()
-                    .get(child.0)
-                    .is_some_and(is_element_internal)
-            {
-                self.dev_visible_child_elements(child, include_internal, visible);
+    ) -> Vec<ElementId> {
+        if include_internal {
+            return root.children.iter().copied().collect();
+        }
+        let mut visible = Vec::new();
+        let mut frames = Vec::new();
+        let mut siblings = root.children.iter();
+        let mut disabled = inspector_scope_disabled(root, false);
+        loop {
+            let Some(&child) = siblings.next() else {
+                let Some((parent_siblings, parent_disabled)) = frames.pop() else {
+                    break;
+                };
+                siblings = parent_siblings;
+                disabled = parent_disabled;
+                continue;
+            };
+            let Some(element) = self.dev_elements().get(child.0) else {
+                continue;
+            };
+            let next_disabled = inspector_scope_disabled(element, disabled);
+            if disabled || next_disabled || is_element_internal(element) {
+                frames.push((siblings, disabled));
+                siblings = element.children.iter();
+                disabled = next_disabled;
             } else {
                 visible.push(child);
             }
         }
+        visible
     }
 
     /// Returns the actual element path, even through hidden inspector scopes.
@@ -254,11 +268,7 @@ impl WidgetTree {
             };
             let disabled = *disabled;
             let element = self.dev_elements().get(child.0).ok_or(ErrorCode::StaleId)?;
-            let next_disabled = match element.widget.environment_value::<InspectorScope>() {
-                Some(InspectorScope::Disabled) => true,
-                Some(InspectorScope::Enabled) => false,
-                None => disabled,
-            };
+            let next_disabled = inspector_scope_disabled(element, disabled);
             if disabled || next_disabled || !include(child) {
                 frames.push((element.children.iter(), next_disabled));
             } else {
@@ -1085,10 +1095,7 @@ fn inspector_node(tree: u64, id: ElementId, element: &crate::tree::Element) -> I
     let widget = &element.widget;
     InspectorNode {
         id: dev_id(tree, id),
-        type_name: match widget.environment_value::<InspectorScope>() {
-            Some(scope) => scope.type_name().into(),
-            None => widget.kind().dev_type_name_widget(),
-        },
+        type_name: inspector_type_name(element),
         key: widget.key().map(key_display),
         label: leaf_label(widget.kind()),
     }
@@ -1101,8 +1108,19 @@ fn is_element_internal(element: &crate::tree::Element) -> bool {
     )
 }
 
-fn element_is_internal(element: &crate::tree::Element) -> bool {
-    is_element_internal(element)
+fn inspector_scope_disabled(element: &crate::tree::Element, inherited: bool) -> bool {
+    match element.widget.environment_value::<InspectorScope>() {
+        Some(InspectorScope::Disabled) => true,
+        Some(InspectorScope::Enabled) => false,
+        None => inherited,
+    }
+}
+
+fn inspector_type_name(element: &crate::tree::Element) -> String {
+    match element.widget.environment_value::<InspectorScope>() {
+        Some(scope) => scope.type_name().into(),
+        None => element.widget.kind().dev_type_name_widget(),
+    }
 }
 
 fn key_display(key: &Key) -> String {
