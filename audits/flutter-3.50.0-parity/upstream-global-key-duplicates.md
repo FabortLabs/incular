@@ -30,3 +30,19 @@ validation, and error-policy checks passed.
 
 Cross-branch claims from separately generated builder outputs can
 still fall back to a diagnostic without both parent descriptions.
+
+## Duplicates that appear around an existing owner
+
+All seven unchanged `framework_test.dart` registrations from :572 to :772
+passed. Incular tests recreate both declaration orders, including moving an
+existing key out of an earlier or later branch and declaring it twice in
+the same update. The original element and render identity survive each
+rejected update, and the previously mounted root can still be laid out.
+
+The mount and update probes also reproduce multiple repeated declarations
+at once. Two independent GlobalKeys with the same debug label remain
+distinct. The failed declaration diagnoses the first actual duplicate in
+sibling order with the same Stack explanation as Flutter; it neither
+registers partial children on mount nor changes the three live owners on
+update. Seven focused duplicate-key tests and five adjacent notification
+checks passed.

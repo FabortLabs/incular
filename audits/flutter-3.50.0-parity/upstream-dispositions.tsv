@@ -8342,3 +8342,10 @@ packages/flutter/test/widgets/sensitive_content_test.dart	138	SensitiveContent d
 packages/flutter/test/widgets/notification_test.dart	11	Notification basics - toString	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#notification-descriptions-and-unconsumed-delivery
 packages/flutter/test/widgets/notification_test.dart	71	Notification basics - listener null return value	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#notification-descriptions-and-unconsumed-delivery
 packages/flutter/test/widgets/notification_test.dart	92	Notification basics - listener null return value	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#notification-descriptions-and-unconsumed-delivery
+packages/flutter/test/widgets/framework_test.dart	572	GlobalKey duplication 7 - appearing later	paired-match	upstream-global-key-duplicates.md#duplicates-that-appear-around-an-existing-owner
+packages/flutter/test/widgets/framework_test.dart	604	GlobalKey duplication 8 - appearing earlier	paired-match	upstream-global-key-duplicates.md#duplicates-that-appear-around-an-existing-owner
+packages/flutter/test/widgets/framework_test.dart	636	GlobalKey duplication 9 - moving and appearing later	paired-match	upstream-global-key-duplicates.md#duplicates-that-appear-around-an-existing-owner
+packages/flutter/test/widgets/framework_test.dart	670	GlobalKey duplication 10 - moving and appearing earlier	paired-match	upstream-global-key-duplicates.md#duplicates-that-appear-around-an-existing-owner
+packages/flutter/test/widgets/framework_test.dart	706	GlobalKey duplication 11 - double sibling appearance	paired-match	upstream-global-key-duplicates.md#duplicates-that-appear-around-an-existing-owner
+packages/flutter/test/widgets/framework_test.dart	720	GlobalKey duplication 12 - all kinds of badness at once	paired-match	upstream-global-key-duplicates.md#duplicates-that-appear-around-an-existing-owner
+packages/flutter/test/widgets/framework_test.dart	772	GlobalKey duplication 13 - all kinds of badness at once	paired-match	upstream-global-key-duplicates.md#duplicates-that-appear-around-an-existing-owner

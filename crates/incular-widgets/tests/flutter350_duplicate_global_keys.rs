@@ -252,3 +252,129 @@ fn duplicate_siblings_report_the_incoming_stack_and_preserve_the_existing_child(
     ));
     check_old_tree(&mut tree, root, &key, owner, &children, count);
 }
+
+/// framework_test.dart:572, :604, :636, :670.
+#[test]
+fn a_live_global_key_cannot_duplicate_when_appearing_before_or_after_its_old_owner() {
+    use incular_config::TextDirection;
+    for (line, siblings, initial, attempted) in [
+        (572, &[1u64, 2][..], 1, &[1u64, 2][..]),
+        (604, &[1, 2][..], 2, &[1, 2][..]),
+        (636, &[0, 1, 2][..], 0, &[1, 2][..]),
+        (670, &[1, 2, 3][..], 3, &[1, 2][..]),
+    ] {
+        let global = GlobalKey::with_debug_label("problematic");
+        let key = Key::Global(global);
+        let make = |owners: &[u64]| -> Widget {
+            Stack::new(siblings.iter().map(|&slot| {
+                let parent = Container::new();
+                let parent = if owners.contains(&slot) {
+                    parent.child(Widget::from(Container::new()).with_key(global))
+                } else {
+                    parent
+                };
+                Widget::from(parent).with_key(slot)
+            }))
+            .text_direction(TextDirection::Ltr)
+            .into()
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(make(&[initial])).unwrap();
+        layout(&mut tree);
+        let element = tree.element_with_key(&key).unwrap();
+        let render = tree.render_id(element);
+        let shape = tree.children(root).unwrap().to_vec();
+        let length = tree.element_count();
+        let result = tree.update(root, make(attempted));
+        assert!(
+            matches!(&result, Err(TreeError::DuplicateGlobalKey { key: actual, .. }) if *actual == key),
+            "source line {line}: {result:?}"
+        );
+        check_old_tree(&mut tree, root, &key, element, &shape, length);
+        assert_eq!(tree.render_id(element), render);
+    }
+}
+
+/// framework_test.dart:706, :720 and :772.
+#[test]
+fn simultaneous_duplicate_global_keys_report_the_first_real_identity_and_keep_live_children() {
+    use incular_config::TextDirection;
+    use incular_widgets::Row;
+
+    let g1 = GlobalKey::with_debug_label("problematic");
+    let g2 = GlobalKey::with_debug_label("problematic");
+    let g3 = GlobalKey::with_debug_label("also problematic");
+    assert_ne!(g1, g2);
+    let leaf = |key| Widget::from(Container::new()).with_key(key);
+    let bad = || -> Widget {
+        Stack::new([
+            leaf(g1),
+            leaf(g1),
+            leaf(g2),
+            leaf(g1),
+            leaf(g1),
+            leaf(g2),
+            leaf(g1),
+            leaf(g1),
+            Row::new([
+                leaf(g1),
+                leaf(g1),
+                leaf(g2),
+                leaf(g2),
+                leaf(g2),
+                leaf(g3),
+                leaf(g2),
+            ])
+            .into(),
+            Row::new([leaf(g1), leaf(g1), leaf(g3)]).into(),
+            leaf(g3),
+        ])
+        .text_direction(TextDirection::Ltr)
+        .into()
+    };
+    let verify = |error: TreeError| {
+        assert!(
+            matches!(&error, TreeError::DuplicateKey { key: Key::Global(key), .. } if *key == g1)
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                concat!(
+                    "Duplicate keys found.\n",
+                    "If multiple keyed widgets exist as children of another widget, they must have unique keys.\n",
+                    "Stack(alignment: AlignmentDirectional.topStart, textDirection: ltr, fit: loose) ",
+                    "has multiple children with key [GlobalKey#{:05x} problematic].",
+                ),
+                g1.id() & 0xfffff
+            )
+        );
+    };
+
+    let mut tree = WidgetTree::new();
+    let same_key = Stack::new([leaf(g1), leaf(g1)]).text_direction(TextDirection::Ltr);
+    verify(tree.mount(same_key.into()).unwrap_err());
+    verify(tree.mount(bad()).unwrap_err());
+    assert_eq!(tree.element_count(), 0);
+    assert_eq!(tree.global_key_count(), 0);
+
+    let root = tree
+        .mount(
+            Stack::new([leaf(g1), leaf(g2), leaf(g3)])
+                .text_direction(TextDirection::Ltr)
+                .into(),
+        )
+        .unwrap();
+    layout(&mut tree);
+    let children = tree.children(root).unwrap().to_vec();
+    let count = tree.element_count();
+    let before = [g1, g2, g3].map(|key| tree.element_with_key(&Key::Global(key)).unwrap());
+    verify(tree.update(root, bad()).unwrap_err());
+    layout(&mut tree);
+    assert_eq!(tree.children(root), Some(children.as_slice()));
+    assert_eq!(tree.element_count(), count);
+    assert_eq!(tree.global_key_count(), 3);
+    assert_eq!(
+        [g1, g2, g3].map(|key| tree.element_with_key(&Key::Global(key)).unwrap()),
+        before
+    );
+}
