@@ -27,3 +27,16 @@ The committed Flutter probe is
 with the pinned Flutter SDK and `flutter test --enable-impeller` in a
 prepared Linux probe project. Run the native test with the Vulkan wgpu
 backend and `INCULAR_WGPU_REQUIRE_GPU=1`.
+
+## Shader geometry in both directions
+
+The expanded pinned probe now checks every pixel of the viewport
+centerline at three strengths for both physical directions of both
+axes. The 50-pixel input band becomes 71, 94 and 141 pixels on a
+600-pixel vertical axis, and 72, 95 and 144 on an 800-pixel horizontal
+axis. Negative strength produces the same length from the opposite
+edge. The red-to-transparent edge is a hard transition at the
+measured pixel centers. Actual taps at distance 60 are outside the
+original hit target even though the shader paints red there; taps at
+distance 30 still reach the same retained widget. Both authored
+pinned tests passed. Native nonlinear filtering remains open.
