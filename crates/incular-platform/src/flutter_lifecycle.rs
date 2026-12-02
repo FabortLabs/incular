@@ -1,7 +1,13 @@
 //! Flutter-compatible lifecycle state and host-message dispatch. This retains
 //! the full view lifecycle without reinterpreting native process shutdown.
 
-use std::{cell::OnceCell, collections::BTreeMap, fmt, str::FromStr};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::BTreeMap,
+    fmt,
+    rc::{Rc, Weak},
+    str::FromStr,
+};
 
 use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
 
@@ -108,7 +114,29 @@ impl AppLifecycleStateChange {
     }
 }
 
-type LifecycleObserver = Box<dyn FnMut(AppLifecycleStateChange)>;
+type LifecycleObserver = Rc<RefCell<dyn FnMut(AppLifecycleStateChange)>>;
+
+#[derive(Default)]
+struct LifecycleObservers {
+    callbacks: BTreeMap<u64, LifecycleObserver>,
+    next_id: u64,
+}
+
+pub(crate) struct LifecycleRegistration {
+    observers: Weak<RefCell<LifecycleObservers>>,
+    id: u64,
+}
+
+impl Drop for LifecycleRegistration {
+    fn drop(&mut self) {
+        let removed = self
+            .observers
+            .upgrade()
+            .and_then(|observers| observers.borrow_mut().callbacks.remove(&self.id));
+        // Drop user captures after releasing the registry borrow.
+        drop(removed);
+    }
+}
 
 /// An embedder's instance of the Flutter lifecycle channel. Unlike shutdown,
 /// Detached is reversible. The first known state, including a paused
@@ -116,8 +144,7 @@ type LifecycleObserver = Box<dyn FnMut(AppLifecycleStateChange)>;
 #[derive(Default)]
 pub struct AppLifecycleBinding {
     state: Option<AppLifecycleState>,
-    observers: BTreeMap<u64, LifecycleObserver>,
-    next_observer: u64,
+    observers: OnceCell<Rc<RefCell<LifecycleObservers>>>,
     exit_observers: OnceCell<AppExitObservers>,
 }
 
@@ -154,16 +181,34 @@ impl AppLifecycleBinding {
     }
 
     pub fn add_observer(&mut self, callback: impl FnMut(AppLifecycleStateChange) + 'static) -> u64 {
-        let id = self.next_observer;
-        self.next_observer = id
+        let mut observers = self.observers.get_or_init(Rc::default).borrow_mut();
+        let id = observers.next_id;
+        observers.next_id = id
             .checked_add(1)
             .expect("application lifecycle observer ids exhausted");
-        self.observers.insert(id, Box::new(callback));
+        observers
+            .callbacks
+            .insert(id, Rc::new(RefCell::new(callback)));
         id
     }
 
     pub fn remove_observer(&mut self, id: u64) -> bool {
-        self.observers.remove(&id).is_some()
+        let removed = self
+            .observers
+            .get()
+            .and_then(|observers| observers.borrow_mut().callbacks.remove(&id));
+        removed.is_some()
+    }
+
+    pub(crate) fn register(
+        &mut self,
+        callback: impl FnMut(AppLifecycleStateChange) + 'static,
+    ) -> LifecycleRegistration {
+        let id = self.add_observer(callback);
+        LifecycleRegistration {
+            observers: Rc::downgrade(self.observers.get().expect("observer registry initialized")),
+            id,
+        }
     }
 
     /// Exit observers attached to this binding, separate from lifecycle-state
@@ -258,10 +303,27 @@ impl AppLifecycleBinding {
         let previous = self.state.replace(current);
         before_observers(current);
         let event = AppLifecycleStateChange { previous, current };
-        for observer in self.observers.values_mut() {
-            if let Err(payload) =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| observer(event)))
-            {
+        let Some(observers) = self.observers.get() else {
+            return;
+        };
+        let end = observers.borrow().next_id;
+        let mut first = 0;
+        // No callback runs under the registry borrow. A listener can
+        // remove a later listener before its turn without leaving a slot.
+        loop {
+            let next = observers
+                .borrow()
+                .callbacks
+                .range(first..end)
+                .next()
+                .map(|(&id, callback)| (id, callback.clone()));
+            let Some((id, observer)) = next else {
+                break;
+            };
+            first = id + 1;
+            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (observer.borrow_mut())(event)
+            })) {
                 let message = payload
                     .downcast_ref::<&str>()
                     .copied()
