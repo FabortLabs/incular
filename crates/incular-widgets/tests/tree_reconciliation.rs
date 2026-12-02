@@ -100,7 +100,9 @@ fn duplicate_local_keys_are_rejected() {
         TreeError::DuplicateKey {
             key: Key::Value(1),
             parent: None,
-            parent_description: Some("Flex".into()),
+            parent_description: Some(
+                "Flex(direction: horizontal, mainAxisAlignment: start, crossAxisAlignment: center, textDirection: ltr)".into(),
+            ),
         }
     );
 }
