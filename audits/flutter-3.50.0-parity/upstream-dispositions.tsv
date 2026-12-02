@@ -4477,7 +4477,7 @@ packages/flutter/test/widgets/sensitive_content_host_test.dart	1212	when one aut
 packages/flutter/test/widgets/sensitive_content_host_test.dart	1243	when one notSensitive SensitiveContent widget changes to sensitive	paired-match	upstream-sensitive-content-host.md
 packages/flutter/test/widgets/sensitive_content_host_test.dart	1277	when one notSensitive SensitiveContent widget changes to autoSensitive	paired-match	upstream-sensitive-content-host.md
 packages/flutter/test/widgets/sensitive_content_host_test.dart	1311	when one notSensitive SensitiveContent widget changes to notSensitive	paired-match	upstream-sensitive-content-host.md
-packages/flutter/test/widgets/sensitive_content_host_test.dart	2037	when a sensitive SensitiveContent widget has any SensitiveContent children	reference-ran-incular-open	upstream-sensitive-content-host.md
+packages/flutter/test/widgets/sensitive_content_host_test.dart	2037	when a sensitive SensitiveContent widget has any SensitiveContent children	partial-match	upstream-sensitive-content-host.md#a-sensitive-parent-with-any-nested-policy
 packages/flutter/test/widgets/sensitive_content_host_test.dart	2060	when an autoSensitive SensitiveContent widget has a sensitive SensitiveContent child	paired-match	upstream-sensitive-content-host.md
 packages/flutter/test/widgets/sensitive_content_host_test.dart	2079	when an autoSensitive SensitiveContent widget has an autoSensitive SensitiveContent child	paired-match	upstream-sensitive-content-host.md
 packages/flutter/test/widgets/sensitive_content_host_test.dart	2101	when an autoSensitive SensitiveContent widget has an notSensitive SensitiveContent child	paired-match	upstream-sensitive-content-host.md

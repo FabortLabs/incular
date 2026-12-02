@@ -91,6 +91,21 @@ queued or dispatched registration; a late reply cannot unhide the child.
 The 12 widget cases, six supporting runtime cases and seven general
 native-operation cases passed.
 
+## A sensitive parent with any nested policy
+
+The unchanged :2037 registration reports a pass without mounting any
+widget. Its three not-equal checks are joined by OR, so the loop always
+breaks before the first assertion. No paired registration was added.
+The authored `sensitive_content_nested_gate_test.dart` runs all three
+public child policies with a controlled platform acknowledgement. The
+pinned and native managed fixtures show the same outcomes: the child is
+absent until the initial Sensitive operation is acknowledged, no nested
+policy issues a weaker or duplicate request, and removing the subtree
+restores AutoSensitive exactly once. The Rust checks inspect the actual
+display list, not just the requested policy. The three authored Flutter
+checks and 22 focused Rust host/widget tests passed. The host is mocked;
+this does not claim an operating-system capture result.
+
 ## Atomic managed siblings
 
 Four unchanged originals (:1787, :1829, :1871, :1914) passed. The

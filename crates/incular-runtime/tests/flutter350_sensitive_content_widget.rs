@@ -695,3 +695,76 @@ fn a_rejected_final_unregistration_keeps_no_retained_policy() {
 fn a_rejected_unregistration_keeps_the_surviving_retained_policy() {
     verify_rejected_policy_restore(true);
 }
+
+/// Real assertion-bearing port of the three child policies intended by
+/// sensitive_content_host_test.dart:2037, whose pinned loop never runs.
+#[test]
+fn outer_sensitive_policy_gates_the_child_and_never_emits_a_weaker_request() {
+    use ContentSensitivity::{AutoSensitive, NotSensitive, Sensitive};
+    for child_policy in [Sensitive, AutoSensitive, NotSensitive] {
+        let shown = Signal::new(true);
+        let app = Application::new({
+            let shown = shown.clone();
+            move |_| {
+                let shown = shown.clone();
+                Builder::new(move |_| {
+                    if shown.get() {
+                        SensitiveContent::with_sensitivity(
+                            Sensitive,
+                            SensitiveContent::with_sensitivity(child_policy, child()),
+                        )
+                        .into()
+                    } else {
+                        incular_widgets::SizedBox::shrink().into()
+                    }
+                })
+                .into()
+            }
+        })
+        .unwrap();
+        let (mut app, mut backend) = configure_supported_policy_window(app);
+
+        assert!(
+            !display_list_paints_text(&pump(&mut app)),
+            "{child_policy:?}"
+        );
+        let request = one_request(&mut app, Sensitive);
+        assert!(
+            !display_list_paints_text(&pump(&mut app)),
+            "{child_policy:?}"
+        );
+        assert!(native_requests(&mut app).is_empty());
+        assert_eq!(backend.current(), AutoSensitive);
+
+        backend.apply(Sensitive);
+        assert_eq!(
+            acknowledge(&mut app, &request, Ok(())),
+            NativeOperationCompletionStatus::Completed
+        );
+        assert!(
+            display_list_paints_text(&pump(&mut app)),
+            "{child_policy:?}"
+        );
+        assert!(native_requests(&mut app).is_empty());
+        assert_eq!(
+            app.window_diagnostics(app.primary_window())
+                .unwrap()
+                .content_sensitivity,
+            Sensitive
+        );
+
+        shown.set(false);
+        assert!(
+            !display_list_paints_text(&pump(&mut app)),
+            "{child_policy:?}"
+        );
+        let restore = one_request(&mut app, AutoSensitive);
+        backend.apply(AutoSensitive);
+        assert_eq!(
+            acknowledge(&mut app, &restore, Ok(())),
+            NativeOperationCompletionStatus::Completed
+        );
+        assert!(native_requests(&mut app).is_empty());
+        assert_eq!(backend.current(), AutoSensitive);
+    }
+}
