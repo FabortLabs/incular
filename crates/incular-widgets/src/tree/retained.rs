@@ -2276,7 +2276,35 @@ impl WidgetTree {
                 let flag = |name, value, level| {
                     DiagnosticsNode::property(&DiagnosticsProperty::new(name, Some(value)).level(level))
                 };
-                let mut properties = Vec::with_capacity(9);
+                let mut properties = Vec::with_capacity(13);
+                let render_type = match render.object.kind() {
+                    RenderKind::Flex { flex, .. } => {
+                        let enum_name = |mut text: String| {
+                            if let Some(initial) = text.get_mut(..1) {
+                                initial.make_ascii_lowercase();
+                            }
+                            text
+                        };
+                        properties.extend([
+                            describe("direction", enum_name(format!("{:?}", flex.direction)), DiagnosticLevel::Info),
+                            describe("mainAxisAlignment", enum_name(format!("{:?}", flex.main_axis_alignment)), DiagnosticLevel::Info),
+                            describe("crossAxisAlignment", enum_name(format!("{:?}", flex.cross_axis_alignment)), DiagnosticLevel::Info),
+                        ]);
+                        Some("RenderFlex")
+                    }
+                    RenderKind::Colored { color, .. } => {
+                        properties.push(describe("color", format!("Color(0x{:08x})", color.to_argb32()), DiagnosticLevel::Info));
+                        Some("_RenderColoredBox")
+                    }
+                    RenderKind::Limited { .. } => Some("RenderLimitedBox"),
+                    RenderKind::Constrained { .. } => Some("RenderConstrainedBox"),
+                    _ => None,
+                };
+                if let Some(render_type) = render_type {
+                    let id = element.render.0;
+                    let short_id = (id.index() ^ id.generation().rotate_left(10)) & 0xfffff;
+                    properties.push(describe("renderObject", format!("{render_type}#{short_id:05x}"), DiagnosticLevel::Info));
+                }
                 if let Some(direction) = self.own_environment_value::<TextDirection>(id) {
                     let value = match direction {
                         TextDirection::Ltr => "ltr",

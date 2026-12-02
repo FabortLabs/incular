@@ -8656,3 +8656,5 @@ packages/flutter/test/widgets/magnifier_test.dart	45	should render with correct 
 packages/flutter/test/widgets/page_forward_transitions_test.dart	60	Check onstage/offstage handling around transitions	paired-match	upstream-forward-route-transitions.md
 packages/flutter/test/widgets/page_forward_transitions_test.dart	210	Check onstage/offstage handling of barriers around transitions	paired-match	upstream-forward-route-transitions.md
 packages/flutter/test/widgets/framework_test.dart	1711	debugFillProperties sorts dependencies in alphabetical order	paired-match	upstream-inherited-diagnostics.md#alphabetical-dependencies-and-inherited-focus-order
+packages/flutter/test/widgets/framework_test.dart	1352	Element diagnostics	paired-mismatch	upstream-inherited-diagnostics.md#mounted-element-layout-diagnostics
+packages/flutter/test/widgets/framework_test.dart	1698	Can access debugFillProperties without _LateInitializationError	reference-ran-incular-open	upstream-inherited-diagnostics.md#mounted-element-layout-diagnostics

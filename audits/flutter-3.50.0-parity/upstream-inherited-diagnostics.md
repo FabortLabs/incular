@@ -28,3 +28,24 @@ pinned controls in focus_order_inheritance_reference_test.dart verify
 both the live lookup and the actual 1-then-2 traversal. The authored
 controls add no upstream registration credit. Thirty-seven selected
 native tests passed.
+
+## Mounted element layout diagnostics
+
+Pinned widgets/framework_test.dart:1352 passed. The native comparison
+inspects the mounted 800 by 600 Column after layout. It reports its
+vertical, start and center policies, its real RenderFlex identity, five
+children in exact order, stable global keys and the middle ColoredBox's
+green value. Swapping the keyed children changes their order without
+recreating either element or the flex render object. Twelve selected
+native tests passed.
+
+The entire Flutter diagnostic string is a paired difference: Incular
+lowers empty Containers without reproducing the same LimitedBox and
+ConstrainedBox chain or the Dart relayout-boundary text. The snapshot
+describes the native render tree rather than inventing those wrappers.
+
+Pinned :1698 passed separately. It constructs and inspects an unbound
+TestRenderObjectElement whose render object is still null. Incular's
+element diagnostics begin at a live retained ID and do not construct
+detached Elements, so this remains reference-only, with no paired
+registration credit.
