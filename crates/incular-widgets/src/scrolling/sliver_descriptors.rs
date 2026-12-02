@@ -1827,8 +1827,9 @@ impl SliverFixedExtentList {
     }
 
     /// A lazy fixed list with a declared or initially unknown child count.
-    /// A nullable builder ends the contiguous list at its first `None`;
-    /// the viewport discovers that bound on demand, not by visiting every child.
+    /// An absent trailing child ends the list; an absent child encountered
+    /// while prepending to retained rows corrects their scroll position.
+    /// Both cases are discovered lazily as the viewport reaches them.
     #[must_use]
     pub fn builder<W>(
         item_extent: f32,

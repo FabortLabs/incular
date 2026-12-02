@@ -8532,3 +8532,4 @@ packages/flutter/test/widgets/multi_view_tree_updates_test.dart	92	Views in View
 packages/flutter/test/widgets/decorated_sliver_test.dart	117	DecoratedSliver golden test	paired-match	upstream-decorated-sliver.md#original-background-and-foreground-pixels
 packages/flutter/test/widgets/reparent_state_with_layout_builder_test.dart	68	reparent state with layout builder	paired-match	upstream-layout-builder-global-reparent.md
 packages/flutter/test/widgets/reparent_state_with_layout_builder_test.dart	78	Clean then reparent with dependencies	paired-match	upstream-layout-builder-global-reparent.md
+packages/flutter/test/widgets/slivers_evil_test.dart	222	Removing offscreen items above and rescrolling does not crash	paired-match	upstream-sliver-prefix-removal.md

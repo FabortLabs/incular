@@ -321,6 +321,7 @@ pub(super) struct FixedExtentRenderSliver {
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
     pub(super) required_cache_window: Option<RequiredListCacheWindow>,
+    last_cache_range: std::ops::Range<usize>,
 }
 
 impl FixedExtentRenderSliver {
@@ -340,6 +341,7 @@ impl FixedExtentRenderSliver {
             widgets: HashMap::new(),
             find_child_index: None,
             required_cache_window: None,
+            last_cache_range: 0..0,
         }
     }
 
@@ -358,6 +360,45 @@ impl FixedExtentRenderSliver {
             .entry(index)
             .or_insert_with(|| self.builder.required(index))
             .clone()
+    }
+
+    fn leading_gap_correction(
+        &mut self,
+        range: &std::ops::Range<usize>,
+        metrics: FixedExtentSliverMetrics,
+    ) -> Option<f32> {
+        let anchor = self.last_cache_range.start;
+        if self.last_cache_range.is_empty()
+            || range.start >= anchor
+            || !range.contains(&anchor)
+            || !matches!(self.builder, LazyBoxBuilder::Nullable(_))
+        {
+            return None;
+        }
+        // A retained initial child splits prepend from append. Flutter
+        // attempts indices before that child in reverse order; a missing
+        // leading child corrects the scroll offset rather than declaring
+        // the whole list ended. Don't assume the saved anchor still builds
+        // after replacing the delegate.
+        if self
+            .builder
+            .materialize_until_end(anchor..anchor + 1, &mut self.widgets)
+            .is_some()
+        {
+            return None;
+        }
+        for index in (range.start..anchor).rev() {
+            if self
+                .builder
+                .materialize_until_end(index..index + 1, &mut self.widgets)
+                .is_some()
+            {
+                // An absent slot at zero must still make progress.
+                let correction = metrics.index_to_layout_offset(index.max(1)) as f32;
+                return (correction.is_finite() && correction > 0.).then_some(correction);
+            }
+        }
+        None
     }
 
 }
@@ -418,6 +459,12 @@ impl RenderSliver for FixedExtentRenderSliver {
             } else {
                 metrics.cache_range_f32(cache_start, cache_end)
             };
+            if let Some(correction) = self.leading_gap_correction(&range, metrics) {
+                return SliverLayout::empty(SliverGeometry {
+                    scroll_offset_correction: Some(correction),
+                    ..SliverGeometry::ZERO
+                });
+            }
             if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
                 self.item_count = match self.open_end_lower_bound.take() {
                     Some(known) if end == range.start => self.builder.resolve_contiguous_end(
@@ -452,6 +499,7 @@ impl RenderSliver for FixedExtentRenderSliver {
         if let Some(window) = &mut self.required_cache_window {
             window.last = range.clone();
         }
+        self.last_cache_range = range.clone();
         let parked = retain_fixed_cache(&mut self.widgets, &range, self.item_count);
         let mut children: Vec<_> = fixed_cache_slots(range, &parked)
             .map(|(index, placement)| {
@@ -5266,11 +5314,13 @@ fn adopt_indexed_keep_alives(
             .as_any_mut()
             .and_then(|any| any.downcast_mut::<FixedExtentRenderSliver>()),
     ) {
-        if fresh.item_extent == retained.item_extent
-            && let (Some(fresh), Some(retained)) =
+        if fresh.item_extent == retained.item_extent {
+            fresh.last_cache_range = retained.last_cache_range.clone();
+            if let (Some(fresh), Some(retained)) =
                 (&mut fresh.required_cache_window, &retained.required_cache_window)
-        {
-            fresh.adopt(retained);
+            {
+                fresh.adopt(retained);
+            }
         }
         transfer_keep_alives(
             &retained.widgets,
