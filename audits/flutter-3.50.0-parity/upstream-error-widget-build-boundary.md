@@ -1,5 +1,19 @@
 # ErrorWidget fallback at a mounted build boundary
 
+## A focused editor beside a default fallback
+
+The pinned `error_fallback_keeps_editor_focus_test.dart` and its mounted
+Rust counterpart click a real `EditableText`, then fail its neighboring
+builder. The ordinary error box paints, the failure is reported once,
+and the same editor keeps primary focus and its selected 1–3 range.
+Backspace still deletes that range from `draft`, producing `dft` with
+the caret at 1. Replacing the failed neighbor removes the error surface
+without remounting or blurring the editor. No error-factory override or
+rethrow is installed. Six existing boundary tests and three native
+editor checks passed. This authored scenario adds no upstream credit.
+
+## Original build boundary checks
+
 The three originals in `widgets/error_widget_test.dart` passed on
 pinned Flutter 3.50.0. Before the fix, a panic from a native regular
 Builder propagated out of layout instead of recovering the failed child.
