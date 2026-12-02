@@ -20,3 +20,26 @@ place of Flutter's application-wide renderer binding.
 
 All 24 focused native first-frame, warm-up, and accessibility activation
 tests passed.
+
+## First-frame acknowledgment and root attachment
+
+Three unchanged pinned widget-binding originals passed. With a held
+scene, the Flutter rasterized flag is false when the test delivers
+timing callbacks; releasing the frame and delivering the next timing
+callback changes the flag. In the native offscreen runtime, a held frame
+produces no host scene. Releasing it produces real ready content, but
+does not count it as presented. An unsuccessful host report still counts
+zero; the explicit successful report counts one. The source of the
+acknowledgment differs. Incular's host reports presentation separately
+from producing a scene; the runtime fixture does not claim a GPU
+raster-completion notification or a Dart first-frame future.
+
+The root-attachment original separately shows Flutter scheduling a
+frame after attaching the root to an already resumed binding. The
+mounted native root starts with first-frame demand at construction and
+runs its initial callback only when the host drives a frame. The
+sequence is a paired architecture difference.
+
+The Dart developer UserTag reset test is reference-only. Native frame
+metrics and host presentation reports do not manipulate a Dart VM user
+tag. All 17 selected native deferral, lifecycle and timing checks passed.

@@ -228,3 +228,34 @@ fn releasing_one_deferral_wakes_the_pipeline_without_publishing_or_blocking_othe
     start.gate.allow_first_frame();
     assert!(!start.app.frame_requested(start.window()));
 }
+
+#[test]
+fn a_deferred_scene_is_not_counted_as_presented_until_the_host_reports_success() {
+    let mut start = Startup::new(1);
+    let window = start.window();
+    let presented = |app: &Application| app.window_diagnostics(window).unwrap().presented_frames;
+    assert_eq!(presented(&start.app), 0);
+
+    assert!(!start.frame());
+    start.app.note_presented(window, false);
+    assert_eq!(presented(&start.app), 0);
+
+    start.finish.pop().unwrap().send(()).unwrap();
+    start.await_completions(1);
+    assert!(start.frame(), "the released scene reaches the host");
+    assert_eq!(
+        presented(&start.app),
+        0,
+        "producing a scene is not a host acknowledgment"
+    );
+
+    start.app.note_presented(window, false);
+    assert_eq!(
+        presented(&start.app),
+        0,
+        "an unsuccessful host attempt is not a presentation"
+    );
+    start.app.note_presented(window, true);
+    assert_eq!(presented(&start.app), 1);
+    start.assert_labels(0, 1);
+}
