@@ -801,7 +801,17 @@ impl CustomMultiChildLayout {
         delegate: D,
         children: impl IntoIterator<Item = impl Into<Widget>>,
     ) -> Self {
-        let delegate = Rc::new(delegate);
+        Self::with_shared_delegate(Rc::new(delegate), children)
+    }
+
+    /// Uses the same delegate instance in multiple layouts, including nested
+    /// layouts. Each call receives its own temporary child-slot context; the
+    /// delegate does not own a mutable active child map.
+    #[must_use]
+    pub fn with_shared_delegate<D: MultiChildLayoutDelegate>(
+        delegate: Rc<D>,
+        children: impl IntoIterator<Item = impl Into<Widget>>,
+    ) -> Self {
         Self {
             delegate: DelegateCell {
                 delegate: delegate.clone(),

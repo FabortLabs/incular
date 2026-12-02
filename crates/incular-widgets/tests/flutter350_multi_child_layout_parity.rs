@@ -423,3 +423,72 @@ fn a_child_without_any_layout_id_is_rejected() {
             if reason == "child at position 0 has no LayoutId"
     ));
 }
+
+#[test]
+fn one_delegate_reenters_for_nested_layouts_without_replacing_the_outer_slots() {
+    let log = Rc::new(RefCell::new(Observations::default()));
+    let delegate = Rc::new(Delegate {
+        id: 42,
+        relayout: false,
+        mode: Mode::Regular,
+        log: log.clone(),
+    });
+    let fixed = |name, width, height| {
+        Widget::from(SizedBox::new().width(width).height(height)).with_key(name)
+    };
+    let inner = Widget::from(CustomMultiChildLayout::with_shared_delegate(
+        delegate.clone(),
+        [
+            LayoutId::new(0usize, fixed("inner zero", 150., 100.)),
+            LayoutId::new(1usize, fixed("inner one", 100., 200.)),
+        ],
+    ))
+    .with_key("nested layout");
+    let outer = Widget::from(CustomMultiChildLayout::with_shared_delegate(
+        delegate.clone(),
+        [
+            LayoutId::new(0usize, inner),
+            LayoutId::new(1usize, fixed("outer one", 100., 200.)),
+        ],
+    ))
+    .with_key("outer layout");
+    let descriptor: Widget = Center::new(outer).into();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(descriptor.clone()).unwrap();
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    let observed = log.borrow();
+    assert_eq!(
+        observed.constraints,
+        [Constraints::loose(VIEW), Constraints::loose(PARENT)]
+    );
+    assert_eq!(
+        observed.laid_out,
+        [
+            (
+                42,
+                PARENT,
+                vec![Size::new(150., 100.), Size::new(100., 200.)],
+                false
+            ),
+            (42, PARENT, vec![PARENT, Size::new(100., 200.)], false),
+        ]
+    );
+    assert!(observed.asked.is_empty());
+    drop(observed);
+    let size = |name: &str| {
+        let element = tree.element_with_key(&Key::from(name)).unwrap();
+        tree.element_layout_size(element).unwrap()
+    };
+    assert_eq!(size("nested layout"), PARENT);
+    assert_eq!(size("outer layout"), PARENT);
+    assert_eq!(size("inner zero"), Size::new(150., 100.));
+    assert_eq!(size("inner one"), Size::new(100., 200.));
+    assert_eq!(size("outer one"), Size::new(100., 200.));
+
+    tree.update(root, descriptor).unwrap();
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    assert_eq!(log.borrow().laid_out.len(), 2);
+    assert!(log.borrow().asked.is_empty());
+    tree.verify_invariants().unwrap();
+}

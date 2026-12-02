@@ -69,3 +69,16 @@ counterpart pass. An authored Flutter/native single-child probe also verifies
 that replacing a delegate can keep the current geometry while unsubscribing
 from the prior source; only the new source triggers the later layout.
 The three focused custom-layout targets passed all 24 native tests.
+
+## One delegate shared by nested layouts
+
+Pinned :205 passed again. The native public shared-delegate constructor
+uses one actual retained delegate for the outer and inner layout.
+Each invocation has an independent child ID map, even when both
+use 0 and 1. The nested callback returns the exact inner leaf sizes
+150 × 100 and 100 × 200 to its own view; the resumed outer callback
+gets 200 × 300 and 100 × 200. Both see the correct loose constraints
+and reject a nonexistent slot. Reusing the same mounted configuration
+keeps its cached layout without calling should-relayout. All 23 focused
+native layout checks passed. This replaces the earlier partial case
+that used two separate delegate instances.
