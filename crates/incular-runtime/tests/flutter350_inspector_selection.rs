@@ -248,6 +248,20 @@ mod tracked_project_roots {
         "/tests/support/flutter_inspector_creation_site.rs"
     ));
 
+    fn details(
+        runtime: &Runtime,
+        selected: &FlutterInspectorSelection,
+        roots: &FlutterInspectorProjectRoots,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        selected
+            .selected_element_diagnostics(runtime, roots)
+            .unwrap()
+            .to_json(
+                incular_core::DiagnosticsSerializationOptions::default(),
+                &(),
+            )
+    }
+
     #[test]
     fn a_selected_tracked_node_follows_live_project_roots_without_rebuilding() {
         let (label, source) = tracked_label();
@@ -269,6 +283,11 @@ mod tracked_project_roots {
         let mut roots = FlutterInspectorProjectRoots::default();
         roots.reset();
         assert_eq!(selection.selected_element_is_local(&runtime, &roots), None);
+        assert!(
+            selection
+                .selected_element_diagnostics(&runtime, &roots)
+                .is_none()
+        );
         let label_target = FlutterInspectorTarget::for_element(&runtime, label).unwrap();
         assert!(
             selection
@@ -294,6 +313,15 @@ mod tracked_project_roots {
                 selection.selected_element_is_local(&runtime, &roots),
                 Some(local)
             );
+            let json = details(&runtime, &selection, &roots);
+            assert_eq!(json["creationLocation"]["file"], source);
+            assert!(json["creationLocation"]["line"].as_u64().unwrap() > 0);
+            assert!(json["creationLocation"]["column"].as_u64().unwrap() > 0);
+            assert_eq!(
+                json.get("createdByLocalProject")
+                    .and_then(|field| field.as_bool()),
+                local.then_some(true)
+            );
         }
         roots.remove([false_prefix.as_str()]);
         assert_eq!(
@@ -314,6 +342,9 @@ mod tracked_project_roots {
         // Generated padding is mounted but has no inherited creation site.
         let padding = FlutterInspectorTarget::for_element(&runtime, padding).unwrap();
         assert!(selection.set_selection(&runtime, Some(padding)).unwrap());
+        let generated = details(&runtime, &selection, &roots);
+        assert!(generated.get("creationLocation").is_none());
+        assert!(generated.get("createdByLocalProject").is_none());
         assert_eq!(
             selection.selected_element_is_local(&runtime, &roots),
             Some(false)

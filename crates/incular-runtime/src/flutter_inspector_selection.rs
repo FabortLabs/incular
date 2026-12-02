@@ -1,6 +1,6 @@
 //! Flutter-style selection state for one retained view's inspector.
 
-use incular_core::{ChangeNotifier, ChangeNotifierSubscription};
+use incular_core::{ChangeNotifier, ChangeNotifierSubscription, DiagnosticsNode};
 use incular_widgets::internal::{ElementId, RenderObjectId};
 use incular_widgets::{
     FlutterInspectorObjectError, FlutterInspectorObjectId, FlutterInspectorObjects,
@@ -169,6 +169,35 @@ impl FlutterInspectorSelection {
     ) -> Option<bool> {
         self.current_element(runtime)
             .map(|element| runtime.tree().is_element_local_creation(element, roots))
+    }
+
+    /// Captures structured diagnostics for the live selection. Source fields
+    /// belong to this exact element and are recomputed with the supplied
+    /// roots. A nonlocal element omits the project marker instead of
+    /// reporting a synthetic owner or a false-valued field.
+    #[must_use]
+    pub fn selected_element_diagnostics(
+        &self,
+        runtime: &Runtime,
+        roots: &FlutterInspectorProjectRoots,
+    ) -> Option<DiagnosticsNode> {
+        let selected = self.current_element(runtime)?;
+        let tree = runtime.tree();
+        let mut node = tree.element_diagnostics(selected)?;
+        if let Some(site) = tree.element_creation_site(selected) {
+            node = node.with_detail(
+                "creationLocation",
+                serde_json::json!({
+                    "file": site.file(),
+                    "line": site.line(),
+                    "column": site.column(),
+                }),
+            );
+        }
+        if tree.is_element_local_creation(selected, roots) {
+            node = node.with_detail("createdByLocalProject", true);
+        }
+        Some(node)
     }
 
     /// Projects the selected render object to its actual owning element.

@@ -2155,6 +2155,25 @@ impl WidgetTree {
         Some(&source.0)
     }
 
+    /// The explicitly tracked Rust creation site for this mounted element.
+    /// Does not infer a source for framework-generated widgets or reuse its
+    /// visual ancestor's preview location.
+    #[must_use]
+    pub fn element_creation_site(
+        &self,
+        id: ElementId,
+    ) -> Option<&'static std::panic::Location<'static>> {
+        #[cfg(feature = "devtools")]
+        {
+            self.elements.get(id.0)?.widget.inspector_source()
+        }
+        #[cfg(not(feature = "devtools"))]
+        {
+            let _ = id;
+            None
+        }
+    }
+
     /// Whether this live element's own widget was created in the inspector
     /// project. The mounted-object probe is debug-only, and stale IDs have no
     /// source. Preview source metadata does not stand in for widget creation.

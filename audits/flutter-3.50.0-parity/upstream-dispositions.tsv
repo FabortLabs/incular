@@ -8710,3 +8710,9 @@ packages/flutter/test/widgets/texture_test.dart	10	Texture with freeze set to tr
 packages/flutter/test/widgets/texture_test.dart	37	Texture with default FilterQuality	reference-ran-incular-open	upstream-external-texture-widget.md
 packages/flutter/test/widgets/texture_test.dart	64	Texture with FilterQuality.none	reference-ran-incular-open	upstream-external-texture-widget.md
 packages/flutter/test/widgets/texture_test.dart	93	Texture with FilterQuality.low	reference-ran-incular-open	upstream-external-texture-widget.md
+packages/flutter/test/widgets/widget_inspector_test.dart	3740	has createdByLocalProject when the widget is in the pubRootDirectory	paired-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
+packages/flutter/test/widgets/widget_inspector_test.dart	3760	does not have createdByLocalProject if the prefix of the pubRootDirectory is different	paired-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
+packages/flutter/test/widgets/widget_inspector_test.dart	3781	has createdByLocalProject if the pubRootDirectory is prefixed with file://	paired-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
+packages/flutter/test/widgets/widget_inspector_test.dart	3801	does not have createdByLocalProject if the pubRootDirectory has a different suffix	paired-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
+packages/flutter/test/widgets/widget_inspector_test.dart	3822	has createdByLocalProject if at least one of the pubRootDirectories matches	paired-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
+packages/flutter/test/widgets/widget_inspector_test.dart	3843	widget is part of core framework and is the child of a widget in the package pubRootDirectories	partial-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element

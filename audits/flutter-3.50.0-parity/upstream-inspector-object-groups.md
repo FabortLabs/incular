@@ -171,3 +171,21 @@ local if that framework root is configured. Incular does not synthesize
 an equivalent extra RichText node or compiler-owned location.
 
 All five focused runtime selection tests passed with DevTools enabled.
+
+## Serialized source for the selected element
+
+All six pinned `ext.flutter.inspector.addPubRootDirectories` group
+registrations :3740–:3843 passed. The native selected element snapshot
+serializes its actual creation file, line and column, and emits
+`createdByLocalProject: true` only for a matching root. The marker is
+absent for mismatching roots, including extra prefixes or suffixes.
+The exact file URI and a two-root combination both work. Selecting
+generated Padding does not inherit its tracked child's marker or
+creation location. All five focused DevTools selection tests passed.
+
+The five root-path cases are paired differences: native callers use
+typed root and selection operations and serialize a native snapshot;
+there is no Dart VM extension transport. The generated framework
+child case :3843 remains partial for the same reason as :2067: the
+native padding control has no automatic compiler-owned location that
+can later be attributed to a configured framework root.
