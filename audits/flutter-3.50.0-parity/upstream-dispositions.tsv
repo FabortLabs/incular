@@ -7967,7 +7967,7 @@ packages/flutter/test/widgets/root_restoration_scope_test.dart	172	injects root 
 packages/flutter/test/widgets/root_restoration_scope_test.dart	263	injects new root when old one is decommissioned	paired-match	upstream-root-restoration-scope.md
 packages/flutter/test/widgets/root_restoration_scope_test.dart	314	injects null when rootBucket is null	paired-match	upstream-root-restoration-scope.md
 packages/flutter/test/widgets/root_restoration_scope_test.dart	350	can switch to null	paired-match	upstream-root-restoration-scope.md
-packages/flutter/test/widgets/restorable_property_test.dart	10	value is not accessible when not registered	partial-mismatch	upstream-restorable-properties.md
+packages/flutter/test/widgets/restorable_property_test.dart	10	value is not accessible when not registered	paired-mismatch	upstream-restorable-properties.md#registration-checked-values
 packages/flutter/test/widgets/restorable_property_test.dart	61	'$RestorableProperty dispatches creation in constructor'	paired-match	upstream-restorable-properties.md
 packages/flutter/test/widgets/restorable_property_test.dart	70	work when not in restoration scope	partial-match	upstream-restorable-properties.md
 packages/flutter/test/widgets/restorable_property_test.dart	134	restart and restore	partial-match	upstream-restorable-properties.md

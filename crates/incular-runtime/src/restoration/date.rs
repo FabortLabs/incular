@@ -11,7 +11,7 @@ use incular_core::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use super::{Restorable, RestorablePropertyDisposed};
+use super::{Restorable, RestorablePropertyDisposed, RestorableValueAccessError};
 
 /// An instant is outside the date domain representable by Flutter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -157,6 +157,11 @@ macro_rules! date_property {
             #[must_use]
             pub fn get(&self) -> $value {
                 self.0.value.get()
+            }
+
+            /// Reads the date only while it has a live registration.
+            pub fn get_registered(&self) -> Result<$value, RestorableValueAccessError> {
+                self.0.value.get_registered()
             }
 
             /// Updates the live date, persisting whole milliseconds if enabled.

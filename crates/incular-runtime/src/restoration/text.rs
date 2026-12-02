@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::{
     RestorablePropertyDisposed, RestorableScopeChange, RestorableScopeUpdate, RestorableString,
+    RestorableValueAccessError,
 };
 
 /// An editing controller whose checkpoint contains only committed text.
@@ -108,6 +109,15 @@ impl RestorableTextEditingController {
     pub fn controller(&self) -> TextEditingController {
         self.0.changes.track();
         self.0.editor.borrow().controller.clone()
+    }
+
+    /// Returns the live controller only while it has a registration.
+    /// Previously returned controllers are independent local editor handles.
+    pub fn registered_controller(&self) -> Result<TextEditingController, RestorableValueAccessError> {
+        let editor = self.0.editor.borrow();
+        editor.text.require_registered_value()?;
+        self.0.changes.track();
+        Ok(editor.controller.clone())
     }
 
     /// Attaches to a scope or detaches from persistence. If a saved string

@@ -10,9 +10,8 @@ reporter title was `RestorableProperty<dynamic> dispatches creation in construct
   restores the initial value. The Dart originals cover a larger combined
   fixture including multiple property types and a subclassed value.
   The native editor, enum and date cases test the types separately.
-- :10 differs for access before registration. Creating an explicitly
-  detached Incular property starts usable local state, rather than creating
-  a restricted unregistered Flutter property.
+- :10 now compares [registration-checked reads](#registration-checked-values).
+  The legacy detached getter intentionally remains available for local state.
 - :321 and :502 remain partial. Native editing observers persist only when
   the text changes and native value signals suppress equal updates. This
   does not implement every Flutter property subclass or hook for its prior
@@ -58,3 +57,21 @@ The restored instants are 1234000 and -2000 microseconds. Incular retains the
 same signed instants and explicit nulls in its native store. Its Rust value
 does not carry Dart's local-time/UTC display flag. Thirteen focused date,
 enum and editor tests passed together, as did the facade check.
+
+
+## Registration-checked values
+
+The unchanged :10 reference passed for primitive, nullable, date, enum,
+editor and custom values. Native checked reads reject each equivalent
+detached value, accept registered defaults or the restored checkpoint,
+and reject both unregistered and disposed aliases. A mounted owner
+without a persistence bucket can still register and use local values;
+disabling persistence does not revoke access. Dropping a registry
+revokes its registrations without deleting their previous checkpoints.
+The editor test restores real text and verifies its already-issued
+local controller survives an explicit property disposal.
+
+This is paired with a language/API difference: Flutter asserts on its
+ordinary getter in debug; the native opt-in getter returns a typed
+lifecycle error in all builds. The existing local getter still works.
+All 38 focused runtime tests and the app facade test passed.

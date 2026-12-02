@@ -288,7 +288,8 @@ pub mod prelude {
         RestorableDouble, RestorableDoubleN, RestorableEnum,
         RestorableEnumError, RestorableEnumN, RestorableInt,
         RestorableIntN, RestorablePropertyDisposed, RestorableString, RestorableStringN,
-        RestorableTextEditingController, RestorationDateOutOfRange, RestorationDateTime,
+        RestorableTextEditingController, RestorableValueAccessError, RestorationDateOutOfRange,
+        RestorationDateTime,
         RestorationPropertyRegistry, RestorationRegistrationError,
     };
     pub use incular_semantics::{

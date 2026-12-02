@@ -33,7 +33,7 @@ pub struct RestorationPropertyRegistry(Rc<RegistryInner>);
 type RegistrationSlot = RefCell<RestorableBinding>;
 
 pub(super) struct RegistryInner {
-    scope: RestorationScope,
+    scope: Option<RestorationScope>,
     properties: RefCell<HashMap<RestorationKey, Weak<RegistrationSlot>>>,
 }
 
@@ -82,6 +82,17 @@ impl RestorationPropertyRegistry {
     /// Creates the per-state registry at its already-owned scope.
     #[must_use]
     pub fn new(scope: RestorationScope) -> Self {
+        Self::with_scope(Some(scope))
+    }
+
+    /// Registers local state for a mounted owner without a persistence
+    /// bucket. The owner's lifetime still governs checked access.
+    #[must_use]
+    pub fn detached() -> Self {
+        Self::with_scope(None)
+    }
+
+    fn with_scope(scope: Option<RestorationScope>) -> Self {
         Self(Rc::new(RegistryInner {
             scope,
             properties: RefCell::new(HashMap::new()),
@@ -131,22 +142,27 @@ impl RestorationPropertyRegistry {
             *property.registration.borrow_mut() =
                 RestorableBinding::Active(RestorableRegistration {
                     key: key.clone(),
-                    scope: Some(self.0.scope.clone()),
+                    scope: self.0.scope.clone(),
                     enabled,
                     registry: Some(Rc::downgrade(&self.0)),
                 });
             entries.insert(key.clone(), Rc::downgrade(&property.registration));
         }
-        let existing = Restorable::<T>::read(&self.0.scope, &key);
+        let existing = self
+            .0
+            .scope
+            .as_ref()
+            .and_then(|scope| Restorable::<T>::read(scope, &key));
         let needs_seed = existing.is_none();
         if Self::still_owns(&self.0, property, &key, false) {
             property.signal.set(existing.unwrap_or(default));
         }
         if needs_seed
+            && let Some(scope) = &self.0.scope
             && Self::still_owns(&self.0, property, &key, true)
             && let Ok(value) = serde_json::to_value(property.get())
         {
-            self.0.scope.set_json(&key, value);
+            scope.set_json(&key, value);
         }
         Ok(())
     }

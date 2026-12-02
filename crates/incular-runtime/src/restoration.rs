@@ -1362,6 +1362,17 @@ impl RestorableBinding {
 #[error("restorable property was already disposed")]
 pub struct RestorablePropertyDisposed;
 
+/// Why a registration-checked property read could not use its value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum RestorableValueAccessError {
+    /// A local value exists, but the property has no live registration.
+    #[error("the restorable value is not registered")]
+    Unregistered,
+    /// All aliases have lost the disposed property registration.
+    #[error("the restorable property was disposed")]
+    Disposed,
+}
+
 #[derive(Clone, Copy)]
 enum RestorableScopeChange {
     Restore,
@@ -1595,6 +1606,31 @@ where
     #[must_use]
     pub fn get(&self) -> T {
         self.signal.get()
+    }
+
+    /// Reads the value only while the property has a live registration.
+    ///
+    /// The value remains reactive after a successful check. Registration
+    /// itself is a lifecycle precondition, not a dependency subscription.
+    /// Use [Self::get] for explicitly detached local state.
+    pub fn get_registered(&self) -> Result<T, RestorableValueAccessError> {
+        self.require_registered_value()?;
+        Ok(self.get())
+    }
+
+    fn require_registered_value(&self) -> Result<(), RestorableValueAccessError> {
+        match &*self.registration.borrow() {
+            RestorableBinding::Active(binding)
+                if binding.registry.as_ref().map_or_else(
+                    || binding.scope.is_some(),
+                    |owner| owner.strong_count() != 0,
+                ) =>
+            {
+                Ok(())
+            }
+            RestorableBinding::Disposed => Err(RestorableValueAccessError::Disposed),
+            _ => Err(RestorableValueAccessError::Unregistered),
+        }
     }
 
     pub fn set(&self, value: T) -> bool {

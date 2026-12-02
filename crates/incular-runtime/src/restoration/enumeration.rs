@@ -5,7 +5,7 @@ use std::rc::Rc;
 use incular_core::{RestorationKey, RestorationScope};
 use serde_json::Value;
 
-use super::{Restorable, RestorablePropertyDisposed};
+use super::{Restorable, RestorablePropertyDisposed, RestorableValueAccessError};
 
 /// Why an enum restoration property could not initialize or change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -159,6 +159,12 @@ impl<T: Clone + PartialEq + 'static> RestorableEnum<T> {
             .expect("a validated non-nullable enum has an active name")
     }
 
+    /// Reads the validated choice only while registered.
+    pub fn get_registered(&self) -> Result<T, RestorableValueAccessError> {
+        self.0.wire.require_registered_value()?;
+        Ok(self.get())
+    }
+
     /// Changes to an allowed variant; an equal value does not write again.
     pub fn set(&self, value: T) -> Result<bool, RestorableEnumError> {
         self.0.set(Some(&value), false)
@@ -205,6 +211,12 @@ impl<T: Clone + PartialEq + 'static> RestorableEnumN<T> {
     #[must_use]
     pub fn get(&self) -> Option<T> {
         self.0.get()
+    }
+
+    /// Reads the validated choice only while registered.
+    pub fn get_registered(&self) -> Result<Option<T>, RestorableValueAccessError> {
+        self.0.wire.require_registered_value()?;
+        Ok(self.get())
     }
 
     /// Changes to an allowed variant or null and suppresses equal writes.
