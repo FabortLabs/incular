@@ -8224,9 +8224,9 @@ packages/flutter/test/widgets/animated_switcher_test.dart	240	AnimatedSwitcher d
 packages/flutter/test/widgets/animated_switcher_test.dart	293	AnimatedSwitcher updates widgets without animating if they are isomorphic.	paired-match	upstream-animated-switcher-lifecycle.md
 packages/flutter/test/widgets/animated_align_test.dart	9	AnimatedAlign.debugFillProperties	paired-match	upstream-animated-alignment-direction.md
 packages/flutter/test/widgets/animated_align_test.dart	150	AnimatedAlign does not crash at zero area	paired-match	upstream-animated-alignment-direction.md
-packages/flutter/test/widgets/animated_positioned_test.dart	23	AnimatedPositioned - basics (VISUAL)	partial-match	upstream-animated-positioned.md
-packages/flutter/test/widgets/animated_positioned_test.dart	111	AnimatedPositionedDirectional - basics (LTR)	partial-match	upstream-animated-positioned.md
-packages/flutter/test/widgets/animated_positioned_test.dart	203	AnimatedPositionedDirectional - basics (RTL)	partial-match	upstream-animated-positioned.md
+packages/flutter/test/widgets/animated_positioned_test.dart	23	AnimatedPositioned - basics (VISUAL)	paired-mismatch	upstream-animated-positioned.md#retained-stack-parent-data-diagnostics
+packages/flutter/test/widgets/animated_positioned_test.dart	111	AnimatedPositionedDirectional - basics (LTR)	paired-mismatch	upstream-animated-positioned.md#retained-stack-parent-data-diagnostics
+packages/flutter/test/widgets/animated_positioned_test.dart	203	AnimatedPositionedDirectional - basics (RTL)	paired-mismatch	upstream-animated-positioned.md#retained-stack-parent-data-diagnostics
 packages/flutter/test/widgets/obscured_animated_image_test.dart	20	Obscured image does not animate	paired-match	upstream-image-playback.md#obscured-named-route
 packages/flutter/test/widgets/animated_container_test.dart	27	AnimatedContainer control test	partial-match	upstream-animated-container.md
 packages/flutter/test/widgets/widget_states_controller_test.dart	10	WidgetStatesController constructor	paired-match	upstream-widget-state-property.md#widgetstatescontroller

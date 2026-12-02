@@ -2279,6 +2279,51 @@ impl WidgetTree {
         dependencies
     }
 
+    fn positioned_parent_data_diagnostics(
+        &self,
+        id: ElementId,
+    ) -> Option<incular_core::DiagnosticsNode> {
+        use incular_core::{DiagnosticsNode, DiagnosticsProperty};
+        use std::fmt::Write as _;
+
+        let data = self.stack_parent_data(id)?;
+        let fields = data.positioning;
+        if !fields.is_positioned() {
+            return None;
+        }
+        let fields = [
+            ("top", fields.top),
+            ("right", fields.right),
+            ("bottom", fields.bottom),
+            ("left", fields.left),
+            ("width", fields.width),
+            ("height", fields.height),
+        ];
+        let mut summary = String::new();
+        for (name, value) in fields {
+            if let Some(value) = value {
+                let _ = write!(summary, "{name}={value:?}; ");
+            }
+        }
+        let _ = write!(
+            summary,
+            "offset=Offset({:?}, {:?})",
+            data.offset.x, data.offset.y
+        );
+        let mut node = DiagnosticsNode::property(
+            &DiagnosticsProperty::message_property("parentData", summary).show_name(true),
+        )
+        .with_runtime_type("StackParentData")
+        .with_detail("offsetX", f64::from(data.offset.x))
+        .with_detail("offsetY", f64::from(data.offset.y));
+        for (name, value) in fields {
+            if let Some(value) = value {
+                node = node.with_detail(name, f64::from(value));
+            }
+        }
+        Some(node)
+    }
+
     /// Captures a mounted element's diagnostic identity and retained descendants.
     ///
     /// A stale element ID has no snapshot. The data is collected only on
@@ -2434,6 +2479,30 @@ impl WidgetTree {
                         ));
                         Some("RenderConstrainedBox")
                     }
+                    RenderKind::Fractional {
+                        width_factor,
+                        height_factor,
+                        alignment,
+                    } => {
+                        properties.push(describe(
+                            "alignment",
+                            alignment.to_string(),
+                            DiagnosticLevel::Info,
+                        ));
+                        properties.extend(
+                            [
+                                ("widthFactor", *width_factor),
+                                ("heightFactor", *height_factor),
+                            ]
+                            .map(|(name, value)| {
+                                DiagnosticsNode::property(
+                                    &DiagnosticsProperty::double(name, value.map(f64::from))
+                                        .default_value(None),
+                                )
+                            }),
+                        );
+                        Some("RenderFractionallySizedOverflowBox")
+                    }
                     _ => None,
                 };
                 if let Some(render_type) = render_type {
@@ -2455,6 +2524,12 @@ impl WidgetTree {
                     ));
                 }
                 if let Some(constraints) = render.constraints {
+                    if !matches!(render.object.kind(), RenderKind::Positioned { .. })
+                        && !self.forwards_container_parent_data(element.render)
+                        && let Some(parent_data) = self.positioned_parent_data_diagnostics(id)
+                    {
+                        properties.push(parent_data);
+                    }
                     properties.push(describe("constraints", format!("{constraints:?}"), DiagnosticLevel::Info));
                     properties.push(describe("size", format!("{:?}", render.size), DiagnosticLevel::Info));
                     properties.push(describe("offset", format!("{:?}", render.offset), DiagnosticLevel::Info));
