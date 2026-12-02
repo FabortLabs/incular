@@ -323,3 +323,21 @@ The unchanged fractional PageView and its static native control
 still match all 480,000 pixels. Both engines now cover the same
 21,314 pixel locations in the original frame; 3,611 pixels still
 differ in their RGBA values. Both focused Vulkan checks passed.
+
+### Keep the RTL box origin when text does not wrap
+
+The above RTL differential was traced to alignment against the visible
+60 px advance instead of the intrinsic 80 px paragraph width. For the
+mixed-direction source `A A `, pinned Flutter puts the visible glyphs
+at x=20–80 for RTL Start/Right and x=10–70 for Center. Left correctly
+stays at 0–60. The trailing space is still selectable at the adjacent
+20 px span on the left.
+
+The unbounded renderer path now realigns against the natural text
+width when there is a hanging RTL suffix. The native geometry test
+exactly matches the wrapped and unwrapped cases, with and without
+the space, for all four alignments. The wgpu fixture now matches the
+absolute underline start and end as well as the glyph-relative
+extent. The [pinned authored geometry probe](reference-probes/test/rtl_hanging_space_alignment_test.dart)
+and all three focused native tests passed; no new upstream
+registration is counted.

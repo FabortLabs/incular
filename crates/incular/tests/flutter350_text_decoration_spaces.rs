@@ -100,15 +100,79 @@ fn wrapped_and_literal_trailing_breakable_spaces_have_no_decoration_ink() {
         }
         let actual = (left < right).then_some((left, right));
         if direction == TextDirection::Rtl {
-            // Flutter and wgpu place this unbounded mixed-direction line
-            // at different x origins. Compare the exact 60px decoration
-            // relative to its own glyphs, not the unrelated origin.
-            let (start, end) = expected.unwrap();
-            assert_eq!(right - left, end - start);
             assert_eq!(actual, Some((glyph_left, glyph_right)));
-        } else if actual != expected {
+        }
+        if actual != expected {
             observed.push((text, direction, soft_wrap, expected, actual));
         }
     }
     assert!(observed.is_empty(), "{observed:?}");
+}
+
+#[test]
+fn rtl_hanging_whitespace_preserves_visible_and_selectable_line_coordinates() {
+    use incular_text::TextAlign;
+    use incular_widgets::Widget;
+
+    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
+        });
+    if !font.exists() && std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() {
+        eprintln!("Set INCULAR_FLUTTER_TEST_FONT_PATH to the pinned Ahem font");
+        return;
+    }
+    let family = "Pinned RTL hanging-space FlutterTest";
+    register_application_font_as(
+        family,
+        std::fs::read(font).expect("pinned FlutterTest font"),
+    );
+    let style = TextStyle::new().font_family(family).font_size(20.);
+    let mut differences = Vec::new();
+    for wrap in [false, true] {
+        for (align, expected_left) in [
+            (TextAlign::Start, 20.),
+            (TextAlign::Left, 0.),
+            (TextAlign::Right, 20.),
+            (TextAlign::Center, 10.),
+        ] {
+            for space in [false, true] {
+                let text = if space { "A A " } else { "A A" };
+                let label = Widget::from(
+                    Text::new(text)
+                        .style(style.clone())
+                        .soft_wrap(wrap)
+                        .align(align)
+                        .text_direction(TextDirection::Rtl),
+                )
+                .with_key("label");
+                let mut tree = WidgetTree::new();
+                tree.mount(Align::new(Alignment::TOP_LEFT, label).into())
+                    .unwrap();
+                tree.layout(Constraints::tight(Size::new(120., 60.)))
+                    .unwrap();
+                let el = tree.element_with_key(&"label".into()).unwrap();
+                assert_eq!(
+                    tree.element_bounds(el).unwrap().size,
+                    Size::new(if space { 80. } else { 60. }, 20.)
+                );
+                let layout = tree.text_layout(tree.render_id(el).unwrap()).unwrap();
+                let visible = layout.lines[0].selection_spans(0, 3);
+                let trailing = layout.lines[0].selection_spans(3, 4);
+                let left = if space { expected_left } else { 0. };
+                let expected_visible = vec![(left, left + 60.)];
+                let expected_trailing = if space {
+                    vec![(left - 20., left)]
+                } else {
+                    vec![]
+                };
+                if visible != expected_visible || trailing != expected_trailing {
+                    differences.push((wrap, align, space, visible, trailing));
+                }
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{differences:?}");
 }

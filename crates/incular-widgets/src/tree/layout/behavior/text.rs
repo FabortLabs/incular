@@ -815,7 +815,22 @@ pub(in crate::tree::layout) fn shape_render_paragraph(
         _ => measured_width,
     };
     let alignment_width = measured_width.clamp(constraints.min_width(), constraints.max_width());
-    if let Some(shaping_width) = width
+    if width.is_none()
+        && *text_direction == TextDirection::Rtl
+        && *align != TextAlign::Justify
+        && layout.lines.iter().any(|line| line.hanging_advance > 0.)
+    {
+        // Parley's unbounded alignment uses the visible advance for its
+        // own reference width. Flutter aligns this paragraph against the
+        // natural width of the box, including its logical RTL suffix.
+        // The painter remains unbounded when a parent clips the box.
+        incular_text::TextLayout::realign_fixed_width(
+            &mut layout,
+            measured_width.max(constraints.min_width()),
+            *align,
+            *text_direction,
+        );
+    } else if let Some(shaping_width) = width
         && *align != TextAlign::Justify
         && (painted_width.is_some()
             || (alignment_width < shaping_width
