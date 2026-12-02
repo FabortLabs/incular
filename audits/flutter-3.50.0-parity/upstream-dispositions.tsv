@@ -8309,3 +8309,8 @@ packages/flutter/test/widgets/radio_tester_test.dart	100	TestRadio disabled prov
 packages/flutter/test/widgets/radio_tester_test.dart	117	TestRadio has correct size	paired-match	upstream-design-neutral-radio-tester.md
 packages/flutter/test/widgets/radio_tester_test.dart	128	TestRadio accepts an external FocusNode	paired-match	upstream-design-neutral-radio-tester.md
 packages/flutter/test/widgets/radio_tester_test.dart	145	TestRadioGroupRegistry registers and unregisters clients	paired-match	upstream-design-neutral-radio-tester.md
+packages/flutter/test/widgets/toggleable_test.dart	9	Toggleable exists in widget layer	paired-match	upstream-toggleable.md
+packages/flutter/test/widgets/toggleable_test.dart	15	Toggleable can be toggled by tap	paired-match	upstream-toggleable.md
+packages/flutter/test/widgets/toggleable_test.dart	33	reactionController defaults to a 100ms duration	paired-match	upstream-toggleable.md
+packages/flutter/test/widgets/toggleable_test.dart	42	reactionAnimationDuration override is used by the reactionController	paired-match	upstream-toggleable.md
+packages/flutter/test/widgets/toggleable_test.dart	57	reactionAnimationDuration is only read when the state initializes	paired-match	upstream-toggleable.md

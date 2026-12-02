@@ -128,6 +128,11 @@ mod tweens;
 mod undo_history;
 mod undo_history_controller;
 mod util;
+mod toggleable;
+pub use toggleable::{
+    DEFAULT_TOGGLE_REACTION_DURATION, Toggleable, ToggleablePainter, ToggleableRadialReaction,
+    ToggleableState,
+};
 mod utilities;
 mod widget_state;
 pub mod widget_previews;
