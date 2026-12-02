@@ -248,6 +248,20 @@ mod tracked_project_roots {
         "/tests/support/flutter_inspector_creation_site.rs"
     ));
 
+    mod local_project {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/local_project/creation_site.rs"
+        ));
+    }
+
+    mod other_project {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/foreign_project/creation_site.rs"
+        ));
+    }
+
     fn details(
         runtime: &Runtime,
         selected: &FlutterInspectorSelection,
@@ -362,5 +376,90 @@ mod tracked_project_roots {
         let after = runtime.tree().diagnostics();
         assert_eq!(after.layouts, before.layouts);
         assert_eq!(after.rebuilds, before.rebuilds);
+    }
+
+    #[test]
+    fn repeated_root_adds_and_unrelated_removals_update_the_live_selected_json() {
+        let (label, source) = tracked_label();
+        let path = source.rsplit_once('/').unwrap().0;
+        let uri = format!("file://{path}");
+        let unrelated = format!("/unrelated{path}");
+        let wrong_suffix = format!("{path}/different");
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, label).into()).unwrap();
+        frame(&mut runtime);
+        let label = element(&runtime, "tracked");
+        let target = FlutterInspectorTarget::for_element(&runtime, label).unwrap();
+        let mut selection = FlutterInspectorSelection::new(&runtime);
+        assert!(selection.set_selection(&runtime, Some(target)).unwrap());
+        let assert_local = |roots: &FlutterInspectorProjectRoots, expected: bool| {
+            let json = details(&runtime, &selection, roots);
+            assert_eq!(json["creationLocation"]["file"], source);
+            assert_eq!(
+                json.get("createdByLocalProject")
+                    .and_then(|field| field.as_bool()),
+                expected.then_some(true)
+            );
+        };
+
+        let mut roots = FlutterInspectorProjectRoots::default();
+        roots.reset();
+        roots.add([wrong_suffix.as_str(), unrelated.as_str()]);
+        assert_local(&roots, false);
+        roots.add([uri.as_str()]);
+        assert_local(&roots, true);
+        roots.remove([unrelated.as_str()]);
+        assert_local(&roots, true);
+        roots.add([path, uri.as_str(), unrelated.as_str()]);
+        assert_local(&roots, true);
+        roots.remove([path]);
+        assert_local(&roots, false);
+
+        roots.reset();
+        roots.add([path]);
+        roots.add([unrelated.as_str()]);
+        assert_local(&roots, true);
+        roots.remove([unrelated.as_str()]);
+        assert_local(&roots, true);
+    }
+
+    #[test]
+    fn a_tracked_child_from_a_separate_source_root_does_not_inherit_parent_classification() {
+        let (child, child_file) = other_project::paragraph();
+        let (parent, parent_file) = local_project::parent(child);
+        let parent_root = parent_file.rsplit_once('/').unwrap().0;
+        let child_root = child_file.rsplit_once('/').unwrap().0;
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, parent).into()).unwrap();
+        frame(&mut runtime);
+        let parent = element(&runtime, "tracked-parent");
+        let child = element(&runtime, "foreign-paragraph");
+        assert_eq!(runtime.tree().parent(child), Some(parent));
+
+        let mut selection = FlutterInspectorSelection::new(&runtime);
+        let mut roots = FlutterInspectorProjectRoots::default();
+        roots.reset();
+        for (paths, expected) in [
+            (vec![parent_root], [true, false]),
+            (vec![child_root], [false, true]),
+            (vec![child_root, parent_root], [true, true]),
+        ] {
+            roots.reset();
+            roots.add(paths);
+            for ((element, file), local) in [(parent, parent_file), (child, child_file)]
+                .into_iter()
+                .zip(expected)
+            {
+                let target = FlutterInspectorTarget::for_element(&runtime, element).unwrap();
+                let _ = selection.set_selection(&runtime, Some(target)).unwrap();
+                let json = details(&runtime, &selection, &roots);
+                assert_eq!(json["creationLocation"]["file"], file);
+                assert_eq!(
+                    json.get("createdByLocalProject")
+                        .and_then(|field| field.as_bool()),
+                    local.then_some(true)
+                );
+            }
+        }
     }
 }
