@@ -782,6 +782,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- SizedBox keeps its retained child slot when dimensions are omitted or
+  changed. A childless box no longer allocates a transparent drawable.
+
 - PageController reports an exact integral page after an animation settles
   at a fractional viewport width, without masking real fractional movement.
 

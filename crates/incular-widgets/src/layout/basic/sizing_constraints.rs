@@ -2,8 +2,10 @@
 
 use std::{fmt, rc::Rc};
 
-use incular_config::{Alignment, Axis, Clip, ConstraintError, Constraints, TextDirection, ViewConstraints};
-use incular_core::{Color, Size};
+use incular_config::{
+    Alignment, Axis, Clip, ConstraintError, Constraints, TextDirection, ViewConstraints,
+};
+use incular_core::Size;
 use typed_builder::TypedBuilder;
 
 use crate::tree::{ChildLayoutMode, ConstraintMapper};
@@ -134,50 +136,31 @@ impl SizedBox {
 
 impl From<SizedBox> for Widget {
     fn from(value: SizedBox) -> Self {
-        let w = value.width;
-        let h = value.height;
-        let child = value.child.unwrap_or_else(|| {
-            Widget::from_kind(WidgetKind::Box {
-                size: Size::ZERO,
-                color: Color::TRANSPARENT,
-            })
-        });
-        let mut constraints = Constraints::unbounded();
-        let mut has_constraints = false;
-        if let Some(w_val) = w
-            && w_val.is_finite()
-        {
-            has_constraints = true;
-            constraints = Constraints::new(
-                w_val.max(0.0),
-                w_val.max(0.0),
-                constraints.min_height(),
-                constraints.max_height(),
-            );
-        }
-        if let Some(h_val) = h
-            && h_val.is_finite()
-        {
-            has_constraints = true;
-            constraints = Constraints::new(
-                constraints.min_width(),
-                constraints.max_width(),
-                h_val.max(0.0),
-                h_val.max(0.0),
-            );
-        }
-        // A tight infinite request uses the parent's finite maximum
-        // without putting infinity in a concrete layout size.
-        let fill_axes = (w == Some(f32::INFINITY), h == Some(f32::INFINITY));
-        if has_constraints || fill_axes.0 || fill_axes.1 {
-            Widget::from_kind(WidgetKind::Constrained {
-                constraints,
-                fill_axes,
-                child: Some(child),
-            })
-        } else {
-            child
-        }
+        let finite_dimension = |dimension: Option<f32>| {
+            dimension
+                .filter(|size| size.is_finite())
+                .map(|size| size.max(0.))
+        };
+        let width = finite_dimension(value.width);
+        let height = finite_dimension(value.height);
+        let constraints = Constraints::new(
+            width.unwrap_or(0.),
+            width.unwrap_or(f32::INFINITY),
+            height.unwrap_or(0.),
+            height.unwrap_or(f32::INFINITY),
+        );
+        // Even a dimensionless SizedBox owns its child slot. Eliding that
+        // node loses the difference between a direct child and a GlobalKey
+        // that moves inside the proxy. A childless proxy sizes itself
+        // without mounting an extra transparent drawable.
+        Widget::from_kind(WidgetKind::Constrained {
+            constraints,
+            fill_axes: (
+                value.width == Some(f32::INFINITY),
+                value.height == Some(f32::INFINITY),
+            ),
+            child: value.child,
+        })
     }
 }
 

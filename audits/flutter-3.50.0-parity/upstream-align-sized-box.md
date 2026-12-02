@@ -16,3 +16,23 @@ All seven Align originals and all five SizedBox originals passed on pinned Flutt
 - :127 fully matches: 0×0 physical metrics before the first Runtime frame; the same centered SizedBox and Placeholder expand and return to zero with the view.
 
 Focused native targets: `incular-widgets --features devtools --test flutter350_align_sized_box_parity` and `incular-runtime --test flutter350_basic_zero_area`. The runtime models the physical view change through platform events, not a real desktop window.
+
+## Retained child slots on multi-child updates
+
+The pinned `framework_test.dart:1284` and `:1979` pass unchanged. The
+native Column reports all five child slots in source order, including the
+unkeyed slots between the two GlobalKeys. Its second fixture moves the
+keyed middle child underneath the last SizedBox and back, retaining the
+key's element and render identity and verifying the actual direct-child
+and parent relationships.
+
+The no-dimensions SizedBox used to lower directly to its child. That
+looked correct in the original no-exception check, but left the moved
+key in a direct Column slot. SizedBox now retains its own proxy with
+or without dimensions and does not allocate a transparent placeholder
+when childless. The authored Flutter and native controls check that
+adding and removing dimensions preserves both proxy and child identity,
+and that removing the child keeps the proxy with no children.
+
+The five unchanged SizedBox originals and 71 focused native runtime,
+geometry, provider, transition, and reconciliation tests passed.

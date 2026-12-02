@@ -8371,3 +8371,5 @@ packages/flutter/test/widgets/page_view_test.dart	1253	PageView content should n
 packages/flutter/test/widgets/transform_test.dart	779	Transform.scale() does not accept all three 'scale', 'scaleX' and 'scaleY' parameters to be non-null	paired-match	upstream-transform-quarter-turns.md#optional-scale-arguments
 packages/flutter/test/widgets/transform_test.dart	800	Transform.scale() needs at least one of 'scale', 'scaleX' and 'scaleY' to be non-null, otherwise throws AssertionError	paired-match	upstream-transform-quarter-turns.md#optional-scale-arguments
 packages/flutter/test/widgets/framework_test.dart	1794	LayerLink can be swapped between parent and child container layers	paired-match	upstream-geometry-input-gestures.md#moving-a-leader-link-between-a-parent-and-child
+packages/flutter/test/widgets/framework_test.dart	1284	MultiChildRenderObjectElement.children	paired-match	upstream-align-sized-box.md#retained-child-slots-on-multi-child-updates
+packages/flutter/test/widgets/framework_test.dart	1979	MultiChildRenderObjectElement.updateChildren test	paired-match	upstream-align-sized-box.md#retained-child-slots-on-multi-child-updates
