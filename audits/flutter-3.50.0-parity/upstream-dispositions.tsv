@@ -8757,3 +8757,4 @@ packages/flutter/test/widgets/widget_inspector_test.dart	2174	has createdByLocal
 packages/flutter/test/widgets/widget_inspector_test.dart	2189	can handle consecutive calls to add	paired-mismatch	upstream-inspector-object-groups.md#reclassification-of-live-selected-nodes-across-source-roots
 packages/flutter/test/widgets/widget_inspector_test.dart	2201	can handle removing an unrelated pubRootDirectory	paired-mismatch	upstream-inspector-object-groups.md#reclassification-of-live-selected-nodes-across-source-roots
 packages/flutter/test/widgets/widget_inspector_test.dart	2221	can handle parent widget being part of a separate package	paired-mismatch	upstream-inspector-object-groups.md#reclassification-of-live-selected-nodes-across-source-roots
+packages/flutter/test/widgets/stretch_effect_test.dart	21	Stretch effect covers full viewport	partial-mismatch	upstream-full-viewport-stretch.md

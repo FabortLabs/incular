@@ -281,3 +281,57 @@ fn stretching_partial_viewport_with_a_sibling_clips_only_when_requested() {
         assert_eq!(pixel(400, 410), [0, 0, 0, 0]);
     }
 }
+
+#[test]
+fn standalone_stretch_fallback_scales_the_short_red_strip_at_its_layout_origin() {
+    use incular_config::Alignment;
+    use incular_widgets::{SizedBox, Stack, StretchEffect};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No wgpu renderer for standalone stretch raster: {error}");
+            return;
+        }
+        Err(error) => panic!("required wgpu renderer unavailable: {error}"),
+    };
+    let scene = |strength| {
+        let stack = Stack::new([
+            Widget::from(SizedBox::new().height(100.)),
+            Widget::box_(Size::new(800., 50.), Color::rgba(255, 0, 0, 255)),
+        ])
+        .alignment(Alignment::TOP_CENTER);
+        RepaintBoundary::new(Directionality::new(
+            TextDirection::Ltr,
+            StretchEffect::new(strength, Axis::Vertical, stack),
+        ))
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(scene(0.)).unwrap();
+    for (strength, last_red, first_clear) in [(0., 49, 50), (1., 98, 100)] {
+        tree.update(boundary, scene(strength)).unwrap();
+        tree.layout(Constraints::tight(WINDOW)).unwrap();
+        let _ = tree.paint();
+        let image = renderer
+            .capture_layer_image(
+                &tree
+                    .record_repaint_boundary_for_image(boundary, 1.)
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!((image.width, image.height), (800, 600));
+        let pixel = |x: usize, y: usize| &image.rgba8[(y * 800 + x) * 4..(y * 800 + x + 1) * 4];
+        assert_eq!(
+            pixel(400, 0),
+            &[255, 0, 0, if strength == 0. { 255 } else { 191 }]
+        );
+        assert_eq!(pixel(400, 1), &[255, 0, 0, 255]);
+        assert_eq!(pixel(400, last_red), &[255, 0, 0, 255]);
+        assert_eq!(pixel(400, first_clear), &[0, 0, 0, 0]);
+        assert_eq!(pixel(400, 600 - 1), &[0, 0, 0, 0]);
+        if strength != 0. {
+            assert_eq!(pixel(400, 99), &[255, 0, 0, 191]);
+        }
+    }
+}
