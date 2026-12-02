@@ -365,6 +365,7 @@ fn the_shared_restoration_manager_reports_one_owned_lifetime() {
     assert!(events.iter().all(|event| event.library == "services"));
 }
 
+// services/restoration_bucket_test.dart:65.
 #[test]
 fn child_values_return_removed_data_and_serialize_null_without_affecting_the_root() {
     let mut fixture = Fixture::new();
@@ -377,8 +378,19 @@ fn child_values_return_removed_data_and_serialize_null_without_affecting_the_roo
         assert!(fixture.app.flush_restoration());
         fixture.frame();
         fixture.drain_save();
+        let settled = fixture.handle.diagnostics();
+        assert_eq!(settled.dirty_generation, settled.persisted_generation);
     };
 
+    let before_claim = fixture.handle.diagnostics();
+    let lease = fixture.handle.claim_scope(&child).unwrap();
+    assert_eq!(lease.debug_owner(), None);
+    let lease = lease.with_debug_owner("child-values-owner");
+    assert_eq!(lease.debug_owner().as_deref(), Some("child-values-owner"));
+    assert_eq!(
+        fixture.handle.diagnostics().save_requests,
+        before_claim.save_requests
+    );
     assert_eq!(child.path().last(), Some(&key("child1")));
     assert_eq!(child.get_json(&foo), Some(json!(22)));
     assert_eq!(child.get_json(&key("bar")), None);
@@ -419,9 +431,18 @@ fn child_values_return_removed_data_and_serialize_null_without_affecting_the_roo
         Some(Value::Null)
     );
     assert_eq!(fixture.saved_state("application/value4"), None);
+    assert_eq!(lease.debug_owner().as_deref(), Some("child-values-owner"));
+    assert!(
+        !fixture
+            .document()
+            .to_string()
+            .contains("child-values-owner")
+    );
 
     let mut reopened = Fixture::open(fixture.store.clone());
     let restored = reopened.root.child(key("child1"));
+    let reopened_lease = reopened.handle.claim_scope(&restored).unwrap();
+    assert_eq!(reopened_lease.debug_owner(), None);
     assert_eq!(restored.take_json(&value4), Some(Value::Null));
     assert_eq!(restored.take_json(&value4), None);
     serialize(&mut reopened);

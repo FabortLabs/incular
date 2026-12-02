@@ -54,20 +54,20 @@ Three original Flutter and 14 focused native tests passed.
 
 ## Child scope values and removal
 
-Pinned `restoration_bucket_test.dart:65` and its root control :13
-passed. An Incular child scope now returns the previous JSON value
-when taking a key. The runtime test reads an existing child value,
-overwrites it, adds a boolean, takes the old value, and checks each
-actual save. Taking a missing key leaves the save counter unchanged.
-An explicit null survives restart and is still returned separately
-from absence. The equivalent staged handoff operation does not dirty
-the persisted store before the new scope is committed.
+Pinned `restoration_bucket_test.dart:65` passed. A native child claim
+reads the expected ID and its named diagnostic owner without requesting
+a save. The test reads an existing child value, overwrites it, adds a
+boolean, takes the old value, and checks each actual save. Taking a
+missing key leaves the save counter unchanged. Explicit null survives
+restart and is distinct from absence; the engine never writes the
+diagnostic name, and a new claim after restart has no owner name.
 
-This is still partial for :65: the application store uses a namespaced
-JSON document rather than Flutter's engine bucket map, and the child
-does not have Flutter's arbitrary debug-owner object. Sixteen focused
-runtime checks and the default core backend control passed. The
-existing unregistered-restorable regression is tracked separately.
+The result is a paired mismatch: Flutter retains the exact Dart owner
+object and writes its nested engine bucket map. Incular exposes an
+optional diagnostic string on the live claim and writes a namespaced
+application JSON document. Neither the diagnostic string nor the
+persisted paths reproduce Dart object identity or the engine wire format.
+All twenty focused native checks passed.
 
 ## Same-named child bucket and parent value
 

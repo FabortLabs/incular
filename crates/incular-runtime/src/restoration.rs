@@ -600,6 +600,13 @@ impl ClaimedRestorationScope {
         self
     }
 
+    /// Returns this live claim's optional diagnostic name, not saved data.
+    pub fn debug_owner(&self) -> Option<String> {
+        let manager = self._lease.manager.upgrade()?;
+        let state = manager.state.borrow();
+        state.scope_debug_owners.get(&self._lease.path).cloned()
+    }
+
     /// Explicitly releases this claim and deletes the persisted subtree.
     /// Ordinary drop still releases ownership without deleting saved data.
     /// Returns the number of removed values, excluding empty-scope metadata.
