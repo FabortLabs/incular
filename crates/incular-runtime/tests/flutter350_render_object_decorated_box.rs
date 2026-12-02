@@ -195,6 +195,15 @@ fn an_empty_foreground_painter_respects_an_explicit_size_without_painting_a_bord
 
 #[test]
 fn changing_paint_position_does_not_remount_the_unkeyed_child() {
+    check_position_with_shape(incular_widgets::BoxShape::Rectangle);
+}
+
+#[test]
+fn changing_circle_paint_position_keeps_the_unkeyed_child_and_real_hits() {
+    check_position_with_shape(incular_widgets::BoxShape::Circle);
+}
+
+fn check_position_with_shape(shape: incular_widgets::BoxShape) {
     use incular_core::{InputEvent, Offset, PointerPhase};
     use incular_widgets::{DecorationPosition, GestureDetector};
     use std::{cell::Cell, rc::Rc};
@@ -213,7 +222,7 @@ fn changing_paint_position_does_not_remount_the_unkeyed_child() {
         {
             let tapped_state = tapped_state.clone();
             move |count, _| {
-                GestureDetector::new(Widget::box_(Size::new(80., 60.), BLUE))
+                GestureDetector::new(Widget::box_(Size::new(80., 60.), BLUE).with_key(CHILD))
                     .on_tap({
                         let count = count.clone();
                         let tapped_state = tapped_state.clone();
@@ -227,7 +236,12 @@ fn changing_paint_position_does_not_remount_the_unkeyed_child() {
         },
     );
     let scene = |position| {
-        Widget::from(decoration(TINT).child(stateful.clone()).position(position)).with_key(PARENT)
+        Widget::from(
+            DecoratedBox::new(stateful.clone())
+                .decoration(BoxDecoration::new().color(TINT).shape(shape))
+                .position(position),
+        )
+        .with_key(PARENT)
     };
     let mut runtime = Runtime::new(scene(DecorationPosition::Background)).unwrap();
     let root = runtime.tree().root().unwrap();
@@ -245,7 +259,8 @@ fn changing_paint_position_does_not_remount_the_unkeyed_child() {
         }
         let picture = layout(&mut runtime);
         let tree = runtime.tree();
-        let id = *tree.children(root).unwrap().first().unwrap();
+        let child_id = tree.element_with_key(&Key::from(CHILD)).unwrap();
+        let id = (child_id, tree.render_id(child_id).unwrap());
         assert_eq!(
             *child.get_or_insert(id),
             id,
@@ -260,6 +275,10 @@ fn changing_paint_position_does_not_remount_the_unkeyed_child() {
                 | PaintCommand::RRect {
                     brush: Brush::Solid(color),
                     ..
+                }
+                | PaintCommand::FillPath {
+                    brush: Brush::Solid(color),
+                    ..
                 } if [TINT, BLUE].contains(color) => Some(*color),
                 _ => None,
             })
@@ -272,9 +291,73 @@ fn changing_paint_position_does_not_remount_the_unkeyed_child() {
         for phase in [PointerPhase::Down, PointerPhase::Up] {
             let _ = runtime.handle_input(InputEvent::Pointer {
                 phase,
-                position: Offset::new(30., 40.),
+                position: Offset::new(400., 300.),
             });
         }
         assert_eq!(tapped_state.get(), index + 1);
+    }
+}
+
+#[test]
+fn switching_a_circle_decoration_keeps_a_tapped_editor_focused() {
+    use incular_core::{InputEvent, Offset, PointerPhase};
+    use incular_platform::{PlatformEvent, TextInputState};
+    use incular_text::TextEditingController;
+    use incular_widgets::{BoxShape, DecorationPosition, EditableText, FocusNode, TextDirection};
+
+    let controller = TextEditingController::with_text("a");
+    let focus = FocusNode::new();
+    let editor = Widget::from(
+        EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .size(Size::new(180., 40.))
+            .focus_node(focus.clone()),
+    )
+    .with_key(CHILD);
+    let scene = |position| {
+        Widget::from(
+            DecoratedBox::new(editor.clone())
+                .decoration(
+                    BoxDecoration::new()
+                        .color(Color::rgba(255, 0, 0, 128))
+                        .shape(BoxShape::Circle),
+                )
+                .position(position),
+        )
+        .with_key(PARENT)
+    };
+    let mut runtime = Runtime::new(scene(DecorationPosition::Background)).unwrap();
+    let viewport = Constraints::tight(Size::new(180., 40.));
+    runtime.run_frame(viewport).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let child = runtime.tree().element_with_key(&Key::from(CHILD)).unwrap();
+    let render = runtime.tree().render_id(child).unwrap();
+
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = runtime.handle_input(InputEvent::Pointer {
+            phase,
+            position: Offset::new(25., 20.),
+        });
+    }
+    runtime.run_frame(viewport).unwrap();
+    assert!(focus.has_primary_focus());
+    assert_eq!(runtime.focused_element(), Some(child));
+    for (position, text) in [
+        (DecorationPosition::Foreground, "ab"),
+        (DecorationPosition::Background, "abc"),
+    ] {
+        runtime.schedule_update(root, scene(position)).unwrap();
+        runtime.run_frame(viewport).unwrap();
+        assert!(focus.has_primary_focus());
+        assert_eq!(runtime.focused_element(), Some(child));
+        assert_eq!(runtime.tree().render_id(child), Some(render));
+        let _ = runtime.handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
+            text: text.into(),
+            selection_start: text.len(),
+            selection_end: text.len(),
+            composing: None,
+        }));
+        runtime.run_frame(viewport).unwrap();
+        assert_eq!(controller.text(), text);
     }
 }

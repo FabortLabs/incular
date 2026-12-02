@@ -35,3 +35,14 @@ stable child identity across both toggles, paint command order,
 and actual cumulative tap counts. Both engines' authored controls
 and all six native decorated-render tests passed. This authored
 case does not add an upstream registration.
+
+A follow-up checks the circular fill, which uses the multi-stage
+painter in both positions. Its original native toggle also
+replaced the unkeyed child's element and render IDs. The private
+paint stack now reconciles stable painter and content slots,
+without touching an app-authored key. The circle keeps its actual
+tap count, and a focused editable child still receives text after
+both position updates without refocusing. Flutter's circle and
+rectangle capture probes and 35 focused Incular cases passed. This
+does not compare a descriptor switching between the compact and
+multi-stage painter, which is a separate update case.

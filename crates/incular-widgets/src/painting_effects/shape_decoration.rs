@@ -23,8 +23,8 @@ use super::decoration::{
 use super::geometry::BorderRadiusGeometry;
 use super::shape_borders::{CircleBorder, RoundedRectangleBorder, ShapeBorder, lerp_shape_border};
 use crate::{
-    Builder, ClipPath, ClipShape, CustomClipper, CustomPaint, IgnorePointer, LayoutBuilder,
-    Positioned, Stack, StackFit, Widget,
+    Builder, ClipPath, ClipShape, CustomClipper, CustomPaint, LayoutBuilder,
+    Positioned, Stack, Widget,
 };
 
 /// A gradient whose coordinates are relative to a shape's paint box.
@@ -665,19 +665,16 @@ impl From<DecoratedShapeBox> for Widget {
                 );
                 Stack::new(layers).clip_behavior(Clip::None).into()
             });
-            let layer = Positioned::fill(IgnorePointer::new(painted)).into();
-            let stack = Stack::new(match position {
-                DecorationPosition::Background => [layer, child.clone()],
-                DecorationPosition::Foreground => [child.clone(), layer],
-            })
-            .fit(StackFit::Passthrough)
-            .clip_behavior(Clip::None);
             Widget::decorated_with_geometry(
                 None,
                 None,
                 None,
                 CornerRadii::ZERO,
-                Some(stack.into()),
+                Some(super::box_painter::retained_paint_order_stack(
+                    painted.into(),
+                    child.clone(),
+                    position,
+                )),
                 Some(hit),
             )
         });

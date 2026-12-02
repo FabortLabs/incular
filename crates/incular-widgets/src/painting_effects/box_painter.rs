@@ -886,23 +886,35 @@ fn decorated_with_source(
         LayoutBuilder::new(move |context, constraints| build_paint(None, context, constraints))
             .into()
     };
-    // The decoration never takes a hit from the child it decorates.
-    let layer: Widget = Positioned::fill(IgnorePointer::new(painted)).into();
-    let children = match position {
-        DecorationPosition::Background => [layer, child],
-        DecorationPosition::Foreground => [child, layer],
-    };
-    let stack = Stack::new(children)
-        .fit(StackFit::Passthrough)
-        .clip_behavior(Clip::None);
     Widget::decorated_with_hit(
         None,
         None,
         None,
         CornerRadii::ZERO,
-        Some(stack.into()),
+        Some(retained_paint_order_stack(painted, child, position)),
         Some(hit_decoration),
     )
+}
+
+/// The paint and content slots belong to this private stack. Stable slot
+/// keys keep an app's unkeyed content mounted when only paint order changes,
+/// without replacing or claiming an app-supplied key.
+pub(super) fn retained_paint_order_stack(
+    painted: Widget,
+    child: Widget,
+    position: DecorationPosition,
+) -> Widget {
+    // The decoration never takes a hit from the child it decorates.
+    let layer = Widget::from(Positioned::fill(IgnorePointer::new(painted))).with_key(0_u64);
+    let content = Widget::from(crate::SizedBox::new().child(child)).with_key(1_u64);
+    let children = match position {
+        DecorationPosition::Background => [layer, content],
+        DecorationPosition::Foreground => [content, layer],
+    };
+    Stack::new(children)
+        .fit(StackFit::Passthrough)
+        .clip_behavior(Clip::None)
+        .into()
 }
 
 impl Border {
