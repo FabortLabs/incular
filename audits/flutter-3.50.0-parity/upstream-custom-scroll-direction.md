@@ -140,3 +140,14 @@ Invalid native callback results cause no motion.
 Three authored Flutter cases passed. Fifteen native intent, keyboard
 direction and platform cases passed. This extension adds no upstream
 registration to the total.
+
+## Scrollable decoration details
+
+All three unchanged `scrollable_helpers_test.dart` registrations at :29,
+:58 and :84 passed. Native details copy only supplied overrides and use
+the same controller identity; equal copies hash alike. Hashing also
+treats positive and negative zero scroll extents consistently. Bare
+and fully populated details have the pinned diagnostic field order and
+omit unset optional fields. Both the modern and legacy clip accessors
+read the same decoration-only field. All four focused native cases and
+15 scrolling behavior regressions passed.

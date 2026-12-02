@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- ScrollableDetails can copy selected fields and produce concise viewport
+  decoration diagnostics, with consistent equality and hashing.
+
 - Custom widget notifications can use the standard single-line description
   and dispatch from an optional source context.
 

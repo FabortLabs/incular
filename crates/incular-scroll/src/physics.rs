@@ -1,3 +1,5 @@
+use std::hash::{Hash, Hasher};
+
 use crate::ballistic::{FlingSimulation, ScrollSpring, ScrollTolerance};
 use crate::{
     attachment::{MetricWriteError, ViewportMetricsUpdate},
@@ -103,7 +105,7 @@ impl ClampingScrollPhysics {
 }
 
 /// Whether a policy participates in a gesture when there is no scroll range.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Scrollability {
     /// Accept a gesture only when a position can move.
     #[default]
@@ -115,7 +117,7 @@ pub enum Scrollability {
 }
 
 /// Flutter `ScrollDecelerationRate`: how quickly a bouncing scroll slows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ScrollDecelerationRate {
     /// The iOS-like default.
     #[default]
@@ -155,7 +157,7 @@ impl std::fmt::Display for RedundantBoundaryRequest {
 impl std::error::Error for RedundantBoundaryRequest {}
 
 /// Boundary behavior for the unified [`ScrollPhysics`] policy.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BoundaryPhysics {
     /// Clamp at the content bounds and return the unused delta to a parent
     /// coordinator.
@@ -185,6 +187,21 @@ pub enum SnapPhysics {
     FixedExtent {
         extent: f32,
     },
+}
+
+impl Hash for SnapPhysics {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        if let Self::Page { extent } | Self::FixedExtent { extent } = *self {
+            hashable_float_bits(extent).hash(state);
+        }
+    }
+}
+
+// Rust numeric equality treats negative and positive zero as the same.
+// NaNs need not collide because they are not equal under PartialEq.
+fn hashable_float_bits(value: f32) -> u32 {
+    if value == 0. { 0 } else { value.to_bits() }
 }
 
 /// Result of one policy application. `unconsumed` is deliberately explicit so
@@ -250,6 +267,47 @@ pub struct ScrollPhysics {
     implicit_scrolling: Option<bool>,
     ballistic_factory: Option<BallisticFactory>,
     deferred_loading_heuristic: Option<DeferredLoadingHeuristic>,
+}
+
+impl Hash for ScrollPhysics {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.scrollability.hash(state);
+        self.boundary.hash(state);
+        self.snap.hash(state);
+        self.inherit_boundary.hash(state);
+        self.maintain_range.hash(state);
+        hashable_float_bits(self.device_pixel_ratio).hash(state);
+        self.page_geometry_fraction
+            .map(hashable_float_bits)
+            .hash(state);
+        self.implicit_scrolling.hash(state);
+        self.ballistic_factory
+            .map(|factory| factory.0 as usize)
+            .hash(state);
+        self.deferred_loading_heuristic
+            .map(|policy| policy.0 as usize)
+            .hash(state);
+    }
+}
+
+impl std::fmt::Display for ScrollPhysics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (policy, name) in [
+            (Self::CLAMPING, "ClampingScrollPhysics"),
+            (Self::BOUNCING, "BouncingScrollPhysics"),
+            (Self::ALWAYS_SCROLLABLE, "AlwaysScrollableScrollPhysics"),
+            (Self::NEVER_SCROLLABLE, "NeverScrollableScrollPhysics"),
+        ] {
+            if *self == policy {
+                return f.write_str(name);
+            }
+        }
+        write!(
+            f,
+            "ScrollPhysics({:?}, {:?}, {:?})",
+            self.scrollability, self.boundary, self.snap
+        )
+    }
 }
 
 impl Default for ScrollPhysics {

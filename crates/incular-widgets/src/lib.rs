@@ -492,7 +492,7 @@ pub use safe_area::{RemovePadding, SafeArea};
 pub use scroll_aware_image_provider::{ScrollAwareContext, ScrollAwareImageProvider, ScrollableState};
 pub use scroll_behavior::{
     AndroidOverscrollIndicator, MultitouchDragStrategy, ScrollAxisModifier, ScrollBehavior,
-    ScrollableDetails, TOUCH_LIKE_DEVICE_KINDS,
+    ScrollableDetails, ScrollableDetailsUpdate, TOUCH_LIKE_DEVICE_KINDS,
 };
 pub use scrolling::{
     CustomScrollView, DecoratedSliver, EnsureVisible, FloatingHeaderSnapMode, GridView, ListBody,

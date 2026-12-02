@@ -136,6 +136,33 @@ impl PartialEq for ScrollController {
     }
 }
 
+impl Eq for ScrollController {}
+
+impl std::hash::Hash for ScrollController {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&Rc::as_ptr(&self.state), state);
+    }
+}
+
+impl std::fmt::Display for ScrollController {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::hash::BuildHasher;
+        let id = std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default()
+            .hash_one(self)
+            & 0xfffff;
+        if self.has_clients() {
+            write!(
+                f,
+                "ScrollController#{id:05x}(offset: {}, maxOffset: {})",
+                self.offset(),
+                self.max_offset()
+            )
+        } else {
+            write!(f, "ScrollController#{id:05x}(no clients)")
+        }
+    }
+}
+
 impl Default for ScrollController {
     fn default() -> Self {
         // Matches Flutter's `RawScrollbar.thumbVisibility == null` (hidden by

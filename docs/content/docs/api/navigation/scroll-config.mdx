@@ -58,3 +58,8 @@ and `ALWAYS_SCROLLABLE`.
 
 Related: [`ScrollController`](/docs/api/navigation/scroll-controller),
 [`ListView`](/docs/api/navigation/list-view).
+
+Viewport decorators receive `ScrollableDetails`. Use
+`copy_with(ScrollableDetailsUpdate { .. })` to replace selected fields,
+or format the details to inspect which optional values are set.
+`decoration_clip_behavior` clips decoration, not viewport content.

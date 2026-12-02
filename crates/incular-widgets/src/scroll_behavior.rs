@@ -64,13 +64,57 @@ pub enum AndroidOverscrollIndicator {
 }
 
 /// The scroll position and axis available to viewport decorators.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct ScrollableDetails {
     pub direction: AxisDirection,
     pub controller: Option<ScrollController>,
     pub physics: Option<ScrollPhysics>,
     /// Clips the decoration, not the underlying viewport.
     pub decoration_clip_behavior: Option<Clip>,
+}
+
+/// Explicit replacements for a copy of viewport decoration details.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScrollableDetailsUpdate {
+    pub direction: Option<AxisDirection>,
+    pub controller: Option<ScrollController>,
+    pub physics: Option<ScrollPhysics>,
+    pub decoration_clip_behavior: Option<Clip>,
+}
+
+impl std::fmt::Display for ScrollableDetails {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::hash::BuildHasher;
+        let id = std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default()
+            .hash_one(self)
+            & 0xfffff;
+        let direction = match self.direction {
+            AxisDirection::Up => "up",
+            AxisDirection::Right => "right",
+            AxisDirection::Down => "down",
+            AxisDirection::Left => "left",
+        };
+        write!(
+            f,
+            "ScrollableDetails#{id:05x}(axisDirection: AxisDirection.{direction}"
+        )?;
+        if let Some(controller) = &self.controller {
+            write!(f, ", scroll controller: {controller}")?;
+        }
+        if let Some(physics) = &self.physics {
+            write!(f, ", scroll physics: {physics}")?;
+        }
+        if let Some(clip) = self.decoration_clip_behavior {
+            let clip = match clip {
+                Clip::None => "none",
+                Clip::HardEdge => "hardEdge",
+                Clip::AntiAlias => "antiAlias",
+                Clip::AntiAliasWithSaveLayer => "antiAliasWithSaveLayer",
+            };
+            write!(f, ", decorationClipBehavior: Clip.{clip}")?;
+        }
+        f.write_str(")")
+    }
 }
 
 impl ScrollableDetails {
@@ -82,6 +126,40 @@ impl ScrollableDetails {
             physics: None,
             decoration_clip_behavior: None,
         }
+    }
+
+    /// Copies these details; omitted replacements keep their current values.
+    #[must_use]
+    pub fn copy_with(&self, update: ScrollableDetailsUpdate) -> Self {
+        Self {
+            direction: update.direction.unwrap_or(self.direction),
+            controller: update.controller.or_else(|| self.controller.clone()),
+            physics: update.physics.or(self.physics),
+            decoration_clip_behavior: update
+                .decoration_clip_behavior
+                .or(self.decoration_clip_behavior),
+        }
+    }
+
+    /// Sets the clipping policy for decorations, not the viewport itself.
+    #[must_use]
+    pub const fn with_decoration_clip_behavior(mut self, clip: Clip) -> Self {
+        self.decoration_clip_behavior = Some(clip);
+        self
+    }
+
+    /// Legacy Flutter spelling for decoration clipping.
+    #[deprecated(note = "use decoration_clip_behavior; this does not clip the viewport")]
+    #[must_use]
+    pub const fn clip_behavior(&self) -> Option<Clip> {
+        self.decoration_clip_behavior
+    }
+
+    /// Legacy Flutter spelling for the decoration clip setter.
+    #[deprecated(note = "use with_decoration_clip_behavior")]
+    #[must_use]
+    pub const fn with_clip_behavior(self, clip: Clip) -> Self {
+        self.with_decoration_clip_behavior(clip)
     }
 
     #[must_use]
