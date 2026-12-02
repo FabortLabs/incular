@@ -31,6 +31,17 @@ pub enum RestorationHandoffError {
     Closed,
 }
 
+/// Names attached to a blocked handoff, without any restored values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestorationOwnershipConflict {
+    /// The complete stable address, including the parent scope.
+    pub scope_path: Vec<RestorationKey>,
+    /// The active claim's label, if its owner supplied one.
+    pub previous_owner: Option<String>,
+    /// The proposed claim's label, if its owner supplied one.
+    pub replacement_owner: Option<String>,
+}
+
 /// A fresh, private scope prepared while a previous owner is still mounted.
 /// Changes are not persisted until commit. Dropping an uncommitted replacement
 /// abandons it without changing the current owner's snapshot.
@@ -42,6 +53,7 @@ pub struct PendingRestorationScope {
     pending: bool,
     scope: RestorationScope,
     storage: Rc<HandoffStorage>,
+    debug_owner: Option<String>,
 }
 
 impl RestorationHandle {
@@ -80,11 +92,39 @@ impl RestorationHandle {
             pending: true,
             scope,
             storage,
+            debug_owner: None,
         })
     }
 }
 
 impl PendingRestorationScope {
+    /// Names this proposed owner for explicit diagnostics. A successful
+    /// commit transfers that name to the resulting live claim.
+    #[must_use]
+    pub fn with_debug_owner(mut self, name: impl Into<String>) -> Self {
+        self.debug_owner = Some(name.into());
+        self
+    }
+
+    /// Returns owner information if a commit is currently blocked by the
+    /// incumbent. Closed and ambiguous handoffs return `None`.
+    #[must_use]
+    pub fn previous_owner_conflict(&self) -> Option<RestorationOwnershipConflict> {
+        let state = self.manager.inner.state.borrow();
+        if !self.pending
+            || state.handoff_epoch != self.epoch
+            || state.pending_scope_handoffs.get(&self.path) != Some(&1)
+            || !state.active_scope_paths.contains(&self.path)
+        {
+            return None;
+        }
+        Some(RestorationOwnershipConflict {
+            scope_path: self.scope.path().to_vec(),
+            previous_owner: state.scope_debug_owners.get(&self.path).cloned(),
+            replacement_owner: self.debug_owner.clone(),
+        })
+    }
+
     #[must_use]
     pub fn scope(&self) -> &RestorationScope {
         &self.scope
@@ -128,6 +168,9 @@ impl PendingRestorationScope {
         *state.scope_counts.entry(self.path.clone()).or_default() += 1;
         state.pending_scope_handoffs.remove(&self.path);
         state.active_scope_paths.insert(self.path.clone());
+        if let Some(owner) = self.debug_owner.take() {
+            state.scope_debug_owners.insert(self.path.clone(), owner);
+        }
         refresh_counts(&mut state);
         self.pending = false;
         drop(state);

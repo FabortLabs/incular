@@ -121,6 +121,70 @@ fn second_scope_claim_can_be_made_before_previous_owner_releases_in_same_turn() 
 }
 
 #[test]
+fn a_blocked_handoff_names_both_actual_owners_without_persisting_diagnostics() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let (mut application, root, handle) = open(store.clone());
+    let child_key = key("child1");
+    let first_scope = root.child_unchecked(child_key.clone());
+    let aliased_scope = root.child_unchecked(child_key);
+    let first = handle.claim_scope(&first_scope).unwrap();
+    first_scope.set_json(&key("foo"), json!(22));
+    let before = handle.diagnostics().save_requests;
+    let first = first.with_debug_owner("FirstClaim");
+    let mut second = handle
+        .prepare_scope_handoff(&aliased_scope)
+        .unwrap()
+        .with_debug_owner("SecondClaim");
+    assert_eq!(second.scope().get_json(&key("foo")), None);
+    let conflict = second.previous_owner_conflict().unwrap();
+    assert_eq!(conflict.scope_path, first_scope.path());
+    assert_eq!(conflict.previous_owner.as_deref(), Some("FirstClaim"));
+    assert_eq!(conflict.replacement_owner.as_deref(), Some("SecondClaim"));
+    assert_eq!(
+        second.commit().err(),
+        Some(RestorationHandoffError::PreviousOwnerStillActive)
+    );
+    assert_eq!(first_scope.get_json(&key("foo")), Some(json!(22)));
+    assert_eq!(handle.diagnostics().save_requests, before);
+
+    drop(first);
+    assert_eq!(second.previous_owner_conflict(), None);
+    second.scope().set_json(&key("foo"), json!(55));
+    let mut live = second.commit().unwrap();
+    let moved = root.child_unchecked(key("renamed"));
+    assert_eq!(
+        handle
+            .relocate_claimed_scope(&mut live, &aliased_scope, &moved)
+            .unwrap(),
+        1
+    );
+    let diagnostic = handle
+        .prepare_scope_handoff(&moved)
+        .unwrap()
+        .with_debug_owner("ThirdClaim");
+    let conflict = diagnostic.previous_owner_conflict().unwrap();
+    assert_eq!(conflict.scope_path, moved.path());
+    assert_eq!(conflict.previous_owner.as_deref(), Some("SecondClaim"));
+    assert_eq!(conflict.replacement_owner.as_deref(), Some("ThirdClaim"));
+    drop(diagnostic);
+    drop(live);
+    let _unnamed = handle.claim_scope(&moved).unwrap();
+    let pending = handle.prepare_scope_handoff(&moved).unwrap();
+    let unnamed = pending.previous_owner_conflict().unwrap();
+    assert_eq!(
+        (unnamed.previous_owner, unnamed.replacement_owner),
+        (None, None)
+    );
+    assert_eq!(moved.get_json(&key("foo")), Some(json!(55)));
+
+    application.shutdown();
+    let stored = String::from_utf8(store.bytes().unwrap()).unwrap();
+    for name in ["FirstClaim", "SecondClaim", "ThirdClaim"] {
+        assert!(!stored.contains(name));
+    }
+}
+
+#[test]
 fn repeated_pending_claims_do_not_publish_even_after_the_first_owner_releases() {
     let (_application, root, handle) = open(Arc::new(InMemoryRestorationStore::new()));
     let scope = root.child_unchecked(key("child1"));

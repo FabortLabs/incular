@@ -182,6 +182,9 @@ impl RestorationHandle {
         if let Some(lease) = lease {
             state.active_scope_paths.remove(&from);
             state.active_scope_paths.insert(to.clone());
+            if let Some(owner) = state.scope_debug_owners.remove(&from) {
+                state.scope_debug_owners.insert(to.clone(), owner);
+            }
             lease.path = to;
         }
         refresh_counts(&mut state);

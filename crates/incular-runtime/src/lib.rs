@@ -156,7 +156,7 @@ pub use restoration::{
     RestorableIntN, RestorablePropertyDisposed, RestorableString, RestorableStringN,
     RestorableTextEditingController, RestorationDateOutOfRange, RestorationDateTime,
     RestorationConfig, RestorationDiagnostics,
-    RestorationHandle, RestorationHandoffError, RestorationMigration, RestorationPropertyRegistry, RestorationRegistrationError,
+    RestorationHandle, RestorationHandoffError, RestorationMigration, RestorationOwnershipConflict, RestorationPropertyRegistry, RestorationRegistrationError,
     RestorationRelocationError,
     RestorationStore, RestorationStoreError,
 };

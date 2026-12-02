@@ -31,7 +31,7 @@ mod relocation;
 mod text;
 pub use date::{RestorableDateTime, RestorableDateTimeN, RestorationDateOutOfRange, RestorationDateTime};
 pub use enumeration::{RestorableEnum, RestorableEnumError, RestorableEnumN};
-pub use handoff::{PendingRestorationScope, RestorationHandoffError};
+pub use handoff::{PendingRestorationScope, RestorationHandoffError, RestorationOwnershipConflict};
 pub use properties::{RestorationPropertyRegistry, RestorationRegistrationError};
 pub use relocation::RestorationRelocationError;
 pub use text::RestorableTextEditingController;
@@ -500,6 +500,8 @@ struct ManagerState {
     retry_pending: bool,
     persist_migrated_snapshot: bool,
     active_scope_paths: HashSet<String>,
+    /// Optional process-local diagnostics, never part of the snapshot.
+    scope_debug_owners: BTreeMap<String, String>,
     pending_scope_handoffs: BTreeMap<String, usize>,
     handoff_epoch: u64,
 }
@@ -583,6 +585,21 @@ pub struct ClaimedRestorationScope {
 }
 
 impl ClaimedRestorationScope {
+    /// Names the live owner for explicit handoff diagnostics. The name is
+    /// removed when this claim ends and is never serialized.
+    #[must_use]
+    pub fn with_debug_owner(self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        if let Some(manager) = self._lease.manager.upgrade() {
+            manager
+                .state
+                .borrow_mut()
+                .scope_debug_owners
+                .insert(self._lease.path.clone(), name);
+        }
+        self
+    }
+
     /// Explicitly releases this claim and deletes the persisted subtree.
     /// Ordinary drop still releases ownership without deleting saved data.
     /// Returns the number of removed values, excluding empty-scope metadata.
@@ -647,6 +664,7 @@ impl RestorationManager {
                     retry_pending: false,
                     persist_migrated_snapshot: migrated,
                     active_scope_paths: HashSet::new(),
+                    scope_debug_owners: BTreeMap::new(),
                     pending_scope_handoffs: BTreeMap::new(),
                     handoff_epoch: 0,
                 }),
@@ -1107,11 +1125,9 @@ pub(crate) struct ScopeLease {
 impl Drop for ScopeLease {
     fn drop(&mut self) {
         if let Some(manager) = self.manager.upgrade() {
-            manager
-                .state
-                .borrow_mut()
-                .active_scope_paths
-                .remove(&self.path);
+            let mut state = manager.state.borrow_mut();
+            state.active_scope_paths.remove(&self.path);
+            state.scope_debug_owners.remove(&self.path);
         }
     }
 }

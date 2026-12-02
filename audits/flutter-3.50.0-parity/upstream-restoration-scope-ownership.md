@@ -22,10 +22,17 @@ pending handoff is rejected, live descendants prevent deletion, and
 reset invalidates an uncommitted replacement. These are supplementary
 native safety controls, not new upstream registrations.
 
-:200 is partial: finalizing while the previous owner is active fails
-and leaves persisted data unchanged. Flutter additionally checks the
-two debug-owner names and a formatted parent identifier; the native
-typed error does not carry those labels. :13 is partial: native writes,
+:200 is a paired difference. Finalizing while the previous owner is
+active fails without a save or a change to the incumbent's data. The
+native diagnostic now returns both optional owner labels and the full
+scope path, even when the replacement used a separately constructed
+handle to the same path. Flutter formats these in a thrown assertion;
+Incular keeps the typed error and exposes the names separately. The
+named claim retains its name through a committed handoff and relocation,
+and release removes it. The data survive shutdown without serializing
+any owner label. The unchanged original and 14 native checks passed.
+
+:13 is partial: native writes,
 overwrite, deletion, absence and persisted null are tested, but the
 raw map format and Flutter diagnostic owner do not match Incular's.
 All 36 focused native cases passed.

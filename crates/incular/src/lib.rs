@@ -264,7 +264,7 @@ pub mod prelude {
         NativeOperationRequest, NativeWindowCommand, OutletAttachError, OutletError, OutletId,
         OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot,
         ProfilerMode, RenderFrameMetrics, Restorable, RestorableWindowFactory, RestorationConfig,
-        RestorationDiagnostics, RestorationHandle, RestorationHandoffError, RestorationMigration,
+        RestorationDiagnostics, RestorationHandle, RestorationHandoffError, RestorationMigration, RestorationOwnershipConflict,
         RestorationRelocationError, RestorationStore, RestorationStoreError, RouteFocusOwner,
         RouteFocusState, RouteOutlet, RouteOutletObservers, RouteTaskBinding, Runtime, RuntimeDiagnostics,
         RuntimeErrorReport, SchedulerCounters, Signal, Task, TaskFailure, TaskHandle, TaskScope,
