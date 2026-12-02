@@ -379,3 +379,105 @@ fn malformed_construction_formats_all_four_complete_assertion_reports() {
         )),
     );
 }
+
+#[test]
+fn custom_framework_handlers_can_consume_or_explicitly_forward_to_a_scoped_presenter() {
+    use std::cell::RefCell;
+
+    use incular_core::FlutterStructuredErrorReporter;
+
+    let structured = Rc::new(RefCell::new(Vec::new()));
+    let fallback = Rc::new(Cell::new(0));
+    let intercepted = Rc::new(Cell::new(0));
+    let report = FlutterErrorDetails::new("layout failed")
+        .library("rendering library")
+        .context(ErrorDescription::new("during layout"));
+    FlutterError::with_error_presenter(
+        {
+            let fallback = fallback.clone();
+            move |_| fallback.set(fallback.get() + 1)
+        },
+        || {
+            FlutterError::with_error_presenter(
+                {
+                    let structured = structured.clone();
+                    let reporter = FlutterStructuredErrorReporter::new();
+                    move |details| {
+                        let event = reporter.event(details);
+                        structured.borrow_mut().push(event);
+                    }
+                },
+                || {
+                    FlutterError::with_error_handler(
+                        {
+                            let intercepted = intercepted.clone();
+                            move |_| intercepted.set(intercepted.get() + 1)
+                        },
+                        || FlutterError::report_error(&report),
+                    );
+                    assert_eq!(intercepted.get(), 1);
+                    assert!(structured.borrow().is_empty());
+                    FlutterError::with_error_handler(
+                        {
+                            let intercepted = intercepted.clone();
+                            move |details| {
+                                intercepted.set(intercepted.get() + 1);
+                                FlutterError::present_error(details);
+                            }
+                        },
+                        || FlutterError::report_error(&report),
+                    );
+                    assert_eq!(intercepted.get(), 2);
+                    assert_eq!(structured.borrow().len(), 1);
+                    assert_eq!(structured.borrow()[0]["errorsSinceReload"], 0);
+                    assert_eq!(fallback.get(), 0);
+                },
+            );
+            FlutterError::report_error(&report);
+            assert_eq!(structured.borrow().len(), 1);
+            assert_eq!(fallback.get(), 1);
+        },
+    );
+}
+
+#[test]
+fn structured_errors_keep_full_diagnostics_and_restart_the_text_sequence_after_reload() {
+    use incular_core::FlutterStructuredErrorReporter;
+
+    let reporter = FlutterStructuredErrorReporter::new();
+    let report = |message: &str, context: &str| {
+        FlutterErrorDetails::new(message)
+            .library("rendering library")
+            .context(ErrorDescription::new(context))
+    };
+    let first = reporter.event(&report("first problem", "during layout"));
+    assert_eq!(
+        first["description"],
+        "Exception caught by rendering library"
+    );
+    assert_eq!(first["children"], serde_json::json!([]));
+    assert!(!first["properties"].as_array().unwrap().is_empty());
+    assert_eq!(first["errorsSinceReload"], 0);
+    let rendered = first["renderedErrorText"].as_str().unwrap();
+    assert!(rendered.starts_with("══╡ EXCEPTION CAUGHT BY RENDERING LIBRARY ╞"));
+    assert!(rendered.contains("during layout"));
+    assert!(rendered.contains("first problem"));
+
+    let second = reporter.event(&report("second problem", "also during layout"));
+    assert_eq!(second["errorsSinceReload"], 1);
+    assert_eq!(
+        second["renderedErrorText"],
+        "Another exception was thrown: second problem"
+    );
+    assert!(!second["properties"].as_array().unwrap().is_empty());
+
+    reporter.reset_error_count();
+    let reloaded = reporter.event(&report("after reload", "during layout"));
+    assert_eq!(reloaded["errorsSinceReload"], 0);
+    assert!(
+        reloaded["renderedErrorText"]
+            .as_str()
+            .unwrap()
+            .starts_with("══╡")
+    );
+}

@@ -1,16 +1,25 @@
 //! Structured framework reports built on the shared diagnostics renderer.
 
-use std::{cell::RefCell, fmt, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    fmt,
+    rc::Rc,
+    thread::LocalKey,
+};
 
 use crate::{
-    DiagnosticLevel, DiagnosticStack, DiagnosticsNode, DiagnosticsProperty, DiagnosticsTreeStyle,
-    StackFrame,
+    DiagnosticLevel, DiagnosticStack, DiagnosticsNode, DiagnosticsProperty,
+    DiagnosticsSerializationOptions, DiagnosticsTreeStyle, StackFrame,
 };
 
 type FrameworkErrorHandler = Rc<dyn Fn(&FlutterErrorDetails)>;
+type ErrorHandlerSlot = LocalKey<RefCell<Option<FrameworkErrorHandler>>>;
 
 thread_local! {
     static FRAMEWORK_ERROR_HANDLER: RefCell<Option<FrameworkErrorHandler>> = const {
+        RefCell::new(None)
+    };
+    static FRAMEWORK_ERROR_PRESENTER: RefCell<Option<FrameworkErrorHandler>> = const {
         RefCell::new(None)
     };
     static FRAMEWORK_ERROR_CONSOLE: RefCell<FlutterErrorConsole> = const {
@@ -18,15 +27,28 @@ thread_local! {
     };
 }
 
-struct RestoreFrameworkErrorHandler(Option<FrameworkErrorHandler>);
+struct RestoreFrameworkErrorHandler {
+    slot: &'static ErrorHandlerSlot,
+    previous: Option<FrameworkErrorHandler>,
+}
 
 impl Drop for RestoreFrameworkErrorHandler {
     fn drop(&mut self) {
-        FRAMEWORK_ERROR_HANDLER.with(|active| {
-            let replaced = active.replace(self.0.take());
+        self.slot.with(|active| {
+            let replaced = active.replace(self.previous.take());
             drop(replaced);
         });
     }
+}
+
+fn with_framework_error_callback<R>(
+    slot: &'static ErrorHandlerSlot,
+    handler: impl Fn(&FlutterErrorDetails) + 'static,
+    operation: impl FnOnce() -> R,
+) -> R {
+    let previous = slot.with(|active| active.replace(Some(Rc::new(handler))));
+    let _restore = RestoreFrameworkErrorHandler { slot, previous };
+    operation()
 }
 
 /// One levelled line or paragraph in a framework error report.
@@ -123,11 +145,23 @@ pub struct FlutterError {
 
 impl FlutterError {
     /// Dispatches a recoverable framework error on the current UI thread.
-    /// Without a scoped handler, the default console reports it.
+    /// Without a scoped handler it goes to [Self::present_error].
     pub fn report_error(details: &FlutterErrorDetails) {
         let handler = FRAMEWORK_ERROR_HANDLER.with(|active| active.borrow().clone());
         if let Some(handler) = handler {
             handler(details);
+        } else {
+            Self::present_error(details);
+        }
+    }
+
+    /// Presents a report without re-entering the error handler. A custom
+    /// handler may forward the report here or consume it without presenting.
+    /// The console is used when no scoped presenter is installed.
+    pub fn present_error(details: &FlutterErrorDetails) {
+        let presenter = FRAMEWORK_ERROR_PRESENTER.with(|active| active.borrow().clone());
+        if let Some(presenter) = presenter {
+            presenter(details);
         } else {
             FRAMEWORK_ERROR_CONSOLE.with(|console| {
                 console.borrow_mut().dump_error(details, false, |line| eprintln!("{line}"));
@@ -142,9 +176,16 @@ impl FlutterError {
         handler: impl Fn(&FlutterErrorDetails) + 'static,
         operation: impl FnOnce() -> R,
     ) -> R {
-        let previous = FRAMEWORK_ERROR_HANDLER.with(|active| active.replace(Some(Rc::new(handler))));
-        let _restore = RestoreFrameworkErrorHandler(previous);
-        operation()
+        with_framework_error_callback(&FRAMEWORK_ERROR_HANDLER, handler, operation)
+    }
+
+    /// Installs a presenter for this UI thread during the operation, without
+    /// changing which errors a custom error handler chooses to present.
+    pub fn with_error_presenter<R>(
+        presenter: impl Fn(&FlutterErrorDetails) + 'static,
+        operation: impl FnOnce() -> R,
+    ) -> R {
+        with_framework_error_callback(&FRAMEWORK_ERROR_PRESENTER, presenter, operation)
     }
 
     #[must_use]
@@ -312,6 +353,54 @@ impl fmt::Display for MalformedFlutterError {
 }
 
 impl std::error::Error for MalformedFlutterError {}
+
+/// Builds structured inspector error events for one host session. The host
+/// owns the transport and resets the sequence when it reloads the application.
+#[derive(Debug, Default)]
+pub struct FlutterStructuredErrorReporter {
+    errors_since_reload: Cell<u64>,
+}
+
+impl FlutterStructuredErrorReporter {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            errors_since_reload: Cell::new(0),
+        }
+    }
+
+    pub fn reset_error_count(&self) {
+        self.errors_since_reload.set(0);
+    }
+
+    /// Serializes the report, retaining diagnostic properties and its
+    /// sequence number. Only the first error includes a full rendered message.
+    #[must_use]
+    pub fn event(&self, details: &FlutterErrorDetails) -> serde_json::Map<String, serde_json::Value> {
+        let diagnostics = details.to_diagnostics_node();
+        let index = self.errors_since_reload.get();
+        self.errors_since_reload.set(index.saturating_add(1));
+        let mut json = diagnostics.to_json(
+            DiagnosticsSerializationOptions {
+                include_properties: true,
+                subtree_depth: 5,
+                ..Default::default()
+            },
+            &(),
+        );
+        let rendered = if index == 0 {
+            diagnostics
+                .to_string_deep_with_widths(DiagnosticLevel::Info, 100, 100)
+                .trim_end()
+                .to_owned()
+        } else {
+            format!("Another exception was thrown: {}", details.summary())
+        };
+        json.insert("errorsSinceReload".into(), index.into());
+        json.insert("renderedErrorText".into(), rendered.into());
+        json
+    }
+}
 
 /// Context for a message reported by the framework. The supporting
 /// diagnostics are collected only for the full report.

@@ -78,7 +78,7 @@ pub use context::{BuildContext, ConsumerId, ContextGuard, DependencySnapshot};
 pub use float_color::{ColorSpace, FloatColor};
 pub use framework_errors::{
     ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorConsole, FlutterErrorDetails,
-    MalformedFlutterError, MalformedFlutterErrorKind,
+    FlutterStructuredErrorReporter, MalformedFlutterError, MalformedFlutterErrorKind,
 };
 pub use geometry::{
     ChangeImpact, Color, DirtyFlags, HslColor, HsvColor, Invalidation, Lerp, Offset, Rect, Size,

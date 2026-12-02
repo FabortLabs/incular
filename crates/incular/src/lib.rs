@@ -15,8 +15,8 @@ pub use incular_core::time;
 pub mod foundation {
     pub use incular_core::{
         Category, DebugPrintBuffer, DocumentationIcon, ErrorDescription, ErrorDiagnostic,
-        FlutterError, FlutterErrorConsole, FlutterErrorDetails, MalformedFlutterError,
-        MalformedFlutterErrorKind, Summary, debug_print_current_stack,
+        FlutterError, FlutterErrorConsole, FlutterErrorDetails, FlutterStructuredErrorReporter,
+        MalformedFlutterError, MalformedFlutterErrorKind, Summary, debug_print_current_stack,
     };
 }
 pub use incular_gestures as gestures;

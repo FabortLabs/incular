@@ -8762,3 +8762,5 @@ packages/flutter/test/widgets/semantics_refactor_regression_test.dart	9	finder d
 packages/flutter/test/widgets/semantics_traversal_test.dart	23	description	paired-match	upstream-semantics-lifecycle-and-order.md
 packages/flutter/test/widgets/run_app_test.dart	9	runApp inside onPressed does not throw	paired-mismatch	upstream-application-root-scheduling.md
 packages/flutter/test/widgets/run_app_async_test.dart	44	WidgetBinding build rendering tree and warm up frame back to back	paired-mismatch	upstream-application-root-scheduling.md
+packages/flutter/test/widgets/widget_inspector_structure_error_test.dart	20	ext.flutter.inspector.structuredErrors - custom FlutterError.onError	paired-mismatch	upstream-structured-error-presentation.md
+packages/flutter/test/widgets/widget_inspector_test.dart	5789	ext.flutter.inspector.structuredErrors	paired-mismatch	upstream-structured-error-presentation.md
