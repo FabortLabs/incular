@@ -25,3 +25,21 @@ pending while pausing one root. The other root remains eligible, and
 the paused root catches up on resume instead of repeatedly waking the
 host while unable to draw. The preexisting native lifecycle controls
 are separate from the exact Flutter compatibility channel.
+
+## Startup frame admission
+
+Both pinned originals passed: `binding_cannot_schedule_frame_test.dart:11`
+and `binding_frame_scheduling_test.dart:13`. In Flutter the binding exists
+before a root is attached; resume and acquired semantics alone do
+not register engine frame callbacks or request a frame. Attaching the
+first widget installs the callbacks and schedules work.
+
+Native construction is atomic with root attachment, so first-frame demand
+is already present. It does not execute callbacks early. A detached
+native view retains semantic demand without admitting a frame or
+publishing semantics. The real resumed channel enables the first frame,
+which executes a queued callback once at its actual frame timestamp and
+publishes the root label. An ordinary mounted root also runs no callback
+until the host admits its first frame. These are paired differences
+in attachment and host callback wiring, not missing draw checks. All
+eight native lifecycle tests passed.

@@ -200,3 +200,32 @@ fn pressed_mouse_motion_still_hit_tests_at_the_new_position() {
     );
     assert_eq!(calls.get(), 2);
 }
+
+#[test]
+fn hit_result_and_retained_target_have_single_line_diagnostics() {
+    use incular_config::TextDirection;
+    use incular_widgets::{Center, Text, Widget};
+
+    let text =
+        Widget::from(Text::new("Hello").text_direction(TextDirection::Ltr)).with_key("label");
+    let mut runtime = Runtime::new(Center::new(text).into()).unwrap();
+    runtime.run_frame(Constraints::tight(VIEW)).unwrap();
+    let tree = runtime.tree();
+    let label = tree.element_with_key(&"label".into()).unwrap();
+    let exact_render = tree.render_id(label).unwrap();
+
+    // Unlike Flutter's binding result, an Incular contact stores no
+    // synthetic host entry when it misses the painted content.
+    let corner = tree.pointer_hit_test(Offset::ZERO);
+    assert_eq!(corner.target(), None);
+    let hit = tree.pointer_hit_test(ORIGIN);
+    assert_eq!(hit.target(), Some(exact_render));
+    assert_eq!(hit.target(), tree.hit_test(ORIGIN));
+
+    let entry = format!("{exact_render:?}");
+    let result = format!("{hit:?}");
+    for line in [format!("{corner:?}"), entry.clone(), result.clone()] {
+        assert_eq!(line.lines().count(), 1, "{line:?}");
+    }
+    assert!(result.contains(&entry));
+}

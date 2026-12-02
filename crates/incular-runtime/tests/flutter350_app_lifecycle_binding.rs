@@ -239,3 +239,80 @@ fn lifecycle_registration_during_delivery_starts_with_the_next_state() {
     drop(runtime);
     assert!(observers.observe(|_| {}).is_none());
 }
+
+#[test]
+fn detached_initial_view_keeps_semantics_demand_until_the_first_ready_frame() {
+    use incular_widgets::{Placeholder, Semantics};
+
+    let mut runtime =
+        Runtime::new(Semantics::new(Placeholder::new()).label("root").into()).unwrap();
+    assert!(
+        runtime.tree().root().is_some(),
+        "native construction attaches the root"
+    );
+    deliver(&mut runtime, Detached);
+    runtime.set_platform_semantics_enabled(false);
+    assert!(!runtime.semantics_enabled());
+    let _acquired = runtime.ensure_semantics();
+    assert!(runtime.semantics_enabled());
+    assert!(!runtime.frames_enabled());
+    assert!(!runtime.frame_requested());
+    assert!(!has_scheduled_frame());
+    assert!(runtime.tree().semantics().iter().next().is_none());
+
+    let frames = Rc::new(RefCell::new(Vec::new()));
+    add_post_frame_callback({
+        let frames = frames.clone();
+        move |now| frames.borrow_mut().push(now)
+    });
+    assert!(frames.borrow().is_empty());
+    assert!(!runtime.frame_requested());
+    deliver(&mut runtime, Resumed);
+    assert!(runtime.frames_enabled());
+    assert!(runtime.frame_requested());
+    assert!(has_scheduled_frame());
+    assert!(frames.borrow().is_empty());
+
+    let now = Instant::now();
+    pump(&mut runtime, now);
+    assert_eq!(*frames.borrow(), [now]);
+    assert!(
+        runtime
+            .tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some("root"))
+    );
+    assert!(!runtime.frame_requested());
+    assert!(!has_scheduled_frame());
+}
+
+#[test]
+fn constructing_a_root_does_not_run_callbacks_before_host_admits_the_first_frame() {
+    let mut runtime = fixture();
+    assert!(
+        runtime.tree().root().is_some(),
+        "native runtime is already attached"
+    );
+    assert!(
+        runtime.frame_requested(),
+        "native root holds first-frame demand"
+    );
+    assert!(
+        !has_scheduled_frame(),
+        "constructing the native runtime does not schedule a global callback"
+    );
+
+    let frames = Rc::new(RefCell::new(Vec::new()));
+    add_post_frame_callback({
+        let frames = frames.clone();
+        move |now| frames.borrow_mut().push(now)
+    });
+    deliver(&mut runtime, Resumed);
+    assert!(frames.borrow().is_empty());
+    let now = Instant::now();
+    pump(&mut runtime, now);
+    assert_eq!(*frames.borrow(), [now]);
+    assert!(!has_scheduled_frame());
+    assert!(!runtime.frame_requested());
+}

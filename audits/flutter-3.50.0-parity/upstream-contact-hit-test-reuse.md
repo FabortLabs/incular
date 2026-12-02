@@ -20,5 +20,12 @@ remains supported.
 The exact hit-count cases now take one hit each. Additional native checks
 cover invalidation across a frame and fresh hit testing during mouse drags.
 Focused hover, cursor, list, tap-region, mobile touch focus and window chrome
-regressions passed. The separate one-line result/entry description
-registration remains unverified.
+regressions passed.
+
+The separate one-line result/entry description (:11) passed on pinned
+Flutter. The mounted native scene is the same centered LTR text. At
+the view's origin Incular reports no target, rather than returning the
+binding's synthetic view/dispatcher entries. At the center the real
+retained text is hit; both the result and its target format on one line
+and the target's ID appears in the result. This is a paired difference
+in the path contents; all six native input checks passed.
