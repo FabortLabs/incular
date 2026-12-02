@@ -7289,13 +7289,13 @@ packages/flutter/test/widgets/single_child_scroll_view_test.dart	975	not in view
 packages/flutter/test/widgets/single_child_scroll_view_test.dart	990	in view in inner and outer	paired-match	upstream-single-child-scroll-reveal.md#nested-show-on-screen
 packages/flutter/test/widgets/single_child_scroll_view_test.dart	1005	inner shown in outer, but item not visible	paired-match	upstream-single-child-scroll-reveal.md#nested-show-on-screen
 packages/flutter/test/widgets/single_child_scroll_view_test.dart	1020	inner half shown in outer, item only visible in inner	paired-match	upstream-single-child-scroll-reveal.md#nested-show-on-screen
-packages/flutter/test/widgets/media_query_test.dart	149	MediaQueryData.fromView is sane	partial-match	upstream-media-query-display-metadata.md
+packages/flutter/test/widgets/media_query_test.dart	149	MediaQueryData.fromView is sane	paired-match	upstream-media-query-display-metadata.md
 packages/flutter/test/widgets/media_query_test.dart	588	MediaQueryData.copyWith defaults to source	paired-match	upstream-media-query-display-metadata.md
 packages/flutter/test/widgets/media_query_test.dart	613	MediaQuery.copyWith copies specified values	paired-match	upstream-media-query-display-metadata.md
 packages/flutter/test/widgets/media_query_test.dart	677	MediaQueryData.applyDisplayCornerRadii applies specified display corner radii	paired-match	upstream-media-query-display-metadata.md
 packages/flutter/test/widgets/media_query_test.dart	1685	MediaQueryData.gestureSettings is set from view.gestureSettings	paired-match	upstream-media-query-display-metadata.md
-packages/flutter/test/widgets/media_query_test.dart	169	MediaQueryData.fromView uses platformData if provided	partial-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings
-packages/flutter/test/widgets/media_query_test.dart	222	MediaQueryData.fromView uses data from platformDispatcher if no platformData is provided	partial-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings
+packages/flutter/test/widgets/media_query_test.dart	169	MediaQueryData.fromView uses platformData if provided	paired-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings
+packages/flutter/test/widgets/media_query_test.dart	222	MediaQueryData.fromView uses data from platformDispatcher if no platformData is provided	paired-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings
 packages/flutter/test/widgets/media_query_test.dart	281	MediaQuery.fromView injects a new MediaQuery with data from view, preserving platform-specific data	paired-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings
 packages/flutter/test/widgets/media_query_test.dart	351	MediaQuery.fromView injects a new MediaQuery with data from view when no surrounding MediaQuery exists	paired-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings
 packages/flutter/test/widgets/media_query_test.dart	1446	MediaQuery.fromView creates a MediaQuery	paired-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings

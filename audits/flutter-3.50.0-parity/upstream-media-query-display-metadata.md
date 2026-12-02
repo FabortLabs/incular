@@ -16,11 +16,11 @@ pixels at device ratio 3.
 Rust snapshot cloning and struct updates cover the default-copy
 and specified-copy cases. Values from Flutter's fixture, including
 3.14 by 2.72 and the distinct insets, are checked individually.
-The default direct from-view case is partial: native verifies size,
+The default direct from-view case verifies size,
 scale, all default flags represented by the snapshot, absent display
-corners, empty display features and a one-line debug view. Raw native
-environment snapshots are structurally comparable, but do not expose
-Dart's hashCode contract. All twelve focused native tests passed.
+corners, empty display features and a one-line debug view. A clone of
+the direct snapshot now hashes identically before and after changing an
+independent copy. All twelve earlier focused native tests passed.
 
 ## Platform preferences, text scalers, and gesture settings
 
@@ -30,9 +30,8 @@ dimensions, padding, insets, gestures, features and corners even
 when every parent value conflicts. Parent data supplies platform
 preferences and a linear text scaler; without it, the view supplies
 the settings and a system scaler. Mounted and direct projections
-agree. The two direct projection registrations at 169 and 222 are
-partial because their full-data hashCode assertion has no native
-snapshot API.
+agree. On each side, a snapshot now hashes identically to its own copy,
+for the default view and for both platform preference sources.
 
 The scoped flags for disabling animations and reducing motion now
 update their own subscribers independently. A host that only
@@ -41,6 +40,17 @@ behavior. Equal touch slop values compare and hash alike, including
 both signed encodings of zero; different fixture values give
 different hashes. All fifteen focused native metadata, view and
 lookup tests passed.
+
+## Structural snapshot hashing
+
+All three unchanged originals (:149, :169, and :222) and seventeen
+focused native metadata, view, and text-scaler checks passed. Incular
+hashes the complete current snapshot without allocating or changing
+inherited update behavior. Equal positive- and negative-zero values
+produce the same hash in viewport dimensions, insets, fold geometry,
+corner radii, gesture slop and optional text spacing. The comparison
+checks the equality contract, not identical Dart and Rust hash numbers
+or a stable hash value to serialize.
 
 ## Legacy window projection and dimension isolation
 

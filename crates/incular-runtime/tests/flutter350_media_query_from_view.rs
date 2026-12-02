@@ -2,7 +2,11 @@ use incular_config::{Brightness, Constraints, EdgeInsets, NavigationMode, Runtim
 use incular_core::Size;
 use incular_runtime::Runtime;
 use incular_widgets::{Builder, MediaQuery, SizedBox, ViewController, ViewId, ViewMetrics, Widget};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
+    rc::Rc,
+};
 
 type Reads = Rc<RefCell<Vec<RuntimeEnvironment>>>;
 
@@ -306,6 +310,9 @@ fn a_mounted_from_view_merges_platform_preferences_without_overriding_view_metri
 
         let raw = MediaQuery::data_from_view(&view, overridden.then_some(&platform));
         assert_eq!(data, raw, "mounted and direct view projections match");
+        let hasher = BuildHasherDefault::<DefaultHasher>::default();
+        assert_eq!(hasher.hash_one(&data), hasher.hash_one(&raw));
+        assert_eq!(hasher.hash_one(&raw), hasher.hash_one(raw.clone()));
         assert!(!format!("{data:?}").contains('\n'));
         assert_eq!(data, data.clone());
         assert_eq!(data.brightness, Brightness::Dark);

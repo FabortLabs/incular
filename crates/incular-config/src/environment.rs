@@ -4,6 +4,8 @@
 //! details. `incular-runtime` owns their current value and invalidation; native
 //! adapters only normalize platform data into this snapshot.
 
+use std::hash::{Hash, Hasher};
+
 use crate::{ApplicationDefaults, EdgeInsets, LocaleResolver, TextDirection};
 use icu_locale::Locale;
 pub use incular_core::DeviceGestureSettings;
@@ -193,7 +195,7 @@ impl ContentSensitivity {
 }
 
 /// Stable pointer/input capabilities reported by a platform adapter.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct InputCapabilities {
     pub mouse: bool,
     pub touch: bool,
@@ -389,6 +391,117 @@ impl Default for RuntimeEnvironment {
             window_focused: false,
             window_occluded: false,
         }
+    }
+}
+
+impl Hash for RuntimeEnvironment {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Environment equality is value equality. In particular, the two
+        // signs of zero must hash alike whether on their own or in geometry.
+        let Self {
+            viewport,
+            physical_width,
+            physical_height,
+            scale_factor,
+            brightness,
+            text_scale,
+            safe_insets,
+            view_padding,
+            view_insets,
+            locales,
+            text_direction,
+            reduced_motion,
+            disable_animations,
+            high_contrast,
+            system_gesture_insets,
+            display_features,
+            display_corner_radii,
+            always_use_24_hour_format,
+            accessible_navigation,
+            invert_colors,
+            on_off_switch_labels,
+            bold_text,
+            supports_announce,
+            navigation_mode,
+            supports_showing_system_context_menu,
+            line_height_scale_factor_override,
+            letter_spacing_override,
+            word_spacing_override,
+            paragraph_spacing_override,
+            input,
+            gesture_settings,
+            window_focused,
+            window_occluded,
+        } = self;
+
+        let f32_bits = |value: f32| if value == 0. { 0 } else { value.to_bits() };
+        let size_bits = |value: Size| [value.width, value.height].map(f32_bits);
+        let inset_bits =
+            |value: EdgeInsets| [value.left, value.top, value.right, value.bottom].map(f32_bits);
+        size_bits(*viewport).hash(state);
+        physical_width.hash(state);
+        physical_height.hash(state);
+        let scale_bits = if *scale_factor == 0. {
+            0
+        } else {
+            scale_factor.to_bits()
+        };
+        scale_bits.hash(state);
+        brightness.hash(state);
+        f32_bits(*text_scale).hash(state);
+        for insets in [
+            safe_insets,
+            view_padding,
+            view_insets,
+            system_gesture_insets,
+        ] {
+            inset_bits(*insets).hash(state);
+        }
+        locales.hash(state);
+        text_direction.hash(state);
+        reduced_motion.hash(state);
+        disable_animations.hash(state);
+        high_contrast.hash(state);
+        display_features.len().hash(state);
+        for feature in display_features {
+            [feature.bounds.origin.x, feature.bounds.origin.y]
+                .map(f32_bits)
+                .hash(state);
+            size_bits(feature.bounds.size).hash(state);
+            feature.kind.hash(state);
+            feature.state.hash(state);
+        }
+        display_corner_radii
+            .map(|radii| {
+                [
+                    radii.top_left,
+                    radii.top_right,
+                    radii.bottom_left,
+                    radii.bottom_right,
+                ]
+                .map(size_bits)
+            })
+            .hash(state);
+        always_use_24_hour_format.hash(state);
+        accessible_navigation.hash(state);
+        invert_colors.hash(state);
+        on_off_switch_labels.hash(state);
+        bold_text.hash(state);
+        supports_announce.hash(state);
+        navigation_mode.hash(state);
+        supports_showing_system_context_menu.hash(state);
+        for spacing in [
+            line_height_scale_factor_override,
+            letter_spacing_override,
+            word_spacing_override,
+            paragraph_spacing_override,
+        ] {
+            spacing.map(f32_bits).hash(state);
+        }
+        input.hash(state);
+        gesture_settings.hash(state);
+        window_focused.hash(state);
+        window_occluded.hash(state);
     }
 }
 

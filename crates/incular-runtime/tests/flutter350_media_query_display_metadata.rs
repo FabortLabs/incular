@@ -1,12 +1,16 @@
 //! MediaQuery's view metadata is immutable and its aspects are isolated.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
+    rc::Rc,
+};
 
 use incular_config::{
     Brightness, Constraints, DeviceGestureSettings, DisplayCornerRadii, DisplayFeature,
     DisplayFeatureState, DisplayFeatureType, EdgeInsets, NavigationMode, RuntimeEnvironment,
 };
-use incular_core::{Color, Rect, Size};
+use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::PaintCommand;
 use incular_runtime::Runtime;
 use incular_widgets::{
@@ -44,6 +48,53 @@ fn changed_data(source: &RuntimeEnvironment) -> RuntimeEnvironment {
 
 fn radii(value: f32) -> DisplayCornerRadii {
     DisplayCornerRadii::all(Size::new(value, value))
+}
+
+fn digest(value: &RuntimeEnvironment) -> u64 {
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
+}
+
+#[test]
+fn equal_environment_snapshots_hash_identically_with_both_signs_of_zero() {
+    let snapshot = |zero: f32| {
+        let size = Size {
+            width: zero,
+            height: 12.,
+        };
+        let inset = EdgeInsets {
+            left: zero,
+            ..EdgeInsets::ZERO
+        };
+        RuntimeEnvironment {
+            viewport: size,
+            scale_factor: f64::from(zero),
+            text_scale: zero,
+            safe_insets: inset,
+            view_padding: inset,
+            view_insets: inset,
+            system_gesture_insets: inset,
+            display_features: vec![DisplayFeature {
+                bounds: Rect {
+                    origin: Offset::new(zero, zero),
+                    size,
+                },
+                kind: DisplayFeatureType::Cutout,
+                state: DisplayFeatureState::Unknown,
+            }],
+            display_corner_radii: Some(DisplayCornerRadii::all(size)),
+            gesture_settings: DeviceGestureSettings::new(Some(zero)),
+            line_height_scale_factor_override: Some(zero),
+            letter_spacing_override: Some(zero),
+            word_spacing_override: Some(zero),
+            paragraph_spacing_override: Some(zero),
+            ..RuntimeEnvironment::default()
+        }
+    };
+    let positive = snapshot(0.);
+    let negative = snapshot(-0.);
+    assert_eq!(positive, negative);
+    assert_eq!(digest(&positive), digest(&negative));
+    assert_eq!(digest(&positive), digest(&positive.clone()));
 }
 
 #[test]
@@ -184,6 +235,7 @@ fn view_metadata_defaults_and_snapshot_replacements_preserve_the_other_fields() 
 
     let copy = default.clone();
     assert_eq!(copy, default);
+    assert_eq!(digest(&copy), digest(&default));
     let changed = changed_data(&copy);
     assert_eq!(changed.viewport, Size::new(3.14, 2.72));
     assert_eq!((changed.scale_factor, changed.text_scale), (1.41, 1.23));
@@ -207,6 +259,7 @@ fn view_metadata_defaults_and_snapshot_replacements_preserve_the_other_fields() 
     );
     assert!(changed.display_corner_radii.is_none());
     assert_eq!(copy, default, "the original is unchanged by replacements");
+    assert_eq!(digest(&copy), digest(&default));
 }
 
 #[test]
