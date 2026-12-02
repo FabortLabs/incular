@@ -8395,3 +8395,7 @@ packages/flutter/test/widgets/parent_data_test.dart	51	ParentDataWidget control 
 packages/flutter/test/widgets/parent_data_test.dart	373	ParentDataWidget interacts with global keys	paired-match	upstream-stack-parent-data.md
 packages/flutter/test/widgets/parent_data_test.dart	291	ParentDataWidget conflicting data	paired-mismatch	upstream-stack-parent-data.md#incorrect-parenting-and-competing-writers
 packages/flutter/test/widgets/parent_data_test.dart	425	Parent data invalid ancestor	paired-mismatch	upstream-stack-parent-data.md#incorrect-parenting-and-competing-writers
+packages/flutter/test/widgets/build_context_test.dart	9	StatefulWidget BuildContext.mounted	paired-mismatch	upstream-build-context-lifetime.md
+packages/flutter/test/widgets/build_context_test.dart	23	StatelessWidget BuildContext.mounted	paired-mismatch	upstream-build-context-lifetime.md
+packages/flutter/test/widgets/disposable_build_context_test.dart	10	DisposableBuildContext asserts on disposed state	partial-match	upstream-build-context-lifetime.md
+packages/flutter/test/widgets/disposable_build_context_test.dart	33	DisposableBuildContext dispatches memory events	reference-ran-incular-open	upstream-build-context-lifetime.md
