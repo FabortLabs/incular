@@ -73,5 +73,33 @@ change. The Incular wgpu test uses the production device-space
 backdrop matrix and the embedded linear resample shader. Actual
 offscreen readback through surfaceless GL verifies the same two focal
 pixels. That test isolates the GPU resample pass rather than the complete
-native view. The original magnifier golden (:45), including its shadow,
-opacity, and full native clip composition, remains open.
+native view.
+
+## Styled RawMagnifier golden
+
+Pinned widgets/magnifier_test.dart:45 ran unmodified twice, first to
+capture widgets.magnifier.styled.png and then to verify it. Its 800 x 600
+logical scene is captured at 3x. Incular's mounted wgpu readback initially
+ignored magnification under 0.5 opacity: the lens's bright blue region
+stayed at 255 instead of showing black over blue.
+
+A lone backdrop stage now reads the scene before compositing with its
+enclosing opacity instead of sampling an empty texture. RawMagnifier
+also uses Flutter's High cubic matrix sampling. The per-tree shadow
+debug switch now applies to ShapeDecoration, as it already did for
+BoxDecoration. The golden comparison uses the same shadow setting as
+AutomatedTestWidgetsFlutterBinding, retaining spread and offset without
+blur; a separate mounted check toggles this switch and restores live
+blur without remounting the decoration's child.
+
+The original box, opaque background, and exterior shadow geometry and
+colors match exactly outside the unrelated TestWidgetsApp debug banner.
+Remaining differences in the lens are 67,504 samples with at most one
+blue channel byte; red, green and alpha match everywhere compared.
+The Flutter host banner accounts for 7,632 excluded corner pixels.
+This is a paired raster difference, not a byte-identical golden. The
+opacity fast path covers a lone backdrop, not an arbitrary group with
+additional painted children.
+
+Seven focused wgpu readback cases and seventeen focused widget checks
+passed.

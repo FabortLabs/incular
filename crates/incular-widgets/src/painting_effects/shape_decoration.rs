@@ -633,10 +633,19 @@ impl From<DecoratedShapeBox> for Widget {
             // Fill the stack at the child's final size; paint layers have no
             // input surface. The outer decoration supplies the shape hit
             // only when the real child does not accept the point.
-            let painted = LayoutBuilder::new(move |_, constraints| {
+            let painted = LayoutBuilder::new(move |context, constraints| {
                 let size = constraints.biggest();
+                let disable_shadow_blur = cfg!(debug_assertions)
+                    && !decoration.shadows.is_empty()
+                    && context
+                        .depend_on::<super::DebugDisableBoxShadowBlur>()
+                        .is_some_and(|setting| setting.0);
                 let mut layers: Vec<Widget> = Vec::with_capacity(decoration.shadows.len() + 3);
                 layers.extend(decoration.shadows.iter().map(|shadow| {
+                    if disable_shadow_blur {
+                        return CustomPaint::new(size, decoration.paint_shadow(size, shadow, direction))
+                            .into();
+                    }
                     super::box_shadow_values::styled_shadow(size, shadow, None, |paint| {
                         decoration.paint_shadow(size, paint, direction)
                     })

@@ -8652,3 +8652,4 @@ packages/flutter/test/widgets/widget_inspector_test.dart	6310	debugIsWidgetLocal
 packages/flutter/test/widgets/app_navigator_key_test.dart	16	WidgetsApp.navigatorKey	paired-match	upstream-widgets-app-navigator-key.md
 packages/flutter/test/widgets/inherited_dependencies_test.dart	10	InheritedWidget dependencies show up in diagnostic properties	paired-mismatch	upstream-inherited-diagnostics.md
 packages/flutter/test/widgets/list_view_misc_test.dart	136	SliverBlockChildListDelegate.estimateMaxScrollOffset hits end	paired-match	upstream-sliver-list-end-estimate.md
+packages/flutter/test/widgets/magnifier_test.dart	45	should render with correct focal point and decoration	paired-mismatch	upstream-editable-magnifier.md#styled-rawmagnifier-golden

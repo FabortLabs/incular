@@ -298,3 +298,41 @@ fn separately_constructed_shape_decorations_have_value_equality_and_matching_has
     assert!(custom == custom.clone());
     assert!(custom != ShapeDecoration::new(LoggingBorder(Calls::default())));
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn debug_shadow_override_leaves_the_spread_shape_and_can_restore_live_blur() {
+    use incular_widgets::BoxShadow;
+
+    let shape = ShapeDecoration {
+        shadows: vec![BoxShadow::new(RED, Offset::new(5., 5.), 10., 10.)],
+        ..ShapeDecoration::new(RoundedRectangleBorder::default())
+    };
+    let child = Widget::from(SizedBox::square(100.)).with_key("shadow child");
+    let mut tree = WidgetTree::new();
+    tree.mount(DecoratedShapeBox::new(shape, child).into()).unwrap();
+    let constraints = Constraints::loose(Size::new(120., 120.));
+    tree.layout(constraints).unwrap();
+    let child = tree.element_with_key(&"shadow child".into()).unwrap();
+    let bounding_box = tree.element_bounds(child).unwrap();
+
+    for disable in [false, true, false] {
+        tree.set_debug_disable_box_shadow_blur(disable);
+        tree.layout(constraints).unwrap();
+        tree.update_compositor(incular_core::time::Instant::now()).unwrap();
+        let list = tree.paint();
+        let has_blur = list.commands().iter().any(|item| matches!(item, PaintCommand::PushBlur { .. }));
+        assert_eq!(has_blur, !disable);
+        assert_eq!(tree.element_with_key(&"shadow child".into()), Some(child));
+        assert_eq!(tree.element_bounds(child), Some(bounding_box));
+        if disable {
+            let spread = Rect::from_origin_size(Offset::new(-5., -5.), Size::new(120., 120.));
+            assert!(list.commands().iter().any(|item| match item {
+                PaintCommand::Rect { color, rect, .. } => *color == RED && *rect == spread,
+                PaintCommand::FillPath { brush: Brush::Solid(color), path, .. } =>
+                    *color == RED && path.bounds() == Some(spread),
+                _ => false,
+            }));
+        }
+    }
+}

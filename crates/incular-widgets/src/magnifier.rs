@@ -11,7 +11,7 @@ use std::{cell::{Cell, RefCell}, rc::Rc, sync::Arc};
 
 use incular_config::{Alignment, Clip};
 use incular_core::{Offset, Rect, Size, Transform};
-use incular_rendering::Path;
+use incular_rendering::{FilterQuality, ImageFilter, Path};
 
 use crate::{
     BackdropFilter, BoxShadow, ClipPath, DecoratedShapeBox, IgnorePointer, Opacity,
@@ -532,11 +532,16 @@ impl From<RawMagnifier> for Widget {
             None => SizedBox::from_size(size),
         };
         // The magnified image, clipped to the shape's outer path.
+        let filter = ImageFilter::matrix_with_quality(
+            value.backdrop_transform(Offset::ZERO),
+            FilterQuality::High,
+        );
         let magnified = ClipPath::new(
             Arc::new(decoration.shape.outer_path(bounds)),
             Opacity::new(
                 decoration.opacity,
-                BackdropFilter::matrix(value.backdrop_transform(Offset::ZERO), lens),
+                BackdropFilter::image_filter(filter, lens)
+                    .expect("an affine sampled backdrop filter is supported"),
             ),
         );
         // The styling comes after the backdrop filter so that the magnifier

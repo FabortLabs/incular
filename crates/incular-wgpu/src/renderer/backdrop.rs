@@ -215,7 +215,7 @@ impl WgpuRenderer {
             DrawBatch::Filtered {
                 clip: parent_clip,
                 layer,
-                instance: composite_instance(placed, target, scale, 1.),
+                instance: composite_instance(placed, target, scale, self.content_opacity),
             },
         ])
     }

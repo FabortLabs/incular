@@ -621,7 +621,7 @@ impl WgpuRenderer {
                         continue;
                     }
                     if opacity_folds_into_content(&commands[start..end]) {
-                        // A lone image fades in its own draw: no layer texture.
+                        // A lone source fades in its own draw: no layer texture.
                         self.counters.opacity_content_folds += 1;
                         let inherited = self.content_opacity;
                         self.content_opacity = inherited * normalized;

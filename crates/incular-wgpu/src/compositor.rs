@@ -46,18 +46,24 @@ pub(crate) fn find_clip_end(
     Err(RendererError::UnbalancedClipStack)
 }
 
-/// Whether an opacity layer over `commands` can fade its content directly
-/// instead of isolating it in a texture: the content is exactly one image,
-/// under any transforms and clips and inside any further opacity layers. One
-/// image quad covers each pixel once, so scaling its alpha by the layer
-/// opacity yields the pixels the isolated group would composite, without a
-/// layer-sized texture and its render pass. (Impeller and Skia collapse the
-/// same case.) Anything that can overlap itself keeps its isolated group.
+/// Whether a single source can be faded in its own draw instead of
+/// allocating an isolated opacity target. A backdrop with no painted
+/// child needs this path to see the already-painted destination.
 pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
-    let mut images = 0_usize;
+    let mut sources = 0_usize;
+    let mut backdrop_open = false;
     for command in commands {
         match command {
-            PaintCommand::Image { .. } => images += 1,
+            PaintCommand::Image { .. } => sources += 1,
+            PaintCommand::PushBackdropFilter {
+                enabled: true,
+                blend_mode: incular_painting::BlendMode::SrcOver,
+                ..
+            } if !backdrop_open => {
+                backdrop_open = true;
+                sources += 1;
+            }
+            PaintCommand::PopEffect if backdrop_open => backdrop_open = false,
             PaintCommand::PushTransform { .. }
             | PaintCommand::PopTransform
             | PaintCommand::PushClip { .. }
@@ -69,8 +75,11 @@ pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
             | PaintCommand::PopOpacity => {}
             _ => return false,
         }
+        if sources > 1 {
+            return false;
+        }
     }
-    images == 1
+    sources == 1 && !backdrop_open
 }
 
 pub(crate) fn find_effect_end(
