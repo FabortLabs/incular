@@ -11,7 +11,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
-    cell::RefCell,
+    cell::{Cell, RefCell},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -1353,6 +1353,77 @@ enum RestorableScopeUpdate {
     Restored,
 }
 
+/// A binding's dependency effects can run before a parent's restored value
+/// changes which scope is actually inherited by the child. Do not commit
+/// a descendant's provisional scope in that interval.
+#[derive(Default)]
+struct AmbientRestoreOrder {
+    parent: RefCell<Option<Weak<Self>>>,
+    changes: incular_core::reactivity::DependencySource,
+    epoch: Cell<u64>,
+    pending: RefCell<Option<AmbientRestoreCandidate>>,
+    descendant_waiting: Cell<bool>,
+}
+
+struct AmbientRestoreCandidate {
+    scope: Option<RestorationScope>,
+    ancestors: Vec<(Weak<AmbientRestoreOrder>, u64)>,
+}
+
+impl AmbientRestoreOrder {
+    fn capture(
+        self: &Rc<Self>,
+        context: &incular_widgets::BuildContext<'_>,
+    ) -> AmbientRestoreCandidate {
+        let mut parent = context.depend_on::<Rc<Self>>();
+        self.parent.replace(parent.as_ref().map(Rc::downgrade));
+        let mut ancestors = Vec::new();
+        while let Some(ancestor) = parent {
+            let weak = Rc::downgrade(&ancestor);
+            if Rc::ptr_eq(self, &ancestor)
+                || ancestors.iter().any(|(seen, _)| Weak::ptr_eq(seen, &weak))
+            {
+                break;
+            }
+            ancestor.changes.track();
+            ancestors.push((weak, ancestor.epoch.get()));
+            parent = ancestor.parent.borrow().as_ref().and_then(Weak::upgrade);
+        }
+        AmbientRestoreCandidate {
+            scope: incular_widgets::current_restoration_scope(context),
+            ancestors,
+        }
+    }
+
+    fn finish(&self, changed: bool) {
+        let wake_descendants = self.descendant_waiting.replace(false);
+        if changed || wake_descendants {
+            self.epoch.set(self.epoch.get().wrapping_add(1));
+            self.changes.notify();
+        }
+    }
+}
+
+impl AmbientRestoreCandidate {
+    fn is_current(&self) -> bool {
+        self.ancestors.iter().all(|(ancestor, epoch)| {
+            let Some(ancestor) = ancestor.upgrade() else {
+                return false;
+            };
+            if ancestor.epoch.get() != *epoch {
+                return false;
+            }
+            if ancestor.pending.borrow().is_some() {
+                // A reordered callback may reach its child first. The parent
+                // will wake it even if its stored value ultimately agrees.
+                ancestor.descendant_waiting.set(true);
+                return false;
+            }
+            true
+        })
+    }
+}
+
 impl<T> Restorable<T>
 where
     T: Clone + PartialEq + Serialize + DeserializeOwned + 'static,
@@ -1440,9 +1511,12 @@ where
             if matches!(mode, RestorableScopeChange::Restore)
                 && let Some(value) = Self::read(&scope, &key)
             {
-                self.signal.set(value);
-                return RestorableScopeUpdate::Restored;
-            } else if enabled && let Ok(value) = serde_json::to_value(self.get()) {
+                return if self.signal.set(value) {
+                    RestorableScopeUpdate::Restored
+                } else {
+                    RestorableScopeUpdate::Rebound
+                };
+            } else if enabled && let Ok(value) = serde_json::to_value(self.signal.get_untracked()) {
                 scope.set_json(&key, value);
             }
         }
@@ -1451,28 +1525,37 @@ where
 
     /// Keeps this mounted value attached to the nearest restoration scope.
     ///
-    /// Scope changes are applied after the current frame, outside pure
-    /// builds. If a different stored value is loaded, it appears on the
-    /// following frame without remounting the child.
+    /// Scope changes are applied outside pure builds. If restoring an
+    /// ancestor changes its live state, descendants resolve their actual
+    /// scope again before loading saved values.
     #[must_use]
-    pub fn bind_to_ambient_scope(&self, child: impl Into<incular_widgets::Widget>) -> incular_widgets::Widget {
+    pub fn bind_to_ambient_scope(
+        &self,
+        child: impl Into<incular_widgets::Widget>,
+    ) -> incular_widgets::Widget {
         let value = self.clone();
-        let pending = Rc::new(RefCell::new(None::<Option<RestorationScope>>));
+        let order = Rc::new(AmbientRestoreOrder::default());
+        let child = incular_widgets::Widget::environment_scope(order.clone(), child.into());
         incular_widgets::DependencyEffect::new(child, move |context| {
-            let next = incular_widgets::current_restoration_scope(context);
-            if pending.replace(Some(next)).is_none() {
-                let pending = Rc::downgrade(&pending);
+            let candidate = order.capture(context);
+            if order.pending.replace(Some(candidate)).is_none() {
+                let owner = Rc::downgrade(&order);
                 let value = value.clone();
                 incular_animation::scheduler::add_post_frame_callback(move |_| {
-                    if let Some(pending) = pending.upgrade() {
-                        let next = pending.borrow_mut().take();
-                        if let Some(next) = next {
-                            value.rebind_scope(next);
-                        }
-                    }
+                    let Some(owner) = owner.upgrade() else {
+                        return;
+                    };
+                    let Some(candidate) = owner.pending.borrow_mut().take() else {
+                        return;
+                    };
+                    let changed = candidate.is_current()
+                        && value.change_scope(candidate.scope, RestorableScopeChange::Restore)
+                            == RestorableScopeUpdate::Restored;
+                    owner.finish(changed);
                 });
             }
-        }).into()
+        })
+        .into()
     }
 
     fn read(scope: &RestorationScope, key: &RestorationKey) -> Option<T> {
