@@ -107,3 +107,33 @@ The identity stability behavior agrees within one render tree.
 This does not imply transfers between independent native windows.
 
 Two pinned and sixteen focused native cases passed. No production change.
+
+## View scope and BuildContext render lookup
+
+Four originals in `widgets/view_test.dart` passed on pinned Flutter.
+
+- **:78 (partial):** a real builder outside the explicit native View
+  sees no view, while its nested builder sees the mounted controller and
+  60 × 40 logical media bounds at ratio 2. Incular has no counterpart to
+  Flutter's separate parent PipelineOwner enumeration under a single
+  widget binding.
+- **:170 (paired difference):** native layout callbacks initially run
+  parent/body/side in order 1, 3, 2. Once both windows exist, the host can
+  supply new constraints and run the auxiliary window first: 2, 1, 3.
+  The source test always runs a single Flutter binding layout after
+  marking both render trees dirty, and always requires 1, 3, 2.
+- **:262 (paired difference):** the new `BuildContext::find_render_object`
+  reaches the same explicit view boundary through an ordinary Builder,
+  rather than its internal retained builder proxy. Flutter's boundary
+  is specifically a RenderView; a native View descriptor is an identity
+  scope in the existing retained render tree.
+- **:305 (match):** from a Builder inside the primary View,
+  `find_render_object` follows the ViewAnchor's ordinary child and
+  returns that same SizedBox render. It does not cross to the mounted
+  auxiliary window. The raw element-to-render ID API still returns the
+  builder's own retained proxy.
+
+A real constraint-dependent LayoutBuilder remains a render boundary. An
+unbuilt transparent component returns no object; neither query executes
+a builder, runs layout, nor subscribes. Twenty-two focused native
+view, host, and window-root tests passed.

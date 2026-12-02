@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- BuildContext can find its effective render object through ordinary
+  builder and layout-data wrappers without running another build.
+
 - Application startup registers bundled license notices lazily on native and
   web hosts, without duplicate collectors when opening another application.
 

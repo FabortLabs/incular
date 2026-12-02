@@ -8424,3 +8424,7 @@ packages/flutter/test/widgets/tree_shape_test.dart	858	RenderObjects are dispose
 packages/flutter/test/widgets/tree_shape_test.dart	920	ViewAnchor with View can be wrapped and unwrapped	paired-mismatch	upstream-view-tree-shape.md#closing-anchored-and-explicit-views
 packages/flutter/test/widgets/tree_shape_test.dart	901	View can be wrapped and unwrapped	paired-match	upstream-view-tree-shape.md#implicit-view-identity-and-accessibility-under-wrappers
 packages/flutter/test/widgets/tree_shape_test.dart	942	Moving a View keeps its semantics tree stable	paired-mismatch	upstream-view-tree-shape.md#implicit-view-identity-and-accessibility-under-wrappers
+packages/flutter/test/widgets/view_test.dart	78	child of view finds view, parentPipelineOwner, mediaQuery	partial-match	upstream-view-tree-shape.md#view-scope-and-buildcontext-render-lookup
+packages/flutter/test/widgets/view_test.dart	170	ViewAnchor layout order	paired-mismatch	upstream-view-tree-shape.md#view-scope-and-buildcontext-render-lookup
+packages/flutter/test/widgets/view_test.dart	262	ancestors of view see RenderView as renderObject	paired-mismatch	upstream-view-tree-shape.md#view-scope-and-buildcontext-render-lookup
+packages/flutter/test/widgets/view_test.dart	305	ancestors of a ViewAnchor see the right RenderObject	paired-match	upstream-view-tree-shape.md#view-scope-and-buildcontext-render-lookup

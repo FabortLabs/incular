@@ -630,6 +630,45 @@ impl<'a> BuildContext<'a> {
         found
     }
 
+    /// Finds this widget's effective live render object. Ordinary component
+    /// builders and parent-data wrappers forward to their mounted child;
+    /// constraint-dependent layout builders and explicit views own an
+    /// effective render boundary.
+    ///
+    /// This is a snapshot, not a subscription. It never builds or lays out
+    /// a child. If a transparent subtree has not materialized a child, or
+    /// it is awaiting reattachment, this returns `None`.
+    #[must_use]
+    pub fn find_render_object(&self) -> Option<RenderObjectId> {
+        let ContextLocation { tree, element, .. } = self.location?;
+        let mut element = element;
+        loop {
+            let render = tree.find_render_object(element).ok()?;
+            let mounted = tree.elements.get(element.0)?;
+            let forwards = match mounted.widget.kind() {
+                WidgetKind::LayoutBuilder {
+                    constraint_dependent: false,
+                    environment,
+                    ..
+                } => !environment.as_ref().is_some_and(|scope| {
+                    scope.value_type() == std::any::TypeId::of::<crate::ViewController>()
+                }),
+                WidgetKind::AnimationTicker { .. }
+                | WidgetKind::Flexible { .. }
+                | WidgetKind::Positioned { .. }
+                | WidgetKind::LayoutId { .. } => true,
+                _ => false,
+            };
+            if !forwards {
+                return Some(render);
+            }
+            let [child] = mounted.children.as_slice() else {
+                return None;
+            };
+            element = *child;
+        }
+    }
+
     /// Finds the nearest live render object on the ancestor element chain.
     /// The predicate can select a concrete kind without subscribing to it.
     pub fn find_ancestor_render_object(
