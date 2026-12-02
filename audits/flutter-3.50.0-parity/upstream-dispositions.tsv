@@ -8796,3 +8796,7 @@ packages/flutter/test/widgets/widget_inspector_test.dart	1121	[LTR] Move button 
 packages/flutter/test/widgets/widget_inspector_test.dart	1166	[RTL] Move button group to the left then right	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	1215	Tap behavior button	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	1297	Inspector buttons respect bottom viewPadding and do not overlap system navigation bar	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection
+packages/flutter/test/widgets/widget_inspector_test.dart	3593	ext.flutter.inspector.getChildrenDetailsSubtree	paired-mismatch	upstream-widget-inspector-geometry.md#child-details-follow-the-live-subtree
+packages/flutter/test/widgets/widget_inspector_test.dart	3630	WidgetInspectorService getDetailsSubtree	partial-match	upstream-widget-inspector-geometry.md#child-details-follow-the-live-subtree
+packages/flutter/test/widgets/widget_inspector_test.dart	3689	cyclic diagnostics regression test	reference-ran-incular-open	upstream-widget-inspector-geometry.md#child-details-follow-the-live-subtree
+packages/flutter/test/widgets/widget_inspector_test.dart	6129	getChildrenDetailsSubtree	paired-mismatch	upstream-widget-inspector-geometry.md#child-details-follow-the-live-subtree

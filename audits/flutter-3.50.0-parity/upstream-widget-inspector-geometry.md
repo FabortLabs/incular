@@ -420,3 +420,26 @@ writing directions (:1121/:1166), changing tap behavior while
 selection remains active (:1215), and keeping the buttons above the
 system navigation inset (:1297). Incular has no corresponding
 in-window toolbar, so these four remain reference-only.
+
+## Child details follow the live subtree
+
+The pinned :3593 child-details case passed with creation tracking
+disabled. With tracking enabled it failed at :3623 because a Flutter
+property had no valueId. The native authenticated protocol returns
+the four visible children in order and can read each one's real
+text, explicit direction and laid-out width. It returns typed
+properties on a separate request, not Dart object references.
+
+Pinned :6129 passed with tracking enabled. The native fixture also
+starts from the selected sibling's real source location, reads
+Padding → Row → Text, reports exactly “Hello, World”, excludes the
+centered sibling, and finds no widget children under the label.
+Queries use mounted IDs without scheduling layout. All 35 focused
+desktop inspector tests passed. Both cases are paired differences in
+transport, not claims of identical JSON.
+
+Pinned :3630 passed; its configurable depth for nested property JSON
+has no native counterpart, so the mounted child-detail comparison is
+partial. Pinned :3689 also passed; the Dart fixture walks a cyclic
+custom diagnostic object graph, which Incular's typed property
+transport does not expose. That case remains reference-only.

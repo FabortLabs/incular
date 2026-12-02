@@ -1127,21 +1127,31 @@ fn hierarchy_round_trips_through_the_live_target_service() {
                 ["a", "b", "c", "visible"],
             );
             assert_eq!(nodes[1], target.node);
-            let ResponsePayload::NodeDetails(details) =
-                request(3, RequestMethod::GetNodeDetails { id: b })
-            else {
-                panic!("expected mounted widget properties");
-            };
-            assert_eq!(details.id, b);
-            assert_eq!(details.window, window);
-            assert_eq!(details.type_name, "Text");
-            let props = details.properties.iter()
-                .map(|prop| (prop.name.as_str(), &prop.value))
-                .collect::<std::collections::HashMap<_, _>>();
-            assert_eq!(props.len(), details.properties.len());
-            assert_eq!(props.get("text"), Some(&&DebugValue::Str("b".into())));
-            assert_eq!(props.get("textDirection"), Some(&&DebugValue::Enum("Ltr".into())));
-            assert!(details.layout.as_ref().unwrap().resolved_size[0] > 0.);
+            for (i, node) in nodes.iter().enumerate() {
+                let ResponsePayload::NodeDetails(details) =
+                    request(3 + i as u64, RequestMethod::GetNodeDetails { id: node.id })
+                else {
+                    panic!("expected mounted widget properties");
+                };
+                assert_eq!(details.id, node.id);
+                assert_eq!(details.window, window);
+                assert_eq!(details.type_name, "Text");
+                let props = details
+                    .properties
+                    .iter()
+                    .map(|prop| (prop.name.as_str(), &prop.value))
+                    .collect::<std::collections::HashMap<_, _>>();
+                assert_eq!(props.len(), details.properties.len());
+                assert_eq!(
+                    props.get("text"),
+                    Some(&&DebugValue::Str(node.label.clone().unwrap()))
+                );
+                assert_eq!(
+                    props.get("textDirection"),
+                    Some(&&DebugValue::Enum("Ltr".into()))
+                );
+                assert!(details.layout.as_ref().unwrap().resolved_size[0] > 0.);
+            }
             done.send(()).unwrap();
         });
 
@@ -1154,6 +1164,54 @@ fn hierarchy_round_trips_through_the_live_target_service() {
         }
         client.join().unwrap();
     });
+}
+
+/// Pinned widget_inspector_test.dart:6129, using retained hierarchy and details.
+#[test]
+fn padding_subtree_reports_only_its_own_text_and_no_text_children() {
+    use incular_widgets::{Center, Column, Directionality, Row, Text, TextDirection};
+
+    let mut app = Application::new(|_| {
+        let inside = incular_widgets::Padding::all(8., Row::new([Text::new("Hello, World")]));
+        let sibling =
+            Center::new(Widget::from(Text::new("Hello, World!")).track_inspector_source());
+        Directionality::new(
+            TextDirection::Ltr,
+            Column::new([Widget::from(inside), Widget::from(sibling)]),
+        )
+        .into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    let wire_window = protocol_window(window);
+    let selected = label_id(&app, window, "Hello, World!");
+    let source = app.devtools_node_details(selected).unwrap().source.unwrap();
+    assert_eq!(source.file, file!());
+
+    let padding = padding_id(&app, window);
+    let rows = app
+        .devtools_inspector_children(wire_window, padding)
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].type_name, "Row");
+    let labels = app
+        .devtools_inspector_children(wire_window, rows[0].id)
+        .unwrap();
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].type_name, "Text");
+    assert_eq!(labels[0].label.as_deref(), Some("Hello, World"));
+    assert_ne!(labels[0].id, selected);
+    let details = app.devtools_node_details(labels[0].id).unwrap();
+    assert!(details.properties.iter().any(|item| {
+        item.name == "text" && item.value == DebugValue::Str("Hello, World".into())
+    }));
+    assert!(
+        app.devtools_inspector_children(wire_window, labels[0].id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!app.frame_requested(window));
 }
 
 /// Pinned widget_inspector_test.dart:968: select the mounted text, obtain
