@@ -2447,6 +2447,22 @@ impl Widget {
         }
     }
 
+    /// Sets this widget's retained identity. Typed value keys compare their
+    /// concrete value type as well as the value; a string and a typed
+    /// `String` key share the same identity.
+    ///
+    /// ```
+    /// use incular_widgets::{SizedBox, ValueKey, Widget};
+    /// let _ = Widget::from(SizedBox::square(20.0)).with_key(ValueKey::new(3_i32));
+    /// ```
+    ///
+    /// Value types used as keys must have reflexive equality and a compatible
+    /// hash. Raw floating-point values do not satisfy that contract:
+    ///
+    /// ```compile_fail,E0277
+    /// use incular_widgets::{SizedBox, ValueKey, Widget};
+    /// let _ = Widget::from(SizedBox::square(20.0)).with_key(ValueKey::new(f64::NAN));
+    /// ```
     #[must_use]
     pub fn with_key(mut self, key: impl Into<Key>) -> Self {
         self.set_key(Some(key.into()));

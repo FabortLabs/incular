@@ -1064,6 +1064,7 @@ fn key_display(key: &Key) -> String {
         Key::Value(value) => format!("<{value}>"),
         Key::Unique(key) => format!("{key:?}"),
         Key::Object(key) => format!("{key:?}"),
+        Key::TypedValue(key) => format!("{key:?}"),
         Key::GridCell(index) => format!("<grid cell {index}>"),
         Key::TableDecoration(index) => format!("<table decoration {index}>"),
         Key::SwitcherEntry(index) => format!("<switcher entry {index}>"),

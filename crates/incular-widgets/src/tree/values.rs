@@ -171,6 +171,8 @@ pub enum Key {
     Unique(incular_core::UniqueKey),
     Object(incular_core::ObjectKey),
     #[doc(hidden)]
+    TypedValue(TypedWidgetValueKey),
+    #[doc(hidden)]
     GridCell(usize),
     #[doc(hidden)]
     TableDecoration(usize),
@@ -188,6 +190,31 @@ pub enum Key {
     PageStorage(crate::PageStorageKey),
     Global(GlobalKey),
     GlobalObject(super::GlobalObjectKey),
+}
+
+/// Shared identity for a typed local value without a specialized key variant.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct TypedWidgetValueKey(Rc<dyn incular_core::Key>);
+
+impl std::fmt::Debug for TypedWidgetValueKey {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, out)
+    }
+}
+
+impl PartialEq for TypedWidgetValueKey {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || self.0.eq_key(&*other.0)
+    }
+}
+
+impl Eq for TypedWidgetValueKey {}
+
+impl std::hash::Hash for TypedWidgetValueKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.0.key_id(), state);
+    }
 }
 
 /// A key unique across the whole tree (Flutter `GlobalKey`).
@@ -294,6 +321,10 @@ impl std::hash::Hash for Key {
                 state.write_u8(0x4f);
                 key.hash(state);
             }
+            Key::TypedValue(key) => {
+                state.write_u8(0x59);
+                key.hash(state);
+            }
             Key::SwitcherEntry(index) => {
                 state.write_u64(*index);
                 state.write_u8(0x53);
@@ -353,6 +384,24 @@ impl From<u64> for Key {
         Self::Value(value)
     }
 }
+impl<T> From<incular_core::ValueKey<T>> for Key
+where
+    T: std::any::Any + Clone + Eq + std::hash::Hash + std::fmt::Debug,
+{
+    fn from(mut key: incular_core::ValueKey<T>) -> Self {
+        // Explicit value keys with the same concrete type as an existing
+        // shorthand share its identity and keep the compact hot path.
+        let value = &mut key.0 as &mut dyn std::any::Any;
+        if let Some(&integer) = value.downcast_ref::<u64>() {
+            Self::Value(integer)
+        } else if let Some(text) = value.downcast_mut::<String>() {
+            Self::String(std::mem::take(text))
+        } else {
+            Self::TypedValue(TypedWidgetValueKey(Rc::new(key)))
+        }
+    }
+}
+
 impl From<incular_core::ObjectKey> for Key {
     fn from(key: incular_core::ObjectKey) -> Self {
         Self::Object(key)
