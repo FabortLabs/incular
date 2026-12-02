@@ -133,3 +133,20 @@ modes, and actual WGPU readbacks, alongside the current exact-area
 controls. To repeat, set `INCULAR_IMAGE_EDGE_SWEEP_DIR` to an absolute
 writable directory, run `rotated_image_coverage_sweep_test.dart` on the
 pinned reference, then run `python3 compare-rotated-image-scanlines.py DIR`.
+
+### The short-edge reciprocal is not sufficient
+
+A follow-up isolates the [pinned reciprocal and signed-shift branch](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.cpp#L125-L149).
+The model's integer expression reproduces all 1,024 positive reciprocal
+values. Replaying the 20 actual alpha crops changes only two cases.
+At 2 px and 45°, total byte error goes from 25 to 5, and the largest
+error from 10 to 2. Three corrected points are (400,298), (400,299)
+and (401,299): Flutter gives 28/212/19, direct slope gives 32/222/26,
+and reciprocal gives 28/213/19. But at 100 px and 5°, nearby scanline
+changes increase total error from 150 to 175; max stays 3. The axis
+and 1° controls have identical results.
+
+The option `--compare-reciprocal` now reproduces the comparison. Direct
+slope remains the baseline. This mixed result does not justify a wgpu
+change: the reference's later trapezoid coverage and blitter arithmetic
+still need to be isolated. No upstream registration credit is added.
