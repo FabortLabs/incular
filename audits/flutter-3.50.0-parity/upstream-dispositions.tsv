@@ -8434,3 +8434,4 @@ packages/flutter/test/widgets/default_colors_test.dart	91	Default text selection
 packages/flutter/test/widgets/image_filter_quality_test.dart	17	Image at default filterQuality	paired-match	upstream-image-filter-quality-pixels.md
 packages/flutter/test/widgets/image_filter_quality_test.dart	21	Image at high filterQuality	paired-match	upstream-image-filter-quality-pixels.md
 packages/flutter/test/widgets/image_filter_quality_test.dart	25	Image at none filterQuality	paired-match	upstream-image-filter-quality-pixels.md
+packages/flutter/test/widgets/basic_test.dart	1209	ColoredBox golden test - anti-aliasing and rotation variations	paired-mismatch	upstream-colored-box.md#scaled-and-tilted-coloredbox-pixels

@@ -27,3 +27,31 @@ Nine native integration tests, seven preview tests, the targeted basic
 builder contract, four FittedBox and four Hero integration tests, and
 the single pure wgpu hard-edge mesh test passed. The driver-independent
 wgpu library check also passed. No workspace test was run.
+
+## Scaled and tilted ColoredBox pixels
+
+The original `widgets/basic_test.dart:1209` ran under pinned Flutter
+3.50.0. The committed 678 × 200 PNG was produced by that unchanged
+test in a scratch checkout, then the original passed against that
+capture. The native matched scene uses the embedded Flutter test font
+and real WGPU RGBA readback at ratio 1.
+
+Both engines paint the same nontransparent pixel footprint in every
+row, and keep the same opaque orange gap mask around the labelled
+boxes. The first scaled row antialiases the same 1,432 partially
+covered pixel locations; the explicitly hard second row has none.
+The latter's 2,379 differing pixels are all grey/white/black glyph
+pixels, not changes in the box edge or orange gaps. The two rotated
+hard-edge boxes are byte-for-byte exact, including the one scaled
+by 1.2. The tilted default-antialiased blue box has the same outer
+footprint and opaque blue center.
+
+The full frame is a **paired difference**, not a pixel-exact match:
+WGPU SwiftShader differs at 5,299 pixels in the first row (glyphs and
+edge quantization), 2,379 in the hard row (glyphs), and 254 in the
+tilted AA blue box. Flutter reports 252 partial-alpha pixels in that
+box; WGPU reports 264, all on the same silhouette. For example at
+(252, 117) Flutter alpha is 11 and WGPU alpha is 7. Neither hard-edge
+rotation differs. The tests assert these structural coverage
+properties and byte-exact hard rotations directly; no rendering
+backend or production code changed.
