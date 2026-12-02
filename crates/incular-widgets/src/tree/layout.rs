@@ -1785,7 +1785,7 @@ impl WidgetTree {
         Some(matrix)
     }
 
-    fn child_content_paint_matrix(&self, id: RenderObjectId) -> incular_core::Matrix4 {
+    pub(super) fn child_content_paint_matrix(&self, id: RenderObjectId) -> incular_core::Matrix4 {
         use incular_core::Matrix4;
         let node = self.render_live(id, "paint matrix parent must remain live");
         if let Some(matrix) = node.object.kind().projective_content(node.size) {

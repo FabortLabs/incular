@@ -1,9 +1,9 @@
 //! Mounted, per-view counterpart to Flutter's accessibility inspector.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use incular_config::TargetPlatform;
-use incular_core::{Offset, Rect, Size};
+use incular_core::{Matrix4, Offset, Rect, Size, Transform};
 use incular_semantics::AccessibilityEvaluation;
 use serde_json::{Map, Value, json};
 
@@ -44,6 +44,9 @@ impl FlutterAccessibilityInspector {
     }
 
     /// Returns the latest published semantics graph, without evaluating rules.
+    /// Exact affine nodes carry local rectangles and parent-relative matrices.
+    /// Nodes without one exact local basis identify their published window
+    /// bounds with `rectSpace: "window"` instead.
     pub fn get_semantics_tree(&self, runtime: &mut Runtime) -> Map<String, Value> {
         match prepare(runtime) {
             Ok(()) => Map::from_iter([("data".into(), Value::Object(nodes(runtime)))]),
@@ -121,6 +124,11 @@ fn prepare(runtime: &mut Runtime) -> Result<(), &'static str> {
 fn nodes(runtime: &Runtime) -> Map<String, Value> {
     let tree = runtime.tree();
     let semantics = tree.semantics();
+    let geometry = tree.semantic_inspector_geometry();
+    let parents: HashMap<_, _> = semantics
+        .iter()
+        .flat_map(|(id, node)| node.children.iter().copied().map(move |child| (child, id)))
+        .collect();
     let mut pending = semantics.roots().to_vec();
     let mut seen = HashSet::new();
     let mut result = Map::new();
@@ -136,10 +144,29 @@ fn nodes(runtime: &Runtime) -> Map<String, Value> {
         };
         pending.extend(node.children.iter().copied());
         pending.extend(inverse_hit_order.iter().copied());
-        result.insert(
-            semantic_key(id).to_string(),
-            crate::flutter_semantics_node_json(node, &inverse_hit_order),
-        );
+        let mut wire = crate::flutter_semantics_node_json(node, &inverse_hit_order);
+        if let Some(&(rect, world)) = geometry.get(&id) {
+            let parent_inverse = parents
+                .get(&id)
+                .and_then(|parent| geometry.get(parent))
+                .and_then(|&(_, basis)| basis.inverse())
+                .unwrap_or(Transform::IDENTITY);
+            let relative = parent_inverse.then(world);
+            wire["rect"] = json!({
+                "left": rect.origin.x,
+                "top": rect.origin.y,
+                "width": rect.size.width,
+                "height": rect.size.height,
+            });
+            if relative != Transform::IDENTITY {
+                wire["transform"] = json!(Matrix4::from_affine(relative).columns());
+            }
+        } else {
+            // The published rectangle is still useful, but it is not a
+            // node-local rectangle to which an ancestor matrix can be applied.
+            wire["rectSpace"] = json!("window");
+        }
+        result.insert(semantic_key(id).to_string(), wire);
     }
     result
 }

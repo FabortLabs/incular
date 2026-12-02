@@ -4167,6 +4167,40 @@ impl WidgetTree {
             && !self.fitted_content_is_visible(entry.render)
     }
 
+    /// Exact local rectangles and logical window bases for ordinary retained
+    /// semantic nodes. Merged, synthetic, or projective nodes can have
+    /// published geometry that is not one render's affine rectangle.
+    #[doc(hidden)]
+    pub fn semantic_inspector_geometry(
+        &self,
+    ) -> std::collections::HashMap<SemanticNodeId, (Rect, CoreTransform)> {
+        self.semantic_ids
+            .iter()
+            .filter_map(|(&element, &id)| {
+                let node = self.semantics.node(id)?;
+                let render = self.render_id(element)?;
+                let size = self.renders.get(render.0)?.size;
+                let mut paint = self.render_world_paint_matrix(render);
+                if self.semantic_bounds_use_child_basis(render) {
+                    paint = paint.multiply(self.child_content_paint_matrix(render));
+                }
+                let world = paint.affine_xy_plane()?;
+                // Do not flatten an actual 3D matrix into a purportedly
+                // exact Flutter transform, even if its XY projection is affine.
+                if paint != incular_core::Matrix4::from_affine(world) {
+                    return None;
+                }
+                let local = self.semantic_local_bounds(render, size);
+                if world.inverse().is_none()
+                    || world.try_transform_rect_bbox(local)? != node.bounds
+                {
+                    return None;
+                }
+                Some((id, (local, world)))
+            })
+            .collect()
+    }
+
     /// World-space bounds of the semantic node of `render_id`.
     fn semantic_bounds(
         &self,
@@ -4206,14 +4240,19 @@ impl WidgetTree {
         world: CoreTransform,
         child_world: CoreTransform,
     ) -> CoreTransform {
-        let render = self.render_live(render_id, "semantic render must remain live");
-        if self.content_transform(render_id).is_some()
-            || matches!(render.object.kind(), RenderKind::Follower { .. })
-        {
+        if self.semantic_bounds_use_child_basis(render_id) {
             child_world
         } else {
             world
         }
+    }
+
+    fn semantic_bounds_use_child_basis(&self, render: RenderObjectId) -> bool {
+        self.content_transform(render).is_some()
+            || matches!(
+                self.render_live(render, "semantic render must remain live").object.kind(),
+                RenderKind::Follower { .. }
+            )
     }
 }
 

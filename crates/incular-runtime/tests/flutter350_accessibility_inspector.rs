@@ -1,9 +1,13 @@
 //! Mounted comparisons for Flutter 3.50.0 accessibility_inspector_test.dart.
-use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform, TextDirection};
-use incular_core::Size;
+use incular_config::{
+    Alignment, Constraints, EdgeInsets, RuntimeEnvironment, TargetPlatform, TextDirection,
+};
+use incular_core::{Matrix4, Size};
 use incular_runtime::{FlutterAccessibilityInspector, Runtime};
+use incular_semantics::SemanticRole;
 use incular_widgets::{
     Center, Column, Directionality, Padding, Semantics, SizedBox, Transform, Widget,
+    internal::ExplicitSemantics,
 };
 use serde_json::{Map, Value, json};
 
@@ -98,9 +102,19 @@ fn tree_reports_real_nodes_in_both_orders_after_the_first_semantics_frame() {
     assert_eq!(stepper["decreasedValue"], "41");
     contains(stepper, "actions", json!("increase"));
     contains(stepper, "actions", json!("decrease"));
-    // The retained graph projects the transform into a window rectangle.
-    assert_eq!(scaled["rect"]["width"].as_f64(), Some(96.));
-    assert_eq!(scaled["rect"]["height"].as_f64(), Some(96.));
+    assert_eq!(scaled["rect"]["width"].as_f64(), Some(48.));
+    assert_eq!(scaled["rect"]["height"].as_f64(), Some(48.));
+    let transform = scaled["transform"].as_array().unwrap();
+    assert_eq!(transform.len(), 16);
+    assert_eq!(transform[0].as_f64(), Some(2.));
+    assert_eq!(transform[5].as_f64(), Some(2.));
+    let (_, published) = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.label.as_deref() == Some("Child Node 3"))
+        .unwrap();
+    assert_eq!(published.bounds.size, Size::new(96., 96.));
     for field in ["childrenInTraversalOrder", "childrenInHitTestOrder"] {
         for child in [button, stepper, scaled] {
             contains(root, field, child["id"].clone());
@@ -195,4 +209,79 @@ fn forty_five_pixels_pass_on_ios_but_not_android() {
         ios.get_issues_and_semantics_tree(&mut runtime)["issues"],
         json!([])
     );
+}
+
+#[test]
+fn nested_geometry_keeps_each_transform_relative_to_its_semantic_parent() {
+    let leaf = Semantics::new(SizedBox::new().width(40.).height(30.)).label("Leaf");
+    let parent_content = Padding::new(
+        EdgeInsets::only(11., 13., 0., 0.),
+        Transform::scale(0.5, leaf).alignment(Alignment::TOP_LEFT),
+    );
+    let parent = Semantics::new(parent_content)
+        .container(true)
+        .explicit_child_nodes(true)
+        .label("Parent");
+    let root = Semantics::new(Center::new(
+        Transform::scale(2., parent).alignment(Alignment::TOP_LEFT),
+    ))
+    .container(true)
+    .explicit_child_nodes(true)
+    .label("Root");
+    let mut runtime = mounted(root);
+    let mut inspector = FlutterAccessibilityInspector::default();
+    inspector.enable_semantics(&mut runtime);
+    frame(&mut runtime);
+    let reply = inspector.get_semantics_tree(&mut runtime);
+    let data = reply["data"].as_object().unwrap();
+    let parent = labeled(data, "Parent");
+    let leaf = labeled(data, "Leaf");
+    contains(parent, "childrenInTraversalOrder", leaf["id"].clone());
+    assert_eq!(
+        parent["rect"],
+        json!({"left":0.0,"top":0.0,"width":51.0,"height":43.0})
+    );
+    assert_eq!(parent["transform"][0].as_f64(), Some(2.));
+    assert_eq!(
+        leaf["rect"],
+        json!({"left":0.0,"top":0.0,"width":40.0,"height":30.0})
+    );
+    assert_eq!(
+        leaf["transform"],
+        json!([
+            0.5, 0., 0., 0., 0., 0.5, 0., 0., 0., 0., 1., 0., 11., 13., 0., 1.
+        ])
+    );
+}
+
+#[test]
+fn a_depth_transform_keeps_published_window_bounds_without_a_fake_affine_matrix() {
+    let leaf = Semantics::new(SizedBox::square(48.)).label("depth");
+    let mut runtime = mounted(Center::new(
+        Transform::from_matrix4(Matrix4::translation(0., 0., 30.), leaf).unwrap(),
+    ));
+    let mut inspector = FlutterAccessibilityInspector::default();
+    inspector.enable_semantics(&mut runtime);
+    frame(&mut runtime);
+    let reply = inspector.get_semantics_tree(&mut runtime);
+    let node = labeled(reply["data"].as_object().unwrap(), "depth");
+    assert_eq!(node["rectSpace"], "window");
+    assert!(node.get("transform").is_none());
+    assert_eq!(node["rect"]["width"].as_f64(), Some(48.));
+}
+
+#[test]
+fn an_annotations_own_depth_basis_is_not_replaced_with_a_flat_transform() {
+    let base =
+        Transform::from_matrix4(Matrix4::translation(0., 0., 30.), SizedBox::square(48.)).unwrap();
+    let annotated =
+        Widget::from(base).semantics(ExplicitSemantics::new(SemanticRole::Text).label("own depth"));
+    let mut runtime = mounted(Center::new(annotated));
+    let mut inspector = FlutterAccessibilityInspector::default();
+    inspector.enable_semantics(&mut runtime);
+    frame(&mut runtime);
+    let reply = inspector.get_semantics_tree(&mut runtime);
+    let node = labeled(reply["data"].as_object().unwrap(), "own depth");
+    assert_eq!(node["rectSpace"], "window");
+    assert!(node.get("transform").is_none());
 }
