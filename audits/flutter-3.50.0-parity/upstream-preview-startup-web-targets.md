@@ -89,3 +89,10 @@ debug extension was connected.
 
 Incular has no corresponding preview startup option. This result is
 reference-only and is independent of the real Chrome smoke comparison.
+
+The pinned machine-mode Web Server integration (:131 in
+`widget_preview_machine_test.dart`) also passed. It received the
+structured initialization event with a PID and the started event with
+a serving URL, then verified an actual HTTP 200 response at that URL.
+This is reference-only because Incular has no matching machine-mode
+preview startup command.
