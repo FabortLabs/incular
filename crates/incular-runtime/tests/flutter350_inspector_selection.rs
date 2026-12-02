@@ -659,4 +659,73 @@ mod tracked_project_roots {
             }
         }
     }
+
+    #[test]
+    fn summary_children_follow_live_roots_and_promote_only_visible_local_nodes() {
+        use incular_widgets::{DisableWidgetInspectorScope, EnableWidgetInspectorScope};
+
+        let (foreign, foreign_file) = other_project::paragraph();
+        let hidden = DisableWidgetInspectorScope::new(Column::new([
+            local_project::local_text("hidden"),
+            EnableWidgetInspectorScope::new(local_project::local_text("visible")).into(),
+        ]));
+        let (stack, local_file) = local_project::stack(
+            Column::new([foreign, hidden.into(), local_project::local_text("last")]).into(),
+        );
+        let mut runtime = Runtime::new(
+            Directionality::new(TextDirection::Ltr, Builder::new(move |_| stack.clone())).into(),
+        )
+        .unwrap();
+        frame(&mut runtime);
+        let tree = runtime.tree();
+        let root = tree.root().unwrap();
+        let stack = element(&runtime, "tracked-local-stack");
+        let foreign = element(&runtime, "foreign-paragraph");
+        let before = tree.diagnostics();
+        let mut roots = FlutterInspectorProjectRoots::default();
+        roots.reset();
+        assert!(
+            tree.devtools_inspector_summary_children(root, &roots)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!tree.devtools_inspector_children(root).unwrap().is_empty());
+
+        let local_dir = local_file.rsplit_once('/').unwrap().0;
+        roots.add([format!("file://{local_dir}")]);
+        let next = tree
+            .devtools_inspector_summary_children(root, &roots)
+            .unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(Some(next[0].id), tree.devtools_id_for_element(stack));
+        let children = tree
+            .devtools_inspector_summary_children(stack, &roots)
+            .unwrap();
+        assert_eq!(
+            children
+                .iter()
+                .map(|node| node.label.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("visible"), Some("last")]
+        );
+        assert!(
+            tree.devtools_inspector_children(stack)
+                .unwrap()
+                .iter()
+                .any(|node| node.type_name == "Column")
+        );
+
+        roots.reset();
+        roots.add([foreign_file.rsplit_once('/').unwrap().0]);
+        let next = tree
+            .devtools_inspector_summary_children(root, &roots)
+            .unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(Some(next[0].id), tree.devtools_id_for_element(foreign));
+        let after = tree.diagnostics();
+        assert_eq!(
+            (after.layouts, after.rebuilds),
+            (before.layouts, before.rebuilds)
+        );
+    }
 }

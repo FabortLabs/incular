@@ -920,6 +920,22 @@ impl Application {
         })
     }
 
+    /// Returns the next visible source-local nodes in the window's Inspector
+    /// summary. A caller can start at the retained root and query each branch
+    /// without requesting a new build, layout, or full tree serialization.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_inspector_summary_children(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+        roots: &incular_widgets::FlutterInspectorProjectRoots,
+    ) -> Result<Vec<incular_devtools_protocol::InspectorNode>, incular_devtools_protocol::ErrorCode>
+    {
+        self.devtools_inspect_mounted(window, id, |tree, element| {
+            tree.devtools_inspector_summary_children(element, roots)
+        })
+    }
+
     #[cfg(feature = "devtools")]
     fn devtools_inspect_mounted<T>(
         &self,

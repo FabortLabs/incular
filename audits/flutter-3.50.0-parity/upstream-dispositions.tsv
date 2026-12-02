@@ -8836,3 +8836,5 @@ packages/flutter/test/widgets/widget_inspector_test.dart	2397	for an Element out
 packages/flutter/test/widgets/widget_inspector_test.dart	2413	for a Render Object outside the local project	paired-mismatch	upstream-inspector-object-groups.md#programmatic-selection-retains-the-actual-origin
 packages/flutter/test/widgets/widget_inspector_test.dart	2433	for a RenderObject in the local project	paired-mismatch	upstream-inspector-object-groups.md#programmatic-selection-retains-the-actual-origin
 packages/flutter_tools/test/integration.shard/widget_preview_smoke_test.dart	133	can connect to an existing DevTools instance	reference-ran-incular-open	upstream-preview-startup-web-targets.md#reuse-an-existing-devtools-server
+packages/flutter/test/widgets/widget_inspector_test.dart	2722	'summary tree using ext.flutter.inspector.$extensionApiNoPreviews'	paired-mismatch	upstream-widget-inspector-geometry.md#source-local-summary-children
+packages/flutter/test/widgets/widget_inspector_test.dart	2776	'summary tree with previews using ext.flutter.inspector.$extensionApiWithPreviews'	partial-match	upstream-widget-inspector-geometry.md#source-local-summary-children

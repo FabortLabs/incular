@@ -221,6 +221,27 @@ impl WidgetTree {
         &self,
         id: ElementId,
     ) -> Result<Vec<InspectorNode>, ErrorCode> {
+        self.devtools_inspector_children_matching(id, |_| true)
+    }
+
+    /// Returns nearest visible source-local descendants in sibling order.
+    /// Nonlocal nodes are transparent, not dead ends, and disabled inspector
+    /// scopes still hide their contents unless explicitly re-enabled.
+    pub fn devtools_inspector_summary_children(
+        &self,
+        id: ElementId,
+        roots: &crate::FlutterInspectorProjectRoots,
+    ) -> Result<Vec<InspectorNode>, ErrorCode> {
+        self.devtools_inspector_children_matching(id, |child| {
+            !cfg!(feature = "devtools") || self.is_element_local_creation(child, roots)
+        })
+    }
+
+    fn devtools_inspector_children_matching(
+        &self,
+        id: ElementId,
+        include: impl Fn(ElementId) -> bool,
+    ) -> Result<Vec<InspectorNode>, ErrorCode> {
         let root = self.dev_elements().get(id.0).ok_or(ErrorCode::StaleId)?;
         // Iterator frames preserve sibling order and use O(depth) work
         // memory, including for wide, hidden subtrees.
@@ -238,7 +259,7 @@ impl WidgetTree {
                 Some(InspectorScope::Enabled) => false,
                 None => disabled,
             };
-            if disabled || next_disabled {
+            if disabled || next_disabled || !include(child) {
                 frames.push((element.children.iter(), next_disabled));
             } else {
                 if result.len() == MAX_SNAPSHOT_NODES {

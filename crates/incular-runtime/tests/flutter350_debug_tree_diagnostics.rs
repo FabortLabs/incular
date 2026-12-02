@@ -89,6 +89,13 @@ fn mounted_debug_queries_share_live_geometry_without_scheduling_work() {
     }
     assert_eq!(app.devtools_widget_tree(id).unwrap(), widget_tree);
     assert_eq!(app.devtools_layer_tree(id).unwrap(), (layers, false));
+    let mut roots = incular_widgets::FlutterInspectorProjectRoots::default();
+    roots.reset();
+    assert!(
+        app.devtools_inspector_summary_children(id, padding.id, &roots)
+            .unwrap()
+            .is_empty()
+    );
     for invalid in [
         DevWindowId::new(0, id.generation()),
         DevWindowId::new(u64::MAX, id.generation()),
@@ -110,6 +117,10 @@ fn mounted_debug_queries_share_live_geometry_without_scheduling_work() {
         );
         assert_eq!(
             app.devtools_inspector_children(invalid, padding.id),
+            Err(ErrorCode::StaleId)
+        );
+        assert_eq!(
+            app.devtools_inspector_summary_children(invalid, padding.id, &roots),
             Err(ErrorCode::StaleId)
         );
     }

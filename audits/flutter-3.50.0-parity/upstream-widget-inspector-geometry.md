@@ -485,3 +485,21 @@ only for its latest request in the current selection revision. Old
 successes and errors cannot change the panel, while a stale result
 for the current request still retires it. All 11 focused client
 tests passed; no additional Flutter registration was counted.
+
+## Source-local summary children
+
+Both pinned no-preview summary APIs passed at :2722, along with
+the two preview-metadata variants at :2776. With empty project
+roots the root remains but has no summary children. Once roots are
+configured, the summary keeps the local nodes and follows
+Inspector visibility scopes.
+
+The native summary lookup keeps ordinary children queries unchanged.
+On a real mounted tree, it starts empty, promotes local descendants
+through untracked or other-project wrappers in sibling order, and
+honors disabled and re-enabled branches. Switching the project root
+reveals exactly the foreign leaf, without a build or layout. The
+window-level query rejects stale IDs. All 12 focused native tests
+passed. The no-preview comparison is paired with a typed, per-branch
+transport difference. The preview variant remains partial because the
+native response does not serialize Flutter's preview payloads.

@@ -12,3 +12,7 @@ pub(super) fn stack(child: incular_widgets::Widget) -> (incular_widgets::Widget,
         .track_inspector_source();
     (stack, file!())
 }
+
+pub(super) fn local_text(label: &'static str) -> incular_widgets::Widget {
+    incular_widgets::Widget::from(incular_widgets::Text::new(label)).track_inspector_source()
+}
