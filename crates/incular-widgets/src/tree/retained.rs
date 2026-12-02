@@ -2753,6 +2753,52 @@ impl WidgetTree {
     /// read-only DevTools snapshot adapter. Kurbo remains the geometry
     /// authority; this does not re-run layout or compositor work.
     #[must_use]
+    /// Returns the retained flex wrapper represented by a direct child slot.
+    /// Like the flex layout pass, look through ordinary composition wrappers,
+    /// but never rebuild one merely to answer an inspection.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn devtools_flex_slot(
+        &self,
+        mut id: ElementId,
+    ) -> Option<(ElementId, u32, incular_config::FlexFit)> {
+        loop {
+            let element = self.elements.get(id.0)?;
+            let render = self.renders.get(element.render.0)?;
+            if let RenderKind::Flexible { flex, fit } = render.object.kind() {
+                return Some((id, *flex, *fit));
+            }
+            if !self.forwards_container_parent_data(element.render) {
+                return None;
+            }
+            let [child] = element.children.as_slice() else {
+                return None;
+            };
+            id = *child;
+        }
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn devtools_flex_parent_data(
+        &self,
+        id: ElementId,
+    ) -> Option<(u32, incular_config::FlexFit)> {
+        let visible_parent = |mut current: ElementId| loop {
+            let parent = self.elements.get(self.elements.get(current.0)?.parent?.0)?;
+            let parent_id = self.element_for_render(parent.render)?;
+            if !self.forwards_container_parent_data(parent.render) {
+                break Some(parent_id);
+            }
+            current = parent_id;
+        };
+        let (wrapper, factor, fit) = self.devtools_flex_slot(id).or_else(|| {
+            let parent = visible_parent(id)?;
+            self.devtools_flex_slot(parent)
+        })?;
+        let parent = self.elements.get(visible_parent(wrapper)?.0)?;
+        let kind = self.renders.get(parent.render.0)?.object.kind();
+        matches!(kind, RenderKind::Flex { .. }).then_some((factor, fit))
+    }
+
     #[cfg(feature = "devtools")]
     pub(crate) fn devtools_layout_transforms(
         &self,

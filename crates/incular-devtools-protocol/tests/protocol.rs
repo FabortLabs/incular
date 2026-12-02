@@ -503,3 +503,43 @@ fn protocol_five_hierarchy_requests_and_payloads_round_trip() {
         }
     }
 }
+
+#[test]
+fn layout_flex_parent_data_is_optional_and_round_trips() {
+    let mut layout = LayoutInspection {
+        node: DevWidgetId::new(7, 2),
+        parent: Some(DevWidgetId::new(3, 1)),
+        incoming_constraints: None,
+        resolved_size: [14., 14.],
+        local_offset: [12., 4.],
+        local_transform: [1., 0., 0., 1., 12., 4.],
+        world_transform: [1., 0., 0., 1., 12., 4.],
+        world_bounds: [12., 4., 14., 14.],
+        content_bounds: [0., 0., 14., 14.],
+        padding: None,
+        clip: None,
+        baseline: None,
+        parent_flex: None,
+        details: LayoutDetails::Box,
+    };
+    let ordinary = serde_json::to_value(&layout).unwrap();
+    assert!(ordinary.get("parent_flex").is_none());
+    assert_eq!(
+        serde_json::from_value::<LayoutInspection>(ordinary).unwrap(),
+        layout
+    );
+
+    layout.parent_flex = Some(FlexParentData {
+        factor: 1,
+        fit: FlexParentFit::Loose,
+    });
+    let flexible = serde_json::to_value(&layout).unwrap();
+    assert_eq!(
+        flexible["parent_flex"],
+        serde_json::json!({"factor": 1, "fit": "loose"})
+    );
+    assert_eq!(
+        serde_json::from_value::<LayoutInspection>(flexible).unwrap(),
+        layout
+    );
+}

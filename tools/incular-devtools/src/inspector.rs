@@ -1411,6 +1411,9 @@ impl InspectorModel {
                             padding[0], padding[1], padding[2], padding[3]
                         ));
                     }
+                    if let Some(parent) = layout.parent_flex {
+                        lines.push(format!("parent flex: {} · {:?}", parent.factor, parent.fit));
+                    }
                     lines.extend(layout_detail_lines(&layout.details));
                 } else {
                     lines.push("This retained node has no layout snapshot.".into());

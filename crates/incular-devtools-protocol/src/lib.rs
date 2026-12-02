@@ -373,7 +373,24 @@ pub struct LayoutInspection {
     pub padding: Option<[f32; 4]>,
     pub clip: Option<[f32; 4]>,
     pub baseline: Option<f32>,
+    /// The applied flex slot, if this node participates directly in a flex
+    /// parent's layout. Ordinary nested boxes do not inherit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_flex: Option<FlexParentData>,
     pub details: LayoutDetails,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlexParentData {
+    pub factor: u32,
+    pub fit: FlexParentFit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlexParentFit {
+    Tight,
+    Loose,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

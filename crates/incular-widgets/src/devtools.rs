@@ -10,7 +10,7 @@ use incular_config::{Alignment, Axis};
 use incular_core::{ArenaId, Rect, Size};
 use incular_devtools_protocol::{
     DebugValue, DevSemanticsId, DevWidgetId, DevWindowId, ElementState, FlexChildInspection,
-    ErrorCode, InspectorNode, InspectorPathNode, InvalidationReason, LayoutDetails,
+    ErrorCode, FlexParentData, FlexParentFit, InspectorNode, InspectorPathNode, InvalidationReason, LayoutDetails,
     LayoutHistoryEntry, LayoutInspection, NodeDetails,
     StackChildInspection, WidgetNode, WorkReasons,
 };
@@ -550,6 +550,13 @@ impl WidgetTree {
             padding,
             clip: render.object.layers.clip().map(|_| world_bounds),
             baseline: render.baseline,
+            parent_flex: self.devtools_flex_parent_data(id).map(|(factor, fit)| FlexParentData {
+                factor,
+                fit: match fit {
+                    incular_config::FlexFit::Tight => FlexParentFit::Tight,
+                    incular_config::FlexFit::Loose => FlexParentFit::Loose,
+                },
+            }),
             details,
         })
     }
@@ -697,12 +704,10 @@ impl WidgetTree {
             .filter_map(|(index, child_id)| {
                 let child = self.dev_elements().get(child_id.0)?;
                 let render = self.dev_renders().get(child.render.0)?;
-                let (flex, fit) = match child.widget.kind() {
-                    WidgetKind::Flexible { flex, fit, .. } => {
-                        (Some(*flex), Some(format!("{fit:?}")))
-                    }
-                    _ => (None, None),
-                };
+                let (flex, fit) = self.devtools_flex_slot(*child_id).map_or(
+                    (None, None),
+                    |(_, flex, fit)| (Some(flex), Some(format!("{fit:?}"))),
+                );
                 let allocated_main_extent = render.constraints.map(|constraints| match axis {
                     Axis::Horizontal => constraints.max_width(),
                     Axis::Vertical => constraints.max_height(),

@@ -221,3 +221,38 @@ with Incular's different diagnostic brush. This is a paired visual
 difference for inspector styling, not a geometry mismatch. Selection
 does not wake application layout, and the native test verifies both
 the display list and, when requested, pixels.
+
+## Layout Explorer reads retained flex parent data
+
+Seven exact pinned registrations selecting Layout Explorer nodes ran
+unchanged. Incular's inspector now reports the flex slot on the live
+`Flexible` and the render child it wraps. A regular box inside alignment
+or inside the drawing child does not inherit that slot. Before this
+change the parent inspector also missed flex supplied through an ordinary
+Builder, even though the layout had allocated its space correctly.
+
+The native fixture measures a centered 800 × 14 row at local offset
+(0, 293), with a loose flex child measured at 14 × 14 under the original
+0–786 width and 0–600 height constraints. Fixed-size boxes isolate the
+geometry from platform fonts. The retained row reports flex 1/loose
+even through the Builder; the selected child's typed layout data carries
+the same values. The Inspector Layout tab displays the new field. The
+Rust protocol doesn't expose Dart's serialized render classes, and the
+center/row relation is not asserted as a Dart diagnostic tree.
+
+The non-flex omission (:5465) and safe stale-generation lookup (:5439)
+match observable behavior. For the latter, a detached selection returns
+no native details without throwing, and cannot resolve to a replacement
+that reuses its arena slot. The flex data registration (:5503) is paired
+with a typed-protocol difference; the complete regular-box serializer
+(:5390) stays partial. Root RenderView and the original deep Dart
+serialization cases (:5547, :5730, :5752) remain reference-only.
+
+Both focused native widget targets passed 19 tests. The protocol target
+passed 19, including a round-trip and absent-field compatibility check,
+and the standalone DevTools UI compiled.
+
+```sh
+cargo test --locked --offline -j1 -p incular-widgets --features devtools \
+  --test devtools --test devtools_tree_variants -- --test-threads=1
+```
