@@ -308,6 +308,7 @@ struct PlatformMenuState {
     snapshot: RefCell<Option<PlatformMenuSnapshot>>,
     event_handler: RefCell<Option<PlatformMenuHandler>>,
     reject_updates: RefCell<bool>,
+    reject_clear: RefCell<bool>,
 }
 
 type PlatformMenuHandler = Rc<dyn Fn(PlatformMenuEvent)>;
@@ -352,6 +353,9 @@ impl PlatformMenuDelegate for PlatformMenuState {
     fn clear_menus(&self, owner: MenuOwnerId) -> PlatformMenuUpdate {
         if *self.owner.borrow() != Some(owner) {
             return PlatformMenuUpdate::RejectedOwnedByOther;
+        }
+        if *self.reject_clear.borrow() {
+            return PlatformMenuUpdate::RejectedByPlatform;
         }
         self.snapshot.borrow_mut().take();
         PlatformMenuUpdate::Applied
@@ -1870,4 +1874,64 @@ fn router_config_rejects_an_unpaired_provider_and_parser() {
         ),
         Err(RouterError::InvalidConfiguration(_))
     ));
+}
+
+#[test]
+fn mounted_platform_menu_install_and_disposal_failures_report_framework_context() {
+    use incular_core::FlutterError;
+    use incular_widgets::internal::WidgetTree;
+
+    let delegate = Rc::new(PlatformMenuState::default());
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let errors = errors.clone();
+            move |details| {
+                let node = details.to_diagnostics_node();
+                errors.borrow_mut().push((
+                    details.to_string_short(),
+                    node.properties()[0].to_string(),
+                    details.summary().as_str().to_owned(),
+                ));
+            }
+        },
+        || {
+            let mut tree = WidgetTree::new();
+            *delegate.reject_updates.borrow_mut() = true;
+            let bar = PlatformMenuBar::with_delegate([], SizedBox::shrink(), delegate.clone());
+            let controller = bar.controller();
+            tree.mount(bar.into()).unwrap();
+            assert_eq!(
+                controller.last_update(),
+                Some(PlatformMenuUpdate::RejectedByPlatform)
+            );
+            assert!(controller.snapshot().is_none());
+            assert!(delegate.owner.borrow().is_none());
+            assert!(delegate.event_handler.borrow().is_none());
+            assert_eq!(errors.borrow().len(), 1);
+
+            // Once the backend recovers, this mounted owner can try again.
+            *delegate.reject_updates.borrow_mut() = false;
+            assert_eq!(controller.install(&[]), Ok(PlatformMenuUpdate::Applied));
+            assert!(controller.snapshot().is_some());
+
+            *delegate.reject_clear.borrow_mut() = true;
+            drop(tree);
+            assert_eq!(
+                controller.last_update(),
+                Some(PlatformMenuUpdate::RejectedByPlatform)
+            );
+            assert!(controller.snapshot().is_none());
+            assert!(delegate.owner.borrow().is_none());
+            assert!(delegate.event_handler.borrow().is_none());
+            assert_eq!(errors.borrow().len(), 2);
+        },
+    );
+    let errors = errors.borrow();
+    for (library, context, _) in errors.iter() {
+        assert_eq!(library, "Exception caught by widget library");
+        assert!(context.contains("while setting the platform menu"), "{context}");
+    }
+    assert!(errors[0].2.contains("rejected installing menus"));
+    assert!(errors[1].2.contains("rejected clearing menus"));
 }

@@ -45,3 +45,22 @@ event-handler installation and menu updates. It now returns the original
 rejection before attempting either operation. This is a native transaction
 fix, not a match for :157: that original tests failures after an actual
 `Menu.setMenus` invocation and the framework's error reporting.
+
+## Native mutation failures
+
+Pinned :157 passed. The Flutter channel sends an empty menu at mount,
+then the desired menu, then another empty menu at disposal. When all
+three futures reject, Flutter reports each underlying exception through
+its error handler with the context `while setting the platform menu`.
+
+Incular previously returned `RejectedByPlatform` to direct callers but
+the mounted bar silently discarded it. It now reports rejected native menu
+mutations to the framework error handler with that context, after its
+transactional state has been updated. The mounted regression rejects the
+first install, sees no callback sink, ownership or committed snapshot,
+recovers and installs successfully, then verifies a rejected clear is
+reported at disposal without leaving a stale handler or owner. All 15
+focused platform-menu tests in `app_shell` passed. The host deliberately
+does not send the extra initial clear, and its typed backend result does
+not preserve an arbitrary exception object, so this remains a paired
+mismatch.

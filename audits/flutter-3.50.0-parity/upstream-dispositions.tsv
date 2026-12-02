@@ -8523,3 +8523,4 @@ packages/flutter/test/widgets/page_storage_test.dart	9	PageStorage read and writ
 packages/flutter/test/widgets/page_storage_test.dart	38	PageStorage read and write by identifier	paired-match	upstream-page-storage-context.md
 packages/flutter/test/widgets/safe_area_test.dart	71	SafeArea - properties	paired-match	upstream-safe-area.md#edge-diagnostics
 packages/flutter/test/widgets/safe_area_test.dart	385	SliverSafeArea - properties	paired-match	upstream-safe-area.md#edge-diagnostics
+packages/flutter/test/widgets/platform_menu_bar_test.dart	157	reports error when DefaultPlatformMenuDelegate.setMenus fails	paired-mismatch	upstream-platform-menu-structure.md#native-mutation-failures

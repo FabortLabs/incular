@@ -9,7 +9,7 @@
 //! unsupported capability without pretending that menus were installed.
 
 use super::{SizedBox, Widget};
-use incular_core::IdGenerator;
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, IdGenerator};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -386,6 +386,16 @@ pub enum PlatformMenuUpdate {
     RejectedByPlatform,
 }
 
+fn report_menu_mutation_failure(update: PlatformMenuUpdate, operation: &str) {
+    if update == PlatformMenuUpdate::RejectedByPlatform && !std::thread::panicking() {
+        FlutterError::report_error(
+            &FlutterErrorDetails::new(format!("Platform menu backend rejected {operation}."))
+                .library("widget library")
+                .context(ErrorDescription::new("while setting the platform menu")),
+        );
+    }
+}
+
 /// One event produced by a native application-menu backend.
 ///
 /// Native adapters report retained IDs rather than labels, positions, or
@@ -594,9 +604,10 @@ impl Drop for PlatformMenuBarInner {
         if self.state.get_mut().installed.is_none() {
             return;
         }
-        let _ = self.delegate.clear_menus(self.owner);
+        let update = self.delegate.clear_menus(self.owner);
         let _ = self.delegate.set_event_handler(self.owner, None);
         let _ = self.delegate.release(self.owner);
+        report_menu_mutation_failure(update, "clearing menus");
     }
 }
 
@@ -714,6 +725,7 @@ impl PlatformMenuBarController {
             let _ = self.inner.delegate.release(self.inner.owner);
         }
         self.inner.state.borrow_mut().last_update = Some(update);
+        report_menu_mutation_failure(update, "installing menus");
         Ok(update)
     }
 
@@ -725,10 +737,13 @@ impl PlatformMenuBarController {
             .delegate
             .set_event_handler(self.inner.owner, None);
         let _ = self.inner.delegate.release(self.inner.owner);
-        let mut state = self.inner.state.borrow_mut();
-        state.installed = None;
-        state.callbacks = MenuCallbackSet::default();
-        state.last_update = Some(update);
+        {
+            let mut state = self.inner.state.borrow_mut();
+            state.installed = None;
+            state.callbacks = MenuCallbackSet::default();
+            state.last_update = Some(update);
+        }
+        report_menu_mutation_failure(update, "clearing menus");
         update
     }
 
