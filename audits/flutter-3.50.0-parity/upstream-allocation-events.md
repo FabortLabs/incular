@@ -44,9 +44,25 @@ Pinned `widgets/memory_allocations_test.dart:40` matches a managed
 stateful widget: mounting creates a State event, updating its compatible
 descriptor keeps that identity, and replacing the widget disposes it.
 An immutable unmounted descriptor does not publish an event or retain
-a mounted state's instrumentation. The broader :20 BuildOwner,
-FocusManager, highlight manager, and Element publisher test ran only
-on Flutter; the standalone render-object event comparison is separate.
+a mounted state's instrumentation.
+
+Pinned :20 now has an actual retained publisher comparison. The
+observed debug lifetime of an Element starts on mount, follows its
+render identity through a GlobalKey move without a second allocation,
+and ends once on its final removal. The real WidgetTree, FocusManager,
+FocusScopeNode and RenderObject publishers also balance by identity
+at teardown. The event lives in already out-of-line optional element
+state and is allocated only when an observer exists. Production
+elements have no new field.
+
+This is a paired mismatch, not a copy of Dart's aggregate count.
+Incular's WidgetTree owns the build and render pipeline roles, and
+its highlight policy is not a separate allocation publisher. The exact
+Flutter case and nine focused debug allocation, context and focus
+checks passed. The adjacent memory-size test exposed older footprint
+regressions: the unmodified parent already has a 200-byte Element
+and 192-byte RenderKind against budgets of 160 and 128 bytes.
+That is tracked separately from the allocation lifetime comparison.
 
 ## Explicit creation and disposal
 

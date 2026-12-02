@@ -1178,6 +1178,16 @@ impl WidgetTree {
             self.semantic_bounds_insets.insert(RenderObjectId(render), insets);
         }
         self.update_content_sensitivity_registration(None, environment_override.as_ref());
+        #[cfg(debug_assertions)]
+        let auxiliary_state = {
+            let mut state = auxiliary_state;
+            if let Some(allocation) =
+                incular_core::memory::allocations::ObjectLifetime::new_if_observed("widgets", "Element")
+            {
+                state.get_or_insert_with(Default::default).allocation = Some(allocation);
+            }
+            state
+        };
         let id = ElementId(self.elements.insert(Element {
             parent,
             children: Vec::new(),

@@ -584,6 +584,9 @@ struct ElementAuxiliaryState {
     preview_layout_failure: Option<crate::widget_previews::PreviewLayoutFailure>,
     indexed_visibility: Option<Box<IndexedVisibilityBinding>>,
     implicit_keep_alive: Option<crate::advanced_slivers::ImplicitAutomaticKeepAlive>,
+    /// Tracked only while debug allocation observers exist at mount time.
+    #[cfg(debug_assertions)]
+    allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
 }
 
 struct DependencyEffectState {
