@@ -230,3 +230,43 @@ opaque red. It matches the pinned bounded core at x=7 through 13.
 The wgpu halo occupies x=5 through 14 in this scene, so edge support
 is still partial. The seven mounted filter tests, retained slot size
 checks and production bounded-mask shader readback passed.
+
+### Isolating filter kernels from the source raster
+
+The authored `image_filter_identical_input_test.dart` probe captures a
+64 × 48 pixel-aligned alpha pattern before and after six filters. The
+native comparison uses a mounted image filter and WGPU Vulkan, not
+a CPU implementation in place of rendering. All 3,072 pixels of the
+unfiltered pattern are byte-identical, so the following remaining
+deltas cannot be attributed to Placeholder stroke antialiasing.
+
+| Control | Exact RGBA pixels of 3,072 | Max alpha delta | Nonzero-alpha support differs |
+| --- | ---: | ---: | ---: |
+| Source | 3,072 | 0 | 0 |
+| Sigma 1 | 3,072 | 0 | 0 |
+| Sigma 3 | 2,576 | 12 | 15 |
+| Sigma 10 | 2,573 | 1 | 92 |
+| Sigma 3, offset by (5, 6) | 2,571 | 12 | 20 |
+| Dilate (3, 2) | 3,072 | 0 | 0 |
+| Erode (1, 1) | 3,072 | 0 | 0 |
+
+At the same source location sigma 3 has alpha 89 in Flutter and 101 in
+Incular, both before and after the translation. The morphology kernels
+are exact for this input; that does not establish complete transformed
+or antialiased source parity.
+
+Flutter's pinned CPU reference has a different algorithm from the
+current WGPU full-resolution Gaussian. The
+[pinned Skia raster blur](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkBlurEngine.cpp#L245-L447)
+uses a Gaussian for low sigma and three combined box kernels in the
+moderate regime. A separate integer convolution of this same alpha
+pattern, with window widths 6/6/7, agrees on 3,070 of 3,072 sigma-3
+samples, with the two differences one level each. This is diagnostic
+evidence about the kernel, not a native rendering result.
+
+Run `bash audits/flutter-3.50.0-parity/replay-identical-filter-input-linux.sh`
+with the native Vulkan adapter configured. If the shallow pinned
+checkout cannot resolve packages from scratch, pass an already-resolved
+test project through `INCULAR_FILTER_REFERENCE_PROJECT`; the runner
+checks both Flutter package roots against the pinned checkout before
+running it. No authored scene adds registration-site credit.

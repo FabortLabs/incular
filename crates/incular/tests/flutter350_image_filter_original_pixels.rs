@@ -449,3 +449,86 @@ fn bounded_child_blur_masks_neighbouring_color_before_normalizing_alpha() {
         }
     }
 }
+
+#[test]
+fn capture_filters_with_identical_source_alpha() {
+    let Some(directory) = std::env::var_os("INCULAR_FILTER_ISOLATION_DIR").map(PathBuf::from)
+    else {
+        return;
+    };
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    for (name, filter, offset) in [
+        ("source", None, Offset::ZERO),
+        ("blur_1", Some(ImageFilter::blur(1., 1.)), Offset::ZERO),
+        ("blur_3", Some(ImageFilter::blur(3., 3.)), Offset::ZERO),
+        ("blur_10", Some(ImageFilter::blur(10., 10.)), Offset::ZERO),
+        (
+            "blur_offset",
+            Some(ImageFilter::blur(3., 3.)),
+            Offset::new(5., 6.),
+        ),
+        ("dilate", Some(ImageFilter::dilate(3., 2.)), Offset::ZERO),
+        ("erode", Some(ImageFilter::erode(1., 1.)), Offset::ZERO),
+    ] {
+        let source = Stack::new(
+            [
+                (7., 7., 6., 4., 255),
+                (13., 7., 3., 4., 129),
+                (10., 11., 4., 3., 65),
+                (20., 9., 2., 4., 193),
+                (6., 17., 11., 2., 255),
+            ]
+            .map(|(x, y, width, height, alpha)| {
+                Positioned::new(Widget::box_(
+                    Size::new(width, height),
+                    Color::rgba(255, 255, 255, alpha),
+                ))
+                .left(x)
+                .top(y)
+                .width(width)
+                .height(height)
+            }),
+        );
+        let content: Widget = filter.map_or_else(
+            || source.clone().into(),
+            |filter| ImageFiltered::new(filter, source.clone()).unwrap().into(),
+        );
+        let root = Directionality::new(
+            TextDirection::Ltr,
+            Widget::from(RepaintBoundary::new(Transform::new(
+                Affine::translation(offset),
+                content,
+            )))
+            .with_key("filter capture"),
+        );
+
+        let mut tree = WidgetTree::new();
+        tree.mount(root.into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(64., 48.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let boundary = tree.element_with_key(&"filter capture".into()).unwrap();
+        let record = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&record).unwrap();
+        assert_eq!((frame.width, frame.height), (64, 48));
+        if name == "source" {
+            let pinned = std::fs::read(directory.join("flutter_source.rgba")).unwrap();
+            assert_eq!(pinned.len(), frame.rgba8.len());
+            assert!(
+                pinned
+                    .iter()
+                    .skip(3)
+                    .step_by(4)
+                    .eq(frame.rgba8.iter().skip(3).step_by(4)),
+                "the unfiltered input alpha must be identical"
+            );
+        }
+        std::fs::write(directory.join(format!("incular_{name}.rgba")), &frame.rgba8).unwrap();
+    }
+}
