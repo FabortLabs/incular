@@ -196,3 +196,69 @@ fn a_large_counted_list_samples_the_start_without_building_the_skipped_prefix() 
     );
     assert!(indices.len() < 64, "{indices:?}");
 }
+
+/// framework_test.dart:1111 exercises manual same-frame removal and
+/// recreation. At the Incular boundary the retained delegate is updated in
+/// separate passes; the viewport and scroll position stay alive throughout.
+#[test]
+fn a_retained_sliver_can_remove_and_recreate_the_same_global_key_twice() {
+    use incular_runtime::Signal;
+    use incular_widgets::{Builder, GlobalKey};
+
+    let key = GlobalKey::new();
+    let key_lookup = Key::Global(key);
+    let present = Signal::new(true);
+    let scroll = ScrollController::new();
+    let mut runtime = Runtime::new(
+        Builder::new({
+            let present = present.clone();
+            let scroll = scroll.clone();
+            move |_| {
+                let items = present.get().then(|| {
+                    Widget::from(Text::new("child").text_direction(TextDirection::Ltr))
+                        .with_key(key)
+                });
+                let slivers: [Box<dyn Sliver>; 1] = [Box::new(SliverList::list(items))];
+                Directionality::new(
+                    TextDirection::Ltr,
+                    Center::new(
+                        SizedBox::new()
+                            .height(100.)
+                            .child(CustomScrollView::new(slivers).controller(scroll.clone())),
+                    ),
+                )
+                .into()
+            }
+        })
+        .into(),
+    )
+    .unwrap();
+    let t = Instant::now();
+    let text_paints = |list: &incular_rendering::DisplayList| {
+        list.commands()
+            .iter()
+            .any(|cmd| matches!(cmd, PaintCommand::GlyphRun { .. }))
+    };
+    assert!(text_paints(&frame(&mut runtime, t)));
+    let lease = scroll.attachment_id().unwrap();
+    let mut previous = runtime.tree().element_with_key(&key_lookup).unwrap();
+
+    for _ in 0..2 {
+        present.set(false);
+        assert!(!text_paints(&frame(&mut runtime, t)));
+        assert!(runtime.tree().element_with_key(&key_lookup).is_none());
+        assert!(!runtime.tree().element_exists(previous));
+        assert_eq!(runtime.tree().global_key_count(), 0);
+        assert_eq!(scroll.attachment_id(), Some(lease));
+
+        present.set(true);
+        assert!(text_paints(&frame(&mut runtime, t)));
+        let replacement = runtime.tree().element_with_key(&key_lookup).unwrap();
+        assert_ne!(replacement, previous);
+        assert!(runtime.tree().render_id(replacement).is_some());
+        assert_eq!(runtime.tree().global_key_count(), 1);
+        assert_eq!(scroll.attachment_id(), Some(lease));
+        runtime.tree().verify_invariants().unwrap();
+        previous = replacement;
+    }
+}

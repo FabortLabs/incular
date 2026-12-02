@@ -20,9 +20,20 @@ diagnostic after ignoring the identity hash. It names both Containers
 and their local keys in declaration order, includes the GlobalKey
 label, and rejects the mount before registering or mounting either
 claimant. A later valid mount can reuse the same key. The exact
-SliverList fixture also ran, but it manually invokes render-child
-removal and recreation; that native lifecycle is still open.
+SliverList fixture also ran; see [Recreating a sliver child](#recreating-a-sliver-child)
+for its measured native lifecycle coverage and remaining boundary.
 
 Native coverage: `global_keys`, `tree_reconciliation`,
 `flutter350_container_decoration`, `layout_padding_sizing`, and
 `devtools` with the inspector feature enabled.
+
+## Recreating a sliver child
+
+The unchanged :1111 fixture passed. A mounted 100-pixel Incular viewport
+now tests the same GlobalKey through two real delegate removals and
+re-creations. Each removal clears the registry and the old element; each
+re-addition mounts exactly one new element and render object, paints the
+text again, and preserves the original scroll attachment. All six focused
+keyed-sliver tests passed. This is partial: Flutter invokes the element's
+child manager directly within one frame, while the verified Incular
+test applies each delegate update in a separate frame.
