@@ -169,15 +169,15 @@ fn a_global_key_moves_a_focus_node_into_and_out_of_an_inactive_branch() {
 
 #[test]
 fn removing_all_widget_focuses_clears_primary_focus_and_retained_host_links() {
-    use std::{cell::Cell, rc::Rc};
+    use std::{cell::RefCell, rc::Rc};
 
-    let changes = Rc::new(Cell::new(false));
+    let changes = Rc::new(RefCell::new(Vec::new()));
     let focus_key = GlobalKey::new();
     let scope = FocusScopeNode::new();
     let wrapped = {
         let changes = changes.clone();
         Focus::new(Widget::from(SizedBox::square(20.)).with_key(focus_key))
-            .on_focus_change(move |focused| changes.set(focused))
+            .on_focus_change(move |focused| changes.borrow_mut().push(focused))
     };
     let view = FocusScope::new(wrapped).node(scope.clone());
     let mut runtime = Runtime::new(Column::new([Widget::from(view)]).into()).unwrap();
@@ -189,7 +189,8 @@ fn removing_all_widget_focuses_clears_primary_focus_and_retained_host_links() {
     assert_eq!(base.descendants(), [node.clone()]);
     node.request_focus();
     frame(&mut runtime);
-    assert!(changes.get() && node.has_primary_focus());
+    assert!(node.has_primary_focus());
+    assert_eq!(*changes.borrow(), [true]);
 
     runtime
         .schedule_update(root, Column::new([Widget::from(SizedBox::shrink())]).into())
@@ -201,6 +202,8 @@ fn removing_all_widget_focuses_clears_primary_focus_and_retained_host_links() {
     assert_eq!(node.parent(), None);
     assert!(base.descendants().is_empty());
     assert_eq!(scope.focused_child(), None);
+    assert!(runtime.tree().focus_traversal_descendants(None).is_empty());
+    assert_eq!(*changes.borrow(), [true]);
 }
 
 #[test]

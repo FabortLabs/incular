@@ -104,11 +104,18 @@ both an active Focus and its owning FocusScope clears primary focus,
 the retained parent and descendant links, and the scope's remembered
 child.
 
-These cases remain partial. The second scope is selected after mounting
-it, not via Flutter's early FocusAttachment. The native runtime's host
-focus tree also does not use the same two synthetic root descendants or
-diagnostic text as Flutter. All ten earlier focused ancestry and removal
-checks passed.
+:128 remains partial. The second scope is selected after mounting it,
+not via Flutter's early FocusAttachment. The native host also uses
+different root diagnostics.
+
+:1331 is a paired difference. The unchanged original verifies that
+only Flutter's two synthetic root descendants survive complete removal.
+The native snapshot of the whole mounted tree has no focus descendants,
+and the retired node and scope have no remaining links or history.
+The separate pinned `focus_removed_listener_test.dart` and matching
+native fixture also verify that the removed widget gets exactly one
+focus callback before removal and no callback after disposal. All ten
+focused Rust checks passed.
 
 ## Scope-level autofocus target
 
