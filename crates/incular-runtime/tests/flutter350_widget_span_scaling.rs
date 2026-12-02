@@ -91,3 +91,59 @@ fn nonlinear_clamping_and_equality_keep_the_underlying_font_size_policy() {
         TextScaler::linear(17.)
     );
 }
+
+#[test]
+fn editable_inline_child_rescales_without_remounting_or_losing_its_editor_selection() {
+    use incular_core::InputEvent;
+    use incular_text::{TextEditingController, TextSelection};
+    use incular_widgets::{EditableText, FocusNode};
+
+    let controller = TextEditingController::with_text("A\u{fffc}B");
+    let focus = FocusNode::new();
+    let span = TextSpan::new("A")
+        .child(WidgetSpan::new(1).with_style(TextStyle::default().font_size(10.)))
+        .child(TextSpan::new("B"));
+    let key = Key::from("embedded child");
+    let embedded = Widget::box_(Size::new(2., 2.), Color::WHITE).with_key(key.clone());
+    let scene = |scaler| -> Widget {
+        EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .focus_node(focus.clone())
+            .style(TextStyle::default().font_size(12.))
+            .inline_text_spans(span.clone(), [(1, embedded.clone())])
+            .text_scaler(scaler)
+            .size(Size::new(800., 300.))
+            .into()
+    };
+    let bounds = Constraints::tight(Size::new(800., 300.));
+    let mut runtime = Runtime::new(scene(TextScaler::no_scaling())).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    focus.request_focus();
+    runtime.run_frame(bounds).unwrap();
+    let focused = runtime.focused_element().unwrap();
+    controller.set_selection(TextSelection::collapsed(4));
+    let child = runtime.tree().element_with_key(&key).unwrap();
+    assert_eq!(
+        runtime.tree().element_bounds(child).unwrap().size,
+        Size::new(2., 2.)
+    );
+
+    runtime
+        .schedule_update(
+            runtime.tree().root().unwrap(),
+            scene(TextScaler::nonlinear(quadratic)),
+        )
+        .unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert!(focus.has_primary_focus());
+    assert_eq!(runtime.focused_element(), Some(focused));
+    assert_eq!(controller.selection(), TextSelection::collapsed(4));
+    assert_eq!(runtime.tree().element_with_key(&key), Some(child));
+    assert_eq!(
+        runtime.tree().element_bounds(child).unwrap().size,
+        Size::new(20., 20.)
+    );
+
+    let _ = runtime.handle_input(InputEvent::Text("x".into()));
+    assert_eq!(controller.text(), "A\u{fffc}xB");
+}

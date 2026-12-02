@@ -29,3 +29,18 @@ span's font size. Clamps limit the result independently for each size,
 and a nonlinear policy does not compare equal to a linear policy with
 the same legacy estimate. All 16 focused rich-span and placeholder
 tests passed.
+
+## Inline widget scaling in a focused editor
+
+The pinned [editable reference probe](reference-probes/test/editable_widget_span_scaling_reference_test.dart)
+uses a real `EditableText` with a custom controller span. The placeholder's
+local font size (10) wins over the editor's size (12). Changing from no
+scaling to the quadratic scaler changes its actual world-space size from
+2×2 to 20×20. The focused editor, mounted inline child, and collapsed
+selection remain the same.
+
+The mounted Incular probe uses the same sizes and checks the same retained
+identities and offsets (UTF-8 byte 4 corresponds to Flutter UTF-16 offset 2).
+Typing after the change still inserts at that caret, after the placeholder.
+This is an additional behavioral check for the existing scaling entry,
+not another upstream registration.

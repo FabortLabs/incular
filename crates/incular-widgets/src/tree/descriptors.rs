@@ -1322,6 +1322,10 @@ struct SpanParagraphConfig {
     locale: Option<String>,
 }
 
+fn inline_widget_scale(child: Widget, font_size: Option<f32>, scaler: Option<TextScaler>) -> Widget {
+    Widget::from_kind(WidgetKind::InlineScale { font_size, scaler, child })
+}
+
 fn span_text_widget(
     span: incular_text::TextSpan,
     children: Vec<(u64, Widget)>,
@@ -1354,11 +1358,7 @@ fn span_text_widget(
                 let explicitly_styled = config.paragraph.style_source == TextStyleSource::Explicit;
                 let font_size =
                     font_size.or_else(|| explicitly_styled.then(|| TextStyle::default().size));
-                widgets.push(Widget::from_kind(WidgetKind::InlineScale {
-                    font_size,
-                    scaler: config.scaler,
-                    child,
-                }));
+                widgets.push(inline_widget_scale(child, font_size, config.scaler));
             }
         }
         Box::new((
@@ -2918,6 +2918,25 @@ impl From<EditableText> for Widget {
             layout: collapsed_selection_handle_layout,
             magnifier: magnifier_configuration,
         };
+        let inline = value.inline.map(|inline| {
+            let Some(literal) = &value.literal_spans else {
+                return inline;
+            };
+            let runs = literal.hits.root.flatten(&value.style);
+            let (placeholders, children) = *inline;
+            let children = children
+                .into_iter()
+                .zip(placeholders.slots.iter().copied())
+                .map(|(child, slot)| {
+                    let font_size = runs
+                        .binary_search_by_key(&placeholders.placeholders[slot].index, |run| run.range.start)
+                        .ok()
+                        .map_or(value.style.size, |index| runs[index].style.size);
+                    inline_widget_scale(child, Some(font_size), value.text_scaler)
+                })
+                .collect();
+            Box::new((placeholders, children))
+        });
         let spec = TextFieldSpec {
             overlay_config: (!overlays.is_empty()).then(|| Rc::new(overlays)),
             mounted_overlays: None,
@@ -2934,7 +2953,7 @@ impl From<EditableText> for Widget {
             spell_check_suppressed,
             controller: value.controller,
             literal_spans: value.literal_spans,
-            inline: value.inline,
+            inline,
             group_id: value.group_id,
             focus_node: value.focus_node,
             autofocus: value.autofocus,
