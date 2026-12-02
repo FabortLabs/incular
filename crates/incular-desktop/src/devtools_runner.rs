@@ -72,6 +72,8 @@ pub struct DevToolsState {
     /// Window whose pick gesture was consumed: pointer input stays captured
     /// until the matching release so the app never sees an unpaired Up.
     pick_capture: Option<incular_platform::WindowId>,
+    /// Paint-visible alternatives from the most recent explicit pick.
+    inspection_candidates: Vec<DevWidgetId>,
     /// Hovered element while selecting.
     hover: Option<(DevWidgetId, [f32; 4])>,
     hover_content: Option<[f32; 4]>,
@@ -138,9 +140,16 @@ impl DevToolsState {
 
     /// Enters Select Widget mode for a platform window.
     pub fn begin_inspection(&mut self, window: incular_platform::WindowId) {
+        self.inspection_candidates.clear();
         self.select_window = Some(window);
         self.pick_capture = None;
         self.clear_inspection_hover();
+    }
+
+    /// Alternatives for the most recent explicit on-device widget pick.
+    #[must_use]
+    pub fn inspection_candidates(&self) -> &[DevWidgetId] {
+        &self.inspection_candidates
     }
 
     fn clear_inspection_hover(&mut self) -> bool {
@@ -585,6 +594,7 @@ impl DevToolsState {
             let type_name = application
                 .devtools_window_node_type_name(window, id)
                 .ok_or(ErrorCode::UnknownId)?;
+            self.inspection_candidates.clear();
             self.highlight = Some(NodeHighlight {
                 window,
                 id,
@@ -1142,7 +1152,15 @@ impl DevToolsState {
             return true;
         }
         if input.pressed || input.moved {
-            let Some((id, bounds)) = application.devtools_hit_test(window, point) else {
+            let target = if input.pressed {
+                let candidates = application.devtools_inspector_candidates(window, point);
+                self.inspection_candidates.clear();
+                self.inspection_candidates.extend(candidates.iter().map(|(id, _)| *id));
+                candidates.first().copied()
+            } else {
+                application.devtools_hit_test(window, point)
+            };
+            let Some((id, bounds)) = target else {
                 self.clear_inspection_hover();
                 return true;
             };

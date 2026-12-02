@@ -2560,6 +2560,127 @@ impl WidgetTree {
             shape,
         );
     }
+    /// Finds all paint-visible candidates for an explicit inspector pick.
+    /// This is deliberately separate from pointer hit testing: an ignored
+    /// gesture target can still draw and should be inspectable.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_inspector_candidates(&self, point: Offset) -> Vec<ElementId> {
+        use incular_core::Point64;
+
+        enum Walk {
+            Enter(RenderObjectId),
+            Exit {
+                element: Option<ElementId>,
+                start: usize,
+                area: f64,
+                own_hit: bool,
+                edge: bool,
+            },
+        }
+
+        let Some(root) = self.root.and_then(|root| self.render_id(root)) else {
+            return Vec::new();
+        };
+        let point = Point64::new(f64::from(point.x), f64::from(point.y));
+        let mut work = vec![Walk::Enter(root)];
+        let mut candidates = Vec::new();
+        while let Some(work_item) = work.pop() {
+            match work_item {
+                Walk::Enter(id) => {
+                    let Some(node) = self.renders.get(id.0) else {
+                        continue;
+                    };
+                    let kind = node.object.kind();
+                    if node.constraints.is_none()
+                        || !node.participates_in_paint()
+                        || self.hides_render_paint(id, kind)
+                        || (matches!(kind, RenderKind::Follower { .. })
+                            && !self.follower_content_visible(id))
+                    {
+                        continue;
+                    }
+                    let Some(inverse) = self.render_world_paint_matrix(id).inverse_xy_plane()
+                    else {
+                        continue;
+                    };
+                    let projected = inverse.transform_point(point);
+                    let local = Offset::new(projected.x as f32, projected.y as f32);
+                    if !local.x.is_finite()
+                        || !local.y.is_finite()
+                        || !node.object.layers.accepts_clip_hit(kind, node.size, local)
+                        || node
+                            .parent_sliver_layers
+                            .as_ref()
+                            .is_some_and(|clips| clips.iter().any(|clip| !clip.contains(local)))
+                    {
+                        continue;
+                    }
+                    let own_hit = half_open_hit(node.size, local);
+                    // Flutter gives the two logical pixels nearest each edge
+                    // priority so a larger widget can still be selected.
+                    let edge = own_hit
+                        && (local.x < 2.
+                            || local.y < 2.
+                            || local.x >= node.size.width - 2.
+                            || local.y >= node.size.height - 2.);
+                    work.push(Walk::Exit {
+                        element: self.element_for_render(id),
+                        start: candidates.len(),
+                        area: f64::from(node.size.width) * f64::from(node.size.height),
+                        own_hit,
+                        edge,
+                    });
+                    if let Some(slots) = self.viewport_paint_slots(id, node) {
+                        work.extend(
+                            slots
+                                .into_iter()
+                                .filter_map(|slot| node.children.get(slot))
+                                .copied()
+                                .map(Walk::Enter),
+                        );
+                    } else {
+                        // Stack traversal is last-in, first-out: topmost
+                        // paint children are considered first.
+                        work.extend(
+                            visible_paint_children(node)
+                                .iter()
+                                .copied()
+                                .map(Walk::Enter),
+                        );
+                    }
+                }
+                Walk::Exit {
+                    element,
+                    start,
+                    area,
+                    own_hit,
+                    edge,
+                } => {
+                    if let Some(element) = element
+                        && (own_hit || start != candidates.len())
+                    {
+                        candidates.push((element, edge, area));
+                    }
+                }
+            }
+        }
+        // Stable sort retains paint traversal among edges and among equal
+        // areas. The primary key is edge priority; other hits sort by area.
+        candidates.sort_by(|(_, edge_a, area_a), (_, edge_b, area_b)| {
+            edge_b.cmp(edge_a).then_with(|| {
+                if *edge_a && *edge_b {
+                    std::cmp::Ordering::Equal
+                } else {
+                    area_a.total_cmp(area_b)
+                }
+            })
+        });
+        candidates
+            .into_iter()
+            .map(|(element, _, _)| element)
+            .collect()
+    }
+
     pub(super) fn hit_test_render(
         &self,
         id: RenderObjectId,

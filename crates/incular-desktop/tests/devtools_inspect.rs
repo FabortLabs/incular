@@ -500,3 +500,76 @@ fn a_long_press_used_to_inspect_does_not_reach_the_application_gesture() {
     assert!(!dispatch(&mut picker, &mut application, PointerPhase::Up, 2, 1360));
     assert_eq!(callbacks.get(), 1, "the same mounted target accepts a real hold");
 }
+
+/// widget_inspector_test.dart:727 and :3401. An opaque entry keeps its
+/// covered predecessor mounted offstage, and explicit selection clears
+/// the alternatives produced by the previous physical pick.
+#[test]
+fn inspector_pick_keeps_visible_overlaps_and_discards_offstage_and_stale_candidates() {
+    use incular_config::TextDirection;
+    use incular_navigation::{Overlay, OverlayEntry};
+    use incular_widgets::{Directionality, Positioned, Stack, Text};
+
+    let overlay = Overlay::new();
+    let entry = |width: f32| {
+        let text = Text::new(format!("entry {width}"));
+        let text = Widget::from(text).with_key(width as u64);
+        let entry = OverlayEntry::new(Stack::new([Positioned::new(text)
+            .left(0.)
+            .top(0.)
+            .width(width)
+            .height(100.)]));
+        entry.set_maintain_state(true);
+        entry
+    };
+    let behind = entry(94.);
+    let opaque = entry(95.);
+    opaque.set_opaque(true);
+    let front = entry(96.);
+    for entry in [&behind, &opaque, &front] {
+        overlay.insert(entry.clone());
+    }
+    let mut app =
+        Application::new(move |_| Directionality::new(TextDirection::Ltr, overlay.host()).into())
+            .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    assert!(behind.mounted() && opaque.mounted() && front.mounted());
+
+    let point = Offset::new(48., 50.);
+    let candidates = app.devtools_inspector_candidates(window, point);
+    let widths = candidates
+        .iter()
+        .filter_map(|(id, bounds)| {
+            (app.devtools_node_details(*id).unwrap().type_name == "Text").then_some(bounds[2])
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(widths, [95., 96.]);
+
+    let mut picker = DevToolsState::new(None);
+    picker.begin_inspection(window);
+    assert!(picker.inspect_pointer(&app, window, point, PRESS));
+    assert!(picker.inspect_pointer(&app, window, point, RELEASE));
+    assert_eq!(
+        picker.inspection_candidates().first(),
+        candidates.first().map(|(id, _)| id)
+    );
+    assert_eq!(candidates[0].1[2], 95.);
+    let &second = picker
+        .inspection_candidates()
+        .iter()
+        .find(|id| {
+            candidates
+                .iter()
+                .any(|(candidate, bounds)| id == &candidate && bounds[2] == 96.)
+        })
+        .expect("two live painted alternatives");
+    picker.highlight_node(&app, window, Some(second)).unwrap();
+    assert!(picker.inspection_candidates().is_empty());
+    let mut paint = DisplayList::new();
+    picker.paint_overlay(window, Size::new(200., 120.), &mut paint);
+    assert!(
+        !paint.is_empty(),
+        "explicit selection still draws its highlight"
+    );
+}

@@ -1191,6 +1191,37 @@ impl Application {
         ))
     }
 
+    /// Ordered paint-visible candidates for an explicit Select Widget pick.
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn devtools_inspector_candidates(
+        &self,
+        window: WindowId,
+        point: incular_core::Offset,
+    ) -> Vec<(incular_devtools_protocol::DevWidgetId, [f32; 4])> {
+        let registry = self.registry.borrow();
+        let Some(record) = registry.get(window) else {
+            return Vec::new();
+        };
+        let tree = record.runtime.tree();
+        tree.devtools_inspector_candidates(point)
+            .into_iter()
+            .filter_map(|element| {
+                let id = tree.devtools_id_for_element(element)?;
+                let rect = tree.element_bounds(element)?;
+                Some((
+                    id,
+                    [
+                        rect.origin.x,
+                        rect.origin.y,
+                        rect.size.width,
+                        rect.size.height,
+                    ],
+                ))
+            })
+            .collect()
+    }
+
     /// Framework-owned memory/resource inventory.  This is deliberately a
     /// count of retained Incular objects, not a misleading attempt to inspect
     /// Rust's allocator or another crate's heap.

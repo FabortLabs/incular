@@ -69,3 +69,21 @@ picks its target, leaves selection mode, and retains capture until release.
 All 14 focused desktop inspector tests passed, and the touch case passed
 again after removing unused imports. This tests translated native packets,
 not a touch digitizer or Flutter's inspector-specific controls.
+
+## Offstage overlays and explicit selection
+
+The unchanged pinned Flutter :727 and :3401 cases passed. The new
+desktop regression mounts three actual overlay entries with 94-, 95-
+and 96-pixel text bounds. The opaque middle entry keeps the 94-pixel
+entry mounted offstage. The real on-device inspector candidate search
+finds only the two painted text entries and selects the 95-pixel
+candidate first. An explicit selection then drops the old alternatives
+while leaving the new highlight visible.
+
+Explicit picks walk retained paint geometry, not the single application
+pointer-hit path. Noninvertible transforms and offstage children are
+excluded; the two outer logical pixels get priority, then smaller areas
+sort ahead of larger ones. Normal application input and the quick
+hover path are unchanged. All 15 focused desktop inspector tests passed.
+This does not claim Flutter's modal-route candidate filtering or its
+inspector-specific raster goldens.
