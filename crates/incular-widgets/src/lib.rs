@@ -596,7 +596,7 @@ pub use tweens::{
 };
 pub use expansible::{Expansible, ExpansibleController};
 pub use utilities::{
-    Banner, BannerLocation, CheckedModeBanner, ErrorWidget, PerformanceOverlay,
+    Banner, BannerLocation, CheckedModeBanner, ErrorWidget, PerformanceOverlay, PerformanceOverlayOption,
 };
 
 // Internal implementation aliases.  These names are deliberately

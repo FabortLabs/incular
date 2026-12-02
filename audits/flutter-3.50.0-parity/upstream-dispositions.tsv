@@ -6758,7 +6758,7 @@ packages/flutter/test/rendering/object_test.dart	378	RenderObject.dispose sets d
 packages/flutter/test/rendering/object_test.dart	516	ContainerParentDataMixin asserts parentData type	partial-match	upstream-render-object-lifecycle.md
 packages/flutter/test/rendering/object_test.dart	535	PictureRecorder getter	reference-ran-incular-open	upstream-render-object-lifecycle.md
 packages/flutter/test/rendering/non_normalized_constraints_test.dart	38	Stack parsing in non-normalized constraints error	partial-match	upstream-render-layout-edge-cases.md
-packages/flutter/test/rendering/performance_overlay_test.dart	9	RenderPerformanceOverlay intrinsic height respects optionsMask	partial-match	upstream-render-layout-edge-cases.md
+packages/flutter/test/rendering/performance_overlay_test.dart	9	RenderPerformanceOverlay intrinsic height respects optionsMask	paired-match	upstream-render-layout-edge-cases.md
 packages/flutter/test/rendering/table_border_test.dart	114	TableBorder.lerp identical a,b	paired-match	upstream-render-layout-edge-cases.md
 packages/flutter/test/rendering/dynamic_intrinsics_test.dart	112	Intrinsic checks are turned on	reference-ran-incular-open	upstream-render-layout-edge-cases.md
 packages/flutter/test/rendering/platform_view_test.dart	228	created callback is reset when controller is changed	partial-match	upstream-render-platform-controller-lifecycle.md

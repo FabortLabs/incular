@@ -353,10 +353,16 @@ impl Application {
         let bridge = Arc::new(WindowCommandBridge::new(sender, cancellation_sender));
         let hub = PerformanceHub::new();
         let overlay_hub = hub.clone();
+        let masked_hub = hub.clone();
+        let masked_overlay =
+            RefCell::new(crate::profile_overlay::MaskedPerformanceOverlay::default());
         let performance_overlay = incular_widgets::internal::HostPerformanceOverlay::new(
             hub.automatic_overlay_source(),
             move || overlay_widget(&overlay_hub.snapshot()),
-        );
+        )
+        .with_masked_builder(move |mask| {
+            masked_overlay.borrow_mut().build(&masked_hub.snapshot(), mask)
+        });
         let manager = WindowManager {
             registry: Rc::downgrade(&registry),
             scheduler: scheduler.clone(),

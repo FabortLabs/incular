@@ -33,6 +33,7 @@ mod frame;
 mod render_debug;
 mod global_shortcuts;
 mod image_playback;
+mod profile_overlay;
 mod profiling;
 mod raw_keyboard;
 mod reactive;

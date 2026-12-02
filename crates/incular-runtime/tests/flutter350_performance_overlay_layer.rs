@@ -135,3 +135,64 @@ fn standalone_overlay_can_enable_and_release_metrics_without_manual_installation
     assert!(!contains_panel(&frame(&mut app)));
     assert!(!app.performance_hub().observed());
 }
+
+#[test]
+fn masked_overlay_uses_the_application_hubs_sample_and_releases_observation() {
+    use incular_runtime::{GpuSample, Signal};
+    use incular_widgets::{Center, PerformanceOverlayOption};
+
+    let mask = Signal::new(0_u32);
+    let mut app = Application::new({
+        let mask = mask.clone();
+        move |_| Center::new(PerformanceOverlay::with_options_mask(mask.get())).into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let frame = |app: &mut Application| {
+        app.run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(400., 300.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .unwrap()
+        .0
+    };
+    let graph_rects = |list: &DisplayList| {
+        list.commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Rect { rect, color } => Some((rect.size, *color)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(graph_rects(&frame(&mut app)).is_empty());
+    assert!(!app.performance_hub().observed());
+
+    mask.set(PerformanceOverlayOption::VisualizeRasterizerStatistics.mask());
+    let _ = frame(&mut app);
+    assert!(app.performance_hub().observed());
+    app.note_render_metrics(
+        window,
+        RenderFrameMetrics::default(),
+        Some(GpuSample {
+            supported: true,
+            frame: 17,
+            main_pass_us: 8_000.,
+        }),
+    );
+    app.performance_hub().publish(app.performance_snapshot());
+    let rects = graph_rects(&frame(&mut app));
+    assert_eq!(rects.len(), 2);
+    assert_eq!(
+        rects[0],
+        (Size::new(400., 80.), Color::rgba(12, 14, 18, 216))
+    );
+    assert_ne!(rects[1].1, rects[0].1);
+    assert!(rects[1].0.width > 0. && rects[1].0.width < 400. && rects[1].0.height > 0.);
+
+    mask.set(0);
+    assert!(graph_rects(&frame(&mut app)).is_empty());
+    assert!(!app.performance_hub().observed());
+}

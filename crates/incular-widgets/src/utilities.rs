@@ -534,7 +534,32 @@ impl From<CheckedModeBanner> for Widget {
 /// subscribe to the owning application's diagnostics declaratively.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PerformanceOverlay {
-    enabled: bool,
+    mode: PerformanceOverlayMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PerformanceOverlayMode {
+    #[default]
+    Dormant,
+    Full,
+    Selected(u32),
+}
+
+/// Selects a statistic or graph in a masked performance overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PerformanceOverlayOption {
+    DisplayRasterizerStatistics,
+    VisualizeRasterizerStatistics,
+    DisplayEngineStatistics,
+    VisualizeEngineStatistics,
+}
+
+impl PerformanceOverlayOption {
+    #[must_use]
+    pub const fn mask(self) -> u32 {
+        1 << self as u8
+    }
 }
 
 /// Preserves the shorthand for the original default overlay mount point.
@@ -542,31 +567,63 @@ pub struct PerformanceOverlay {
 pub const PerformanceOverlay: PerformanceOverlay = PerformanceOverlay::new();
 
 impl PerformanceOverlay {
+    /// The preferred logical height of one selected graph row.
+    pub const GRAPH_HEIGHT: f32 = 80.;
+
     #[must_use]
     pub const fn new() -> Self {
-        Self { enabled: false }
+        Self {
+            mode: PerformanceOverlayMode::Dormant,
+        }
     }
 
     /// Shows the host's complete performance panel while the widget is mounted.
     /// A standalone tree without an application host has no metrics to show.
     #[must_use]
     pub const fn all_enabled() -> Self {
-        Self { enabled: true }
+        Self {
+            mode: PerformanceOverlayMode::Full,
+        }
+    }
+
+    /// Opts into compositor-style graph rows. The display and visualize bits
+    /// for the same category share one 80-logical-pixel row. Unrecognized
+    /// bits are ignored. Without a runtime host the layout is still reserved,
+    /// but there are no measurements to paint.
+    #[must_use]
+    pub const fn with_options_mask(mask: u32) -> Self {
+        Self {
+            mode: PerformanceOverlayMode::Selected(mask & 0b1111),
+        }
     }
 }
 
 impl From<PerformanceOverlay> for Widget {
     fn from(value: PerformanceOverlay) -> Self {
-        if value.enabled {
-            crate::tree::performance_overlay_mount(
+        match value.mode {
+            PerformanceOverlayMode::Dormant => crate::tree::performance_overlay_placeholder(),
+            PerformanceOverlayMode::Full => crate::tree::performance_overlay_mount(
                 crate::Directionality::new(
                     crate::TextDirection::Ltr,
                     HostPerformanceOverlay::widget(),
                 )
                 .into(),
-            )
-        } else {
-            crate::tree::performance_overlay_placeholder()
+            ),
+            PerformanceOverlayMode::Selected(mask) => {
+                let rows = (mask & 0b0011 != 0) as u32 + (mask & 0b1100 != 0) as u32;
+                let size = crate::SizedBox::new()
+                    .width(f32::INFINITY)
+                    .height(rows as f32 * PerformanceOverlay::GRAPH_HEIGHT);
+                let panel = if rows == 0 {
+                    size
+                } else {
+                    size.child(crate::Directionality::new(
+                        crate::TextDirection::Ltr,
+                        HostPerformanceOverlay::widget_for_mask(mask),
+                    ))
+                };
+                crate::IgnorePointer::new(crate::RepaintBoundary::new(panel)).ignoring(true).into()
+            }
         }
     }
 }
@@ -579,6 +636,7 @@ impl From<PerformanceOverlay> for Widget {
 pub struct HostPerformanceOverlay {
     changes: incular_core::reactivity::DependencySource,
     build: Rc<dyn Fn() -> Widget>,
+    build_masked: Option<Rc<dyn Fn(u32) -> Widget>>,
 }
 
 impl HostPerformanceOverlay {
@@ -590,7 +648,14 @@ impl HostPerformanceOverlay {
         Self {
             changes,
             build: Rc::new(build),
+            build_masked: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_masked_builder(mut self, build: impl Fn(u32) -> Widget + 'static) -> Self {
+        self.build_masked = Some(Rc::new(build));
+        self
     }
 
     pub(crate) fn widget() -> Widget {
@@ -600,6 +665,20 @@ impl HostPerformanceOverlay {
             };
             let _ = host.changes.track();
             (host.build)()
+        })
+        .into()
+    }
+
+    fn widget_for_mask(mask: u32) -> Widget {
+        crate::Builder::new(move |context| {
+            let Some(host) = context.depend_on_shared::<Self>() else {
+                return crate::SizedBox::shrink().into();
+            };
+            let Some(build) = &host.build_masked else {
+                return crate::SizedBox::shrink().into();
+            };
+            let _ = host.changes.track();
+            build(mask)
         })
         .into()
     }

@@ -419,7 +419,7 @@ pub mod prelude {
         OrientationBuilder, OverflowBar, OverflowBox, OverlayHost, OverlayPortal, OverlayPortalController,
         Padding, PageController, PageMetrics,
         PageMetricsUpdate, PageStorage, PageStorageBucket, PageStorageIdentifier, PageStorageKey,
-        PageView, PanAxis, PathView, PerformanceOverlay, PersistentHeaderShowOnScreenConfiguration,
+        PageView, PanAxis, PathView, PerformanceOverlay, PerformanceOverlayOption, PersistentHeaderShowOnScreenConfiguration,
         PhysicalModel, PhysicalShape, PinnedHeaderSliver, Placeholder, PointerSignalResolver,
         PopAttempt, PopScope, PopScopeController, Positioned, PositionedDirectional,
         PositionedTransition, PreferredSize, PrimaryScrollController, ProviderImage, RadioGroup,
