@@ -171,7 +171,7 @@ pub mod prelude {
     };
     pub use incular_image::{
         AnimatedWebpDecoder, AnyImageProvider, AssetBundleImageKey, AssetImage, DecodedImage,
-        DecodedImageFrame,
+        DecodedImageFrame, EncodedImageDecoder, decode_image_from_list,
         ExactAssetImage, FileImage, ImageAssetBundle, ImageCache, ImageCacheDiagnostics,
         ImageChunkEvent, ImageChunkListener, ImageChunkSubscription, ImageConfiguration,
         ImageDecodeCompletion, ImageError, ImageErrorListener, ImageFrameCodec, ImageFrameDemand,

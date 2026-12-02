@@ -1,7 +1,13 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use incular_config::TextDirection;
-use incular_image::{ImageCache, ImageConfiguration, ImageHandle, ImageProvider, MemoryImage};
+use incular_image::{
+    EncodedImageDecoder, ImageCache, ImageConfiguration, ImageError, ImageHandle, ImageProvider,
+    MemoryImage, decode_image_from_list,
+};
 
 #[test]
 fn generated_rgba_is_shared_and_validated() {
@@ -141,16 +147,84 @@ fn image_info_size_counts_four_bytes_per_decoded_pixel() {
     }
 }
 
-#[test]
-fn decoding_a_transparent_one_pixel_png_preserves_rgba() {
+fn transparent_png() -> Vec<u8> {
     use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 
     let mut encoded = Vec::new();
     PngEncoder::new(&mut encoded)
         .write_image(&[0; 4], 1, 1, ExtendedColorType::Rgba8)
         .unwrap();
-    let image = ImageHandle::from_bytes(encoded).unwrap();
+    encoded
+}
+
+#[test]
+fn decoding_a_transparent_one_pixel_png_preserves_rgba() {
+    let encoded = transparent_png();
+    let image = decode_image_from_list(&encoded).unwrap();
     assert_eq!((image.decoded().width(), image.decoded().height()), (1, 1));
     assert_eq!(image.decoded().pixels().as_ref(), [0; 4]);
     assert_eq!(image.size_bytes(), 4);
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let spy = EncodedImageDecoder::new({
+        let calls = calls.clone();
+        let original = encoded.clone();
+        move |bytes| {
+            assert_eq!(bytes, original);
+            calls.fetch_add(1, Ordering::Relaxed);
+            decode_image_from_list(bytes)
+        }
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let observed = spy.decode_image_from_list(&encoded).unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        (observed.decoded().width(), observed.decoded().height()),
+        (1, 1)
+    );
+    assert_eq!(observed.decoded().pixels().as_ref(), [0; 4]);
+}
+
+#[test]
+fn a_cache_calls_only_its_own_decoder_on_misses_and_does_not_cache_failures() {
+    let encoded = transparent_png();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let decoder = EncodedImageDecoder::new({
+        let calls = calls.clone();
+        let original = encoded.clone();
+        move |bytes| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            if bytes == original {
+                ImageHandle::from_rgba8(1, 1, vec![0, 255, 0, 255])
+            } else {
+                Err(ImageError::Provider("bad image".into()))
+            }
+        }
+    });
+    let mut custom = ImageCache::with_limits_and_decoder(Default::default(), decoder);
+    let mut ordinary = ImageCache::new();
+    let first = custom.load_bytes(&encoded).unwrap();
+    assert_eq!(custom.load_bytes(&encoded).unwrap().id(), first.id());
+    assert_eq!(first.decoded().pixels().as_ref(), [0, 255, 0, 255]);
+    assert_eq!(
+        ordinary
+            .load_bytes(&encoded)
+            .unwrap()
+            .decoded()
+            .pixels()
+            .as_ref(),
+        [0; 4]
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    assert!(custom.evict_bytes(&encoded));
+    assert_ne!(custom.load_bytes(&encoded).unwrap().id(), first.id());
+    for _ in 0..2 {
+        assert!(
+            matches!(custom.load_bytes(b"invalid"), Err(ImageError::Provider(message)) if message == "bad image")
+        );
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 4);
+    assert_eq!(custom.len(), 1);
+    assert_eq!(custom.diagnostics().load_failures, 2);
 }

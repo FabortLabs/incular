@@ -250,6 +250,36 @@ pub enum ImageSource {
 /// run on the originating thread or a worker.
 pub type ImageLoadCallback = Box<dyn FnOnce(Result<ImageHandle, ImageError>) + Send>;
 
+type DecodeImageBytes = dyn Fn(&[u8]) -> Result<ImageHandle, ImageError> + Send + Sync;
+
+/// An explicitly scoped decoder for encoded image bytes. The default uses
+/// Incular's checked native decoder; custom decoders do not replace it in
+/// other applications or caches.
+#[derive(Clone, Default)]
+pub struct EncodedImageDecoder(Option<Arc<DecodeImageBytes>>);
+
+impl EncodedImageDecoder {
+    #[must_use]
+    pub fn new(
+        decode: impl Fn(&[u8]) -> Result<ImageHandle, ImageError> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Some(Arc::new(decode)))
+    }
+
+    /// Decodes one image without consulting or mutating a cache.
+    pub fn decode_image_from_list(&self, bytes: &[u8]) -> Result<ImageHandle, ImageError> {
+        match &self.0 {
+            Some(decode) => decode(bytes),
+            None => ImageHandle::from_bytes(bytes),
+        }
+    }
+}
+
+/// Decodes one image with Incular's default encoded-image decoder.
+pub fn decode_image_from_list(bytes: &[u8]) -> Result<ImageHandle, ImageError> {
+    EncodedImageDecoder::default().decode_image_from_list(bytes)
+}
+
 /// A Rust-native image provider. Providers are cheap descriptions;
 /// constructing one does not read or decode the image. Consumers load or
 /// resolve it explicitly, reusing a cache where the provider supports it.
@@ -1036,6 +1066,7 @@ impl ImageCacheLimits {
 /// pixels and keys are reference-counted.
 pub struct ImageCache {
     limits: ImageCacheLimits,
+    decoder: EncodedImageDecoder,
     images: LruCache<Arc<[u8]>, ImageHandle>,
     resident_bytes: usize,
     diagnostics: ImageCacheDiagnostics,
@@ -1064,8 +1095,17 @@ impl ImageCache {
 
     #[must_use]
     pub fn with_limits(limits: ImageCacheLimits) -> Self {
+        Self::with_limits_and_decoder(limits, EncodedImageDecoder::default())
+    }
+
+    /// Uses the supplied decoder for cache misses only. A cache keeps its
+    /// own decoder for its lifetime, so cached pixels never cross decoder
+    /// contexts even if they originated from identical bytes.
+    #[must_use]
+    pub fn with_limits_and_decoder(limits: ImageCacheLimits, decoder: EncodedImageDecoder) -> Self {
         Self {
             limits,
+            decoder,
             // Explicit eviction keeps byte accounting and diagnostics in sync.
             images: LruCache::unbounded(),
             resident_bytes: 0,
@@ -1137,7 +1177,7 @@ impl ImageCache {
             self.diagnostics.load_cache_hits += 1;
             return Ok(image);
         }
-        match ImageHandle::from_bytes(bytes) {
+        match self.decoder.decode_image_from_list(bytes) {
             Ok(image) => {
                 self.diagnostics.image_decodes += 1;
                 self.admit(bytes.len(), retained_key, image.clone());
