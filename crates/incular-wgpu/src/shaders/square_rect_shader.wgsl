@@ -30,15 +30,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
   );
   o.device_rect = vec3<f32>(origin, surface.w);
   return o; }
-fn lookup(t: f32) -> vec4<f32> {
-    // The table bakes samples at i / (width - 1); sample texel centers
-    // at those same parameter values instead of shifting the endpoints.
-    let width = f32(textureDimensions(gradient_lut, 0).x);
-    let u = (clamp(t, 0., 1.) * (width - 1.) + .5) / width;
-    // Filter straight RGB and alpha; the blend stage applies alpha.
-    return textureSampleLevel(gradient_lut, gradient_sampler, vec2(u, .5), 0.);
-}
-fn tile(t: f32, mode: f32) -> f32 { if (mode == 1.) { return fract(t); } if (mode == 2.) { let p = fract(t * .5); return 1. - abs(p * 2. - 1.); } return clamp(t, 0., 1.); }
+fn tile(t: f32, mode: f32) -> f32 { if (mode == 1.) { return fract(t); } if (mode == 2.) { let p = fract(t * .5); return 1. - abs(p * 2. - 1.); } return t; }
 fn conical(p: vec2<f32>, f: vec2<f32>, fr: f32, c: vec2<f32>, r: f32) -> vec2<f32> { let cd=c-f; let dr=r-fr; let pd=p-f; let a=dot(cd,cd)-dr*dr; let b=dot(pd,cd)+fr*dr; let cc=dot(pd,pd)-fr*fr; if (abs(a) <= 1.1920929e-7) { if (b == 0.) { return vec2(0.,0.); } let t=cc/(2.*b); return vec2(t, select(0.,1.,fr+t*dr>=0.)); } let disc=b*b-a*cc; if (disc < 0.) { return vec2(0.,0.); } let root=sqrt(disc); let hi=max((b+root)/a,(b-root)/a); let lo=min((b+root)/a,(b-root)/a); if (fr+hi*dr >= 0.) { return vec2(hi,1.); } if (fr+lo*dr >= 0.) { return vec2(lo,1.); } return vec2(0.,0.); }
 // Rotate the sample into gradient space before atan2. Subtracting
 // two approximate angles can wrap points exactly on the start ray to the
@@ -168,8 +160,8 @@ fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.
   // Solid fills, the common case, never touch the gradient texture.
   var color=i.a;
   if (i.options.x > 0.) {
-    // A translated sweep has no geometric rotation. Recover its sample
-    // position directly, so interpolation error cannot straddle a hard seam.
+    // A translated gradient can use the actual device-pixel center,
+    // avoiding interpolation error at exact hard stops and sweep seams.
     let sample = select(i.local, i.position.xy - i.device_rect.xy, i.device_rect.z == 2.);
     color = gradient_sample(sample, i.options.x, i.gradient, i.gradient_ext);
   }

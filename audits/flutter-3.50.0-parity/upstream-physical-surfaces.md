@@ -101,3 +101,9 @@ hard-stop lines on the stripe: the current wgpu gradient LUT blends
 between the black and yellow stops on those lines. Label and body
 glyph edges also still differ. The case remains a paired mismatch;
 the authored movement cases do not increase the upstream count.
+
+The general hard-stop sampler eliminates the intermediate stripe
+color from that exact original. Replaying the entire frame again
+reduces differing RGBA pixels from 18,538 to 8,628, of which 5,304
+are inside the indicator band. The residual body and label glyph
+coverage and a few compositing values stay out of the match column.

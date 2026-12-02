@@ -995,9 +995,8 @@ pub struct GradientResourceKey {
     pub format: wgpu::TextureFormat,
 }
 
-/// Nominal texel bytes of one gradient lookup texture: a fixed
-/// 256-sample single-row RGBA8 upload. Constant for every entry, so the
-/// byte budget for gradients behaves as a scaled entry budget.
+/// Texel bytes of an ordinary smooth gradient's 256-sample RGBA8 LUT.
+/// Exact stop tables use their actual texture byte count.
 pub const SHARED_GRADIENT_TEXEL_BYTES: u64 = 256 * 4;
 pub(crate) struct SharedGpuAtlasPage {
     pub(crate) texture: wgpu::Texture,
@@ -1631,7 +1630,7 @@ impl SharedGpuContext {
         &self,
         id: GradientId,
         format: wgpu::TextureFormat,
-        pixels: &[[u8; 4]],
+        upload: &GradientTextureUpload,
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
     ) -> SharedGradientAcquisition {
@@ -1658,27 +1657,19 @@ impl SharedGpuContext {
             }
             return SharedGradientAcquisition::new(resource, false, generation);
         }
-        // Lookup textures are fixed-size: every entry costs the same nominal
-        // bytes, so the byte budget behaves as a scaled entry budget. The
-        // oversized/bypass path below exists for tiny custom budgets, not
-        // for real uploads.
-        debug_assert_eq!(
-            pixels.len().max(1) * 4,
-            SHARED_GRADIENT_TEXEL_BYTES as usize,
-            "gradient lookup uploads must stay fixed-size",
-        );
-        let admitted = gradient_textures.fits(SHARED_GRADIENT_TEXEL_BYTES);
-        self.inner.texture_upload_bytes.fetch_add(
-            (pixels.len().max(1) * 4) as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let bytes = (upload.pixels.len() as u64) * 4;
+        let admitted = gradient_textures.fits(bytes);
+        self.inner
+            .texture_upload_bytes
+            .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
         let resource = Arc::new(SharedGpuGradient {
             resource: create_gradient_resource(
                 &self.inner.device,
                 &self.inner.queue,
                 layout,
                 sampler,
-                pixels,
+                &upload.pixels,
+                upload.size,
             ),
         });
         let generation = if admitted {
@@ -1692,7 +1683,7 @@ impl SharedGpuContext {
         if admitted {
             let evicted = gradient_textures.admit(
                 key,
-                SHARED_GRADIENT_TEXEL_BYTES,
+                bytes,
                 generation.expect("admitted uploads name a generation"),
                 &|candidate| {
                     gradients

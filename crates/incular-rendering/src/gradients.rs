@@ -23,6 +23,7 @@ pub struct GradientStops {
     id: GradientId,
     stops: Arc<[GradientStop]>,
     explicit_positions: bool,
+    repeated_offsets: bool,
 }
 impl PartialEq for GradientStops {
     fn eq(&self, other: &Self) -> bool {
@@ -113,10 +114,12 @@ impl GradientStops {
                 color: stops[0].color,
             });
         }
+        let repeated_offsets = stops.windows(2).any(|pair| pair[0].offset == pair[1].offset);
         Self {
             id: next_gradient_id(),
             stops: stops.into(),
             explicit_positions: true,
+            repeated_offsets,
         }
     }
     /// Pairs colors with optional stop positions, rejecting a mismatched list.
@@ -173,6 +176,12 @@ impl GradientStops {
         self.explicit_positions
     }
 
+    /// Repeated positions specify a hard stop, which a filtered LUT would blur.
+    #[must_use]
+    pub const fn has_repeated_offsets(&self) -> bool {
+        self.repeated_offsets
+    }
+
     /// Fades opacity without changing stop positions or RGB.
     #[must_use]
     pub fn scale_opacity(&self, factor: f32) -> Self {
@@ -210,6 +219,7 @@ impl GradientStops {
                 })
                 .collect(),
             explicit_positions: self.explicit_positions,
+            repeated_offsets: self.repeated_offsets,
         }
     }
 
@@ -218,12 +228,7 @@ impl GradientStops {
     /// the renderer's later spatial sampling step.
     #[must_use]
     pub fn interpolate(&self, other: &Self, t: f32) -> Self {
-        if self == other
-            && self
-                .stops
-                .windows(2)
-                .all(|pair| pair[0].offset != pair[1].offset)
-        {
+        if self == other && !self.repeated_offsets {
             return self.clone();
         }
         let (a, b) = (self.as_slice(), other.as_slice());
@@ -254,6 +259,7 @@ impl GradientStops {
         }
         Self {
             id: next_gradient_id(),
+            repeated_offsets: output.len() == 2 && output[0].offset == output[1].offset,
             stops: output.into(),
             explicit_positions: true,
         }
@@ -271,7 +277,7 @@ impl GradientStops {
     pub fn sample_straight(&self, t: f32) -> [f32; 4] {
         let t = finite_or_zero(t);
         let stops = self.as_slice();
-        if t <= stops[0].offset {
+        if t < stops[0].offset {
             return crate::working_rgba(stops[0].color);
         }
         let right = stops.partition_point(|stop| stop.offset <= t);

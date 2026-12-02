@@ -849,6 +849,14 @@ pub(crate) fn gradient_id(brush: &Brush) -> Option<GradientId> {
         Brush::SweepGradient(g) => Some(g.stops.id()),
     }
 }
+fn brush_has_repeated_offsets(brush: &Brush) -> bool {
+    match brush {
+        Brush::Solid(_) => false,
+        Brush::LinearGradient(g) => g.stops.has_repeated_offsets(),
+        Brush::RadialGradient(g) => g.stops.has_repeated_offsets(),
+        Brush::SweepGradient(g) => g.stops.has_repeated_offsets(),
+    }
+}
 /// The shader's gradient kind and `gradient_ext`: tile mode plus the
 /// scaled focal circle (conical) or inverse rotation basis (bounded sweep).
 fn gradient_kind_and_ext(brush: &Brush, scale: f32) -> (f32, [f32; 4]) {
@@ -933,7 +941,9 @@ pub(crate) fn path_instance(
             surface[0],
             surface[1],
             0.,
-            if options[0] == 5. && placement.transform.is_translation() {
+            if (options[0] == 5. || brush_has_repeated_offsets(brush))
+                && placement.transform.is_translation()
+            {
                 placement.scale
             } else {
                 0.
@@ -1028,7 +1038,11 @@ pub(crate) fn rrect_instance(
             width,
             height,
             0.,
-            if kind == 5. && transform.is_translation() { 2. } else { 0. },
+            if (kind == 5. || brush_has_repeated_offsets(brush)) && transform.is_translation() {
+                2.
+            } else {
+                0.
+            },
         ],
         radii: [
             rrect.radii.top_left * scale,

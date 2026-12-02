@@ -171,14 +171,12 @@ impl WgpuRenderer {
             Brush::SweepGradient(g) => &g.stops,
             Brush::Solid(_) => unreachable!("solid has no gradient id"),
         };
-        // LUT texels are premultiplied encoded-sRGB working-space RGB. The shader unpremultiplies
-        // before the renderer's straight-alpha source-over blend, avoiding
-        // dark fringes across transparent stops.
-        let pixels = gradient_lut_pixels(stops);
+        // Both texture encodings preserve straight encoded-sRGB and alpha.
+        let upload = gradient_texture_upload(stops, self.device.limits().max_texture_dimension_2d);
         let acquisition = self.shared.gradient_resource(
             id,
             self.window_gpu.config.format,
-            &pixels,
+            &upload,
             &self.gradient_bind_group_layout,
             &self.gradient_sampler,
         );

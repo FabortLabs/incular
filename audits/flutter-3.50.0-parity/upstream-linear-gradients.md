@@ -48,3 +48,30 @@ The three authored Flutter tests and eleven focused Rust tests passed.
 These authored comparisons do not change the pinned registration count.
 Raw-to-box-relative coordinate changes remain separate. Native readback
 from a WGPU device was not available in this environment.
+
+## Pixel-exact hard transitions
+
+The pinned authored control samples one pixel before, at, and after
+repeated stops. It uses a repeated rectangle, rounded rectangle, and
+path, a clamped gradient whose cyan band lies between stops 0.0005
+apart, and clamped stops at 0, 1, and a first position of 0.25.
+Flutter chooses the right-hand color at each exact stop but retains
+the first color outside the start. The old WGPU LUT generated a
+third, blended color on the edge (for example [191, 191, 0, 191]
+where only pure black or yellow at alpha 191 belongs).
+
+WGPU now retains the sorted offsets and straight RGBA bytes for
+gradients with repeated positions. It searches the actual stops
+instead of interpolating across adjacent LUT taps. A translated
+draw uses its device-pixel center so interpolation cannot straddle
+an exact boundary. Ordinary smooth gradients retain their existing
+256-sample LUT and the same blend path. Packed tables are charged
+their actual byte size; only a table exceeding the device's
+maximum 2D texture capacity falls back to the existing LUT.
+
+The pinned probe and native production readback agree on all 49
+RGBA samples. The same native capture verifies that the first
+three shapes share one upload and the five actual retained tables
+consume 192 texel bytes. Native CPU sampling also distinguishes a
+first repeated boundary from padding just before it. These authored
+controls add no original registration-site coverage.

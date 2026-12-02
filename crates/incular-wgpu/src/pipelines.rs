@@ -1134,6 +1134,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         &gradient_bind_group_layout,
         &gradient_sampler,
         &[[255, 255, 255, 255]; 1],
+        [1, 1],
     );
     let mut image_samplers = HashMap::new();
     for (sampling, filter) in [
@@ -1500,13 +1501,14 @@ pub(crate) fn create_gradient_resource(
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
     pixels: &[[u8; 4]],
+    [width, height]: [u32; 2],
 ) -> GpuGradient {
-    let width = pixels.len().max(1) as u32;
+    debug_assert_eq!(pixels.len(), width as usize * height as usize);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("incular retained gradient lookup"),
         size: wgpu::Extent3d {
             width,
-            height: 1,
+            height,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -1527,11 +1529,11 @@ pub(crate) fn create_gradient_resource(
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(width * 4),
-            rows_per_image: Some(1),
+            rows_per_image: Some(height),
         },
         wgpu::Extent3d {
             width,
-            height: 1,
+            height,
             depth_or_array_layers: 1,
         },
     );
@@ -1555,7 +1557,7 @@ pub(crate) fn create_gradient_resource(
         bind_group,
     }
 }
-pub(crate) fn gradient_lut_pixels(stops: &incular_painting::GradientStops) -> Vec<[u8; 4]> {
+fn gradient_lut_pixels(stops: &incular_painting::GradientStops) -> Vec<[u8; 4]> {
     (0..GRADIENT_LUT_SAMPLES)
         .map(|index| {
             let t = index as f32 / (GRADIENT_LUT_SAMPLES - 1) as f32;
@@ -1564,4 +1566,43 @@ pub(crate) fn gradient_lut_pixels(stops: &incular_painting::GradientStops) -> Ve
                 .map(|channel| (channel.clamp(0., 1.) * 255.).round() as u8)
         })
         .collect()
+}
+
+/// One RGBA8 texture: a single row for the smooth LUT, or a packed
+/// exact stop table with a count, then pairs of f32 offsets and colors.
+pub(crate) struct GradientTextureUpload {
+    pub(crate) pixels: Vec<[u8; 4]>,
+    pub(crate) size: [u32; 2],
+}
+
+pub(crate) fn gradient_texture_upload(
+    stops: &incular_painting::GradientStops,
+    max_dimension: u32,
+) -> GradientTextureUpload {
+    let count = stops.as_slice().len();
+    if stops.has_repeated_offsets()
+        && max_dimension >= 2
+        && let Some(texels) = count.checked_mul(2).and_then(|size| size.checked_add(1))
+        && let Ok(texels) = u32::try_from(texels)
+    {
+        let width = texels.div_ceil(2).min(max_dimension);
+        let height = texels.div_ceil(width).max(2);
+        if height <= max_dimension {
+            let mut pixels = vec![[0; 4]; width as usize * height as usize];
+            pixels[0] = (count as u32).to_le_bytes();
+            for (index, stop) in stops.as_slice().iter().enumerate() {
+                pixels[index * 2 + 1] = stop.offset.to_bits().to_le_bytes();
+                let c = stop.color;
+                pixels[index * 2 + 2] = [c.red, c.green, c.blue, c.alpha];
+            }
+            return GradientTextureUpload {
+                pixels,
+                size: [width, height],
+            };
+        }
+    }
+    GradientTextureUpload {
+        pixels: gradient_lut_pixels(stops),
+        size: [GRADIENT_LUT_SAMPLES, 1],
+    }
 }

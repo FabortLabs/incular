@@ -690,6 +690,30 @@ fn gradient_sampling_preserves_middle_stops_duplicate_edges_and_alpha() {
     assert_eq!(sample_gradient_stops(&hard, 2.), [0., 0., 1., 1.]);
 }
 #[test]
+fn gradient_hard_stops_distinguish_the_exact_boundary_from_padding() {
+    for first in [0., 0.25] {
+        let hard = GradientStops::new(vec![
+            GradientStop {
+                offset: first,
+                color: Color::BLACK,
+            },
+            GradientStop {
+                offset: first,
+                color: Color::WHITE,
+            },
+            GradientStop {
+                offset: 1.,
+                color: Color::WHITE,
+            },
+        ]);
+        assert!(hard.has_repeated_offsets());
+        assert!(hard.with_opacity(0.5).has_repeated_offsets());
+        assert_eq!(hard.sample_straight(first - 0.1), [0., 0., 0., 1.]);
+        assert_eq!(hard.sample_straight(first), [1.; 4]);
+        assert_eq!(hard.sample_straight(first + 0.1), [1.; 4]);
+    }
+}
+#[test]
 fn gradient_local_geometry_handles_regular_and_degenerate_cases() {
     assert_eq!(
         linear_gradient_t(Offset::ZERO, Offset::new(10., 0.), Offset::new(2.5, 4.)),

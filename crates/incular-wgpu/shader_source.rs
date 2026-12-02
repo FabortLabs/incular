@@ -11,6 +11,9 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
             );
         }
         "composite_shader" => include_str!("src/clip_math.wgsl"),
+        "path_shader" | "rrect_shader" | "square_rect_shader" => {
+            include_str!("src/gradient_sample.wgsl")
+        }
         "resample_shader" => include_str!("src/image_mitchell.wgsl"),
         "image_shader" => {
             return format!(
