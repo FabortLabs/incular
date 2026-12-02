@@ -479,6 +479,18 @@ pub(crate) fn with_text_selection_handles(
     )
 }
 
+fn fade_handle_artwork(controller: OpacityController, mut artwork: Widget) -> Widget {
+    if let crate::tree::WidgetKind::Positioned { child, .. } = artwork.kind_mut() {
+        // Stack parent data belongs to the externally positioned handle.
+        // Fade the artwork below it instead of inserting a render parent
+        // between Positioned and Stack.
+        *child = Opacity::controlled(controller, child.clone()).into();
+        artwork
+    } else {
+        Opacity::controlled(controller, artwork).into()
+    }
+}
+
 pub(crate) fn editable_handles_portal(
     state: &TextSelectionHandlesState,
     builder: &HandleOverlayBuilder,
@@ -508,13 +520,13 @@ pub(crate) fn editable_handles_portal(
                     (HandleOverlayBuilder::Together(build), _) => build(context, &handles),
                     (HandleOverlayBuilder::Individual(build), Some((start, end))) => {
                         let mut children = Vec::with_capacity(2);
-                        children.push(Widget::from(Opacity::controlled(
+                        children.push(fade_handle_artwork(
                             start.clone(), build(context, &handles.start),
-                        )));
+                        ));
                         if let Some(handle) = handles.end {
-                            children.push(Widget::from(Opacity::controlled(
+                            children.push(fade_handle_artwork(
                                 end.clone(), build(context, &handle),
-                            )));
+                            ));
                         }
                         Stack::new(children).fit(StackFit::Passthrough)
                             .clip_behavior(Clip::None).into()

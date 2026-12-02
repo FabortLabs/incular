@@ -1204,7 +1204,17 @@ fn both_handles_mount_at_the_texts_outer_selection_edges() {
     let x_end = scene.position(scene.label, 8, true).x;
     assert!((handles.start.anchor.x - x_start).abs() < 0.01);
     assert!((handles.end.unwrap().anchor.x - x_end).abs() < 0.01);
-    assert!(scene.visible("start") && scene.visible("end"));
+    let tree = scene.runtime.tree();
+    for (key, handle) in [("start", handles.start), ("end", handles.end.unwrap())] {
+        let id = tree.element_with_key(&key.into()).unwrap();
+        let actual = tree.element_bounds(id).unwrap();
+        let expected = handle.rect();
+        assert!((actual.origin.x - expected.origin.x).abs() < 0.01, "{key}: {actual:?}");
+        assert!((actual.origin.y - expected.origin.y).abs() < 0.01, "{key}: {actual:?}");
+        assert_eq!(actual.size, expected.size);
+    }
+    assert_eq!(scene.handles().individual_handle_opacities(), Some((1., Some(1.))));
+    tree.verify_invariants().unwrap();
 }
 
 #[test]

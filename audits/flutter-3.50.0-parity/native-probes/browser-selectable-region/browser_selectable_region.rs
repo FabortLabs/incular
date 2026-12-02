@@ -192,23 +192,30 @@ async fn browser_menu() {
         window.get_selection().unwrap().unwrap()
             .unchecked_into::<js_sys::Object>().to_string().as_string().unwrap()
     };
-    let mount = |platform| {
-        let controller = SelectionAreaController::new();
-        let focus = FocusNode::new();
+    let scene = |controller: &SelectionAreaController, focus: &FocusNode| {
         let label = Widget::from(Text::new("How are you")).with_key("label");
         let region = SelectableRegion::new(Center::new(label))
             .controller(controller.clone())
             .focus_node(focus.clone())
             .context_menu_builder(|_, menu| {
-                assert!(menu.button_items.iter().any(|item| {
+                let copy = menu.button_items.iter().any(|item| {
                     item.button_type() == incular_widgets::ContextMenuButtonType::Copy
-                }));
-                Widget::from(SizedBox::shrink()).with_key("toolbar")
+                });
+                let has_select_all = menu.button_items.iter().any(|item| {
+                    item.button_type() == incular_widgets::ContextMenuButtonType::SelectAll
+                });
+                assert!(copy || has_select_all);
+                Widget::from(SizedBox::shrink()).with_key(if copy { "toolbar" } else { "toolbar-no-copy" })
             });
-        let mut runtime = Runtime::new(Directionality::new(
+        Widget::from(Directionality::new(
             TextDirection::Ltr,
             FocusScope::new(region).include_semantics(false),
-        ).into()).unwrap();
+        ))
+    };
+    let mount = |platform| {
+        let controller = SelectionAreaController::new();
+        let focus = FocusNode::new();
+        let mut runtime = Runtime::new(scene(&controller, &focus)).unwrap();
         runtime.set_text_target_platform(platform);
         let read = Rc::clone(&prevents_defaults);
         let write = Rc::clone(&prevents_defaults);
@@ -241,13 +248,49 @@ async fn browser_menu() {
         }
     };
     let (mut runtime, controller, region, point, focus) = mount(TargetPlatform::Linux);
-    assert!(!permits_native_menu());
+    let projection_selector = "[data-incular-browser-selection]";
+    let stylesheet_count = document.query_selector_all("style").unwrap().length();
+    assert_eq!(document.query_selector_all(projection_selector).unwrap().length(), 0);
+    focus.request_focus();
+    runtime.run_frame(view_size()).unwrap();
+    assert!(focus.has_focus());
+    assert_eq!(document.query_selector_all(projection_selector).unwrap().length(), 0);
+    assert!(!permits_native_menu(), "focus alone is not a projected browser range");
     right_click(&mut runtime, point);
     runtime.run_frame(view_size()).unwrap();
     assert_eq!(controller.selected_text(), "are");
     assert_eq!(selected_dom_text(), "are");
     assert!(permits_native_menu());
     assert!(!has_toolbar(&runtime));
+    let projected = document.query_selector(projection_selector).unwrap().unwrap();
+    assert_eq!(projected.tag_name(), "SPAN");
+    assert_eq!(projected.get_attribute("aria-hidden").as_deref(), Some("true"));
+    let style = projected.get_attribute("style").unwrap();
+    assert!(style.contains("position:fixed") && style.contains("pointer-events:none"));
+    let mouse_down = |button| -> web_sys::Event {
+        let init = js_sys::Object::new();
+        for (key, value) in [
+            ("button", JsValue::from_f64(button)),
+            ("clientX", JsValue::from_f64(200.)),
+            ("clientY", JsValue::from_f64(300.)),
+            ("cancelable", JsValue::TRUE),
+        ] {
+            assert!(js_sys::Reflect::set(&init, &JsValue::from_str(key), &value).unwrap());
+        }
+        let constructor = js_sys::Reflect::get(window.as_ref(), &JsValue::from_str("MouseEvent"))
+            .unwrap().dyn_into::<js_sys::Function>().unwrap();
+        let args = js_sys::Array::of2(&JsValue::from_str("mousedown"), &init);
+        js_sys::Reflect::construct(&constructor, &args).unwrap().unchecked_into()
+    };
+    for button in 0..=4 {
+        assert!(projected.dispatch_event(&mouse_down(f64::from(button))).unwrap(),
+            "the projection is not a permanent input interceptor");
+    }
+    assert_eq!(selected_dom_text(), "are");
+    right_click(&mut runtime, point);
+    runtime.run_frame(view_size()).unwrap();
+    assert_eq!(document.query_selector_all(projection_selector).unwrap().length(), 1);
+    assert_eq!(document.query_selector_all("style").unwrap().length(), stylesheet_count);
 
     assert!(focus.has_focus());
     focus.unfocus();
@@ -320,20 +363,55 @@ async fn browser_menu() {
         assert!(!permits_native_menu(), "{platform:?} may not use a stale native menu");
         assert_eq!(selected_dom_text(), "");
     }
-    let (mut removed, _, _, point, _) = mount(TargetPlatform::Linux);
-    right_click(&mut removed, point);
-    removed.run_frame(view_size()).unwrap();
-    let retired_projection = document
-        .query_selector("[data-incular-browser-selection]")
-        .unwrap().unwrap();
-    let root = removed.tree().root().unwrap();
-    removed.schedule_update(
-        root, Directionality::new(TextDirection::Ltr, SizedBox::expand()).into(),
-    ).unwrap();
-    removed.run_frame(view_size()).unwrap();
-    assert!(!retired_projection.is_connected());
-    assert!(!permits_native_menu(), "an unmounted projection cannot rearm the canvas menu");
-    assert_eq!(selected_dom_text(), "");
+    for disabled_before_removal in [false, true] {
+        let (mut removed, _, _, point, focus) = mount(TargetPlatform::Linux);
+        right_click(&mut removed, point);
+        removed.run_frame(view_size()).unwrap();
+        assert!(focus.has_focus() && permits_native_menu());
+        let retired_projection = document.query_selector(projection_selector).unwrap().unwrap();
+        if disabled_before_removal {
+            toggle.disable_context_menu().await.unwrap();
+            assert!(!permits_native_menu());
+        }
+        let root = removed.tree().root().unwrap();
+        removed.schedule_update(
+            root, Directionality::new(TextDirection::Ltr, SizedBox::expand()).into(),
+        ).unwrap();
+        removed.run_frame(view_size()).unwrap();
+        assert!(!retired_projection.is_connected());
+        toggle.enable_context_menu().await.unwrap();
+        assert!(retired_projection.dispatch_event(&mouse_down(2.)).unwrap());
+        assert!(!permits_native_menu(), "an unmounted projection cannot rearm the canvas menu");
+        assert_eq!(selected_dom_text(), "");
+    }
+
+    let (mut rebuilt, controller, region, point, focus) = mount(TargetPlatform::Linux);
+    let root = rebuilt.tree().root().unwrap();
+    let old_label = rebuilt.tree().element_with_key(&"label".into()).unwrap();
+    for enabled in [false, true, false, true] {
+        if enabled {
+            toggle.enable_context_menu().await.unwrap();
+        } else {
+            toggle.disable_context_menu().await.unwrap();
+        }
+        let _ = rebuilt.hide_selectable_region_toolbar(region);
+        let _ = rebuilt.clear_selectable_region_selection(region);
+        rebuilt.schedule_update(root, scene(&controller, &focus)).unwrap();
+        rebuilt.run_frame(view_size()).unwrap();
+        assert_eq!(rebuilt.tree().element_with_key(&"label".into()), Some(old_label));
+        right_click(&mut rebuilt, point);
+        rebuilt.run_frame(view_size()).unwrap();
+        assert_eq!(controller.selected_text(), if enabled { "are" } else { "" });
+        assert_eq!(permits_native_menu(), enabled);
+        assert!(!has_toolbar(&rebuilt));
+        assert_eq!(
+            rebuilt.tree().element_with_key(&"toolbar-no-copy".into()).is_some(),
+            !enabled,
+        );
+        assert_eq!(document.query_selector_all("style").unwrap().length(), stylesheet_count);
+    }
+    drop(rebuilt);
+    assert!(document.query_selector(projection_selector).unwrap().is_none());
     for platform in [TargetPlatform::Android, TargetPlatform::Ios] {
         let (mut runtime, controller, _, point, _) = mount(platform);
         pointer(&mut runtime, PointerDeviceKind::Touch, PointerPhase::Down, point);
