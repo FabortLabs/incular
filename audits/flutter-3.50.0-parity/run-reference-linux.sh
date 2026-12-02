@@ -54,7 +54,7 @@ case "$mode" in
     elif [[ "$mode" == tooling-integration ]]; then
       (( $# == 1 )) || usage
       case "$test_file" in
-        widget_preview_detection_test.dart|widget_preview_pubspec_test.dart) ;;
+        widget_preview_detection_test.dart|widget_preview_legacy_test.dart|widget_preview_machine_test.dart|widget_preview_pubspec_test.dart|widget_preview_smoke_test.dart) ;;
         *) usage ;;
       esac
       [[ -n ${CHROME_EXECUTABLE:-} && -x ${CHROME_EXECUTABLE:-} ]] || {

@@ -41,3 +41,22 @@ HOME="$PWD/.tmp/dot-home" PUB_CACHE="$PWD/.tmp/pub-cache" \
   bash audits/flutter-3.50.0-parity/run-reference-linux.sh tooling widget_preview_test.dart \
   'flutter widget-preview start exits if Flutter Web is disabled'
 ```
+
+## Real browser startup
+
+The unchanged integration smoke test
+`widget_preview_smoke_test.dart:50` passed on pinned Flutter and
+Linux headless Chrome. It created the actual scaffold and manifest,
+resolved dependencies, compiled and loaded the preview application,
+established the debug service, and emitted `Done loading previews.`
+The runner then stopped Chrome and exited normally.
+
+Unlike the browser-selection unit fixtures, this crossed the real
+compiler and browser boundary. Incular has no equivalent preview
+browser startup command. This is reference-only, and no comparer
+or renderer substitution is implied.
+
+```bash
+CHROME_EXECUTABLE=/path/to/chrome bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
+  tooling-integration widget_preview_smoke_test.dart 'flutter widget-preview start smoke test'
+```
