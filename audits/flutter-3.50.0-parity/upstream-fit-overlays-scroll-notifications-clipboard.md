@@ -170,8 +170,19 @@ without relayout. Four other pinned layer tests pass. The Rust
 adaptation checks contain and cover on both axes and all 81 size
 combinations for BoxFit.none with a hard clip. Matching clip presence
 does not equate Flutter's engine layer types to Incular's retained
-commands, so those four comparisons are partial. All 19 targeted
-Rust checks pass; no native raster comparison is claimed.
+commands. Those four registrations are paired with a known difference
+in layer topology, not in the tested clip behavior. All 19 targeted
+Rust checks passed.
+
+The unchanged Flutter layer registrations :305, :320, :341 and :362
+passed. A complementary pinned Flutter probe and a mounted Incular
+Vulkan/wgpu readback replaced the placeholder with a red retained
+boundary at the same sizes. Both independently matched all 2,176,000
+expected RGBA pixels across 85 scenes: contain, cover on both axes,
+cover with Clip.none, and all 81 BoxFit.none size combinations.
+The unclipped control paints past the fitted box. The sampling probe
+compares observable clipping, not the engine's private layer types,
+and adds no upstream registration count of its own.
 
 ## FittedBox directional alignment
 
@@ -181,7 +192,7 @@ replacing the child size, and changing to fill match both projected
 corners and the raw layout size. The wrapper keeps its render identity.
 All 41 focused Rust checks passed. Every registration in
 `widgets/fitted_box_test.dart` now has a disposition, including the
-four partial engine-layer comparisons above.
+four paired engine-layer differences above.
 
 ## Explicit selection
 
