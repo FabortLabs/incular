@@ -308,17 +308,26 @@ fn absolute_partial_positioning_only_overrides_the_specified_axis() {
     }
 }
 #[test]
-fn missing_directionality_rejects_default_but_accepts_absolute_alignment() {
-    mount(Stack::aligned(Alignment::CENTER, Vec::<Widget>::new()));
-    let attempt = std::panic::catch_unwind(|| {
-        let mut t = WidgetTree::new();
-        t.mount(Stack::new(Vec::<Widget>::new()).into())?;
-        t.layout(Constraints::tight(DIM))
-    });
-    assert!(
-        !matches!(attempt, Ok(Ok(()))),
-        "default Stack accepted missing Directionality"
-    );
+fn bare_stack_resolves_default_alignment_ltr_without_an_ambient_direction() {
+    // Flutter reports a missing-Directionality error even for an empty
+    // default Stack. Incular deliberately permits the standalone layout.
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(Stack::new(Vec::<Widget>::new()).into()).unwrap();
+    tree.layout(Constraints::tight(DIM)).unwrap();
+    assert_eq!(tree.element_layout_size(root), Some(DIM));
+
+    tree.update(root, Stack::new([fixed(CHILD, 100., 100.)]).into())
+        .unwrap();
+    tree.layout(Constraints::tight(DIM)).unwrap();
+    assert_eq!(bounds(&tree, CHILD).origin, Offset::ZERO);
+
+    tree.update(
+        root,
+        Stack::aligned(Alignment::CENTER, [fixed(CHILD, 100., 100.)]).into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(DIM)).unwrap();
+    assert_eq!(bounds(&tree, CHILD).origin, Offset::new(350., 250.));
 }
 #[test]
 fn none_of_the_children_force_a_nonzero_stack_at_zero_area() {

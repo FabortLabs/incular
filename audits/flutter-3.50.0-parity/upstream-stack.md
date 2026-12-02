@@ -12,7 +12,7 @@ Pinned Flutter 3.50.0 passed all 18 original registrations in widgets/stack_test
 | :349, :379 | The real LayoutBuilder sees the corresponding min/max constraints for default loose and all three explicit fits. |
 | :422, :459, :494 | Pinned Flutter-only; no corresponding directional positioned/explicit Stack direction surface in Incular. |
 | :500 | Partial mismatch. In the absolute subset, a left-only child under center alignment is at (0,0) instead of the Flutter (0,250); the unspecified vertical axis loses center alignment. Directional Positioned rows were not ported. |
-| :726 | Partial mismatch: the original Flutter rejects missing Directionality for the default Stack and checks specific diagnostics. Incular accepts it; explicit physical center is a passing Rust control. |
+| :726 | Confirmed difference: Flutter rejects a default Stack without Directionality. Incular deliberately falls back to left-to-right; verified on empty and populated mounts, with an explicit physical-center control. |
 | :760 | When laid out at zero area with a Placeholder, the stack size is zero and it doesn't crash. This does not resize a real desktop window. |
 
 Separate authored LTR → RTL → LTR reference: the 10px child in a 20px Stack should have relative x = [0,10,0], but Incular produces [0,0,0]. The larger sibling and stack size match. This verifies the default resolves to a physical left rather than ambient start; it is not an exact pairing for the directional bottomEnd original.
