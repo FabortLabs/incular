@@ -39,3 +39,20 @@ list for both markers, verifies only the current semantics, and checks
 that the previous marker disappears after settling. The authored
 case adds no registration credit. All 18 targeted native route tests
 passed after correcting the assertion.
+
+## Mixed route transition clocks
+
+Pinned `widgets/routes_transition_test.dart:9` passed unchanged.
+Its Material shell supplies the reference setup; no style or movement
+curve is compared. The native neutral named routes use the exact
+456 ms push / 567 ms pop overrides of the middle page and 450 ms
+in both directions on the top page. At each middle sample, the real
+mounted animation equals its own elapsed fraction, not a neighboring
+route's duration. Each exit keeps its actual surface mounted at the
+halfway value and retires it only after its reverse animation. The
+completed visible sequence is /, /A, /B, /A, /.
+
+Incular's built-in neutral transition harness is not the Material
+transition classes or their motion. The comparison is a paired
+architecture difference. All 41 focused named-route and reverse
+transition tests passed.

@@ -956,3 +956,76 @@ fn a_host_back_swipe_cannot_interrupt_a_forward_route_transition() {
     assert_eq!(nav.current().unwrap().name, "/");
     host.visible("/");
 }
+
+#[test]
+fn mixed_named_route_durations_each_use_their_own_forward_and_reverse_clock() {
+    let nav = Navigator::new();
+    let registry = RouteRegistry::new();
+    registry.set_on_generate_route(|settings| {
+        let name = settings.name_option()?;
+        let (forward, reverse) = match name {
+            "/" => (300, 300),
+            "/A" => (456, 567),
+            "/B" => (450, 450),
+            _ => return None,
+        };
+        Some(
+            named_route_with_duration(name, Duration::from_millis(forward))
+                .reverse_transition_duration(Duration::from_millis(reverse))
+                .settings(settings.clone())
+                .build(),
+        )
+    });
+    registry.initialize_named_routes(&nav, "/").unwrap();
+    let mut host = Host::mount(&nav);
+    host.visible("/");
+
+    let push = |host: &mut Host, name: &str, start: u64, duration: u64| {
+        registry.navigate(&nav, name).unwrap();
+        let clock = nav.current().unwrap().transition.animation().unwrap();
+        host.frame(start);
+        host.frame(start);
+        host.frame(start + duration / 2);
+        assert!(
+            (clock.value_f64() - 0.5).abs() < 1e-6,
+            "{name} midpoint = {}",
+            clock.value_f64()
+        );
+        host.frame(start + duration);
+        host.frame(start + duration + 16);
+        assert!(clock.is_completed());
+        host.visible(name);
+    };
+    push(&mut host, "/A", 16, 456);
+    push(&mut host, "/B", 500, 450);
+
+    let pop = |host: &mut Host, retiring: &str, revealed: &str, start: u64, duration: u64| {
+        let clock = nav.current().unwrap().transition.animation().unwrap();
+        assert_eq!(nav.pop().unwrap().name, retiring);
+        host.frame(start);
+        host.frame(start);
+        let elapsed = duration / 2;
+        host.frame(start + elapsed);
+        let expected = 1. - elapsed as f64 / duration as f64;
+        assert!(
+            (clock.value_f64() - expected).abs() < 1e-6,
+            "{retiring} midpoint = {}",
+            clock.value_f64()
+        );
+        assert!(
+            mounted(host, retiring),
+            "{retiring} still has its live exit"
+        );
+        host.frame(start + duration);
+        host.frame(start + duration + 16);
+        assert!(clock.is_dismissed());
+        assert!(
+            !mounted(host, retiring),
+            "{retiring} detached after its own reverse duration"
+        );
+        host.visible(revealed);
+    };
+    pop(&mut host, "/B", "/A", 1000, 450);
+    pop(&mut host, "/A", "/", 1500, 567);
+    assert!(!nav.can_pop());
+}
