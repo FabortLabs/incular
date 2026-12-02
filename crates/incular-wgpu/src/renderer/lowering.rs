@@ -702,6 +702,35 @@ impl WgpuRenderer {
                     }
                     continue;
                 }
+                PaintCommand::PushViewportStretch {
+                    layer,
+                    axis,
+                    strength,
+                    projection,
+                    generation,
+                    bounds,
+                } => {
+                    let end = find_effect_end(commands, command_index)?;
+                    let start = command_index + 1;
+                    command_index = end.saturating_add(1);
+                    if let Some(batch) = self.lower_viewport_stretch(
+                        LayerGroup {
+                            commands: &commands[start..end],
+                            scale,
+                            layer: *layer,
+                            generation: *generation,
+                            bounds: *bounds,
+                            parent_clip: clip,
+                            translation,
+                        },
+                        **projection,
+                        *axis,
+                        *strength,
+                    )? {
+                        batches.push(batch);
+                    }
+                    continue;
+                }
                 PaintCommand::PushMorphology {
                     layer,
                     filter,

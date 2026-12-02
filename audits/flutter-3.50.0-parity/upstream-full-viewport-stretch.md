@@ -40,3 +40,11 @@ measured pixel centers. Actual taps at distance 60 are outside the
 original hit target even though the shader paints red there; taps at
 distance 30 still reach the same retained widget. Both authored
 pinned tests passed. Native nonlinear filtering remains open.
+
+The retained wgpu filter primitive now matches those band lengths on
+both axes and signs, at every tested centerline pixel. At strength
+zero the filter emits no isolated stage. Strength-only updates reuse
+the source generation instead of repainting it. A second actual GPU
+test rotates and crops the source's viewport; the crop and whole
+scene agree on every overlapping pixel. These are layer-level
+readbacks, not yet a mounted widget or hit-test claim.

@@ -16,6 +16,7 @@ mod morphology;
 mod rendering;
 mod resources;
 mod state;
+mod viewport_stretch;
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 mod shader_warm_up;
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]

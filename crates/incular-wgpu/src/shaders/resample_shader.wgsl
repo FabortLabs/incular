@@ -229,7 +229,34 @@ fn rect_mask_byte(numerator: u32) -> u32 {
   return a1 * b1 + (mid0 >> 16u) + (mid1 >> 16u) + carry;
 }
 
+// Inverse stretch across the whole viewport as in Flutter 3.50.0's
+// widgets/shaders/stretch_effect.frag. The end case mirrors the start.
+fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
+  let linear = params.weights[0];
+  let local = vec2<f32>(
+    linear.x * position.x + linear.z * position.y,
+    linear.y * position.x + linear.w * position.y,
+  ) + params.weights[1].xy;
+  if (any(local < vec2<f32>(0.)) || any(local >= params.source_size)) {
+    return vec4<f32>(0.);
+  }
+  let axis = select(0u, 1u, params.direction.y != 0.);
+  let strength = params.direction.x;
+  let magnitude = abs(strength);
+  let reversed = strength < 0.;
+  let pos = local[axis] / params.source_size[axis];
+  let remaining = select(1. - pos, pos, reversed);
+  let weight = mix(1., remaining, 0.7);
+  let sample_position = 1. / (1. + magnitude) - remaining / (1. + magnitude * weight);
+  var texel = vec2<i32>(floor(local));
+  texel[axis] = i32(floor(select(sample_position, 1. - sample_position, reversed) * params.source_size[axis]));
+  return textureLoad(source, clamp(texel, vec2<i32>(0), vec2<i32>(params.source_size) - vec2<i32>(1)), 0);
+}
+
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
+  if (params.mode == 14u) {
+    return viewport_stretch(input.position.xy);
+  }
   if (params.mode == 10u || params.mode == 11u) {
     return morphology(
       floor(input.position.xy) - params.source_origin,

@@ -91,6 +91,7 @@ pub(crate) fn find_effect_end(
         match command {
             PaintCommand::PushBlur { .. }
             | PaintCommand::PushMorphology { .. }
+            | PaintCommand::PushViewportStretch { .. }
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushImageColorFilter { .. }
@@ -117,6 +118,7 @@ pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
             PaintCommand::PushOpacity { .. }
                 | PaintCommand::PushBlur { .. }
                 | PaintCommand::PushMorphology { .. }
+                | PaintCommand::PushViewportStretch { .. }
                 | PaintCommand::PushDropShadow { .. }
                 | PaintCommand::PushColorFilter { .. }
                 | PaintCommand::PushBlend { .. }
@@ -344,6 +346,15 @@ pub(crate) fn display_list_composition_bounds(
                     .and_then(|p| p.try_transform_rect_bbox(bounds_in_grid))
                     .unwrap_or(bounds_in_grid);
                 add_composition_bounds(&mut bounds, candidate);
+            }
+            PaintCommand::PushViewportStretch {
+                bounds: rect,
+                projection,
+                ..
+            } => {
+                if let Some(candidate) = projection.try_transform_rect_bbox(*rect) {
+                    add_composition_bounds(&mut bounds, candidate);
+                }
             }
             PaintCommand::PushDropShadow {
                 bounds: rect,

@@ -13,6 +13,7 @@ use crate::geometry::RRect;
 use crate::gradients::Brush;
 use crate::paint::FillRule;
 use crate::paths::{Path, ellipse_as_path, fallback_tolerance, rect_as_path, rrect_as_path};
+use incular_config::Axis;
 use incular_core::finite_or_zero;
 use incular_core::{Arena, ArenaId, Matrix4, Offset, Rect, Size, Transform};
 use std::fmt::Write as _;
@@ -28,6 +29,12 @@ mod annotation_scene;
 mod projective;
 use annotation_scene::AnnotationScene;
 pub use projective::ProjectivePieces;
+
+fn active_stretch_viewport(strength: f32, size: Size) -> Option<Rect> {
+    // Flutter uses precisionErrorTolerance (1e-10) to bypass no-op filters.
+    (strength.abs() > 1e-10 && size.width > 0. && size.height > 0.)
+        .then(|| Rect::from_origin_size(Offset::ZERO, size))
+}
 
 /// Opaque retained compositor identity. It uses the core generational arena so
 /// an ID for a removed layer can never select a later, unrelated layer.
@@ -545,6 +552,11 @@ pub enum LayerKind {
     },
     Morphology {
         filter: Morphology,
+    },
+    ViewportStretch {
+        axis: Axis,
+        strength: f32,
+        size: Size,
     },
     DropShadow {
         shadow: DropShadowEffect,
@@ -1357,6 +1369,15 @@ impl LayerTree {
             filter: Morphology::new(filter.op, filter.radius_x, filter.radius_y),
         })
     }
+    /// Creates a nonlinear viewport stretch, initially without a layout size.
+    pub fn create_viewport_stretch(&mut self, axis: Axis, strength: f32) -> LayerId {
+        self.insert(LayerKind::ViewportStretch {
+            axis,
+            strength: finite_or_zero(strength).clamp(-1., 1.),
+            size: Size::ZERO,
+        })
+    }
+
     /// Creates an isolated arbitrary-subtree drop-shadow compositor group.
     pub fn create_drop_shadow(&mut self, shadow: DropShadowEffect) -> LayerId {
         self.insert(LayerKind::DropShadow {
@@ -2225,6 +2246,38 @@ impl LayerTree {
         self.scene_dirty = true;
         true
     }
+    /// Changes the viewport stretch presentation without invalidating its
+    /// retained source merely because the animation advances.
+    pub fn update_viewport_stretch(
+        &mut self,
+        id: LayerId,
+        axis: Axis,
+        strength: f32,
+        size: Size,
+    ) -> bool {
+        let Some(layer) = self.layers.get_mut(id.0) else {
+            return false;
+        };
+        let LayerKind::ViewportStretch {
+            axis: current_axis,
+            strength: current_strength,
+            size: current_size,
+        } = &mut layer.kind
+        else {
+            return false;
+        };
+        let strength = finite_or_zero(strength).clamp(-1., 1.);
+        let size = Size::maybe_new(size.width, size.height).unwrap_or(Size::ZERO);
+        if (*current_axis, *current_strength, *current_size) == (axis, strength, size) {
+            return false;
+        }
+        *current_axis = axis;
+        *current_strength = strength;
+        *current_size = size;
+        self.scene_dirty = true;
+        true
+    }
+
     /// Updates shadow presentation properties without changing source pixels.
     /// Sigma invalidates the filtered mask; offset/color remain composite-only
     /// in GPU backends.
@@ -2945,6 +2998,7 @@ impl LayerTree {
                     | LayerKind::ProjectiveBandGroup { .. }
                     | LayerKind::BackdropFilter { .. }
                     | LayerKind::Morphology { .. }
+                    | LayerKind::ViewportStretch { .. }
                     | LayerKind::Blur { .. }
             );
         let (local, own_bounds) = match &layer.kind {
@@ -3478,6 +3532,40 @@ impl LayerTree {
                 self.visit_children(id, false, |tree, child| {
                     tree.flatten_layer(child, world_transform, source_clip, out)
                 });
+                out.push(PaintCommand::PopEffect);
+            }
+            LayerKind::ViewportStretch { axis, strength, size } => {
+                let Some(bounds) = active_stretch_viewport(strength, size) else {
+                    self.visit_children(id, false, |tree, child| {
+                        tree.flatten_layer(child, world_transform, clip, out)
+                    });
+                    return;
+                };
+                if world_transform.inverse().is_none() {
+                    return;
+                }
+                let projection = self.matrix_stage(id, world_transform);
+                out.push(PaintCommand::PushViewportStretch {
+                    layer: id,
+                    axis,
+                    strength,
+                    projection,
+                    generation: self.subtree_generation(id),
+                    bounds,
+                });
+                let saved_projection = self.raster_to_world;
+                self.raster_to_world = Some(saved_projection
+                    .unwrap_or(Transform::IDENTITY)
+                    .then(world_transform));
+                self.visit_children(id, false, |tree, child| {
+                    tree.flatten_layer(
+                        child,
+                        Transform::IDENTITY,
+                        Some(bounds),
+                        out,
+                    )
+                });
+                self.raster_to_world = saved_projection;
                 out.push(PaintCommand::PopEffect);
             }
             LayerKind::Morphology { filter } => {
@@ -4054,6 +4142,13 @@ impl LayerTree {
                             }
                         }
                     }
+                    LayerKind::ViewportStretch { axis, strength, size } => {
+                        value = value.rotate_left(13)
+                            ^ u64::from(u32::from(matches!(axis, Axis::Vertical)))
+                            ^ u64::from(strength.to_bits()).rotate_left(8)
+                            ^ u64::from(size.width.to_bits()).rotate_left(23)
+                            ^ u64::from(size.height.to_bits()).rotate_left(39);
+                    }
                     LayerKind::Morphology { filter } => {
                         value = value.rotate_left(13)
                             ^ ((filter.op as u64 + 1) << 48)
@@ -4202,6 +4297,7 @@ impl LayerTree {
             | LayerKind::ProjectiveBandGroup { .. }
             | LayerKind::Blur { .. }
             | LayerKind::Morphology { .. }
+            | LayerKind::ViewportStretch { .. }
             | LayerKind::DropShadow { .. }
             | LayerKind::ColorFilter { .. }
             | LayerKind::Blend { .. }
@@ -4265,6 +4361,12 @@ impl LayerTree {
             }
             LayerKind::Blur { blur, .. } => child_bounds(self, world_transform)
                 .map(|bounds| blur_bounds(bounds, blur.sigma_x, blur.sigma_y)),
+            LayerKind::ViewportStretch { strength, size, .. } => {
+                match active_stretch_viewport(*strength, *size) {
+                    Some(bounds) => world_transform.try_transform_rect_bbox(bounds),
+                    None => child_bounds(self, world_transform),
+                }
+            }
             LayerKind::Morphology { filter } => child_bounds(self, world_transform)
                 .map(|bounds| filter.visual_bounds(bounds, world_transform)),
             LayerKind::DropShadow { shadow } if shadow.shadow_only && shadow.color.alpha == 0 => None,
@@ -4364,6 +4466,9 @@ impl LayerTree {
                 blur.sigma_y,
                 self.subtree_bounds(id, world_transform),
                 self.subtree_generation(id)
+            ),
+            LayerKind::ViewportStretch { axis, strength, size } => format!(
+                "ViewportStretch(axis={axis:?}, strength={strength:.3}, size={size:?})"
             ),
             LayerKind::Morphology { filter } => format!(
                 "Morphology({filter:?}, bounds={:?}, generation={})",
@@ -4485,6 +4590,7 @@ impl LayerTree {
             }
             LayerKind::Blur { .. }
             | LayerKind::Morphology { .. }
+            | LayerKind::ViewportStretch { .. }
             | LayerKind::DropShadow { .. } => (world_transform, clip),
             LayerKind::ColorFilter { .. } | LayerKind::Blend { .. } => (world_transform, clip),
             LayerKind::ShaderMask { .. }

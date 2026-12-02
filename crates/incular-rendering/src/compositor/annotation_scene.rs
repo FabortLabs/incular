@@ -457,6 +457,7 @@ impl AnnotationScene {
             | LayerKind::ProjectiveBandGroup { .. }
             | LayerKind::Blur { .. }
             | LayerKind::Morphology { .. }
+            | LayerKind::ViewportStretch { .. }
             | LayerKind::DropShadow { .. }
             | LayerKind::ColorFilter { .. }
             | LayerKind::Blend { .. }

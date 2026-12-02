@@ -181,6 +181,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             PaintCommand::PopOpacity => (2, false),
             PaintCommand::PushBlur { .. }
             | PaintCommand::PushMorphology { .. }
+            | PaintCommand::PushViewportStretch { .. }
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushImageColorFilter { .. }

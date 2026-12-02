@@ -7,6 +7,7 @@ use crate::glyphs::GlyphRun;
 use crate::gradients::Brush;
 use crate::paint::{Border, FillRule, Paint, PaintStyle, Stroke};
 use crate::paths::Path;
+use incular_config::Axis;
 use incular_core::{Color, IdGenerator, Matrix4, Rect, Size, Transform};
 use incular_image::ImageHandle;
 use std::sync::Arc;
@@ -218,6 +219,17 @@ pub enum PaintCommand {
         stage: Transform,
         /// None when the raster grid already shares the parent orientation.
         projection: Option<Arc<Transform>>,
+        generation: u64,
+        bounds: Rect,
+    },
+    /// Warps a complete local viewport without changing its hit geometry.
+    /// Child commands use local coordinates; projection places the result
+    /// in the enclosing target.
+    PushViewportStretch {
+        layer: LayerId,
+        axis: Axis,
+        strength: f32,
+        projection: Arc<Transform>,
         generation: u64,
         bounds: Rect,
     },

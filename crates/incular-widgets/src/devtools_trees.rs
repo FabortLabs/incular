@@ -146,6 +146,11 @@ fn layer_summary(kind: &LayerKind, world: Transform) -> (&'static str, String, O
             None,
         ),
         LayerKind::Morphology { filter } => ("Morphology", format!("{filter:?}"), None),
+        LayerKind::ViewportStretch { axis, strength, size } => (
+            "ViewportStretch",
+            format!("{axis:?}, strength={strength}, size={size:?}"),
+            None,
+        ),
         LayerKind::DropShadow { .. } => ("DropShadow", String::new(), None),
         LayerKind::ColorFilter { .. } => ("ColorFilter", String::new(), None),
         LayerKind::Blend { mode } => ("Blend", format!("{mode:?}"), None),

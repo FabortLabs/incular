@@ -72,6 +72,7 @@ impl BatchPlan {
                 | PaintCommand::PopOpacity
                 | PaintCommand::PushBlur { .. }
                 | PaintCommand::PushMorphology { .. }
+                | PaintCommand::PushViewportStretch { .. }
                 | PaintCommand::PushDropShadow { .. }
                 | PaintCommand::PushColorFilter { .. }
                 | PaintCommand::PushImageColorFilter { .. }
