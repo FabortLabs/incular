@@ -34,3 +34,14 @@ change sliver geometry, so its siblings and scroll range disagreed.
 The new path uses the retained sliver padding protocol, forwards
 remaining insets through nested slivers, and uses box scopes only
 to expose the adjusted inheritable data.
+
+## Edge diagnostics
+
+Both unchanged `SafeArea - properties` and `SliverSafeArea - properties`
+passed on the pinned Flutter SDK. Each native descriptor now exposes its
+actual edge settings as the same four ordered `FlagProperty` entries.
+With right and bottom disabled, only the left and top avoidance labels
+are visible; the default describes all four. The box and sliver share one
+flag builder, and the box uses the same edge mapping for layout inheritance.
+All nine focused Incular box and sliver SafeArea tests passed, including
+retained layout and consumed padding propagation.

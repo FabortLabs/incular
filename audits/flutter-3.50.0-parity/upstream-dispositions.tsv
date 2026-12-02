@@ -8521,3 +8521,5 @@ dev/integration_tests/widget_preview_scaffold/test/theming_test.dart	126	Theming
 dev/integration_tests/widget_preview_scaffold/test/theming_test.dart	160	Default theme is used if no preview theme is specified	partial-match	upstream-preview-brightness.md#theme-wrapper-order-and-absent-theme-fallback
 packages/flutter/test/widgets/page_storage_test.dart	9	PageStorage read and write	paired-match	upstream-page-storage-context.md
 packages/flutter/test/widgets/page_storage_test.dart	38	PageStorage read and write by identifier	paired-match	upstream-page-storage-context.md
+packages/flutter/test/widgets/safe_area_test.dart	71	SafeArea - properties	paired-match	upstream-safe-area.md#edge-diagnostics
+packages/flutter/test/widgets/safe_area_test.dart	385	SliverSafeArea - properties	paired-match	upstream-safe-area.md#edge-diagnostics

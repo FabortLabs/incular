@@ -1,6 +1,7 @@
 //! SafeArea and the per-edge scopes it installs for descendants.
 
 use incular_config::{EdgeInsets, MediaQueryEdges};
+use incular_core::{DiagnosticsNode, DiagnosticsProperty};
 use typed_builder::TypedBuilder;
 
 use crate::{MediaQuery, Widget};
@@ -129,6 +130,12 @@ impl SafeArea {
         self.maintain_bottom_view_padding
     }
 
+    /// Reports which ambient padding edges the widget avoids.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        safe_area_diagnostics("SafeArea", self.policy().edges())
+    }
+
     fn policy(&self) -> SafeAreaPolicy {
         SafeAreaPolicy {
             minimum: self.minimum,
@@ -153,6 +160,15 @@ struct SafeAreaPolicy {
 }
 
 impl SafeAreaPolicy {
+    fn edges(self) -> MediaQueryEdges {
+        MediaQueryEdges {
+            left: self.left,
+            top: self.top,
+            right: self.right,
+            bottom: self.bottom,
+        }
+    }
+
     fn padding(self, safe_insets: EdgeInsets, view_padding: EdgeInsets) -> EdgeInsets {
         let ambient = safe_insets.normalized();
         // A maintained bottom edge keeps the persistent obstruction
@@ -192,13 +208,7 @@ impl SafeAreaPolicy {
 impl From<SafeArea> for Widget {
     fn from(value: SafeArea) -> Self {
         let policy = value.policy();
-        let edges = MediaQueryEdges {
-            left: policy.left,
-            top: policy.top,
-            right: policy.right,
-            bottom: policy.bottom,
-        };
-        let child = MediaQuery::remove_padding(value.child, edges);
+        let child = MediaQuery::remove_padding(value.child, policy.edges());
         crate::Builder::new(move |context| {
             let view_padding = if policy.maintain_bottom_view_padding && policy.bottom {
                 context.view_padding()
@@ -210,6 +220,28 @@ impl From<SafeArea> for Widget {
         })
         .into()
     }
+}
+
+pub(crate) fn safe_area_diagnostics(name: &str, edges: MediaQueryEdges) -> DiagnosticsNode {
+    let edges = [
+        ("left", edges.left, "avoid left padding"),
+        ("top", edges.top, "avoid top padding"),
+        ("right", edges.right, "avoid right padding"),
+        ("bottom", edges.bottom, "avoid bottom padding"),
+    ];
+    DiagnosticsNode::new(name, name).with_properties(
+        edges
+            .into_iter()
+            .map(|(side, enabled, label)| {
+                DiagnosticsNode::property(&DiagnosticsProperty::flag(
+                    side,
+                    Some(enabled),
+                    Some(label),
+                    None,
+                ))
+            })
+            .collect(),
+    )
 }
 
 /// Flutter's `MediaQuery.removePadding`: hides the chosen safe-area sides from

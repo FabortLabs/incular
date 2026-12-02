@@ -3282,6 +3282,12 @@ impl SliverSafeArea {
         self
     }
 
+    /// Reports which ambient padding edges the sliver avoids.
+    #[must_use]
+    pub fn diagnostics(&self) -> incular_core::DiagnosticsNode {
+        crate::safe_area::safe_area_diagnostics("SliverSafeArea", self.edges)
+    }
+
     #[must_use]
     pub fn minimum(mut self, minimum: EdgeInsets) -> Self {
         self.minimum = minimum;
