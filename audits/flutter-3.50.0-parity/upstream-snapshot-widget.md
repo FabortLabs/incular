@@ -132,3 +132,25 @@ controller's subsequent clear is ignored; the new one recaptures.
 Seventeen focused native controller, painter, and neighboring paint
 checks passed. Six mounted WGPU pixel checks passed as well, including
 an identical live/frozen frame and movement of the same cached image.
+
+### Fractional texture sampling recheck
+
+The unchanged :288 reference passed again. WGPU had regressed on the
+same fixture: 17 edge pixels were darker when snapshotting was enabled.
+That exact byte pattern was reproduced with the preceding compositor
+implementation, before identity placement bypass.
+
+Axis-aligned image composition now aligns the raster quad to the pixel
+centers inside the destination and derives its texture coordinates
+from the original continuous bounds. This avoids letting rasterizer
+subpixel rounding shift linear sampling toward a transparent texel.
+Rotated and skewed images still use the existing projective path.
+The original 10×10 live and frozen images are byte-identical again.
+
+The authored `snapshot_fractional_two_dpr_test.dart` verifies a 20×20
+frame at DPR 2, with the source translated to (2,2) physical pixels.
+Every pixel agrees with live paint on pinned Flutter and wgpu. The
+native source is still a 17×17 allocation for an 8.2 logical-pixel
+extent. All seven SnapshotWidget Vulkan checks passed, alongside the
+focused texture and maintained-visibility readbacks. The authored
+control adds no upstream registration.

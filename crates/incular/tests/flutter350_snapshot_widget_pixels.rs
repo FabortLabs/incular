@@ -397,3 +397,61 @@ fn custom_painter_moves_the_real_cached_image_without_repainting_its_child() {
     assert_eq!(pixel(&moved, 70, 80), [170, 0, 0, 255]);
     assert_eq!(pixel(&moved, 112, 80), [0; 4]);
 }
+
+#[test]
+fn fractional_source_stays_sharp_at_two_dpr_after_a_nonzero_translation() {
+    use incular_config::EdgeInsets;
+    use incular_widgets::{ColoredBox, Padding, SizedBox};
+
+    let Some(mut gpu) = renderer() else {
+        return;
+    };
+    let controller = SnapshotController::new();
+    let content = Padding::new(
+        EdgeInsets::only(0., 0., 0.2, 0.2),
+        ColoredBox::new(BLUE, SizedBox::expand()),
+    );
+    let snapshot = SnapshotWidget::with_controller(controller.clone(), content);
+    let padded = Padding::new(EdgeInsets::only(1., 1., 0.8, 0.8), snapshot);
+    let environment = RuntimeEnvironment {
+        scale_factor: 2.,
+        ..Default::default()
+    };
+    let scene = RepaintBoundary::new(MediaQuery::new(
+        environment,
+        ColoredBox::new(Color::BLACK, padded),
+    ));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene.into()).unwrap();
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::tight(Size::new(10., 10.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        tree.try_paint().unwrap()
+    };
+    assert!(raster(&frame(&mut tree)).is_none());
+    let live = tree.record_repaint_boundary_for_image(root, 2.).unwrap();
+    let live = gpu.capture_layer_image(&live).unwrap();
+
+    controller.set_allow_snapshotting(true);
+    let snapshot = raster(&frame(&mut tree)).unwrap();
+    assert_eq!(snapshot.logical_size(), Size::new(8.2, 8.2));
+    assert_eq!(snapshot.physical_size(), (17, 17));
+    let frozen = tree.record_repaint_boundary_for_image(root, 2.).unwrap();
+    let frozen = gpu.capture_layer_image(&frozen).unwrap();
+    assert_eq!((frozen.width, frozen.height), (20, 20));
+    assert_eq!(frozen.rgba8, live.rgba8);
+    for y in 0..20 {
+        for x in 0..20 {
+            let blue = (2..18).contains(&x) && (2..18).contains(&y);
+            assert_eq!(
+                pixel(&frozen, x, y),
+                if blue {
+                    [0, 0, 255, 255]
+                } else {
+                    [0, 0, 0, 255]
+                }
+            );
+        }
+    }
+}
