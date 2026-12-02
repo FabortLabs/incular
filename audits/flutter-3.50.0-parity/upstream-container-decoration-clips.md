@@ -16,10 +16,21 @@ fill. It inspects the retained display list after layout:
 - AnimatedContainer and the ordinary/generated builders accept
   these same decorations without losing the selected clipping path.
 
-The native case is partial: it verifies layout, path containment,
-and display-list paint ordering rather than an independent WGPU
-pixel golden. The custom strip is expressed as a ShapeBorder, not
-through Flutter's arbitrary Decoration/BoxPainter interface.
+The exact original was rerun to generate and independently verify
+four 100×100 Linux goldens. The native test mounts all four scenarios
+and compares the real wgpu readback. Box and custom strip each match
+all 10,000 pixels. The strip's square-cap line is represented by its
+identical two-pixel filled footprint through ShapeBorder.
+
+The stadium differs at only (97,34), (97,65), (34,97) and (65,97):
+wgpu covers those radius-inside pixel centers, while the reference
+leaves them transparent. The logo has 561 differing pixels inside its
+decoration paint, with no child coverage difference. Its native pixels
+are identical with and without the rectangular clip. The selected
+regression tests enforce those boundaries, so an added border, expanded
+mask, or clipping of unrelated paint fails independently of the known
+logo raster difference. This is a paired difference, not a four-image
+exact match. All nine selected wgpu checks passed.
 
 Forty-nine focused native checks passed. A stale no-op Container
 test checked an internal widget type; its replacement checks
