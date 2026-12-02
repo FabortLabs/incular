@@ -1202,6 +1202,21 @@ impl PlatformViewLinkConnection {
     }
 }
 
+/// Until the controller and its listeners are installed, the factory can
+/// still unwind. Escaped clones of its params must then become inert.
+struct UnpublishedLinkReservation<'a> {
+    live: &'a Cell<bool>,
+    published: bool,
+}
+
+impl Drop for UnpublishedLinkReservation<'_> {
+    fn drop(&mut self) {
+        if !self.published {
+            self.live.set(false);
+        }
+    }
+}
+
 struct LinkedPlatformView {
     view_type: String,
     controller: PlatformViewController,
@@ -1259,6 +1274,10 @@ impl From<PlatformViewLink> for Widget {
                         focus: mount.focus.clone(),
                         changed: DependencySource::default(),
                     });
+                    let mut reservation = UnpublishedLinkReservation {
+                        live: &connection.live,
+                        published: false,
+                    };
                     let params = PlatformViewCreationParams {
                         id,
                         view_type: link.view_type.clone(),
@@ -1282,6 +1301,8 @@ impl From<PlatformViewLink> for Widget {
                             }
                         }));
                     }
+                    reservation.published = true;
+                    drop(reservation);
                     LinkedPlatformView {
                         view_type: link.view_type.clone(),
                         controller,

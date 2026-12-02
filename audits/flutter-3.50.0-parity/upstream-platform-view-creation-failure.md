@@ -69,3 +69,11 @@ These are paired mismatches for the rejection boundary (pre-dispatch
 rather than host rejection). All 52 focused native lifecycle,
 host-command and rejection tests passed. This is normalized runtime
 host evidence, not Android or UIKit device compositing.
+
+An authored native control also aborts a Link factory after it has
+handed out a copy of its unclaimed parameters. The old token previously
+still created a controller after the exact framework error. It now
+retires on unwind, cannot affect focus or readiness, and emits no host
+command. The existing synchronously acknowledged and retiring Link
+controls passed unchanged. All 53 focused Rust checks passed; this
+adds no same-name upstream registration.

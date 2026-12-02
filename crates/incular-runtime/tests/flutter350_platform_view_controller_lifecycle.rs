@@ -276,3 +276,47 @@ fn linked_view_factory_cannot_issue_two_controllers_for_its_reserved_id() {
         assert!(runtime.take_platform_view_commands().is_empty());
     }
 }
+
+#[test]
+fn an_aborted_link_factory_retires_its_unclaimed_reservation() {
+    use incular_core::FlutterError;
+    use incular_widgets::{PlatformViewIdClaimError, PlatformViewLink};
+
+    let saved = Rc::new(RefCell::new(None));
+    let retain = saved.clone();
+    let link = PlatformViewLink::new(
+        "failed.webview",
+        move |params| {
+            *retain.borrow_mut() = Some(params);
+            panic!("factory failed before creating the native view");
+        },
+        |_, controller| PlatformViewSurface::new(controller).into(),
+    );
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut runtime = FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |report| reports.borrow_mut().push(report.to_string())
+        },
+        || {
+            let mut runtime = Runtime::new(link.into()).unwrap();
+            frame(&mut runtime);
+            runtime
+        },
+    );
+    assert_eq!(reports.borrow().len(), 1);
+    assert!(reports.borrow()[0].contains("factory failed before creating the native view"));
+    assert!(runtime.take_platform_view_commands().is_empty());
+
+    let params = saved.borrow_mut().take().unwrap();
+    assert_eq!(
+        params
+            .try_create_controller(vec![], TextDirection::Ltr)
+            .unwrap_err(),
+        PlatformViewIdClaimError::Retired(params.id)
+    );
+    params.on_platform_view_created(params.id);
+    params.on_focus_changed(true);
+    assert!(runtime.take_platform_view_commands().is_empty());
+    runtime.tree().verify_invariants().unwrap();
+}
