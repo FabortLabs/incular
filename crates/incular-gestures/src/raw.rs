@@ -38,6 +38,19 @@ pub trait GestureRecognizer: Any {
         None
     }
 
+    /// The name shown for this live recognizer in detector diagnostics.
+    fn debug_description(&self) -> &'static str {
+        use crate::DragAxis;
+        match self.gesture_semantics() {
+            Some(GestureRecognizerSemantics::Tap(_)) => "tap",
+            Some(GestureRecognizerSemantics::LongPress(_)) => "long press",
+            Some(GestureRecognizerSemantics::Drag(DragAxis::Horizontal, _)) => "horizontal drag",
+            Some(GestureRecognizerSemantics::Drag(DragAxis::Vertical, _)) => "vertical drag",
+            Some(GestureRecognizerSemantics::Drag(DragAxis::Pan, _)) => "pan",
+            None => std::any::type_name::<Self>(),
+        }
+    }
+
     /// Enables the implicit primary callback for recognizers that require
     /// one to join an embedded platform view's arena team.
     #[doc(hidden)]

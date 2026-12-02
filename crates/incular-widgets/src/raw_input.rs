@@ -206,6 +206,7 @@ pub enum RawInputKind {
         factories: Vec<ErasedGestureRecognizerFactory>,
         semantics: Option<Rc<SemanticsGestureDelegate>>,
         behavior: HitTestBehavior,
+        behavior_explicit: bool,
         exclude_from_semantics: bool,
     },
     MouseRegion {
@@ -412,16 +413,19 @@ impl PartialEq for RawInputKind {
                     factories: left,
                     semantics: left_semantics,
                     behavior: left_behavior,
+                    behavior_explicit: left_explicit,
                     exclude_from_semantics: left_exclude,
                 },
                 Self::RawGestureDetector {
                     factories: right,
                     semantics: right_semantics,
                     behavior: right_behavior,
+                    behavior_explicit: right_explicit,
                     exclude_from_semantics: right_exclude,
                 },
             ) => {
                 left_behavior == right_behavior
+                    && left_explicit == right_explicit
                     && left_exclude == right_exclude
                     && left_semantics == right_semantics
                     && left.len() == right.len()
@@ -598,11 +602,7 @@ fn raw_pointer_properties(
     fn value<T: fmt::Debug>(name: &str, value: Option<T>) -> String {
         value.map_or_else(|| format!("{name}: MISSING"), |v| format!("{name}: {v:?}"))
     }
-    let behavior = match behavior {
-        HitTestBehavior::DeferToChild => "deferToChild",
-        HitTestBehavior::Opaque => "opaque",
-        HitTestBehavior::Translucent => "translucent",
-    };
+    let behavior = hit_test_behavior_name(behavior);
     let listeners = if listeners.is_empty() { "<none>".to_owned() } else { listeners.join(", ") };
     [
         value("parentData", offset),
@@ -611,6 +611,14 @@ fn raw_pointer_properties(
         format!("behavior: {behavior}"),
         format!("listeners: {listeners}"),
     ]
+}
+
+const fn hit_test_behavior_name(behavior: HitTestBehavior) -> &'static str {
+    match behavior {
+        HitTestBehavior::DeferToChild => "deferToChild",
+        HitTestBehavior::Opaque => "opaque",
+        HitTestBehavior::Translucent => "translucent",
+    }
 }
 
 /// Raw pointer callbacks without a gesture arena.
@@ -990,10 +998,42 @@ impl From<RawGestureDetector> for Widget {
                 factories: value.factories,
                 semantics: value.semantics,
                 behavior,
+                behavior_explicit: value.behavior.is_some(),
                 exclude_from_semantics: value.exclude_from_semantics,
             }),
             child: value.child,
         })
+    }
+}
+
+/// Read-only diagnostic properties of a mounted raw gesture detector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawGestureDetectorDiagnostics {
+    pub recognizers: Vec<&'static str>,
+    pub semantics_override: bool,
+    pub exclude_from_semantics: bool,
+    pub explicit_behavior: Option<HitTestBehavior>,
+}
+
+impl RawGestureDetectorDiagnostics {
+    /// Returns the info-level properties in diagnostic display order.
+    #[must_use]
+    pub fn properties(&self) -> Vec<String> {
+        let gestures = if self.recognizers.is_empty() {
+            "<none>".to_owned()
+        } else {
+            self.recognizers.join(", ")
+        };
+        let mut lines = vec![format!("gestures: {gestures}")];
+        if self.exclude_from_semantics {
+            lines.push("excludeFromSemantics: true".into());
+        } else if self.semantics_override {
+            lines.push("semantics: SemanticsGestureDelegate()".into());
+        }
+        if let Some(behavior) = self.explicit_behavior {
+            lines.push(format!("behavior: {}", hit_test_behavior_name(behavior)));
+        }
+        lines
     }
 }
 

@@ -483,7 +483,7 @@ pub use raw_input::{
     GestureRecognizer, GestureRecognizerFactory, GestureRecognizerFactoryError,
     GestureRecognizerFactoryWithHandlers, Listener, ListenerCallbacks, MetaData, MouseCursor,
     MouseRegion, MouseRegionCallbacks, MouseRegionDiagnostics, MouseTrackerAnnotation, PointerDeviceKind, PointerListenerDiagnostics,
-    PointerPanZoomDetails, PointerSignalResolver, RawGestureDetector, RawPointerEvent,
+    PointerPanZoomDetails, PointerSignalResolver, RawGestureDetector, RawGestureDetectorDiagnostics, RawPointerEvent,
     RoutedPointerEvent, SemanticsGestureDelegate, TapRegion, TapRegionCallbacks, TapRegionGroupId,
     TapRegionSurface, TextFieldTapRegion,
 };

@@ -10,7 +10,8 @@ use incular_gestures::{
 };
 
 use crate::raw_input::{
-    ListenerCallbacks, MouseRegionCallbacks, MouseRegionDiagnostics, PointerListenerDiagnostics, RawInputKind,
+    ListenerCallbacks, MouseRegionCallbacks, MouseRegionDiagnostics, PointerListenerDiagnostics,
+    RawGestureDetectorDiagnostics, RawInputKind,
     TapRegionCallbacks, TapRegionGroupId,
     TapRegionRouteCurrent, WindowInteraction,
 };
@@ -766,6 +767,28 @@ impl WidgetTree {
         diagnostics.constraints = render.constraints;
         diagnostics.size = render.constraints.map(|_| render.size);
         Some(diagnostics)
+    }
+
+    /// Reads live recognizers and diagnostic policy without entering their
+    /// pointer arena or invoking callbacks.
+    #[must_use]
+    pub fn raw_gesture_detector_diagnostics(
+        &self,
+        element: ElementId,
+    ) -> Option<RawGestureDetectorDiagnostics> {
+        let RawInputKind::RawGestureDetector {
+            factories, semantics, behavior, behavior_explicit, exclude_from_semantics,
+        } = self.raw_input_kind(element)? else { return None };
+        let recognizers = self.input.raw_recognizers.get(&element);
+        let names = factories.iter().filter_map(|factory| {
+            recognizers?.get(&factory.type_id()).map(|recognizer| recognizer.debug_description())
+        }).collect();
+        Some(RawGestureDetectorDiagnostics {
+            recognizers: names,
+            semantics_override: semantics.is_some(),
+            exclude_from_semantics: *exclude_from_semantics,
+            explicit_behavior: behavior_explicit.then_some(*behavior),
+        })
     }
 
     pub(super) fn listener_callbacks(&self, element: ElementId) -> Option<ListenerCallbacks> {

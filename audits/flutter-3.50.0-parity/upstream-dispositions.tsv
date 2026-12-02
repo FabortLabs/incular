@@ -7787,9 +7787,9 @@ packages/flutter/test/widgets/gesture_detector_test.dart	1389	onDoubleTap is cal
 packages/flutter/test/widgets/gesture_detector_test.dart	1410	onDoubleTapDown is called even if onDoubleTap has not been not provided	paired-match	upstream-gesture-detector-arbitration.md
 packages/flutter/test/widgets/gesture_detector_test.dart	1164	constructor redundant pan and scale	paired-mismatch	upstream-gesture-detector-constructor-policy.md
 packages/flutter/test/widgets/gesture_detector_test.dart	1187	constructor duplicate drag recognizer	paired-mismatch	upstream-gesture-detector-constructor-policy.md
-packages/flutter/test/widgets/gesture_detector_test.dart	1086	when default	reference-ran-incular-open	upstream-raw-gesture-diagnostics.md
-packages/flutter/test/widgets/gesture_detector_test.dart	1100	should show gestures, custom semantics and behavior	partial-match	upstream-raw-gesture-diagnostics.md
-packages/flutter/test/widgets/gesture_detector_test.dart	1140	should not show semantics when excludeFromSemantics is true	partial-match	upstream-raw-gesture-diagnostics.md
+packages/flutter/test/widgets/gesture_detector_test.dart	1086	when default	paired-match	upstream-raw-gesture-diagnostics.md
+packages/flutter/test/widgets/gesture_detector_test.dart	1100	should show gestures, custom semantics and behavior	paired-mismatch	upstream-raw-gesture-diagnostics.md
+packages/flutter/test/widgets/gesture_detector_test.dart	1140	should not show semantics when excludeFromSemantics is true	paired-match	upstream-raw-gesture-diagnostics.md
 packages/flutter/test/widgets/gesture_detector_test.dart	1210	replaceGestureRecognizers not during layout	reference-ran-incular-open	upstream-raw-gesture-diagnostics.md
 packages/flutter/test/widgets/slivers_keepalive_test.dart	9	Sliver with keep alive without key - should dispose after reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
 packages/flutter/test/widgets/slivers_keepalive_test.dart	34	Sliver without keep alive without key - should dispose after reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md

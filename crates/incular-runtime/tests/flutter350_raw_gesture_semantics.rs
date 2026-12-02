@@ -19,6 +19,87 @@ fn frame(runtime: &mut Runtime) {
         .unwrap();
 }
 
+#[test]
+fn default_raw_detector_diagnostics_only_list_empty_gestures() {
+    let mut runtime = Runtime::new(RawGestureDetector::without_child().into()).unwrap();
+    frame(&mut runtime);
+    let tree = runtime.tree();
+    let root = tree.root().unwrap();
+    assert_eq!(
+        tree.raw_gesture_detector_diagnostics(root)
+            .unwrap()
+            .properties(),
+        ["gestures: <none>"]
+    );
+}
+
+#[test]
+fn diagnostics_read_the_live_recognizers_and_only_explicit_behavior() {
+    let view = RawGestureDetector::new(Container::new())
+        .gesture(tap_factory())
+        .gesture(long_factory())
+        .semantics(SemanticsGestureDelegate::new())
+        .behavior(HitTestBehavior::DeferToChild);
+    let mut runtime = Runtime::new(view.clone().into()).unwrap();
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let diagnostics = |runtime: &Runtime| {
+        runtime
+            .tree()
+            .raw_gesture_detector_diagnostics(root)
+            .unwrap()
+            .properties()
+    };
+    assert_eq!(
+        diagnostics(&runtime),
+        [
+            "gestures: tap, long press",
+            "semantics: SemanticsGestureDelegate()",
+            "behavior: deferToChild",
+        ]
+    );
+    let next = view.gestures([incular_widgets::ErasedGestureRecognizerFactory::from(
+        long_factory(),
+    )]);
+    runtime.schedule_update(root, next.into()).unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        diagnostics(&runtime),
+        [
+            "gestures: long press",
+            "semantics: SemanticsGestureDelegate()",
+            "behavior: deferToChild",
+        ]
+    );
+}
+
+#[test]
+fn excluded_semantic_delegate_is_not_reported_in_the_diagnostic_properties() {
+    let view = RawGestureDetector::new(Container::new()).semantics(SemanticsGestureDelegate::new());
+    let mut runtime = Runtime::new(view.clone().into()).unwrap();
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let diagnostics = |runtime: &Runtime| {
+        runtime
+            .tree()
+            .raw_gesture_detector_diagnostics(root)
+            .unwrap()
+            .properties()
+    };
+    assert_eq!(
+        diagnostics(&runtime),
+        ["gestures: <none>", "semantics: SemanticsGestureDelegate()"]
+    );
+    runtime
+        .schedule_update(root, view.exclude_from_semantics(true).into())
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        diagnostics(&runtime),
+        ["gestures: <none>", "excludeFromSemantics: true"]
+    );
+}
+
 fn action_id(runtime: &Runtime, action: SemanticActionKind) -> SemanticNodeId {
     runtime
         .tree()

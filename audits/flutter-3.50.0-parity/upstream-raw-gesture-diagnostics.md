@@ -6,14 +6,15 @@ state diagnostics or invoke its imperative replacement method.
 
 | Line | Native evidence and remaining difference |
 | --- | --- |
-| 1086 | Flutter's default state prints only the empty gesture list. No corresponding native state-diagnostics dump was compared. |
-| 1100 | The native controls switch between installed recognizers and a custom delegate on the same semantic node. The exact Flutter list of debug strings and override type name are not reproduced. |
-| 1140 | Native `exclude_from_semantics` withdraws the custom actions without replacing pointer recognition. Flutter's textual diagnostic suppression is not reproduced. |
+| 1086 | Paired. The mounted native detector prints only `gestures: <none>` with no fabricated behavior override. |
+| 1100 | Paired mismatch. Mounted tap and long press instances are listed in factory order with an explicit `deferToChild`. Removing the tap factory updates the same detector's live diagnostic list. The displayed native delegate is named `SemanticsGestureDelegate()` rather than Flutter's private test class. |
+| 1140 | Paired. Flipping exclude-from-semantics on the mounted detector removes the override from the info-level properties and adds `excludeFromSemantics: true`. Separate controls confirm this does not replace the pointer recognizer. |
 | 1210 | Flutter rejects calling its imperative replacement method outside layout. Incular exposes recognizer factories through descriptors. A native `LayoutBuilder` replacement updates actions on the same node, but is not an invocation of Flutter's imperative phase-guarded API. |
 
-The eleven native raw-gesture semantic controls and four mounted
-recognizer lifecycle controls passed. These cases stay partial or
-reference-only; they do not increase the paired count.
+All three exact diagnostics originals and 18 focused native checks
+passed. The derived properties read existing recognizer instances and
+do not enter the pointer arena. The imperative replacement case :1210
+remains reference-only.
 
 ```sh
 cargo test --locked -j1 -p incular-runtime --test flutter350_raw_gesture_semantics --test flutter350_mounted_gesture_detectors -- --test-threads=1

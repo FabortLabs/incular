@@ -423,7 +423,7 @@ pub mod prelude {
         PhysicalModel, PhysicalShape, PinnedHeaderSliver, Placeholder, PointerSignalResolver,
         PopAttempt, PopScope, PopScopeController, Positioned, PositionedDirectional,
         PositionedTransition, PreferredSize, PrimaryScrollController, ProviderImage, RadioGroup,
-        Radius, RawAutocomplete, RawGestureDetector, RawImage, RawMenuAnchor, RawMenuAnchorGroup,
+        Radius, RawAutocomplete, RawGestureDetector, RawGestureDetectorDiagnostics, RawImage, RawMenuAnchor, RawMenuAnchorGroup,
         RawMenuOverlayInfo, RawPointerEvent, RawRadio, RawScrollbar, RawScrollbarGeometry,
         RawScrollbarOrientation, RawScrollbarStyle, RawTooltip, RawTooltipBuilder, ScrollbarCursorState,
         ScrollbarPaintError, ScrollbarPainter, ScrollbarPainterStyle,
