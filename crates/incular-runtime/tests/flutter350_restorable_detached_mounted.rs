@@ -563,3 +563,166 @@ fn a_checkpoint_at_the_same_address_validates_names_and_preserves_registry_owner
     assert!(!local.restore_checkpoint(other.clone(), 50));
     assert_eq!(other.get_json(&id), None);
 }
+
+#[test]
+fn all_sixteen_property_assignments_notify_in_order_and_equal_values_are_silent() {
+    let (_app, scope, _) = open_scope(Arc::new(InMemoryRestorationStore::new()));
+    let state = Rc::new(Properties::new(Some(&scope)));
+    let mut runtime = Runtime::new(
+        Builder::new({
+            let state = state.clone();
+            move |_| view_contents(&state)
+        })
+        .into(),
+    )
+    .unwrap();
+    let frame = |runtime: &mut Runtime| {
+        runtime
+            .run_frame(Constraints::tight(Size::new(200., 120.)))
+            .unwrap();
+    };
+    frame(&mut runtime);
+    let label_id = runtime
+        .tree()
+        .element_with_key(&Key::from("message"))
+        .unwrap();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    macro_rules! observe {
+        ($field:ident) => {{
+            let log = log.clone();
+            state
+                .$field
+                .observe(move || log.borrow_mut().push(stringify!($field)))
+        }};
+    }
+    let subscriptions = [
+        observe!(number),
+        observe!(double),
+        observe!(integer),
+        observe!(string),
+        observe!(boolean),
+        observe!(date),
+        observe!(choice),
+        observe!(nullable_number),
+        observe!(nullable_double),
+        observe!(nullable_integer),
+        observe!(nullable_string),
+        observe!(nullable_boolean),
+        observe!(nullable_date),
+        observe!(nullable_choice),
+        observe!(editor),
+        observe!(score),
+    ];
+    let assign = |check_each| {
+        macro_rules! write {
+            ($field:ident, $expression:expr) => {{
+                $expression;
+                if check_each {
+                    assert_eq!(&*log.borrow(), &[stringify!($field)]);
+                    log.borrow_mut().clear();
+                }
+            }};
+        }
+        write!(number, state.number.set(Number::from_f64(42.2).unwrap()));
+        write!(double, state.double.set(42.2));
+        write!(integer, state.integer.set(45));
+        write!(string, state.string.set("bar".to_owned()));
+        write!(boolean, state.boolean.set(true));
+        write!(date, state.date.set(date(UPDATED_DATE)));
+        write!(choice, state.choice.set(2).unwrap());
+        write!(
+            nullable_number,
+            state.nullable_number.set(Number::from_f64(42.2))
+        );
+        write!(nullable_double, state.nullable_double.set(Some(42.2)));
+        write!(nullable_integer, state.nullable_integer.set(Some(45)));
+        write!(
+            nullable_string,
+            state.nullable_string.set(Some("bar".into()))
+        );
+        write!(nullable_boolean, state.nullable_boolean.set(Some(true)));
+        write!(
+            nullable_date,
+            state.nullable_date.set(Some(date(NULLABLE_DATE)))
+        );
+        write!(nullable_choice, state.nullable_choice.set(Some(3)).unwrap());
+        write!(editor, state.editor.controller().set_text("foo"));
+        write!(score, state.score.set(UserScore(42)));
+    };
+    assign(true);
+    frame(&mut runtime);
+    assert_eq!(
+        runtime
+            .tree()
+            .element_widget(label_id)
+            .unwrap()
+            .text_if_any()
+            .as_deref(),
+        Some("bar")
+    );
+    assign(false);
+    assert!(log.borrow().is_empty());
+
+    let old = state.editor.controller();
+    old.set_selection(incular_text::TextSelection::new(0, 2));
+    assert_eq!(scope.get_json(&key("editor")), Some(json!("foo")));
+    assert_eq!(&*log.borrow(), &["editor"]);
+    log.borrow_mut().clear();
+    assert!(state.editor.restore_checkpoint(scope.clone()));
+    assert!(log.borrow().is_empty());
+    old.set_text("not the active editor");
+    assert!(log.borrow().is_empty());
+    state.editor.controller().set_text("new edit");
+    assert_eq!(&*log.borrow(), &["editor"]);
+    log.borrow_mut().clear();
+    state.editor.dispose().unwrap();
+    state.editor.controller().set_text("detached");
+    assert!(log.borrow().is_empty());
+    drop(subscriptions);
+    assert!(state.string.set("detached".into()));
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn the_custom_property_hook_receives_the_previous_value_only_for_a_real_assignment() {
+    use std::cell::Cell;
+
+    let (_app, scope, _) = open_scope(Arc::new(InMemoryRestorationStore::new()));
+    let state = Rc::new(Properties::new(Some(&scope)));
+    let mut runtime = Runtime::new(
+        Builder::new({
+            let state = state.clone();
+            move |_| view_contents(&state)
+        })
+        .into(),
+    )
+    .unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(200., 120.)))
+        .unwrap();
+    let calls = Rc::new(Cell::new(0));
+    let _listener = state.score.observe({
+        let calls = calls.clone();
+        let score = state.score.clone();
+        move || {
+            assert_eq!(
+                calls.get(),
+                1,
+                "custom update runs before published notification"
+            );
+            assert_eq!(score.get(), UserScore(44));
+        }
+    });
+    assert_eq!(calls.get(), 0);
+    assert!(state.score.set_with_previous(UserScore(44), |previous| {
+        assert_eq!(previous, UserScore(55));
+        assert_eq!(state.score.get(), UserScore(44));
+        calls.set(calls.get() + 1);
+    }));
+    assert!(
+        !state
+            .score
+            .set_with_previous(UserScore(44), |_| panic!("equal update"))
+    );
+    assert_eq!(calls.get(), 1);
+}

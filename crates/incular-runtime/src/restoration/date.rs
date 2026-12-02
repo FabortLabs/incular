@@ -169,6 +169,11 @@ macro_rules! date_property {
                 self.0.value.set(value)
             }
 
+            /// Observes changes made by assignments, not checkpoint loads.
+            pub fn observe(&self, listener: impl Fn() + 'static) -> incular_core::reactivity::Subscription {
+                self.0.value.observe(listener)
+            }
+
             /// Attaches to a new scope, loading a saved value if available.
             /// Passing None leaves the live date usable without persistence.
             pub fn rebind_scope(&self, next: Option<RestorationScope>) -> bool {

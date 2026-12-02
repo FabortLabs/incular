@@ -1,8 +1,14 @@
 //! Text-only restoration for Flutter-style restorable editor properties.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    rc::Rc,
+};
 
-use incular_core::{RestorationKey, RestorationScope, reactivity::DependencySource};
+use incular_core::{
+    RestorationKey, RestorationScope,
+    reactivity::{DependencySource, Subscription},
+};
 use incular_text::{TextEditingController, TextEditingSubscription, TextEditingValue};
 use serde_json::Value;
 
@@ -22,6 +28,23 @@ struct Property {
     initial: TextEditingValue,
     editor: RefCell<Editor>,
     changes: DependencySource,
+    notifications: OnceCell<EditNotifications>,
+}
+
+#[derive(Default)]
+struct EditNotifications {
+    listeners: DependencySource,
+    forwarder: RefCell<Option<TextEditingSubscription>>,
+}
+
+impl EditNotifications {
+    fn bind(&self, editor: &Editor) {
+        let next = editor.persistence.as_ref().map(|_| {
+            let listeners = self.listeners.clone();
+            editor.controller.observe(move |_| listeners.notify())
+        });
+        self.forwarder.replace(next);
+    }
 }
 
 struct Editor {
@@ -100,7 +123,29 @@ impl RestorableTextEditingController {
             initial,
             editor: RefCell::new(editor),
             changes: DependencySource::default(),
+            notifications: OnceCell::new(),
         }))
+    }
+
+    /// Observes actual editing value changes, including selection and
+    /// composition, without persisting those transient ranges.
+    /// The returned token follows a replacement controller after rollback.
+    /// The rollback itself does not emit an editing notification.
+    pub fn observe(&self, listener: impl Fn() + 'static) -> Subscription {
+        let notifications = self.0.notifications.get_or_init(|| {
+            let notifications = EditNotifications::default();
+            notifications.bind(&self.0.editor.borrow());
+            notifications
+        });
+        let owner = Rc::downgrade(&self.0);
+        notifications.listeners.subscribe((), move || {
+            if owner
+                .upgrade()
+                .is_some_and(|owner| owner.editor.borrow().persistence.is_some())
+            {
+                listener();
+            }
+        })
     }
 
     /// Returns the current live controller. A mounted builder using this
@@ -113,7 +158,9 @@ impl RestorableTextEditingController {
 
     /// Returns the live controller only while it has a registration.
     /// Previously returned controllers are independent local editor handles.
-    pub fn registered_controller(&self) -> Result<TextEditingController, RestorableValueAccessError> {
+    pub fn registered_controller(
+        &self,
+    ) -> Result<TextEditingController, RestorableValueAccessError> {
         let editor = self.0.editor.borrow();
         editor.text.require_registered_value()?;
         self.0.changes.track();
@@ -149,6 +196,9 @@ impl RestorableTextEditingController {
     }
 
     fn replace(&self, next: Editor) {
+        if let Some(notifications) = self.0.notifications.get() {
+            notifications.bind(&next);
+        }
         let old = self.0.editor.replace(next);
         drop(old);
         self.0.changes.notify();
@@ -163,6 +213,9 @@ impl RestorableTextEditingController {
             editor.persistence.take()
         };
         drop(persistence);
+        if let Some(notifications) = self.0.notifications.get() {
+            notifications.forwarder.take();
+        }
         Ok(())
     }
 }

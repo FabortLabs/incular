@@ -193,6 +193,11 @@ impl<T: Clone + PartialEq + 'static> RestorableEnum<T> {
         self.0.set(Some(&value), false)
     }
 
+    /// Observes changed assignments, not failed, equal or restored values.
+    pub fn observe(&self, listener: impl Fn() + 'static) -> incular_core::reactivity::Subscription {
+        self.0.wire.observe(listener)
+    }
+
     /// Loads the saved name into the mounted property. Missing data uses
     /// the default; an unknown name keeps both the live value and binding.
     pub fn restore_checkpoint(
@@ -255,6 +260,11 @@ impl<T: Clone + PartialEq + 'static> RestorableEnumN<T> {
     /// Changes to an allowed variant or null and suppresses equal writes.
     pub fn set(&self, value: Option<T>) -> Result<bool, RestorableEnumError> {
         self.0.set(value.as_ref(), true)
+    }
+
+    /// Observes changed assignments, not failed, equal or restored values.
+    pub fn observe(&self, listener: impl Fn() + 'static) -> incular_core::reactivity::Subscription {
+        self.0.wire.observe(listener)
     }
 
     /// Loads a saved name or explicit null. Missing data uses the default;

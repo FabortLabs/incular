@@ -19,7 +19,10 @@ use std::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use incular_core::{RestorationBackend, RestorationKey, RestorationScope};
+use incular_core::{
+    RestorationBackend, RestorationKey, RestorationScope,
+    reactivity::{DependencySource, Subscription},
+};
 
 use crate::{Signal, tasks};
 
@@ -1297,13 +1300,13 @@ pub type RestorableStringN = Restorable<Option<String>>;
 #[derive(Clone)]
 pub struct Restorable<T> {
     signal: Signal<T>,
-    registration: Rc<RefCell<RestorableBinding>>,
+    registration: Rc<RestorableSlot>,
 }
 
 impl<T> Drop for Restorable<T> {
     fn drop(&mut self) {
         if Rc::strong_count(&self.registration) == 1
-            && let Some(registration) = self.registration.borrow().active()
+            && let Some(registration) = self.registration.binding.borrow().active()
         {
             registration.release_registry(&self.registration);
         }
@@ -1318,10 +1321,24 @@ struct RestorableRegistration {
 }
 
 impl RestorableRegistration {
-    fn release_registry(&self, slot: &Rc<RefCell<RestorableBinding>>) {
+    fn release_registry(&self, slot: &Rc<RestorableSlot>) {
         if let Some(owner) = self.registry.as_ref().and_then(Weak::upgrade) {
             owner.release(&self.key, slot);
         }
+    }
+}
+
+struct RestorableSlot {
+    binding: RefCell<RestorableBinding>,
+    listeners: std::cell::OnceCell<DependencySource>,
+}
+
+impl RestorableSlot {
+    fn shared(binding: RestorableBinding) -> Rc<Self> {
+        Rc::new(Self {
+            binding: RefCell::new(binding),
+            listeners: std::cell::OnceCell::new(),
+        })
     }
 }
 
@@ -1468,7 +1485,7 @@ where
     pub fn detached(key: RestorationKey, default: T) -> Self {
         Self {
             signal: Signal::new(default),
-            registration: Rc::new(RefCell::new(RestorableBinding::Active(RestorableRegistration { key, scope: None, enabled: true, registry: None }))),
+            registration: RestorableSlot::shared(RestorableBinding::Active(RestorableRegistration { key, scope: None, enabled: true, registry: None })),
         }
     }
 
@@ -1484,7 +1501,7 @@ where
     fn from_scoped_value(scope: RestorationScope, key: RestorationKey, initial: T) -> Self {
         Self {
             signal: Signal::new(initial),
-            registration: Rc::new(RefCell::new(RestorableBinding::Active(RestorableRegistration { key, scope: Some(scope), enabled: true, registry: None }))),
+            registration: RestorableSlot::shared(RestorableBinding::Active(RestorableRegistration { key, scope: Some(scope), enabled: true, registry: None })),
         }
     }
 
@@ -1536,7 +1553,7 @@ where
                     .is_some_and(|owner| owner.same_location(&scope))
         };
         let key = {
-            let binding = self.registration.borrow();
+            let binding = self.registration.binding.borrow();
             let Some(binding) = binding.active().filter(|binding| can_restore(binding)) else {
                 return Ok(false);
             };
@@ -1544,7 +1561,7 @@ where
         };
         let (value, missing) = load(&key, &scope)?;
         let (previous, enabled) = {
-            let mut registration = self.registration.borrow_mut();
+            let mut registration = self.registration.binding.borrow_mut();
             let Some(binding) = registration
                 .active_mut()
                 .filter(|binding| binding.key == key && can_restore(binding))
@@ -1584,7 +1601,7 @@ where
         mode: RestorableScopeChange,
     ) -> RestorableScopeUpdate {
         let (old, key, enabled) = {
-            let mut registered = self.registration.borrow_mut();
+            let mut registered = self.registration.binding.borrow_mut();
             let Some(registration) = registered.active_mut() else {
                 return RestorableScopeUpdate::Unchanged;
             };
@@ -1683,7 +1700,7 @@ where
     }
 
     fn require_registered_value(&self) -> Result<(), RestorableValueAccessError> {
-        match &*self.registration.borrow() {
+        match &*self.registration.binding.borrow() {
             RestorableBinding::Active(binding)
                 if binding.registry.as_ref().map_or_else(
                     || binding.scope.is_some(),
@@ -1697,11 +1714,37 @@ where
         }
     }
 
+    /// Observes changed assignments synchronously after the new value is
+    /// saved. Initialization, rebinding and checkpoint loads are silent.
+    /// Dropping the token removes the listener; disposal also stops it.
+    pub fn observe(&self, listener: impl Fn() + 'static) -> Subscription {
+        let owner = Rc::downgrade(&self.registration);
+        self.registration.listeners.get_or_init(DependencySource::default)
+            .subscribe((), move || {
+                if owner.upgrade().is_some_and(|owner| {
+                    !matches!(*owner.binding.borrow(), RestorableBinding::Disposed)
+                }) {
+                    listener();
+                }
+            })
+    }
+
     pub fn set(&self, value: T) -> bool {
+        self.assign(value, || {})
+    }
+
+    /// Assigns a new value and calls a custom hook with the previous value
+    /// before notifying observers. Equal values do not invoke the hook.
+    pub fn set_with_previous(&self, value: T, on_change: impl FnOnce(T)) -> bool {
+        let previous = self.signal.get_untracked();
+        self.assign(value, || on_change(previous))
+    }
+
+    fn assign(&self, value: T, on_change: impl FnOnce()) -> bool {
         if !self.signal.set(value.clone()) {
             return false;
         }
-        let destination = self.registration.borrow().active().and_then(|registration| {
+        let destination = self.registration.binding.borrow().active().and_then(|registration| {
             if !registration.enabled {
                 return None;
             }
@@ -1711,6 +1754,10 @@ where
             && let Ok(value) = serde_json::to_value(value)
         {
             scope.set_json(&key, value);
+        }
+        on_change();
+        if let Some(listeners) = self.registration.listeners.get() {
+            listeners.notify();
         }
         true
     }
@@ -1725,7 +1772,7 @@ where
     /// can be true while no restoration scope is attached.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
-        self.registration.borrow().active().is_some_and(|entry| entry.enabled)
+        self.registration.binding.borrow().active().is_some_and(|entry| entry.enabled)
     }
 
     /// Enables or disables persistence without changing the local value.
@@ -1734,7 +1781,7 @@ where
     /// setting did not change or the property was unregistered.
     pub fn set_enabled(&self, enabled: bool) -> bool {
         let destination = {
-            let mut current = self.registration.borrow_mut();
+            let mut current = self.registration.binding.borrow_mut();
             let Some(registration) = current.active_mut() else {
                 return false;
             };
@@ -1757,7 +1804,7 @@ where
     /// Unregisters persistence for every clone and removes the stored
     /// entry once. Later edits still update the live signal locally.
     pub fn remove(&self) {
-        let registration = self.registration.borrow_mut().unregister();
+        let registration = self.registration.binding.borrow_mut().unregister();
         if let Some(registration) = registration {
             registration.release_registry(&self.registration);
             if let Some(scope) = registration.scope {
@@ -1775,7 +1822,7 @@ where
     /// its clones) was already disposed.
     pub fn dispose(&self) -> Result<(), RestorablePropertyDisposed> {
         let released = {
-            let mut binding = self.registration.borrow_mut();
+            let mut binding = self.registration.binding.borrow_mut();
             if matches!(*binding, RestorableBinding::Disposed) {
                 return Err(RestorablePropertyDisposed);
             }

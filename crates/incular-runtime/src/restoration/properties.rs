@@ -9,7 +9,8 @@ use std::{
 use serde::{Serialize, de::DeserializeOwned};
 
 use super::{
-    Restorable, RestorableBinding, RestorableRegistration, RestorationKey, RestorationScope,
+    Restorable, RestorableBinding, RestorableRegistration, RestorableSlot, RestorationKey,
+    RestorationScope,
 };
 
 /// Why a property could not be registered in its widget's restoration scope.
@@ -30,15 +31,13 @@ pub enum RestorationRegistrationError {
 #[derive(Clone)]
 pub struct RestorationPropertyRegistry(Rc<RegistryInner>);
 
-type RegistrationSlot = RefCell<RestorableBinding>;
-
 pub(super) struct RegistryInner {
     scope: Option<RestorationScope>,
-    properties: RefCell<HashMap<RestorationKey, Weak<RegistrationSlot>>>,
+    properties: RefCell<HashMap<RestorationKey, Weak<RestorableSlot>>>,
 }
 
 impl RegistryInner {
-    pub(super) fn release(&self, key: &RestorationKey, property: &Rc<RegistrationSlot>) {
+    pub(super) fn release(&self, key: &RestorationKey, property: &Rc<RestorableSlot>) {
         let mut properties = self.properties.borrow_mut();
         if properties
             .get(key)
@@ -63,7 +62,7 @@ impl Drop for RegistryInner {
                 continue;
             };
             let released = {
-                let mut binding = slot.borrow_mut();
+                let mut binding = slot.binding.borrow_mut();
                 if binding
                     .active()
                     .is_some_and(|registration| registration.key == id && self.owns(registration))
@@ -116,7 +115,7 @@ impl RestorationPropertyRegistry {
     {
         use RestorationRegistrationError as Error;
 
-        let enabled = match &*property.registration.borrow() {
+        let enabled = match &*property.registration.binding.borrow() {
             RestorableBinding::Disposed => return Err(Error::Disposed),
             RestorableBinding::Active(existing)
                 if existing.scope.is_some() || existing.registry.is_some() =>
@@ -132,14 +131,14 @@ impl RestorationPropertyRegistry {
                 .get(&key)
                 .and_then(Weak::upgrade)
                 .is_some_and(|slot| {
-                    slot.borrow().active().is_some_and(|registration| {
+                    slot.binding.borrow().active().is_some_and(|registration| {
                         registration.key == key && self.0.owns(registration)
                     })
                 })
             {
                 return Err(Error::IdAlreadyRegistered(key));
             }
-            *property.registration.borrow_mut() =
+            *property.registration.binding.borrow_mut() =
                 RestorableBinding::Active(RestorableRegistration {
                     key: key.clone(),
                     scope: self.0.scope.clone(),
@@ -175,6 +174,7 @@ impl RestorationPropertyRegistry {
     ) -> bool {
         property
             .registration
+            .binding
             .borrow()
             .active()
             .is_some_and(|registration| {

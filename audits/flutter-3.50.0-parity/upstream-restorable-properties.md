@@ -8,10 +8,7 @@ reporter title was `RestorableProperty<dynamic> dispatches creation in construct
 - :224 now compares [live rollback and empty defaults](#live-checkpoint-rollback).
 - :10 now compares [registration-checked reads](#registration-checked-values).
   The legacy detached getter intentionally remains available for local state.
-- :321 and :502 remain partial. Native editing observers persist only when
-  the text changes and native value signals suppress equal updates. This
-  does not implement every Flutter property subclass or hook for its prior
-  value.
+- :321 and :502 compare [assignment notifications and prior values](#assignment-notifications).
 - :61 matches: a nullable date with default null reports exactly one
   creation and disposal with the same allocation identity. Clones and a
   rejected second dispose do not add lifetime events.
@@ -109,3 +106,23 @@ native guard rejects a registry-owned property's transfer to a foreign
 scope. Supplemental cases verify same-address restoration, explicit null,
 invalid enum names, corrupt integer data, and disabled/disposed properties.
 All 42 focused Rust tests passed.
+
+
+## Assignment notifications
+
+Both exact pinned registrations passed. Native subscriptions report
+each of the same 16 individual changes synchronously and in order,
+then stay silent when all the assignments are repeated. The mounted
+text really changes to bar. The wrapped editor also forwards a
+selection-only update without persisting the selection, follows the
+new controller after rollback without a spurious update, and stops
+forwarding after disposal. An ordinary subscription can be dropped
+without changing the property.
+
+The custom native hook sees the old value 55 before an observer sees
+the new value 44; a repeated 44 calls neither hook nor observer. The
+Rust API returns RAII subscriptions rather than Dart addListener
+callbacks, and passes the hook to an assignment instead of requiring
+a subclass override. The editor's previously issued handle remains a
+local controller after disposal; it no longer notifies the property.
+All 44 focused runtime tests passed.
