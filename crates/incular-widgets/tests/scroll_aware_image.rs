@@ -342,6 +342,37 @@ fn scroll_provider_equality_uses_both_context_and_provider() {
     assert_ne!(a, c);
 }
 
+#[test]
+fn independently_wrapped_provider_has_the_same_hash_for_one_mounted_context() {
+    use std::hash::{BuildHasher, RandomState};
+
+    let scroll = Captured::fast();
+    let raw = counted(13);
+    let a = ScrollAwareImageProvider::new(
+        scroll.context.clone(),
+        AnyImageProvider::new(raw.clone()),
+    );
+    let b = ScrollAwareImageProvider::new(
+        scroll.context.clone(),
+        AnyImageProvider::new(raw.clone()),
+    );
+    let other = ScrollAwareImageProvider::new(
+        ScrollAwareContext::detached(),
+        AnyImageProvider::new(raw),
+    );
+    let state = RandomState::new();
+    let before = state.hash_one(&a);
+    assert_eq!(a, b);
+    assert_eq!(before, state.hash_one(&b));
+    assert_ne!(a, other);
+
+    scroll.context.dispose();
+    assert!(a.context().is_disposed());
+    assert_eq!(a, b);
+    assert_eq!(before, state.hash_one(&a));
+    assert_eq!(before, state.hash_one(&b));
+}
+
 const PNG: &[u8] = include_bytes!(
     "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/decode_cache_8x8.png"
 );

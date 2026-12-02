@@ -4,7 +4,12 @@
 //! (`widgets/scrollable.dart`): image resolution waits while the nearest
 //! scroll view moves too fast for the image to matter.
 
-use std::{cell::Cell, fmt, rc::Rc};
+use std::{
+    cell::Cell,
+    fmt,
+    hash::{Hash, Hasher},
+    rc::Rc,
+};
 
 use incular_config::{Axis, AxisDirection};
 use incular_image::{
@@ -250,6 +255,13 @@ impl PartialEq for ScrollAwareContext {
 
 impl Eq for ScrollAwareContext {}
 
+impl Hash for ScrollAwareContext {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Equality uses this allocation's identity, not its mutable disposed bit.
+        Rc::as_ptr(&self.disposed).hash(state);
+    }
+}
+
 impl fmt::Debug for ScrollAwareContext {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -270,7 +282,7 @@ impl fmt::Debug for ScrollAwareContext {
 /// one, as Flutter's `Image` does. Warm or already-pending bundled
 /// images are reused before checking scroll speed or disposal, and
 /// touching a warm image refreshes its LRU position.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ScrollAwareImageProvider {
     context: ScrollAwareContext,
     image_provider: AnyImageProvider,

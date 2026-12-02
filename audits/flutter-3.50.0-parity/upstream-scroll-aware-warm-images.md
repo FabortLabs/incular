@@ -26,3 +26,16 @@ that would need to read an unretained manifest.
 cargo test --locked -j 1 -p incular-widgets --test scroll_aware_image --test flutter350_async_bundled_image -p incular-image --test flutter350_resize_image --test flutter350_bundle_image_cache -- --test-threads=1
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe scroll_warm_image_test.dart
 ```
+
+## Hash identity for independently wrapped providers
+
+The unchanged pinned `widgets/scroll_aware_image_provider_test.dart:51`
+passed. Two separately constructed wrappers over the same mounted
+scroll context and equivalent image provider compare equal and produce
+the same hash. Incular hashes the same context allocation identity used
+for equality, together with the erased provider's identity. The disposed
+flag is deliberately excluded: disposing the shared context changes
+resolution eligibility without invalidating the hash. The focused
+native probe verifies both hashes before and after disposal and checks
+that a different context is not equal. All ten native scroll-aware
+image tests passed.
