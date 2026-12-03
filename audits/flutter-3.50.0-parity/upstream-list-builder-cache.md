@@ -290,3 +290,18 @@ AnimatedGrid tile geometry and retained animated identity. The entire
 focused grid target now passes all 22 checks, plus six adjacent
 clip/error checks. No production change or upstream registration
 credit was added for these fixture corrections.
+
+### Scrollable builder rows and the default cache
+
+The pinned authored test mounts a real Scrollable and Viewport with both
+an explicit and an implicit controller. At 40 px the same first two row
+elements remain at y=-40 and y=0; at 400 px both are released beyond
+the 250 px leading cache. Native matches the controller, retained
+identities and geometry. The former native test assumed the rows were
+immediate children of Scrollable and picked a nonexistent second child.
+The test now finds the actual mounted rows without imposing a particular
+wrapper hierarchy. The authored reference adds no registration credit.
+
+The earlier grid and page/reorder target results above are historical:
+at `ef54ae290` the focused grid/single-child target passed all 22 cases
+and the page/reorder target passed all 19.

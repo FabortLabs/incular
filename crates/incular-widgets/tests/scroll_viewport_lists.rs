@@ -125,47 +125,52 @@ fn list_view_builder_defaults_match_new() {
 
 #[test]
 fn scrollable_builds_viewport_from_builder() {
-    // The builder receives the resolved controller: jumping it scrolls the
-    // built viewport, whether the controller is supplied or defaulted.
-    let controller = ScrollController::new();
-    let mut tree = WidgetTree::new();
-    let root = mount_tight(
-        &mut tree,
-        Scrollable::new(|controller: &ScrollController| {
-            Viewport::new(slivers(20)).controller(controller.clone())
-        })
-        .controller(controller.clone())
-        .into(),
-        100.,
-        100.,
-    );
-    let origin_of = |tree: &WidgetTree, kid: incular_widgets::internal::ElementId| {
-        tree.render_origin(tree.render_id(kid).expect("render"))
-    };
-    let kids = tree.children(root).expect("items").to_vec();
-    assert_eq!(origin_of(&tree, kids[0]), Offset::new(0., 0.));
-    // Variable-extent estimates make the initial range approximate, but it
-    // always covers at least the first measured item.
-    assert!(controller.max_offset() >= 40.);
-    assert!(controller.jump_to(40.));
-    tree.layout(Constraints::tight(Size::new(100., 100.)))
-        .expect("layout");
-    // Flutter 3.41.7 rendering/viewport.dart defaultCacheExtent = 250.0: an item scrolled
-    // 40px out of view stays built inside the 250px cache, while the retained second item
-    // moves by exactly the offset. The builder, controller, and viewport agree.
-    assert_eq!(controller.offset(), 40.);
-    assert!(tree.element_exists(kids[0]));
-    assert_eq!(origin_of(&tree, kids[0]), Offset::new(0., -40.));
-    assert!(tree.element_exists(kids[1]));
-    assert_eq!(origin_of(&tree, kids[1]), Offset::new(0., 0.));
-    // Scrolling beyond the cache window (items end at 40px; the window starts at
-    // 400 - 250 = 150px) releases the scrolled-out items.
-    assert!(controller.jump_to(400.));
-    tree.layout(Constraints::tight(Size::new(100., 100.)))
-        .expect("layout");
-    assert_eq!(controller.offset(), 400.);
-    assert!(!tree.element_exists(kids[0]));
-    assert!(!tree.element_exists(kids[1]));
+    for supplied in [true, false] {
+        let built = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let first = Key::Value(800_000);
+        let second = Key::Value(800_001);
+        let mut view = Scrollable::new({
+            let built = built.clone();
+            move |controller: &ScrollController| {
+                *built.borrow_mut() = Some(controller.clone());
+                Viewport::new(vec![Box::new(SliverList::builder(20, |index| {
+                    Widget::box_(Size::new(80., 40.), Color::WHITE)
+                        .with_key(Key::Value(800_000 + index as u64))
+                })) as Box<dyn Sliver>]).controller(controller.clone())
+            }
+        });
+        let passed = ScrollController::new();
+        if supplied {
+            view = view.controller(passed.clone());
+        }
+        let mut tree = WidgetTree::new();
+        mount_tight(&mut tree, view.into(), 100., 100.);
+        let controller = built.borrow().clone().expect("builder receives the position");
+        if supplied {
+            assert_eq!(controller, passed);
+        }
+        let origin_of = |tree: &WidgetTree, child| tree.element_bounds(child).unwrap().origin;
+        let first_tile = tree.element_with_key(&first).expect("first real row");
+        let second_tile = tree.element_with_key(&second).expect("second real row");
+        assert_eq!(origin_of(&tree, first_tile), Offset::ZERO);
+        assert_eq!(origin_of(&tree, second_tile), Offset::new(0., 40.));
+        assert!(controller.max_offset() >= 40.);
+        assert!(controller.jump_to(40.));
+        tree.layout(Constraints::tight(Size::new(100., 100.))).unwrap();
+        assert_eq!(controller.offset(), 40.);
+        assert_eq!(tree.element_with_key(&first), Some(first_tile));
+        assert_eq!(tree.element_with_key(&second), Some(second_tile));
+        assert_eq!(origin_of(&tree, first_tile), Offset::new(0., -40.));
+        assert_eq!(origin_of(&tree, second_tile), Offset::ZERO);
+
+        // At 400 the leading edge of the default 250px cache is 150,
+        // beyond both the first and second rows.
+        assert!(controller.jump_to(400.));
+        tree.layout(Constraints::tight(Size::new(100., 100.))).unwrap();
+        assert_eq!(controller.offset(), 400.);
+        assert!(!tree.element_exists(first_tile));
+        assert!(!tree.element_exists(second_tile));
+    }
 }
 
 #[test]
