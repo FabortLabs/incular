@@ -78,10 +78,15 @@ independently, matching the reference without altering explicit
 group Opacity. The transparent-source and actual group controls still
 produce different pixels.
 
-Image-paint filters also run per draw now, but this particular
-fractional seam comparison does not cover filtered repeats. The pinned probe and 31
-focused native checks passed. This supplemental case does not add
-an upstream registration.
+Image-paint filters also run per draw. The supplemental pinned and
+native WGPU probes match all 124 straight RGBA samples in each of two
+filter variants. A half-alpha green SrcIn tint over a half-opacity
+opaque tile yields alpha 60 at seams and 64 between them. A half-alpha
+green Src replacement over a transparent image with zero paint opacity
+yields 112 at seams and 128 between them. Both stay pure green, including
+the seam pixels. The earlier unfiltered/group controls also pass in the
+same native test. This authored comparison does not add an upstream
+registration or compare the outside clipping edge.
 
 ## Missing asset while debugging
 
@@ -150,3 +155,24 @@ The option `--compare-reciprocal` now reproduces the comparison. Direct
 slope remains the baseline. This mixed result does not justify a wgpu
 change: the reference's later trapezoid coverage and blitter arithmetic
 still need to be isolated. No upstream registration credit is added.
+
+## Independent antialiasing at the outer repeat clip
+
+In the pinned authored clipped-image probe, the outer `Canvas.clipRect`
+remains antialiased even when the individual tile flag is false. With
+the whole strip translated 0.5 physical pixels, a half-alpha green
+replacement filter and antialiased tiles yield alpha 32 at both outer
+edges, 128 inside, and 112 at the internal seam. Before this change,
+native WGPU produced 64 at both outer edges: it applied the tile's
+coverage, but the outer clip was hard.
+
+Both the ordinary image path and the separate mirrored/nine-slice
+painter now record the antialiased repeat clip. Fully fitted single
+tiles still elide the redundant clip. Actual WGPU pixels match all
+seven pinned soft-edge samples, with the same green RGB and transparent
+pixels outside the strip. The non-AA tile has a separate, retained
+half-pixel tie difference: Flutter places the half-covered pixel on
+the high-coordinate side (0/64 at the two ends); native GPU triangle
+coverage selects the low-coordinate side (64/0). Both now apply the
+correct half-alpha outer clip on the covered side. This authored probe
+does not add an upstream registration.

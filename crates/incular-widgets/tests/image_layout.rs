@@ -821,8 +821,10 @@ fn repeating_image_clips_partial_tiles_and_elides_an_unneeded_clip() {
         let mut offsets = Vec::new();
         for command in canvas.commands() {
             match command {
-                PaintCommand::PushClip { rect } => {
-                    assert_eq!(*rect, Rect::from_origin_size(Offset::ZERO, bounds));
+                PaintCommand::PushClipRRect { rrect, coverage, .. } => {
+                    assert_eq!(rrect.rect, Rect::from_origin_size(Offset::ZERO, bounds));
+                    assert_eq!(rrect.radii, incular_rendering::CornerRadii::ZERO);
+                    assert_eq!(*coverage, incular_rendering::ClipCoverage::AntiAlias);
                     clips += 1;
                     clip_depth += 1;
                 }

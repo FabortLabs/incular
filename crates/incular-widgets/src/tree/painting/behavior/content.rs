@@ -152,7 +152,13 @@ impl WidgetTree {
                         opacity: source_effects.paint_opacity,
                     });
                 } else {
-                    cache.push(PaintCommand::PushClip { rect: bounds });
+                    // The repeat clip has Canvas.clipRect's default AA
+                    // even when antialiasing on each tile is disabled.
+                    cache.push(PaintCommand::PushClipRRect {
+                        rrect: RRect::uniform(bounds, 0.0),
+                        coverage: ClipCoverage::AntiAlias,
+                        isolation: None,
+                    });
                     for destination in image_repeat_destinations(destination, bounds, repeat) {
                         cache.push(PaintCommand::Image {
                             image: image.clone(),

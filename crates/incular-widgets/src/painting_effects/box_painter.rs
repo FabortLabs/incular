@@ -1561,7 +1561,9 @@ pub(crate) fn paint_image(paint: &ImagePaint, rect: Rect) -> DisplayList {
     );
     let mut saves = 0;
     if repeat != crate::ImageRepeat::NoRepeat {
-        canvas.save_clip(rect);
+        // Flutter's paintImage uses Canvas.clipRect's antialiased default
+        // independently of the sample's own geometric coverage.
+        canvas.save_clip_rrect(RRect::uniform(rect, 0.0));
         saves += 1;
     }
     if paint.flip_horizontally {

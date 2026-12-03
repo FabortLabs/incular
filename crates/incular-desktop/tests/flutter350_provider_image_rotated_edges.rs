@@ -301,6 +301,62 @@ fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
 }
 
 #[test]
+fn translated_repeated_images_apply_the_soft_canvas_clip_at_both_outer_edges() {
+    use incular_config::Alignment;
+    use incular_core::{Color, Offset};
+    use incular_image::ImageHandle;
+    use incular_rendering::{BlendMode, ColorFilter, FilterQuality};
+    use incular_widgets::{
+        BoxDecoration, BoxFit, Center, DecoratedBox, DecorationImage, ImageRepeat, SizedBox,
+    };
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let pixels = ImageHandle::from_rgba8(8, 8, [0, 0, 255, 255].repeat(64)).unwrap();
+    let rows = [false, true].map(|aa| {
+        let image = DecorationImage::builder()
+            .image(pixels.clone())
+            .fit(BoxFit::None)
+            .alignment(Alignment::CENTER_LEFT)
+            .repeat(ImageRepeat::RepeatX)
+            .filter_quality(FilterQuality::None)
+            .color_filter(ColorFilter::blend(
+                Color::rgba(0, 255, 0, 128),
+                BlendMode::Src,
+            ))
+            .is_anti_alias(aa)
+            .build();
+        let scene = RepaintBoundary::new(Transform::translation(
+            Offset::new(0.5, 0.),
+            Center::new(
+                DecoratedBox::new(SizedBox::new().width(40.).height(8.))
+                    .decoration(BoxDecoration::new().image(image)),
+            ),
+        ));
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(scene.into()).unwrap();
+        let drawn = capture(&mut renderer, &mut tree, boundary);
+        [379, 380, 381, 388, 419, 420, 421].map(|x| {
+            let at = (299 * 800 + x) * 4;
+            <[u8; 4]>::try_from(&drawn[at..at + 4]).unwrap()
+        })
+    });
+    let color = |alpha| {
+        if alpha == 0 {
+            [0; 4]
+        } else {
+            [0, 255, 0, alpha]
+        }
+    };
+    // Flutter uses the high-coordinate tile at an exact hard pixel-center
+    // tie, while native GPU rasterization currently uses the low one.
+    // In both cases the separate canvas clip halves that tile's alpha.
+    assert_eq!(rows[0], [0, 64, 128, 128, 128, 0, 0].map(color));
+    assert_eq!(rows[1], [0, 32, 128, 112, 128, 32, 0].map(color));
+}
+
+#[test]
 fn nine_slice_decoration_combines_filter_inversion_opacity_and_hard_patch_edges() {
     use incular_config::Alignment;
     use incular_core::{Color, Offset, Rect};
