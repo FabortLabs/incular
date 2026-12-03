@@ -65,6 +65,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("web", type=Path)
     parser.add_argument("url")
+    parser.add_argument("--selected-red", type=int, default=113)
     args = parser.parse_args()
     address = urlsplit(args.url)
     assert address.scheme == "http" and address.hostname == "127.0.0.1", args.url
@@ -81,11 +82,13 @@ def main():
     def count_color(rgb):
         return sum(row[i:i + 3] == rgb for row in rows for i in range(0, len(row), stride))
 
-    selected = count_color(bytes((113, 9, 15)))
+    selected = count_color(bytes((args.selected_red, 9, 15)))
     assert selected == 34 * 20, f"expected a 34 × 20 preview, got {selected} pixels"
     second = count_color(bytes((157, 9, 15)))
     assert second == 22 * 12, f"expected a 22 × 12 second preview, got {second} pixels"
     assert count_color(bytes((71, 9, 15))) == 0, "unselected project's preview painted"
+    if args.selected_red != 113:
+        assert count_color(bytes((113, 9, 15))) == 0, "stale selected preview painted"
     print(f"Generated preview: Incular HTTP 200, {frames} WebGPU submissions at readiness, {selected + second} expected pixels across both previews")
 
 

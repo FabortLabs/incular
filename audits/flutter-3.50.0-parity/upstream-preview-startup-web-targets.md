@@ -259,6 +259,16 @@ restart through the existing Dart Tooling Daemon. The browser logged
 the new application generation and the original fixture received its
 second Connected event without the preview process exiting.
 
-Incular's separate missing-manifest recovery checks do not exercise a
-live compiled host through this full clean-and-restart lifecycle or
-implement the Dart daemon protocol. This original is reference-only.
+The native compiled-host test keeps the first preview listener running,
+deletes the generated scaffold in a disposable project, then opens
+that same URL again in real Chromium. Both visits submit WebGPU work
+and render the same 944 expected pixels; deleting the scaffold does
+not invalidate the published snapshot.
+
+The host then regenerates the scaffold and its own lock offline from
+the same project. A changed card paints in a second compiled WebGPU
+bundle served from a fresh listener, while the original project
+lock stays byte-identical and the unselected project's card never
+appears. The recovered frame explicitly rejects the old card color.
+This is partial: the public CLI still lacks an in-place restart on the
+existing URL, and native does not implement the Dart tooling daemon.

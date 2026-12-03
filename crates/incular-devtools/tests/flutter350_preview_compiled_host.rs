@@ -286,7 +286,7 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
         } }
     "#,
     );
-    fs::write(card_file, selected_cards).unwrap();
+    fs::write(&card_file, &selected_cards).unwrap();
     put(&selected, "web/index.html", WEB_INDEX);
     fs::copy(repository.join("Cargo.lock"), selected.join("Cargo.lock")).unwrap();
     let manifest = web_manifest(&repository, &framework);
@@ -346,20 +346,43 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
         .build()
         .unwrap();
     let server = runtime.block_on(prepared.serve()).unwrap();
-    let output = Command::new("python3")
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .arg(repository.join("audits/flutter-3.50.0-parity/check-generated-preview-web.py"))
-        .arg(prepared.bundle_path())
-        .arg(server.url().as_str())
-        .output()
-        .expect("run the generated web preview in Chromium");
-    assert!(
-        output.status.success(),
-        "preview web smoke failed:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    eprintln!("{}", String::from_utf8_lossy(&output.stdout).trim());
+    let check_browser = |build: &PreparedPreviewWebHost, url: &str, red: u8| {
+        let output = Command::new("python3")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg(repository.join("audits/flutter-3.50.0-parity/check-generated-preview-web.py"))
+            .arg(build.bundle_path())
+            .arg(url)
+            .arg("--selected-red")
+            .arg(red.to_string())
+            .output()
+            .expect("run the generated web preview in Chromium");
+        assert!(
+            output.status.success(),
+            "preview web smoke failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        eprintln!("{}", String::from_utf8_lossy(&output.stdout).trim());
+    };
+    check_browser(&prepared, server.url().as_str(), 113);
+
+    // Clean only the generated scaffold in this disposable fixture. The
+    // running server and its packaged WebGPU frame must not depend on it.
+    fs::remove_dir_all(&scaffold).unwrap();
+    assert!(!scaffold.exists());
+    assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
+    check_browser(&prepared, server.url().as_str(), 113);
+
+    let changed_cards = selected_cards.replace("113, 9, 15", "129, 9, 15");
+    assert_ne!(changed_cards, selected_cards);
+    fs::write(&card_file, changed_cards).unwrap();
+    let recovered = PreparedPreviewWebHost::prepare(&project, &options).unwrap();
+    assert_eq!(recovered.preview_count(), 2);
+    assert!(scaffold.join("Cargo.lock").is_file());
+    assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
+    let new_server = runtime.block_on(recovered.serve()).unwrap();
+    check_browser(&recovered, new_server.url().as_str(), 129);
+    runtime.block_on(new_server.close());
     runtime.block_on(server.close());
     assert!(!selected.join("target").exists());
     fs::remove_dir_all(selected.join("web")).unwrap();
