@@ -935,11 +935,20 @@ pub struct TwoDimensionalViewportLayout<T> {
 }
 
 impl<T> TwoDimensionalViewportLayout<T> {
-    /// Hit-tests visible children from front to back.
+    /// Hit-tests visible child boxes from front to back in viewport coordinates.
+    /// Paint overflow is not interactive. Like a render-box hit test, left
+    /// and top edges are included, and right and bottom edges are excluded.
     #[must_use]
     pub fn hit_test(&self, point: Offset) -> Option<ChildVicinity> {
         for child in self.children.iter().rev() {
-            if child.visible && child.paint_rect.contains(point) {
+            let visible = child.paint_extent;
+            let local = point - visible.origin;
+            if child.visible
+                && local.x >= 0.0
+                && local.x < visible.size.width
+                && local.y >= 0.0
+                && local.y < visible.size.height
+            {
                 return Some(child.vicinity);
             }
         }

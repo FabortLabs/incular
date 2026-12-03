@@ -225,3 +225,93 @@ fn only_the_visible_centered_cells_receive_real_taps_in_each_orientation() {
         );
     }
 }
+
+#[test]
+fn a_layout_hit_agrees_with_taps_at_partial_cell_and_viewport_edges() {
+    use incular_config::Clip;
+
+    let size = Size::new(300., 250.);
+    let child = |x, y| Some(ChildVicinity::new(x, y));
+    let outside = [
+        (Offset::new(-20., 20.), None),
+        (Offset::new(20., -20.), None),
+        (Offset::new(300., 20.), None),
+        (Offset::new(320., 20.), None),
+        (Offset::new(20., 250.), None),
+        (Offset::new(20., 270.), None),
+    ];
+    for clip in [Clip::None, Clip::HardEdge] {
+        for (axes, inside) in [
+            (
+                (AxisDirection::Right, AxisDirection::Down),
+                [
+                    (Offset::ZERO, child(0, 0)),
+                    (Offset::new(199., 199.), child(0, 0)),
+                    (Offset::new(200., 200.), child(1, 1)),
+                    (Offset::new(299., 249.), child(1, 1)),
+                ],
+            ),
+            (
+                (AxisDirection::Left, AxisDirection::Up),
+                [
+                    (Offset::ZERO, child(1, 1)),
+                    (Offset::new(99., 49.), child(1, 1)),
+                    (Offset::new(100., 50.), child(0, 0)),
+                    (Offset::new(299., 249.), child(0, 0)),
+                ],
+            ),
+        ] {
+            let taps = Rc::new(RefCell::new(Vec::new()));
+            let delegate = TwoDimensionalChildDelegate::new(2, 2, {
+                let taps = taps.clone();
+                move |cell| {
+                    let taps = taps.clone();
+                    Some(
+                        GestureDetector::new(Widget::box_(Size::new(200., 200.), color(cell)))
+                            .behavior(HitTestBehavior::Opaque)
+                            .on_tap(move || taps.borrow_mut().push(cell))
+                            .into(),
+                    )
+                }
+            });
+            let mut view = TwoDimensionalViewport::new(
+                delegate,
+                ScrollController::new(),
+                ScrollController::new(),
+                200.,
+                200.,
+            );
+            view.set_axis_directions(axes.0, axes.1);
+            view.set_clip_behavior(clip);
+            let mut tree = WidgetTree::new();
+            let root = tree.mount(view.into()).unwrap();
+            let _ = frame(&mut tree, size);
+
+            let now = Instant::now();
+            for (index, (position, expected)) in inside.into_iter().chain(outside).enumerate() {
+                taps.borrow_mut().clear();
+                for (phase, delay) in [(PointerPhase::Down, 0), (PointerPhase::Up, 10)] {
+                    tree.dispatch_gesture(PointerEvent {
+                        pointer: index as u64 + 1,
+                        position,
+                        phase,
+                        time: now + Duration::from_millis(100 * index as u64 + delay),
+                    });
+                }
+                let actual = &*taps.borrow();
+                assert_eq!(
+                    actual.as_slice(),
+                    expected.as_slice(),
+                    "mounted tap at {position:?}, {axes:?}, {clip:?}"
+                );
+                assert_eq!(
+                    tree.two_dimensional_layout(root)
+                        .unwrap()
+                        .hit_test(position),
+                    expected,
+                    "layout query at {position:?}, {axes:?}, {clip:?}"
+                );
+            }
+        }
+    }
+}
