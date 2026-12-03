@@ -394,7 +394,7 @@ impl SliverGrid {
             item_count,
             unbounded: false,
             layout: GridLayoutPolicy::Regular(delegate),
-            builder: LazyBoxBuilder::from_items(builder),
+            builder: LazyBoxBuilder::from_items(builder).recover_child_errors(false),
             find_child_index: None,
         }
     }
@@ -2386,7 +2386,10 @@ impl SliverFillViewport {
     where
         W: ScrollItemBuilderResult + 'static,
     {
-        Self::from_builder(item_count, LazyBoxBuilder::from_items(builder))
+        Self::from_builder(
+            item_count,
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
     }
 
     pub(super) fn from_builder(item_count: usize, builder: LazyBoxBuilder) -> Self {

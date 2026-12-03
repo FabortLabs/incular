@@ -177,6 +177,23 @@ grid/page checks passed. Wider controls matched the unchanged parent:
 15 grid, 18 page/reorder, and 8 page/wheel passes, with the same 7 grid
 and 1 reorder failures on both revisions.
 
+### Recovery also applies to direct sliver builders
+
+The pinned authored probe repeats the error comparison with a direct
+`SliverGrid` and a direct `SliverFillViewport` inside real scroll views.
+In the grid, index 1 reports one error, index 2 remains 200 pixels from
+index 0, and null at index 3 ends the sequence. In the fill viewport,
+the 400-pixel failing page renders the fallback. At 800 pixels the
+later page is visible, and an idle frame does not report the error again.
+
+Incular's two direct constructors unwound out of the frame even though
+GridView and PageView already recovered. They now use the same scoped
+error boundary at their entry points without wrapping existing delegate
+or high-level callbacks twice. Both direct native cases, the two earlier
+widget comparisons, six child-builder neighbors, and 13 runtime grid
+and viewport geometry checks passed. The four pinned probes are authored
+and add no upstream registration credit.
+
 ## Constructor validation
 
 Flutter rejects incompatible fixed, prototype, and callback sizing
