@@ -11,9 +11,16 @@ use incular_widgets::{
     Directionality, NotificationListener, SingleChildScrollView, TextDirection, Widget,
 };
 
-fn trace(swap: bool) -> Vec<f32> {
+fn trace(swap: bool, rebound_edge: Option<f32>) -> Vec<f32> {
+    let rebound = rebound_edge.is_some();
+    let trailing = rebound_edge == Some(3400.);
     let events = Rc::new(RefCell::new(Vec::new()));
-    let first = ScrollController::new().with_initial_scroll_offset(200.);
+    let first = ScrollController::new().with_initial_scroll_offset(rebound_edge.unwrap_or(200.));
+    let physics = if rebound {
+        ScrollPhysics::clamping().bouncing().always_scrollable()
+    } else {
+        ScrollPhysics::clamping()
+    };
     let next = ScrollController::new().with_initial_scroll_offset(900.);
     let content = "fling content".into();
     let scene = |controller| {
@@ -25,7 +32,7 @@ fn trace(swap: bool) -> Vec<f32> {
                 )
                 .controller(controller)
                 .drag_start_behavior(DragStartBehavior::Down)
-                .physics(ScrollPhysics::clamping()),
+                .physics(physics),
             )
             .on_notification({
                 let events = events.clone();
@@ -71,20 +78,46 @@ fn trace(swap: bool) -> Vec<f32> {
         );
         frame(runtime, ms);
     };
+    let step = if rebound && !trailing { 16. } else { -16. };
+    let progressing = |from: f32, to| if trailing { to < from } else { to > from };
+    let outside = |pixels: f32, edge| {
+        if trailing {
+            pixels > edge
+        } else {
+            pixels < edge
+        }
+    };
     touch(&mut runtime, PointerPhase::Down, 400., 0);
     for tick in 1..=6 {
         touch(
             &mut runtime,
             PointerPhase::Move,
-            400. - 16. * tick as f32,
+            400. + step * tick as f32,
             16 * tick,
         );
     }
-    touch(&mut runtime, PointerPhase::Up, 304., 100);
+    let release_time = if rebound { 200 } else { 100 };
+    if let Some(edge) = rebound_edge {
+        assert!(outside(first.offset(), edge));
+        frame(&mut runtime, release_time);
+    }
+    touch(
+        &mut runtime,
+        PointerPhase::Up,
+        400. + step * 6.,
+        release_time,
+    );
     let release = first.offset();
-    frame(&mut runtime, 180);
+    let swap_time = release_time + 80;
+    frame(&mut runtime, swap_time);
     let at_swap = first.offset();
-    assert!(at_swap > release, "no actual ballistic sample before swap");
+    if let Some(edge) = rebound_edge {
+        assert!(outside(at_swap, edge), "still returning from its edge");
+    }
+    assert!(
+        progressing(release, at_swap),
+        "no actual ballistic sample before swap"
+    );
     assert!(first.is_scrolling());
     assert_eq!(&*events.borrow(), &[ScrollNotificationType::Start]);
 
@@ -92,16 +125,16 @@ fn trace(swap: bool) -> Vec<f32> {
     runtime
         .schedule_update(runtime.tree().root().unwrap(), scene(current.clone()))
         .unwrap();
-    frame(&mut runtime, 180);
+    frame(&mut runtime, swap_time);
     assert_eq!(current.offset(), at_swap);
     assert!(current.is_scrolling(), "the released fling did not survive");
     if swap {
         assert!(!first.has_clients());
     }
     let mut samples = vec![at_swap];
-    for ms in [220, 290] {
-        frame(&mut runtime, ms);
-        assert!(current.offset() > *samples.last().unwrap());
+    for ms in [40, 110] {
+        frame(&mut runtime, swap_time + ms);
+        assert!(progressing(*samples.last().unwrap(), current.offset()));
         let tree = runtime.tree();
         assert_eq!(
             tree.element_bounds(tree.element_with_key(&content).unwrap())
@@ -129,6 +162,15 @@ fn trace(swap: bool) -> Vec<f32> {
 
 #[test]
 fn replacing_the_controller_matches_the_untouched_released_fling() {
-    let control = trace(false);
-    assert_eq!(trace(true), control);
+    let control = trace(false, None);
+    assert_eq!(trace(true, None), control);
+}
+
+#[test]
+fn replacing_the_controller_matches_the_untouched_rebound() {
+    for edge in [0., 3400.] {
+        let control = trace(false, Some(edge));
+        assert_eq!(control.last().copied(), Some(edge));
+        assert_eq!(trace(true, Some(edge)), control, "edge {edge}");
+    }
 }

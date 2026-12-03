@@ -140,3 +140,22 @@ geometry, axis and physics. It does not assert equal Flutter and native
 simulation coefficients, or cover overscroll springs and nested
 drivers. The authored Flutter probe and 45 focused native tests passed.
 This adds no upstream registration.
+
+### Returning from either edge after the finger is released
+
+Two physical touch sequences move beyond the leading and trailing
+bounds of a bouncing view. The pointer pauses before release so this
+is a spring back to the edge, not an outward velocity fling. Each
+engine is sampled while still outside the range, the controller is
+swapped without changing bounds or physics, and the next samples and
+terminal offset match that engine's untouched control. The original
+Start/End bracket closes once, and final positions are exactly 0 and
+3400 px.
+
+Incular formerly kept the initial overscrolled pixels but made the
+replacement idle. The compatible box view now transfers its existing
+built-in released spring instead of retiring it or starting another.
+Custom simulations, nested or recomputed geometry, and programmatic
+overscroll changes remain separate. Both authored pinned registrations
+(in-range fling and both edge controls) and 38 focused native tests
+passed. This adds no upstream registration.

@@ -2642,22 +2642,31 @@ impl WidgetTree {
         preserve_released_fling: bool,
     ) {
         for driver in &mut input.scroll_flings {
-            if &driver.controller != previous.controller() || driver.overscroll {
+            if &driver.controller != previous.controller() {
                 continue;
             }
             let expected = incular_scroll::OwnedDrive {
                 offset: driver.expected_offset,
                 revision: driver.expected_revision,
             };
-            let transferred = driver.activity.try_retarget_drive(previous, next, expected)
-                .or_else(|| {
-                    // A plain in-range fling uses the same simulation as long
-                    // as viewport dimensions and physics have not changed.
-                    if !preserve_released_fling || driver.geometry.is_some() {
-                        return None;
-                    }
-                    driver.activity.try_retarget_released_fling(previous, next, expected)
-                });
+            let driven = if driver.overscroll {
+                None
+            } else {
+                driver.activity.try_retarget_drive(previous, next, expected)
+            };
+            let transferred = driven.or_else(|| {
+                // Both an in-range fling and a spring after pointer-up can
+                // reuse their built-in simulation while the bounds are
+                // unchanged. Nested/recomputed and provider-defined
+                // simulations can still reference the old handle.
+                if !preserve_released_fling
+                    || driver.geometry.is_some()
+                    || !matches!(driver.simulation, ScrollTickerMotion::BuiltIn(_))
+                {
+                    return None;
+                }
+                driver.activity.try_retarget_released_fling(previous, next, expected)
+            });
             if let Some(committed) = transferred {
                 driver.controller = next.controller().clone();
                 driver.expected_offset = committed.offset;
