@@ -22,7 +22,11 @@ Future<MemoryImage> blue(WidgetTester tester, int alpha) async {
   return provider;
 }
 
-Widget repeated(MemoryImage provider, double opacity) => SizedBox(
+Widget repeated(
+  MemoryImage provider,
+  double opacity, {
+  ui.ColorFilter? colorFilter,
+}) => SizedBox(
   width: 40,
   height: 8,
   child: DecoratedBox(
@@ -34,6 +38,7 @@ Widget repeated(MemoryImage provider, double opacity) => SizedBox(
         alignment: Alignment.centerLeft,
         filterQuality: FilterQuality.none,
         opacity: opacity,
+        colorFilter: colorFilter,
         isAntiAlias: true,
       ),
     ),
@@ -46,8 +51,12 @@ void main() {
     (WidgetTester tester) async {
       final opaque = await blue(tester, 255);
       final translucent = await blue(tester, 128);
+      final transparent = await blue(tester, 0);
       final key = GlobalKey();
-      Future<List<int>> pixels(Widget child) async {
+      Future<List<int>> pixels(
+        Widget child, {
+        bool straightRgba = false,
+      }) async {
         final center = Center(child: child);
         await tester.pumpWidget(
           RepaintBoundary(
@@ -68,7 +77,8 @@ void main() {
         return [
           for (var y = 298; y <= 301; y++)
             for (var x = 385; x <= 415; x++)
-              rgba.getUint8((y * 800 + x) * 4 + 3),
+              for (final component in straightRgba ? [0, 1, 2, 3] : [3])
+                rgba.getUint8((y * 800 + x) * 4 + component),
         ];
       }
 
@@ -88,6 +98,47 @@ void main() {
           final isSeam = (x - 388) % 8 == 0;
           expect(painted[i], isSeam ? 112 : 128, reason: 'painted ($x, $y)');
           expect(grouped[i], isSeam ? 96 : 128, reason: 'grouped ($x, $y)');
+        }
+      }
+
+      final tinted = await pixels(
+        repeated(
+          opaque,
+          0.5,
+          colorFilter: const ui.ColorFilter.mode(
+            ui.Color(0x8000FF00),
+            ui.BlendMode.srcIn,
+          ),
+        ),
+        straightRgba: true,
+      );
+      final replaced = await pixels(
+        repeated(
+          transparent,
+          0,
+          colorFilter: const ui.ColorFilter.mode(
+            ui.Color(0x8000FF00),
+            ui.BlendMode.src,
+          ),
+        ),
+        straightRgba: true,
+      );
+      for (var y = 298; y <= 301; y++) {
+        for (var x = 385; x <= 415; x++) {
+          final i = ((y - 298) * 31 + x - 385) * 4;
+          final isSeam = (x - 388) % 8 == 0;
+          expect(tinted.sublist(i, i + 4), [
+            0,
+            255,
+            0,
+            isSeam ? 60 : 64,
+          ], reason: 'alpha tint over half-opacity image tile ($x, $y)');
+          expect(replaced.sublist(i, i + 4), [
+            0,
+            255,
+            0,
+            isSeam ? 112 : 128,
+          ], reason: 'source replacement over transparent tile ($x, $y)');
         }
       }
     },

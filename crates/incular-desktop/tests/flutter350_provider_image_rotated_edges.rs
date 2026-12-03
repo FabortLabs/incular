@@ -222,9 +222,9 @@ fn changing_only_decoration_image_antialiasing_changes_the_mounted_raster() {
 #[test]
 fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
     use incular_config::Alignment;
-    use incular_core::Offset;
+    use incular_core::{Color, Offset};
     use incular_image::ImageHandle;
-    use incular_rendering::FilterQuality;
+    use incular_rendering::{BlendMode, ColorFilter, FilterQuality};
     use incular_widgets::{
         BoxDecoration, BoxFit, Center, DecoratedBox, DecorationImage, ImageRepeat, Opacity,
         SizedBox,
@@ -233,10 +233,10 @@ fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
     let Some(mut renderer) = renderer() else {
         return;
     };
-    let repeat = |alpha, opacity| {
+    let repeat = |alpha, opacity, color_filter| {
         let pixels = [0, 0, 255, alpha].repeat(8 * 8);
         let pixels = ImageHandle::from_rgba8(8, 8, pixels).unwrap();
-        let image = DecorationImage::builder()
+        let mut image = DecorationImage::builder()
             .image(pixels)
             .fit(BoxFit::None)
             .alignment(Alignment::CENTER_LEFT)
@@ -245,6 +245,7 @@ fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
             .opacity(opacity)
             .is_anti_alias(true)
             .build();
+        image.color_filter = color_filter;
         DecoratedBox::new(SizedBox::new().width(40.).height(8.))
             .decoration(BoxDecoration::new().image(image))
     };
@@ -255,9 +256,9 @@ fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
         let boundary = tree.mount(RepaintBoundary::new(moved).into()).unwrap();
         capture(&mut renderer, &mut tree, boundary)
     };
-    let actual = draw(repeat(255, 0.5).into());
-    let per_tile = draw(repeat(128, 1.).into());
-    let grouped = draw(Opacity::new(0.5, repeat(255, 1.)).into());
+    let actual = draw(repeat(255, 0.5, None).into());
+    let per_tile = draw(repeat(128, 1., None).into());
+    let grouped = draw(Opacity::new(0.5, repeat(255, 1., None)).into());
     let alpha = |image: &[u8], x: usize, y: usize| -> u8 { image[(y * 800 + x) * 4 + 3] };
     for x in [388, 396, 404, 412] {
         let (per_tile, grouped, actual) = (
@@ -277,6 +278,26 @@ fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
     assert_eq!(alpha(&actual, 390, 300), 128);
     assert_eq!(alpha(&grouped, 390, 300), 128);
     assert_eq!(alpha(&per_tile, 390, 300), 128);
+
+    let green = Color::rgba(0, 255, 0, 128);
+    let tinted = draw(repeat(255, 0.5, Some(ColorFilter::blend(green, BlendMode::SrcIn))).into());
+    let replaced = draw(repeat(0, 0., Some(ColorFilter::blend(green, BlendMode::Src))).into());
+    for y in 298..=301 {
+        for x in 385..=415 {
+            let p = (y * 800 + x) * 4;
+            let seam = (x + 8 - 388) % 8 == 0;
+            assert_eq!(
+                &tinted[p..p + 4],
+                &[0, 255, 0, if seam { 60 } else { 64 }],
+                "translucent tint ({x},{y})",
+            );
+            assert_eq!(
+                &replaced[p..p + 4],
+                &[0, 255, 0, if seam { 112 } else { 128 }],
+                "transparent source replacement ({x},{y})",
+            );
+        }
+    }
 }
 
 #[test]
