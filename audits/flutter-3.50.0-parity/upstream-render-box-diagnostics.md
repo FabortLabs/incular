@@ -14,7 +14,7 @@ compile-fail check passed.
 | `:733`, unconstrained box diagnostics | Partial. A childless centered constraints transform exposes its real render configuration and pending layout/paint flags before layout, and resolves to zero size under loose constraints. This is typed mounted information, not Flutter's detached RenderBox text. |
 | `:1199`, invalid hit tests | Partial. The checked native hit test reports the matching never-laid-out summary and hint; a valid zero-size layout and an ordinary miss still return no target. A real 100×100 layout hits at (99, 99) but not at (100, 100). The second Flutter case fakes an impossible missing size after successful layout; Incular does not expose that override. |
 | `:1329`, baseline recovery after error | Paired diagnostic difference. Both recover from a real layout-time failure; see the mounted retry below. The native lifecycle has no Dart `debugDoingBaseline` flag. |
-| `size_test.dart:13` | Partial. The original's body lays out a 100×100 constrained box under loose constraints. Native gives exactly the same dimensions but does not use Flutter's private `_DebugSize` type. |
+| `size_test.dart:13` | Paired difference. The original's body lays out a 100×100 constrained box under loose constraints. Native gives the same dimensions but does not use Flutter's private `_DebugSize` type. The mounted Stack follow-up is below. |
 
 The original partial comparisons carried no paired credit; the focused follow-ups below supersede the relevant dispositions.
 
@@ -67,3 +67,20 @@ covers failure before the first successful layout. The failure
 mechanisms differ: this does not assert equivalence with Flutter's
 debug flag or its overridable render callback. Both pinned cases and
 20 focused native checks passed.
+
+
+## Four zero insets at the hit boundary
+
+The pinned :13 original passed unchanged. Its body measures a
+100 × 100 constrained box and checks Flutter's debug-only size type;
+despite the name, it does not actually mount a Stack. The authored
+follow-up mounts a Stack with all four insets set to zero. The same
+child render fills 100 × 100 and then 80 × 120 from (0, 0), even
+though the child's own preferred size is 13 × 7.
+
+Actual pinned pointer input reaches the child one quarter pixel inside
+the trailing corner, but not exactly on its right or bottom edge.
+Native's checked hit test chooses the same render inside and no target
+on either boundary. Both pinned cases and all eight focused native
+diagnostics checks passed. Incular reports the plain measured Size,
+not the private Dart provenance wrapper.

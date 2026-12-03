@@ -182,3 +182,50 @@ fn a_default_layout_delegate_supplies_size_even_without_a_custom_layout_callback
         (Offset::ZERO, Size::new(10., 10.))
     );
 }
+
+#[test]
+fn four_zero_insets_fill_a_retained_stack_and_respect_the_trailing_hit_edges() {
+    use incular_core::Rect;
+    use incular_widgets::{Positioned, Stack};
+
+    let key = "fill".into();
+    let scene = |width, height| {
+        let child = Widget::box_(Size::new(13., 7.), Color::WHITE).with_key("fill");
+        let fill = Positioned::new(child).left(0.).top(0.).right(0.).bottom(0.);
+        SizedBox::new()
+            .width(width)
+            .height(height)
+            .child(Stack::new([fill]).text_direction(TextDirection::Ltr))
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(100., 100.)).unwrap();
+    let loose = Constraints::loose(Size::new(400., 400.));
+    let mut retained = None;
+    for (width, height) in [(100., 100.), (80., 120.)] {
+        tree.update(root, scene(width, height)).unwrap();
+        tree.layout(loose).unwrap();
+        let child = tree.element_with_key(&key).unwrap();
+        let render = tree.render_id(child).unwrap();
+        assert_eq!(render, *retained.get_or_insert(render));
+        assert_eq!(
+            tree.element_bounds(child),
+            Some(Rect::from_origin_size(
+                Offset::ZERO,
+                Size::new(width, height)
+            ))
+        );
+        assert_eq!(
+            tree.try_hit_test(Offset::new(width - 0.25, height - 0.25)),
+            Ok(Some(render))
+        );
+        assert_eq!(
+            tree.try_hit_test(Offset::new(width, height - 0.25)),
+            Ok(None)
+        );
+        assert_eq!(
+            tree.try_hit_test(Offset::new(width - 0.25, height)),
+            Ok(None)
+        );
+    }
+}
