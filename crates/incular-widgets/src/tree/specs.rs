@@ -46,6 +46,15 @@ pub struct RasterSourceEffects {
     pub(crate) paint_opacity: f32,
 }
 
+impl RasterSourceEffects {
+    /// The configured source tint mode, even before a tint or image exists.
+    /// An absent mode is distinct from explicitly choosing SrcIn.
+    #[must_use]
+    pub const fn color_blend_mode(&self) -> Option<BlendMode> {
+        self.color_blend_mode
+    }
+}
+
 impl Default for RasterSourceEffects {
     fn default() -> Self {
         Self {

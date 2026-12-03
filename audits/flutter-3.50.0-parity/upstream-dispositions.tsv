@@ -2444,7 +2444,7 @@ packages/flutter/test/rendering/image_test.dart	229	RenderImage disposes its ima
 packages/flutter/test/rendering/image_test.dart	246	RenderImage does not dispose its image if setting the same image twice	partial-match	upstream-render-image-lifetime.md
 packages/flutter/test/rendering/image_test.dart	264	Render image disposes its image when it is disposed	partial-match	upstream-render-image-lifetime.md
 packages/flutter/test/widgets/basic_test.dart	24	properties	partial-match	upstream-raw-image-blend.md#retaining-the-source-effects-with-the-render-object
-packages/flutter/test/rendering/image_test.dart	210	update image colorBlendMode	partial-match	upstream-raw-image-blend.md#retaining-the-source-effects-with-the-render-object
+packages/flutter/test/rendering/image_test.dart	210	update image colorBlendMode	paired-match	upstream-raw-image-blend.md#round-trip-of-the-configured-tint-blend-mode
 packages/flutter/test/widgets/routes_test.dart	2051	requestFocus can be updated	paired-match	upstream-route-focus-scopes.md#explicit-route-and-dialog-focus
 packages/flutter/test/widgets/routes_test.dart	2776	requestFocus works correctly in showGeneralDialog.	paired-match	upstream-route-focus-scopes.md#explicit-route-and-dialog-focus
 packages/flutter/test/rendering/editable_test.dart	178	Editable respect clipBehavior in describeApproximatePaintClip	paired-match	upstream-editable-paint-clip.md

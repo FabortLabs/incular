@@ -254,6 +254,12 @@ impl RawImage {
         self
     }
 
+    /// The configured source tint mode, before applying the default SrcIn.
+    #[must_use]
+    pub const fn get_color_blend_mode(&self) -> Option<BlendMode> {
+        self.color_blend_mode
+    }
+
     /// Composites the image against what's already painted. The default
     /// is source-over; this does not change how an optional tint is applied.
     #[must_use]

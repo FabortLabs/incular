@@ -74,10 +74,9 @@ image, dimensions, scale, placement, repetition, slice, and invisible
 source-over paint. Flutter's diagnostic label and specific sampler
 quality, antialiasing, and animation-backed opacity are not matched.
 
-Flutter's `rendering/image_test.dart:210` is also partial: native
-paint applies independent tint modes to the actual source image and
-does not treat that field as the destination blend. The Dart setter
-getter round-trip is not part of the exposed Rust renderer API.
+The retained getter round-trip for
+`rendering/image_test.dart:210` is paired below. The configured
+source mode stays separate from the destination blend.
 
 Both selected upstream cases and 53 focused native tests passed.
 
@@ -92,3 +91,19 @@ resolved edge. The native image keeps its render identity through an
 LTR → RTL → LTR change and applies destination blending only in the
 resolved raster bounds. It also tests mixed physical and directional
 alignment. Five authored Flutter probes and 54 native cases passed.
+
+
+## Round-trip of the configured tint blend mode
+
+The exact pinned `rendering/image_test.dart:210` passed again. The
+native counterpart reads an absent mode on an empty RawImage, then
+applies BlendMode::Color before either an image or tint exists.
+The same mounted render reports Color and does not draw. Loading a
+tint and source uses the requested mode in the real retained
+color-filter stage, rather than the default SrcIn or the destination
+blend. Rebuilding without the override restores an absent mode
+without replacing the render. This compares the setter/getter
+behavior via a retained Rust descriptor update.
+
+The focused `image_layout` and `paint_options` targets passed all
+55 tests.

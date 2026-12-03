@@ -1097,3 +1097,46 @@ fn image_info_scale_remeasures_the_original_render_without_replacing_the_pixels(
         }));
     }
 }
+
+#[test]
+fn raw_image_keeps_the_configured_color_blend_mode_without_an_image_or_tint() {
+    use incular_rendering::{BlendMode, ColorFilter};
+    use incular_widgets::{RawImage, internal::RenderKind};
+
+    let initial = RawImage::new();
+    assert_eq!(initial.get_color_blend_mode(), None);
+    let bounds = Constraints::tight(Size::new(10., 10.));
+    let (mut tree, root) = layout(|| initial.into(), bounds);
+    let render = tree.render_id(root).unwrap();
+    let configured = |tree: &WidgetTree| {
+        let Some(RenderKind::Image { source_effects, .. }) = tree.render_object_kind(render) else {
+            panic!("RawImage must retain its render, including before it has pixels");
+        };
+        source_effects.color_blend_mode()
+    };
+    assert_eq!(configured(&tree), None);
+
+    let explicit = RawImage::new().color_blend_mode(BlendMode::Color);
+    assert_eq!(explicit.get_color_blend_mode(), Some(BlendMode::Color));
+    tree.update(root, explicit.clone().into()).unwrap();
+    tree.layout(bounds).unwrap();
+    assert_eq!(tree.render_id(root), Some(render));
+    assert_eq!(configured(&tree), Some(BlendMode::Color));
+    assert!(image_commands(&tree.paint()).is_empty());
+
+    // Loading a tint and image uses the explicit mode rather than the
+    // default tint mode or an unrelated destination blend.
+    let color = Color::rgba(40, 80, 120, 255);
+    tree.update(root, explicit.image(handle(10, 10)).color(color).into()).unwrap();
+    tree.layout(bounds).unwrap();
+    assert!(tree.paint().commands().iter().any(|command| {
+        matches!(command, PaintCommand::PushColorFilter { filter, .. }
+            if *filter == ColorFilter::blend(color, BlendMode::Color))
+    }));
+    assert_eq!(configured(&tree), Some(BlendMode::Color));
+
+    tree.update(root, RawImage::new().into()).unwrap();
+    tree.layout(bounds).unwrap();
+    assert_eq!(tree.render_id(root), Some(render));
+    assert_eq!(configured(&tree), None);
+}
