@@ -286,9 +286,20 @@ naturally sized. On release both instances land exactly at offset zero.
 Before this fix the initial shrink-wrap measurement published its
 provisional zero viewport extent, clamping away a live bounce. The
 measurement now informs sizing without being published as the actual
-viewport dimensions. The native test compares paint commands and exact
-geometry, not Flutter's raster golden; these two cases are partial.
-The existing shrink-wrap convergence and grid regressions passed.
+viewport dimensions. The existing shrink-wrap convergence and grid
+regressions passed.
+
+The pinned `shrink_wrap_overscroll_pixels_test.dart` probe and its
+`flutter350_shrink_wrap_overscroll_pixels` WGPU counterpart replace the
+original text with solid 14 px tiles while preserving its item and
+viewport geometry. Both compare all 2,880,000 pixels across six 800 ×
+600 frames: before the drag, at offset −100, and after settling, for
+both viewport heights. The two half-opacity blue siblings keep exact
+RGBA `(0, 88, 128, 255)` throughout. The bounced tiles stop on the last
+pixel before each clip boundary, with no extra border, clear strip or
+leak into the translucent sibling. Both focused probes passed. The two
+original registrations remain partial pending comparison of their text
+goldens; the additional solid-color captures add no registration credit.
 
 ## Floating persistent header expansion on reveal
 
