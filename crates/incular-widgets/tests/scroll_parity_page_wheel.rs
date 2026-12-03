@@ -23,9 +23,13 @@ fn numbered(count: usize) -> Vec<Widget> {
 #[test]
 fn initial_page_places_the_position_on_first_publication() {
     let page = PageController::new().with_initial_page(3);
-    page.update_extents(4000., 800.)
-        .expect("free controller publishes");
-
+    assert_eq!(page.page(), None);
+    let view = PageView::new(numbered(5)).controller(page.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
     assert_eq!(page.offset(), 2400.);
     assert_eq!(page.page(), Some(3.));
 }
@@ -288,6 +292,66 @@ fn oversized_pages_publish_centered_bounds_even_when_empty_or_reversed() {
             assert_eq!(page.min_offset(), 12.5);
             assert_eq!(page.max_offset(), if count < 2 { 12.5 } else { 637.5 });
             assert_eq!(page.offset(), 12.5);
+            tree.verify_invariants().unwrap();
+        }
+    }
+}
+
+fn page_parent_release(
+    metrics: incular_scroll::ScrollMetrics,
+    _: f32,
+) -> Option<incular_scroll::FlingSimulation> {
+    Some(incular_scroll::FlingSimulation::curved(
+        metrics.pixels,
+        metrics.pixels + if metrics.pixels <= 0. { 20. } else { -20. },
+        1.,
+        incular_animation::Curves::LINEAR,
+    ))
+}
+
+#[test]
+fn mounted_page_view_composes_snapping_over_explicit_or_ambient_custom_physics() {
+    use incular_scroll::{FlingSimulationKind, ScrollPhysics};
+    use incular_widgets::ScrollBehavior;
+
+    let parent = ScrollPhysics::CLAMPING.with_ballistic_factory(page_parent_release);
+    for explicit in [true, false] {
+        for snapping in [true, false] {
+            let page = PageController::new().with_viewport_fraction(0.75);
+            let view = PageView::new(numbered(6))
+                .controller(page.clone())
+                .page_snapping(snapping);
+            let view = if explicit {
+                view.physics(parent)
+            } else {
+                view.scroll_behavior(ScrollBehavior::new().physics(parent))
+            };
+            let mut tree = WidgetTree::new();
+            tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+                .unwrap();
+            let bounds = Constraints::tight(Size::new(100., 100.));
+            tree.layout(bounds).unwrap();
+            let lease = page.attachment_id().unwrap();
+            assert!(page.jump_to(35.));
+            tree.layout(bounds).unwrap();
+            let policy = page.attached_physics();
+            let release = policy.release_for_metrics(page.metrics(), 300.).unwrap();
+            assert_eq!(
+                release.kind(),
+                if snapping {
+                    FlingSimulationKind::Spring
+                } else {
+                    FlingSimulationKind::Driven
+                },
+                "explicit={explicit}, snapping={snapping}",
+            );
+            assert_eq!(release.final_x(), if snapping { 75. } else { 15. });
+            assert!(page.jump_to(0.));
+            tree.layout(bounds).unwrap();
+            let edge_release = policy.release_for_metrics(page.metrics(), -300.).unwrap();
+            assert_eq!(edge_release.kind(), FlingSimulationKind::Driven);
+            assert_eq!(edge_release.x(0.25), 5.);
+            assert_eq!(page.attachment_id(), Some(lease));
             tree.verify_invariants().unwrap();
         }
     }

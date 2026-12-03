@@ -270,5 +270,9 @@ fn ambient_scroll_behavior(
 /// top for a `PageView` (Flutter's `_kPagePhysics.applyTo`).
 fn inherited_physics(behavior: &crate::ScrollBehavior, page: bool) -> ScrollPhysics {
     let physics = behavior.get_scroll_physics();
-    if page { physics.page() } else { physics }
+    if page {
+        ScrollPhysics::PAGE.apply_to(physics)
+    } else {
+        physics
+    }
 }

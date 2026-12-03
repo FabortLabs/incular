@@ -2793,18 +2793,18 @@ fn build_mounted_page_view(
 fn page_view_widget(value: PageView, controller: ScrollController) -> Widget {
     let cache_extent = value.effective_scroll_cache_extent();
     let fraction = value.viewport_fraction.max(0.01);
-    // Flutter composes page snapping on the resolved physics (user
-    // physics or the default), it never replaces them.
+    // Page snapping is the outer policy. The supplied physics handle
+    // release at outward edges, not in-range page settling.
     let physics_for_extent = || {
-        let physics = value
-            .physics
-            .unwrap_or_default()
-            .with_implicit_scrolling(value.allow_implicit_scrolling);
-        if value.page_snapping {
-            physics.with_page_viewport_fraction(fraction)
+        let physics = value.physics.unwrap_or_default();
+        let physics = if value.page_snapping {
+            ScrollPhysics::PAGE.apply_to(physics)
         } else {
-            physics.with_page_geometry(fraction)
-        }
+            physics
+        };
+        physics
+            .with_page_geometry(fraction)
+            .with_implicit_scrolling(value.allow_implicit_scrolling)
     };
     match value
         .strategy

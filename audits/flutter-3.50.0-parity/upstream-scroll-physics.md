@@ -113,6 +113,19 @@ that routing. This compares resolved policies, not the integration
 of custom ancestor physics into every PageView constructor.
 One authored pinned probe and 36 focused native scroll tests passed.
 
+A mounted follow-up probes the real PageView position at viewport
+width 100 px and page fraction .75. With snapping, a release from
+35 px goes to page 1 at 75 px; without snapping, the custom release
+ends at 15 px. At the leading edge, both modes use the custom
+trajectory and move 5 px in the first 250 ms. Supplying the same
+policy explicitly or through the view's ScrollBehavior gives the
+same result. Before the fix the mounted snapped view ran the custom
+release unconditionally. A separate startup assertion now mounts
+an actual PageView, rather than expecting a detached controller to
+publish its page. The first layout shows page 3 at 2400 px in
+both engines. Three authored pinned tests and 31 focused native
+tests passed; these are separate from the upstream count.
+
 ## Mixed clamping and bouncing precedence
 
 The exact :67 original ran again, and the authored pinned probes separate
