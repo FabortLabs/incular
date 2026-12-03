@@ -105,6 +105,9 @@ pub struct GpuCounters {
     pub path_gpu_uploads: u64,
     pub path_gpu_evictions: u64,
     pub path_draw_calls: u64,
+    /// Path batches drawn as extra instances of the previous path draw
+    /// (same mesh, gradient and clip) instead of a draw call of their own.
+    pub path_instances_merged: u64,
     pub path_triangles: u64,
     pub path_pipeline_creations: u64,
     pub composite_pipeline_creations: u64,

@@ -311,6 +311,14 @@ a version and date when publishing.
   per flatten. A 1000-card screen under three nested opacity groups
   flattens 37% faster, and flatten cost no longer grows with effect depth.
 
+- `incular-wgpu` draws adjacent paths that share a cached mesh, gradient and
+  clip (repeated icons, list bullets) as one instanced draw call
+  (`GpuCounters::path_instances_merged`). It also skips re-uploading an
+  instance stream that the GPU buffer already holds
+  (`GpuCounters::instance_uploads_reused`), and discards clip stencil
+  contents at the end of each pass, which saves memory bandwidth on tiled
+  mobile GPUs.
+
 - **Breaking (`incular-wgpu`):** `FrameOutcome` has a new `Unchanged`
   variant, and `WindowGpuPresentation` a new `unchanged_frames` counter.
   Exhaustive matches must handle `Unchanged`: the window shows the requested
