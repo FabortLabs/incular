@@ -10,6 +10,8 @@ use crate::{Widget, WidgetKind, macros::widget_from_kind};
 pub struct Padding {
     #[builder(setter(into))]
     pub(crate) padding: EdgeInsetsGeometry,
+    #[builder(default, setter(skip))]
+    custom_border: Option<crate::CustomBoxBorderHandle>,
     #[builder(default, setter(strip_option, into))]
     pub(crate) child: Option<Widget>,
 }
@@ -20,6 +22,7 @@ impl Padding {
     pub fn new(padding: impl Into<EdgeInsetsGeometry>, child: impl Into<Widget>) -> Self {
         Self {
             padding: padding.into(),
+            custom_border: None,
             child: Some(child.into()),
         }
     }
@@ -29,8 +32,14 @@ impl Padding {
     pub fn empty(padding: impl Into<EdgeInsetsGeometry>) -> Self {
         Self {
             padding: padding.into(),
+            custom_border: None,
             child: None,
         }
+    }
+
+    pub(crate) fn with_custom_border(mut self, border: crate::CustomBoxBorderHandle) -> Self {
+        self.custom_border = Some(border);
+        self
     }
 
     /// Replaces the child while preserving the insets.
@@ -59,7 +68,7 @@ impl Padding {
     }
 }
 
-widget_from_kind!(Padding => Padding { padding, child });
+widget_from_kind!(Padding => Padding { padding, custom_border, child });
 
 /// Positions a child inside itself with fractional alignment and optional size factors.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]

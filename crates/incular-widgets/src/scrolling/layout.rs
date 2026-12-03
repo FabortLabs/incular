@@ -6636,7 +6636,12 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
         })
         .filter(|extent| *extent > 0.),
         WidgetKind::TextField(spec) => dimension(spec.size, axis),
-        WidgetKind::Padding { padding, child } => {
+        WidgetKind::Padding { padding, custom_border, child } => {
+            // A custom callback needs the mounted context; do not call it
+            // with a guessed direction to produce a virtual extent hint.
+            if custom_border.is_some() {
+                return None;
+            }
             // Both directions have the same total extent; only the side changes.
             let padding = padding.resolve(incular_config::TextDirection::Ltr);
             let extent = match child.as_ref() {

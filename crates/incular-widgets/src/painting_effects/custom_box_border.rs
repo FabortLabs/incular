@@ -130,11 +130,11 @@ impl CustomBoxBorderHandle {
         self
     }
 
-    pub(super) fn needs_resolution(&self) -> bool {
+    pub(crate) fn needs_resolution(&self) -> bool {
         self.direction.is_none() && self.border.needs_text_direction()
     }
 
-    pub(super) fn dimensions(&self, direction: Option<TextDirection>) -> EdgeInsets {
+    pub(crate) fn dimensions(&self, direction: Option<TextDirection>) -> EdgeInsets {
         self.border.dimensions(direction.or(self.direction))
     }
 

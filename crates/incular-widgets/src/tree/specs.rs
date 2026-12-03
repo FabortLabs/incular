@@ -950,6 +950,7 @@ pub(crate) enum WidgetKind {
     TextField(Box<TextFieldSpec>),
     Padding {
         padding: incular_config::EdgeInsetsGeometry,
+        custom_border: Option<crate::CustomBoxBorderHandle>,
         child: Option<Widget>,
     },
     Constrained {

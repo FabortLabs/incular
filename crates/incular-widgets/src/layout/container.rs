@@ -208,31 +208,7 @@ impl Container {
 
 impl From<Container> for Widget {
     fn from(value: Container) -> Self {
-        if let Some(requirement) = value
-            .decoration
-            .as_ref()
-            .and_then(|decoration| match decoration {
-                // The paint object, clip, and Padding resolve ordinary
-                // logical geometry in place. Custom border dimensions can
-                // still require a scope-specific decoration before lowering.
-                Decoration::Box(box_) if box_.custom_border.is_some() => {
-                    box_.direction_requirement(true)
-                }
-                _ => None,
-            })
-        {
-            return Widget::from(
-                crate::Builder::new(move |context| {
-                    let direction = context
-                        .text_direction()
-                        .expect("validated directional Container");
-                    Container::build_widget(value.clone(), Some(direction))
-                })
-                .require_directionality(requirement),
-            )
-            .with_container_diagnostic_identity();
-        }
-        Container::build_widget(value, None).with_container_diagnostic_identity()
+        Container::build_widget(value).with_container_diagnostic_identity()
     }
 }
 
@@ -242,19 +218,8 @@ fn needs_padding(padding: EdgeInsetsGeometry) -> bool {
 }
 
 impl Container {
-    fn build_widget(mut value: Self, direction: Option<incular_config::TextDirection>) -> Widget {
+    fn build_widget(value: Self) -> Widget {
         let original_child = value.child.clone();
-        // Layout and child clipping need physical radii, but a full painter
-        // keeps the original logical decoration as its cache identity.
-        let logical_paint = if let (Some(direction), Some(Decoration::Box(box_))) =
-            (direction, value.decoration.as_mut())
-        {
-            let source = box_.clone();
-            *box_ = source.clone().resolved_for_direction(direction);
-            (source.has_aligned_gradient() || source.directional_border.is_some()).then_some(source)
-        } else {
-            None
-        };
         let non_negative = |value: Option<f32>| value.map(|value| value.max(0.0));
         let constraints = value.constraints.map(|constraints| {
             constraints.tighten(non_negative(value.width), non_negative(value.height))
@@ -323,10 +288,8 @@ impl Container {
             }
         } else {
             let border_padding = match decoration {
-                Some(Decoration::Box(box_)) => {
-                    box_.padding().map_or(EdgeInsetsGeometry::ZERO, |insets| {
-                        direction.map_or(insets, |direction| insets.resolve(direction).into())
-                    })
+                Some(Decoration::Box(box_)) if box_.custom_border.is_none() => {
+                    box_.padding().unwrap_or(EdgeInsetsGeometry::ZERO)
                 }
                 None => value.border.map_or(EdgeInsetsGeometry::ZERO, |border| {
                     EdgeInsets::all(border.width).into()
@@ -335,7 +298,13 @@ impl Container {
             };
             let effective_padding =
                 value.padding.unwrap_or(EdgeInsetsGeometry::ZERO) + border_padding;
-            if needs_padding(effective_padding) {
+            if let Some(border) = box_decoration.and_then(|box_| box_.custom_border.clone()) {
+                // Resolve the custom geometry after mounting the same
+                // Padding; do not wrap the child's tree in a scope builder.
+                current = Padding::new(effective_padding, current)
+                    .with_custom_border(border)
+                    .into();
+            } else if needs_padding(effective_padding) {
                 current = Padding::new(effective_padding, current).into();
             }
             // Clip only the child, not a decoration's shadow or outside stroke.
@@ -367,16 +336,11 @@ impl Container {
                 })
             });
         match value.decoration {
-            Some(Decoration::Box(box_))
-                if box_.needs_full_painter()
-                    || logical_paint
-                        .as_ref()
-                        .is_some_and(|source| source.directional_border.is_some()) =>
-            {
+            Some(Decoration::Box(box_)) if box_.needs_full_painter() => {
                 // Use the same retained content slot as the foreground
                 // painter, so changing paint order cannot replace the child.
                 current = crate::painting_effects::decorated_box(
-                    logical_paint.unwrap_or(box_),
+                    box_,
                     DecorationPosition::Background,
                     None,
                     Some(current),

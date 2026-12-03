@@ -163,3 +163,20 @@ It uses the same ClipPath descriptor as other families and still
 lowers its rectangular clip without a path mask. All 34 focused
 native tests and four required WGPU tests passed. No original case
 was added to the upstream count.
+
+### Custom border insets do not replace the editor
+
+A custom border with a direction-dependent inset reserves exactly 4 px
+of the background content width and none in the foreground. The pinned
+and native fixtures move the border behind the focused editor, change
+RTL to LTR, then move it forward and back. The width goes from 192 to
+188 px, and only the LTR background shifts the editor 4 px right.
+The stroke is painted once, on the same physical side, with the same
+selection, render identity, and text-input client throughout.
+
+Previously the custom border required a Container-level builder,
+which replaced the focused child. Padding now calls the custom
+inset calculation in its mounted scope. Lazy extent estimation does
+not call it with a guessed direction. The unchanged authored Flutter
+case, 42 focused native checks and four required WGPU regressions
+passed. No original case was added to the upstream count.

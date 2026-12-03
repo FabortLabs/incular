@@ -37,12 +37,21 @@ fn resolve_stack_alignment(
 
 pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> RenderKind {
     match widget.kind() {
-        WidgetKind::Padding { padding, .. } => RenderKind::Padding {
-            padding: match padding {
+        WidgetKind::Padding { padding, custom_border, .. } => {
+            let mut padding = match padding {
                 incular_config::EdgeInsetsGeometry::Physical(value) => *value,
                 value => value.resolve(resolve_layout_direction(None, context)),
-            },
-        },
+            };
+            if let Some(border) = custom_border {
+                let direction = if border.needs_resolution() {
+                    context.depend::<TextDirection>()
+                } else {
+                    None
+                };
+                padding = padding + border.dimensions(direction);
+            }
+            RenderKind::Padding { padding }
+        }
         WidgetKind::Constrained { constraints, fill_axes, .. } => RenderKind::Constrained {
             constraints: *constraints,
             fill_axes: *fill_axes,

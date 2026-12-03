@@ -300,7 +300,7 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             }
             out.push(prop("childCount", DebugValue::Uint(children.len() as u64)));
         }
-        WidgetKind::Padding { padding, child } => {
+        WidgetKind::Padding { padding, child, .. } => {
             if let incular_config::EdgeInsetsGeometry::Physical(padding) = padding {
                 let mut property = editable(
                     "padding",

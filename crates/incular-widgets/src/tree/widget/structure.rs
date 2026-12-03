@@ -156,7 +156,7 @@ impl std::fmt::Debug for WidgetKind {
                 .debug_struct("TextField")
                 .field("placeholder", &spec.placeholder)
                 .finish(),
-            Self::Padding { padding, child } => f
+            Self::Padding { padding, child, .. } => f
                 .debug_struct("Padding")
                 .field("padding", padding)
                 .field("child", child)
@@ -1426,13 +1426,18 @@ impl PartialEq for WidgetKind {
             (
                 Self::Padding {
                     padding: a,
+                    custom_border: a_border,
                     child: b,
                 },
                 Self::Padding {
                     padding: c,
+                    custom_border: c_border,
                     child: d,
                 },
-            ) => a == c && std::mem::discriminant(a) == std::mem::discriminant(c) && b == d,
+            ) => {
+                a == c && std::mem::discriminant(a) == std::mem::discriminant(c)
+                    && a_border == c_border && b == d
+            },
             (
                 Self::Fractional {
                     width_factor: a,

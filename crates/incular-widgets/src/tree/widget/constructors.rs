@@ -1168,6 +1168,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::Padding {
                 padding: padding.into(),
+                custom_border: None,
                 child: Some(child),
             },
             semantics: None,
