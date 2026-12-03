@@ -12,6 +12,15 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn page_down_releases_focus_node_when_lazy_row_leaves_cache() {
+    verify_focus_eviction(false);
+}
+
+#[test]
+fn repaint_isolation_does_not_change_lazy_row_focus_eviction() {
+    verify_focus_eviction(true);
+}
+
+fn verify_focus_eviction(repaint_boundaries: bool) {
     const ROW_EXTENT: f32 = 50.;
     const CACHE_EXTENT: f32 = 250.;
     let bounds = Constraints::tight(Size::new(800., 600.));
@@ -30,6 +39,7 @@ fn page_down_releases_focus_node_when_lazy_row_leaves_cache() {
         }
     })
     .item_extent(ROW_EXTENT)
+    .add_repaint_boundaries(repaint_boundaries)
     .controller(controller.clone());
     let mut runtime = Runtime::new(list.into()).expect("mount list");
     let start = Instant::now();

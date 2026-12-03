@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Built-in ListView constructors can opt into individual row repaint layers
+  without changing the shared-layer default.
+
 - Reactive sliver layout builders can replace their nested sliver when a
   signal changes, without rebuilding the enclosing viewport.
 

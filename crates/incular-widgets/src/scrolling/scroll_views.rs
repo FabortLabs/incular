@@ -546,6 +546,10 @@ pub struct ListView {
     shrink_wrap: bool,
     #[builder(default = true)]
     add_automatic_keep_alives: bool,
+    /// Opts built-in lists into an independent repaint boundary per item.
+    /// Custom delegates control their own boundaries.
+    #[builder(default = false)]
+    add_repaint_boundaries: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
     #[builder(default, setter(strip_option))]
@@ -619,6 +623,7 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_repaint_boundaries: false,
             controller: None,
             primary: None,
             padding: None,
@@ -664,6 +669,7 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_repaint_boundaries: false,
             controller: None,
             primary: None,
             padding: None,
@@ -735,6 +741,7 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_repaint_boundaries: false,
             controller: None,
             primary: None,
             padding: None,
@@ -783,6 +790,15 @@ impl ListView {
     #[must_use]
     pub fn add_automatic_keep_alives(mut self, enabled: bool) -> Self {
         self.add_automatic_keep_alives = enabled;
+        self
+    }
+
+    /// Wraps every materialized item (and separator) in a repaint boundary.
+    /// Defaults to false to keep the shared-layer path for simple rows.
+    /// For [`ListView::custom`], set this policy on its delegate instead.
+    #[must_use]
+    pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
+        self.add_repaint_boundaries = enabled;
         self
     }
 
@@ -1046,6 +1062,7 @@ impl From<ListView> for Widget {
 fn list_view_widget(value: ListView) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let automatic = value.add_automatic_keep_alives;
+    let repaint_boundaries = value.add_repaint_boundaries;
     let item_extent = value.item_extent;
     let item_extent_builder = value.item_extent_builder;
     let prototype_item = value.prototype_item;
@@ -1118,10 +1135,14 @@ fn list_view_widget(value: ListView) -> Widget {
                 })
             };
             let item_count = children.len();
-            let builder = automatic_keep_alive_builder(
-                Rc::new(move |index| children[index].clone()),
-                automatic,
-            );
+            let builder: Rc<dyn Fn(usize) -> Widget> = if repaint_boundaries {
+                Rc::new(move |index| {
+                    super::child_delegates::with_row_repaint_boundary(children[index].clone())
+                })
+            } else {
+                Rc::new(move |index| children[index].clone())
+            };
+            let builder = automatic_keep_alive_builder(builder, automatic);
             let lookup = Some(ListIndexLookup {
                 index: find_child_index,
                 include_active: false,
@@ -1176,6 +1197,7 @@ fn list_view_widget(value: ListView) -> Widget {
             (!unbounded).then_some(item_count),
             builder
                 .recover_child_errors(separated)
+                .with_repaint_boundaries(repaint_boundaries)
                 .with_automatic_keep_alive(automatic),
             item_extent,
             item_extent_builder,

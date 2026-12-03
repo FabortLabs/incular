@@ -274,6 +274,11 @@ destination offset without materializing intermediate rows. The
 same viewport is used by `ListView`, `GridView`, `PageView`, and
 `CustomScrollView`; applications do not need a separate lazy-list primitive.
 
+For rows whose painting changes independently, set
+`ListView::add_repaint_boundaries(true)` to give each item or separator a
+retained repaint boundary. Built-in lists share layers by default; a
+`ListView::custom` uses its delegate's policy.
+
 For mounted children, `Scrollable::get_offset_to_reveal` reports an
 unclamped viewport offset and projected rectangle without moving the
 scroll position. Use `Scrollable::ensure_visible` to apply a clamped

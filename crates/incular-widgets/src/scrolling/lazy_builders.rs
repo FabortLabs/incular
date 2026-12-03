@@ -96,6 +96,21 @@ impl LazyBoxBuilder {
         }
     }
 
+    pub(super) fn with_repaint_boundaries(self, enabled: bool) -> Self {
+        if !enabled {
+            return self;
+        }
+        use super::child_delegates::with_row_repaint_boundary;
+        match self {
+            Self::Required(build) => Self::Required(Rc::new(move |index| {
+                with_row_repaint_boundary(build(index))
+            })),
+            Self::Nullable(build) => Self::Nullable(Rc::new(move |index| {
+                build(index).map(with_row_repaint_boundary)
+            })),
+        }
+    }
+
     /// Contain the application's builder, not the layout or reconciliation
     /// around it. A panic occupies the original slot instead of ending it.
     pub(super) fn recover_child_errors(self, separated: bool) -> Self {
