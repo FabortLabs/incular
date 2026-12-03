@@ -74,6 +74,13 @@ impl FlutterPlatformMessenger for &mut Messenger {
                 self.installed.contains(id),
                 "offset before creation or after disposal"
             ),
+            "setDirection" => {
+                assert!(self.installed.contains(id), "direction for an unknown view");
+                assert!(matches!(
+                    get(map, "direction"),
+                    Some(MessageValue::Int(0 | 1))
+                ));
+            }
             "dispose" => assert!(self.installed.remove(id), "disposing an unknown view"),
             "resize" => {
                 assert!(
@@ -582,4 +589,57 @@ fn malformed_resize_reply_cannot_publish_an_invalid_logical_size() {
         Err(AndroidViewCreationError::InvalidResizeReply)
     ));
     assert_eq!(host.calls.len(), 2);
+}
+
+#[test]
+fn mounted_direction_changes_are_deduplicated_for_texture_and_hybrid_ids() {
+    use AndroidViewCreationMode::{Hybrid, TextureOrVirtualDisplay};
+    use TextDirection::{Ltr, Rtl};
+    for mode in [TextureOrVirtualDisplay, Hybrid] {
+        let mut host = Messenger::default();
+        let id = PlatformViewId(7);
+        let other = PlatformViewId(8);
+        let mut view = FlutterAndroidViewCreation::new(&mut host);
+        assert!(!run(view.set_direction(id, Rtl)).unwrap());
+        run(view.create(mode, request(id.0, 100., 100., Ltr))).unwrap();
+        run(view.create(TextureOrVirtualDisplay, request(other.0, 100., 100., Ltr))).unwrap();
+        assert!(
+            run(view.dispatch_direction(&PlatformViewCommand::SetDirection { id, direction: Rtl }))
+                .unwrap()
+        );
+        assert!(!run(view.set_direction(id, Rtl)).unwrap());
+        assert!(!run(view.set_direction(other, Ltr)).unwrap());
+        assert!(run(view.set_direction(id, Ltr)).unwrap());
+        assert!(run(view.dispose(id)).unwrap());
+        assert!(!run(view.set_direction(id, Rtl)).unwrap());
+
+        assert_eq!(
+            host.calls
+                .iter()
+                .map(|(_, call)| call.method.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "create",
+                "create",
+                "setDirection",
+                "setDirection",
+                "dispose"
+            ]
+        );
+        for (index, direction) in [(2, 1), (3, 0)] {
+            let (channel, call) = &host.calls[index];
+            assert_eq!(*channel, "flutter/platform_views");
+            assert_eq!(
+                &call.arguments,
+                &MessageValue::Map(vec![
+                    (MessageValue::String("id".into()), MessageValue::Int(7)),
+                    (
+                        MessageValue::String("direction".into()),
+                        MessageValue::Int(direction)
+                    ),
+                ])
+            );
+        }
+        assert_eq!(host.installed, BTreeSet::from([8]));
+    }
 }

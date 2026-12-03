@@ -150,3 +150,17 @@ uncreated or disposed view. Fourteen focused native transport tests
 passed. This exposes the size available from the host, not a claim
 about rendering the old texture during an asynchronous resize.
 The authored probe adds no registration credit.
+
+## Layout direction after Android creation
+
+The original direction cases :377 and :399 both change direction before
+creation. The authored pinned channel probe instead changes an already
+created view from LTR to RTL twice, then back to LTR. In both texture and
+legacy hybrid modes, the host receives exactly two `setDirection`
+messages for ID 7, with values 1 and 0; ID 8 receives none.
+
+The native adapter now forwards the runtime's live direction command
+by the same ID, skips duplicates, and sends nothing for uncreated or
+disposed IDs. All 15 focused native transport tests and the authored
+Flutter probe passed. This does not add a registration or claim
+stock Android compositor or IME support.

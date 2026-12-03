@@ -98,6 +98,7 @@ pub enum AndroidViewCreationError<E> {
 struct ViewState {
     composition: AndroidViewCreation,
     last_offset: Offset,
+    direction: TextDirection,
 }
 
 /// Creates and manages Android view IDs through a compatible embedder's
@@ -134,10 +135,7 @@ impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
         request: AndroidViewCreateRequest<'_>,
     ) -> Result<AndroidViewCreation, AndroidViewCreationError<M::Error>> {
         let id = Self::wire_id(request.id)?;
-        let direction = match request.direction {
-            TextDirection::Ltr => 0,
-            TextDirection::Rtl => 1,
-        };
+        let direction = wire_direction(request.direction);
         let mut args = vec![
             ("id", MessageValue::Int(id)),
             (
@@ -183,6 +181,7 @@ impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
             ViewState {
                 composition,
                 last_offset: Offset::ZERO,
+                direction: request.direction,
             },
         );
         Ok(composition)
@@ -225,6 +224,50 @@ impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
         )
         .await?;
         Ok(true)
+    }
+
+    /// Updates layout direction only for a created view. Repeated values,
+    /// unknown IDs, and disposed views do not send anything. To choose
+    /// direction before creation, set it on [AndroidViewCreateRequest].
+    ///
+    /// # Errors
+    /// Reports a transport or platform reply failure.
+    pub async fn set_direction(
+        &mut self,
+        id: PlatformViewId,
+        direction: TextDirection,
+    ) -> Result<bool, AndroidViewCreationError<M::Error>> {
+        let Some(view) = self.created.get_mut(&id) else {
+            return Ok(false);
+        };
+        if view.direction == direction {
+            return Ok(false);
+        }
+        view.direction = direction;
+        self.invoke(
+            "setDirection",
+            [
+                ("id", MessageValue::Int(Self::wire_id(id)?)),
+                ("direction", MessageValue::Int(wire_direction(direction))),
+            ],
+        )
+        .await?;
+        Ok(true)
+    }
+
+    /// Forwards the runtime's direction command for a created view. Other
+    /// commands do not send anything through this entry point.
+    ///
+    /// # Errors
+    /// Returns the same errors as [Self::set_direction].
+    pub async fn dispatch_direction(
+        &mut self,
+        command: &PlatformViewCommand,
+    ) -> Result<bool, AndroidViewCreationError<M::Error>> {
+        let PlatformViewCommand::SetDirection { id, direction } = *command else {
+            return Ok(false);
+        };
+        self.set_direction(id, direction).await
     }
 
     /// Requests a texture resize and returns the actual logical size from
@@ -389,4 +432,11 @@ fn decode_resize_size(reply: MessageValue) -> Option<Size> {
         }
     }
     Size::maybe_new(width?, height?)
+}
+
+const fn wire_direction(direction: TextDirection) -> i64 {
+    match direction {
+        TextDirection::Ltr => 0,
+        TextDirection::Rtl => 1,
+    }
 }
