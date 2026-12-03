@@ -14,6 +14,8 @@
 #[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
+mod dom_views;
+#[cfg(target_arch = "wasm32")]
 mod environment;
 mod fonts;
 mod history;
@@ -189,6 +191,7 @@ struct WebPlatformServices {
     /// Application windows created so far; the first one is page-sized.
     windows: std::cell::Cell<u32>,
     first_frame_event_queued: std::cell::Cell<bool>,
+    dom_views: dom_views::DomViews,
     environment: environment::WebEnvironment,
 }
 
@@ -210,6 +213,7 @@ impl WebPlatformServices {
             canvas: std::cell::Cell::new(canvas),
             windows: std::cell::Cell::new(0),
             first_frame_event_queued: std::cell::Cell::new(false),
+            dom_views: dom_views::DomViews::default(),
             environment: environment::WebEnvironment::default(),
         }
     }
@@ -332,9 +336,22 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         }
     }
 
+    fn platform_view_compositing(&self) -> incular_platform::PlatformViewCompositing {
+        incular_platform::PlatformViewCompositing::AboveSurface
+    }
+
+    fn apply_platform_view_command_with_reply(
+        &self,
+        window: &winit::window::Window,
+        command: &incular_platform::PlatformViewCommand,
+    ) -> Option<incular_platform::PlatformViewHostEvent> {
+        self.dom_views.apply(window, command)
+    }
+
     fn window_destroyed(&self, window: &winit::window::Window) {
         use winit::platform::web::WindowExtWebSys as _;
 
+        self.dom_views.remove_window(window.id());
         page_events::remove_tab_gate(window.id());
         semantics::unregister(window.id());
         // Winit leaves a closed window's canvas, and its last frame, in the

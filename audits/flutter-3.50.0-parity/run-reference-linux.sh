@@ -13,6 +13,7 @@ usage() {
     '       bash run-reference-linux.sh web-semantics widgets/semantics_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-app widgets/app_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-basic widgets/basic_test.dart "Exact full test name" [...]' \
+    '       bash run-reference-linux.sh web-html-view widgets/html_element_view_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-selectable widgets/selectable_region_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-selectable-menu widgets/selectable_region_context_menu_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-focus widgets/focus_traversal_test.dart "Exact full test name" [...]' \
@@ -46,7 +47,7 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-probe|web-services-binding|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-app|web-basic|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-render-first-frame|web-scaffold|tooling|tooling-integration|scaffold|scaffold-cli|scaffold-probe)
+  upstream|web-probe|web-services-binding|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-app|web-basic|web-html-view|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-render-first-frame|web-scaffold|tooling|tooling-integration|scaffold|scaffold-cli|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
     if [[ "$mode" == web-probe ]]; then
       [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
@@ -103,6 +104,7 @@ case "$mode" in
          [[ "$mode" == web-semantics && "$test_file" != widgets/semantics_test.dart ]] ||
          [[ "$mode" == web-app && "$test_file" != widgets/app_test.dart ]] ||
          [[ "$mode" == web-basic && "$test_file" != widgets/basic_test.dart ]] ||
+         [[ "$mode" == web-html-view && "$test_file" != widgets/html_element_view_test.dart ]] ||
          [[ "$mode" == web-selectable && "$test_file" != widgets/selectable_region_test.dart ]] ||
          [[ "$mode" == web-selectable-menu && "$test_file" != widgets/selectable_region_context_menu_test.dart ]] ||
          [[ "$mode" == web-paragraph && "$test_file" != rendering/paragraph_test.dart ]] ||
@@ -225,7 +227,7 @@ dev_dependencies:
   flutter_goldens:
     path: """ + json.dumps(sys.argv[1]))
 PY
-  if [[ "$mode" == web-selectable-menu ]]; then
+  if [[ "$mode" == web-selectable-menu || "$mode" == web-html-view ]]; then
     # Pinned flutter/pubspec.lock dependency for the unchanged DOM fixture.
     printf '  web: 1.1.1\n' >> "$scratch/pubspec.yaml"
   fi
@@ -247,6 +249,8 @@ PY
       cp "$fixture" "$source_root/widgets/"{button_tester,clipboard_utils,editable_text_tester,keyboard_utils,process_text_utils,semantics_tester,test_page_tester}.dart "$destination/"
     elif [[ "$mode" == web-selectable-menu ]]; then
       cp "$fixture" "$source_root/widgets/"{editable_text_tester,web_platform_view_registry_utils}.dart "$destination/"
+    elif [[ "$mode" == web-html-view ]]; then
+      cp "$fixture" "$source_root/widgets/web_platform_view_registry_utils.dart" "$destination/"
     elif [[ "$mode" == web-app ]]; then
       cp "$fixture" "$source_root/widgets/test_page_tester.dart" "$destination/"
     elif [[ "$mode" == web-focus ]]; then

@@ -17,9 +17,9 @@
 //! native view above the Incular surface ([`PlatformViewCompositing::AboveSurface`]):
 //! Incular content painted over the view's area stays hidden behind it,
 //! clips and transforms other than translation are reduced to the view's
-//! visible bounds, and opacity and filters do not apply. The desktop and web
-//! hosts implement none of this and report
-//! [`PlatformViewCompositing::Unsupported`].
+//! visible bounds, and opacity and filters do not apply. The browser
+//! host uses this limited placement for its built-in HTML nodes. The default
+//! desktop adapter reports [`PlatformViewCompositing::Unsupported`].
 
 use incular_config::TextDirection;
 use incular_core::{IdGenerator, Offset, PointerDeviceKind, PointerPhase, Rect};
@@ -42,7 +42,7 @@ pub fn next_platform_view_id() -> PlatformViewId {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PlatformViewCompositing {
     /// The host shows no native views. It drops platform view commands, and
-    /// the view's area stays empty. This is every current Incular host.
+    /// the view's area stays empty. This is the default desktop behavior.
     #[default]
     Unsupported,
     /// The host places each native view above the Incular surface at its

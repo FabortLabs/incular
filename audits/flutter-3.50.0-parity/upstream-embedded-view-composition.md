@@ -19,10 +19,23 @@ controlled framework tests, not an Android emulator or a real device.
 A non-web Flutter app can construct HtmlElementView, but mounting it
 raises Flutter's target-specific unimplemented error.
 
-All 17 registrations remain reference-only. Incular's browser
-adapter uses WGPU canvases and has no HtmlElementView descriptor or
-host DOM view factory/placement. Its portable platform-view runtime
-can lay out placeholder geometry and emit host commands, but that is
-not AndroidViewSurface's engine TextureLayer/PlatformViewLayer split
-or a real DOM node. No native rendering result is claimed for any
-of these contracts and there is no renderer substitution.
+All 17 original registrations remain reference-only at this boundary.
+The browser host now supports actual built-in tag allocation and
+above-canvas placement; the public HtmlElementView descriptor and custom
+factory registry are not yet covered. AndroidViewSurface's engine
+TextureLayer/PlatformViewLayer split remains independent.
+
+## Hosted tag lifecycle
+
+The focused [live browser test](check-web-html-view.py) uses Incular's
+actual WGPU canvas and portable PlatformViewLink. Before host support,
+Chromium renders the canvas but never creates the node or acknowledges
+the view. With the bridge, the browser installs a real DIV, reports
+one creation callback, changes its layout box from 200 × 100 to 100 × 50
+without replacing the node, and disconnects that same node on unmount.
+
+The Web host places the clipped DOM slot above the canvas; no different
+renderer is used. It cannot sandwich the node between canvas layers,
+and this fixture does not cover native focus, opaque/transparent input,
+hidden tags, or a public raw-element callback. The authored host probe
+therefore adds no upstream registration credit.

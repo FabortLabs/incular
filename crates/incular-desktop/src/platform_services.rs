@@ -229,6 +229,17 @@ pub trait DesktopPlatformServices {
     ) {
     }
 
+    /// Applies a platform view command, optionally returning a synchronous
+    /// host acknowledgement. Existing adapters can keep the one-way hook.
+    fn apply_platform_view_command_with_reply(
+        &self,
+        window: &Window,
+        command: &incular_platform::PlatformViewCommand,
+    ) -> Option<incular_platform::PlatformViewHostEvent> {
+        self.apply_platform_view_command(window, command);
+        None
+    }
+
     /// Text input that arrived outside Winit, in order, for the windows it
     /// targets. The service wakes the host through its environment watch.
     fn take_text_input_events(&self) -> Vec<(winit::window::WindowId, incular_core::InputEvent)> {

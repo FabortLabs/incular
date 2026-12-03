@@ -86,6 +86,10 @@ natively and in a page.
   focuses it in the application, Enter and Space activate, and other keys
   reach the application. The application's focused node takes the page
   focus.
+- The browser host can place built-in HTML nodes above the WGPU canvas
+  through platform-view commands. Placement follows layout and rectangular
+  visibility; the native element retains its identity on resize. This is
+  not inline compositing: WGPU content cannot paint over the DOM slot.
 - Browser history: give a `Router` a `BrowserRouteInformationProvider`. The
   router starts at the route in the URL, its navigations add history entries,
   and the back and forward buttons deliver the entry they reach. Routes live in

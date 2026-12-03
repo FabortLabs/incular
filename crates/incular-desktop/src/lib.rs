@@ -1531,8 +1531,13 @@ impl DesktopHost {
                 .apply_undo_manager_command(&state.window, &command);
         }
         for command in self.application.take_window_platform_view_commands(id) {
-            self.platform_services
-                .apply_platform_view_command(&state.window, &command);
+            if let Some(event) = self.platform_services
+                .apply_platform_view_command_with_reply(&state.window, &command)
+            {
+                self.application.handle_window_event(IncularWindowEvent::platform(
+                    id, PlatformEvent::PlatformView(event),
+                ));
+            }
         }
     }
 
