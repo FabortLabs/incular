@@ -1264,3 +1264,60 @@ fn uncounted_list_custom_clipper_uses_live_cache_and_excludes_hits() {
         assert!(!hit(&tree, keys[expected_row], Offset::new(150., 75.)));
     }
 }
+
+#[test]
+fn elliptical_sliver_clip_preserves_both_axes_and_live_shape_changes() {
+    use incular_widgets::{BorderRadius, Radius};
+
+    let controller = ScrollController::new();
+    let key = GlobalKey::new();
+    let build = |radius| {
+        let border = BorderRadius {
+            top_left: radius,
+            ..BorderRadius::ZERO
+        };
+        let sliver = SliverClipRRect::new(SliverToBoxAdapter::new(
+            Widget::box_(Size::new(300., 100.), FILL).with_key(key),
+        ))
+        .border_radius(border);
+        Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>])
+                .clip_behavior(Clip::None)
+                .controller(controller.clone()),
+        )
+        .into()
+    };
+
+    let mut tree = WidgetTree::new();
+    let mut root = None;
+    let mut original = None;
+    for (radius, elliptical) in [
+        (Radius::elliptical(80., 20.), true),
+        (Radius::circular(80.), false),
+        (Radius::elliptical(80., 20.), true),
+    ] {
+        if let Some(root) = root {
+            tree.update(root, build(radius)).unwrap();
+        } else {
+            root = Some(tree.mount(build(radius)).unwrap());
+        }
+        tree.layout(Constraints::tight(Size::new(300., 100.))).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        assert_eq!(hit(&tree, key, Offset::new(15., 10.)), elliptical);
+        assert!(!hit(&tree, key, Offset::new(5., 3.)));
+        let child = tree.element_with_key(&key.into()).unwrap();
+        assert_eq!(child, *original.get_or_insert(child));
+        let draws = tree.paint();
+        let relevant = draws
+            .commands()
+            .iter()
+            .filter(|cmd| matches!(
+                cmd,
+                PaintCommand::PushClipPath { .. } | PaintCommand::PushClipRRect { .. }
+            ))
+            .collect::<Vec<_>>();
+        assert_eq!(relevant.len(), 1);
+        assert_eq!(matches!(relevant[0], PaintCommand::PushClipPath { .. }), elliptical);
+    }
+}

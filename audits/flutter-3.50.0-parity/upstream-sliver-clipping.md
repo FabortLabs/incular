@@ -144,3 +144,22 @@ the large finite estimate is still available for seeking. The real
 native mounted clip supplies the same callback sizes and exposes the
 same hit targets. All 35 focused native clip and decoration cases
 passed. This authored case earns no upstream registration credit.
+
+## Elliptical corners retain both axes
+
+The pinned authored probe changes one mounted corner from (80, 20)
+to (80, 80) and back. The elliptical clip accepts a tap at (15, 10);
+the circular clip rejects it, and both reject (5, 3). Before the
+fix, Incular resolved both corners to radius 80 in both axes.
+
+The retained sliver now uses the authored x/y radii for hit testing
+and for the straight span left by overlap clipping. Circular corners
+keep the current rounded-rectangle layer; elliptical corners draw
+one path clip, with the same rounding geometry used for hit testing.
+Switching variants changes the layer kind, not the child element.
+The pinned Flutter capture and real Vulkan/wgpu readback agree at all
+three sampled pixels in each state, and the repeated native ellipse
+produces identical complete frames. This does not claim a full
+cross-backend pixel golden or extend the separate custom-clipper
+input types. All 36 focused native layer/hit cases and one Vulkan
+case passed. The authored probe adds no original registration.

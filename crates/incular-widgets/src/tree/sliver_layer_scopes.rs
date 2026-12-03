@@ -2,9 +2,10 @@
 //! not a clip or opacity isolation per materialized row.
 
 use super::*;
+use crate::scrolling::sliver_clip::SliverClipShape;
 use crate::scrolling::sliver_layer::{SliverLayerKey, SliverLayerPlacement};
 use incular_core::reactivity::Subscription;
-use incular_rendering::{LayerId, LayerTree};
+use incular_rendering::{FillRule, LayerId, LayerKind, LayerTree};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -52,28 +53,52 @@ fn finish(
                 compositor.create_opacity(opacity.alpha)
             }
         }
-        SliverLayerPlacement::Clip(placement) => match placement.shape {
-            crate::ClipShape::Rect(rect) => {
-                if let Some(layer) = previous.layers.remove(&k) {
-                    compositor.update_clip(layer, rect);
-                    compositor.update_clip_rect_coverage(layer, placement.coverage);
-                    layer
+        SliverLayerPlacement::Clip(placement) => {
+            let mut reuse = |compatible: fn(&LayerKind) -> bool| {
+                let id = *previous.layers.get(&k)?;
+                let (kind, _) = compositor.layer(id)?;
+                if compatible(kind) {
+                    previous.layers.remove(&k)
                 } else {
-                    compositor.create_clip_rect_with_coverage(rect, placement.coverage)
+                    None
+                }
+            };
+            match placement.shape {
+                SliverClipShape::Rect(rect) => {
+                    if let Some(layer) = reuse(|kind| matches!(kind, LayerKind::ClipRect { .. })) {
+                        compositor.update_clip(layer, rect);
+                        compositor.update_clip_rect_coverage(layer, placement.coverage);
+                        layer
+                    } else {
+                        compositor.create_clip_rect_with_coverage(rect, placement.coverage)
+                    }
+                }
+                SliverClipShape::RRect(rrect) if rrect.radii.has_elliptical_corners() => {
+                    let path = std::sync::Arc::new(rrect.to_path());
+                    let fill = FillRule::NonZero;
+                    if let Some(layer) = reuse(|kind| matches!(kind, LayerKind::ClipPath { .. })) {
+                        compositor.update_clip_path(layer, path, fill);
+                        compositor.update_clip_path_coverage(layer, placement.coverage);
+                        layer
+                    } else {
+                        compositor.create_clip_path_with_coverage(path, fill, placement.coverage)
+                    }
+                }
+                SliverClipShape::RRect(rrect) => {
+                    let rrect = incular_rendering::RRect::new(
+                        rrect.rect,
+                        rrect.radii.to_corner_radii(),
+                    );
+                    if let Some(layer) = reuse(|kind| matches!(kind, LayerKind::ClipRRect { .. })) {
+                        compositor.update_clip_rrect(layer, rrect);
+                        compositor.update_clip_rrect_coverage(layer, placement.coverage);
+                        layer
+                    } else {
+                        compositor.create_clip_rrect_with_coverage(rrect, placement.coverage)
+                    }
                 }
             }
-            crate::ClipShape::RRect(rrect) => {
-                let rrect = incular_rendering::RRect::new(rrect.rect, rrect.radii);
-                if let Some(layer) = previous.layers.remove(&k) {
-                    compositor.update_clip_rrect(layer, rrect);
-                    compositor.update_clip_rrect_coverage(layer, placement.coverage);
-                    layer
-                } else {
-                    compositor.create_clip_rrect_with_coverage(rrect, placement.coverage)
-                }
-            }
-            crate::ClipShape::Path(_) | crate::ClipShape::Oval(_) | crate::ClipShape::RSuperellipse(_) => unreachable!("sliver clips resolve a rect or rrect"),
-        },
+        }
     };
     compositor.set_children(layer, children);
     layers.layers.insert(k, layer);
