@@ -464,7 +464,7 @@ pub(crate) enum LayerAttachment {
         overflow_active: Cell<Option<bool>>,
     },
     Opacity {
-        layer: LayerId,
+        layer: Option<LayerId>,
     },
     Blur {
         layer: LayerId,
@@ -519,9 +519,9 @@ impl LayerAttachment {
             Self::Direct | Self::Paragraph { .. } | Self::Editable { .. } => None,
             Self::BannerShadow(layers) => Some(layers.transform),
             Self::RasterEffects(layers) => layers.blend.or(layers.opacity).or(layers.filter),
+            Self::Opacity { layer } => *layer,
             Self::Transform { layer }
             | Self::Projection { layer }
-            | Self::Opacity { layer }
             | Self::Blur { layer }
             | Self::Morphology { layer }
             | Self::ViewportStretch { layer }
@@ -714,8 +714,12 @@ impl RenderLayers {
             }
             WidgetKind::Opacity { alpha, controller, .. } => {
                 let alpha = controller.as_ref().map_or(*alpha, |controller| controller.opacity());
-                let layer = compositor.create_opacity(incular_rendering::flutter_layer_opacity(alpha));
-                compositor.set_children(root, vec![layer]);
+                let alpha = incular_rendering::flutter_layer_opacity(alpha);
+                let layer = (alpha > 0.).then(|| {
+                    let layer = compositor.create_opacity(alpha);
+                    compositor.set_children(root, vec![layer]);
+                    layer
+                });
                 LayerAttachment::Opacity { layer }
             }
             WidgetKind::Blur {
@@ -1140,6 +1144,7 @@ impl RenderLayers {
                     compositor.remove(stage);
                 }
             }
+            LayerAttachment::Opacity { layer: None } => {}
             attachment => {
                 compositor.remove(attachment.primary_layer().expect("attachment layer"));
             }
@@ -1207,9 +1212,15 @@ impl RenderLayers {
 
     pub(crate) fn opacity(&self) -> Option<LayerId> {
         match self.attachment {
-            LayerAttachment::Opacity { layer } => Some(layer),
+            LayerAttachment::Opacity { layer } => layer,
             _ => None,
         }
+    }
+    pub(crate) fn set_opacity_layer(&mut self, next: Option<LayerId>) {
+        let LayerAttachment::Opacity { layer } = &mut self.attachment else {
+            unreachable!("only an opacity render can change its opacity layer")
+        };
+        *layer = next;
     }
     pub(crate) fn blur(&self) -> Option<LayerId> {
         match self.attachment {
@@ -1781,6 +1792,10 @@ impl RenderLayers {
             return;
         }
         match self.attachment {
+            LayerAttachment::Opacity { layer: None } => {
+                // The render child stays live for layout and hit testing.
+                compositor.set_children(self.root, Vec::new());
+            }
             LayerAttachment::Direct | LayerAttachment::Editable { .. } => {
                 let (handles, inline) = match self.attachment {
                     LayerAttachment::Editable { handles, inline } => (handles, inline),

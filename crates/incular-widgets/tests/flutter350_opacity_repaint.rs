@@ -63,6 +63,71 @@ fn shows_child(list: &DisplayList) -> bool {
 }
 
 #[test]
+fn static_opacity_retires_its_live_layer_at_zero_without_repainting_the_child() {
+    let counts = Rc::new(Cell::new(0));
+    let child = child(&counts);
+    let build = |alpha| ColoredBox::new(RED, Opacity::new(alpha, child.clone())).into();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(build(0.5)).unwrap();
+    let at = Instant::now();
+    let initial = frame(&mut tree, at);
+    let (old, _, _) = opacity_group(&initial).unwrap();
+    let faded = tree.children(root).unwrap()[0];
+    let element = tree.children(faded).unwrap()[0];
+    assert_eq!(tree.render_compositing_layer(faded), Some(old));
+    assert_eq!(counts.get(), 1);
+
+    tree.update(root, build(0.)).unwrap();
+    let zero = frame(&mut tree, at);
+    assert_eq!(counts.get(), 1);
+    assert!(!shows_child(&zero));
+    assert!(opacity_group(&zero).is_none());
+    assert!(tree.render_compositing_layer(faded).is_none());
+    assert!(!tree.compositor_layers().contains(old));
+    assert_eq!(zero.retired_opacity_sources(), &[old]);
+
+    tree.update(root, build(0.5)).unwrap();
+    let visible = frame(&mut tree, at);
+    assert!(shows_child(&visible));
+    assert_eq!(tree.children(faded).unwrap()[0], element);
+    assert_eq!(counts.get(), 1);
+    assert_ne!(opacity_group(&visible).unwrap().0, old);
+    tree.verify_invariants().unwrap();
+}
+
+#[test]
+fn animated_fade_retires_its_live_layer_at_zero_without_repainting_the_child() {
+    use incular_animation::{DoubleAnimation, LinearTween};
+    let counts = Rc::new(Cell::new(0));
+    let controller = AnimationController::new(DURATION);
+    let fade = FadeTransition::from_animation(
+        DoubleAnimation::from(controller.clone()).drive(LinearTween {
+            begin: 0.99_f32,
+            end: 0.,
+        }),
+        child(&counts),
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(ColoredBox::new(RED, fade).into()).unwrap();
+    let at = Instant::now();
+    let visible = frame(&mut tree, at);
+    let (old, _, _) = opacity_group(&visible).unwrap();
+    assert_eq!(counts.get(), 1);
+
+    controller.forward(at);
+    let _ = frame(&mut tree, at);
+    let _ = frame(&mut tree, at + Duration::from_secs(2));
+    assert_eq!(counts.get(), 1);
+    controller.stop();
+    let zero = frame(&mut tree, at + Duration::from_secs(2));
+    assert!(!shows_child(&zero));
+    assert!(opacity_group(&zero).is_none());
+    assert!(!tree.compositor_layers().contains(old));
+    assert_eq!(counts.get(), 1);
+    tree.verify_invariants().unwrap();
+}
+
+#[test]
 fn fade_animates_to_one_and_nonopaque_endpoints_without_repainting() {
     for end in [1., 0.99] {
         let counts = Rc::new(Cell::new(0));
@@ -142,11 +207,8 @@ fn static_opacity_reuses_the_child_and_layer_at_one() {
     let zero = frame(&mut tree, now);
     assert_eq!(counts.get(), 1);
     assert!(!shows_child(&zero));
-    assert_eq!(
-        opacity_group(&zero),
-        Some((layer, 0., 0)),
-        "retained empty marker is intentional"
-    );
+    assert!(opacity_group(&zero).is_none());
+    assert!(!tree.compositor_layers().contains(layer));
 }
 
 #[test]
@@ -178,7 +240,8 @@ fn fading_to_zero_omits_child_pixels_without_repainting() {
     controller.stop();
     let zero = frame(&mut tree, start + Duration::from_secs(2));
     assert!(!shows_child(&zero));
-    assert_eq!(opacity_group(&zero), Some((layer, 0., 0)));
+    assert!(opacity_group(&zero).is_none());
+    assert!(!tree.compositor_layers().contains(layer));
 }
 
 #[test]
@@ -217,7 +280,7 @@ fn a_two_second_fade_updates_compositing_without_reentering_child_build() {
         let list = frame(&mut tree, start + Duration::from_millis(milliseconds));
         assert_eq!(
             opacity_group(&list).map(|(_, alpha, _)| alpha),
-            Some(expected)
+            (expected > 0.).then_some(expected)
         );
         assert_eq!(builds.get(), 1);
         assert_eq!(tree.element_with_key(&child_key), Some(child));

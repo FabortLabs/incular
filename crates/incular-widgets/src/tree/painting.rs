@@ -1876,32 +1876,38 @@ impl WidgetTree {
     }
 
     pub(super) fn update_render_opacity(&mut self, id: RenderObjectId, alpha: f32) -> bool {
-        use incular_rendering::{LayerKind, flutter_layer_opacity, opacity_is_transparent};
-        let alpha = flutter_layer_opacity(alpha);
-        let node = self.render_live(id, "opacity render remains live");
-        let Some(layer) = node.object.layers.opacity() else {
-            return false;
-        };
-        let Some((LayerKind::Opacity { alpha: previous }, _)) = self.compositor.layer(layer) else {
-            return false;
-        };
-        if *previous == alpha {
-            return false;
+        let alpha = incular_rendering::flutter_layer_opacity(alpha);
+        let layer = self.render_live(id, "opacity render remains live").object.layers.opacity();
+        match (layer, alpha == 0.) {
+            (None, true) => return false,
+            (Some(layer), false) => return self.compositor.update_opacity(layer, alpha),
+            _ => {}
         }
-        let reveals = opacity_is_transparent(*previous) && !opacity_is_transparent(alpha);
-        if reveals
-            && (node.dirty.contains(DirtyFlags::PAINT)
-                || visible_paint_children(node).iter().any(|child| {
-                    self.renders.get(child.0).is_some_and(|child| {
-                        child.participates_in_paint() && child.subtree_needs_paint
-                    })
-                }))
-        {
-            // A paint skipped at zero alpha leaves the child's work intact,
-            // but its path to the root must be scheduled again on reveal.
-            self.propagate_subtree_paint(id);
+        let next = (alpha != 0.).then(|| self.compositor.create_opacity(alpha));
+        self.render_live_mut(id, "opacity render remains live")
+            .object.layers.set_opacity_layer(next);
+        let element = self.element_for_render(id).expect("opacity has a live element");
+        self.sync_render_children(element);
+        if let Some(retired) = layer {
+            // Detach its children, not their retained pictures. The next
+            // frame releases the renderer's cached source for this layer.
+            self.compositor.set_children(retired, Vec::new());
+            self.compositor.remove(retired);
         }
-        self.compositor.update_opacity(layer, alpha)
+        if next.is_some() {
+            let node = self.render_live(id, "revealed opacity remains live");
+            if node.dirty.contains(DirtyFlags::PAINT) {
+                // Sync already restores descendant dirt; the opacity proxy
+                // itself can still have pending work from its first frame.
+                self.propagate_subtree_paint(id);
+            }
+            #[cfg(debug_assertions)]
+            {
+                let widget = self.element_live(element, "opacity remains live").widget.clone();
+                self.register_layer_debug_creator(element, &widget);
+            }
+        }
+        true
     }
 
     fn hides_transform_paint(&self, id: RenderObjectId) -> bool {

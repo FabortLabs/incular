@@ -1248,7 +1248,7 @@ impl WidgetTree {
     }
 
     #[cfg(debug_assertions)]
-    fn register_layer_debug_creator(&mut self, id: ElementId, widget: &Widget) {
+    pub(super) fn register_layer_debug_creator(&mut self, id: ElementId, widget: &Widget) {
         if let Some(layer) = self.render_compositing_layer(id) {
             let creator = incular_rendering::LayerDebugCreator {
                 tree_id: self.tree_id(),

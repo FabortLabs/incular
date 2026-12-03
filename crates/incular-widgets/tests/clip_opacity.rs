@@ -952,7 +952,7 @@ fn opacity_zero_stays_hittable_and_hides_semantics_unless_included() {
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
     let expected = Rect::from_origin_size(Offset::new(80., 0.), Size::new(40., 40.));
-    assert_eq!(opacity_alphas(&tree.paint()), vec![0.]);
+    assert!(opacity_alphas(&tree.paint()).is_empty());
     let hit = tree
         .hit_test(Offset::new(90., 10.))
         .and_then(|render| tree.element_for_render(render));
@@ -991,9 +991,8 @@ fn opacity_transitions_carry_alpha_without_repaint_or_layout() {
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
     let _ = tree.paint();
-    for alpha in [0., 0.5, 1.] {
+    for (alpha, expected) in [(0., None), (0.5, Some(128. / 255.)), (1., Some(1.))] {
         let before = tree.diagnostics();
-        let before_compositor = tree.compositor_diagnostics().opacity_updates;
         tree.update(
             root,
             Widget::from(Opacity::new(alpha, labeled_action("fader"))),
@@ -1012,10 +1011,10 @@ fn opacity_transitions_carry_alpha_without_repaint_or_layout() {
             "alpha {alpha} must not re-record"
         );
         assert!(
-            tree.compositor_diagnostics().opacity_updates > before_compositor,
-            "alpha {alpha} must reach the compositor layer"
+            tree.diagnostics().compositor_only_updates > before.compositor_only_updates,
+            "alpha {alpha} must reach the compositor"
         );
-        assert_eq!(opacity_alphas(&tree.paint()), vec![alpha]);
+        assert_eq!(opacity_alphas(&tree.paint()), expected.as_slice());
     }
 }
 
