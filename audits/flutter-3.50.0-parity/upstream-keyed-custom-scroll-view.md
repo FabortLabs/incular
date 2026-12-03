@@ -59,3 +59,18 @@ returns when the range is determined. This adds no original
 registration to the ledger.
 
 The pinned probe and 52 focused Rust checks passed.
+
+### Screen-reader action at the resolved edge
+
+The expanded probe dispatches an actual semantics ScrollToOffset
+request with a negative y coordinate and an unrelated positive x.
+Both frameworks keep the same scroll semantics node, move to −315
+and then −320, and drop only the backward ScrollDown action at the
+exact minimum. Both keep the forward and absolute-offset actions.
+
+On the first frame that discovers the end, Flutter's scroll position
+already reports −320 but the accessibility node still publishes
+negative infinity. It publishes −320 on the following idle frame.
+Incular already exposes the resolved extent on the discovery frame.
+This intentional timing difference does not delay the screen reader's
+new range. The pinned probe and ten focused native checks passed.

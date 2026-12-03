@@ -104,6 +104,7 @@ fn viewport_center_anchor_fixed_extent_control_has_stable_range() {
 fn lazy_sliver_before_center_has_its_own_open_leading_range() {
     use incular_core::{Offset, Rect};
     use incular_scroll::{ScrollbarStyle, scrollbar_geometry};
+    use incular_semantics::{SemanticAction, SemanticActionKind};
     use incular_widgets::SliverChildBuilderDelegate;
 
     let scroll = ScrollController::new();
@@ -123,13 +124,40 @@ fn lazy_sliver_before_center_has_its_own_open_leading_range() {
     let viewport = Constraints::tight(size);
     let thumb_visible = || scrollbar_geometry(size, &scroll, ScrollbarStyle::default()).visible;
 
+    runtime.tree_mut().set_semantics_enabled(true);
     runtime.run_frame(viewport).unwrap();
     assert_eq!(scroll.metrics().min_scroll_extent, f32::NEG_INFINITY);
     assert_eq!(scroll.metrics().max_scroll_extent, 60.);
     assert_eq!(scroll.offset(), 0.);
     assert!(!thumb_visible());
+    let scroll_semantics = |runtime: &Runtime, minimum, offset, down| {
+        let mut scroll_nodes = runtime
+            .tree()
+            .semantics()
+            .iter()
+            .filter_map(|(id, node)| node.state.scroll_metrics.map(|m| (id, node, m)));
+        let (id, node, metrics) = scroll_nodes.next().expect("scroll semantics");
+        assert!(scroll_nodes.next().is_none());
+        assert!(node.state.has_implicit_scrolling);
+        assert_eq!(
+            (metrics.minimum, metrics.maximum, metrics.offset),
+            (minimum, 60., offset)
+        );
+        assert!(node.actions.contains(&SemanticActionKind::ScrollToOffset));
+        assert!(node.actions.contains(&SemanticActionKind::ScrollUp));
+        assert_eq!(node.actions.contains(&SemanticActionKind::ScrollDown), down);
+        id
+    };
+    let semantic_id = scroll_semantics(&runtime, f64::NEG_INFINITY, 0., true);
 
-    assert!(scroll.jump_to(-315.));
+    let semantic_jump =
+        |runtime: &mut Runtime, y| {
+            assert!(runtime.dispatch_semantic_action(
+                semantic_id,
+                SemanticAction::ScrollToOffset { x: 999., y },
+            ));
+        };
+    semantic_jump(&mut runtime, -315.);
     runtime.run_frame(viewport).unwrap();
     assert_eq!(scroll.metrics().min_scroll_extent, -320.);
     assert_eq!(scroll.metrics().max_scroll_extent, 60.);
@@ -144,4 +172,9 @@ fn lazy_sliver_before_center_has_its_own_open_leading_range() {
             Size::new(200., 40.)
         ))
     );
+    assert_eq!(scroll_semantics(&runtime, -320., -315., true), semantic_id);
+
+    semantic_jump(&mut runtime, -320.);
+    runtime.run_frame(viewport).unwrap();
+    assert_eq!(scroll_semantics(&runtime, -320., -320., false), semantic_id);
 }
