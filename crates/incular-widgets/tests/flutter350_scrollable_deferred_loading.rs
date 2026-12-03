@@ -193,3 +193,61 @@ fn ballistic_can_use_default_and_custom_deferred_loading_heuristics() {
         assert_eq!(OVERRIDE_CALLS.with(Cell::get), calls);
     }
 }
+
+fn never_defer(_: f32, _: ScrollMetrics, _: f32) -> bool {
+    false
+}
+
+#[test]
+fn explicit_clamping_still_inherits_the_views_loading_recommendation() {
+    use incular_widgets::{ScrollBehavior, ScrollConfiguration, SingleChildScrollView};
+
+    let controller = ScrollController::new();
+    let samples = Rc::new(RefCell::new(Vec::new()));
+    let scene = |local: ScrollPhysics| {
+        let samples = samples.clone();
+        let scroll = SingleChildScrollView::new(Builder::new(move |context| {
+            let deferred = Scrollable::recommend_deferred_loading_for_context(context);
+            samples.borrow_mut().push(deferred);
+            Widget::from(SizedBox::new().height(1200.))
+        }))
+        .controller(controller.clone())
+        .physics(local);
+        Widget::from(
+            ScrollConfiguration::new(scroll)
+                .behavior(ScrollBehavior::new().physics(
+                    ScrollPhysics::BOUNCING.with_deferred_loading_heuristic(always_defer),
+                )),
+        )
+    };
+    let bounds = Constraints::tight(VIEW);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(ScrollPhysics::CLAMPING)).unwrap();
+    tree.layout(bounds).unwrap();
+    assert_eq!(samples.borrow().last(), Some(&true));
+    let lease = controller.attachment_id().unwrap();
+    let metrics = controller.metrics();
+    assert_eq!(
+        controller
+            .attached_physics()
+            .apply_boundary_conditions(metrics, -10.),
+        Ok(-10.),
+    );
+    assert_eq!(
+        controller
+            .attached_physics()
+            .release_for_metrics(metrics, 500.)
+            .unwrap()
+            .kind(),
+        incular_scroll::FlingSimulationKind::Clamping,
+    );
+
+    tree.update(
+        root,
+        scene(ScrollPhysics::CLAMPING.with_deferred_loading_heuristic(never_defer)),
+    )
+    .unwrap();
+    tree.layout(bounds).unwrap();
+    assert_eq!(samples.borrow().last(), Some(&false));
+    assert_eq!(controller.attachment_id(), Some(lease));
+}

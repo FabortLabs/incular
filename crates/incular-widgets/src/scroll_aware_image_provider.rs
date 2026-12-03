@@ -215,15 +215,7 @@ impl Scrollable {
     /// A view without a matching ancestor never defers loading.
     #[must_use]
     pub fn recommend_deferred_loading_for_axis(context: &BuildContext<'_>, axis: Axis) -> bool {
-        lookup_scrollable(context, Some(axis), false).is_some_and(|scope| {
-            scope.controller.recommend_deferred_loading_for_view(
-                scope
-                    .physics
-                    .with_device_pixel_ratio(context.scale_factor() as f32),
-                scope.direction,
-                physical_longest_side(context),
-            )
-        })
+        Self::recommend_loading_for_view(context, Some(axis))
     }
 
     /// Flutter `Scrollable.recommendDeferredLoadingForContext`: whether the
@@ -236,10 +228,21 @@ impl Scrollable {
     /// Use [Self::recommend_deferred_loading_for_axis] to target one axis.
     #[must_use]
     pub fn recommend_deferred_loading_for_context(context: &BuildContext<'_>) -> bool {
-        context.find::<ScrollableScope>().is_some_and(|scope| {
-            scope
-                .controller()
-                .recommend_deferred_loading(physical_longest_side(context))
+        Self::recommend_loading_for_view(context, None)
+    }
+
+    fn recommend_loading_for_view(context: &BuildContext<'_>, axis: Option<Axis>) -> bool {
+        // A statically mounted child can ask before first layout publishes
+        // metrics to its controller. Use its owning view's current policy
+        // instead of the controller's last published (or default) policy.
+        lookup_scrollable(context, axis, false).is_some_and(|scope| {
+            scope.controller.recommend_deferred_loading_for_view(
+                scope
+                    .physics
+                    .with_device_pixel_ratio(context.scale_factor() as f32),
+                scope.direction,
+                physical_longest_side(context),
+            )
         })
     }
 }

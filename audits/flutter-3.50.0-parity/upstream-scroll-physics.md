@@ -91,6 +91,18 @@ hooks in the flattened policy, without adding a runtime subtype chain.
 Thirty focused native tests passed; these authored checks do not add
 an upstream registration.
 
+The same probe mounts a single-child scroller with explicit clamping
+inside a view whose bouncing policy recommends deferring expensive
+content. The child's actual context reads that recommendation, while
+the position still rejects all 10 px past the leading edge and creates
+a clamping release. A live local callback changes the recommendation
+to false without replacing the native attachment. Before this fix,
+explicit clamping silently discarded the enclosing view's recommendation.
+The context query also used the controller's last published physics,
+which was still unset during the static child's first build. Both
+context forms now resolve the owning view's current policy without
+subscribing or waiting for a layout pass.
+
 ## Mixed clamping and bouncing precedence
 
 The exact :67 original ran again, and the authored pinned probes separate

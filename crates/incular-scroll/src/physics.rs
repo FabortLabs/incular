@@ -409,7 +409,8 @@ impl ScrollPhysics {
     }
 
     /// Resolves a scrollability wrapper against the host scroll behavior.
-    /// Fully explicit boundary policies keep their own choices.
+    /// Explicit policies keep their boundary and release choices, but
+    /// can still inherit the view's deferred-loading recommendation.
     #[doc(hidden)]
     #[must_use]
     pub fn resolve_with_ambient(mut self, ambient: impl FnOnce() -> Self) -> Self {
@@ -427,6 +428,8 @@ impl ScrollPhysics {
             }
             self.maintain_range |= ambient.maintain_range;
             self.inherit_boundary = false;
+        } else if self.deferred_loading_heuristic.is_none() {
+            self.deferred_loading_heuristic = ambient().deferred_loading_heuristic;
         }
         self
     }

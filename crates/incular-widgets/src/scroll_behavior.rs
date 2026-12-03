@@ -327,7 +327,9 @@ impl ScrollBehavior {
         self
     }
 
-    /// Physics for scroll views that set none of their own.
+    /// Supplies this configuration's default scroll physics. Explicit
+    /// policies can retain their own boundary and release behavior while
+    /// inheriting a deferred-loading recommendation.
     #[must_use]
     pub fn physics(mut self, physics: ScrollPhysics) -> Self {
         self.physics = Some(physics);

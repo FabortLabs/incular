@@ -45,6 +45,43 @@ class _MetricsPolicy extends ScrollPhysics {
   ) => metrics.pixels == 100 && velocity == 40;
 }
 
+class _DeferLoading extends BouncingScrollPhysics {
+  const _DeferLoading({super.parent});
+
+  @override
+  _DeferLoading applyTo(ScrollPhysics? ancestor) =>
+      _DeferLoading(parent: buildParent(ancestor));
+
+  @override
+  bool recommendDeferredLoading(
+    double velocity,
+    ScrollMetrics metrics,
+    BuildContext context,
+  ) => true;
+}
+
+class _DeferBehavior extends ScrollBehavior {
+  const _DeferBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) => const _DeferLoading();
+}
+
+class _NeverDeferClamping extends ClampingScrollPhysics {
+  const _NeverDeferClamping({super.parent});
+
+  @override
+  _NeverDeferClamping applyTo(ScrollPhysics? ancestor) =>
+      _NeverDeferClamping(parent: buildParent(ancestor));
+
+  @override
+  bool recommendDeferredLoading(
+    double velocity,
+    ScrollMetrics metrics,
+    BuildContext context,
+  ) => false;
+}
+
 void main() {
   testWidgets('composed physics retains parent hooks with local precedence', (
     tester,
@@ -121,5 +158,46 @@ void main() {
       expect(position.offset, closeTo(released + (stop ? 0 : 50), 0.001));
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('explicit clamping inherits the ambient loading decision', (
+    tester,
+  ) async {
+    final position = ScrollController();
+    addTearDown(position.dispose);
+    final samples = <bool>[];
+    Widget scene(ScrollPhysics local) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: ScrollConfiguration(
+        behavior: const _DeferBehavior(),
+        child: SingleChildScrollView(
+          controller: position,
+          physics: local,
+          child: Builder(
+            builder: (context) {
+              samples.add(
+                Scrollable.recommendDeferredLoadingForContext(context),
+              );
+              return const SizedBox(height: 1200);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(scene(const ClampingScrollPhysics()));
+    expect(samples.last, isTrue);
+    expect(
+      position.position.physics.applyBoundaryConditions(position.position, -10),
+      -10,
+    );
+    expect(
+      position.position.physics.createBallisticSimulation(
+        position.position,
+        500,
+      ),
+      isA<ClampingScrollSimulation>(),
+    );
+    await tester.pumpWidget(scene(const _NeverDeferClamping()));
+    expect(samples.last, isFalse);
   });
 }
