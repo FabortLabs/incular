@@ -7,18 +7,17 @@
 
 use std::rc::Rc;
 
-use incular_config::{Alignment, Clip, Constraints, EdgeInsets, EdgeInsetsGeometry, TextDirection};
+use incular_config::{Alignment, Clip, Constraints, EdgeInsets, EdgeInsetsGeometry};
 use incular_core::{Color, Transform as CoreTransform};
 use incular_rendering::{Border, Brush, CornerRadii};
 use smart_default::SmartDefault;
 use typed_builder::TypedBuilder;
 
-use crate::layout::ClipDelegate;
 use crate::layout::basic::{
-    Align, ClipPath, ClipRRect, ClipRect, ConstrainedBox, FractionallySizedBox, Padding, SizedBox,
+    Align, ClipRRect, ClipRect, ConstrainedBox, FractionallySizedBox, Padding, SizedBox,
 };
 use crate::{
-    AlignmentGeometry, Decoration, DecorationPosition, ShapeBorderClipper, Transform, Widget,
+    AlignmentGeometry, Decoration, DecorationPosition, Transform, Widget,
 };
 
 /// A convenience composition widget combining sizing, constraints, margin,
@@ -309,44 +308,19 @@ impl Container {
         // an inset even when its style is invisible.
         // A ShapeDecoration can provide directional insets and a
         // direction-sensitive clip path. Resolve both from the same scope.
-        if let Some(Decoration::Shape(shape)) = decoration
-            && value.clip_behavior == Clip::None
-        {
+        if let Some(Decoration::Shape(shape)) = decoration {
             let effective_padding =
                 value.padding.unwrap_or(EdgeInsetsGeometry::ZERO) + shape.shape.dimensions_geometry();
             if needs_padding(effective_padding) {
                 current = Padding::new(effective_padding, current).into();
             }
-        } else if let Some(Decoration::Shape(shape)) = decoration {
-            let shape = shape.shape.clone();
-            let padding = value.padding.unwrap_or(EdgeInsetsGeometry::ZERO);
-            let clip = value.clip_behavior;
-            current = crate::Builder::new(move |context| {
-                let direction = context.text_direction();
-                let dimensions = shape
-                    .dimensions_geometry()
-                    .resolve(direction.unwrap_or(TextDirection::Ltr));
-                let inset = padding + EdgeInsetsGeometry::from(dimensions);
-                let child = if needs_padding(inset) {
-                    Padding::new(inset, current.clone()).into()
-                } else {
-                    current.clone()
-                };
-                if clip == Clip::None {
-                    child
-                } else {
-                    ClipPath::builder()
-                        .child(child)
-                        .clip_behavior(clip)
-                        .clipper(ClipDelegate::new(ShapeBorderClipper::new(
-                            shape.clone(),
-                            direction,
-                        )))
-                        .build()
-                        .into()
-                }
-            })
-            .into();
+            if value.clip_behavior != Clip::None {
+                current = crate::painting_effects::container_shape_clip(
+                    shape.shape.clone(),
+                    value.clip_behavior,
+                    current,
+                );
+            }
         } else {
             let border_padding = match decoration {
                 Some(Decoration::Box(box_)) => {

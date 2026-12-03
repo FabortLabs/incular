@@ -22,6 +22,7 @@ use super::decoration::{
 };
 use super::geometry::BorderRadiusGeometry;
 use super::shape_borders::{CircleBorder, RoundedRectangleBorder, ShapeBorder, lerp_shape_border};
+use crate::layout::ClipDelegate;
 use crate::{
     Builder, ClipPath, ClipShape, CustomClipper, CustomPaint, LayoutBuilder,
     Positioned, Stack, Widget,
@@ -713,6 +714,40 @@ impl CustomClipper for ShapeBorderClipper {
     fn should_reclip(&self, old: &Self) -> bool {
         !Rc::ptr_eq(&self.shape, &old.shape) || self.text_direction != old.text_direction
     }
+}
+
+/// A Container's clip resolves inherited direction in the current
+/// ClipPath rather than wrapping the application content in a builder.
+struct ContainerShapeClipper(Rc<dyn ShapeBorder>);
+
+impl CustomClipper for ContainerShapeClipper {
+    fn get_clip(&self, size: Size) -> ClipShape {
+        ShapeBorderClipper::new(self.0.clone(), None).get_clip(size)
+    }
+}
+
+pub(crate) fn container_shape_clip(
+    shape: Rc<dyn ShapeBorder>,
+    behavior: Clip,
+    child: Widget,
+) -> Widget {
+    ClipPath::builder()
+        .child(child)
+        .clip_behavior(behavior)
+        .build()
+        .custom_clipper(ContainerShapeClipper(shape))
+        .into()
+}
+
+pub(crate) fn resolve_container_shape_clip(
+    clipper: &ClipDelegate,
+    direction: impl FnOnce() -> Option<TextDirection>,
+) -> Option<ClipDelegate> {
+    let scoped = clipper.downcast_ref::<ContainerShapeClipper>()?;
+    Some(ClipDelegate::new(ShapeBorderClipper::new(
+        scoped.0.clone(),
+        direction(),
+    )))
 }
 
 impl ClipPath {

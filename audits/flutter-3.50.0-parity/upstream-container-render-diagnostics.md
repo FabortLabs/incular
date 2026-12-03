@@ -129,3 +129,19 @@ the configured side of the glyph run, while the same editor, selected
 range, render identity and text-input client survive. Backspace still
 changes `draft` to `dft`. Both pinned cases and 20 focused native tests
 passed; no separate transition-specific production change was needed.
+
+### Switching between explicit box and shape clips
+
+The same mounted editor is now compared with hard clipping enabled
+throughout. The pinned box clip includes (1, 1), the stadium excludes
+it, and both contain the center. Incular previously replaced the
+editor on the first change to the stadium. Both clip delegates now
+resolve in the same ClipPath and keep the child retained, including
+its focus, layout, selection, and text-input client on all moves.
+
+With requested clipping, a real WGPU capture sees the white corner
+child under the box and sees transparent instead under the stadium.
+Moving back restores the same child. Without clipping, the white
+corner remains visible. Both pinned cases, 29 focused native tests,
+and six required WGPU tests passed. This authored coverage does not
+add an original registration.

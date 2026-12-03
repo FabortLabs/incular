@@ -237,6 +237,15 @@ fn changing_a_container_clip_corner_does_not_remount_or_leave_a_stale_clip() {
 
 #[test]
 fn live_box_and_shape_decoration_changes_never_clip_the_child_by_default() {
+    check_live_box_and_shape_decoration_changes(Clip::None);
+}
+
+#[test]
+fn live_box_and_shape_decoration_changes_keep_the_requested_clip() {
+    check_live_box_and_shape_decoration_changes(Clip::HardEdge);
+}
+
+fn check_live_box_and_shape_decoration_changes(clip: Clip) {
     use incular_config::Alignment;
     use incular_widgets::Align;
 
@@ -258,7 +267,10 @@ fn live_box_and_shape_decoration_changes_never_clip_the_child_by_default() {
             Widget::box_(Size::new(4., 4.), Color::WHITE).with_key("visible corner"),
         ));
         Widget::from(RepaintBoundary::new(
-            Container::new().decoration(decoration).child(child),
+            Container::new()
+                .decoration(decoration)
+                .clip_behavior(clip)
+                .child(child),
         ))
     };
 
@@ -279,7 +291,14 @@ fn live_box_and_shape_decoration_changes_never_clip_the_child_by_default() {
         assert_eq!((actual.width, actual.height), (100, 100));
 
         for ((x, y), expected) in [
-            ((1, 1), [255; 4]), // Child paints even outside the stadium.
+            (
+                (1, 1),
+                if use_shape && clip != Clip::None {
+                    [0; 4]
+                } else {
+                    [255; 4]
+                },
+            ),
             ((7, 1), if use_shape { [0; 4] } else { [0, 0, 255, 255] }),
             ((50, 50), [0, 0, 255, 255]),
         ] {
@@ -287,7 +306,7 @@ fn live_box_and_shape_decoration_changes_never_clip_the_child_by_default() {
             assert_eq!(
                 actual.rgba8[offset..offset + 4],
                 expected,
-                "shape={use_shape}, pixel {x},{y}"
+                "shape={use_shape}, clip={clip:?}, pixel {x},{y}"
             );
         }
     }

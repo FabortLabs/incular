@@ -59,6 +59,7 @@ pub use shape_borders::{
     lerp_outlined_border, lerp_shape_border,
 };
 pub use shape_decoration::{AlignedShapeGradient, DecoratedShapeBox, ShapeBorderClipper, ShapeDecoration};
+pub(crate) use shape_decoration::{container_shape_clip, resolve_container_shape_clip};
 
 
 // Retain the input allocation when static nullable interpolation was

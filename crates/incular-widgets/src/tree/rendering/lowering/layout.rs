@@ -319,8 +319,13 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             path: path.clone(),
             clip_behavior: *clip_behavior,
             clipper: clipper.as_ref().map(|clipper| {
-                crate::painting_effects::resolve_box_decoration_clip(clipper, || {
-                    resolve_layout_direction(None, context)
+                crate::painting_effects::resolve_container_shape_clip(clipper, || {
+                    context.depend::<TextDirection>()
+                })
+                .unwrap_or_else(|| {
+                    crate::painting_effects::resolve_box_decoration_clip(clipper, || {
+                        resolve_layout_direction(None, context)
+                    })
                 })
             }),
         },

@@ -1,9 +1,9 @@
-use incular_config::{Alignment, Constraints, EdgeInsets, TextDirection};
+use incular_config::{Alignment, Clip, Constraints, EdgeInsets, TextDirection};
 use incular_core::{
     Code, Color, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PointerPhase, Size,
 };
 use incular_platform::TextInputCommand;
-use incular_rendering::PaintCommand;
+use incular_rendering::{FillRule, PaintCommand};
 use incular_runtime::Runtime;
 use incular_text::{TextEditingController, TextSelection};
 use incular_widgets::{
@@ -13,6 +13,15 @@ use incular_widgets::{
 
 #[test]
 fn switching_between_box_and_shape_decorations_preserves_the_mounted_editor() {
+    exercise(false);
+}
+
+#[test]
+fn switching_between_explicit_box_and_shape_clips_preserves_the_mounted_editor() {
+    exercise(true);
+}
+
+fn exercise(clipped: bool) {
     let focus = FocusNode::new();
     let text = TextEditingController::with_text("draft");
     let key = "shape editor".into();
@@ -36,6 +45,7 @@ fn switching_between_box_and_shape_decorations_preserves_the_mounted_editor() {
             .height(36.)
             .padding(EdgeInsets::all(4.))
             .decoration(decoration)
+            .clip_behavior(if clipped { Clip::HardEdge } else { Clip::None })
             .child(editor);
         Directionality::new(direction, Align::new(Alignment::TOP_LEFT, container)).into()
     };
@@ -88,10 +98,23 @@ fn switching_between_box_and_shape_decorations_preserves_the_mounted_editor() {
                         | TextInputCommand::Clear { .. }
                 ))
         );
-        assert!(!display.commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::PushClipPath { .. } | PaintCommand::PushClipRRect { .. }
-        )));
+        if clipped && use_shape {
+            let path = display
+                .commands()
+                .iter()
+                .find_map(|command| match command {
+                    PaintCommand::PushClipPath { path, .. } => Some(path),
+                    _ => None,
+                })
+                .expect("the explicit stadium clip is painted");
+            assert!(!path.contains(Offset::new(1., 1.), FillRule::NonZero));
+            assert!(path.contains(Offset::new(100., 18.), FillRule::NonZero));
+        } else {
+            assert!(!display.commands().iter().any(|command| matches!(
+                command,
+                PaintCommand::PushClipPath { .. } | PaintCommand::PushClipRRect { .. }
+            )));
+        }
         runtime.tree().verify_invariants().unwrap();
     }
 
