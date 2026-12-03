@@ -84,5 +84,24 @@ callbacks execute outside the registration map borrow.
 These comparisons cover the original registered creation, creation
 callback, parameters, resize, type change and disposal outcomes. Rust
 accepts JSON values for creation parameters rather than arbitrary Dart
-objects. Global-key retentions and accessibility placement are
-independent follow-ups; browser layer interleaving is still open.
+objects. Global-key retention and accessibility placement are compared
+separately below; browser layer interleaving is still open.
+
+## Keyed identity and browser accessibility
+
+The unchanged Flutter tree-retention and semantics registrations
+(:211 and :243) passed in Chrome. In Incular's live browser fixture,
+a GlobalKey moves a registered DIV from the center (300, 250) of an
+800 × 600 viewport to the bottom right (600, 500) without changing its
+platform ID or DOM object and without repeating the creation callback.
+
+The embedded leaf appears at (600, 500), sized 200 × 100, with the exact
+registered view ID and no physical semantic child. The web projection
+links to the mounted DOM slot using ARIA ownership; the native element
+keeps its physical parent and browser placement. Chromium's computed
+accessibility tree places the registered native region under that
+virtual owner. Removing the widget clears its visible node and semantic
+projection. Flutter exposes a local zero-origin rectangle and a separate
+translation matrix in its test, whereas the Rust browser path publishes
+the resolved window-space rectangle. That representation remains a
+paired difference, not an exact Flutter transform API claim.

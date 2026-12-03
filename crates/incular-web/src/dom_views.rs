@@ -38,6 +38,10 @@ pub(crate) fn created_element(id: PlatformViewId) -> Option<HtmlElement> {
     ELEMENTS.with(|entries| entries.borrow().get(&id).cloned())
 }
 
+pub(crate) fn semantic_slot_id(id: u64) -> String {
+    format!("incular-platform-slot-{id}")
+}
+
 #[derive(Default)]
 pub(crate) struct DomViews {
     views: RefCell<HashMap<(WindowId, PlatformViewId), Rc<DomView>>>,
@@ -231,6 +235,7 @@ impl DomView {
         let slot = create("div")?;
         clip.set_attribute("style", "position:fixed;overflow:hidden;display:none;")?;
         slot.set_attribute("style", "position:absolute;")?;
+        slot.set_id(&semantic_slot_id(id.0));
         element
             .node
             .set_attribute("data-incular-platform-view", &id.0.to_string())?;

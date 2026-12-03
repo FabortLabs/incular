@@ -8722,8 +8722,8 @@ packages/flutter/test/widgets/html_element_view_test.dart	112	Create HTML view w
 packages/flutter/test/widgets/html_element_view_test.dart	146	Resize HTML view	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
 packages/flutter/test/widgets/html_element_view_test.dart	174	Change HTML view type	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
 packages/flutter/test/widgets/html_element_view_test.dart	198	Dispose HTML view	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
-packages/flutter/test/widgets/html_element_view_test.dart	211	HTML view survives widget tree change	reference-ran-incular-open	upstream-embedded-view-composition.md
-packages/flutter/test/widgets/html_element_view_test.dart	243	HtmlElementView has correct semantics	reference-ran-incular-open	upstream-embedded-view-composition.md
+packages/flutter/test/widgets/html_element_view_test.dart	211	HTML view survives widget tree change	paired-match	upstream-embedded-view-composition.md#keyed-identity-and-browser-accessibility
+packages/flutter/test/widgets/html_element_view_test.dart	243	HtmlElementView has correct semantics	paired-mismatch	upstream-embedded-view-composition.md#keyed-identity-and-browser-accessibility
 packages/flutter/test/widgets/html_element_view_test.dart	288	Create platform view from tagName	paired-mismatch	upstream-embedded-view-composition.md#public-tag-constructor
 packages/flutter/test/widgets/html_element_view_test.dart	313	Create invisible platform view	paired-mismatch	upstream-embedded-view-composition.md#public-tag-constructor
 packages/flutter/test/widgets/html_element_view_test.dart	339	onElementCreated	paired-match	upstream-embedded-view-composition.md#public-tag-constructor

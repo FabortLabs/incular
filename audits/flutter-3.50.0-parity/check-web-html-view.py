@@ -45,6 +45,11 @@ def check(browser, url):
             {"source": 'const BACKEND = "webgpu";\n' + frame.smoke.PROBE + frame.EVENT_PROBE},
             session=session,
         )
+        browser.call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 800, "height": 600, "deviceScaleFactor": 1, "mobile": False},
+            session=session,
+        )
         browser.call("Page.navigate", {"url": url}, session=session)
         frame.wait_for(browser, session, "!!window.fixture && window.readinessEvents.length === 1")
         frame.presented_pixel(browser, session)
@@ -181,6 +186,63 @@ def check(browser, url):
 
         frame.evaluate(browser, session, "window.fixture.set_html_view_mode(10)")
         frame.wait_for(browser, session, f"!{GET}")
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(14)")
+        frame.wait_for(browser, session, f"!!{GET} && window.fixture.creation_callbacks() === 10")
+        frame.evaluate(browser, session, f"window.keyed = {GET}")
+        assert frame.evaluate(browser, session, "window.keyed.getBoundingClientRect().x") == 300
+        assert frame.evaluate(browser, session, "window.keyed.getBoundingClientRect().y") == 250
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(15)")
+        frame.wait_for(browser, session, "window.keyed.getBoundingClientRect().x === 600 "
+                       "&& window.keyed.getBoundingClientRect().y === 500")
+        assert frame.evaluate(browser, session, f"{GET} === window.keyed")
+        assert frame.evaluate(browser, session, "window.fixture.creation_callbacks()") == 10
+
+        frame.evaluate(
+            browser, session,
+            "Array.from(document.querySelectorAll('button')).find("
+            "e => e.getAttribute('aria-label') === 'Enable accessibility').click()",
+        )
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(16)")
+        platform_id = frame.evaluate(browser, session, "window.keyed.dataset.incularPlatformView")
+        semantic = ("Array.from(document.querySelectorAll('[data-incular-embedded-view]'))"
+                    f".find(n => n.dataset.incularEmbeddedView === '{platform_id}')")
+        frame.wait_for(browser, session, f"!!{semantic} && {semantic}.getAttribute('aria-owns')")
+        assert frame.evaluate(
+            browser, session,
+            f"document.getElementById({semantic}.getAttribute('aria-owns')).contains(window.keyed)",
+        )
+        assert frame.evaluate(
+            browser, session,
+            f"(() => {{ const r = {semantic}.getBoundingClientRect(); "
+            "return [r.x, r.y, r.width, r.height]; })()",
+        ) == [600, 500, 200, 100]
+        assert frame.evaluate(browser, session, f"{semantic}.children.length") == 0
+        assert frame.evaluate(browser, session, "window.fixture.creation_callbacks()") == 10
+
+        browser.call("DOM.enable", session=session)
+        root = browser.call("DOM.getDocument", {"depth": 0}, session=session)["root"]["nodeId"]
+        selector = '[data-incular-embedded-view="' + platform_id + '"]'
+        virtual_node = browser.call(
+            "DOM.querySelector", {"nodeId": root, "selector": selector}, session=session
+        )["nodeId"]
+        virtual_backend = browser.call(
+            "DOM.describeNode", {"nodeId": virtual_node}, session=session
+        )["node"]["backendNodeId"]
+        browser.call("Accessibility.enable", session=session)
+        ax = browser.call("Accessibility.getFullAXTree", session=session)["nodes"]
+        by_id = {node["nodeId"]: node for node in ax}
+        region = next(node for node in ax
+                      if node.get("name", {}).get("value") == "Registered native view"
+                      and node.get("role", {}).get("value") == "region")
+        parent_chain = []
+        while parent_id := region.get("parentId"):
+            region = by_id[parent_id]
+            parent_chain.append(region.get("backendDOMNodeId"))
+        assert virtual_backend in parent_chain, parent_chain
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(10)")
+        frame.wait_for(browser, session, f"!{GET} && !{semantic}")
         assert frame.evaluate(browser, session, "window.__smoke.errors") == []
         print("Built-in tags and registered factories passed creation, resize, replacement, parameters, and disposal.")
     finally:

@@ -69,6 +69,7 @@ struct WindowSemantics {
     nodes: HashMap<u64, NodeElement>,
     roots: Vec<u64>,
     named_nodes: HashSet<u64>,
+    embedded_views: HashSet<u64>,
     aria_owners: HashSet<u64>,
 }
 
@@ -82,6 +83,7 @@ struct NodeElement {
     /// Kept so the element receives the page focus for this node.
     focus_target: bool,
     traversal_links: Option<std::sync::Arc<incular_accessibility::SemanticTraversalLinks>>,
+    platform_view_id: Option<u64>,
 }
 
 /// Starts presenting semantics for a window's canvas once enabled.
@@ -95,6 +97,7 @@ pub(crate) fn register(window: WindowId, canvas: web_sys::HtmlCanvasElement) {
                 nodes: HashMap::new(),
                 roots: Vec::new(),
                 named_nodes: HashSet::new(),
+                embedded_views: HashSet::new(),
                 aria_owners: HashSet::new(),
             },
         );
@@ -202,6 +205,7 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
         }
         for native_id in &update.removed {
             semantics.named_nodes.remove(native_id);
+            semantics.embedded_views.remove(native_id);
             if let Some(node) = semantics.nodes.remove(native_id) {
                 node.element.remove();
             }
@@ -290,7 +294,10 @@ fn place_host(host: &web_sys::HtmlElement, canvas: &web_sys::HtmlCanvasElement) 
 /// surviving node under its physical DOM parent, and express the independent
 /// reading relationship with ARIA after this update's nodes are attached.
 fn refresh_named_traversal(window: WindowId, semantics: &mut WindowSemantics) {
-    if semantics.named_nodes.is_empty() && semantics.aria_owners.is_empty() {
+    if semantics.named_nodes.is_empty()
+        && semantics.embedded_views.is_empty()
+        && semantics.aria_owners.is_empty()
+    {
         return;
     }
     let mut targets = HashMap::<&str, Option<u64>>::new();
@@ -338,6 +345,18 @@ fn refresh_named_traversal(window: WindowId, semantics: &mut WindowSemantics) {
             }
             children.push_str(&semantic_dom_id(window, child));
         }
+    }
+    for &id in &semantics.embedded_views {
+        let Some(platform_view_id) = semantics.nodes[&id].platform_view_id else {
+            continue;
+        };
+        let children = owners.entry(id).or_default();
+        if !children.is_empty() {
+            children.push(' ');
+        }
+        // Keep the live browser node inside its canvas placement slot. ARIA
+        // expresses the separate accessibility ownership and reading order.
+        children.push_str(&crate::dom_views::semantic_slot_id(platform_view_id));
     }
     for parent in semantics.aria_owners.drain() {
         if !owners.contains_key(&parent)
@@ -408,8 +427,14 @@ fn apply_node(
             ),
         );
     }
-    set_or_remove(&element, "role", role);
     let state = &semantic.state;
+    let role = role.or(state.platform_view_id.is_some().then_some("group"));
+    set_or_remove(&element, "role", role);
+    set_or_remove(
+        &element,
+        "data-incular-embedded-view",
+        state.platform_view_id.map(|id| id.to_string()).as_deref(),
+    );
     let leaf_text = node.children.is_empty() && matches!(semantic.role, Role::Text | Role::Heading);
     let text = if leaf_text {
         semantic.label.as_deref()
@@ -531,6 +556,11 @@ fn apply_node(
     } else {
         semantics.named_nodes.remove(&node.native_id);
     }
+    if state.platform_view_id.is_some() {
+        semantics.embedded_views.insert(node.native_id);
+    } else {
+        semantics.embedded_views.remove(&node.native_id);
+    }
     semantics.nodes.insert(
         node.native_id,
         NodeElement {
@@ -541,6 +571,7 @@ fn apply_node(
             actions: semantic.actions.clone(),
             focus_target: state.focused && !state.editable,
             traversal_links: state.traversal_links.clone(),
+            platform_view_id: state.platform_view_id,
         },
     );
 }

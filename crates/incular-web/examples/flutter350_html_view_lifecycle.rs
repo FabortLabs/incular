@@ -7,7 +7,8 @@ mod browser {
     use incular_runtime::{Application, Signal};
     use incular_web::{HtmlElementView, register_view_factory};
     use incular_widgets::{
-        Center, ColoredBox, Column, GestureDetector, PlatformViewHitTestBehavior, SizedBox, Widget,
+        Align, Alignment, Center, ColoredBox, Column, GestureDetector, GlobalKey,
+        PlatformViewHitTestBehavior, Semantics, SizedBox, Widget,
     };
     use serde_json::{Value, json};
     use wasm_bindgen::prelude::*;
@@ -51,6 +52,10 @@ mod browser {
                     .dyn_into::<web_sys::HtmlElement>()
                     .map_err(JsValue::from)?;
                 node.set_attribute("data-fixture-factory", name)?;
+                if name == "webview" {
+                    node.set_attribute("role", "region")?;
+                    node.set_attribute("aria-label", "Registered native view")?;
+                }
                 node.set_attribute("data-fixture-factory-id", &id.0.to_string())?;
                 let params = params.map_or_else(|| "absent".into(), Value::to_string);
                 node.set_attribute("data-fixture-params", &params)?;
@@ -76,8 +81,25 @@ mod browser {
     #[wasm_bindgen]
     pub fn start_html_view_fixture() {
         register_fixtures();
+        let retained_key = GlobalKey::new();
         let app = Application::new(move |_| {
-            let (node, width, height): (Option<Widget>, _, _) = match MODE.with(Signal::get) {
+            let mode = MODE.with(Signal::get);
+            if (14..=16).contains(&mode) {
+                let sized = SizedBox::new()
+                    .width(200.)
+                    .height(100.)
+                    .child(Widget::from(registered("webview")).with_key(retained_key));
+                if mode == 14 {
+                    return Center::new(sized).into();
+                }
+                let aligned = Align::new(Alignment::BOTTOM_RIGHT, sized);
+                return if mode == 16 {
+                    Semantics::new(aligned).container(true).into()
+                } else {
+                    aligned.into()
+                };
+            }
+            let (node, width, height): (Option<Widget>, _, _) = match mode {
                 0 => (Some(view("div").into()), 200., 100.),
                 1 => (Some(view("div").into()), 100., 50.),
                 3 => (Some(view("script").is_visible(false).into()), 200., 100.),
