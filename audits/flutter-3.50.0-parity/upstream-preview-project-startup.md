@@ -81,9 +81,9 @@ input preserves the generated files, an invalid edit retains the last
 valid registry, and dropping all factories emits an empty registry.
 The generator refuses to write through a symlinked source directory.
 
-These are partial counterparts. The caller owns the host build and
-launch; they do not assert Flutter's Dart code generation, LSP
-transport, browser startup, or launch timing.
+For most remaining calls these are partial counterparts. The caller
+owns the host build and launch. The compiled-host comparison below
+covers the exact CWD and explicitly selected LSP registrations.
 
 The exact upstream supplied-directory LSP registration (line 853)
 passed against the pinned checkout. The same focused run reached the
@@ -113,3 +113,28 @@ lock permits reseeding, and linked locks are not followed.
 The selected native project and source-scaffold tests and the compiled
 smoke pass. No further Flutter registration is counted from this
 authored case alone.
+
+The unchanged pinned :793 and :853 both passed after restoring the
+SDK packages and the previewer's Pub dependencies. They verify
+generated Dart source and a single launch-timing event with a stubbed
+device. The real native generated hosts compile and mount the correct
+factory for the same two project selections. Incular's preparer does
+not emit Flutter's launch-timing event or implement its LSP transport.
+Both are paired differences, not end-to-end browser-launch matches.
+
+### Preserve local SDK feature selections
+
+A local workspace crate with the same name as a host dependency used
+to replace its entire manifest entry. A browser host could lose
+`default-features = false` and its explicitly requested web feature.
+The dependency writer now changes the source to the local path without
+discarding the template's directly declared feature options or version.
+A same-key alias for a different package fails before replacing the
+existing manifest.
+
+The regression compiles and runs a generated Cargo host with a
+local SDK that exposes a function only if the web feature is enabled
+and the desktop default is disabled. A second real path dependency
+also resolves and executes. The exact native dependency, project,
+and scaffold targets passed 16 checks, plus the actual two-host smoke.
+This is not a browser renderer test.

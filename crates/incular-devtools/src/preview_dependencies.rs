@@ -30,6 +30,17 @@ pub enum PreviewDependenciesError {
     /// Two different local packages claimed the same Cargo name.
     #[error("multiple preview packages are named {0}")]
     DuplicatePackage(String),
+    /// A generated local package collided with a differently named dependency.
+    #[error("preview dependency {name} is already an alias for {package}")]
+    ConflictingDependencyAlias {
+        /// The dependency key the local package would take.
+        name: String,
+        /// The different package named by the existing template.
+        package: String,
+    },
+    /// The template used an unsupported Cargo dependency value.
+    #[error("preview dependency {0} must be a version or dependency table")]
+    InvalidDependency(String),
     /// A package directory could not be encoded in a Cargo manifest.
     #[error("preview package path is not UTF-8: {0}")]
     NonUtf8Path(PathBuf),
@@ -55,6 +66,47 @@ fn section<'a>(
         .or_insert_with(|| Value::Table(Table::new()))
         .as_table_mut()
         .ok_or(PreviewDependenciesError::InvalidSection(name))
+}
+
+fn local_dependency(
+    name: &str,
+    path: String,
+    existing: Option<Value>,
+) -> Result<Value, PreviewDependenciesError> {
+    let mut dependency = match existing {
+        Some(Value::Table(table)) => table,
+        Some(Value::String(version)) => {
+            Table::from_iter([("version".to_owned(), Value::String(version))])
+        }
+        Some(_) => return Err(PreviewDependenciesError::InvalidDependency(name.to_owned())),
+        None => Table::new(),
+    };
+    if let Some(package) = dependency.get("package") {
+        let package = package
+            .as_str()
+            .ok_or_else(|| PreviewDependenciesError::InvalidDependency(name.to_owned()))?;
+        if package != name {
+            return Err(PreviewDependenciesError::ConflictingDependencyAlias {
+                name: name.to_owned(),
+                package: package.to_owned(),
+            });
+        }
+    }
+    // Select the local package without discarding intentional host feature
+    // settings, version constraints or other non-source dependency options.
+    for selector in [
+        "git",
+        "branch",
+        "tag",
+        "rev",
+        "registry",
+        "registry-index",
+        "workspace",
+    ] {
+        dependency.remove(selector);
+    }
+    dependency.insert("path".to_owned(), Value::String(path));
+    Ok(Value::Table(dependency))
 }
 
 /// Builds a scaffold from its unmodified host template. Each named local
@@ -101,16 +153,18 @@ pub(crate) fn write_from_template<'a>(
     }
 
     let mut scaffold = parse(template, output)?;
-    let declarations = packages
-        .into_iter()
-        .map(|(name, path)| {
-            let dependency =
-                Value::Table(Table::from_iter([("path".to_owned(), Value::String(path))]));
-            (name, dependency)
-        })
-        .collect::<Table>();
-    section(&mut scaffold, "dependencies")?.extend(declarations.clone());
-    section(section(&mut scaffold, "patch")?, "crates-io")?.extend(declarations);
+    let dependencies = section(&mut scaffold, "dependencies")?;
+    let mut patches = Table::new();
+    for (name, path) in packages {
+        let existing = dependencies.remove(&name);
+        let dependency = local_dependency(&name, path.clone(), existing)?;
+        dependencies.insert(name.clone(), dependency);
+        patches.insert(
+            name,
+            Value::Table(Table::from_iter([("path".to_owned(), Value::String(path))])),
+        );
+    }
+    section(section(&mut scaffold, "patch")?, "crates-io")?.extend(patches);
     let body = toml::to_string(&scaffold)?;
 
     let directory = output.parent().ok_or_else(|| {
