@@ -91,13 +91,16 @@ watcher tests passed.
 
 ### Compiled generated Cargo hosts
 
-The focused native smoke creates two separate Cargo applications with
-custom library names and source paths. The generated current-directory
-and explicitly selected hosts each compile and run with real Incular
-widgets. The generated registry invokes the right project's factory and
-the mounted gallery emits the expected colored drawing in the frame.
-This is a headless host comparison, not a browser launcher or a string
-inspection in place of running the generated code.
+The focused native smoke starts four real Cargo hosts: a standalone
+project selected from the current directory, a different project selected
+explicitly, an empty project, and a workspace selected from its member.
+They start without the project's `target` or `.widget_preview` directory
+and leave the project's `target` absent. A host launched from a member
+uses only the root scaffold. Generated registries invoke the selected
+project's real factory and paint the expected color. With no factories,
+the mounted gallery paints glyphs and exposes a single “No previews
+detected” label and a documentation link in its accessibility tree.
+These are headless hosts, not browser launcher tests.
 
 A first build previously had to resolve the host from scratch even when
 the project had pinned dependencies. In this environment that failed on a
@@ -108,8 +111,10 @@ overwrites the host's lock or edits the project lock. Deleting the host
 lock permits reseeding, and linked locks are not followed.
 
 The selected native project and source-scaffold tests and the compiled
-smoke pass. No further Flutter registration is counted from this
-authored case alone.
+smoke passed. The unchanged pinned cold start without `.dart_tool`
+(:554) passed too. This is a paired difference: the Incular host starts
+without a previous project build and handles an empty registry, but
+its preparer does not run Flutter's CLI or emit its launch-timing event.
 
 The unchanged pinned :793 and :853 both passed after restoring the
 SDK packages and the previewer's Pub dependencies. They verify

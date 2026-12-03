@@ -12,6 +12,7 @@ use incular::{
     core::{Color, Size},
     rendering::PaintCommand,
     runtime::Runtime,
+    semantics::Role,
     widget_previews::PreviewGallery,
     widgets::Directionality,
 };
@@ -19,22 +20,35 @@ use incular::{
 fn main() {
     let mut args = std::env::args().skip(1);
     let title = args.next().unwrap();
-    let ink = args.next().unwrap().parse::<u8>().unwrap();
-    let [only] = generated_previews::PREVIEWS else {
-        panic!("expected exactly one generated preview");
+    let ink = args.next().map(|ink| ink.parse::<u8>().unwrap());
+    let entries = match (ink, generated_previews::PREVIEWS) {
+        (Some(_), [only]) => {
+            let entry = only.gallery_entry();
+            assert_eq!(entry.preview.name(), Some(title.as_str()));
+            assert!(only.source_uri.starts_with("file://"));
+            assert!(only.line > 0 && only.column > 0);
+            vec![entry]
+        }
+        (None, []) => Vec::new(),
+        _ => panic!("unexpected generated preview count"),
     };
-    let gallery_entry = only.gallery_entry();
-    assert_eq!(gallery_entry.preview.name(), Some(title.as_str()));
-    assert!(only.source_uri.starts_with("file://"));
-    assert!(only.line > 0 && only.column > 0);
-    let gallery = PreviewGallery::new([gallery_entry], "https://example.invalid/preview");
+    const DOCS: &str = "https://flutter.dev/to/widget-previews";
+    let gallery = PreviewGallery::new(entries, DOCS);
     let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, gallery).into()).unwrap();
+    runtime.set_platform_semantics_enabled(true);
     let (picture, _) = runtime
-        .run_frame(Constraints::tight(Size::new(240., 160.)))
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
-    assert_eq!(picture.commands().iter().filter(|command| matches!(
-        command, PaintCommand::Rect { color, .. } if *color == Color::rgba(ink, 9, 15, 255)
-    )).count(), 1);
+    if let Some(ink) = ink {
+        assert_eq!(picture.commands().iter().filter(|command| matches!(
+            command, PaintCommand::Rect { color, .. } if *color == Color::rgba(ink, 9, 15, 255)
+        )).count(), 1);
+    } else {
+        let semantics = runtime.tree().semantics();
+        assert_eq!(semantics.iter().filter(|(_, node)| node.label.as_deref() == Some(title.as_str())).count(), 1);
+        assert!(semantics.iter().any(|(_, node)| node.role == Role::Link && node.label.as_deref() == Some(DOCS)));
+        assert!(picture.commands().iter().any(|command| matches!(command, PaintCommand::GlyphRun { .. })));
+    }
     println!("preview painted: {title}");
 }
 "#;
@@ -91,11 +105,14 @@ fn cargo(host: &Path, target: &Path, args: &[&str]) -> String {
 }
 
 #[test]
-#[ignore = "runs two disposable real Cargo preview hosts"]
-fn cwd_and_explicit_projects_compile_and_mount_their_own_preview() {
+#[ignore = "runs disposable real Cargo preview hosts"]
+fn cold_projects_compile_and_mount_their_own_preview_or_empty_gallery() {
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path().join("default");
     let selected = temp.path().join("selected project");
+    let empty = temp.path().join("empty project");
+    let workspace = temp.path().join("workspace");
+    let member = workspace.join("my_app");
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -124,7 +141,21 @@ fn cwd_and_explicit_projects_compile_and_mount_their_own_preview() {
         "From explicit project",
         113,
     );
-    for project in [&cwd, &selected] {
+    make_project(&empty, &framework, "empty-preview", "Unused", 0);
+    put(&empty, "custom/cards.rs", "pub fn ordinary_function() {}\n");
+    put(
+        &workspace,
+        "Cargo.toml",
+        "[workspace]\nmembers=['my_app']\nresolver='3'\n",
+    );
+    make_project(
+        &member,
+        &framework,
+        "member-preview",
+        "From workspace member",
+        127,
+    );
+    for project in [&cwd, &selected, &empty, &workspace] {
         fs::copy(repository.join("Cargo.lock"), project.join("Cargo.lock")).unwrap();
     }
     let manifest = format!(
@@ -136,15 +167,33 @@ fn cwd_and_explicit_projects_compile_and_mount_their_own_preview() {
         toml_path(&framework),
         toml_path(&repository.join("vendor/parley_engine"))
     );
-    for (args, title, color) in [
-        (vec![], "From current directory", "71"),
-        (vec![selected.clone()], "From explicit project", "113"),
+    for (invocation, args, expected_root, title, color) in [
+        (&cwd, vec![], &cwd, "From current directory", Some("71")),
+        (
+            &cwd,
+            vec![selected.clone()],
+            &selected,
+            "From explicit project",
+            Some("113"),
+        ),
+        (&empty, vec![], &empty, "No previews detected", None),
+        (
+            &member,
+            vec![],
+            &workspace,
+            "From workspace member",
+            Some("127"),
+        ),
     ] {
-        let project = PreviewProject::locate(&cwd, &args).unwrap();
+        let project = PreviewProject::locate(invocation, &args).unwrap();
+        let project_dir = project.root_manifest().parent().unwrap();
+        assert_eq!(project_dir, expected_root.canonicalize().unwrap());
+        assert!(!project.scaffold_path().exists());
+        assert!(!project_dir.join("target").exists());
         let prepared = project
             .prepare_source_scaffold("compiled-fixture", &manifest)
             .unwrap();
-        assert_eq!(prepared.preview_count, 1);
+        assert_eq!(prepared.preview_count, usize::from(color.is_some()));
         let scaffold = project.scaffold_path();
         put(&scaffold, "src/main.rs", HOST_MAIN);
         assert_eq!(
@@ -154,20 +203,22 @@ fn cwd_and_explicit_projects_compile_and_mount_their_own_preview() {
         // Add the new local packages while keeping the seeded dependency versions.
         cargo(&scaffold, &target, &["update", "--workspace", "--offline"]);
         eprintln!("Compiling {title}");
-        let output = cargo(
-            &scaffold,
-            &target,
-            &[
-                "run",
-                "--quiet",
-                "--locked",
-                "--offline",
-                "-j1",
-                "--",
-                title,
-                color,
-            ],
-        );
+        let mut run_args = vec![
+            "run",
+            "--quiet",
+            "--locked",
+            "--offline",
+            "-j1",
+            "--",
+            title,
+        ];
+        run_args.extend(color);
+        let output = cargo(&scaffold, &target, &run_args);
         assert_eq!(output.trim(), format!("preview painted: {title}"));
+        assert!(
+            !project_dir.join("target").exists(),
+            "the native app's build directory is not needed"
+        );
     }
+    assert!(!member.join(".widget_preview").exists());
 }
