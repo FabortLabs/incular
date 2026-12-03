@@ -503,6 +503,7 @@ struct ManagerState {
     retry_pending: bool,
     persist_migrated_snapshot: bool,
     active_scope_paths: HashSet<String>,
+    mounted_namespaces: BTreeMap<String, usize>,
     /// Optional process-local diagnostics, never part of the snapshot.
     scope_debug_owners: BTreeMap<String, String>,
     pending_scope_handoffs: BTreeMap<String, usize>,
@@ -674,6 +675,7 @@ impl RestorationManager {
                     retry_pending: false,
                     persist_migrated_snapshot: migrated,
                     active_scope_paths: HashSet::new(),
+                    mounted_namespaces: BTreeMap::new(),
                     scope_debug_owners: BTreeMap::new(),
                     pending_scope_handoffs: BTreeMap::new(),
                     handoff_epoch: 0,
@@ -1123,6 +1125,53 @@ impl RestorationManager {
             lines.push(format!("  {scope}/ ({values} values)"));
         }
         lines.join("\n")
+    }
+}
+
+/// Guard for an implicitly mounted RootRestorationScope. Ordinary tree
+/// teardown leaves saved state intact. Only a move can retire an unused
+/// empty marker; existing values, other mounts and explicit claims win.
+struct MountedNamespace {
+    manager: Weak<RestorationManagerInner>,
+    path: String,
+    retire_empty: bool,
+}
+
+impl incular_core::RestorationNamespaceLease for MountedNamespace {
+    fn retire_empty(mut self: Box<Self>) {
+        self.retire_empty = true;
+    }
+}
+
+impl Drop for MountedNamespace {
+    fn drop(&mut self) {
+        let Some(inner) = self.manager.upgrade() else {
+            return;
+        };
+        let mut state = inner.state.borrow_mut();
+        decrement_scope(&mut state.mounted_namespaces, &self.path);
+        if !self.retire_empty
+            || state.mounted_namespaces.contains_key(&self.path)
+            || state.active_scope_paths.contains(&self.path)
+            || state.pending_scope_handoffs.contains_key(&self.path)
+            || state.scope_counts.get(&self.path) != Some(&1)
+        {
+            return;
+        }
+        let prefix = format!("{}/", self.path);
+        if state
+            .scope_counts
+            .range(prefix.clone()..)
+            .next()
+            .is_some_and(|(scope, _)| scope.starts_with(&prefix))
+            || !state.snapshot.claimed_scopes.remove(&self.path)
+        {
+            return;
+        }
+        decrement_scope(&mut state.scope_counts, &self.path);
+        refresh_counts(&mut state);
+        drop(state);
+        RestorationManager { inner }.mark_dirty();
     }
 }
 
@@ -1858,6 +1907,29 @@ impl RestorationBackend for RestorationManager {
 
     fn remember_scope(&self, path: &[RestorationKey]) {
         self.remember_encoded_scope(&encode_path(path));
+    }
+
+    fn mount_namespace(
+        &self,
+        path: &[RestorationKey],
+    ) -> Option<Box<dyn incular_core::RestorationNamespaceLease>> {
+        let path = encode_path(path);
+        if path.is_empty() {
+            return None;
+        }
+        self.remember_encoded_scope(&path);
+        *self
+            .inner
+            .state
+            .borrow_mut()
+            .mounted_namespaces
+            .entry(path.clone())
+            .or_default() += 1;
+        Some(Box::new(MountedNamespace {
+            manager: Rc::downgrade(&self.inner),
+            path,
+            retire_empty: false,
+        }))
     }
 
     fn remove_scope(&self, path: &[RestorationKey]) -> usize {

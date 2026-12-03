@@ -539,3 +539,138 @@ fn a_mounted_root_persists_its_empty_scope_only_after_choosing_a_backend() {
         assert_eq!(store.handle.diagnostics().save_requests, saves);
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OldNamespace {
+    Empty,
+    NestedValue,
+    ExplicitClaim,
+    OtherMount,
+}
+
+#[test]
+fn moving_a_live_root_retires_its_old_bucket_after_the_fallback_is_ready() {
+    move_live_root(OldNamespace::Empty);
+}
+
+#[test]
+fn moving_a_root_keeps_persisted_values_and_other_live_owners() {
+    for protection in [
+        OldNamespace::NestedValue,
+        OldNamespace::ExplicitClaim,
+        OldNamespace::OtherMount,
+    ] {
+        move_live_root(protection);
+    }
+}
+
+fn move_live_root(protection: OldNamespace) {
+    use incular_core::ValueNotifier;
+    use incular_runtime::Runtime;
+    use incular_widgets::{
+        Directionality, GlobalKey, RootRestorationScope, RootRestorationState, SizedBox, Stack,
+        Text, TextDirection, UnmanagedRestorationScope,
+    };
+
+    let mut ambient = Fixture::new();
+    let mut fallback = Fixture::new();
+    let ambient_parent = ambient.root.child(key("enclosing"));
+    let old = ambient_parent.child(key("root-child"));
+    if protection == OldNamespace::NestedValue {
+        old.child(key("nested")).set_json(&key("value"), json!(27));
+    }
+    let _explicit = (protection == OldNamespace::ExplicitClaim)
+        .then(|| ambient.handle.claim_scope(&old).unwrap());
+    let _other_mount = (protection == OldNamespace::OtherMount).then(|| {
+        let mut runtime = Runtime::new(
+            RootRestorationScope::with_scope(
+                ambient_parent.clone(),
+                "root-child",
+                SizedBox::shrink(),
+            )
+            .into(),
+        )
+        .unwrap();
+        runtime.run_frame(Constraints::tight(Size::new(100., 100.))).unwrap();
+        runtime
+    });
+    let source = ValueNotifier::new(RootRestorationState::Pending);
+    let root_key = GlobalKey::new();
+    let child_key = GlobalKey::new();
+    let build = |inside_scope| {
+        let child = Widget::from(Text::new("Hello")).with_key(child_key);
+        let root = Widget::from(
+            RootRestorationScope::new("root-child", child).root_state(source.clone()),
+        )
+        .with_key(root_key);
+        let (enclosed, outside): (Widget, Widget) = if inside_scope {
+            (root, SizedBox::shrink().into())
+        } else {
+            (SizedBox::shrink().into(), root)
+        };
+        Directionality::new(
+            TextDirection::Ltr,
+            Stack::new([
+                UnmanagedRestorationScope::with_scope(
+                    ambient_parent.clone(),
+                    enclosed,
+                ).into(),
+                outside,
+            ]),
+        )
+        .into()
+    };
+    let bounds = Constraints::tight(Size::new(100., 100.));
+    let mut runtime = Runtime::new(build(true)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert!(!source.has_listeners());
+    let original = runtime.tree().element_with_key(&child_key.into()).unwrap();
+    ambient.handle.flush();
+    ambient.drain_save();
+    assert!(ambient.saved_scope("application/enclosing/root-child"));
+
+    runtime.schedule_update(root, build(false)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert!(source.has_listeners());
+    assert_eq!(
+        runtime.tree().element_with_key(&child_key.into()),
+        Some(original)
+    );
+    assert!(!fallback.saved_scope("application/root-child"));
+
+    source.set_value(RootRestorationState::Ready(Some(fallback.root.clone())));
+    runtime.run_frame(bounds).unwrap();
+    for fixture in [&mut ambient, &mut fallback] {
+        fixture.handle.flush();
+        fixture.drain_save();
+    }
+    assert!(fallback.saved_scope("application/root-child"));
+    assert_eq!(
+        runtime.tree().element_with_key(&child_key.into()),
+        Some(original)
+    );
+    assert_eq!(
+        ambient.saved_scope("application/enclosing/root-child"),
+        protection != OldNamespace::Empty
+    );
+    if protection == OldNamespace::NestedValue {
+        assert_eq!(
+            ambient.saved_state("application/enclosing/root-child/nested/value"),
+            Some(json!(27))
+        );
+    }
+
+    runtime.schedule_update(root, build(true)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    for fixture in [&mut ambient, &mut fallback] {
+        fixture.handle.flush();
+        fixture.drain_save();
+    }
+    assert!(ambient.saved_scope("application/enclosing/root-child"));
+    assert!(!fallback.saved_scope("application/root-child"));
+    assert_eq!(
+        runtime.tree().element_with_key(&child_key.into()),
+        Some(original)
+    );
+}

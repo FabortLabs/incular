@@ -104,7 +104,7 @@ pub use math::{InvalidClampBounds, clamp_double, try_clamp_double};
 pub use merged_listenable::{MergedListenable, MergedSubscription};
 pub use observer_list::{HashedObserverList, ObserverList};
 pub use persistent_hash_map::PersistentHashMap;
-pub use restoration::{RestorationBackend, RestorationKey, RestorationKeyError, RestorationScope};
+pub use restoration::{RestorationBackend, RestorationKey, RestorationKeyError, RestorationNamespaceLease, RestorationScope};
 pub use stack_diagnostics::{
     debug_print_current_stack,
     DiagnosticStack, RepetitiveStackFrameFilter, StackFilter, StackFrameOrigin, StackFramePattern,

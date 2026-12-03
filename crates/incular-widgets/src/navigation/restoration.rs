@@ -6,7 +6,10 @@ use std::{
 };
 
 use crate::{BuildContext, SizedBox, Widget, tree::RetainedState};
-use incular_core::{RestorationKey, RestorationScope as CoreRestorationScope, ValueNotifier};
+use incular_core::{
+    RestorationKey, RestorationNamespaceLease, RestorationScope as CoreRestorationScope,
+    ValueNotifier,
+};
 
 #[derive(Clone)]
 pub(crate) struct RestorationEnvironment(ScopeSource);
@@ -178,6 +181,38 @@ enum RootScopeSource {
 struct MountedRootScope {
     has_presented_child: Cell<bool>,
     first_frame: RefCell<Option<crate::internal::FirstFrameHold>>,
+    namespace: RefCell<Option<RootNamespace>>,
+}
+
+struct RootNamespace {
+    scope: CoreRestorationScope,
+    lease: Option<Box<dyn RestorationNamespaceLease>>,
+}
+
+impl MountedRootScope {
+    fn update_namespace(&self, scope: Option<&CoreRestorationScope>) {
+        let Some(scope) = scope else {
+            self.namespace.take();
+            return;
+        };
+        if self
+            .namespace
+            .borrow()
+            .as_ref()
+            .is_some_and(|old| old.scope.same_location(scope))
+        {
+            return;
+        }
+        let old = self.namespace.replace(Some(RootNamespace {
+            scope: scope.clone(),
+            lease: scope.mount_namespace(),
+        }));
+        if let Some(old) = old
+            && let Some(lease) = old.lease
+        {
+            lease.retire_empty();
+        }
+    }
 }
 
 impl RetainedState for MountedRootScope {
@@ -185,6 +220,7 @@ impl RetainedState for MountedRootScope {
 
     fn dispose(&self) {
         self.first_frame.take();
+        self.namespace.take();
     }
 
     fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
@@ -327,9 +363,9 @@ impl From<RootRestorationScope> for Widget {
                     }
                     RootRestorationState::Ready(root) => {
                         state.first_frame.take();
-                        root.zip(key.as_ref())
-                            .map(|(root, key)| root.child(key.clone()))
-                            .inspect(CoreRestorationScope::remember_scope)
+                        let scope = root.zip(key.as_ref()).map(|(root, key)| root.child(key.clone()));
+                        state.update_namespace(scope.as_ref());
+                        scope
                     }
                 };
                 state.has_presented_child.set(true);

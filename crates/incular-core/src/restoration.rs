@@ -96,6 +96,14 @@ pub enum RestorationKeyError {
     ContainsNul,
 }
 
+/// Optional mount lease for a backend that tracks empty namespaces.
+#[doc(hidden)]
+pub trait RestorationNamespaceLease {
+    /// Releases a moved mount and retires only an unused empty namespace.
+    /// Dropping a lease normally never deletes persisted state.
+    fn retire_empty(self: Box<Self>);
+}
+
 /// Raw JSON storage implemented by the runtime's restoration manager.
 ///
 /// Implementations are UI-thread-affine by design. They update in-memory
@@ -115,6 +123,14 @@ pub trait RestorationBackend {
     /// Records the namespace of a mounted scope even when it stores no
     /// values. A value-only backend may leave this unimplemented.
     fn remember_scope(&self, _path: &[RestorationKey]) {}
+
+    /// Records a mounted namespace and optionally guards it against
+    /// retirement by another mount. Value-only backends need no lease.
+    #[doc(hidden)]
+    fn mount_namespace(&self, path: &[RestorationKey]) -> Option<Box<dyn RestorationNamespaceLease>> {
+        self.remember_scope(path);
+        None
+    }
 
     /// Removes stored descendant values under this fully-qualified scope.
     /// Backends without subtree support may leave this unimplemented.
@@ -262,6 +278,11 @@ impl RestorationScope {
     #[doc(hidden)]
     pub fn remember_scope(&self) {
         self.backend.remember_scope(&self.path);
+    }
+
+    #[doc(hidden)]
+    pub fn mount_namespace(&self) -> Option<Box<dyn RestorationNamespaceLease>> {
+        self.backend.mount_namespace(&self.path)
     }
 
     /// Clears all stored values rooted in this scope and leaves siblings intact.
