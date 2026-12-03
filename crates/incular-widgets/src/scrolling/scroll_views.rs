@@ -2245,9 +2245,15 @@ impl PageController {
         viewport: f32,
         fraction: f32,
     ) -> Option<usize> {
-        let page = incular_scroll::page_for_pixels(pixels.clamp(0., max), viewport, fraction)
-            .round()
-            .max(0.) as usize;
+        let page = page_from_notification(
+            incular_scroll::ScrollMetrics {
+                pixels,
+                max_scroll_extent: max,
+                viewport_dimension: viewport,
+                ..Default::default()
+            },
+            fraction,
+        );
         if page == self.last_reported_page.get() {
             return None;
         }
@@ -2772,14 +2778,7 @@ fn build_mounted_page_view(
                 && notification.kind == incular_scroll::ScrollNotificationType::Update
                 && notification.metrics.viewport_dimension > 0.
             {
-                let metrics = notification.metrics;
-                let page = incular_scroll::page_for_pixels(
-                    metrics.pixels.clamp(0., metrics.max_scroll_extent),
-                    metrics.viewport_dimension,
-                    fraction,
-                )
-                .round()
-                .max(0.) as usize;
+                let page = page_from_notification(notification.metrics, fraction);
                 if state.last_reported_page.replace(page) != page {
                     callback(page);
                 }
@@ -2788,6 +2787,16 @@ fn build_mounted_page_view(
         }) as Rc<dyn Fn(ScrollNotification) -> bool>
     });
     Widget::notification_listener(listener, view)
+}
+
+// Flutter rounds the notification's raw page, not the centered page
+// returned by PageController for an oversized viewport fraction.
+fn page_from_notification(metrics: incular_scroll::ScrollMetrics, fraction: f32) -> usize {
+    metrics
+        .page_metrics()
+        .unwrap_or_else(|| incular_scroll::PageMetrics::new(metrics, fraction))
+        .page()
+        .round() as usize
 }
 
 fn page_view_widget(value: PageView, controller: ScrollController) -> Widget {

@@ -356,3 +356,40 @@ fn mounted_page_view_composes_snapping_over_explicit_or_ambient_custom_physics()
         }
     }
 }
+
+#[test]
+fn mounted_page_change_uses_notification_metrics_not_the_centered_controller_page() {
+    for (fraction, offsets, expected_pages) in [
+        (2.0, [90., 110., 90.], [0.2, 0.3, 0.2]),
+        (1.0, [49., 50., 49.], [0.49, 0.5, 0.49]),
+    ] {
+        let page = PageController::new().with_viewport_fraction(fraction);
+        let reports = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let captured = reports.clone();
+        let view = PageView::new(numbered(5))
+            .controller(page.clone())
+            .page_snapping(false)
+            .on_page_changed(move |index| captured.borrow_mut().push(index));
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+            .unwrap();
+        let bounds = Constraints::tight(Size::new(100., 100.));
+        tree.layout(bounds).unwrap();
+        assert_eq!(page.offset(), if fraction == 2.0 { 50. } else { 0. });
+        assert!(reports.borrow().is_empty());
+        for ((offset, expected), expected_reports) in offsets
+            .into_iter()
+            .zip(expected_pages)
+            .zip([&[][..], &[1][..], &[1, 0][..]])
+        {
+            assert!(page.jump_to(offset));
+            tree.layout(bounds).unwrap();
+            assert!((page.page().unwrap() - expected).abs() < 0.0001);
+            assert_eq!(
+                reports.borrow().as_slice(),
+                expected_reports,
+                "fraction={fraction}",
+            );
+        }
+    }
+}

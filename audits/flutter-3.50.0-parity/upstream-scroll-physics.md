@@ -126,6 +126,15 @@ publish its page. The first layout shows page 3 at 2400 px in
 both engines. Three authored pinned tests and 31 focused native
 tests passed; these are separate from the upstream count.
 
+The mounted callback also follows the raw `PageMetrics.page` from the
+scroll notification, not the centered value read from `PageController`.
+At viewport width 100 and fraction 2, jumps 90 → 110 → 90 keep
+controller pages 0.20 → 0.30 → 0.20, but the callback emits pages 1 and 0.
+The default fraction-1 control emits the same callback sequence
+at 49 → 50 → 49. Previously the oversized case emitted nothing.
+Position reads, storage, and snapping still use their own geometry.
+This authored comparison does not add an upstream registration.
+
 ## Mixed clamping and bouncing precedence
 
 The exact :67 original ran again, and the authored pinned probes separate
