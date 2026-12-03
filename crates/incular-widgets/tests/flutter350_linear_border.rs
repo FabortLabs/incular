@@ -274,3 +274,70 @@ fn linear_border_diagnostics_list_only_current_sides_and_keep_zero_lengths() {
         ),
     );
 }
+
+#[test]
+fn linear_shape_padding_follows_live_direction_without_remounting_the_child() {
+    use incular_config::Constraints;
+    use incular_widgets::{
+        Container, Directionality, ShapeDecoration, Widget, internal::WidgetTree,
+    };
+
+    let border = LinearBorder::start(
+        BorderSide::solid(Color::BLACK, 8.),
+        LinearBorderEdge::default(),
+    )
+    .copy_with(None, None, None, Some(LinearBorderEdge::default()), None);
+    let decoration = ShapeDecoration::new(border);
+    let body = Widget::from(
+        Container::new()
+            .width(100.)
+            .height(60.)
+            .decoration(decoration)
+            .child(Widget::box_(Size::new(13., 7.), Color::WHITE).with_key("linear body")),
+    )
+    .with_key("bordered box");
+    let scene = |direction| Directionality::new(direction, body.clone()).into();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(TextDirection::Ltr)).unwrap();
+    let mut retained = None;
+    for (direction, x) in [
+        (TextDirection::Ltr, 8.),
+        (TextDirection::Rtl, 0.),
+        (TextDirection::Ltr, 8.),
+    ] {
+        tree.update(root, scene(direction)).unwrap();
+        tree.layout(Constraints::at_most(400., 400.)).unwrap();
+        let child = tree.element_with_key(&"linear body".into()).unwrap();
+        let host = tree.element_with_key(&"bordered box".into()).unwrap();
+        let render = tree.render_id(child).unwrap();
+        assert_eq!(render, *retained.get_or_insert(render));
+        let child = tree.element_bounds(child).unwrap();
+        let host = tree.element_bounds(host).unwrap();
+        assert_eq!(host.size, Size::new(100., 60.));
+        assert_eq!(child.size, Size::new(92., 52.));
+        assert_eq!(
+            child.origin - host.origin,
+            Offset::new(x, 8.),
+            "{direction:?}"
+        );
+        let paint = tree.paint();
+        let covered = |point| {
+            paint.commands().iter().any(|command| {
+                matches!(command, PaintCommand::FillPath {
+                    path, brush: Brush::Solid(Color::BLACK), fill_rule, ..
+                } if path.contains(point, *fill_rule))
+            })
+        };
+        let (start, end) = if direction == TextDirection::Ltr {
+            (4., 96.)
+        } else {
+            (96., 4.)
+        };
+        assert!(covered(Offset::new(start, 30.)), "{direction:?} start");
+        assert!(!covered(Offset::new(end, 30.)), "{direction:?} end");
+        assert!(
+            covered(Offset::new(50., 4.)),
+            "{direction:?} top stays physical"
+        );
+    }
+}

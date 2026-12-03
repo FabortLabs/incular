@@ -33,3 +33,21 @@ bottom in Flutter's order. It uses the same BorderSide diagnostic string as
 other outlines. All nine focused LinearBorder tests passed, including
 existing RTL geometry, zero-width hairline and no-ink checks. Four nearby
 Stadium morph tests remained green. The original skips browser builds.
+
+## Directional layout follows the painted start edge
+
+A mounted 100 × 60 Container uses a black LinearBorder with an 8 px
+start edge and an 8 px top edge. The pinned authored Flutter test
+changes LTR → RTL → LTR without remounting the child. It measures a
+92 × 52 child, with origins (8, 8) → (0, 8) → (8, 8) relative to the
+container. Flutter's unresolved insets move only the start side.
+
+Native formerly painted the start edge on the right in RTL but left
+an 8 px gap on the left and let the child overlap the painted edge.
+The border now returns unresolved directional geometry rather than
+a prematurely resolved left inset. The mounted native test also
+checks the actual black outline paths: they cover the active start
+side, never cover the opposite side, and keep the top edge at the
+same position. Child geometry and identity match the pin. The
+authored reference and 21 focused native tests passed; no new
+upstream registration is counted.

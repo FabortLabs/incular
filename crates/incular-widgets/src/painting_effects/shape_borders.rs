@@ -2800,12 +2800,14 @@ impl ShapeBorder for LinearBorder {
         Some(Rc::new(self.scale(factor)))
     }
 
-    fn dimensions(&self, direction: Option<TextDirection>) -> EdgeInsets {
+    fn dimensions_geometry(&self) -> EdgeInsetsGeometry {
         let [start, top, end, bottom] = self.insets();
-        match direction.unwrap_or(TextDirection::Ltr) {
-            TextDirection::Ltr => EdgeInsets::only(start, top, end, bottom),
-            TextDirection::Rtl => EdgeInsets::only(end, top, start, bottom),
-        }
+        EdgeInsetsGeometry::directional(start, top, end, bottom)
+    }
+
+    fn dimensions(&self, direction: Option<TextDirection>) -> EdgeInsets {
+        self.dimensions_geometry()
+            .resolve(direction.unwrap_or(TextDirection::Ltr))
     }
 
     fn outer_path(&self, rect: Rect) -> Path {

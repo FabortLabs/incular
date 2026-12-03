@@ -827,6 +827,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A LinearBorder now reserves a Container's logical start or end space
+  on the same side it paints, including during a live RTL change.
+
 - Shared source can construct an HtmlElementView on native targets.
   Mounting it reports a browser-only widget error without sending a
   platform view creation request.
