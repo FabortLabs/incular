@@ -50,9 +50,8 @@ The pinned originals at lines 138, 167 and 378 were rerun successfully.
 Lines 138 and 378 now pair: a stack with no selection keeps the 200×200 child
 layout without accepting its tap, and two shrink children mount without an
 error. A separate retained check proves the selected child's element stays
-mounted while its paint, focus and hit target are excluded. The line 167
-Flutter finder itself has no Rust equivalent; the retained check only
-partially covers that registration.
+mounted while its paint, focus and hit target are excluded. The line 167 Flutter finder
+contract is compared below using the retained offstage diagnostic.
 
 The pinned Flutter raster fixture and the native Windows wgpu target now
 agree at all seven sampled pixels over six retained frames: 0 → none → 1 →
@@ -95,9 +94,9 @@ valid. A native retained-update control confirms a rejected update leaves the
 previous children and hit target unchanged.
 
 The focus and positive invalid index originals are full behavior matches.
-Construction and Positioned are still partial comparisons: the existing
-native controls assert paint and geometry rather than Flutter's
-`skipOffstage` query and inherited `Visibility.of` observations.
+At this checkpoint construction and Positioned were partial comparisons.
+The later retained onstage and inherited selection checks below close
+those separate observations.
 
 Both native targets passed after validation was added (40 focused tests).
 
@@ -146,3 +145,22 @@ scene the rejected input leaves the original element and tap target
 unchanged. A valid signed 1 selects its own target; None keeps both child
 layouts but dispatches to neither. The original default and upper-bound
 paths continue to use the native typed index.
+
+
+## Mounted children and selected-only offstage inspection
+
+Exact pinned Flutter registrations :27 and :167 passed again. In the
+first native counterpart all three keyed text descendants remain
+mounted and measured at each selected index. The retained stack marks
+only the selected branch onstage, and only its real painter callback
+runs; the ordered trace is [0], [1], [2].
+
+The other native test keeps the same five text descriptors mounted
+from no selection through all five choices and back to none. It
+queries all five original identities and filters the stack's typed
+offstage diagnostics. Default onstage results are zero, then exactly
+the selected branch, then zero; including offstage always returns
+all five original identities. The actual render participation agrees
+with those diagnostics. This compares the behavior Flutter's finder
+observes, not Dart's tester framework API. The two focused native
+targets passed all 22 tests.

@@ -141,6 +141,30 @@ impl CustomPainter for Trace {
         true
     }
 }
+fn check_onstage_slots(runtime: &Runtime, count: usize, selected: Option<usize>) {
+    use incular_widgets::internal::IndexedStackChildDebugStyle::{Offstage, Sparse};
+
+    let tree = runtime.tree();
+    let stack = tree
+        .element_with_key(&Key::Value(STACK))
+        .and_then(|element| tree.render_id(element))
+        .unwrap();
+    let children = tree.indexed_stack_child_diagnostics(stack).unwrap();
+    assert_eq!(children.len(), count);
+    let mut visible = Vec::new();
+    for (slot, record) in children.iter().enumerate() {
+        let element = tree.element_with_key(&Key::Value(slot as u64)).unwrap();
+        assert_eq!(tree.render_id(element), Some(record.render));
+        if record.style != Offstage {
+            visible.push(slot);
+        }
+        let active = selected == Some(slot);
+        assert_eq!(record.style, if active { Sparse } else { Offstage });
+        assert_eq!(tree.paints_child(stack, record.render), active);
+    }
+    assert_eq!(visible, selected.into_iter().collect::<Vec<_>>());
+}
+
 #[test]
 fn active_only_paints_and_other_children_remain_mounted() {
     let trace = Rc::new(RefCell::new(Vec::new()));
@@ -150,7 +174,10 @@ fn active_only_paints_and_other_children_remain_mounted() {
                 Widget::from(
                     CustomPaint::new(Size::ZERO, DisplayList::default())
                         .painter(Trace(k, trace.clone()))
-                        .child(Text::new(k.to_string())),
+                        .child(
+                            Widget::from(Text::new(k.to_string()))
+                                .with_key(Key::Value(10 + k as u64)),
+                        ),
                 )
                 .with_key(Key::Value(k as u64))
             }),
@@ -158,15 +185,38 @@ fn active_only_paints_and_other_children_remain_mounted() {
         ))
     };
     let mut r = host(make(0));
-    let mut actual = vec![std::mem::take(&mut *trace.borrow_mut())];
-    for i in 1..3 {
-        change(&mut r, make(i));
-        actual.push(std::mem::take(&mut *trace.borrow_mut()));
-        for k in 0..3 {
-            assert!(r.tree().element_with_key(&Key::Value(k)).is_some());
+    for i in 0..3 {
+        if i != 0 {
+            change(&mut r, make(i));
         }
+        check_onstage_slots(&r, 3, Some(i));
+        for k in 0..3 {
+            let text = r.tree().element_with_key(&Key::Value(10 + k)).unwrap();
+            assert!(r.tree().element_layout_size(text).is_some());
+        }
+        assert_eq!(std::mem::take(&mut *trace.borrow_mut()), [i]);
     }
-    assert_eq!(actual, [vec![0], vec![1], vec![2]]);
+}
+
+#[test]
+fn text_children_stay_mounted_when_the_onstage_selection_changes() {
+    let children: Vec<_> = (0..5)
+        .map(|slot| Widget::from(Text::new(format!("child {slot}"))).with_key(Key::Value(slot)))
+        .collect();
+    let make = |index| stack(children.iter().cloned(), index);
+    let mut r = host(make(None));
+    check_onstage_slots(&r, 5, None);
+    let identities = |r: &Runtime| {
+        (0..5)
+            .map(|slot| r.tree().element_with_key(&Key::Value(slot)).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let initial = identities(&r);
+    for selected in (0..5).map(Some).chain([None]) {
+        change(&mut r, make(selected));
+        assert_eq!(identities(&r), initial);
+        check_onstage_slots(&r, 5, selected);
+    }
 }
 
 #[test]

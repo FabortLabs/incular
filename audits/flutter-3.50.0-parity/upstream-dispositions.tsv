@@ -559,11 +559,11 @@ packages/flutter/test/widgets/list_body_test.dart	107	Limited space along main a
 packages/flutter/test/widgets/list_body_test.dart	139	Nested ListBody unbounded cross axis error	paired-match	upstream-list-body.md#exact-layout-diagnostics
 packages/flutter/test/widgets/indexed_stack_test.dart	12	Can construct an empty IndexedStack	paired-match	upstream-indexed-stack.md
 packages/flutter/test/widgets/indexed_stack_test.dart	18	Can construct an empty Centered IndexedStack	paired-match	upstream-indexed-stack.md
-packages/flutter/test/widgets/indexed_stack_test.dart	27	Can construct an IndexedStack	partial-match	upstream-indexed-stack.md#current-focus-positioning-and-selection-validation
+packages/flutter/test/widgets/indexed_stack_test.dart	27	Can construct an IndexedStack	paired-match	upstream-indexed-stack.md#mounted-children-and-selected-only-offstage-inspection
 packages/flutter/test/widgets/indexed_stack_test.dart	73	Can hit test an IndexedStack	paired-match	upstream-indexed-stack.md
 packages/flutter/test/widgets/indexed_stack_test.dart	104	IndexedStack sets non-selected indexes to visible=false	paired-match	upstream-indexed-stack.md#inherited-selection-and-reparenting
 packages/flutter/test/widgets/indexed_stack_test.dart	138	IndexedStack with null index	paired-match	upstream-indexed-stack.md#explicit-no-selection
-packages/flutter/test/widgets/indexed_stack_test.dart	167	IndexedStack reports hidden children as offstage	partial-match	upstream-indexed-stack.md#explicit-no-selection
+packages/flutter/test/widgets/indexed_stack_test.dart	167	IndexedStack reports hidden children as offstage	paired-match	upstream-indexed-stack.md#mounted-children-and-selected-only-offstage-inspection
 packages/flutter/test/widgets/indexed_stack_test.dart	196	IndexedStack excludes focus for hidden children	paired-match	upstream-indexed-stack.md#current-focus-positioning-and-selection-validation
 packages/flutter/test/widgets/indexed_stack_test.dart	242	IndexedStack: hidden children can not receive tap events	paired-match	upstream-indexed-stack.md
 packages/flutter/test/widgets/indexed_stack_test.dart	264	IndexedStack supports Positioned children	paired-match	upstream-indexed-stack.md#inherited-selection-and-reparenting
