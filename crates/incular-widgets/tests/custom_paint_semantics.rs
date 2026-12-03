@@ -1077,3 +1077,129 @@ fn foreground_refresh_rebuilds_the_latest_background_semantics_at_the_same_size(
     assert_eq!(*regions.borrow(), [Size::new(100., 40.)]);
     assert_eq!(*paints.borrow(), ["background", "foreground"]);
 }
+
+#[derive(Clone, Default)]
+struct SemanticsCounters {
+    comparisons: Rc<Cell<usize>>,
+    getter_reads: Rc<Cell<usize>>,
+    calls: Rc<std::cell::RefCell<Vec<Size>>>,
+}
+
+struct CountedPainter {
+    counters: SemanticsCounters,
+    label: &'static str,
+}
+
+impl CustomPainter for CountedPainter {
+    fn paint(&self, _: Size) -> DisplayList {
+        DisplayList::default()
+    }
+
+    fn should_repaint(&self, _: &Self) -> bool {
+        false
+    }
+
+    fn should_rebuild_semantics(&self, _: &Self) -> bool {
+        self.counters
+            .comparisons
+            .set(self.counters.comparisons.get() + 1);
+        false
+    }
+
+    fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+        self.counters
+            .getter_reads
+            .set(self.counters.getter_reads.get() + 1);
+        let label = self.label;
+        let calls = self.counters.calls.clone();
+        Some(Rc::new(move |size| {
+            calls.borrow_mut().push(size);
+            vec![
+                CustomPainterSemantics::new(
+                    Rect::from_origin_size(Offset::new(1., 1.), Size::new(1., 1.)),
+                    Semantics::builder()
+                        .label(label)
+                        .build()
+                        .text_direction(incular_config::TextDirection::Rtl),
+                )
+                .key(41_u64),
+            ]
+        }))
+    }
+}
+
+fn paint_semantics_frame(tree: &mut WidgetTree) {
+    tree.layout(Constraints::loose(Size::new(800., 600.)))
+        .unwrap();
+    let _ = tree.paint();
+    tree.update_semantics();
+}
+
+#[test]
+fn pinned_resize_reuses_the_same_painters_builder_and_rebuilds_only_at_a_new_size() {
+    let counts = SemanticsCounters::default();
+    let paint: Widget = CustomPaint::from_painter_filling(CountedPainter {
+        label: "background",
+        counters: counts.clone(),
+    })
+    .into();
+    let scene = |size| Widget::from(SizedBox::square(size).child(paint.clone()));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(20.)).unwrap();
+    paint_semantics_frame(&mut tree);
+    let id = labelled(&tree, "background").unwrap().id;
+    for size in [20., 40.] {
+        tree.update(root, scene(size)).unwrap();
+        paint_semantics_frame(&mut tree);
+        let region = labelled(&tree, "background").unwrap();
+        assert_eq!(region.id, id);
+        assert_eq!(
+            region.bounds,
+            Rect::from_origin_size(Offset::new(1., 1.), Size::new(1., 1.))
+        );
+        assert_eq!(
+            region.state.text_direction,
+            Some(incular_config::TextDirection::Rtl)
+        );
+        assert_eq!(counts.comparisons.get(), 0);
+        assert_eq!(counts.getter_reads.get(), 1);
+        assert_eq!(counts.calls.borrow().len(), if size == 20. { 1 } else { 2 });
+    }
+    assert_eq!(
+        *counts.calls.borrow(),
+        [Size::new(20., 20.), Size::new(40., 40.)]
+    );
+}
+
+#[test]
+fn pinned_declined_rebuilds_compare_each_new_painter_without_republishing_the_region() {
+    let counts = SemanticsCounters::default();
+    let paint = |label| {
+        Widget::from(CustomPaint::from_painter(
+            Size::new(800., 600.),
+            CountedPainter {
+                label,
+                counters: counts.clone(),
+            },
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(paint("background")).unwrap();
+    paint_semantics_frame(&mut tree);
+    let id = labelled(&tree, "background").unwrap().id;
+    let revision = tree.semantics().revision();
+    assert_eq!(counts.comparisons.get(), 0);
+    for (index, label) in ["replacement one", "replacement two"]
+        .into_iter()
+        .enumerate()
+    {
+        tree.update(root, paint(label)).unwrap();
+        paint_semantics_frame(&mut tree);
+        assert_eq!(counts.comparisons.get(), index + 1);
+        assert_eq!(counts.getter_reads.get(), index + 2);
+        assert_eq!(labelled(&tree, "background").unwrap().id, id);
+        assert_eq!(tree.semantics().revision(), revision);
+        assert!(labelled(&tree, label).is_none());
+    }
+    assert_eq!(*counts.calls.borrow(), [Size::new(800., 600.)]);
+}

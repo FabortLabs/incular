@@ -30,11 +30,13 @@ node ID across all four states. The region-builder call trace matches
 the three required sizes. The built regions are retained per mount
 rather than shared by cloned descriptors.
 
-The original `widgets/custom_painter_test.dart:795` is partial:
-the behavior and region-builder gate match, but its extra assertion
-on the number of times Flutter reads the semanticsBuilder getter is
-not a Rust API contract. Incular retains the callback on each delegate.
-All 13 focused native paint, hit, and semantics tests passed.
+The unchanged `widgets/custom_painter_test.dart:795` also pairs as an
+intentional callback lookup difference. Two new delegates each receive
+one should-rebuild comparison, but declining both leaves the first
+actual region and semantic revision unchanged. Only one region build
+runs. Flutter reads the builder getter four times on the original setup;
+Incular reads it once per retained delegate (three across the three
+objects), without revisiting the getter on subsequent frames.
 
 ## Pinned custom painter semantics structure
 
@@ -58,10 +60,23 @@ and on. Duplicate region keys raise a structured generated-child error
 that names the duplicate key. Keyed nodes survive insertion, removal,
 and movement; unkeyed lists match the expected reading order.
 
-:765 is partial: resizing rebuilds the output regions and matches the
-laid-out sizes; Incular does not perform Flutter's repeated accesses
-to its painter's semanticsBuilder getter. All 12 focused native
-semantics tests passed against the selected pinned Flutter originals.
+:765 also pairs as an intentional callback lookup difference. Reusing the
+same painter at 20, 20 and 40 pixels builds its real region at 20 and 40
+only. It preserves the keyed 1 × 1 RTL region at (1, 1) and never invokes
+the replacement comparison. The native painter reads its builder once;
+Flutter reads its getter four times during the initial setup.
+
+Both unchanged originals and 28 focused native painting and accessibility
+tests passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/custom_painter_test.dart \
+  'CustomPainter rebuilds semantics upon resize' \
+  'CustomPainter does not rebuild when shouldRebuildSemantics is false'
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test custom_paint_semantics --test flutter350_custom_paint_parity \
+  --test flutter350_custom_painter_repaint -- --test-threads=1
+```
 
 ## Mounted painter repaint source
 
