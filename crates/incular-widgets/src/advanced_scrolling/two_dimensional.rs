@@ -968,6 +968,7 @@ pub struct TwoDimensionalViewportConfig<T> {
     pub(crate) drag_start_behavior: DragStartBehavior,
     pub(crate) hit_test_behavior: crate::HitTestBehavior,
     pub(crate) keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
+    pub(crate) increment_calculator: Option<crate::ScrollIncrementCalculator>,
     pub(crate) restoration_id: Option<RestorationKey>,
     pub(crate) restoration_bucket: Option<RestorationScope>,
     pub(crate) primary_selection: PrimaryScrollSelection,
@@ -1023,6 +1024,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.drag_start_behavior == other.drag_start_behavior
             && self.hit_test_behavior == other.hit_test_behavior
             && self.keyboard_dismiss == other.keyboard_dismiss
+            && self.increment_calculator == other.increment_calculator
             && self.primary_selection == other.primary_selection
             && self.uses_primary_scope == other.uses_primary_scope
             && self.restoration_id == other.restoration_id
@@ -1130,6 +1132,7 @@ impl<T> TwoDimensionalViewport<T> {
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
             keyboard_dismiss: None,
+            increment_calculator: None,
             restoration_id: None,
             restoration_bucket: None,
             primary_selection: PrimaryScrollSelection::Local,
@@ -1786,6 +1789,7 @@ pub struct TwoDimensionalScrollView<T> {
     primary: Option<bool>,
     restoration_id: Option<RestorationKey>,
     keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
+    increment_calculator: Option<crate::ScrollIncrementCalculator>,
 }
 
 pub(crate) const fn grid_restoration_axis_id(axis: Axis) -> &'static str {
@@ -1854,6 +1858,7 @@ impl<T> TwoDimensionalScrollView<T> {
             primary: None,
             restoration_id: None,
             keyboard_dismiss: None,
+            increment_calculator: None,
         }
     }
 
@@ -1916,6 +1921,18 @@ impl<T> TwoDimensionalScrollView<T> {
         self
     }
 
+    /// Sets the logical increment used by a scroll action for a mounted
+    /// position. The calculator sees that position's live metrics and can
+    /// return zero to leave it stationary.
+    #[must_use]
+    pub fn increment_calculator(
+        mut self,
+        calculator: impl Fn(crate::ScrollIncrementDetails) -> f32 + 'static,
+    ) -> Self {
+        self.increment_calculator = Some(crate::ScrollIncrementCalculator::new(calculator));
+        self
+    }
+
     /// Gives this scroll view a stable scope for its two persisted offsets.
     /// Without a valid identifier and an enclosing restoration scope,
     /// the scroll view does not bind its controllers to persistence.
@@ -1972,6 +1989,7 @@ impl<T> TwoDimensionalScrollView<T> {
         config.hit_test_behavior = self.scrollable.hit_test_behavior;
         config.restoration_id = self.restoration_id;
         config.keyboard_dismiss = self.keyboard_dismiss;
+        config.increment_calculator = self.increment_calculator;
         config
     }
 

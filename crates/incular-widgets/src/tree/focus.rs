@@ -2463,6 +2463,9 @@ impl WidgetTree {
             let direct = match entry.widget.kind() {
                 WidgetKind::Scroll { increment_calculator, .. } => increment_calculator.as_ref(),
                 WidgetKind::SliverViewport { config } => config.increment_calculator.as_ref(),
+                WidgetKind::TwoDimensionalScrollView { config } => {
+                    config.increment_calculator.as_ref()
+                }
                 _ => None,
             };
             direct.cloned().or_else(|| {

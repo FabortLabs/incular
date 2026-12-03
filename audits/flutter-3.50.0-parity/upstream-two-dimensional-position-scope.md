@@ -36,3 +36,21 @@ Right, sends actual Page Down events, and compares all three
 controller offsets plus focus ownership. The authored probe does
 not add an upstream registration or claim parity for a custom
 two-dimensional increment calculator.
+
+## Custom keyboard increments use the live position
+
+The authored pinned `two_dimensional_keyboard_increment_test.dart` changes
+the same mounted grid's calculator and invokes its horizontal line
+action. The first callback receives Right, Line, offset zero and an
+800 px viewport and moves by exactly 37.5 px. The perpendicular page
+action does not call it. After rebuilding with a calculator that
+returns zero, the callback receives the current 37.5 px offset and
+does not scroll. Removing the calculator restores the default
+50 px increment, ending at 87.5 without losing focus.
+
+The native `TwoDimensionalScrollView::increment_calculator` now exposes
+the same option on the retained view. All 21 focused native keyboard,
+primary-position and pointer-contact tests passed, including retention
+of the focused cell at each replacement. This is authored evidence
+for one customization in the upstream :1047 fixture; the combined
+registration remains partial.
