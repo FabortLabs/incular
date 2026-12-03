@@ -352,3 +352,96 @@ fn identical_requests_use_only_their_selected_client_and_its_own_cache() {
     assert_eq!(client2.calls(), 2);
     executor.join();
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_debug_scope_selects_the_other_client_without_reusing_the_original_cache() {
+    let error1 = ImageError::Io("client1".into());
+    let error2 = ImageError::Io("client2".into());
+    let client1 = Client::new([Err(error1.clone()), Ok(success())]);
+    let client2 = Client::new([Err(error2.clone()), Ok(success())]);
+    let executor = Executor::default();
+    let starting = executor.loader(client1.clone());
+    let replacement = executor.loader(client2.clone());
+    let provider = starting.image(NetworkImageRequest::new(URL));
+    let config = ImageConfiguration::empty();
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    for resolve in [false, true] {
+        let stream = if resolve {
+            starting.with_debug_loader(&replacement, || provider.resolve(&config))
+        } else {
+            provider.resolve(&config)
+        };
+        let errors = errors.clone();
+        let _listener = stream.listen(
+            ImageStreamListener::new(Rc::new(|_, _| panic!("the selected client failed")))
+                .on_error(Rc::new(move |error| errors.borrow_mut().push(error))),
+        );
+        finish(&stream);
+    }
+    assert_eq!(*errors.borrow(), [error1, error2]);
+
+    let default = provider.resolve(&config);
+    finish(&default);
+    let override_stream = starting.with_debug_loader(&replacement, || {
+        assert!(provider.resolve_cached(&config, None).is_none());
+        let stream = provider.resolve(&config);
+        assert_ne!(stream, default);
+        assert_eq!(provider.resolve(&config), stream);
+        stream
+    });
+    assert_eq!(provider.resolve(&config), default);
+    finish(&override_stream);
+    starting.with_debug_loader(&replacement, || {
+        assert_eq!(
+            provider.resolve_cached(&config, None),
+            Some(override_stream)
+        );
+    });
+    assert_eq!(provider.resolve_cached(&config, None), Some(default));
+    assert_eq!((client1.calls(), client2.calls()), (2, 2));
+    executor.join();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn nested_debug_scopes_restore_the_original_pending_job_after_an_unwind() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let clients = [
+        Client::new([Ok(success())]),
+        Client::new([Ok(success())]),
+        Client::new([Ok(success())]),
+    ];
+    let executor = Executor::default();
+    let starting = executor.loader(clients[0].clone());
+    let outer = executor.loader(clients[1].clone());
+    let inner = executor.loader(clients[2].clone());
+    let provider = starting.image(NetworkImageRequest::new(URL));
+    let config = ImageConfiguration::empty();
+    let pending_default = provider.resolve(&config);
+    let pending_outer = starting.with_debug_loader(&outer, || {
+        let pending = provider.resolve(&config);
+        assert_ne!(pending, pending_default);
+        let issue = catch_unwind(AssertUnwindSafe(|| {
+            starting.with_debug_loader(&inner, || {
+                let stream = provider.resolve(&config);
+                assert_ne!(stream, pending);
+                assert_ne!(stream, pending_default);
+                finish(&stream);
+                panic!("leave the inner debug scope");
+            })
+        }));
+        assert!(issue.is_err());
+        assert_eq!(provider.resolve(&config), pending);
+        pending
+    });
+    assert_eq!(provider.resolve(&config), pending_default);
+    finish(&pending_outer);
+    finish(&pending_default);
+    executor.join();
+    assert_eq!(clients.each_ref().map(|client| client.calls()), [1, 1, 1]);
+    assert_eq!(starting.retained(), (1, 4));
+    assert_eq!(outer.retained(), (1, 4));
+    assert_eq!(inner.retained(), (1, 4));
+}

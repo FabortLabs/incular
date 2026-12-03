@@ -51,6 +51,8 @@ struct Loader {
     submit: Box<SubmitJob>,
     limits: ImageCacheLimits,
     state: RefCell<State>,
+    #[cfg(debug_assertions)]
+    debug_override: RefCell<Option<NetworkImageLoader>>,
 }
 
 /// A UI-thread network image loader. The caller supplies a client and its
@@ -59,6 +61,20 @@ struct Loader {
 /// are never accidentally shared across application transport contexts.
 #[derive(Clone)]
 pub struct NetworkImageLoader(Rc<Loader>);
+
+#[cfg(debug_assertions)]
+struct RestoreDebugLoader<'a> {
+    slot: &'a RefCell<Option<NetworkImageLoader>>,
+    previous: Option<NetworkImageLoader>,
+}
+
+#[cfg(debug_assertions)]
+impl Drop for RestoreDebugLoader<'_> {
+    fn drop(&mut self) {
+        let outgoing = self.slot.replace(self.previous.take());
+        drop(outgoing);
+    }
+}
 
 impl NetworkImageLoader {
     #[must_use]
@@ -81,6 +97,8 @@ impl NetworkImageLoader {
             client,
             submit: Box::new(submit),
             limits,
+            #[cfg(debug_assertions)]
+            debug_override: RefCell::new(None),
             state: RefCell::new(State {
                 next_generation: 0,
                 pending: HashMap::new(),
@@ -100,6 +118,29 @@ impl NetworkImageLoader {
             loader: self.clone(),
             request,
         }
+    }
+
+    /// Uses `replacement` for new resolutions through this loader inside
+    /// `resolve`, in debug builds only. The replacement keeps its own cache
+    /// and executor. Already-started requests are unchanged, and nested
+    /// scopes restore the previous loader even if the callback unwinds.
+    pub fn with_debug_loader<R>(&self, replacement: &Self, resolve: impl FnOnce() -> R) -> R {
+        #[cfg(debug_assertions)]
+        let _restore = RestoreDebugLoader {
+            slot: &self.0.debug_override,
+            previous: self.0.debug_override.replace(Some(replacement.clone())),
+        };
+        #[cfg(not(debug_assertions))]
+        let _ = replacement;
+        resolve()
+    }
+
+    fn active(&self) -> Self {
+        #[cfg(debug_assertions)]
+        if let Some(replacement) = self.0.debug_override.borrow().as_ref() {
+            return replacement.clone();
+        }
+        self.clone()
     }
 
     #[must_use]
@@ -343,7 +384,8 @@ impl ImageProvider for NetworkImage {
     }
 
     fn load(&self) -> Result<ImageHandle, ImageError> {
-        self.request.load(self.loader.0.client.as_ref(), |_| {})
+        self.request
+            .load(self.loader.active().0.client.as_ref(), |_| {})
     }
 
     fn hash_identity(&self, state: &mut impl Hasher) {
@@ -352,7 +394,7 @@ impl ImageProvider for NetworkImage {
     }
 
     fn resolve(&self, _: &ImageConfiguration) -> ImageStream {
-        self.loader.resolve_variant(self.variant(None))
+        self.loader.active().resolve_variant(self.variant(None))
     }
 
     fn resolve_cached(
@@ -361,6 +403,7 @@ impl ImageProvider for NetworkImage {
         resize: Option<ImageResizeOptions>,
     ) -> Option<ImageStream> {
         self.loader
+            .active()
             .lookup(&self.variant(resize.map(|options| options.physical(configuration))))
     }
 
@@ -370,6 +413,7 @@ impl ImageProvider for NetworkImage {
         options: ImageResizeOptions,
     ) -> ImageStream {
         self.loader
+            .active()
             .resolve_variant(self.variant(Some(options.physical(configuration))))
     }
 }

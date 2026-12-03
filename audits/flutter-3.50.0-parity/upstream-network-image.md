@@ -8,14 +8,21 @@ injects a fake HTTP client; it does not fetch public network resources.
 | --- | --- | --- |
 | 51 | A 404 becomes an exception with the status and resolved URL after draining the response; pending cache entry evicted. | Paired: pending entry is removed before the typed 404 and input URI reach the error listener, after draining the whole error body. |
 | 96 | Same contract through a resized provider. | Paired: a real ResizeImage observes the same drained and evicted failure and can immediately retry. |
-| 145 | A new resolution selects the configured debug client. | Partial: two explicitly injected clients independently produce the expected errors and never share cache entries. A global mutable debug override is not provided. |
+| 145 | A new resolution selects the configured debug client. | Paired difference: the same descriptor selects the alternate client inside a loader-scoped debug override. The clients retain separate cache entries. |
 | 177 | The active error listener handles the transport I/O error without a fallback report. | Paired: clients deliver a typed I/O failure through the actual provider to its active listener. The per-stream fallback is installed and must not run. |
 | 217 | Each eight-byte response packet is published in order with cumulative bytes and the same expected length before the decoded frame. | Paired: an injected HTTP client feeds the original 126-byte PNG in eight-byte packets through the actual background reader and UI image stream. All 16 events precede the decoded transparent frame. |
 | 257 | A socket failure evicts the pending URL key. | Paired: the transport failure is already untracked when its listener runs; another resolve performs a real retry. |
 | 291 | Equal URL/scale/header arguments reuse the decoded stream without a second HTTP request. | Paired: real pending and decoded stream identity, one HTTP request, and exactly one live image observer entry; differing header values do not hit this cache. |
 | 336 | The completer's debug label is the URL. | Paired: the stream exposes the resolved request URL as its debug label before completion. |
 
-Native tests exercise the injected transport, grouped listener and real decoder. Seven of the eight registrations now pair on the tested behavior. The Dart global debug override is only partial: native clients use separate, explicitly selected loaders.
+Native tests exercise the injected transport, grouped listener and real
+decoder. The unchanged :145 case also passed on its focused rerun. The
+native scope selects the second client for new resolutions, never changes
+an already-started request, and restores the outer scope on nested unwind.
+Unlike Flutter's global override, `with_debug_loader` is local to the
+selected loader, and an override cannot read another client's cached
+pixels. The replacement is only enabled in debug builds. All 14 focused
+native provider and HTTP boundary tests passed with fake HTTP clients.
 The transparent PNG fixture is the pinned `kTransparentImage` from
 `packages/flutter/test/image_data.dart`; its Flutter BSD license is
 included alongside the bytes.
