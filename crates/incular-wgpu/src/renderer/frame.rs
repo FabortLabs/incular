@@ -193,6 +193,7 @@ impl WgpuRenderer {
         );
         self.queue
             .write_buffer(&self.composite_instances, 0, bytemuck::bytes_of(&instance));
+        self.instance_uploaded_to[5] = None;
         let bind_group = self
             .create_composite_bind_group(target, "incular straight-alpha presentation bind group");
         let mut encoder = self
@@ -596,6 +597,7 @@ impl WgpuRenderer {
         );
         self.queue
             .write_buffer(&self.composite_instances, 0, bytemuck::bytes_of(&instance));
+        self.instance_uploaded_to[5] = None;
         let bind_group = self.create_composite_bind_group(
             target,
             "incular destination composition presentation bind group",

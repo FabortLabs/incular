@@ -74,6 +74,14 @@ pub struct Buffer {
     pub(super) size: u32,
     pub(super) uniforms: Option<Arc<Mutex<UniformSlots>>>,
 }
+/// Identity, as `wgpu::Buffer` compares: two handles are equal when they
+/// name the same native buffer.
+impl PartialEq for Buffer {
+    fn eq(&self, other: &Self) -> bool {
+        self.raw == other.raw
+    }
+}
+impl Eq for Buffer {}
 impl Buffer {
     pub fn size(&self) -> u64 {
         u64::from(self.size)

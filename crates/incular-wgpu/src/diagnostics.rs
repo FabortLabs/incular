@@ -225,6 +225,9 @@ pub struct GpuCounters {
     pub buffer_uploads: u64,
     pub buffer_upload_bytes: u64,
     pub texture_upload_bytes: u64,
+    /// Instance streams not uploaded because the buffer already held
+    /// exactly the packed bytes.
+    pub instance_uploads_reused: u64,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderStats {

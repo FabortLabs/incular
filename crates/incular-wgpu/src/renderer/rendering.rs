@@ -119,19 +119,30 @@ impl WgpuRenderer {
             }
         }
         for (index, data) in streams.iter_mut().enumerate() {
-            if !data.is_empty() {
-                let buffer = match index {
-                    0 => &self.instances,
-                    1 => &self.glyph_instances,
-                    2 => &self.image_instances,
-                    3 => &self.rounded_rect_instances,
-                    4 => &self.path_instances,
-                    _ => &self.composite_instances,
-                }
-                .clone();
-                self.write_counted(buffer, 0, data);
-            }
             self.instance_staging_peak[index] = self.instance_staging_peak[index].max(data.len());
+            if data.is_empty() {
+                continue;
+            }
+            let buffer = match index {
+                0 => &self.instances,
+                1 => &self.glyph_instances,
+                2 => &self.image_instances,
+                3 => &self.rounded_rect_instances,
+                4 => &self.path_instances,
+                _ => &self.composite_instances,
+            }
+            .clone();
+            // Queue writes land in submission order, so the last bytes
+            // written to this buffer are what it holds for the next pass.
+            if self.instance_uploaded_to[index].as_ref() == Some(&buffer)
+                && self.instance_uploaded[index].starts_with(data)
+            {
+                self.counters.instance_uploads_reused += 1;
+                continue;
+            }
+            self.write_counted(buffer.clone(), 0, data);
+            std::mem::swap(data, &mut self.instance_uploaded[index]);
+            self.instance_uploaded_to[index] = Some(buffer);
         }
         self.instance_staging = streams;
     }
@@ -141,14 +152,21 @@ impl WgpuRenderer {
     /// pin its staging forever, and a small group upload must not shrink
     /// what the main pass packs again next frame.
     pub(super) fn trim_instance_staging(&mut self) {
-        for (data, peak) in self
+        for ((data, uploaded), peak) in self
             .instance_staging
             .iter_mut()
+            .zip(&mut self.instance_uploaded)
             .zip(&mut self.instance_staging_peak)
         {
             if data.capacity() > STAGING_RETAIN_BYTES && data.capacity() / 4 > *peak {
                 data.clear();
                 data.shrink_to((*peak).max(STAGING_RETAIN_BYTES));
+            }
+            if uploaded.capacity() > STAGING_RETAIN_BYTES && uploaded.capacity() / 4 > *peak {
+                // A truncated record is still a prefix of what the buffer
+                // holds, which is all the reuse test needs.
+                uploaded.truncate(*peak);
+                uploaded.shrink_to((*peak).max(STAGING_RETAIN_BYTES));
             }
             *peak = 0;
         }

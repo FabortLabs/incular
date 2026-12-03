@@ -154,6 +154,12 @@ pub struct WgpuRenderer {
     pub(super) instance_staging: [Vec<u8>; 6],
     /// Largest upload of each stream in the current frame.
     pub(super) instance_staging_peak: [usize; 6],
+    /// The bytes last written to each stream's buffer, and that buffer.
+    /// A stream packed to the same bytes for the same buffer is not
+    /// uploaded again. Swapped with the staging vector on every upload, so
+    /// it costs no copy.
+    pub(super) instance_uploaded: [Vec<u8>; 6],
+    pub(super) instance_uploaded_to: [Option<wgpu::Buffer>; 6],
     /// When [`Self::trim_idle`] is due: set by every presented frame, taken
     /// by the trim.
     pub(super) idle_trim_at: Option<Instant>,
@@ -477,6 +483,8 @@ impl WgpuRenderer {
             frame_pinned_glyph_pages: HashSet::new(),
             instance_staging: Default::default(),
             instance_staging_peak: [0; 6],
+            instance_uploaded: Default::default(),
+            instance_uploaded_to: Default::default(),
             idle_trim_at: None,
             counters: GpuCounters::default(),
         })
