@@ -214,3 +214,43 @@ fn empty_custom_paint_completes_a_frame_in_a_zero_sized_physical_view() {
         assert_eq!(errors.get(), 0);
     }
 }
+
+#[test]
+fn stack_with_a_placeholder_tracks_the_physical_view_from_zero_and_back() {
+    use incular_widgets::Stack;
+    use std::{cell::Cell, rc::Rc};
+
+    let stack = Key::Value(760);
+    let placeholder = Key::Value(761);
+    let contents = Widget::from(Stack::new([
+        Widget::from(Placeholder::new()).with_key(placeholder.clone())
+    ]))
+    .with_key(stack.clone());
+    let scene = Directionality::new(TextDirection::Ltr, Center::new(contents));
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    let errors = Rc::new(Cell::new(0));
+    let observed = errors.clone();
+    runtime.observe_runtime_error(move |_| observed.set(observed.get() + 1));
+    let mut identities = None;
+    for (physical, ratio, expected) in [
+        (PhysicalSize::new(0, 0), 1., Size::ZERO),
+        (PhysicalSize::new(1600, 1200), 2., Size::new(800., 600.)),
+        (PhysicalSize::new(0, 0), 2., Size::ZERO),
+    ] {
+        runtime.handle_platform_event(PlatformEvent::Metrics(WindowMetrics::new(physical, ratio)));
+        assert_eq!(runtime.environment().viewport, expected);
+        runtime
+            .run_frame(Constraints::tight(runtime.environment().viewport))
+            .unwrap();
+        let tree = runtime.tree();
+        let ids = [&stack, &placeholder].map(|key| {
+            let element = tree.element_with_key(key).expect("retained layout child");
+            let bounds = tree.element_bounds(element).unwrap();
+            assert_eq!(bounds.size, expected);
+            assert_eq!(bounds.origin, incular_core::Offset::ZERO);
+            (element, tree.render_id(element).unwrap())
+        });
+        assert_eq!(*identities.get_or_insert(ids), ids);
+        assert_eq!(errors.get(), 0);
+    }
+}

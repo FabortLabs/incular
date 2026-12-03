@@ -123,3 +123,18 @@ An authored control checks that an ordinary Builder forwards the data
 but a separate layout box does not. The query allocates no render state,
 does not rebuild the child, and shares the wrapper rule used by layout.
 All three exact references and 21 focused Rust checks passed.
+
+
+### Zero physical view and recovery
+
+The unchanged pinned :760 registration passes. The native counterpart
+drives a mounted headless Runtime through the real physical metrics event
+before its first frame, then checks the same Directionality, Center,
+Stack and Placeholder at a zero logical viewport. Both zero-size
+render boxes are at (0,0), with no runtime errors. The authored recovery
+probe adds 1600×1200 at 2× density and back to zero: the two render
+boxes recover to 800×600 and retain their identities throughout.
+The original now counts as paired; the authored recovery is additional
+evidence, not another original. Eleven focused Rust tests passed.
+This compares a headless frame to Flutter's tester view, not presenting
+or resizing a real OS window; native presentation may skip zero frames.
