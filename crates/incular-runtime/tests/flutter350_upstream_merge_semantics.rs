@@ -305,3 +305,87 @@ fn merged_clipboard_uses_only_current_explicit_handlers() {
         ]
     );
 }
+
+#[test]
+fn merged_slider_announces_and_changes_the_live_range_value() {
+    use incular_semantics::{AttributedString, SemanticRole, StringAttribute};
+    use incular_widgets::SizedBox;
+
+    let spoken = |value, range| {
+        AttributedString::try_with_attributes(
+            format!("{value}%"),
+            [StringAttribute::spell_out(range)],
+        )
+        .unwrap()
+    };
+    let level = Rc::new(Cell::new(40_i32));
+    let scene = |blocked| {
+        let value = level.get();
+        let increase = level.clone();
+        let decrease = level.clone();
+        let label = Semantics::new(SizedBox::from_size(Size::new(25., 20.))).label("Volume");
+        let slider = Semantics::new(SizedBox::from_size(Size::new(25., 20.)))
+            .slider(true)
+            .attributed_value(spoken(value, 0..2))
+            .attributed_increased_value(spoken(value + 10, 1..2))
+            .attributed_decreased_value(spoken(value - 10, 0..1))
+            .block_user_actions(blocked)
+            .on_increase(move || increase.set(increase.get() + 10))
+            .on_decrease(move || decrease.set(decrease.get() - 10));
+        directional(MergeSemantics::new(Row::new([
+            Widget::from(label),
+            Widget::from(slider),
+        ])))
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    frame(&mut runtime);
+    let id = runtime.tree().semantics().root().unwrap();
+    let root = runtime.tree().root().unwrap();
+    for (version, (value, blocked, request)) in [
+        (40, false, SemanticAction::Increment),
+        (50, false, SemanticAction::Decrement),
+        (40, true, SemanticAction::Increment),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if version != 0 {
+            runtime.schedule_update(root, scene(blocked)).unwrap();
+            frame(&mut runtime);
+        }
+        let tree = runtime.tree().semantics();
+        assert_eq!(tree.roots(), &[id]);
+        let node = tree.node(id).unwrap();
+        assert_eq!(node.label.as_deref(), Some("Volume"));
+        assert_eq!(node.value.as_deref(), Some(format!("{value}%").as_str()));
+        assert_eq!(node.role, SemanticRole::Slider);
+        assert_eq!(
+            node.state.increased_value.as_deref(),
+            Some(format!("{}%", value + 10).as_str())
+        );
+        assert_eq!(
+            node.state.decreased_value.as_deref(),
+            Some(format!("{}%", value - 10).as_str())
+        );
+        let attributes = node.state.text_attributes.as_ref().unwrap();
+        assert_eq!(attributes.value, [StringAttribute::spell_out(0..2)]);
+        assert_eq!(
+            attributes.increased_value,
+            [StringAttribute::spell_out(1..2)]
+        );
+        assert_eq!(
+            attributes.decreased_value,
+            [StringAttribute::spell_out(0..1)]
+        );
+        assert_eq!(
+            node.actions.contains(&SemanticActionKind::Increment),
+            !blocked
+        );
+        assert_eq!(
+            node.actions.contains(&SemanticActionKind::Decrement),
+            !blocked
+        );
+        assert_eq!(runtime.dispatch_semantic_action(id, request), !blocked);
+    }
+    assert_eq!(level.get(), 40);
+}

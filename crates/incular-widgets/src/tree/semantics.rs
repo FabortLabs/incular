@@ -72,6 +72,7 @@ struct MergedSemanticSummary {
     label: String,
     label_attributes: Vec<StringAttribute>,
     routed_value: Option<Box<AttributedString>>,
+    slider_values: Option<Box<MergedSliderValues>>,
     direction: Option<TextDirection>,
     heading: Option<u8>,
     validation: SemanticValidationResult,
@@ -93,6 +94,15 @@ struct MergedSemanticSummary {
     hit_test: SemanticsHitTestBehavior,
     tags: Vec<incular_semantics::SemanticsTag>,
 }
+
+#[derive(Default)]
+struct MergedSliderValues {
+    increased: Option<AttributedString>,
+    decreased: Option<AttributedString>,
+}
+
+const MERGED_SLIDER_ACTIONS: [SemanticActionKind; 2] =
+    [SemanticActionKind::Increment, SemanticActionKind::Decrement];
 
 // Stable bit positions for explicitly supplied, argumentless widget callbacks.
 const MERGEABLE_SEMANTIC_ACTIONS: [SemanticActionKind; 11] = [
@@ -2200,6 +2210,12 @@ impl WidgetTree {
             }
         }
         apply_routed_semantic_value(merged.routed_value.take(), &mut value, &mut state);
+        if let Some(values) = merged.slider_values.take() {
+            if role == Some(SemanticRole::GenericContainer) {
+                role = Some(SemanticRole::Slider);
+            }
+            values.apply(&mut state);
+        }
         if properties.label.is_none()
             && properties.explicit.as_ref().is_none_or(|explicit| explicit.label.is_none())
             && let Some(attributes) = &properties.implicit_text_attributes
@@ -3849,6 +3865,20 @@ impl WidgetTree {
                 self.focus_semantic_actions_enabled && !self.pointer_actions_blocked(element);
         }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
+            if explicit.role == SemanticRole::Slider {
+                take_routed_semantic_value(entry, merged);
+                merged
+                    .slider_values
+                    .get_or_insert_with(Box::default)
+                    .absorb(&explicit.state);
+                if !self.pointer_actions_blocked(element) {
+                    for (bit, kind) in MERGEABLE_SEMANTIC_ACTIONS.into_iter().enumerate() {
+                        if MERGED_SLIDER_ACTIONS.contains(&kind) && callbacks.supports(kind) {
+                            merged.standard_actions |= 1 << bit;
+                        }
+                    }
+                }
+            }
             merged.add_choice_state(&explicit.state);
             merged.expanded = merge_tristate(merged.expanded, explicit.state.expanded);
             merged.toggled = merge_tristate(merged.toggled, explicit.state.toggled);
@@ -4013,9 +4043,6 @@ impl WidgetTree {
         })
     }
 
-    /// Uses the same visible, independent descendants as the merged summary.
-    /// Resolve the handler at dispatch time so callback-only rebuilds do not
-    /// need a new semantic node or a platform tree update.
     pub(super) fn merged_bound_action_callback(
         &self,
         element: ElementId,
@@ -4024,19 +4051,48 @@ impl WidgetTree {
         if !MERGED_BOUND_ACTIONS.contains(&action) {
             return None;
         }
+        self.find_merged_callback(element, &|properties| {
+            properties.callbacks.bound_callback(action)
+        })
+    }
+
+    pub(super) fn merged_slider_action_callback(
+        &self,
+        element: ElementId,
+        action: SemanticActionKind,
+    ) -> Option<Rc<dyn Fn() + 'static>> {
+        if !MERGED_SLIDER_ACTIONS.contains(&action) {
+            return None;
+        }
+        self.find_merged_callback(element, &|properties| {
+            let explicit = properties.explicit.as_ref()?;
+            (explicit.role == SemanticRole::Slider)
+                .then(|| properties.callbacks.callback(action))
+                .flatten()
+        })
+    }
+
+    /// Uses the same visible, independent descendants as the merged summary.
+    /// Resolve the handler at dispatch time so callback-only rebuilds do not
+    /// need a new semantic node or a platform tree update.
+    fn find_merged_callback<T>(
+        &self,
+        element: ElementId,
+        callback: &impl Fn(&SemanticProperties) -> Option<T>,
+    ) -> Option<T> {
         let entry = self.elements.get(element.0)?;
         if !absorbs_descendant_semantics(entry) {
             return None;
         }
-        self.find_bound_action_in_merged_children(element, entry, action)
+        self.find_callback_in_merged_children(element, entry, callback)
     }
 
-    fn find_bound_action_in_merged_children(
+    fn find_callback_in_merged_children<T>(
         &self,
         element: ElementId,
         entry: &Element,
-        action: SemanticActionKind,
-    ) -> Option<crate::semantics::BoundSemanticCallback> {
+        callback: &impl Fn(&SemanticProperties) -> Option<T>,
+    ) -> Option<T> {
         let children = match self.child_configuration_routes.delegate(element) {
             // Routed text fragments do not contribute to the action summary.
             Some((_, _, independent)) => Cow::Borrowed(independent),
@@ -4053,10 +4109,8 @@ impl WidgetTree {
                 {
                     return None;
                 }
-                properties
-                    .callbacks
-                    .bound_callback(action)
-                    .or_else(|| self.find_bound_action_in_merged_children(child, entry, action))
+                callback(properties)
+                    .or_else(|| self.find_callback_in_merged_children(child, entry, callback))
             })
         })
     }
@@ -5169,16 +5223,65 @@ fn can_own_control_relations(entry: &Element) -> bool {
         .is_some_and(|data| data.state.controls_nodes.is_some() && !data.state.explicit_child_nodes)
 }
 
-fn routed_semantic_value(node: &ExplicitSemantics) -> Option<AttributedString> {
-    let value = node.value.as_deref().filter(|value| !value.is_empty())?;
-    let attributes = node
-        .state
-        .text_attributes
-        .as_ref()
-        .map_or(&[][..], |text| text.value.as_slice());
+impl MergedSliderValues {
+    fn absorb(&mut self, state: &SemanticState) {
+        let attributes = state.text_attributes.as_deref();
+        if self.increased.is_none() {
+            self.increased = attributed_nonempty(
+                state.increased_value.as_deref(),
+                attributes.map_or(&[][..], |attributes| &attributes.increased_value),
+            );
+        }
+        if self.decreased.is_none() {
+            self.decreased = attributed_nonempty(
+                state.decreased_value.as_deref(),
+                attributes.map_or(&[][..], |attributes| &attributes.decreased_value),
+            );
+        }
+    }
+
+    fn apply(self, state: &mut SemanticState) {
+        for (target, fallback, increases) in [
+            (&mut state.increased_value, self.increased, true),
+            (&mut state.decreased_value, self.decreased, false),
+        ] {
+            if target.as_ref().is_none_or(String::is_empty)
+                && let Some(value) = fallback
+            {
+                let (text, attributes) = value.into_parts();
+                *target = Some(text);
+                if state.text_attributes.is_some() || !attributes.is_empty() {
+                    let fields =
+                        Arc::make_mut(state.text_attributes.get_or_insert_with(Arc::default));
+                    if increases {
+                        fields.increased_value = attributes;
+                    } else {
+                        fields.decreased_value = attributes;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn attributed_nonempty(
+    value: Option<&str>,
+    attributes: &[StringAttribute],
+) -> Option<AttributedString> {
+    let text = value.filter(|text| !text.is_empty())?;
     Some(
-        AttributedString::try_with_attributes(value, attributes.iter().cloned())
-            .unwrap_or_else(|_| AttributedString::new(value)),
+        AttributedString::try_with_attributes(text, attributes.iter().cloned())
+            .unwrap_or_else(|_| AttributedString::new(text)),
+    )
+}
+
+fn routed_semantic_value(node: &ExplicitSemantics) -> Option<AttributedString> {
+    attributed_nonempty(
+        node.value.as_deref(),
+        node.state
+            .text_attributes
+            .as_ref()
+            .map_or(&[][..], |text| text.value.as_slice()),
     )
 }
 

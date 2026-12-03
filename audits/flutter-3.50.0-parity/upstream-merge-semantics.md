@@ -66,3 +66,23 @@ The probes record callbacks without a real system clipboard. The three
 adjacent editor cases still use a memory clipboard and verify read-only,
 obscured text, focus, and passive reads. The authored Flutter probe and
 31 focused native tests passed; no original registration was added.
+
+## Adjustable slider values and actions
+
+The authored pinned and native comparisons mount one merged
+`Volume` node with an explicitly annotated slider descendant.
+At 40%, assistive clients read current/next/previous values of
+40%/50%/30%. Dispatching Increase and then Decrease changes the
+actual model from 40 to 50 and back to 40 without replacing the
+semantic node. At each step the three fields preserve their own
+pronunciation attribute ranges. Blocking actions leaves the
+values readable but withdraws both callbacks; a stale action
+cannot change the native model.
+
+The previous retained summary discarded the current slider value.
+It now keeps the explicit slider role, takes missing range text
+from the descendant, and resolves adjustment callbacks from the
+same visible descendants used for publication. The explicit
+merge does not add keyboard fallback actions of its own. The
+authored reference and 51 focused native merge and action tests
+passed, with no new original registration credit.

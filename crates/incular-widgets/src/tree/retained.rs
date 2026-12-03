@@ -3574,6 +3574,7 @@ impl WidgetTree {
                     self.gesture_semantic_callback(gesture, self.elements.get(gesture.0)?, action)
                 })
                 .or_else(|| self.merged_compatible_action_callback(id, action))
+                .or_else(|| self.merged_slider_action_callback(id, action))
         })
     }
     /// Returns the current bound handler for an explicitly bound semantic action.

@@ -848,6 +848,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A slider inside MergeSemantics keeps its announced values and still
+  responds to accessibility increase and decrease actions.
+
 - SliverVisibility now resets local child state when switching between
   maintained size, offstage, and ticker-gated offstage. Showing or hiding
   within one mode still preserves state.
