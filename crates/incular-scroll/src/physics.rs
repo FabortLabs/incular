@@ -1325,7 +1325,7 @@ impl ScrollPhysics {
     }
 }
 
-fn clamping_position(pixels: f32, min: f32, max: f32, proposed: f32) -> f32 {
+pub(crate) fn clamping_position(pixels: f32, min: f32, max: f32, proposed: f32) -> f32 {
     if (proposed < pixels && pixels <= min) || (max <= pixels && pixels < proposed) {
         pixels
     } else if proposed < min && min < pixels {

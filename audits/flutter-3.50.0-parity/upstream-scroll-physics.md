@@ -209,3 +209,15 @@ toward 100 and shrinks the end from 100 to 50 while it is at 90.
 The layout frame retains 90 in both implementations. This does not
 claim identical subsequent animation frames or settling behavior.
 The authored probes add no original registration credit.
+
+The next frame exposed a second difference. With the driven position
+still at 90 and the new end at 50, an outward sample wants another
+1.6 px at 100 px/s. Flutter rejects it, emits one Overscroll (still at
+90), then ends the drive without a position update. The former native
+drive hard-clamped from 90 to 50. Its retained incremental ticker now
+uses directional boundary conditions for a position already outside
+the range. An inward sample can keep following its trajectory instead
+of teleporting; an outward sample reports the rejected movement.
+Both mounted outward traces now remain at 90 and report one End with
+no Update. The direct jump-style drive and the separate custom
+absolute-sample path retain their existing contracts.

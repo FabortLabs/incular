@@ -5,7 +5,7 @@ use incular_core::time::Instant;
 use crate::{
     controller::{ScrollController, ScrollState},
     notifications::{ScrollDragDetails, ScrollNotificationType},
-    physics::{BoundaryPhysics, ScrollDelta, ScrollPhysics},
+    physics::{BoundaryPhysics, ScrollDelta, ScrollPhysics, clamping_position},
     restoration::persist_scroll_offset,
 };
 
@@ -730,6 +730,13 @@ impl PartialEq for OwnedActivity {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ClampedDriveMode {
+    DirectDelta,
+    BallisticDelta,
+    AbsoluteSample,
+}
+
 impl OwnedActivity {
     /// The bracketed controller.
     #[must_use]
@@ -892,7 +899,7 @@ impl OwnedActivity {
     /// listener jumping to the already-current position never disturbs
     /// the tenure. Non-finite deltas likewise drive nothing.
     pub fn drive(&self, delta: f32) -> Option<OwnedDrive> {
-        self.drive_with_velocity(delta, 0.)
+        self.drive_clamped(delta, 0., ClampedDriveMode::DirectDelta)
     }
 
     /// [`drive`](Self::drive) for a ballistic simulation moving at
@@ -901,7 +908,7 @@ impl OwnedActivity {
     /// velocity, as Flutter's `BallisticScrollActivity` reports hitting an
     /// edge (`OverscrollNotification.velocity`).
     pub fn drive_with_velocity(&self, delta: f32, velocity: f32) -> Option<OwnedDrive> {
-        self.drive_clamped(delta, velocity, false)
+        self.drive_clamped(delta, velocity, ClampedDriveMode::BallisticDelta)
     }
 
     /// Drives an exact absolute simulation sample. Unlike the incremental
@@ -909,10 +916,15 @@ impl OwnedActivity {
     /// when the position is already resting on that edge.
     #[doc(hidden)]
     pub fn drive_simulation_sample(&self, position: f32, velocity: f32) -> Option<OwnedDrive> {
-        self.drive_clamped(position, velocity, true)
+        self.drive_clamped(position, velocity, ClampedDriveMode::AbsoluteSample)
     }
 
-    fn drive_clamped(&self, motion: f32, velocity: f32, absolute: bool) -> Option<OwnedDrive> {
+    fn drive_clamped(
+        &self,
+        motion: f32,
+        velocity: f32,
+        mode: ClampedDriveMode,
+    ) -> Option<OwnedDrive> {
         let (committed, persistence, applied, overscroll) = {
             let mut state = self.controller.state.borrow_mut();
             if !(state.activity_active && state.activity_generation == self.generation) {
@@ -925,10 +937,22 @@ impl OwnedActivity {
             if !motion.is_finite() {
                 return Some(snapshot());
             }
+            let absolute = matches!(mode, ClampedDriveMode::AbsoluteSample);
             let target = if absolute { motion } else { state.offset + motion };
-            let value = target.clamp(state.min_offset, state.max_offset);
+            let min = state.min_offset;
+            let max = state.max_offset;
+            let was_outside = !(min..=max).contains(&state.offset);
+            let directional = matches!(mode, ClampedDriveMode::BallisticDelta);
+            // A shrink can leave a moving position beyond a new edge.
+            // Reject further outward movement without teleporting it; let
+            // an inward sample use the normal trajectory on its way back.
+            let value = if directional && was_outside {
+                clamping_position(state.offset, min, max, target)
+            } else {
+                target.clamp(min, max)
+            };
             if value == state.offset {
-                if !absolute || target == value {
+                if (!absolute && !(directional && was_outside)) || target == value {
                     return Some(snapshot());
                 }
                 (snapshot(), None, 0., target - value)
@@ -942,7 +966,10 @@ impl OwnedActivity {
                         offset: value,
                         revision: state.revision,
                     },
-                    state.restoration_for_motion(),
+                    (min..=max)
+                        .contains(&value)
+                        .then(|| state.restoration_for_motion())
+                        .flatten(),
                     value - previous,
                     target - value,
                 )

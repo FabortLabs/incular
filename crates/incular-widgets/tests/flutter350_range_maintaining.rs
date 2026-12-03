@@ -491,6 +491,9 @@ fn inserting_and_removing_content_during_trailing_overscroll_keeps_relative_geom
 
 #[test]
 fn shrinking_a_driven_list_does_not_jump_on_the_layout_frame() {
+    use incular_scroll::ScrollNotificationType;
+    use std::{cell::RefCell, rc::Rc};
+
     let controller = ScrollController::new();
     let physics = ScrollPhysics::CLAMPING.range_maintaining();
     let list = |count| {
@@ -518,6 +521,30 @@ fn shrinking_a_driven_list_does_not_jump_on_the_layout_frame() {
     tree.update(root, list(26)).unwrap();
     tree.layout(Constraints::tight(SCREEN)).unwrap();
     assert_eq!(controller.max_offset(), 50.);
+    assert_eq!(controller.offset(), retained);
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let events = observed.clone();
+    let _subscription = controller.add_listener(move |notification| {
+        events.borrow_mut().push(notification);
+        false
+    });
+    frame(&mut tree, start + Duration::from_millis(216));
+    assert_eq!(controller.offset(), retained);
+    assert!(controller.current_activity_id().is_none());
+    let observed = observed.borrow();
+    assert!(!observed.iter().any(|event| event.kind == ScrollNotificationType::Update));
+    let mut overflow = observed.iter().filter(|event| event.kind == ScrollNotificationType::Overscroll);
+    let sample = overflow.next().unwrap();
+    assert!(overflow.next().is_none());
+    assert!((sample.overscroll - 1.6).abs() < 1e-4, "{sample:?}");
+    assert!((sample.velocity - 100.).abs() < 1e-3, "{sample:?}");
+    assert_eq!(sample.metrics.pixels, retained);
+    assert_eq!(
+        observed.iter().filter(|event| event.kind == ScrollNotificationType::End).count(),
+        1,
+    );
+    drop(observed);
+    frame(&mut tree, start + Duration::from_millis(350));
     assert_eq!(controller.offset(), retained);
     tree.verify_invariants().unwrap();
 }
