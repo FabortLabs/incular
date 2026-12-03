@@ -1,4 +1,4 @@
-"""Serve a generated preview host locally and inspect the real WebGPU frame."""
+"""Check the Incular preview HTTP host and inspect its real WebGPU frame."""
 
 import argparse
 import base64
@@ -6,7 +6,7 @@ import http.client
 import importlib.util
 import os
 from pathlib import Path
-import subprocess
+from urllib.parse import urlsplit
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -64,38 +64,27 @@ def screenshot_after_ready(browser, url):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("web", type=Path)
-    parser.add_argument("wasm", type=Path)
-    parser.add_argument("bindgen_version")
+    parser.add_argument("url")
     args = parser.parse_args()
-    bindgen = os.environ.get("WASM_BINDGEN", "wasm-bindgen")
-    installed = subprocess.check_output([bindgen, "--version"], text=True).strip()
-    assert installed.split() == ["wasm-bindgen", args.bindgen_version], installed
-    subprocess.run(
-        [bindgen, "--target", "web", "--no-typescript", "--out-dir", str(args.web),
-         "--out-name", "app", str(args.wasm)],
-        check=True,
-    )
-    server, port = smoke.serve(args.web)
-    try:
-        check_response(port, "/", "text/html", (args.web / "index.html").read_bytes())
-        check_response(port, "/app_bg.wasm", "application/wasm", (args.web / "app_bg.wasm").read_bytes())
-        with smoke.Chrome(
-            os.environ.get("CHROME_EXECUTABLE") or smoke.find_browser(),
-            headed=False, software=True,
-        ) as browser:
-            png, frames = screenshot_after_ready(browser, f"http://127.0.0.1:{port}/")
-        _, _, rows, stride = smoke.decode_png(png)
+    address = urlsplit(args.url)
+    assert address.scheme == "http" and address.hostname == "127.0.0.1", args.url
+    port = address.port
+    check_response(port, "/", "text/html", (args.web / "index.html").read_bytes())
+    check_response(port, "/app_bg.wasm", "application/wasm", (args.web / "app_bg.wasm").read_bytes())
+    with smoke.Chrome(
+        os.environ.get("CHROME_EXECUTABLE") or smoke.find_browser(),
+        headed=False, software=True,
+    ) as browser:
+        png, frames = screenshot_after_ready(browser, args.url)
+    _, _, rows, stride = smoke.decode_png(png)
 
-        def count_color(rgb):
-            return sum(row[i:i + 3] == rgb for row in rows for i in range(0, len(row), stride))
+    def count_color(rgb):
+        return sum(row[i:i + 3] == rgb for row in rows for i in range(0, len(row), stride))
 
-        selected = count_color(bytes((113, 9, 15)))
-        assert selected == 34 * 20, f"expected a 34 × 20 preview, got {selected} pixels"
-        assert count_color(bytes((71, 9, 15))) == 0, "unselected project's preview painted"
-        print(f"Generated preview: HTTP 200, {frames} WebGPU submissions at readiness, {selected} expected pixels")
-    finally:
-        server.shutdown()
-        server.server_close()
+    selected = count_color(bytes((113, 9, 15)))
+    assert selected == 34 * 20, f"expected a 34 × 20 preview, got {selected} pixels"
+    assert count_color(bytes((71, 9, 15))) == 0, "unselected project's preview painted"
+    print(f"Generated preview: Incular HTTP 200, {frames} WebGPU submissions at readiness, {selected} expected pixels")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,9 @@
 
 use std::{fs, path::Path, process::Command};
 
-use incular_devtools::preview_project::PreviewProject;
+use incular_devtools::{
+    preview_project::PreviewProject, preview_web_server::PreviewWebServer,
+};
 
 const HOST_MAIN: &str = r#"
 mod generated_previews;
@@ -320,12 +322,39 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
         ],
     );
     let wasm = target.join("wasm32-unknown-unknown/debug/preview_host.wasm");
+    let bindgen = std::env::var_os("WASM_BINDGEN").unwrap_or_else(|| "wasm-bindgen".into());
+    let version = Command::new(&bindgen)
+        .arg("--version")
+        .output()
+        .expect("inspect installed wasm-bindgen");
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap().trim(),
+        format!("wasm-bindgen {bindgen_version}")
+    );
+    let generated = Command::new(&bindgen)
+        .args(["--target", "web", "--no-typescript", "--out-dir"])
+        .arg(&web)
+        .args(["--out-name", "app"])
+        .arg(wasm)
+        .output()
+        .expect("generate browser bindings");
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = runtime.block_on(PreviewWebServer::start(&web)).unwrap();
     let output = Command::new("python3")
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .arg(repository.join("audits/flutter-3.50.0-parity/check-generated-preview-web.py"))
         .arg(&web)
-        .arg(wasm)
-        .arg(bindgen_version)
+        .arg(server.url().as_str())
         .output()
         .expect("run the generated web preview in Chromium");
     assert!(

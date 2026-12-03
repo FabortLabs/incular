@@ -55,11 +55,14 @@ Unlike the browser-selection unit fixtures, this crossed the real
 compiler and browser boundary. The Incular counterpart now does too:
 it generates a scaffold from the explicitly selected Cargo project,
 keeps the project's custom index, and compiles the generated registry
-with the pinned vendored WGPU and `wasm-bindgen`. A loopback fixture
-serves the custom HTML and WASM, then starts real headless Chromium.
-Readiness follows a submitted WebGPU canvas frame. The screenshot
-contains all 680 expected pixels from the 34 × 20 preview and no pixels
-in the unselected project's color.
+with the pinned vendored WGPU and `wasm-bindgen`. The production
+`PreviewWebServer` serves the generated bundle over loopback. A test
+then starts real headless Chromium. Readiness follows a submitted
+WebGPU canvas frame. The screenshot contains all 680 expected pixels
+from the 34 × 20 preview and no pixels in the unselected project's color.
+The default cloud Chromium configuration lost its GPU queue with both
+the old and new HTTP servers; Chromium with ANGLE Vulkan passed without
+changing Incular's renderer.
 
 This is a paired difference. The native fixture performs the build,
 serving, and launch explicitly. There is no automatic preview-browser
@@ -134,8 +137,9 @@ entrypoint, JavaScript module and WASM responses, MIME, HEAD, shutdown,
 an absent entrypoint and a rejected asset link. Requests are exact
 lookups in a bounded snapshot rather than filesystem lookups. This
 adds native serving, not an automatic build or browser launch command.
-The pinned server-only original remains partial pending the full
-compiled-host comparison.
+The generated-host test also requests the exact custom HTML and the
+compiled WASM from the production listener and verifies both bodies
+before opening Chromium.
 
 ## Legacy hot reload after adding a preview file
 
