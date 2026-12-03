@@ -378,6 +378,7 @@ pub struct TwoDimensionalScrollable {
     vertical_controller: ScrollController,
     horizontal_physics: ScrollPhysics,
     vertical_physics: ScrollPhysics,
+    physics_is_explicit: bool,
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
     diagonal_drag_behavior: DiagonalDragBehavior,
@@ -508,6 +509,7 @@ impl TwoDimensionalScrollable {
             vertical_controller,
             horizontal_physics: ScrollPhysics::clamping(),
             vertical_physics: ScrollPhysics::clamping(),
+            physics_is_explicit: false,
             horizontal_axis_direction: AxisDirection::Right,
             vertical_axis_direction: AxisDirection::Down,
             diagonal_drag_behavior: DiagonalDragBehavior::None,
@@ -540,6 +542,7 @@ impl TwoDimensionalScrollable {
     pub fn set_physics(&mut self, horizontal: ScrollPhysics, vertical: ScrollPhysics) {
         self.horizontal_physics = horizontal;
         self.vertical_physics = vertical;
+        self.physics_is_explicit = true;
     }
 
     /// Configures physical directions as local configuration. Shared
@@ -937,6 +940,7 @@ pub struct TwoDimensionalViewport<T> {
     vertical_controller: ScrollController,
     horizontal_physics: ScrollPhysics,
     vertical_physics: ScrollPhysics,
+    physics_is_explicit: bool,
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
     main_axis: Axis,
@@ -962,6 +966,7 @@ pub struct TwoDimensionalViewportConfig<T> {
     vertical_controller: ScrollController,
     horizontal_physics: ScrollPhysics,
     vertical_physics: ScrollPhysics,
+    physics_is_explicit: bool,
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
     pub(crate) diagonal_drag_behavior: DiagonalDragBehavior,
@@ -1017,6 +1022,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.vertical_controller == other.vertical_controller
             && self.horizontal_physics == other.horizontal_physics
             && self.vertical_physics == other.vertical_physics
+            && self.physics_is_explicit == other.physics_is_explicit
             && self.horizontal_axis_direction == other.horizontal_axis_direction
             && self.vertical_axis_direction == other.vertical_axis_direction
             && self.main_axis == other.main_axis
@@ -1094,6 +1100,7 @@ impl<T> TwoDimensionalViewport<T> {
             vertical_controller,
             horizontal_physics: ScrollPhysics::clamping(),
             vertical_physics: ScrollPhysics::clamping(),
+            physics_is_explicit: false,
             horizontal_axis_direction: AxisDirection::Right,
             vertical_axis_direction: AxisDirection::Down,
             main_axis: Axis::Vertical,
@@ -1126,6 +1133,7 @@ impl<T> TwoDimensionalViewport<T> {
             vertical_controller: self.vertical_controller,
             horizontal_physics: self.horizontal_physics,
             vertical_physics: self.vertical_physics,
+            physics_is_explicit: self.physics_is_explicit,
             horizontal_axis_direction: self.horizontal_axis_direction,
             vertical_axis_direction: self.vertical_axis_direction,
             diagonal_drag_behavior: DiagonalDragBehavior::None,
@@ -1150,6 +1158,7 @@ impl<T> TwoDimensionalViewport<T> {
     pub fn set_physics(&mut self, horizontal: ScrollPhysics, vertical: ScrollPhysics) {
         self.horizontal_physics = horizontal;
         self.vertical_physics = vertical;
+        self.physics_is_explicit = true;
     }
 
     /// The delegate owned by this viewport. Reading it does not build cells.
@@ -1705,6 +1714,29 @@ impl<T> TwoDimensionalViewportConfig<T> {
         self.clip_behavior
     }
 
+    pub(crate) fn resolve_scroll_physics(
+        &self,
+        horizontal_parent: ScrollPhysics,
+        vertical_parent: ScrollPhysics,
+    ) -> (ScrollPhysics, ScrollPhysics) {
+        if self.physics_is_explicit {
+            (
+                self.horizontal_physics.apply_to(horizontal_parent),
+                self.vertical_physics.apply_to(vertical_parent),
+            )
+        } else {
+            (horizontal_parent, vertical_parent)
+        }
+    }
+
+    pub(crate) fn set_resolved_scroll_physics(
+        &mut self,
+        (horizontal, vertical): (ScrollPhysics, ScrollPhysics),
+    ) {
+        self.horizontal_physics = horizontal;
+        self.vertical_physics = vertical;
+    }
+
     /// Inner horizontal position first, then its outer vertical position.
     pub(crate) fn scroll_interactions(&self) -> [(&ScrollController, Axis, bool, ScrollPhysics); 2] {
         [
@@ -1732,6 +1764,7 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
             vertical_controller: self.vertical_controller.clone(),
             horizontal_physics: self.horizontal_physics,
             vertical_physics: self.vertical_physics,
+            physics_is_explicit: self.physics_is_explicit,
             horizontal_axis_direction: self.horizontal_axis_direction,
             vertical_axis_direction: self.vertical_axis_direction,
             main_axis: self.main_axis,
@@ -1761,6 +1794,7 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
         viewport.vertical_controller = self.vertical_controller.clone();
         viewport.horizontal_physics = self.horizontal_physics;
         viewport.vertical_physics = self.vertical_physics;
+        viewport.physics_is_explicit = self.physics_is_explicit;
         viewport.horizontal_axis_direction = self.horizontal_axis_direction;
         viewport.vertical_axis_direction = self.vertical_axis_direction;
         viewport.main_axis = self.main_axis;
@@ -1978,6 +2012,13 @@ impl<T> TwoDimensionalScrollView<T> {
 
     pub(crate) fn into_retained_config(self) -> TwoDimensionalViewportConfig<T> {
         let mut config = self.viewport.into_retained_config();
+        // Preserve an explicit low-level viewport policy when both models
+        // were configured. Otherwise honor an override on the scrollable.
+        if !config.physics_is_explicit && self.scrollable.physics_is_explicit {
+            config.horizontal_physics = self.scrollable.horizontal_physics;
+            config.vertical_physics = self.scrollable.vertical_physics;
+            config.physics_is_explicit = true;
+        }
         let explicit = self.explicit_controllers[usize::from(config.main_axis == Axis::Vertical)];
         debug_assert!(
             self.primary != Some(true) || !explicit,

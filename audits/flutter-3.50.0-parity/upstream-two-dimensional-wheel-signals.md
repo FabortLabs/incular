@@ -20,3 +20,24 @@ Three native 2D regressions and the existing wheel-arbitration,
 wheel-basics, and reversed-grid hit tests passed. All tests were run
 with one offline Cargo job and single-threaded test binaries. The
 authored Flutter probe does not add to original-case coverage.
+
+## Inherited physics on each mounted position
+
+The authored pinned `two_dimensional_inherited_physics_test.dart` uses
+actual wheel packets before and after rebuilding the same grid.
+An ambient NeverScrollable policy blocks both axes without blocking a
+programmatic vertical jump to 10 px. An explicit AlwaysScrollable
+horizontal policy admits 60 px while the vertical remains at 10;
+removing the ambient restriction allows the next 35 px vertical
+wheel, leaving the offsets at (60, 45).
+
+The native grid formerly consumed the first horizontal wheel under
+NeverScrollable. Both positions now resolve ambient physics separately
+and compose their explicit rules on top. A mounted scrollable's
+explicit model settings are honored when there is no explicit
+low-level viewport override, preserving the latter's established
+precedence. The bare viewport is still a render-only wheel surface.
+Native checks compare actual wheel acceptance and offsets and verify
+both controller attachments remain identical throughout. All 34
+focused native widget and runtime tests passed. The authored case
+does not change the upstream registration count.

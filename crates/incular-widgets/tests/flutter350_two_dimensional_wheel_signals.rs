@@ -118,3 +118,58 @@ fn empty_scrollable_surfaces_still_claim_a_wheel_but_legacy_distance_stays_two_a
     assert!(tree.scroll_at(inside, Offset::new(10.0, 25.0)));
     assert_eq!((h.offset(), v.offset()), (50.0, 25.0));
 }
+
+#[test]
+fn mounted_grid_wheel_policy_inherits_and_overrides_each_axis_without_detaching() {
+    use incular_scroll::ScrollPhysics;
+    use incular_widgets::ScrollConfiguration;
+
+    let h = ScrollController::new();
+    let v = ScrollController::new();
+    let cells = delegate();
+    let build = |ambient, horizontal_override| {
+        let mut grid = TwoDimensionalScrollView::with_controllers(
+            cells.clone(),
+            h.clone(),
+            v.clone(),
+            200.0,
+            200.0,
+        );
+        if horizontal_override {
+            grid.scrollable_mut()
+                .set_physics(ScrollPhysics::ALWAYS_SCROLLABLE, ScrollPhysics::clamping());
+        }
+        let configuration = ScrollConfiguration::new(grid);
+        match ambient {
+            Some(ambient) => configuration.physics(ambient).into(),
+            None => configuration.into(),
+        }
+    };
+    let blocked = Some(ScrollPhysics::NEVER_SCROLLABLE);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(build(blocked, false)).unwrap();
+    frame(&mut tree);
+    let inside = Offset::new(100.0, 100.0);
+    let (h_lease, v_lease) = (h.attachment_id().unwrap(), v.attachment_id().unwrap());
+    assert!(!scroll_at(&mut tree, inside, Offset::new(60.0, 0.0), false));
+    assert!(!scroll_at(&mut tree, inside, Offset::new(0.0, 35.0), false));
+    assert_eq!((h.offset(), v.offset()), (0.0, 0.0));
+    assert!(v.jump_to(10.0));
+    frame(&mut tree);
+    assert_eq!(v.offset(), 10.0);
+
+    tree.update(root, build(blocked, true)).unwrap();
+    frame(&mut tree);
+    assert!(scroll_at(&mut tree, inside, Offset::new(60.0, 0.0), false));
+    assert!(!scroll_at(&mut tree, inside, Offset::new(0.0, 35.0), false));
+    assert_eq!((h.offset(), v.offset()), (60.0, 10.0));
+
+    tree.update(root, build(None, false)).unwrap();
+    frame(&mut tree);
+    assert!(scroll_at(&mut tree, inside, Offset::new(0.0, 35.0), false));
+    assert_eq!((h.offset(), v.offset()), (60.0, 45.0));
+    assert_eq!(
+        (h.attachment_id(), v.attachment_id()),
+        (Some(h_lease), Some(v_lease))
+    );
+}

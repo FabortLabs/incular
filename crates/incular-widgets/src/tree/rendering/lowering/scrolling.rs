@@ -109,18 +109,26 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             }
         }
         WidgetKind::TwoDimensionalScrollView { config } => {
-            let [(horizontal, ..), (vertical, ..)] = config.scroll_interactions();
+            let [(horizontal, _, _, configured_h), (vertical, _, _, configured_v)] =
+                config.scroll_interactions();
+            let horizontal_behavior = ambient_scroll_behavior(context, horizontal);
+            let vertical_behavior = ambient_scroll_behavior(context, vertical);
+            let physics = config.resolve_scroll_physics(
+                horizontal_behavior.get_scroll_physics(),
+                vertical_behavior.get_scroll_physics(),
+            );
             let axis = config.main_axis();
-            let local = match axis { Axis::Horizontal => horizontal, Axis::Vertical => vertical };
+            let ambient = match axis {
+                Axis::Horizontal => &horizontal_behavior,
+                Axis::Vertical => &vertical_behavior,
+            };
             let primary = if config.primary_selection == PrimaryScrollSelection::Local {
                 None
             } else {
-                let ambient = ambient_scroll_behavior(context, local);
-                resolve_primary_controller(context, config.primary_selection, &ambient, axis)
+                resolve_primary_controller(context, config.primary_selection, ambient, axis)
             };
             let keyboard_dismiss = config.keyboard_dismiss.or_else(|| {
-                let [(controller, ..), _] = config.scroll_interactions();
-                let ambient = ambient_scroll_behavior(context, controller).resolve();
+                let ambient = horizontal_behavior.resolve();
                 (ambient.keyboard_dismiss == crate::ScrollViewKeyboardDismissBehavior::OnDrag)
                     .then_some(ambient.keyboard_dismiss)
             });
@@ -130,8 +138,10 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             });
             let config = if primary.is_some() || restoration.is_some()
                 || keyboard_dismiss != config.keyboard_dismiss
+                || physics != (configured_h, configured_v)
             {
                 let mut resolved = config.as_ref().clone();
+                resolved.set_resolved_scroll_physics(physics);
                 if let Some(controller) = primary {
                     resolved.use_primary_controller(controller);
                 }
