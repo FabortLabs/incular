@@ -1947,6 +1947,7 @@ impl Widget {
                     restoration_bucket: None,
                     axis,
                     reverse,
+                    cross_axis_direction: None,
                     text_direction: None,
                     safe_insets: EdgeInsets::ZERO,
                     media_axis_padding: Default::default(),
@@ -1973,6 +1974,16 @@ impl Widget {
             semantics: None,
         })
     }
+    pub(crate) fn with_sliver_cross_axis_direction(
+        mut self,
+        direction: Option<AxisDirection>,
+    ) -> Self {
+        if direction.is_some() && let WidgetKind::SliverViewport { config } = self.kind_mut() {
+            Rc::make_mut(config).cross_axis_direction = direction;
+        }
+        self
+    }
+
     pub(crate) fn with_sliver_restoration_id(
         mut self,
         restoration_id: Option<incular_core::RestorationKey>,

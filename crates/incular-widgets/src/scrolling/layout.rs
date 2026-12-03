@@ -923,10 +923,24 @@ impl RenderSliver for GridRenderSliver {
                         )
                     })
                     .collect();
+                // Retain logical child order in the fast path. Starting
+                // from the physical cross-axis edge also anchors a short
+                // final row to the same side as regular tile geometry.
+                let reverse_cross = constraints.cross_axis_direction.is_reversed();
                 let widget = if axis == Axis::Vertical {
-                    Widget::from(Row::new(cells).spacing(cross_spacing))
+                    let direction = if reverse_cross {
+                        incular_config::TextDirection::Rtl
+                    } else {
+                        incular_config::TextDirection::Ltr
+                    };
+                    Widget::from(Row::new(cells).spacing(cross_spacing).text_direction(direction))
                 } else {
-                    Widget::from(Column::new(cells).spacing(cross_spacing))
+                    let direction = if reverse_cross {
+                        incular_config::VerticalDirection::Up
+                    } else {
+                        incular_config::VerticalDirection::Down
+                    };
+                    Widget::from(Column::new(cells).spacing(cross_spacing).vertical_direction(direction))
                 }
                 .with_keep_alive_request(keep_row);
                 SliverChildLayout {

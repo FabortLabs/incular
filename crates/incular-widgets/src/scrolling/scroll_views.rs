@@ -395,7 +395,7 @@ impl SliverGridDelegate {
     }
 
     /// Resolves the regular tile geometry against the sliver's current
-    /// available cross extent and ambient direction.
+    /// available cross extent and physical cross-axis direction.
     #[must_use]
     pub fn get_layout(&self, constraints: SliverConstraints) -> SliverGridRegularTileLayout {
         let cross_extent = constraints.cross_axis_extent.max(0.);
@@ -404,8 +404,7 @@ impl SliverGridDelegate {
         let child_cross = (cross_extent - cross_spacing * columns.saturating_sub(1) as f32)
             .max(0.) / columns as f32;
         let child_main = self.resolve_main_axis_extent(cross_extent, columns);
-        let reverse_cross_axis = constraints.axis == Axis::Vertical
-            && constraints.text_direction == Some(incular_config::TextDirection::Rtl);
+        let reverse_cross_axis = constraints.cross_axis_direction.is_reversed();
         SliverGridRegularTileLayout::new(
             columns,
             child_main + self.resolved_main_axis_spacing(),

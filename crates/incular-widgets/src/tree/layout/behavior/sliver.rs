@@ -271,6 +271,16 @@ impl WidgetTree {
         Ok(match *kind {
             RenderKind::SliverViewport { ref config } => {
                 if cfg!(debug_assertions) {
+                    if config.cross_axis_direction.is_some_and(|cross| cross.axis() == config.axis) {
+                        return Err(TreeError::InvalidWidgetConfiguration {
+                            widget: if config.shrink_wrap {
+                                "RenderShrinkWrappingViewport"
+                            } else {
+                                "RenderViewport"
+                            },
+                            reason: "The axis direction and cross-axis direction must be perpendicular.".into(),
+                        });
+                    }
                     incular_rendering::ViewportConstraintError::check(
                         config.axis,
                         constraints,
@@ -320,9 +330,13 @@ impl WidgetTree {
                         -cache_extent,
                     );
                     sliver.text_direction = config.text_direction;
-                    if config.axis.is_vertical() && config.text_direction == Some(TextDirection::Rtl) {
-                        sliver.cross_axis_direction = AxisDirection::Left;
-                    }
+                    sliver.cross_axis_direction = config.cross_axis_direction.unwrap_or_else(|| {
+                        if config.axis.is_vertical() && config.text_direction == Some(TextDirection::Rtl) {
+                            AxisDirection::Left
+                        } else {
+                            sliver.cross_axis_direction
+                        }
+                    });
                     sliver.user_scroll_direction = match config.controller.user_scroll_direction_sign() {
                         -1 => SliverUserScrollDirection::Forward,
                         1 => SliverUserScrollDirection::Reverse,

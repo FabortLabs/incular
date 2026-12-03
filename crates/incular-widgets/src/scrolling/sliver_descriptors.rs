@@ -1,5 +1,6 @@
 use super::layout::{SliverSafePadding, fill_viewport_extent};
 use super::*;
+use incular_config::AxisDirection;
 use incular_core::finite_non_negative;
 use incular_scroll::FixedExtentSliverMetrics;
 
@@ -1527,6 +1528,8 @@ pub struct Viewport {
     scroll_cache_extent: ScrollCacheExtent,
     #[builder(default = WidgetDefaults::DEFAULT.scroll_direction)]
     axis_direction: Axis,
+    #[builder(default, setter(strip_option))]
+    cross_axis_direction: Option<AxisDirection>,
     #[builder(default)]
     reverse: bool,
     #[builder(default = WidgetDefaults::DEFAULT.scroll_clip_behavior)]
@@ -1576,6 +1579,7 @@ impl Viewport {
             controller: None,
             scroll_cache_extent: ScrollCacheExtent::pixels(WidgetDefaults::DEFAULT.sliver_cache_extent),
             axis_direction: WidgetDefaults::DEFAULT.scroll_direction,
+            cross_axis_direction: None,
             reverse: false,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             paint_order: SliverPaintOrder::FirstIsTop,
@@ -1603,6 +1607,21 @@ impl Viewport {
     pub fn axis_direction(mut self, axis: Axis) -> Self {
         self.axis_direction = axis;
         self
+    }
+
+    /// Sets which physical direction runs across the scrolling axis.
+    /// When unset, horizontal viewports use Down and vertical viewports
+    /// follow the ambient text direction.
+    #[must_use]
+    pub fn cross_axis_direction(mut self, direction: AxisDirection) -> Self {
+        self.cross_axis_direction = Some(direction);
+        self
+    }
+
+    /// The explicit cross-axis override; None uses the ambient default.
+    #[must_use]
+    pub const fn get_cross_axis_direction(&self) -> Option<AxisDirection> {
+        self.cross_axis_direction
     }
 
     /// Lays slivers from the trailing edge: left for a horizontal
@@ -1680,6 +1699,7 @@ impl From<Viewport> for Widget {
             .hit_test_behavior(crate::gestures::HitTestBehavior::DeferToChild);
         view.center_key = value.center_key;
         view.into_viewport(false)
+            .with_sliver_cross_axis_direction(value.cross_axis_direction)
     }
 }
 
@@ -1698,6 +1718,8 @@ pub struct ShrinkWrappingViewport {
     controller: Option<ScrollController>,
     #[builder(default = WidgetDefaults::DEFAULT.scroll_direction)]
     axis_direction: Axis,
+    #[builder(default, setter(strip_option))]
+    cross_axis_direction: Option<AxisDirection>,
     #[builder(default)]
     reverse: bool,
     #[builder(default = WidgetDefaults::DEFAULT.scroll_clip_behavior)]
@@ -1717,6 +1739,7 @@ impl ShrinkWrappingViewport {
             slivers: slivers.into_iter().collect(),
             controller: None,
             axis_direction: WidgetDefaults::DEFAULT.scroll_direction,
+            cross_axis_direction: None,
             reverse: false,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
         }
@@ -1734,6 +1757,21 @@ impl ShrinkWrappingViewport {
     pub fn axis_direction(mut self, axis: Axis) -> Self {
         self.axis_direction = axis;
         self
+    }
+
+    /// Sets which physical direction runs across the scrolling axis.
+    /// When unset, horizontal viewports use Down and vertical viewports
+    /// follow the ambient text direction.
+    #[must_use]
+    pub fn cross_axis_direction(mut self, direction: AxisDirection) -> Self {
+        self.cross_axis_direction = Some(direction);
+        self
+    }
+
+    /// The explicit cross-axis override; None uses the ambient default.
+    #[must_use]
+    pub const fn get_cross_axis_direction(&self) -> Option<AxisDirection> {
+        self.cross_axis_direction
     }
 
     /// Whether offset zero is at the far end of the axis (Flutter
@@ -1780,6 +1818,7 @@ impl From<ShrinkWrappingViewport> for Widget {
             crate::gestures::HitTestBehavior::DeferToChild,
             Rc::new(SequenceViewportDelegate::new(render_slivers)),
         )
+        .with_sliver_cross_axis_direction(value.cross_axis_direction)
     }
 }
 

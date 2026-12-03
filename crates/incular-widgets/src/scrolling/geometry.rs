@@ -1,5 +1,5 @@
 use super::*;
-use incular_config::TextDirection;
+use incular_config::{AxisDirection, TextDirection};
 use std::{any::Any, cell::OnceCell};
 
 /// Amount of offscreen content a scroll viewport caches on each side.
@@ -660,6 +660,7 @@ pub struct SliverViewportConfig {
     pub(crate) restoration_bucket: Option<incular_core::RestorationScope>,
     pub(crate) axis: Axis,
     pub(crate) reverse: bool,
+    pub(crate) cross_axis_direction: Option<AxisDirection>,
     pub(crate) text_direction: Option<TextDirection>,
     pub(crate) safe_insets: EdgeInsets,
     pub(crate) media_axis_padding: MediaAxisPadding,
@@ -830,6 +831,7 @@ impl std::fmt::Debug for SliverViewportConfig {
         f.debug_struct("SliverViewportConfig")
             .field("axis", &self.axis)
             .field("reverse", &self.reverse)
+            .field("cross_axis_direction", &self.cross_axis_direction)
             .field("physics", &self.physics)
             .field("cache_extent", &self.cache_extent)
             .field("shrink_wrap", &self.shrink_wrap)
@@ -857,6 +859,7 @@ impl PartialEq for SliverViewportConfig {
             }
             && self.axis == other.axis
             && self.reverse == other.reverse
+            && self.cross_axis_direction == other.cross_axis_direction
             && self.text_direction == other.text_direction
             && self.safe_insets == other.safe_insets
             && self.media_axis_padding == other.media_axis_padding
