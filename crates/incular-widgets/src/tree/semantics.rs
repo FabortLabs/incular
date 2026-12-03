@@ -122,7 +122,7 @@ const MERGEABLE_SEMANTIC_ACTIONS: [SemanticActionKind; 11] = [
 // Explicit MergeSemantics may borrow these application-supplied handlers.
 // This neither broadens automatic action-fragment merging nor promotes a
 // text editor's implicit clipboard capabilities.
-const MERGED_BOUND_ACTIONS: [SemanticActionKind; 9] = [
+const MERGED_BOUND_ACTIONS: [SemanticActionKind; 16] = [
     SemanticActionKind::Focus,
     SemanticActionKind::ShowOnScreen,
     SemanticActionKind::Expand,
@@ -130,6 +130,13 @@ const MERGED_BOUND_ACTIONS: [SemanticActionKind; 9] = [
     SemanticActionKind::Copy,
     SemanticActionKind::Cut,
     SemanticActionKind::Paste,
+    SemanticActionKind::SetText,
+    SemanticActionKind::SetSelection,
+    SemanticActionKind::MoveCursorForwardByCharacter,
+    SemanticActionKind::MoveCursorBackwardByCharacter,
+    SemanticActionKind::MoveCursorForwardByWord,
+    SemanticActionKind::MoveCursorBackwardByWord,
+    SemanticActionKind::ScrollToOffset,
     SemanticActionKind::DidGainAccessibilityFocus,
     SemanticActionKind::DidLoseAccessibilityFocus,
 ];

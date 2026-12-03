@@ -138,3 +138,31 @@ when merging. The same visible, live bound-handler route now handles
 it. This does not create an implicit scroll target where none exists.
 The pinned case and 26 focused native merge, action and focus cases
 passed. This authored probe does not change upstream coverage.
+
+## Explicit text-editing and scroll-offset payloads
+
+A pinned Flutter render object contributes seven explicit handlers. Through
+the merged node, the current handler receives the replacement text, a
+reversed selection across an emoji, four cursor directions with their
+extend-selection flags, and both full-precision scroll coordinates.
+The native comparison selects the same substring using UTF-8 byte offsets
+rather than Dart UTF-16 offsets. The native interface also rejects
+non-finite scroll coordinates.
+
+Incarnations with callbacks replaced, blocked, or removed keep the merged
+node and its labels. The callback-only replacement does not publish a new
+native tree revision. No command is delivered to blocked or removed
+callbacks, and dispatch does not transfer keyboard focus. This only routes
+explicit handlers; it does not add implicit editor or scroll capabilities
+to an unrelated node. All 38 focused native cases and the authored reference
+passed. No additional upstream registration credit is counted.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe \
+  merged_text_editing_actions_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_upstream_merge_semantics --test flutter350_semantics_configuration \
+  --test flutter350_ordinary_semantics_action_inventory \
+  --test flutter350_custom_painter_actions --test flutter350_sliver_semantics_actions \
+  -- --test-threads=1
+```

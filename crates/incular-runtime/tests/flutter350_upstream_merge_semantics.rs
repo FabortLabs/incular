@@ -598,3 +598,142 @@ fn merged_explicit_show_on_screen_does_not_require_a_viewport() {
     }
     assert_eq!(*calls.borrow(), [1, 2]);
 }
+
+#[test]
+fn merged_text_editing_and_scroll_dispatch_payloads_to_current_handlers() {
+    use incular_widgets::SizedBox;
+    use std::cell::RefCell;
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let scene = |version, registered, blocked| {
+        let mut control = Semantics::new(SizedBox::from_size(Size::new(25., 20.)))
+            .label("custom editor")
+            .block_user_actions(blocked);
+        if registered {
+            let observe = || {
+                let calls = calls.clone();
+                move |action| calls.borrow_mut().push((version, action))
+            };
+            let text = observe();
+            let selection = observe();
+            let next_character = observe();
+            let previous_character = observe();
+            let next_word = observe();
+            let previous_word = observe();
+            let scroll = observe();
+            control = control
+                .on_set_text(move |value| text(SemanticAction::SetText(value)))
+                .on_set_selection(move |value| {
+                    selection(SemanticAction::SetSelection {
+                        base: value.base,
+                        extent: value.extent,
+                    })
+                })
+                .on_move_cursor_forward_by_character(move |extend_selection| {
+                    next_character(SemanticAction::MoveCursorForwardByCharacter {
+                        extend_selection,
+                    })
+                })
+                .on_move_cursor_backward_by_character(move |extend_selection| {
+                    previous_character(SemanticAction::MoveCursorBackwardByCharacter {
+                        extend_selection,
+                    })
+                })
+                .on_move_cursor_forward_by_word(move |extend_selection| {
+                    next_word(SemanticAction::MoveCursorForwardByWord { extend_selection })
+                })
+                .on_move_cursor_backward_by_word(move |extend_selection| {
+                    previous_word(SemanticAction::MoveCursorBackwardByWord { extend_selection })
+                })
+                .on_scroll_to_offset(move |x, y| scroll(SemanticAction::ScrollToOffset { x, y }));
+        }
+
+        directional(MergeSemantics::new(Row::new([
+            Widget::from(Semantics::new(SizedBox::from_size(Size::new(25., 20.))).label("group")),
+            Widget::from(control),
+        ])))
+    };
+    let command_list = [
+        SemanticAction::SetText("a🦀b".into()),
+        // The pinned Dart probe uses base 3 because its offsets are UTF-16.
+        SemanticAction::SetSelection { base: 5, extent: 1 },
+        SemanticAction::MoveCursorForwardByCharacter {
+            extend_selection: true,
+        },
+        SemanticAction::MoveCursorBackwardByCharacter {
+            extend_selection: false,
+        },
+        SemanticAction::MoveCursorForwardByWord {
+            extend_selection: false,
+        },
+        SemanticAction::MoveCursorBackwardByWord {
+            extend_selection: true,
+        },
+        SemanticAction::ScrollToOffset {
+            x: 123.000000001,
+            y: -37.123456789,
+        },
+    ];
+    let mut runtime = Runtime::new(scene(1, true, false)).unwrap();
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let id = runtime.tree().semantics().root().unwrap();
+    let before_revision = runtime.tree().semantics().revision();
+    let before_focus = runtime.focused_element();
+
+    for (version, registered, blocked) in [
+        (1, true, false),
+        (2, true, false),
+        (3, true, true),
+        (4, false, false),
+    ] {
+        if version != 1 {
+            runtime
+                .schedule_update(root, scene(version, registered, blocked))
+                .unwrap();
+            frame(&mut runtime);
+        }
+        let tree = runtime.tree().semantics();
+        assert_eq!(tree.roots(), &[id]);
+        if version == 2 {
+            assert_eq!(tree.revision(), before_revision);
+        }
+        let node = tree.node(id).unwrap();
+        assert!(node.children.is_empty());
+        assert_eq!(node.label.as_deref(), Some("group\ncustom editor"));
+        for action in command_list.iter().cloned() {
+            assert_eq!(
+                runtime
+                    .tree()
+                    .semantics()
+                    .node(id)
+                    .unwrap()
+                    .actions
+                    .contains(&action.kind()),
+                registered && !blocked,
+                "{action:?}"
+            );
+            assert_eq!(
+                runtime.dispatch_semantic_action(id, action),
+                registered && !blocked
+            );
+        }
+        assert!(
+            !runtime.dispatch_semantic_action(
+                id,
+                SemanticAction::ScrollToOffset { x: f64::NAN, y: 0. }
+            )
+        );
+        assert_eq!(runtime.focused_element(), before_focus);
+    }
+    let expected: Vec<_> = [1, 2]
+        .into_iter()
+        .flat_map(|version| {
+            command_list
+                .iter()
+                .cloned()
+                .map(move |action| (version, action))
+        })
+        .collect();
+    assert_eq!(*calls.borrow(), expected);
+}
