@@ -74,10 +74,15 @@ the observed object or emitting extra events when dropped.
 ObjectLifetime still sends one automatic pair using the same event
 path, and release storage remains empty.
 
-The creation case (:69) is partial: the event records the stable
-identity and class but preserves the Rust caller's qualified
-library label verbatim. Flutter inserts a Dart package URI prefix.
-Both original Flutter and 17 focused native checks passed.
+The exact creation case (:69) passed and is paired with a metadata
+difference. For the same inputs `library` and `class`, the native event
+preserves the caller's label verbatim rather than inventing a Dart
+package URI. It synchronously reports one creation with the supplied
+class and the object's stable ID. Two objects with identical metadata
+remain distinct, delivery follows dispatch order, and registering an
+observer does not replay a creation previously issued without one.
+Dropping the manual token does not publish disposal. All eight focused
+native allocation checks passed.
 
 ## Focus allocation identities
 

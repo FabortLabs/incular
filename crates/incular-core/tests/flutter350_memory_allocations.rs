@@ -178,6 +178,38 @@ fn a_manual_creation_reports_once_without_retaining_or_disposing_the_object() {
 }
 
 #[test]
+fn a_manual_creation_uses_the_callers_label_and_object_identity_at_dispatch_time() {
+    use incular_core::memory::allocations::ObjectAllocation;
+
+    let registry = MemoryAllocations::current();
+    let first = ObjectAllocation::new("library", "class");
+    let second = ObjectAllocation::new("library", "class");
+    assert!(first.debug_maybe_dispatch_created());
+    assert_ne!(first.id(), second.id());
+
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let _listener = registry.add_listener({
+        let log = log.clone();
+        move |event| log.borrow_mut().push(event)
+    });
+    assert!(
+        log.borrow().is_empty(),
+        "delivery does not replay earlier events"
+    );
+    assert!(second.debug_maybe_dispatch_created());
+    assert!(first.debug_maybe_dispatch_created());
+    let seen = log.borrow();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].id, second.id().unwrap());
+    assert_eq!(seen[1].id, first.id().unwrap());
+    assert!(seen.iter().all(|event| {
+        event.kind == ObjectEventKind::Created
+            && event.library == "library"
+            && event.class_name == "class"
+    }));
+}
+
+#[test]
 fn a_manual_disposal_does_not_require_a_creation_event() {
     use incular_core::memory::allocations::ObjectAllocation;
     let log = Rc::new(RefCell::new(Vec::new()));
