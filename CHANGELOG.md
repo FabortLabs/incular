@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Reactive sliver layout builders can replace their nested sliver when a
+  signal changes, without rebuilding the enclosing viewport.
+
 - RawImage accepts paint diagnostic labels and animation-backed opacity
   without routing the decoded image through a provider.
 

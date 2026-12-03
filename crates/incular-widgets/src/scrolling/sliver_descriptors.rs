@@ -2526,7 +2526,10 @@ pub struct SliverLayoutBuilder {
 #[derive(Clone)]
 enum SliverLayoutCallback {
     Box(SliverLayoutBuilderFn),
-    Sliver(NestedSliverLayoutBuilderFn),
+    Sliver {
+        builder: NestedSliverLayoutBuilderFn,
+        track_dependencies: bool,
+    },
 }
 
 impl SliverLayoutBuilder {
@@ -2548,7 +2551,26 @@ impl SliverLayoutBuilder {
     #[must_use]
     pub fn sliver(builder: impl Fn(SliverConstraints) -> Box<dyn Sliver> + 'static) -> Self {
         Self {
-            builder: SliverLayoutCallback::Sliver(Rc::new(builder)),
+            builder: SliverLayoutCallback::Sliver {
+                builder: Rc::new(builder),
+                track_dependencies: false,
+            },
+        }
+    }
+
+    /// Builds a render sliver at layout time and observes reactive values
+    /// read by the callback. Changes request another layout even when the
+    /// scroll constraints and the outer viewport descriptor are unchanged.
+    /// Like other tracked builders, the callback must not write signals.
+    #[must_use]
+    pub fn reactive_sliver(
+        builder: impl Fn(SliverConstraints) -> Box<dyn Sliver> + 'static,
+    ) -> Self {
+        Self {
+            builder: SliverLayoutCallback::Sliver {
+                builder: Rc::new(builder),
+                track_dependencies: true,
+            },
         }
     }
 
@@ -2596,14 +2618,16 @@ impl Sliver for SliverLayoutBuilder {
                 last_constraints: None,
                 revision: 0,
             }),
-            SliverLayoutCallback::Sliver(builder) => {
-                Box::new(NestedLayoutBuilderRenderSliver::new(
-                    Rc::clone(builder),
-                    controller.clone(),
-                    axis,
-                    reverse,
-                ))
-            }
+            SliverLayoutCallback::Sliver {
+                builder,
+                track_dependencies,
+            } => Box::new(NestedLayoutBuilderRenderSliver::new(
+                Rc::clone(builder),
+                controller.clone(),
+                axis,
+                reverse,
+                *track_dependencies,
+            )),
         }
     }
 }

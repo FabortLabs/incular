@@ -290,6 +290,11 @@ scroll actions without hiding cells or locking the scroll positions.
 
 ## Lazy sliver viewports
 
+Use `SliverLayoutBuilder::reactive_sliver` for a nested render sliver driven
+by signals. A dependency change requests layout without changing the viewport
+or its center key. The box-builder and constraint-only APIs are unchanged.
+
+
 `SliverFloatingHeader` measures its child and starts returning as soon as
 scrolling reverses, including after scrolling far beyond the header.
 

@@ -4295,8 +4295,58 @@ pub(super) struct NestedLayoutBuilderRenderSliver {
     inner_key: Option<WidgetKey>,
     last_constraints: Option<SliverConstraints>,
     revision: u64,
+    reactive: Option<Box<ReactiveSliverBuild>>,
     reduced_motion: bool,
     preserve_anchor_on_rebuild: bool,
+}
+
+#[derive(Default)]
+struct ReactiveSliverBuild {
+    generation: Rc<Cell<u64>>,
+    observed: u64,
+    sources: Rc<RefCell<Vec<incular_core::reactivity::DependencySource>>>,
+    subscriptions: Vec<(u64, incular_core::reactivity::Subscription)>,
+}
+
+impl ReactiveSliverBuild {
+    fn is_dirty(&self) -> bool {
+        self.generation.get() != self.observed
+    }
+
+    fn build(&mut self, build: impl FnOnce() -> Box<dyn Sliver>) -> Box<dyn Sliver> {
+        use incular_core::reactivity::{ReadOnlyGuard, TrackingGuard};
+
+        self.observed = self.generation.get();
+        self.sources.borrow_mut().clear();
+        let collect = self.sources.clone();
+        let child = {
+            let _read_only = ReadOnlyGuard::enter();
+            let _tracking = TrackingGuard::enter(move |source| {
+                let mut sources = collect.borrow_mut();
+                if !sources.iter().any(|known| known.id() == source.id()) {
+                    sources.push(source);
+                }
+            });
+            build()
+        };
+        let mut sources = self.sources.borrow_mut();
+        self.subscriptions
+            .retain(|(id, _)| sources.iter().any(|source| source.id() == *id));
+        for source in sources.drain(..) {
+            if self.subscriptions.iter().any(|(id, _)| *id == source.id()) {
+                continue;
+            }
+            let generation = Rc::downgrade(&self.generation);
+            let subscription = source.subscribe((), move || {
+                if let Some(generation) = generation.upgrade() {
+                    generation.set(generation.get().wrapping_add(1));
+                    incular_animation::schedule_frame();
+                }
+            });
+            self.subscriptions.push((source.id(), subscription));
+        }
+        child
+    }
 }
 
 impl NestedLayoutBuilderRenderSliver {
@@ -4305,6 +4355,7 @@ impl NestedLayoutBuilderRenderSliver {
         controller: ScrollController,
         axis: Axis,
         reverse: bool,
+        track_dependencies: bool,
     ) -> Self {
         Self {
             builder,
@@ -4315,6 +4366,7 @@ impl NestedLayoutBuilderRenderSliver {
             inner_key: None,
             last_constraints: None,
             revision: 0,
+            reactive: track_dependencies.then(Box::<ReactiveSliverBuild>::default),
             reduced_motion: false,
             preserve_anchor_on_rebuild: false,
         }
@@ -4327,8 +4379,12 @@ impl NestedLayoutBuilderRenderSliver {
         self.inner = std::mem::replace(&mut previous.inner, Box::new(EmptyRenderSliver));
         self.inner_key = previous.inner_key.take();
         self.revision = previous.revision;
-        if self.controller == previous.controller && Rc::ptr_eq(&self.builder, &previous.builder) {
+        if self.controller == previous.controller
+            && Rc::ptr_eq(&self.builder, &previous.builder)
+            && self.reactive.is_some() == previous.reactive.is_some()
+        {
             self.last_constraints = previous.last_constraints;
+            self.reactive = previous.reactive.take();
             self.preserve_anchor_on_rebuild = previous.preserve_anchor_on_rebuild;
         } else {
             self.preserve_anchor_on_rebuild = preserve_anchor;
@@ -4346,8 +4402,15 @@ impl NestedLayoutBuilderRenderSliver {
         constraints: SliverConstraints,
         mut handoff: Option<&mut SliverBuilderHandoff<'_>>,
     ) -> SliverLayout {
-        if self.last_constraints != Some(constraints) {
-            let descriptor = (self.builder)(constraints);
+        if self.last_constraints != Some(constraints)
+            || self.reactive.as_ref().is_some_and(|build| build.is_dirty())
+        {
+            let build = || (self.builder)(constraints);
+            let descriptor = if let Some(reactive) = &mut self.reactive {
+                reactive.build(build)
+            } else {
+                build()
+            };
             let next_key = descriptor.sliver_key().cloned();
             let mut next =
                 descriptor.create_render_sliver(&self.controller, self.axis, self.reverse);
@@ -4450,7 +4513,13 @@ impl RenderSliver for NestedLayoutBuilderRenderSliver {
     }
 
     fn revision(&self) -> u64 {
-        self.revision.wrapping_add(self.inner.revision())
+        let inputs = self
+            .reactive
+            .as_ref()
+            .map_or(0, |build| build.generation.get());
+        self.revision
+            .wrapping_add(inputs)
+            .wrapping_add(self.inner.revision())
     }
 
     fn tick(&mut self, now: Instant) -> bool {

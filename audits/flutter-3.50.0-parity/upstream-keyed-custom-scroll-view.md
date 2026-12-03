@@ -17,3 +17,23 @@ Incular's existing numeric center could lay out either side of an index, but cal
 The retained native tests also move an unchanged center key to a different index, use the raw Viewport builder, and reject ambiguous or descendant-only center keys. Sliver keys here select the viewport center; this is not a claim that arbitrary sliver-local state or unkeyed descendants survive every move.
 
 All 17 focused native tests passed across keyed centers, zero-area viewports, and legacy numeric-center anchor ranges.
+
+
+## Reactive replacement behind the existing center key
+
+The existing constraint-only nested sliver builder reused its original
+result after its signal changed with identical layout constraints.
+`SliverLayoutBuilder::reactive_sliver` opts into observing the current
+callback's reads. A signal change requests layout and invalidates the
+nested sliver; the viewport descriptor and outer center key are untouched.
+While the callback's read set is unchanged, existing subscriptions are
+reused. A signal no longer read by the replacement does not request a
+frame. The constraint-only builder does not install subscriptions.
+
+The unchanged `:10` test and authored probe cover a local state update
+that drops the old 800×100 box, places the new one at (0,0), and keeps
+the preceding sliver at y=-100. The viewport retains the same render
+identity. The native counterpart uses a signal instead of Flutter's
+StatefulBuilder setter, without scheduling an explicit widget update.
+Thirty-four focused native tests passed. The authored probe adds no
+registration credit of its own.
