@@ -5,6 +5,7 @@ use std::{fs, path::Path, process::Command};
 
 use incular_devtools::{
     preview_project::PreviewProject,
+    preview_web_build::{CompiledPreviewWebHost, PreviewLockPolicy, PreviewWebBuildError},
     preview_web_bundle::{PreviewWebBundle, PreviewWebBundleError},
     preview_web_server::PreviewWebServer,
 };
@@ -288,7 +289,7 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
     let manifest = format!(
         "[package]\nname='preview-host'\nversion='0.1.0'\nedition='2024'\n\
          [workspace]\nresolver='3'\n\
-         [lib]\ncrate-type=['cdylib']\n\
+         [lib]\nname='custom_preview_module'\ncrate-type=['cdylib']\n\
          [dependencies]\nwasm-bindgen='={bindgen_version}'\n\
          [dependencies.incular]\npath={}\ndefault-features=false\nfeatures=['webgpu']\n\
          [patch.crates-io]\nparley_engine={{path={}}}\nwgpu={{path={}}}\nwgpu-core={{path={}}}\n",
@@ -310,20 +311,35 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
         WEB_INDEX
     );
     put(&scaffold, "src/lib.rs", WEB_HOST);
-    cargo(&scaffold, &target, &["update", "--workspace", "--offline"]);
-    cargo(
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let source_lock = fs::read(selected.join("Cargo.lock")).unwrap();
+    assert!(matches!(
+        CompiledPreviewWebHost::build(&scaffold, &target, &cargo, PreviewLockPolicy::Locked),
+        Err(PreviewWebBuildError::Cargo {
+            operation: "build",
+            ..
+        })
+    ));
+    assert_eq!(fs::read(scaffold.join("Cargo.lock")).unwrap(), source_lock);
+    let host = CompiledPreviewWebHost::build(
         &scaffold,
         &target,
-        &[
-            "build",
-            "--locked",
-            "--offline",
-            "-j1",
-            "--target",
-            "wasm32-unknown-unknown",
-        ],
+        &cargo,
+        PreviewLockPolicy::ReconcileWorkspace,
+    )
+    .unwrap();
+    assert_eq!(
+        host.wasm_path().file_name().unwrap(),
+        "custom_preview_module.wasm"
     );
-    let wasm = target.join("wasm32-unknown-unknown/debug/preview_host.wasm");
+    assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
+    let host_lock = fs::read(host.lock_path()).unwrap();
+    let cached =
+        CompiledPreviewWebHost::build(&scaffold, &target, &cargo, PreviewLockPolicy::Locked)
+            .unwrap();
+    assert_eq!(cached.wasm_path(), host.wasm_path());
+    assert_eq!(fs::read(cached.lock_path()).unwrap(), host_lock);
+    let wasm = host.wasm_path();
     let bindgen = std::env::var_os("WASM_BINDGEN").unwrap_or_else(|| "wasm-bindgen".into());
     let mismatched_lock = temp.path().join("mismatched.lock");
     fs::write(
@@ -332,16 +348,10 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
     )
     .unwrap();
     assert!(matches!(
-        PreviewWebBundle::prepare(&wasm, &mismatched_lock, Some(&web), &bindgen),
+        PreviewWebBundle::prepare(wasm, &mismatched_lock, Some(&web), &bindgen),
         Err(PreviewWebBundleError::BindingVersion { expected, .. }) if expected == "0.0.0"
     ));
-    let bundle = PreviewWebBundle::prepare(
-        &wasm,
-        &scaffold.join("Cargo.lock"),
-        Some(&web),
-        &bindgen,
-    )
-    .unwrap();
+    let bundle = PreviewWebBundle::prepare(wasm, host.lock_path(), Some(&web), &bindgen).unwrap();
     assert!(
         !web.join("app.js").exists(),
         "packaging must not change copied project assets",

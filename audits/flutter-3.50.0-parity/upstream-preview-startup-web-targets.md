@@ -153,8 +153,16 @@ generator, then stages the generated JavaScript and WASM in an isolated
 directory. A custom index is preserved byte-for-byte; when absent,
 the default index loads the bindings. Source and scaffold web assets
 are not rewritten. The compiled-host control exercises both a rejected
-tool version and the matching tool's real WebGPU output. Cargo compilation
-is still driven separately; no new upstream registration is counted.
+tool version and the matching tool's real WebGPU output. The selected
+scaffold now builds through `CompiledPreviewWebHost`, with an explicit
+offline lockfile policy and one build job. Cargo identifies the emitted
+WASM by its artifact metadata, including when the Rust library and
+package have different names. The integration test checks that locked
+builds reject a stale generated lock without changing it, that
+reconciliation never changes the app's lock, and that an already
+reconciled scaffold can build locked before its real WebGPU frame is
+served. The complete preview command is still separate work; no new
+upstream registration is counted.
 
 ## Legacy hot reload after adding a preview file
 
