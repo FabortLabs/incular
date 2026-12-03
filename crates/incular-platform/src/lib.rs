@@ -220,7 +220,7 @@ pub use system_context_menu::{
 pub use system_chrome::{
     ApplicationSwitcherDescription, DeviceOrientation, SystemChrome, SystemUiChangeCallback,
     SystemUiChangeMessageError, SystemUiMode, SystemUiOverlay, SystemUiOverlayStyleError,
-    SystemUiOverlayStyleErrorCallback,
+    SystemUiOverlayStyleErrorCallback, SystemUiOverlayTask,
 };
 pub use application_locale::ApplicationLocale;
 pub use system_environment::{

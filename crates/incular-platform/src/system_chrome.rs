@@ -1,6 +1,6 @@
 //! Flutter-compatible system chrome commands for application embedders.
 
-use std::{future::Future, pin::Pin};
+use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
 
 use incular_config::Brightness;
 use incular_core::Color;
@@ -92,6 +92,9 @@ impl<E> SystemUiOverlayStyleError<E> {
 }
 
 pub type SystemUiOverlayStyleErrorCallback<E> = Box<dyn FnMut(&SystemUiOverlayStyleError<E>)>;
+/// A deferred overlay flush for an embedder's local microtask executor.
+pub type SystemUiOverlayTask = Pin<Box<dyn Future<Output = ()>>>;
+type SharedOverlayErrorCallback<E> = Rc<RefCell<SystemUiOverlayStyleErrorCallback<E>>>;
 
 /// Sends system chrome policy to a compatible host and receives changes to
 /// overlay visibility. The transport and physical effects are host-owned.
@@ -100,7 +103,8 @@ pub struct SystemChrome<M: FlutterPlatformMessenger> {
     visibility_listener: Option<SystemUiChangeCallback>,
     pending_style: Option<SystemUiOverlayStyle>,
     latest_style: Option<SystemUiOverlayStyle>,
-    overlay_style_error: Option<SystemUiOverlayStyleErrorCallback<M::Error>>,
+    overlay_flush_scheduled: bool,
+    overlay_style_error: Option<SharedOverlayErrorCallback<M::Error>>,
 }
 
 impl<M: FlutterPlatformMessenger> SystemChrome<M> {
@@ -113,6 +117,7 @@ impl<M: FlutterPlatformMessenger> SystemChrome<M> {
             visibility_listener: None,
             pending_style: None,
             latest_style: None,
+            overlay_flush_scheduled: false,
             overlay_style_error: None,
         }
     }
@@ -136,7 +141,7 @@ impl<M: FlutterPlatformMessenger> SystemChrome<M> {
         &mut self,
         callback: Option<SystemUiOverlayStyleErrorCallback<M::Error>>,
     ) {
-        self.overlay_style_error = callback;
+        self.overlay_style_error = callback.map(|callback| Rc::new(RefCell::new(callback)));
     }
 
     /// Sends one queued style and reports any asynchronous platform failure.
@@ -144,14 +149,9 @@ impl<M: FlutterPlatformMessenger> SystemChrome<M> {
     pub async fn flush_system_ui_overlay_style(
         &mut self,
     ) -> Result<bool, SystemUiOverlayStyleError<M::Error>> {
-        let Some(style) = self.pending_style.take() else {
+        let Some(style) = self.take_overlay_style() else {
             return Ok(false);
         };
-        if self.latest_style == Some(style) {
-            return Ok(false);
-        }
-        // Flutter remembers the attempted style before its Future resolves.
-        self.latest_style = Some(style);
         if let Err(source) = self
             .send(
                 "SystemChrome.setSystemUIOverlayStyle",
@@ -160,12 +160,77 @@ impl<M: FlutterPlatformMessenger> SystemChrome<M> {
             .await
         {
             let report = SystemUiOverlayStyleError { source };
-            if let Some(callback) = &mut self.overlay_style_error {
-                callback(&report);
+            if let Some(callback) = &self.overlay_style_error {
+                callback.borrow_mut()(&report);
             }
             return Err(report);
         }
         Ok(true)
+    }
+
+    fn take_overlay_style(&mut self) -> Option<SystemUiOverlayStyle> {
+        let style = self.pending_style.take()?;
+        if self.latest_style == Some(style) {
+            return None;
+        }
+        // Remember the attempted value before the asynchronous reply.
+        self.latest_style = Some(style);
+        Some(style)
+    }
+
+    /// Sets the overlay style with one deferred flush on the host's local
+    /// microtask queue. `schedule` must enqueue the task, not run it inline.
+    ///
+    /// The transport clone must address the same host channel. A slow
+    /// reply never borrows the service or prevents a later style update.
+    /// Returns whether a new flush was scheduled.
+    pub fn set_system_ui_overlay_style(
+        chrome: &Rc<RefCell<Self>>,
+        style: SystemUiOverlayStyle,
+        schedule: impl FnOnce(SystemUiOverlayTask),
+    ) -> bool
+    where
+        M: Clone + 'static,
+    {
+        {
+            let mut chrome = chrome.borrow_mut();
+            chrome.queue_system_ui_overlay_style(style);
+            if chrome.pending_style.is_none() || chrome.overlay_flush_scheduled {
+                return false;
+            }
+            chrome.overlay_flush_scheduled = true;
+        }
+        let owner = Rc::downgrade(chrome);
+        schedule(Box::pin(async move {
+            let Some(chrome) = owner.upgrade() else {
+                return;
+            };
+            let (style, mut transport) = {
+                let mut service = chrome.borrow_mut();
+                service.overlay_flush_scheduled = false;
+                let Some(style) = service.take_overlay_style() else {
+                    return;
+                };
+                (style, service.messenger.clone())
+            };
+            drop(chrome);
+            if let Err(source) = invoke_optional_json(
+                &mut transport,
+                Self::CHANNEL,
+                "SystemChrome.setSystemUIOverlayStyle",
+                overlay_style_arguments(style),
+            )
+            .await
+            {
+                let callback = owner
+                    .upgrade()
+                    .and_then(|chrome| chrome.borrow().overlay_style_error.clone());
+                if let Some(callback) = callback {
+                    callback.borrow_mut()(&SystemUiOverlayStyleError { source });
+                }
+            }
+        }));
+        true
     }
 
     pub async fn set_preferred_orientations(

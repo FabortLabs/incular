@@ -74,13 +74,20 @@ PlatformException with its original message and the context
 the reply is still pending. Repeating the attempted style does not
 send or report again, as on Flutter.
 
-The `:14` port now also verifies the exact eight nullable wire
-properties, one queued flush, suppression of duplicates, and a
-pending update that returns to the last sent value. It remains
-partial because the Rust service tells its embedder when to schedule
-a flush rather than registering a Dart microtask directly. Both
-pinned originals and 14 focused Rust host channel tests passed.
-This does not assert any physical change to system bar pixels.
+Pinned :14 now pairs at the scheduled wire boundary. The setter
+enqueues one task on the embedder's microtask queue, emits nothing
+before it runs, sends the exact eight nullable fields in one
+message, and does not schedule a task for an already attempted
+style. A pending update returning to the last style sends nothing.
+The Rust caller no longer needs to infer whether to schedule a
+flush itself. The explicit queue-and-flush API remains available.
+
+A focused control stalls the first reply, sends a later style
+through the same host, and then delivers the first failure once.
+The error handler can enqueue another style without borrowing the
+service across the asynchronous reply. The unchanged Flutter
+original and all 25 focused native style, event, and method-channel
+checks passed. No system-bar pixels or physical OS hookup are claimed.
 
 ## RenderView selects Android navigation style at the physical edge
 

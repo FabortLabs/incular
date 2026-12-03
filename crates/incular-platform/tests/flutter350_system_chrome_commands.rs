@@ -14,6 +14,7 @@ use std::{
 };
 
 type CommandLog = Rc<RefCell<Vec<(&'static str, Vec<u8>)>>>;
+#[derive(Clone)]
 struct Messenger {
     calls: CommandLog,
     replies: bool,
@@ -322,4 +323,159 @@ fn a_platform_overlay_failure_is_reported_once_with_exception_and_context() {
     assert!(!chrome.queue_system_ui_overlay_style(Style::LIGHT));
     assert!(!wait(chrome.flush_system_ui_overlay_style()).unwrap());
     assert_eq!(errors.borrow().len(), 1);
+}
+
+#[test]
+fn the_overlay_setter_posts_one_microtask_with_the_pinned_wire_payload() {
+    use incular_platform::{SystemUiOverlayStyle as Style, SystemUiOverlayTask};
+    use std::collections::VecDeque;
+
+    let (service, log) = fixture(true);
+    let service = Rc::new(RefCell::new(service));
+    let tasks = RefCell::new(VecDeque::<SystemUiOverlayTask>::new());
+    let set = |style| {
+        SystemChrome::set_system_ui_overlay_style(&service, style, |task| {
+            tasks.borrow_mut().push_back(task);
+        })
+    };
+    let pump = || {
+        assert_eq!(tasks.borrow().len(), 1);
+        let task = tasks.borrow_mut().pop_front().unwrap();
+        wait(task);
+        assert!(tasks.borrow().is_empty());
+    };
+    const METHOD: &str = "SystemChrome.setSystemUIOverlayStyle";
+
+    assert!(set(Style::DARK));
+    assert!(log.borrow().is_empty());
+    pump();
+    assert_eq!(log.take().len(), 1);
+
+    assert!(set(Style::LIGHT));
+    assert!(log.borrow().is_empty());
+    pump();
+    check(
+        &log,
+        METHOD,
+        json!({
+            "systemNavigationBarColor": 4278190080_u32,
+            "systemNavigationBarDividerColor": null,
+            "systemStatusBarContrastEnforced": null,
+            "statusBarColor": null,
+            "statusBarBrightness": "Brightness.dark",
+            "statusBarIconBrightness": "Brightness.light",
+            "systemNavigationBarIconBrightness": "Brightness.light",
+            "systemNavigationBarContrastEnforced": null,
+        }),
+    );
+    assert!(!set(Style::LIGHT));
+    assert!(tasks.borrow().is_empty());
+
+    let contrast = Style {
+        system_status_bar_contrast_enforced: Some(false),
+        system_navigation_bar_contrast_enforced: Some(true),
+        ..Style::default()
+    };
+    assert!(set(contrast));
+    pump();
+    check(
+        &log,
+        METHOD,
+        json!({
+            "systemNavigationBarColor": null,
+            "systemNavigationBarDividerColor": null,
+            "systemStatusBarContrastEnforced": false,
+            "statusBarColor": null,
+            "statusBarBrightness": null,
+            "statusBarIconBrightness": null,
+            "systemNavigationBarIconBrightness": null,
+            "systemNavigationBarContrastEnforced": true,
+        }),
+    );
+
+    assert!(set(Style::LIGHT));
+    assert!(!set(contrast));
+    pump();
+    assert!(log.borrow().is_empty(), "returning to the last style sends nothing");
+}
+
+#[test]
+fn a_pending_overlay_reply_does_not_block_later_styles_or_reentrant_error_handlers() {
+    use incular_platform::{SystemUiOverlayStyle as Style, SystemUiOverlayTask};
+    use std::{cell::Cell, collections::VecDeque, future::poll_fn};
+
+    #[derive(Clone)]
+    struct Delayed {
+        calls: CommandLog,
+        first_reply: Rc<Cell<bool>>,
+    }
+
+    impl FlutterPlatformMessenger for Delayed {
+        type Error = std::convert::Infallible;
+
+        fn send_platform_message(
+            &mut self,
+            channel: &'static str,
+            payload: Option<Vec<u8>>,
+        ) -> impl Future<Output = Result<Option<Vec<u8>>, Self::Error>> {
+            let first = self.calls.borrow().is_empty();
+            self.calls.borrow_mut().push((channel, payload.unwrap()));
+            let first_reply = self.first_reply.clone();
+            poll_fn(move |_| {
+                if first {
+                    if !first_reply.get() {
+                        return Poll::Pending;
+                    }
+                    return Poll::Ready(Ok(Some(b"invalid".to_vec())));
+                }
+                Poll::Ready(Ok(Some(b"[null]".to_vec())))
+            })
+        }
+    }
+
+    let log = CommandLog::default();
+    let latch = Rc::new(Cell::new(false));
+    let service = Rc::new(RefCell::new(SystemChrome::new(Delayed {
+        calls: log.clone(),
+        first_reply: latch.clone(),
+    })));
+    let tasks = Rc::new(RefCell::new(VecDeque::<SystemUiOverlayTask>::new()));
+    let reports = Rc::new(Cell::new(0));
+    service.borrow_mut().set_overlay_style_error_callback(Some(Box::new({
+        let weak = Rc::downgrade(&service);
+        let tasks = tasks.clone();
+        let reports = reports.clone();
+        move |report| {
+            assert_eq!(report.context(), "while setting the system UI overlay style");
+            reports.set(reports.get() + 1);
+            assert!(SystemChrome::set_system_ui_overlay_style(
+                &weak.upgrade().unwrap(),
+                Style::default(),
+                |task| tasks.borrow_mut().push_back(task)
+            ));
+        }
+    })));
+    let set = |style| {
+        SystemChrome::set_system_ui_overlay_style(&service, style, |task| {
+            tasks.borrow_mut().push_back(task);
+        })
+    };
+    let pop = || tasks.borrow_mut().pop_front().unwrap();
+    assert!(set(Style::DARK));
+    let mut first = pop();
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(first.as_mut().poll(&mut context).is_pending());
+    assert_eq!(reports.get(), 0);
+    assert!(!set(Style::DARK));
+    assert!(set(Style::LIGHT));
+    wait(pop());
+    assert_eq!(log.borrow().len(), 2);
+    assert_eq!(reports.get(), 0);
+
+    latch.set(true);
+    assert!(first.as_mut().poll(&mut context).is_ready());
+    assert_eq!(reports.get(), 1);
+    wait(pop());
+    assert_eq!(log.borrow().len(), 3);
+    assert!(tasks.borrow().is_empty());
 }
