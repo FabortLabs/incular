@@ -454,11 +454,6 @@ pub(super) fn repaint_boundary_layer(node: &RenderNode) -> Option<incular_render
     }
 }
 
-pub(super) fn parks_hidden_child_paint(kind: &RenderKind) -> bool {
-    matches!(kind, RenderKind::Visibility { visible: false, .. })
-        || effective_opacity(kind).is_some_and(incular_rendering::opacity_is_transparent)
-}
-
 pub(super) fn effective_opacity(kind: &RenderKind) -> Option<f32> {
     let RenderKind::Opacity { alpha, controller } = kind else {
         return None;
@@ -1865,14 +1860,48 @@ impl WidgetTree {
     }
 
     fn hides_render_paint(&self, id: RenderObjectId, kind: &RenderKind) -> bool {
-        parks_hidden_child_paint(kind)
-            || flow_child_hidden(kind)
-            || (matches!(kind, RenderKind::FittedBox { .. }) && !self.fitted_content_is_visible(id))
-            || (matches!(
-                kind,
-                RenderKind::Transform { .. } | RenderKind::Affine { .. }
-                    | RenderKind::Scale { .. } | RenderKind::Rotation { .. }
-            ) && self.hides_transform_paint(id))
+        self.parks_hidden_child_paint(id, kind) || flow_child_hidden(kind)
+    }
+
+    pub(super) fn parks_hidden_child_paint(&self, id: RenderObjectId, kind: &RenderKind) -> bool {
+        match kind {
+            RenderKind::Visibility { visible, .. } => !visible,
+            RenderKind::Opacity { .. } => {
+                effective_opacity(kind).is_some_and(incular_rendering::opacity_is_transparent)
+            }
+            RenderKind::FittedBox { .. } => !self.fitted_content_is_visible(id),
+            RenderKind::Transform { .. }
+            | RenderKind::Affine { .. }
+            | RenderKind::Scale { .. }
+            | RenderKind::Rotation { .. } => self.hides_transform_paint(id),
+            _ => false,
+        }
+    }
+
+    pub(super) fn resume_geometry_paint(&mut self, id: RenderObjectId, kind: &RenderKind) {
+        if !matches!(
+            kind,
+            RenderKind::Transform { .. } | RenderKind::Affine { .. } | RenderKind::Scale { .. }
+                | RenderKind::Rotation { .. }
+        ) {
+            // FittedBox geometry changes go through layout, which already
+            // schedules the branch and reconnects its pictures.
+            return;
+        }
+        let node = self.render_live(id, "transform render remains live");
+        if !node.subtree_needs_paint
+            && (node.dirty.contains(DirtyFlags::PAINT)
+                || visible_paint_children(node).iter().any(|child| {
+                    self.renders.get(child.0).is_some_and(|child| {
+                        child.participates_in_paint() && child.subtree_needs_paint
+                    })
+                }))
+            && !self.hides_transform_paint(id)
+        {
+            // A compositor-only change can make deferred child paint
+            // visible without ever dirtying layout or replacing its painter.
+            self.propagate_subtree_paint(id);
+        }
     }
 
     pub(super) fn update_render_opacity(&mut self, id: RenderObjectId, alpha: f32) -> bool {
@@ -1964,10 +1993,11 @@ impl WidgetTree {
         let _node_guard = self.guard_render(FramePhase::Paint, id, constraints);
         self.diagnostics.paint_visits += 1;
         let node = self.render_live(id, "retained render must remain live");
-        if self.hides_render_paint(id, node.object.kind())
+        let parks_paint = self.parks_hidden_child_paint(id, node.object.kind());
+        if parks_paint || flow_child_hidden(node.object.kind())
             || node.parent_sliver_layers.as_ref().is_some_and(|scopes| scopes.iter().any(|scope| scope.hides_paint()))
         {
-            if parks_hidden_child_paint(node.object.kind()) {
+            if parks_paint {
                 // Keep the branch's dirty flags for reveal, but do not
                 // leave visible ancestor boundaries waiting on it.
                 self.render_live_mut(id, "hidden render must remain live").subtree_needs_paint = false;

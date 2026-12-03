@@ -5397,6 +5397,9 @@ impl WidgetTree {
             }
             let node_changed = changed;
             changed |= changed_before_node || stretch_paint_changed;
+            if node_changed {
+                self.resume_geometry_paint(_render, &kind);
+            }
             // Scrolling, transforms and the like move every semantic bound
             // below this node without any layout. Opacity, filters and
             // blends change pixels only: no bound and no semantic value.

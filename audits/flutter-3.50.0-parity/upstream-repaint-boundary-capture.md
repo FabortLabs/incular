@@ -71,6 +71,20 @@ out of the visible frame, and reschedules it on reveal before the
 boundary can be captured. These are authored controls, not original
 registration credit.
 
+## Collapsed geometry
+
+The authored pinned `repaint_boundary_collapsed_geometry_test.dart`
+and Vulkan wgpu capture tests check an empty FittedBox child, a singular
+static Transform, and a controller-driven ScaleTransition. Before the fix
+the first frame could not be captured with either static wrapper. Each
+fixed capture matches every reference pixel through the initial
+collapse, hidden color changes, and two reveals. The controller-only
+reveals leave the render descriptors in place. Hidden geometry now parks
+its pending paint rather than blocking capture of the visible scene;
+layout or a drawable transform resumes that paint. A finite singular
+transform with a matrix image filter still records its child. This
+verification is authored and adds no original registration credit.
+
 ### Interior layer capture
 
 Pinned rendering/layers_test.dart :526 and :544 passed unchanged. The

@@ -1280,6 +1280,7 @@ impl WidgetTree {
         if let Some(alpha) = super::painting::effective_opacity(&kind) {
             self.update_render_opacity(render, alpha);
         }
+        self.resume_geometry_paint(render, &kind);
         #[cfg(debug_assertions)]
         if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(&kind) {
             self.invalidate_debug_clip_shape(render);
@@ -1781,6 +1782,7 @@ impl WidgetTree {
             if let Some(alpha) = super::painting::effective_opacity(&new_kind) {
                 self.update_render_opacity(render, alpha);
             }
+            self.resume_geometry_paint(render, &new_kind);
             if matches!(new_kind, RenderKind::FittedBox { .. }) {
                 self.sync_fitted_clip(render);
             }

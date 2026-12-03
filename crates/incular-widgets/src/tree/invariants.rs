@@ -615,8 +615,6 @@ impl WidgetTree {
             }
         }
 
-        let parks_hidden_paint =
-            |render: &RenderNode| super::painting::parks_hidden_child_paint(render.object.kind());
         for (raw, render) in self.renders.iter() {
             let id = RenderObjectId(raw);
             if !render_owners.contains_key(&id) {
@@ -640,15 +638,16 @@ impl WidgetTree {
             // paint the ancestors do not record would never be painted.
             let parent_unmarked = render
                 .parent
-                .and_then(|parent| self.renders.get(parent.0))
-                .is_some_and(|parent| {
-                    !parent.subtree_needs_paint && !parks_hidden_paint(parent)
+                .and_then(|id| self.renders.get(id.0).map(|parent| (id, parent)))
+                .is_some_and(|(id, parent)| {
+                    !parent.subtree_needs_paint
+                        && !self.parks_hidden_child_paint(id, parent.object.kind())
                 });
             // Parked and cache-only sliver children deliberately keep
             // their pending paint outside the parent's paint traversal.
-            // Hidden visibility and opacity proxies likewise park pending paint
+            // Nonpainting proxy branches likewise park pending paint
             // until reveal, without passing it to their visible ancestors.
-            if !parks_hidden_paint(render)
+            if !self.parks_hidden_child_paint(id, render.object.kind())
                 && ((render.dirty.contains(DirtyFlags::PAINT) && !render.subtree_needs_paint)
                     || (render.participates_in_paint()
                         && render.subtree_needs_paint

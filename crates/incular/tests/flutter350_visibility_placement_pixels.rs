@@ -89,3 +89,118 @@ fn maintained_visibility_never_leaves_pixels_at_the_old_placement() {
         }
     }
 }
+
+#[test]
+fn fitted_box_with_empty_child_does_not_block_snapshot() {
+    compare_collapsed_geometry(Collapse::FittedBox);
+}
+
+#[test]
+fn singular_transform_does_not_block_snapshot() {
+    compare_collapsed_geometry(Collapse::Transform);
+}
+
+#[test]
+fn controller_driven_scale_does_not_block_snapshot() {
+    compare_collapsed_geometry(Collapse::ScaleTransition);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Collapse {
+    FittedBox,
+    Transform,
+    ScaleTransition,
+}
+
+fn compare_collapsed_geometry(mode: Collapse) {
+    use incular_core::time::Instant;
+    use incular_widgets::{
+        Center, ColoredBox, Directionality, FittedBox, ScaleController, ScaleTransition, SizedBox,
+        StackFit, TextDirection,
+    };
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut gpu = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for collapsed geometry readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let red = Color::rgba(255, 0, 0, 255);
+    let green = Color::rgba(0, 255, 0, 255);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let controller = ScaleController::new();
+    controller.set_scale(0.);
+    let build = |visible, color| {
+        let width = if mode != Collapse::FittedBox || visible {
+            20.
+        } else {
+            0.
+        };
+        let leaf = Widget::box_(Size::new(width, 20.), color);
+        let hidden: Widget = match mode {
+            Collapse::FittedBox => SizedBox::square(20.).child(FittedBox::new(leaf)).into(),
+            Collapse::Transform => {
+                incular_widgets::Transform::scale(if visible { 1. } else { 0. }, leaf).into()
+            }
+            Collapse::ScaleTransition => ScaleTransition::new(controller.clone(), leaf).into(),
+        };
+        RepaintBoundary::new(Directionality::new(
+            TextDirection::Ltr,
+            Stack::new([
+                Widget::from(ColoredBox::new(red, SizedBox::expand())),
+                Widget::from(Center::new(hidden)),
+            ])
+            .fit(StackFit::Expand),
+        ))
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(build(false, blue)).unwrap();
+    let now = Instant::now();
+    let mut old_color = blue;
+    for (phase, (visible, color)) in [
+        (false, blue),
+        (false, green),
+        (true, green),
+        (false, green),
+        (false, blue),
+        (true, blue),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        controller.set_scale(if visible { 1. } else { 0. });
+        if phase > 0 && (mode != Collapse::ScaleTransition || color != old_color) {
+            tree.update(boundary, build(visible, color)).unwrap();
+        }
+        old_color = color;
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        tree.update_compositor(now).unwrap();
+        let _ = tree.paint();
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap_or_else(|| panic!("{mode:?}, capture after phase {phase}"));
+        let image = gpu.capture_layer_image(&scene).unwrap();
+        assert_eq!((image.width, image.height), (800, 600));
+        let ink = if color == green {
+            [0, 255, 0, 255]
+        } else {
+            [0, 0, 255, 255]
+        };
+        for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+            let (x, y) = (i % 800, i / 800);
+            let expected = if visible && (390..410).contains(&x) && (290..310).contains(&y) {
+                ink
+            } else {
+                [255, 0, 0, 255]
+            };
+            assert_eq!(pixel, expected, "{mode:?}, phase {phase}, ({x}, {y})");
+        }
+        tree.verify_invariants().unwrap();
+    }
+}
