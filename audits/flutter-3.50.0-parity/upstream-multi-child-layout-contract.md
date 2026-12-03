@@ -32,12 +32,11 @@ All four remaining original invalid-input registrations also pass
 on pinned Flutter. Trying to lay out or position nonexistent ID 1
 (:308, :351) raises the typed Rust missing-ID diagnostic. Negative
 maximum constraints (:332) are rejected at Rust construction even
-before layoutChild; Flutter reports them at the layout call. These
-three are partial matches, not exact Dart diagnostic or timing
-equivalence. An unlabelled child (:363) is instead accepted and
-silently laid out as 0×0, unlike Flutter's rejection. This reaches
-a related zero-size fallback but begins with missing identity,
-not a valid identified child omitted by the delegate.
+before layoutChild; Flutter reports them at the layout call. These were
+initially partial; the later recovery checks below pair them as typed
+diagnostic differences. At this earlier revision only, an unlabelled
+child (:363) was accepted and silently laid out as 0×0, unlike Flutter's
+rejection. The current slot validation below also closes that fallback.
 
 ## Current replacement delegate direction
 
@@ -82,3 +81,27 @@ and reject a nonexistent slot. Reusing the same mounted configuration
 keeps its cached layout without calling should-relayout. All 23 focused
 native layout checks passed. This replaces the earlier partial case
 that used two separate delegate instances.
+
+
+## Recovering from an invalid request without touching a valid slot
+
+The three error-control originals :308, :332 and :351 ran unchanged.
+The existing native direct calls reject an absent layout or position ID
+and reject invalid constraints. The companion mounted native check catches
+each typed error, then lays out its one valid child exactly once at
+73 × 42 and places it at (313, 169) in the window. Neither the missing
+position request nor invalid constraints can leak into the valid child.
+
+The missing-ID errors are typed rather than exact formatted Flutter
+diagnostics. The negative size bounds are rejected by the native
+constraints constructor rather than the later layout call. These are
+paired interface differences; all 16 focused native checks passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/custom_multi_child_layout_test.dart \
+  'performLayout error control test layoutChild on non existent child' \
+  'performLayout error control test layoutChild on invalid size constraint' \
+  'performLayout error control test positionChild on non existent child'
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test flutter350_multi_child_layout_parity -- --test-threads=1
+```

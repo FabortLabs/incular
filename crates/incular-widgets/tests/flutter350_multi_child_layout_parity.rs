@@ -492,3 +492,75 @@ fn one_delegate_reenters_for_nested_layouts_without_replacing_the_outer_slots() 
     assert!(log.borrow().asked.is_empty());
     tree.verify_invariants().unwrap();
 }
+
+struct RecoverableLayout(IdCheck);
+
+impl MultiChildLayoutDelegate for RecoverableLayout {
+    fn get_size(&self, _: Constraints) -> Size {
+        PARENT
+    }
+
+    fn should_relayout(&self, _: &Self) -> bool {
+        true
+    }
+
+    fn perform_layout(&self, _: Size, ctx: &mut MultiChildLayoutContext<'_>) {
+        use incular_core::Offset;
+        use incular_widgets::MissingLayoutChild;
+
+        let bounds = Constraints::tight(Size::new(73., 42.));
+        assert!(ctx.has_child(0usize));
+        assert!(!ctx.has_child(1usize));
+        match self.0 {
+            IdCheck::Layout => assert_eq!(
+                ctx.try_layout_child(1usize, bounds),
+                Err(LayoutChildError::Missing(MissingLayoutChild(1usize.into())))
+            ),
+            IdCheck::Position => assert_eq!(
+                ctx.try_position_child(1usize, Offset::new(711., -349.)),
+                Err(MissingLayoutChild(1usize.into()))
+            ),
+            IdCheck::BadConstraints => {
+                assert_eq!(
+                    Constraints::try_new(-1., -2., -3., -4.),
+                    Err(incular_config::ConstraintError::Invalid)
+                );
+            }
+        }
+        assert_eq!(
+            ctx.try_layout_child(0usize, bounds),
+            Ok(Size::new(73., 42.))
+        );
+        ctx.try_position_child(0usize, Offset::new(13., 19.))
+            .unwrap();
+    }
+}
+
+#[test]
+fn invalid_slot_and_constraint_requests_leave_the_real_child_unmodified() {
+    use incular_core::{Offset, Rect};
+
+    for case in [IdCheck::Layout, IdCheck::Position, IdCheck::BadConstraints] {
+        let child =
+            Widget::from(LayoutId::new(0usize, SizedBox::square(1.))).with_key("valid child");
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            Center::new(CustomMultiChildLayout::new(
+                RecoverableLayout(case),
+                [child],
+            ))
+            .into(),
+        )
+        .unwrap();
+        tree.layout(Constraints::tight(VIEW)).unwrap();
+        let child = tree.element_with_key(&"valid child".into()).unwrap();
+        assert_eq!(
+            tree.element_bounds(child),
+            Some(Rect::from_origin_size(
+                Offset::new(313., 169.),
+                Size::new(73., 42.)
+            ))
+        );
+        tree.verify_invariants().unwrap();
+    }
+}
