@@ -547,6 +547,9 @@ pub enum LayerKind {
     Opacity {
         alpha: f32,
     },
+    ImageOpacity {
+        alpha: f32,
+    },
     Blur {
         blur: GaussianBlur,
         profile: crate::BlurProfile,
@@ -1348,6 +1351,13 @@ impl LayerTree {
             alpha: normalize_opacity(alpha),
         })
     }
+    /// Creates an image-paint alpha stage, distinct from a group fade.
+    pub fn create_image_opacity(&mut self, alpha: f32) -> LayerId {
+        self.insert(LayerKind::ImageOpacity {
+            alpha: normalize_opacity(alpha),
+        })
+    }
+
     /// Creates an isolated Gaussian-filtered compositor group.
     pub fn create_blur(&mut self, blur: GaussianBlur) -> LayerId {
         self.create_blur_with_profile(blur, crate::BlurProfile::Gaussian)
@@ -2148,7 +2158,9 @@ impl LayerTree {
         let Some(layer) = self.layers.get_mut(id.0) else {
             return false;
         };
-        let LayerKind::Opacity { alpha: current } = &mut layer.kind else {
+        let (LayerKind::Opacity { alpha: current } | LayerKind::ImageOpacity { alpha: current }) =
+            &mut layer.kind
+        else {
             return false;
         };
         let alpha = normalize_opacity(alpha);
@@ -3492,6 +3504,13 @@ impl LayerTree {
                 });
                 out.push(PaintCommand::PopClip);
             }
+            LayerKind::ImageOpacity { alpha } => {
+                out.push(PaintCommand::PushImageOpacity { alpha });
+                self.visit_children(id, false, |tree, child| {
+                    tree.flatten_layer(child, world_transform, clip, out)
+                });
+                out.push(PaintCommand::PopEffect);
+            }
             LayerKind::Opacity { alpha } => {
                 let invisible = opacity_is_transparent(alpha);
                 if !invisible && self.debug_disable_opacity_layers() {
@@ -4146,6 +4165,9 @@ impl LayerTree {
                 value = value.rotate_left(11) ^ u64::from(displayed_alpha.to_bits());
             }
             if let Some(child_layer) = self.layers.get(child.0) {
+                if let LayerKind::ImageOpacity { alpha } = &child_layer.kind {
+                    value = value.rotate_left(11) ^ u64::from(alpha.to_bits());
+                }
                 match &child_layer.kind {
                     LayerKind::Blur {
                         blur,
@@ -4325,6 +4347,7 @@ impl LayerTree {
                 children_at(self.follower_transform(world_transform, follower)?)
             }
             LayerKind::Opacity { .. }
+            | LayerKind::ImageOpacity { .. }
             | LayerKind::ProjectiveBandGroup { .. }
             | LayerKind::Blur { .. }
             | LayerKind::Morphology { .. }
@@ -4381,6 +4404,7 @@ impl LayerTree {
             }
             LayerKind::Opacity { alpha } if opacity_is_transparent(*alpha) => None,
             LayerKind::Opacity { .. }
+            | LayerKind::ImageOpacity { .. }
             | LayerKind::ProjectiveBandGroup { .. }
             | LayerKind::ColorFilter { .. }
             | LayerKind::Blend { .. }
@@ -4484,6 +4508,7 @@ impl LayerTree {
                 path.tight_bounds(),
                 clip_world_bounds(&layer.kind, world_transform)
             ),
+            LayerKind::ImageOpacity { alpha } => format!("ImageOpacity(alpha={alpha:.3})"),
             LayerKind::Opacity { alpha } => format!(
                 "Opacity(alpha={alpha:.3}, bounds={:?}, generation={})",
                 (!opacity_is_transparent(*alpha))
@@ -4616,7 +4641,9 @@ impl LayerTree {
                 });
                 (world_transform, narrowed.or(clip))
             }
-            LayerKind::Opacity { .. } | LayerKind::ProjectiveBandGroup { .. } => {
+            LayerKind::Opacity { .. }
+            | LayerKind::ImageOpacity { .. }
+            | LayerKind::ProjectiveBandGroup { .. } => {
                 (world_transform, clip)
             }
             LayerKind::Blur { .. }

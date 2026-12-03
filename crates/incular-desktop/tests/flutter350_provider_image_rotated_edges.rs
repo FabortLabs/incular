@@ -226,7 +226,7 @@ fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
     use incular_image::ImageHandle;
     use incular_rendering::{BlendMode, ColorFilter, FilterQuality};
     use incular_widgets::{
-        BoxDecoration, BoxFit, Center, DecoratedBox, DecorationImage, ImageRepeat, Opacity,
+        BoxDecoration, BoxFit, Center, DecoratedBox, DecorationImage, ImageRepeat, Opacity, RawImage,
         SizedBox,
     };
 
@@ -259,6 +259,18 @@ fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
     let actual = draw(repeat(255, 0.5, None).into());
     let per_tile = draw(repeat(128, 1., None).into());
     let grouped = draw(Opacity::new(0.5, repeat(255, 1., None)).into());
+    let raw = RawImage::new()
+        .image(ImageHandle::from_rgba8(8, 8, [0, 0, 255, 255].repeat(64)).unwrap())
+        .width(40.)
+        .height(8.)
+        .fit(BoxFit::None)
+        .alignment(Alignment::CENTER_LEFT)
+        .repeat(ImageRepeat::RepeatX)
+        .filter_quality(FilterQuality::None)
+        .is_anti_alias(true)
+        .opacity(0.5);
+    assert_eq!(draw(raw.into()), actual, "RawImage opacity applies to each tile too");
+
     let alpha = |image: &[u8], x: usize, y: usize| -> u8 { image[(y * 800 + x) * 4 + 3] };
     for x in [388, 396, 404, 412] {
         let (per_tile, grouped, actual) = (
@@ -590,5 +602,99 @@ fn repeated_transparent_source_replaces_only_inside_its_clipped_footprint() {
                 assert_eq!(&frame[at..at + 4], &expect, "({x},{y}), flip={flip}");
             }
         }
+    }
+}
+
+#[test]
+fn raw_image_tint_and_image_opacity_do_not_change_geometric_coverage() {
+    use incular_core::Color;
+    use incular_image::ImageHandle;
+    use incular_rendering::BlendMode;
+    use incular_widgets::{ColoredBox, Opacity, RawImage, SizedBox, Stack, StackFit};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let source = ImageHandle::from_rgba8(20, 20, [0, 0, 255, 255].repeat(400)).unwrap();
+    let base = RawImage::new().image(source).is_anti_alias(true);
+    let original = rotated(&mut renderer, base.clone());
+    assert!(original.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255));
+    let mut differences = Vec::new();
+    for opacity in [1., 0.5, 0.] {
+        let changed = rotated(
+            &mut renderer,
+            base.clone()
+                .color(Color::rgba(0, 255, 0, 255))
+                .color_blend_mode(BlendMode::Src)
+                .opacity(opacity),
+        );
+        let mismatches = changed
+            .chunks_exact(4)
+            .zip(original.chunks_exact(4))
+            .filter(|(actual, blue)| {
+                let expected = if blue[3] == 0 {
+                    [0; 4]
+                } else {
+                    [0, 255, 0, blue[3]]
+                };
+                *actual != expected
+            })
+            .count();
+        differences.push((opacity, mismatches));
+    }
+    assert_eq!(differences, [(1., 0), (0.5, 0), (0., 0)]);
+    let white = rotated(
+        &mut renderer,
+        base.clone()
+            .color(Color::BLACK)
+            .color_blend_mode(BlendMode::Difference)
+            .opacity(0.)
+            .invert_colors(true),
+    );
+    for (got, blue) in white.chunks_exact(4).zip(original.chunks_exact(4)) {
+        let expected = if blue[3] == 0 {
+            [0; 4]
+        } else {
+            [255, 255, 255, blue[3]]
+        };
+        assert_eq!(got, expected);
+    }
+    for invisible in [
+        Widget::from(base.clone().opacity(0.)),
+        Widget::from(Opacity::new(
+            0.,
+            base.color(Color::rgba(0, 255, 0, 255))
+                .color_blend_mode(BlendMode::Src)
+                .opacity(0.),
+        )),
+    ] {
+        // Keep a real opaque background so a fully culled source still
+        // produces a GPU capture. Every output pixel must stay red.
+        let scene = RepaintBoundary::new(
+            Stack::new([
+                Widget::from(ColoredBox::new(
+                    Color::rgba(255, 0, 0, 255),
+                    SizedBox::expand(),
+                )),
+                Widget::from(Transform::rotation(std::f32::consts::PI / 180., invisible)),
+            ])
+            .fit(StackFit::Expand),
+        );
+        let mut tree = WidgetTree::new();
+        tree.mount(scene.into()).unwrap();
+        let size = Size::new(800., 600.);
+        tree.layout(Constraints::tight(size)).unwrap();
+        let output = tree.paint();
+        let bounds = incular_core::Rect::from_origin_size(incular_core::Offset::ZERO, size);
+        // Read back the main painted frame independently of the
+        // RepaintBoundary's own capture eligibility.
+        let mut layers = incular_rendering::LayerTree::new();
+        let root = layers.create_transform(incular_core::Transform::IDENTITY);
+        let picture = layers.create_picture(output, bounds);
+        layers.set_children(root, vec![picture]);
+        layers.set_root(root);
+        let recorded = layers.record_offset_layer_for_image(root, bounds, 1.).unwrap();
+        let frame = renderer.capture_layer_image(&recorded).unwrap();
+        assert!(frame.rgba8.chunks_exact(4).all(|pixel| pixel == [255, 0, 0, 255]));
     }
 }

@@ -276,13 +276,13 @@ impl RasterEffectLayers {
             &mut self.filter,
             source.filter,
             compositor,
-            LayerTree::create_color_filter,
+            |tree, filter| tree.create_color_filter_with_bounds(filter, true),
         );
         stage(
             &mut self.opacity,
             source.opacity,
             compositor,
-            LayerTree::create_opacity,
+            LayerTree::create_image_opacity,
         );
         stage(
             &mut self.blend,

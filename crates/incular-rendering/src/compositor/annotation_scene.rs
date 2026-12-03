@@ -454,6 +454,7 @@ impl AnnotationScene {
             }
             LayerKind::Picture { .. }
             | LayerKind::Opacity { .. }
+            | LayerKind::ImageOpacity { .. }
             | LayerKind::ProjectiveBandGroup { .. }
             | LayerKind::Blur { .. }
             | LayerKind::Morphology { .. }

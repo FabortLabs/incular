@@ -306,6 +306,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushImageColorFilter { .. }
+            | PaintCommand::PushImageOpacity { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }

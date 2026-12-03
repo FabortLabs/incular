@@ -95,6 +95,7 @@ pub(crate) fn find_effect_end(
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushImageColorFilter { .. }
+            | PaintCommand::PushImageOpacity { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
@@ -407,6 +408,7 @@ pub(crate) fn display_list_composition_bounds(
             | PaintCommand::PopClip
             | PaintCommand::PopOpacity
             | PaintCommand::PushImageColorFilter { .. }
+            | PaintCommand::PushImageOpacity { .. }
             | PaintCommand::PopEffect => {}
         }
     }

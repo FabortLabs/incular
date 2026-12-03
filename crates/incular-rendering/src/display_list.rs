@@ -251,6 +251,9 @@ pub enum PaintCommand {
     /// Applies a paint color filter to each enclosed image sample before
     /// geometric coverage. Non-image commands are not filtered.
     PushImageColorFilter { filter: ColorFilter },
+    /// Multiplies each enclosed image's source alpha before its paint
+    /// filter and geometric coverage. Closes with PopEffect.
+    PushImageOpacity { alpha: f32 },
     /// Begins an isolated blend group. The source is emitted once and the
     /// compositor combines it with the destination in painter order.
     PushBlend {

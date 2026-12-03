@@ -30,25 +30,6 @@ impl crate::tree::RasterSourceEffects {
         } else {
             self.opacity
         };
-        let preserve_coverage = matches!(
-            mode,
-            BlendMode::Clear
-                | BlendMode::Src
-                | BlendMode::SrcIn
-                | BlendMode::DstIn
-                | BlendMode::SrcOut
-                | BlendMode::DstAtop
-                | BlendMode::Modulate
-        ) && incular_rendering::opacity_is_transparent(alpha);
-        if preserve_coverage && alpha == 0.0 {
-            // A zero-alpha opacity group is culled, whereas Flutter draws
-            // transparent source pixels when the mode erases the destination.
-            return RasterPaintSources {
-                blend,
-                filter: Some(ColorFilter::opacity(0.0)),
-                opacity: None,
-            };
-        }
         let mut filter = self.color.map(|color| {
             ColorFilter::blend(color, self.color_blend_mode.unwrap_or(BlendMode::SrcIn))
         });
@@ -60,17 +41,10 @@ impl crate::tree::RasterSourceEffects {
                     .then(ColorFilter::invert(1.0)),
             );
         }
-        if preserve_coverage {
-            filter = Some(
-                filter
-                    .unwrap_or_else(ColorFilter::identity)
-                    .then(ColorFilter::opacity(alpha)),
-            );
-        }
         RasterPaintSources {
             blend,
             filter,
-            opacity: (alpha < 1.0 && !preserve_coverage).then_some(alpha),
+            opacity: (alpha < 1.0).then_some(alpha),
         }
     }
 }

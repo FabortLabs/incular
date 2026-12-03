@@ -125,6 +125,7 @@ pub struct WgpuRenderer {
     /// applied to the one image such layers contain. 1 outside them.
     pub(super) content_opacity: f32,
     pub(super) image_paint_filter: Option<incular_painting::ColorFilter>,
+    pub(super) image_paint_opacity: f32,
     /// This frame's backdrop captures in paint order, keyed for sharing.
     pub(super) backdrop_captures: incular_painting::BackdropCaptures,
     /// The render target lowering is painting into, for backdrop sharing:
@@ -461,6 +462,7 @@ impl WgpuRenderer {
             offscreen_nesting_depth: 0,
             content_opacity: 1.,
             image_paint_filter: None,
+            image_paint_opacity: 1.,
             backdrop_captures: incular_painting::BackdropCaptures::new(),
             backdrop_scope: 0,
             next_backdrop_scope: 0,

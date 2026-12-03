@@ -107,3 +107,30 @@ behavior via a retained Rust descriptor update.
 
 The focused `image_layout` and `paint_options` targets passed all
 55 tests.
+
+## Source opacity and tint precede geometric coverage
+
+An authored pinned Flutter fixture rotates a 20×20 RawImage one
+degree, with the tile's antialiasing enabled. A green Src tint must
+replace the input sample at opacity 1, 0.5, and 0, while leaving
+every geometric alpha byte unchanged. An untinted RawImage with
+zero image opacity is invisible. A separate enclosing Opacity(0)
+is also invisible, even if the image's tint would restore the
+visibility of a zero-alpha sample.
+
+Previously the native generic color-filter layer could replace empty
+pixels across the whole capture. The red control at source opacity
+1 differed at 479,640 pixels in an 800×600 WGPU frame. Generic outer
+opacity also suppressed part or all of the tint at the other values.
+Raster effects now keep their retained stage identities, but lower
+opacity and tint as image-paint operations. The sample alpha is
+multiplied before filtering; geometric AA and outer group opacity
+remain outside the filter. RawImage and DecorationImage now agree
+on the per-tile composition of the separate fractional-repeat
+control. These authored pixel checks don't add an original
+registration.
+
+The accompanying native checks verify unchanged picture and stage
+identities across tint, alpha, and destination-mode updates. Both
+the direct RawImage and the provider use the source-tint path. The
+11 focused Vulkan captures and 64 focused widget tests passed.

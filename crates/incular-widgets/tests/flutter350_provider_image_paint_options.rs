@@ -34,7 +34,7 @@ fn frame(tree: &mut WidgetTree) -> DisplayList {
 
 fn alpha_in_frame(display: &DisplayList) -> Option<f32> {
     display.commands().iter().find_map(|command| match command {
-        PaintCommand::PushOpacity { alpha, .. } => Some(*alpha),
+        PaintCommand::PushImageOpacity { alpha } => Some(*alpha),
         _ => None,
     })
 }
@@ -72,7 +72,7 @@ fn format_independent_color_and_clear_mode_reach_the_retained_image_filter() {
         .unwrap();
     let output = frame(&mut tree);
     assert!(output.commands().iter().any(|command| matches!(
-        command, PaintCommand::PushColorFilter { filter, .. }
+        command, PaintCommand::PushImageColorFilter { filter }
             if *filter == ColorFilter::blend(GREEN, BlendMode::Clear)
     )));
     assert_eq!(

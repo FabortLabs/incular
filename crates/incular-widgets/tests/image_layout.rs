@@ -386,7 +386,7 @@ fn raw_image_tint_uses_a_color_matrix_layer() {
         tree.paint()
             .commands()
             .iter()
-            .any(|command| matches!(command, PaintCommand::PushColorFilter { .. }))
+            .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. }))
     );
 
     // The attached filter is exactly the constant-color tint, not a
@@ -409,7 +409,7 @@ fn raw_image_tint_uses_a_color_matrix_layer() {
             .commands()
             .iter()
             .find_map(|command| match command {
-                PaintCommand::PushColorFilter { filter, .. } => Some(*filter),
+                PaintCommand::PushImageColorFilter { filter } => Some(*filter),
                 _ => None,
             })
             .expect("tint filter for every source");
@@ -439,7 +439,7 @@ fn raw_image_tint_uses_a_color_matrix_layer() {
             tree.paint()
                 .commands()
                 .iter()
-                .any(|command| matches!(command, PaintCommand::PushColorFilter { .. })),
+                .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. })),
             "tint layer persists at alpha {alpha}"
         );
     }
@@ -463,7 +463,7 @@ fn raw_image_tint_uses_a_color_matrix_layer() {
             .paint()
             .commands()
             .iter()
-            .any(|command| matches!(command, PaintCommand::PushColorFilter { .. }))
+            .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. }))
     );
 }
 
@@ -487,7 +487,7 @@ fn image_icon_tint_and_scale_default() {
         tree.paint()
             .commands()
             .iter()
-            .any(|command| matches!(command, PaintCommand::PushColorFilter { .. }))
+            .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. }))
     );
     // Explicitly original-colored ImageIcon stays a plain image.
     let mut plain = WidgetTree::new();
@@ -502,7 +502,7 @@ fn image_icon_tint_and_scale_default() {
             .paint()
             .commands()
             .iter()
-            .any(|command| matches!(command, PaintCommand::PushColorFilter { .. }))
+            .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. }))
     );
 }
 
@@ -541,7 +541,7 @@ fn tint_replacement_updates_the_retained_filter() {
         tree.paint()
             .commands()
             .iter()
-            .any(|command| matches!(command, PaintCommand::PushColorFilter { .. }))
+            .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. }))
     );
 }
 
@@ -667,7 +667,7 @@ fn omitted_fit_scales_small_sources_down_and_centers_them() {
 }
 
 #[test]
-fn raw_image_invert_uses_flutter_bias_units_and_opacity_wraps_the_image() {
+fn raw_image_invert_uses_flutter_bias_units_and_opacity_reaches_each_sample() {
     use incular_rendering::PaintCommand;
     use incular_widgets::RawImage;
 
@@ -690,7 +690,7 @@ fn raw_image_invert_uses_flutter_bias_units_and_opacity_wraps_the_image() {
         .commands()
         .iter()
         .filter_map(|command| match command {
-            PaintCommand::PushColorFilter { filter, .. } => Some(filter.to_matrix()),
+            PaintCommand::PushImageColorFilter { filter } => Some(filter.to_matrix()),
             _ => None,
         })
         .collect();
@@ -701,7 +701,7 @@ fn raw_image_invert_uses_flutter_bias_units_and_opacity_wraps_the_image() {
         assert!((matrix[row * 5 + 4] - 1.).abs() < 1e-6, "255 / 255");
     }
 
-    // Opacity below one wraps the finished image rather than the pixels.
+    // Paint alpha is applied to each source sample, not a group fade.
     let mut tree = WidgetTree::new();
     tree.mount(
         RawImage::new()
@@ -716,8 +716,11 @@ fn raw_image_invert_uses_flutter_bias_units_and_opacity_wraps_the_image() {
         .expect("layout");
     assert!(
         tree.compositor_debug_tree().contains("Opacity"),
-        "opacity attaches an opacity layer"
+        "retained paint opacity owns its own stage"
     );
+    assert!(tree.paint().commands().iter().any(|command| matches!(
+        command, PaintCommand::PushImageOpacity { alpha } if *alpha == 0.5
+    )));
     assert!(
         tree.paint()
             .commands()
@@ -1130,7 +1133,7 @@ fn raw_image_keeps_the_configured_color_blend_mode_without_an_image_or_tint() {
     tree.update(root, explicit.image(handle(10, 10)).color(color).into()).unwrap();
     tree.layout(bounds).unwrap();
     assert!(tree.paint().commands().iter().any(|command| {
-        matches!(command, PaintCommand::PushColorFilter { filter, .. }
+        matches!(command, PaintCommand::PushImageColorFilter { filter }
             if *filter == ColorFilter::blend(color, BlendMode::Color))
     }));
     assert_eq!(configured(&tree), Some(BlendMode::Color));

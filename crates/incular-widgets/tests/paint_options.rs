@@ -246,7 +246,7 @@ fn raw_image_color_blend_mode_uses_the_mode_filter() {
     assert!(
         commands.iter().any(|command| matches!(
             command,
-            PaintCommand::PushColorFilter { filter, .. } if *filter == expected
+            PaintCommand::PushImageColorFilter { filter } if *filter == expected
         )),
         "{commands:#?}"
     );
@@ -536,7 +536,7 @@ fn pushes_filter(commands: &[PaintCommand], expected: ColorFilter) -> bool {
     commands.iter().any(|command| {
         matches!(
             command,
-            PaintCommand::PushColorFilter { filter, .. } if *filter == expected
+            PaintCommand::PushImageColorFilter { filter } if *filter == expected
         )
     })
 }
@@ -731,10 +731,10 @@ fn raw_image_destination_blend_follows_tint_and_opacity_and_skips_absent_image()
             PaintCommand::PushBlend { mode, .. } if *mode == BlendMode::Multiply => {
                 Some("destination")
             }
-            PaintCommand::PushOpacity { alpha, .. } if (*alpha - 0.5).abs() < f32::EPSILON => {
+            PaintCommand::PushImageOpacity { alpha } if (*alpha - 0.5).abs() < f32::EPSILON => {
                 Some("opacity")
             }
-            PaintCommand::PushColorFilter { filter, .. }
+            PaintCommand::PushImageColorFilter { filter }
                 if *filter == ColorFilter::blend(tint, BlendMode::Screen) =>
             {
                 Some("tint")
@@ -843,7 +843,7 @@ fn raw_image_inverts_tinted_pixels_in_a_single_retained_filter() {
         let [filter] = commands
             .iter()
             .filter_map(|command| match command {
-                PaintCommand::PushColorFilter { filter, .. } => Some(*filter),
+                PaintCommand::PushImageColorFilter { filter } => Some(*filter),
                 _ => None,
             })
             .collect::<Vec<_>>()[..]
@@ -860,7 +860,7 @@ fn raw_image_inverts_tinted_pixels_in_a_single_retained_filter() {
 }
 
 #[test]
-fn raw_image_zero_opacity_preserves_coverage_only_for_destructive_blends() {
+fn raw_image_zero_source_alpha_keeps_coverage_for_destination_blends() {
     let background = [1., 0., 0., 1.];
     for mode in [
         BlendMode::Clear,
@@ -884,23 +884,17 @@ fn raw_image_zero_opacity_preserves_coverage_only_for_destructive_blends() {
             Size::new(6., 4.),
         );
         let on_transparent = incular_rendering::blend_premultiplied(mode, [0.; 4], background);
-        if on_transparent == background {
-            assert!(images(&commands).is_empty(), "{mode:?}: {commands:#?}");
-        } else {
+        assert!(commands.iter().any(|command| matches!(
+            command, PaintCommand::PushImageOpacity { alpha } if *alpha == 0.
+        )));
+        assert_eq!(images(&commands).len(), 1);
+        if on_transparent != background {
             assert_eq!(on_transparent, [0.; 4]);
             assert_eq!(
                 raw_image_destination_blend(&commands).expect("blend").2,
                 rect(2., 1., 2., 2.),
                 "{mode:?}"
             );
-            assert_eq!(images(&commands).len(), 1);
-            let Some(filter) = commands.iter().find_map(|command| match command {
-                PaintCommand::PushColorFilter { filter, .. } => Some(*filter),
-                _ => None,
-            }) else {
-                panic!("{mode:?} must feed a transparent source to the blend stage")
-            };
-            assert_eq!(filter.apply([1., 1., 1., 1.]), [0.; 4]);
         }
     }
 }
@@ -1062,19 +1056,24 @@ fn raw_image_tint_opacity_and_blend_edit_the_same_render_and_keep_existing_stage
         tree.verify_invariants().expect("raster layer ownership");
         assert_eq!(tree.render_id(id), Some(render));
         assert_eq!(images(display.commands()).len(), 1);
-        let filter = display.commands().iter().find_map(|command| match command {
-            PaintCommand::PushColorFilter { layer, filter, .. } => {
+        let compositor = tree.compositor_layers();
+        let root_layer = compositor.root().unwrap();
+        let ids = std::iter::once(root_layer)
+            .chain(compositor.depth_first_children(root_layer))
+            .collect::<Vec<_>>();
+        let filter = ids.iter().copied().find(|&id| match compositor.layer(id) {
+            Some((incular_rendering::LayerKind::ColorFilter { filter }, _)) => {
                 assert_eq!(filter.apply([1.; 4]), rgba);
-                Some(*layer)
+                true
             }
-            _ => None,
+            _ => false,
         });
-        let opacity = display.commands().iter().find_map(|command| match command {
-            PaintCommand::PushOpacity { layer, alpha, .. } => {
+        let opacity = ids.iter().copied().find(|&id| match compositor.layer(id) {
+            Some((incular_rendering::LayerKind::ImageOpacity { alpha }, _)) => {
                 assert_eq!(*alpha, 0.5);
-                Some(*layer)
+                true
             }
-            _ => None,
+            _ => false,
         });
         let blend = raw_image_destination_blend(display.commands()).map(|(layer, mode, _)| {
             assert_eq!(mode, BlendMode::Src);
@@ -1116,8 +1115,8 @@ fn raw_image_tint_opacity_and_blend_edit_the_same_render_and_keep_existing_stage
     assert!(images(display.commands()).is_empty());
     assert!(!display.commands().iter().any(|command| matches!(
         command,
-        PaintCommand::PushColorFilter { .. }
-            | PaintCommand::PushOpacity { .. }
+        PaintCommand::PushImageColorFilter { .. }
+            | PaintCommand::PushImageOpacity { .. }
             | PaintCommand::PushBlend { .. }
     )));
     tree.verify_invariants()
@@ -1224,10 +1223,18 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
             ImageSampling::MatrixCubic,
         )
     );
-    assert!(
-        images(tree.paint().commands()).is_empty(),
-        "zero opacity paints no image under SrcOver"
-    );
+    // Source opacity is applied before Difference and inversion. These
+    // operations can build opaque white from a transparent image sample.
+    let paint = tree.paint();
+    assert!(paint.commands().iter().any(|command| matches!(
+        command, PaintCommand::PushImageOpacity { alpha } if *alpha == 0.
+    )));
+    let filter = paint.commands().iter().find_map(|command| match command {
+        PaintCommand::PushImageColorFilter { filter } => Some(*filter),
+        _ => None,
+    }).expect("retained source filter");
+    assert_eq!(filter.apply([0.; 4]), [1.; 4]);
+    assert!(!images(paint.commands()).is_empty());
 }
 
 #[test]
