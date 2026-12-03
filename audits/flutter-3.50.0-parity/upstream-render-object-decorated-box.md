@@ -117,3 +117,25 @@ registration, and does not cover complex directional painter changes.
 
 All three pinned authored cases and 33 focused native cases passed,
 with the native inspector feature enabled.
+
+### Layered elliptical corners and directional borders
+
+The same tap and text-entry sequence now also covers a 16 × 8
+top-start ellipse and a three-pixel start border. Flutter retained the
+editor in both; the old native layered route replaced its primary
+focus owner in both. Incular now resolves these decorations inside the
+private painter, not by inserting a builder around the decorated box.
+Its authored child remains under the same render object.
+
+The pinned capture and native WGPU Vulkan readback each check six
+samples in six successive 60 × 40 frames. Changing LTR to RTL moves
+the clear elliptical corner and the green border to the opposite
+side. Both plain controls remain blue, as do the samples four pixels
+inset from either side. The decoration's live element and render ID
+survive every switch. This is an exact 36-sample RGBA comparison, not
+an assertion about unsampled antialias edges.
+
+Six pinned authored cases, 59 focused native widget/runtime cases,
+and all three selected WGPU cases passed. The two adjacent GPU cases
+recheck RawImage filter defaults and released-image snapshot lifetime.
+There is no new upstream registration credit.

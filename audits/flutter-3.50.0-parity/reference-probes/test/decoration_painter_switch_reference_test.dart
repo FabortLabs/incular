@@ -3,9 +3,14 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  for (final directional in [false, true]) {
+  for (final change in [
+    'circle',
+    'rounded start',
+    'elliptical start',
+    'start border',
+  ]) {
     testWidgets(
-      'a decoration change does not replace or blur a tapped editor (directional: $directional)',
+      'a decoration change does not replace or blur a tapped editor ($change)',
       (tester) async {
         final focus = FocusNode();
         final text = TextEditingController(text: 'a');
@@ -13,41 +18,55 @@ void main() {
         addTearDown(text.dispose);
         const field = ValueKey<String>('editor');
 
-        Widget scene(bool alternate, DecorationPosition position) =>
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: Center(
-                child: SizedBox(
-                  width: 180,
-                  height: 40,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: const Color(0x80FF0000),
-                      shape: alternate && !directional
-                          ? BoxShape.circle
-                          : BoxShape.rectangle,
-                      borderRadius: alternate && directional
-                          ? const BorderRadiusDirectional.only(
-                              topStart: Radius.circular(16),
-                            )
-                          : null,
-                    ),
-                    position: position,
-                    child: EditableText(
-                      key: field,
-                      controller: text,
-                      focusNode: focus,
-                      style: const TextStyle(
-                        color: Color(0xFF000000),
-                        fontSize: 14,
-                      ),
-                      cursorColor: const Color(0xFF000000),
-                      backgroundCursorColor: const Color(0xFFFFFFFF),
-                    ),
+        Widget scene(
+          bool alternate,
+          DecorationPosition position,
+        ) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox(
+              width: 180,
+              height: 40,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0x80FF0000),
+                  shape: alternate && change == 'circle'
+                      ? BoxShape.circle
+                      : BoxShape.rectangle,
+                  borderRadius: alternate
+                      ? switch (change) {
+                          'rounded start' => const BorderRadiusDirectional.only(
+                            topStart: Radius.circular(16),
+                          ),
+                          'elliptical start' =>
+                            const BorderRadiusDirectional.only(
+                              topStart: Radius.elliptical(16, 8),
+                            ),
+                          _ => null,
+                        }
+                      : null,
+                  border: alternate && change == 'start border'
+                      ? const BorderDirectional(
+                          start: BorderSide(color: Color(0xFF00FF00), width: 3),
+                        )
+                      : null,
+                ),
+                position: position,
+                child: EditableText(
+                  key: field,
+                  controller: text,
+                  focusNode: focus,
+                  style: const TextStyle(
+                    color: Color(0xFF000000),
+                    fontSize: 14,
                   ),
+                  cursorColor: const Color(0xFF000000),
+                  backgroundCursorColor: const Color(0xFFFFFFFF),
                 ),
               ),
-            );
+            ),
+          ),
+        );
         await tester.pumpWidget(scene(false, DecorationPosition.background));
         final element = tester.element(find.byKey(field));
         await tester.tap(find.byKey(field));

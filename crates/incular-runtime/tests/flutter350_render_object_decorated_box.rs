@@ -364,6 +364,30 @@ fn moving_between_physical_and_directional_decoration_keeps_the_editor_focused()
     check_editor_focus_across_painters([plain.clone(), directional, plain]);
 }
 
+#[test]
+fn moving_to_a_layered_directional_corner_keeps_the_editor_focused() {
+    use incular_widgets::{BorderRadiusDirectional, BoxShape::Rectangle, Radius};
+    let plain = editor_decoration(Rectangle);
+    let elliptical = plain
+        .clone()
+        .directional_border_radius(BorderRadiusDirectional {
+            top_start: Radius::elliptical(16., 8.),
+            ..BorderRadiusDirectional::ZERO
+        });
+    check_editor_focus_across_painters([plain.clone(), elliptical, plain]);
+}
+
+#[test]
+fn moving_to_a_directional_border_keeps_the_editor_focused() {
+    use incular_widgets::{BorderDirectional, BorderSide, BorderStyle, BoxShape::Rectangle};
+    let plain = editor_decoration(Rectangle);
+    let logical = plain.clone().directional_border(BorderDirectional {
+        start: BorderSide::new(GREEN, 3., BorderStyle::Solid),
+        ..BorderDirectional::default()
+    });
+    check_editor_focus_across_painters([plain.clone(), logical, plain]);
+}
+
 fn editor_decoration(shape: incular_widgets::BoxShape) -> BoxDecoration {
     BoxDecoration::new()
         .color(Color::rgba(255, 0, 0, 128))

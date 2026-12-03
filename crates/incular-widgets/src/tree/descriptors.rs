@@ -816,27 +816,6 @@ impl DecoratedBox {
 }
 impl From<DecoratedBox> for Widget {
     fn from(value: DecoratedBox) -> Self {
-        if value.decoration.as_ref().is_some_and(|decoration| {
-            decoration.directional_border_radius.is_some()
-                && decoration.needs_full_painter()
-                && !decoration.has_aligned_gradient()
-        }) {
-            return crate::Builder::new(move |context| {
-                let direction = context
-                    .text_direction()
-                    .expect("validated directional DecoratedBox");
-                let mut resolved = value.clone();
-                if let Some(decoration) = resolved.decoration.take() {
-                    resolved.decoration = Some(decoration.resolved_for_direction(direction));
-                }
-                resolved.into()
-            })
-            .require_directionality(&crate::tree::DirectionRequirement {
-                widget: "DecoratedBox",
-                reason: crate::BoxDecoration::DIRECTIONAL_RADIUS_NEEDS_DIRECTION,
-            })
-            .into();
-        }
         if let Some(decoration) = &value.decoration
             && decoration.needs_full_painter()
         {

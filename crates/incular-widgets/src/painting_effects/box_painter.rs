@@ -4,6 +4,7 @@
 //! behind or in front of the child.
 
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     rc::Rc,
     sync::Arc,
@@ -824,7 +825,10 @@ fn decorated_with_source(
     position: DecorationPosition,
     content: PainterContent,
 ) -> Widget {
-    if let Some(requirement) = decoration.direction_requirement(false) {
+    let needs_direction = decoration.direction_requirement(false);
+    if let Some(requirement) = needs_direction
+        && matches!(&content, PainterContent::Stack(_))
+    {
         return crate::Builder::new(move |context| {
             let direction = context
                 .text_direction()
@@ -845,7 +849,7 @@ fn decorated_with_source(
         .into();
     }
     // A uniform logical border does not require direction to paint.
-    let decoration = if decoration.directional_border.is_some() {
+    let decoration = if needs_direction.is_none() && decoration.directional_border.is_some() {
         Rc::new(decoration.as_ref().clone().resolved_for_direction(TextDirection::Ltr))
     } else {
         decoration
@@ -857,6 +861,16 @@ fn decorated_with_source(
     let build_paint = move |cache: Option<&DecorationGradientCache>,
                             context: &crate::BuildContext<'_>,
                             constraints: incular_config::Constraints| {
+        // Scope-dependent paint belongs in the painter, not in a wrapper
+        // that would replace the independently mounted content subtree.
+        let decoration = if needs_direction.is_some() {
+            let direction = context
+                .text_direction()
+                .expect("validated directional DecoratedBox");
+            Cow::Owned(decoration.as_ref().clone().resolved_for_direction(direction))
+        } else {
+            Cow::Borrowed(decoration.as_ref())
+        };
         let size = constraints.biggest();
         let rect = Rect::from_origin_size(Offset::ZERO, size);
         let rectangular = !decoration.box_shadow.is_empty()
