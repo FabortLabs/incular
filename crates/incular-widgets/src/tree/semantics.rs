@@ -524,6 +524,17 @@ impl WidgetTree {
         let _ = self.try_update_semantics();
     }
 
+    /// Whether an active semantic graph has newly deferred work.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_pending_semantics_update(&self) -> bool {
+        (self.semantics_enabled || !self.tracked.semantics_debuggers.is_empty())
+            && (self.semantics_full_pass
+                || self.root.and_then(|root| self.render_id(root))
+                    .and_then(|render| self.renders.get(render.0))
+                    .is_some_and(|root| root.subtree_needs_semantics))
+    }
+
     /// Collects semantics and reports invalid node configuration or
     /// traversal grafts. Malformed nodes are not sent to the host.
     pub fn try_update_semantics(&mut self) -> Result<(), TreeError> {

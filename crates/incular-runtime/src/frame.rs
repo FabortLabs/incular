@@ -7508,6 +7508,17 @@ impl Runtime {
         };
         let paint = paint_span.elapsed_us();
         drop(_paint_guard);
+        // A paint-time delegate can commit geometry after the initial
+        // semantics pass. Publish those bounds with this frame, without
+        // another layout or an extra pass on ordinary clean frames.
+        let semantics = if self.tree.has_pending_semantics_update() {
+            let _guard = tracing::info_span!("incular.semantics_after_paint").entered();
+            let span = profiling::PhaseSpan::start();
+            self.tree.try_update_semantics()?;
+            semantics.saturating_add(span.elapsed_us())
+        } else {
+            semantics
+        };
         // Flutter `RenderView._updateSystemChrome`: the paint flattened the
         // compositor, so its annotations describe this frame.
         self.update_system_ui_overlay_style_from_annotations();

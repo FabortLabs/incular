@@ -98,3 +98,20 @@ that had just been retired at zero. The paint-time update now uses the
 owned layer lifecycle, and an omitted dirty slot no longer triggers a
 false invariant failure. This is authored coverage; the original
 layer-order difference above remains.
+
+### Accessibility coordinates after painting
+
+The authored pinned `flow_paint_semantics_position_test.dart` uses
+DPR 1 and a 20 × 20 semantic child. Flutter publishes its first
+paint position (10, 20). After a repaint-only move it keeps the old
+semantic bounds until an explicit semantics invalidation, then
+publishes (50, 20) with the same ID.
+
+Incular previously published (0, 0) even on the initial frame,
+because the delegate had not committed its paint transform yet.
+The runtime now drains semantics dirtied by paint before returning
+the frame. The mounted mobile projection sees (10, 20) initially
+and (50, 20) on the move itself, with the same ID, no additional
+layout and no update on an unchanged frame. The immediate
+republication is deliberate; the reference's stale intermediate
+position is not claimed as a match. This is authored coverage.
