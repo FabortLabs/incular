@@ -80,17 +80,28 @@ fn each_onstage_entry_builder_sees_its_actual_overlay_and_fills_the_surface() {
     let overlay = Overlay::new();
     let first_id = Rc::new(Cell::new(None));
     let owners = Rc::new(RefCell::new(Vec::new()));
+    let layouts = Rc::new(RefCell::new(Vec::new()));
     for (name, color) in NAMES[..2].iter().zip(&COLORS[..2]) {
         let name = *name;
         let color = *color;
         let overlay_owner = OverlayEntry::from_builder({
             let owners = owners.clone();
+            let layouts = layouts.clone();
             move |context| {
                 let owner = Overlay::of(context)
                     .ok()
                     .expect("the mounted builder has an Overlay");
-                owners.borrow_mut().push((name, owner.entries()[0].id()));
-                Widget::box_(SIZE, color).with_key(name)
+                owners.borrow_mut().push((
+                    name,
+                    owner.entries()[0].id(),
+                    Directionality::of(context),
+                ));
+                let layouts = layouts.clone();
+                LayoutBuilder::new(move |_, constraints| {
+                    layouts.borrow_mut().push((name, constraints));
+                    Widget::box_(SIZE, color).with_key(name)
+                })
+                .into()
             }
         });
         let id = overlay.insert(overlay_owner);
@@ -105,8 +116,15 @@ fn each_onstage_entry_builder_sees_its_actual_overlay_and_fills_the_surface() {
     assert_eq!(
         *owners.borrow(),
         [
-            ("lower", first_id.get().unwrap()),
-            ("middle", first_id.get().unwrap()),
+            ("lower", first_id.get().unwrap(), TextDirection::Ltr),
+            ("middle", first_id.get().unwrap(), TextDirection::Ltr),
+        ]
+    );
+    assert_eq!(
+        *layouts.borrow(),
+        [
+            ("lower", Constraints::tight(SIZE)),
+            ("middle", Constraints::tight(SIZE))
         ]
     );
     let full = Rect::from_origin_size(Offset::new(0., 0.), SIZE);
@@ -114,6 +132,10 @@ fn each_onstage_entry_builder_sees_its_actual_overlay_and_fills_the_surface() {
     for name in ["overlay", "lower", "middle"] {
         let id = runtime.tree().element_with_key(&Key::from(name)).unwrap();
         assert_eq!(runtime.tree().element_bounds(id), Some(full));
+        assert_eq!(runtime.tree().element_layout_size(id), Some(SIZE));
+        let render = runtime.tree().render_id(id).unwrap();
+        assert_eq!(runtime.tree().render_needs_layout(render), Some(false));
+        assert_eq!(runtime.tree().render_needs_paint(render), Some(false));
     }
 }
 
@@ -151,6 +173,20 @@ fn an_opaque_entry_keeps_lower_retained_entries_mounted_but_out_of_layout_and_in
     );
     assert_eq!(*layout.borrow(), ["upper"]);
     assert!(entries.iter().all(OverlayEntry::mounted));
+    for name in ["lower", "middle"] {
+        let tree = runtime.tree();
+        let id = tree.element_with_key(&Key::from(name)).unwrap();
+        let render = tree.render_id(id).unwrap();
+        assert_eq!(tree.element_layout_size(id), None);
+        assert_eq!(tree.render_needs_layout(render), Some(true));
+        assert_eq!(tree.render_needs_paint(render), Some(true));
+    }
+    let tree = runtime.tree();
+    let upper = tree.element_with_key(&Key::from("upper")).unwrap();
+    let render = tree.render_id(upper).unwrap();
+    assert_eq!(tree.element_layout_size(upper), Some(SIZE));
+    assert_eq!(tree.render_needs_layout(render), Some(false));
+    assert_eq!(tree.render_needs_paint(render), Some(false));
     let parked = runtime
         .tree()
         .element_with_key(&Key::from("middle"))
@@ -182,6 +218,11 @@ fn an_opaque_entry_keeps_lower_retained_entries_mounted_but_out_of_layout_and_in
         Some(parked)
     );
     assert!(!entries[2].mounted());
+    let tree = runtime.tree();
+    assert_eq!(tree.element_layout_size(parked), Some(SIZE));
+    let render = tree.render_id(parked).unwrap();
+    assert_eq!(tree.render_needs_layout(render), Some(false));
+    assert_eq!(tree.render_needs_paint(render), Some(false));
 }
 
 #[test]

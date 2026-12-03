@@ -6683,8 +6683,8 @@ packages/flutter/test/widgets/overlay_test.dart	1634	hides Overlay from Overlay.
 packages/flutter/test/widgets/overlay_test.dart	1683	hides Overlay from debugCheckHasOverlay	paired-match	upstream-overlay-lookup.md
 packages/flutter/test/widgets/overlay_test.dart	1975	Overlay is not visible from sub-views	paired-match	upstream-overlay-lookup.md
 packages/flutter/test/widgets/overlay_test.dart	14	OverlayEntry dispatches memory events	paired-match	upstream-overlay-offstage.md
-packages/flutter/test/widgets/overlay_test.dart	24	OverflowEntries context contains Overlay	partial-match	upstream-overlay-offstage.md
-packages/flutter/test/widgets/overlay_test.dart	106	Offstage overlay	partial-match	upstream-overlay-offstage.md
+packages/flutter/test/widgets/overlay_test.dart	24	OverflowEntries context contains Overlay	paired-mismatch	upstream-overlay-offstage.md
+packages/flutter/test/widgets/overlay_test.dart	106	Offstage overlay	paired-mismatch	upstream-overlay-offstage.md
 packages/flutter/test/widgets/overlay_test.dart	788	debugVerifyInsertPosition	partial-match	upstream-overlay-offstage.md
 packages/flutter/test/widgets/shortcuts_test.dart	1854	doesn't override text field shortcuts	paired-match	upstream-shortcut-registry-groups.md
 packages/flutter/test/widgets/shortcuts_test.dart	2038	Updating shortcuts triggers dependency rebuild	paired-match	upstream-shortcut-registry-groups.md
