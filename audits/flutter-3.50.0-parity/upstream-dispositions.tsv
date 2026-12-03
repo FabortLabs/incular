@@ -5948,7 +5948,7 @@ packages/flutter/test/foundation/service_extensions_test.dart	363	Service extens
 packages/flutter/test/foundation/service_extensions_test.dart	382	Service extensions - debugDumpSemanticsTreeInInverseHitTestOrder	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
 packages/flutter/test/foundation/service_extensions_test.dart	545	Service extensions - invertOversizedImages	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
 packages/flutter/test/foundation/service_extensions_test.dart	1214	Service extensions - debugDisableOpacityLayers	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
-packages/flutter/test/foundation/service_extensions_test.dart	1359	Service extensions - timeDilation	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
+packages/flutter/test/foundation/service_extensions_test.dart	1359	Service extensions - timeDilation	paired-mismatch	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
 packages/flutter/test/rendering/slivers_layout_test.dart	24	RenderViewport basic test - impact of layout	paired-match	upstream-viewport-relayout-boundary.md
 packages/flutter/test/rendering/debug_test.dart	203	debugDisableOpacity keeps things in the right spot	paired-match	upstream-render-debug-switches.md
 packages/flutter/test/rendering/debug_test.dart	224	debugAssertAllRenderVarsUnset warns when debugProfileLayoutsEnabled set	paired-match	upstream-render-debug-switches.md

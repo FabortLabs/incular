@@ -19,9 +19,12 @@ pub use crate::scheduler_debug::{
 
 #[cfg(debug_assertions)]
 use incular_core::{DiagnosticLevel, ErrorDiagnostic};
-use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, time::Instant};
+use incular_core::{
+    ChangeNotifier, ChangeNotifierSubscription, ErrorDescription, FlutterError, FlutterErrorDetails,
+    time::Instant,
+};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::VecDeque,
     marker::PhantomData,
     rc::{Rc, Weak},
@@ -237,6 +240,48 @@ pub fn try_set_time_dilation(dilation: f64) -> Result<(), InvalidTimeDilation> {
     Ok(())
 }
 
+/// Reads or writes the current scheduler time scale through the diagnostic
+/// interface. A valid write notifies diagnostic listeners even when the value
+/// is unchanged; reads and direct calls to [`set_time_dilation`] do not.
+/// This operation does not request a frame.
+///
+/// # Errors
+///
+/// Returns [`InvalidTimeDilation`] for values that are not finite and positive.
+pub fn debug_time_dilation(request: Option<f64>) -> Result<f64, InvalidTimeDilation> {
+    if let Some(dilation) = request {
+        try_set_time_dilation(dilation)?;
+        TIME_DILATION_DIAGNOSTICS.with(|slot| {
+            if let Some(notifier) = slot.get() {
+                for error in notifier.notify_listeners_collecting_panics() {
+                    let message = error
+                        .downcast_ref::<&str>()
+                        .copied()
+                        .or_else(|| error.downcast_ref::<String>().map(String::as_str))
+                        .unwrap_or("time dilation listener panicked");
+                    FlutterError::report_error(
+                        &FlutterErrorDetails::new(message)
+                            .library("scheduler library")
+                            .context(ErrorDescription::new("during a time dilation notification")),
+                    );
+                }
+            }
+        });
+    }
+    Ok(time_dilation())
+}
+
+/// Subscribes to successful diagnostic writes on the current UI thread.
+/// Callbacks can read the committed scale with [`time_dilation`]. No initial
+/// notification is sent. Dropping the returned token ends the subscription.
+pub fn add_debug_time_dilation_listener(
+    callback: impl Fn() + 'static,
+) -> ChangeNotifierSubscription {
+    TIME_DILATION_DIAGNOSTICS.with(|slot| {
+        slot.get_or_init(ChangeNotifier::new).add_listener(callback)
+    })
+}
+
 /// An assertion that failed because animation time is still dilated.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActiveTimeDilation<'a> {
@@ -293,6 +338,7 @@ pub fn frame_timestamp(raw: Instant) -> Instant {
 
 thread_local! {
     static SCHEDULER: RefCell<Scheduler> = RefCell::new(Scheduler::default());
+    static TIME_DILATION_DIAGNOSTICS: OnceCell<ChangeNotifier> = const { OnceCell::new() };
     static FRAME_OWNERS: Cell<FrameOwners> = const { Cell::new(FrameOwners {
         live: 0,
         enabled: 0,

@@ -37,9 +37,9 @@ also passed.
 | --- | --- | --- |
 | 545, invert oversized images | Default is ordinary paint. Turning the diagnostic on requests a frame, flips the oversized decoded image within its original paint bounds, and inverts color. Turning it off requests one frame and restores the paint. Writing the already-off state does not wake the view. | A typed per-view configuration and warning callback replace the string-valued VM service. |
 | 1214, disable opacity layers | Default retains Flutter's rounded 128/255 group opacity. The native switch requests a frame, preserves the retained boundary and position, and lets the actual paint bypass the opacity. Repeating the same value does not schedule a frame; disabling it restores the group. | The VM service callback and response are not present. |
-| 1359, time dilation | An idle mounted view stays idle on 1→100→100→1. The typed thread scheduler reports each value; adjacent mounted ticker tests verify actual advancement at 0.5× and 2×. | No VM service map or `Flutter.ServiceExtensionStateChanged` event. |
+| 1359, time dilation | The mounted view stays idle while diagnostic reads and writes run in the original order. Two write notifications observe the committed values 100 then 1; reads emit none. Adjacent mounted ticker tests verify actual advancement at 0.5× and 2×. | Typed, UI-thread subscriptions replace the Dart VM service map and event envelope. |
 
-The rerun below closes the two rendering cases as exact interface differences. Time dilation remains partial.
+All three are paired interface differences. The isolated pinned time-dilation original passed; its native run also guards duplicate diagnostic writes (one notification without waking the view), invalid values (rejected without notifying), direct scheduler setters (no diagnostic notification), listener disposal, and reporting a failed listener without skipping the next.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
