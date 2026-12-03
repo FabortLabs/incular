@@ -5179,7 +5179,7 @@ packages/flutter/test/painting/rounded_superellipse_border_test.dart	244	for all
 packages/flutter/test/painting/rounded_superellipse_border_test.dart	257	for clamping uniform corners	paired-match	upstream-superellipse-border-raster.md#full-viewport-original-goldens
 packages/flutter/test/painting/rounded_superellipse_border_test.dart	267	for clamping non-uniform corners	paired-match	upstream-superellipse-border-raster.md#full-viewport-original-goldens
 packages/flutter/test/painting/rounded_superellipse_border_test.dart	285	for non-uniform sharp corners	paired-match	upstream-superellipse-border-raster.md#full-viewport-original-goldens
-packages/flutter/test/painting/rounded_superellipse_border_test.dart	299	for very large ratio	partial-match	upstream-superellipse-border-raster.md
+packages/flutter/test/painting/rounded_superellipse_border_test.dart	299	for very large ratio	paired-mismatch	upstream-superellipse-border-raster.md
 packages/flutter/test/widgets/editable_text_cursor_test.dart	449	Cursor gets placed correctly after going out of bounds	paired-match	upstream-floating-caret.md#direct-gesture-origin-edge-reversal-and-blink
 packages/flutter/test/widgets/editable_text_cursor_test.dart	557	Updating the floating cursor correctly moves the cursor	paired-match	upstream-floating-caret.md#direct-gesture-origin-edge-reversal-and-blink
 packages/flutter/test/widgets/editable_text_cursor_test.dart	615	Updating the floating cursor can end without update	paired-match	upstream-floating-caret.md#direct-gesture-origin-edge-reversal-and-blink

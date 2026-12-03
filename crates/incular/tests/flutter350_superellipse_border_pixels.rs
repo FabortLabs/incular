@@ -122,6 +122,50 @@ fn wide_clipped_outline_and_fill_keep_the_true_superellipse_path_at_3x() {
     );
 }
 
+fn archived_frame_at(mut archive: &[u8], index: usize) -> (u32, u32, Vec<u8>) {
+    for _ in 0..index {
+        let length = u32::from_le_bytes(archive[8..12].try_into().unwrap()) as usize;
+        archive = &archive[12 + length..];
+    }
+    let uint = |offset| u32::from_le_bytes(archive[offset..offset + 4].try_into().unwrap());
+    let (width, height, length) = (uint(0), uint(4), uint(8) as usize);
+    let pixels = miniz_oxide::inflate::decompress_to_vec_zlib(&archive[12..12 + length]).unwrap();
+    (width, height, pixels)
+}
+
+fn check_wide_original_difference(width: u32, height: u32, actual: &[u8], true_path: &[u8]) {
+    let (original_width, original_height, original) = archived_frame_at(
+        include_bytes!(
+            "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/superellipse-border-original-dpr3-rgba.zlib"
+        ),
+        6,
+    );
+    assert_eq!((width, height), (original_width, original_height));
+    assert_eq!(actual.len(), original.len());
+    let pixel = |bytes: &[u8], x, y| {
+        let start = (y * width as usize + x) * 4;
+        <[u8; 4]>::try_from(&bytes[start..start + 4]).unwrap()
+    };
+    // Positive controls: the clear exterior, solid stroke, and body fill
+    // occur at the same physical coordinates in the original and both
+    // true-path captures.
+    for (x, y, rgba) in [
+        (1000, 149, [0, 0, 0, 0]),
+        (1000, 151, [255, 0, 0, 255]),
+        (1000, 300, [120, 120, 120, 255]),
+    ] {
+        assert_eq!(pixel(&original, x, y), rgba);
+        assert_eq!(pixel(true_path, x, y), rgba);
+        assert_eq!(pixel(actual, x, y), rgba);
+    }
+    // The direct shape in the pinned original falls back to rounded-rect
+    // fill at this aspect ratio. Its extra gray fringe is outside the
+    // superellipse path even when the pinned engine draws that path itself.
+    assert_eq!(pixel(&original, 1964, 153), [120, 120, 120, 255]);
+    assert_eq!(pixel(true_path, 1964, 153), [0, 0, 0, 0]);
+    assert_eq!(pixel(actual, 1964, 153), [0, 0, 0, 0]);
+}
+
 fn compare_raster(mut archive: &[u8], pixel_ratio: f32, cases: std::ops::Range<usize>) {
     let capture_full_view = pixel_ratio == 3.;
     let io = tokio::runtime::Builder::new_current_thread()
@@ -170,6 +214,9 @@ fn compare_raster(mut archive: &[u8], pixel_ratio: f32, cases: std::ops::Range<u
         let actual = renderer.capture_layer_image(&scene).unwrap();
         assert_eq!((actual.width, actual.height), (width, height));
         assert_eq!(actual.rgba8.len(), expected.len());
+        if capture_full_view && index == 6 {
+            check_wide_original_difference(width, height, &actual.rgba8, &expected);
+        }
         let analytic = compact_corners(index).map(|radii| {
             RoundedSuperellipseBorder::new(BorderSide::solid(Color::WHITE, 4.), radii).outer_path(
                 Rect::from_origin_size(Offset::ZERO, Size::new(width as f32, height as f32)),

@@ -43,11 +43,18 @@ that original image has a grey rounded-rectangle sliver outside the red
 outline. For example, original pixel (1964, 153) is opaque grey, but the
 authored pinned `Path.addRSuperellipse` fill and Incular both leave it
 clear. The full-size authored true-path fixture remains independently
-checked. The original :299 remains partial because the project retains
-true superellipse geometry with wgpu instead of copying Skia's fallback.
+checked. The original :299 is a paired renderer difference because the project
+retains true superellipse geometry with wgpu instead of copying the
+pinned renderer's fallback.
 
 All three focused Vulkan/wgpu test functions passed: the six exact
 original compact scenes, the original 1× authored controls, and the
 independent full-view 3× true-path wide clip. The pinned Dart path
 probe also passed its explicit no-sliver pixel assertion. The six
-compact originals are now paired; :299 remains partial.
+compact originals are paired matches. A fresh exact :299 replay
+regenerated the archived 2,400 × 1,800 PNG byte-for-byte. A direct
+three-way native test now asserts the original gray fallback pixel
+and independently checks it is transparent both in Flutter's true-path
+control and in the WGPU capture. Three opaque stroke/fill and clear
+exterior anchors match exactly across all captures. The prior
+whole-frame true-path checks still apply.
