@@ -138,3 +138,45 @@ fn vertical_and_horizontal_accessibility_bounds_keep_the_full_child_extent() {
         }
     }
 }
+
+#[test]
+fn resizing_a_single_child_view_updates_hidden_tiles_without_scrolling_or_remounting() {
+    let controller = ScrollController::new();
+    let content = Column::new((0..5).map(|index| {
+        SizedBox::new()
+            .height(200.)
+            .child(Text::new(format!("Resize tile {index}")))
+    }));
+    let viewport = SingleChildScrollView::new(content).controller(controller.clone());
+    let mut runtime =
+        Runtime::new(Directionality::new(TextDirection::Ltr, viewport).into()).unwrap();
+    let mut retained = None;
+    for (height, visible_count) in [(600., 3), (400., 2), (600., 3)] {
+        runtime
+            .run_frame(Constraints::tight(Size::new(800., height)))
+            .unwrap();
+        assert_eq!(controller.offset(), 0.);
+        let semantics = runtime.tree().semantics();
+        let (_, scroll) = semantics
+            .iter()
+            .find(|(_, node)| node.role == Role::ScrollView)
+            .unwrap();
+        assert_eq!(scroll.children.len(), 5);
+        if let Some(previous) = &retained {
+            assert_eq!(previous, &scroll.children);
+        }
+        for (index, &id) in scroll.children.iter().enumerate() {
+            let node = semantics.node(id).unwrap();
+            assert_eq!(
+                node.label.as_deref(),
+                Some(format!("Resize tile {index}").as_str())
+            );
+            assert_eq!(
+                node.state.hidden,
+                index >= visible_count,
+                "tile {index}, height {height}"
+            );
+        }
+        retained = Some(scroll.children.clone());
+    }
+}

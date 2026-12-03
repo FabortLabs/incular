@@ -16,8 +16,11 @@ continues to work alongside the typed pixel-or-viewport policy.
 
 Flutter's separate null factor in viewport mode throws. A Rust
 `ScrollCacheExtent::Viewport` must contain a numeric factor; leaving the
-property unset chooses the normal pixel default. Because the public Rust
-API cannot express that nullable input, it is not counted as paired.
+property unset chooses the normal pixel default. The exact :64 Flutter
+assertion passed again; the real Rust compiler rejects an optional
+factor at the typed API, and the retained viewport uses the default
+250px when the setting is omitted. This is now a paired language
+boundary difference.
 
 Three direct and 15 adjacent native viewport and semantics checks passed.
 
@@ -37,3 +40,24 @@ projection now share the same rule. It reads the incoming limit, not
 the finite working extent that native shrink-wrap uses to lay out children.
 The fix does not change sliver sizing, actual viewport overflow layers,
 or scroll metrics.
+
+
+## Stationary resize changes the accessibility window
+
+Two authored Flutter probes resize a live 800 × 600 view to 800 × 400
+and back without scrolling. A raw sliver viewport at factor 0.5
+drops labels outside its reduced cache; removing the factor restores
+the 250px default and the corresponding labels. The always-visible
+node keeps its identity. A non-lazy SingleChildScrollView instead
+keeps all five labels and marks its third tile hidden in the shorter
+view, restoring it on growth with the same semantic IDs.
+
+The native baseline computed the new clip but left stale descendants:
+the label at y=820 remained published beyond the reduced cache, and
+the third ordinary scroll tile stayed visibly accessible at height
+400. Layout now republishes the affected viewport's semantics subtree
+when its size changes, even when child geometry and scroll offset do
+not. The fix does not add work to unchanged-size layout or alter the
+paint clip. Both pinned authored probes and all 12 focused native
+viewport/scroll cases passed. The authored resize tests add no
+separate registration credit.

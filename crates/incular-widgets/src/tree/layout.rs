@@ -2843,8 +2843,17 @@ impl WidgetTree {
         if viewport_paint_visibility_changed && let Some(element) = self.element_for_render(id) {
             self.sync_render_children(element);
         }
+        let scroll_semantics_window_changed = size != geometry_before.0
+            && match kind.as_ref() {
+                RenderKind::SliverViewport { .. } => true,
+                RenderKind::Scroll { clip_behavior, .. } => {
+                    *clip_behavior != incular_config::Clip::None
+                }
+                _ => false,
+            };
         if semantic_clip_active != geometry_before.2
             || (semantic_clip_active && size != geometry_before.0)
+            || scroll_semantics_window_changed
             || viewport_paint_visibility_changed
         {
             // Descendants can enter or leave the accessibility clip even

@@ -133,3 +133,77 @@ fn the_cached_semantic_window_really_controls_offscreen_node_retention() {
     frame(&mut tree, Size::new(800., 600.));
     assert!(!contains(&tree, "within cache"));
 }
+
+#[test]
+fn removing_a_viewport_factor_restores_pixel_default_and_updates_live_semantics() {
+    let labeled = |label| {
+        Widget::box_(Size::new(200., 20.), Color::WHITE)
+            .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label(label))
+    };
+    let child = Widget::from(
+        Column::new([
+            labeled("visible"),
+            Widget::from(SizedBox::new().height(800.)),
+            labeled("pixel default"),
+            Widget::from(SizedBox::new().height(35.)),
+            labeled("factor only"),
+        ])
+        .text_direction(TextDirection::Ltr),
+    );
+    let scene = |cache| viewport(child.clone(), Axis::Vertical, cache);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(None)).unwrap();
+    frame(&mut tree, Size::new(800., 600.));
+    let visible_id = |tree: &WidgetTree| {
+        tree.semantics()
+            .iter()
+            .find_map(|(id, node)| (node.label.as_deref() == Some("visible")).then_some(id))
+            .unwrap()
+    };
+    let stable_visible_id = visible_id(&tree);
+    let check = |tree: &WidgetTree, default_present, factor_present| {
+        assert_eq!(visible_id(tree), stable_visible_id);
+        let has = |label| {
+            tree.semantics()
+                .iter()
+                .any(|(_, node)| node.label.as_deref() == Some(label))
+        };
+        assert_eq!(
+            has("pixel default"),
+            default_present,
+            "pixel-default presence at {:?}",
+            cache_clip(tree, root)
+        );
+        assert_eq!(
+            has("factor only"),
+            factor_present,
+            "viewport-factor presence at {:?}",
+            cache_clip(tree, root)
+        );
+    };
+
+    assert_eq!(cache_clip(&tree, root), Some(vertical_clip(250.)));
+    check(&tree, true, false);
+
+    tree.update(root, scene(Some(ScrollCacheExtent::viewport(0.5))))
+        .unwrap();
+    frame(&mut tree, Size::new(800., 600.));
+    assert_eq!(cache_clip(&tree, root), Some(vertical_clip(300.)));
+    check(&tree, true, true);
+
+    frame(&mut tree, Size::new(800., 400.));
+    assert_eq!(
+        cache_clip(&tree, root),
+        Some(Rect::from_origin_size(
+            Offset::new(0., -200.),
+            Size::new(800., 800.)
+        )),
+    );
+    check(&tree, false, false);
+
+    tree.update(root, scene(None)).unwrap();
+    frame(&mut tree, Size::new(800., 600.));
+    assert_eq!(tree.root(), Some(root));
+    assert_eq!(cache_clip(&tree, root), Some(vertical_clip(250.)));
+    check(&tree, true, false);
+}

@@ -3,6 +3,15 @@ use incular_config::{AxisDirection, TextDirection};
 use std::{any::Any, cell::OnceCell};
 
 /// Amount of offscreen content a scroll viewport caches on each side.
+///
+/// Omitting the viewport setting uses its pixel default. An explicitly
+/// viewport-relative setting always needs a numeric factor:
+///
+/// ```compile_fail,E0308
+/// use incular_widgets::ScrollCacheExtent;
+/// let optional_factor: Option<f32> = None;
+/// let cache = ScrollCacheExtent::viewport(optional_factor);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ScrollCacheExtent {
     Pixels(f32),
