@@ -64,14 +64,14 @@ impl WidgetTree {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, constraints.loosen())?;
                     let child = self.render_live(child, "aligned child must remain live");
-                    let (child_size, child_baseline) = (child.size, child.baseline);
-                    let (size, offset) = incular_layout::align_child(constraints, child_size, config);
+                    let (size, offset) = incular_layout::align_child(constraints, child.size, config);
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(offset.y);
                     self.render_live_mut(id, "align render must remain live")
-                        .baseline = child_baseline.map(|local| local + offset.y);
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (size, ChildOffsets::One(offset))
                 } else {
                     self.render_live_mut(id, "align render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     let (size, _) = incular_layout::align_child(constraints, Size::ZERO, config);
                     (size, ChildOffsets::default())
                 }

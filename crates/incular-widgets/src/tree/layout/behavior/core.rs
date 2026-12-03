@@ -361,9 +361,10 @@ impl WidgetTree {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "padding child must remain live");
-                    let (s, baseline) = (child.size, child.baseline);
+                    let s = child.size;
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(padding.top);
                     self.render_live_mut(id, "padding render must remain live")
-                        .baseline = baseline.map(|local| local + padding.top);
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (
                         constraints.constrain(Size::new(
                             s.width + padding.horizontal(),
@@ -373,7 +374,7 @@ impl WidgetTree {
                     )
                 } else {
                     self.render_live_mut(id, "padding render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (
                         constraints.constrain(Size::new(padding.horizontal(), padding.vertical())),
                         ChildOffsets::default(),

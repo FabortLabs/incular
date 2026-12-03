@@ -32,6 +32,14 @@ type. The native regressions check both wet and dry results; this authored
 probe does not add an upstream registration. The six focused native
 binaries passed 32 tests in total.
 
+An authored shifted-box probe and native replay nest 10px top and
+20px bottom padding in a centered, 1.5×-height Align. The child is
+placed at 42.5px, and both dry and actual metrics are 92.5px and
+102.5px. Removing either policy through relayout leaves the other
+unchanged; the same child remains mounted. Before this fix, the
+native wet ideographic query incorrectly reported 92.5px. This
+probe is separate from the upstream registration count.
+
 The existing LayoutBuilder boundary cases now use a real text
 baseline instead of relying on a synthetic baseline from a
 baselineless wrapper. They still verify direct, generated, and

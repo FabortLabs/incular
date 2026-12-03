@@ -3,13 +3,32 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _TwoBaselines extends LeafRenderObjectWidget {
-  const _TwoBaselines();
+  const _TwoBaselines({this.alpha = 50, this.ideo = 60});
+
+  final double? alpha;
+  final double? ideo;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _BaselineBox();
+  RenderObject createRenderObject(BuildContext context) =>
+      _BaselineBox(alpha, ideo);
+
+  @override
+  void updateRenderObject(BuildContext context, _BaselineBox renderObject) {
+    if (renderObject.alpha != alpha || renderObject.ideo != ideo) {
+      renderObject
+        ..alpha = alpha
+        ..ideo = ideo
+        ..markNeedsLayout();
+    }
+  }
 }
 
 class _BaselineBox extends RenderBox {
+  _BaselineBox(this.alpha, this.ideo);
+
+  double? alpha;
+  double? ideo;
+
   @override
   Size computeDryLayout(BoxConstraints constraints) =>
       constraints.constrain(const Size.square(100));
@@ -24,8 +43,8 @@ class _BaselineBox extends RenderBox {
     BoxConstraints constraints,
     TextBaseline baseline,
   ) => switch (baseline) {
-    TextBaseline.alphabetic => 50,
-    TextBaseline.ideographic => 60,
+    TextBaseline.alphabetic => alpha,
+    TextBaseline.ideographic => ideo,
   };
 
   @override
@@ -33,7 +52,69 @@ class _BaselineBox extends RenderBox {
       computeDryBaseline(constraints, baseline);
 }
 
+class _ActualBaselineProbe extends SingleChildRenderObjectWidget {
+  const _ActualBaselineProbe({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _ActualBaselineProbeBox();
+}
+
+class _ActualBaselineProbeBox extends RenderProxyBox {
+  (double?, double?)? measured;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    measured = (
+      child!.getDistanceToBaseline(TextBaseline.alphabetic, onlyReal: true),
+      child!.getDistanceToBaseline(TextBaseline.ideographic, onlyReal: true),
+    );
+  }
+}
+
 void main() {
+  testWidgets('Align and Padding shift each real baseline independently', (
+    tester,
+  ) async {
+    const bounds = BoxConstraints(maxWidth: 300, maxHeight: 300);
+    for (final (alpha, ideo, expected) in [
+      (50.0, 60.0, (92.5, 102.5)),
+      (null, 60.0, (null, 102.5)),
+      (50.0, null, (92.5, null)),
+    ]) {
+      await tester.pumpWidget(
+        Center(
+          child: ConstrainedBox(
+            constraints: bounds,
+            child: _ActualBaselineProbe(
+              child: Align(
+                heightFactor: 1.5,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 10, bottom: 20),
+                  child: _TwoBaselines(alpha: alpha, ideo: ideo),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final box = tester.renderObject<_ActualBaselineProbeBox>(
+        find.byType(_ActualBaselineProbe),
+      );
+      expect(box.measured, expected);
+      expect((
+        box.child!.getDryBaseline(bounds, TextBaseline.alphabetic),
+        box.child!.getDryBaseline(bounds, TextBaseline.ideographic),
+      ), expected);
+      expect(
+        tester.getTopLeft(find.byType(_TwoBaselines)).dy -
+            tester.getTopLeft(find.byType(_ActualBaselineProbe)).dy,
+        42.5,
+      );
+    }
+  });
+
   testWidgets(
     'flex dry baseline uses the requested policy unless layout is baseline-aligned',
     (tester) async {

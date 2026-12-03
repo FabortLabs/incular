@@ -182,3 +182,48 @@ fn flex_dry_baseline_uses_the_requested_policy_unless_layout_is_baseline_aligned
         assert_eq!(wet.get(), calls);
     }
 }
+
+#[test]
+fn shifted_wrappers_forward_each_real_baseline_with_their_own_offsets() {
+    use incular_config::{Alignment, EdgeInsets};
+    use incular_widgets::{Align, Padding};
+
+    let baselines = Rc::new(Cell::new([Some(50.), Some(60.)]));
+    let relayout = LayoutRelayout::default();
+    let child = CustomSingleChildLayout::without_child(MeasuredChild {
+        baselines: baselines.clone(),
+        relayout: relayout.clone(),
+        wet_calls: Rc::new(Cell::new(0)),
+        dry_calls: Rc::new(Cell::new(0)),
+    });
+    let scene = Align::new(
+        Alignment::CENTER,
+        Padding::new(
+            EdgeInsets::only(0., 10., 0., 20.),
+            Widget::from(child).with_key("shifted custom child"),
+        ),
+    )
+    .height_factor(1.5);
+    let bounds = Constraints::at_most(300., 300.);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene.into()).unwrap();
+    let render = tree.render_id(root).unwrap();
+    let child = tree
+        .element_with_key(&"shifted custom child".into())
+        .unwrap();
+    for metrics in [[Some(50.), Some(60.)], [None, Some(60.)], [Some(50.), None]] {
+        baselines.set(metrics);
+        relayout.notify();
+        tree.layout(bounds).unwrap();
+        assert_eq!(
+            tree.element_with_key(&"shifted custom child".into()),
+            Some(child)
+        );
+        assert_eq!(tree.element_bounds(child).unwrap().origin.y, 42.5);
+        for (policy, value) in [Alphabetic, Ideographic].into_iter().zip(metrics) {
+            let expected = value.map(|local| local + 42.5);
+            assert_eq!(tree.dry_baseline(render, bounds, policy), expected);
+            assert_eq!(tree.baseline_for(render, policy), expected);
+        }
+    }
+}

@@ -526,7 +526,10 @@ impl RenderFeatureState {
             RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
             } => FeatureClass::Slotted,
-            RenderKind::Baseline { .. } | RenderKind::Flex { .. }
+            RenderKind::Baseline { .. }
+            | RenderKind::Flex { .. }
+            | RenderKind::Align { .. }
+            | RenderKind::Padding { .. }
             | RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
             } => FeatureClass::BaselineMetrics,
@@ -914,6 +917,14 @@ impl RenderNode {
             return *value;
         }
         self.baseline
+    }
+
+    pub(crate) fn shifted_baseline_metrics(&self, dy: f32) -> (Option<f32>, Option<f32>) {
+        use incular_text::TextBaseline::{Alphabetic, Ideographic};
+        (
+            self.selected_baseline(Alphabetic).map(|value| value + dy),
+            self.selected_baseline(Ideographic).map(|value| value + dy),
+        )
     }
 
     pub(crate) fn set_baseline_metrics(&mut self, alphabetic: Option<f32>, ideographic: Option<f32>) {
