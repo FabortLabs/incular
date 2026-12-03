@@ -2526,7 +2526,10 @@ impl WidgetTree {
         };
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: None,
-            geometry: None,
+            geometry: (!bracket.physics.has_ballistic_factory()
+                && matches!(bracket.physics.snap, incular_scroll::SnapPhysics::None)
+                && matches!(bracket.physics.boundary, incular_scroll::BoundaryPhysics::Clamping))
+            .then(|| ScrollFlingGeometry::OrdinaryClamping(Self::ballistic_geometry(&bracket.controller))),
             sample_initial_origin: bracket.physics.has_ballistic_factory(),
             ignores_child_pointers: ignores_child_pointers
                 && !bracket.controller.metrics().out_of_range(),
@@ -2671,7 +2674,7 @@ impl WidgetTree {
                 // unchanged. Nested/recomputed and provider-defined
                 // simulations can still reference the old handle.
                 if !preserve_released_fling
-                    || driver.geometry.is_some()
+                    || !matches!(driver.geometry, None | Some(ScrollFlingGeometry::OrdinaryClamping(_)))
                     || !matches!(driver.simulation, ScrollTickerMotion::BuiltIn(_))
                 {
                     return None;
@@ -2731,46 +2734,54 @@ impl WidgetTree {
         true
     }
 
-    fn refresh_rebound_ballistics(&mut self, now: Instant) {
-        let stopped: Vec<_> = self
-            .input
-            .scroll_flings
-            .extract_if(.., |driver| {
-                let Some(ScrollFlingGeometry::Rebound(previous)) = driver.geometry else {
-                    return false;
-                };
-                let controller = &driver.controller;
-                let geometry = Self::ballistic_geometry(controller);
-                if previous == geometry {
-                    return false;
-                }
-                if !driver.activity.is_current()
-                    || controller.offset() != driver.expected_offset
-                    || controller.revision() != driver.expected_revision
-                {
-                    // Do not mistake a different scroll command for a new bound.
-                    return true;
-                }
-                let velocity = driver.simulation.dx(driver.elapsed);
-                let (min, max, _) = geometry;
-                let position = controller.offset();
-                let Some(simulation) = controller.attached_physics()
-                    .ballistic_simulation(position, velocity, min, max)
-                else {
-                    // The new bounds contain a position that was still at rest.
-                    return true;
-                };
-                // applyNewDimensions restarts the ticker on this layout frame,
-                // so the very next tick measures time from the new geometry.
-                driver.geometry = Some(ScrollFlingGeometry::Rebound(geometry));
-                driver.overscroll = simulation.may_overscroll();
-                driver.simulated = simulation.x(0.);
-                driver.simulation = simulation.into();
-                driver.started = Some(now);
-                driver.elapsed = 0.;
-                driver.activity.set_velocity(velocity);
-                false
-            })
+    fn refresh_local_ballistic(driver: &mut ScrollFlingDriver, now: Instant) -> bool {
+        let (previous, ordinary) = match driver.geometry {
+            Some(ScrollFlingGeometry::OrdinaryClamping(previous)) => (previous, true),
+            Some(ScrollFlingGeometry::Rebound(previous)) => (previous, false),
+            _ => return true,
+        };
+        let controller = &driver.controller;
+        let geometry = Self::ballistic_geometry(controller);
+        if previous == geometry {
+            return true;
+        }
+        if !driver.activity.is_current()
+            || controller.offset() != driver.expected_offset
+            || controller.revision() != driver.expected_revision
+        {
+            // Do not mistake a layout correction or external command for a
+            // range change that preserved the live sample.
+            return false;
+        }
+        let velocity = driver.simulation.dx(driver.elapsed);
+        let (min, max, _) = geometry;
+        let position = controller.offset();
+        let Some(simulation) = controller.attached_physics()
+            .ballistic_simulation(position, velocity, min, max)
+        else {
+            return false;
+        };
+        // applyNewDimensions restarts the ticker on this layout frame.
+        driver.geometry = Some(if ordinary {
+            ScrollFlingGeometry::OrdinaryClamping(geometry)
+        } else {
+            ScrollFlingGeometry::Rebound(geometry)
+        });
+        driver.overscroll = simulation.may_overscroll();
+        driver.simulated = simulation.x(0.);
+        driver.simulation = simulation.into();
+        driver.started = Some(now);
+        driver.elapsed = 0.;
+        driver.activity.set_velocity(velocity);
+        if controller.metrics().out_of_range() {
+            driver.ignores_child_pointers = false;
+        }
+        true
+    }
+
+    fn refresh_local_ballistics(&mut self, now: Instant) {
+        let stopped: Vec<_> = self.input.scroll_flings
+            .extract_if(.., |driver| !Self::refresh_local_ballistic(driver, now))
             .collect();
         for driver in stopped {
             driver.activity.finish();
@@ -2812,7 +2823,9 @@ impl WidgetTree {
             if !driver.activity.is_current() {
                 continue;
             }
-            if !self.refresh_nested_ballistic(&mut driver, now) {
+            if !Self::refresh_local_ballistic(&mut driver, now)
+                || !self.refresh_nested_ballistic(&mut driver, now)
+            {
                 driver.activity.finish();
                 continue;
             }
@@ -4863,7 +4876,7 @@ impl WidgetTree {
             }
         }
         let _transaction = EndTransaction;
-        self.refresh_rebound_ballistics(now);
+        self.refresh_local_ballistics(now);
         let _phase_guard = self.guard_phase_root(FramePhase::Compositor);
         #[cfg(feature = "devtools")]
         let trace = self

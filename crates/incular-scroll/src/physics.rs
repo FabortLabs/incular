@@ -1744,6 +1744,14 @@ impl ScrollController {
                     fraction,
                 );
                 crate::pixels_for_page(page, viewport, fraction).clamp(min, max)
+            } else if update.correct_on_box_resize
+                && (min != old_min_offset || max != old_max_offset || viewport != old_viewport)
+            {
+                // RenderSingleChildViewport corrects its pixels after
+                // measuring the box, before applying content dimensions.
+                // Sliver viewports instead leave a live ballistic sample
+                // to range-maintaining physics.
+                old_offset.clamp(min, max)
             } else if update.physics.is_range_maintaining()
                 && state.effective_activity_velocity() != 0.
             {

@@ -331,6 +331,7 @@ impl MetricAttachment {
                     context: state.notification_context,
                     fixed_item_extent: None,
                     open_trailing_extent: false,
+                    correct_on_box_resize: false,
                     position_handoff: Some(ViewportPositionHandoff::Page(page)),
                 })
             });
@@ -479,6 +480,9 @@ pub struct ViewportMetricsUpdate {
     /// still governs indexable geometry and physical controller limits.
     #[doc(hidden)]
     pub open_trailing_extent: bool,
+    /// The box viewport corrects its pixels before dimension policy on resize.
+    #[doc(hidden)]
+    pub correct_on_box_resize: bool,
     /// Existing position of a retained viewport that is changing controller.
     pub position_handoff: Option<ViewportPositionHandoff>,
 }
@@ -514,6 +518,7 @@ impl ViewportMetricsUpdate {
             context: None,
             fixed_item_extent: None,
             open_trailing_extent: false,
+            correct_on_box_resize: false,
             position_handoff: None,
         }
     }
@@ -537,6 +542,7 @@ impl ViewportMetricsUpdate {
             context: Some((axis, reverse)),
             fixed_item_extent: None,
             open_trailing_extent: false,
+            correct_on_box_resize: false,
             position_handoff: None,
         }
     }
@@ -556,6 +562,14 @@ impl ViewportMetricsUpdate {
     #[must_use]
     pub fn with_open_trailing_extent(mut self, open: bool) -> Self {
         self.open_trailing_extent = open;
+        self
+    }
+
+    /// Distinguishes the single-child box layout correction from sliver range adjustment.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_box_resize_correction(mut self, owns_box_position: bool) -> Self {
+        self.correct_on_box_resize = owns_box_position;
         self
     }
 

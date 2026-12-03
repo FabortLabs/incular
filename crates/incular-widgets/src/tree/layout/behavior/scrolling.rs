@@ -105,7 +105,8 @@ impl WidgetTree {
                             reverse,
                             physics,
                         )
-                        .with_position_handoff(handoff),
+                        .with_position_handoff(handoff)
+                        .with_box_resize_correction(owns_scroll_position),
                     );
                     (size, ChildOffsets::One(Offset::ZERO))
                 } else {

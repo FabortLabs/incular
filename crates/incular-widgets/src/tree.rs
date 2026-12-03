@@ -1433,6 +1433,7 @@ struct FlingFrame {
 
 #[derive(Clone, Copy)]
 enum ScrollFlingGeometry {
+    OrdinaryClamping((f32, f32, f32)),
     Nested((f32, f32, f32)),
     Rebound((f32, f32, f32)),
 }

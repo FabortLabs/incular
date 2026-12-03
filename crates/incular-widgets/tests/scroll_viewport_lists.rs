@@ -4104,9 +4104,8 @@ fn lazy_head_removal_during_drag_stays_lazy_and_coherent() {
 
 #[test]
 fn list_shrink_during_fling_ends_tenure_coherently() {
-    // A fling in flight over slivers meets a shrink: layout clamps the
-    // offset, the next pump sees the mismatch and closes the tenure
-    // without overwriting, and paint/hit stay coherent at the clamp.
+    // A retained sliver viewport leaves live ballistic pixels alone on
+    // the shrink frame and retargets the motion to the new trailing edge.
     use incular_core::PointerPhase::{Down, Move, Up};
     use incular_scroll::ScrollNotificationType::End;
     use std::time::{Duration, Instant};
@@ -4140,17 +4139,23 @@ fn list_shrink_during_fling_ends_tenure_coherently() {
     // scroll (40) before the fling carries it further.
     let flung = controller.offset();
     assert!(flung > 40.);
-    // Three rows (120 px) give a 20 px range, below the flung offset, so layout clamps it.
+    // Three rows (120 px) give a 20 px range, below the flung offset.
     tree.update(root, forty_px_rows(3).controller(controller.clone()).into())
         .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
-    assert_eq!(controller.offset(), 20., "layout clamps to the new range");
-    assert!(
-        !tree.pump_scroll_flings(base + Duration::from_millis(62), false),
-        "interrupted tenure retains nothing"
-    );
+    assert_eq!(controller.max_offset(), 20.);
+    assert_eq!(controller.offset(), flung, "the sliver keeps the live sample during layout");
+    assert!(controller.is_scrolling());
+    tree.update_compositor(base + Duration::from_millis(46)).unwrap();
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(62), false));
+    let first_spring_sample = controller.offset();
+    assert!(first_spring_sample < flung && first_spring_sample > 20.);
+    for millis in [78, 178, 278, 1278] {
+        tree.pump_scroll_flings(base + Duration::from_millis(millis), false);
+    }
     assert_eq!(controller.offset(), 20.);
+    assert!(!controller.is_scrolling());
     assert_eq!(ends.get(), 1);
     let kids = tree.children(root).expect("items").to_vec();
     assert!(!kids.is_empty());
