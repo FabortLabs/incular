@@ -324,6 +324,54 @@ mod flutter350_hints {
     use super::*;
 
     #[test]
+    fn embedded_flutter_test_square_device_phase_control() {
+        let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+            return;
+        };
+        let bytes = std::fs::read(path).expect("read the embedded FlutterTest face");
+        let font = RasterFont::new(bytes.into(), 0).unwrap();
+        let glyph = font.font.borrow_dependent().charmap().map('a').unwrap();
+        let glyph = glyph.to_u32() as u16;
+        let location = FontLocation::default();
+        for (phase, height, first, last) in [
+            (0, 43, 128, 128),
+            (1, 43, 64, 191),
+            (2, 42, 255, 255),
+            (3, 43, 191, 64),
+        ] {
+            let (metrics, mask) = font
+                .rasterize_indexed(glyph, 42., [0, phase], &location)
+                .unwrap();
+            assert_eq!(
+                (metrics.width, metrics.height),
+                (42, height),
+                "phase {phase}"
+            );
+            assert!(
+                mask[..42].iter().all(|&coverage| coverage == first),
+                "phase {phase} top"
+            );
+            assert!(
+                mask[42..42 * (height - 1)]
+                    .iter()
+                    .all(|&coverage| coverage == 255),
+                "phase {phase} interior"
+            );
+            assert!(
+                mask[42 * (height - 1)..]
+                    .iter()
+                    .all(|&coverage| coverage == last),
+                "phase {phase} bottom"
+            );
+        }
+        let (metrics, mask) = font
+            .rasterize_indexed(glyph, 28., [0, 0], &location)
+            .unwrap();
+        assert_eq!((metrics.width, metrics.height), (28, 28));
+        assert!(mask.iter().all(|&coverage| coverage == 255));
+    }
+
+    #[test]
     fn embedded_flutter_test_square_fills_exact_device_rows() {
         if std::env::var_os("INCULAR_TEST_REQUIRE_FLUTTER_FONT_HINTS").is_none() {
             return;

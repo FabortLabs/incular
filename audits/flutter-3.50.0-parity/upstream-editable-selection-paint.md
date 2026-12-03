@@ -191,3 +191,39 @@ INCULAR_TEST_REQUIRE_FLUTTER_FONT_HINTS=1 INCULAR_FLUTTER_TEST_FONT_PATH=/path/t
   cargo test --locked --offline -j1 -p incular-wgpu --features vulkan \
   --lib embedded_flutter_test_square -- --test-threads=1
 ```
+
+### Isolating the remaining rows without changing production hinting
+
+The exact pinned Linux height original was rerun. The WGPU capture
+matched the purple highlight's full `(0, 900)–(546, 963)` bounds and
+1,007,412 of 1,008,000 editor-band pixels. The comparison now fails
+on **any** difference outside the known glyph fringe: rows 901 and
+943 and only the 294 actual glyph columns. A one-channel-level
+mutation in an interior pixel at (100, 920) was rejected. This is not
+a whole-image tolerance or a claim of golden equality.
+
+The authored pinned probe varies the requested origin by quarter
+pixels at the same 42 physical pixels per em. Both 42 logical pixels
+at 1× and 14 logical pixels at 3× paint exactly 42 opaque rows at all
+five origins. Their physical alphabetic baselines are both 31.5;
+the 3× draw starts one physical row later. The reference therefore
+does more than retain fractional Y at the requested origin.
+
+The native mask control varies the Y phase independently. At 42
+physical pixels the phases produce 43, 43, 42, and 43 rows respectively;
+only the half-pixel phase gives two fully opaque edges. At 28 physical
+pixels the integer phase already produces 28 fully opaque rows.
+An independent FreeType 2.14.3 grayscale mask of the unchanged
+embedded face also produces 43 rows with half-coverage ends at
+42 pixels. The [OpenType MPS definition](https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#measure-point-size)
+specifies fixed-point point size, so an integer substitution would
+alter standard font programs. No fixture-specific font rewrite,
+global phase shift, interpreter patch, or renderer switch was made.
+Both selection registrations remain partial.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe editor_glyph_row_coverage_test.dart
+INCULAR_FLUTTER_TEST_FONT_PATH=/path/to/FlutterTest.ttf \
+  cargo test --locked --offline -j1 -p incular-wgpu --features vulkan \
+  --lib embedded_flutter_test_square_device_phase_control -- --test-threads=1
+```
