@@ -31,9 +31,29 @@ Two configurations supplied before the first layout use the latest
 200×300 logical size at 2× and never prepare from the old metrics.
 Those :57 and :104 contracts pair.
 
-The :41 ratio-change branch differs: Flutter replaces the root scale
-layer; Incular keeps its logical compositor layer and applies DPR at
-presentation. The native constraints fixture also uses the original
-1–2 and 3–4 logical intervals, but :121's no-configuration exception
-does not apply to Incular's initialized runtime. These remain partial.
-All six focused native view and layout tests passed.
+### Ratio-only layer ownership and cold constraints
+
+The pinned :41 and :121 originals and the authored
+`render_view_ratio_transition_test.dart` passed. With logical bounds
+held at 20 × 20, setting equivalent metrics preserves Flutter's root
+layer; moving from 2× to 5× replaces its scale layer and changes
+physical paint bounds from 40 × 40 to 100 × 100 before the next
+layout flush. The same render child still hits at logical (19, 19).
+
+The mounted native runtime also ignores equivalent metrics, updates
+physical paint bounds immediately on a ratio change, and schedules
+presentation. Its retained root layer and child render IDs stay
+unchanged with zero render layouts and zero render repaints. The
+recorded display list is identical, and converting physical (95, 95)
+with the new metrics still hits the original child. This differs from
+Flutter's layer lifecycle, not its tested geometry; no physical-window
+pixel or backend repaint count is implied.
+
+A real native LayoutBuilder receives the original 1–2 and 3–4
+logical intervals when the frame is configured at 3×. Its out-of-range
+10 × 1 child becomes 2 × 3 with a 6 × 9 physical frame. The cold
+runtime supplies default metrics and zero placeholder paint bounds
+without invoking the builder, rather than exposing Flutter's
+unconfigured `RenderView.constraints` getter and exception. A later
+tight 5 × 6 frame reuses the mounted root. Both original cases are
+paired differences. All eight focused native checks passed.

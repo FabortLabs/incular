@@ -5,15 +5,51 @@ use incular_widgets::SizedBox;
 
 #[test]
 fn converted_view_bounds_constrain_the_retained_root_on_both_axes() {
-    let widget = SizedBox::new().width(10.).height(1.);
-    let mut runtime = Runtime::new(widget.into()).unwrap();
-    let root = runtime.tree().root().unwrap();
+    use std::{cell::RefCell, rc::Rc};
 
-    runtime
-        .run_frame(Constraints::from_view_constraints(ViewConstraints::new(
-            1., 2., 3., 4.,
-        )))
+    use incular_config::ViewConfiguration;
+    use incular_core::time::Instant;
+    use incular_widgets::{LayoutBuilder, Widget};
+
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let mut runtime = Runtime::new(
+        LayoutBuilder::new({
+            let observed = observed.clone();
+            move |_, constraints| {
+                observed.borrow_mut().push(constraints);
+                Widget::from(SizedBox::new().width(10.).height(1.))
+            }
+        })
+        .into(),
+    )
+    .unwrap();
+    let root = runtime.tree().root().unwrap();
+    // Initialization supplies default host metrics and zero placeholder bounds.
+    assert_eq!(runtime.environment().viewport, Size::ZERO);
+    assert_eq!(
+        runtime.view_paint_bounds(),
+        Some(incular_core::Rect::from_origin_size(
+            incular_core::Offset::ZERO,
+            Size::ZERO
+        ))
+    );
+    assert!(observed.borrow().is_empty());
+
+    let configuration =
+        ViewConfiguration::from_view_constraints(ViewConstraints::new(3., 6., 9., 12.), 3.)
+            .unwrap();
+    let (_, _, frame) = runtime
+        .run_configured_view_frame_at(configuration, Instant::now())
         .unwrap();
+    assert_eq!(
+        observed.take(),
+        [Constraints::from_view_constraints(ViewConstraints::new(
+            1., 2., 3., 4.
+        ))]
+    );
+    assert_eq!(frame.logical_size, Size::new(2., 3.));
+    assert_eq!(frame.physical_size, Some(Size::new(6., 9.)));
+    assert!(frame.used_child_size);
     assert_eq!(
         runtime.tree().element_bounds(root).unwrap().size,
         Size::new(2., 3.),

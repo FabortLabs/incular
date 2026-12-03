@@ -132,3 +132,41 @@ fn retained_root_layer_survives_a_resize_and_unchanged_view_metrics() {
         );
     }
 }
+
+#[test]
+fn ratio_only_metrics_update_physical_bounds_without_repainting_logical_content() {
+    let mut runtime = mount();
+    let size = Size::new(20., 20.);
+    let constraints = Constraints::tight(size);
+    let first = WindowMetrics::new(PhysicalSize::new(40, 40), 2.);
+    let second = WindowMetrics::new(PhysicalSize::new(100, 100), 5.);
+    assert!(runtime.update_window_metrics(first));
+    let (before, _) = runtime.run_frame(constraints).unwrap();
+    let layer = runtime.tree().retained_root_layer().unwrap();
+    let element = runtime.tree().root().unwrap();
+    let render = runtime.tree().render_id(element).unwrap();
+    assert_eq!(
+        runtime.view_paint_bounds(),
+        Some(Rect::from_origin_size(Offset::ZERO, Size::new(40., 40.)))
+    );
+    assert!(!runtime.update_window_metrics(first));
+    assert!(runtime.update_window_metrics(second));
+    assert!(runtime.frame_requested());
+    assert_eq!(
+        runtime.view_paint_bounds(),
+        Some(Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.)))
+    );
+    let (after, stats) = runtime.run_frame(constraints).unwrap();
+    assert_eq!(runtime.tree().retained_root_layer(), Some(layer));
+    assert_eq!(runtime.tree().render_id(element), Some(render));
+    assert_eq!(runtime.tree().root_layout_size(), Some(size));
+    assert_eq!(stats.laid_out_render_objects, 0);
+    assert_eq!(stats.repainted_render_objects, 0);
+    assert_eq!(after.commands(), before.commands());
+    assert_eq!(
+        runtime
+            .tree()
+            .hit_test(second.physical_coordinates_to_logical(95., 95.)),
+        Some(render)
+    );
+}
