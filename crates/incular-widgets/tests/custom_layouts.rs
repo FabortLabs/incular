@@ -219,7 +219,7 @@ fn flow_paints_children_with_the_delegates_transforms() {
     assert!(hits_box(&tree, Offset::new(60., 10.)));
     assert!(hits_box(&tree, Offset::new(115., 115.)));
     assert!(!hits_box(&tree, Offset::new(5., 5.)));
-    // The third child paints at half opacity.
+    // Flutter rounds the delegate's half opacity to byte 128 before paint.
     let alphas: Vec<f32> = tree
         .paint()
         .commands()
@@ -229,7 +229,7 @@ fn flow_paints_children_with_the_delegates_transforms() {
             _ => None,
         })
         .collect();
-    assert!(alphas.contains(&0.5), "{alphas:?}");
+    assert!(alphas.contains(&(128. / 255.)), "{alphas:?}");
 
     // An equal delegate keeps the paint; a new shift moves the child.
     tree.update(root, menu(50.)).expect("update");
