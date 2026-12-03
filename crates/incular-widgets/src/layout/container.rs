@@ -213,12 +213,10 @@ impl From<Container> for Widget {
             .decoration
             .as_ref()
             .and_then(|decoration| match decoration {
-                // The paint object and Padding resolve ordinary logical
-                // geometry in place. A child clip or custom border still
-                // uses the scope-specific decoration before lowering.
-                Decoration::Box(box_)
-                    if value.clip_behavior != Clip::None || box_.custom_border.is_some() =>
-                {
+                // The paint object, clip, and Padding resolve ordinary
+                // logical geometry in place. Custom border dimensions can
+                // still require a scope-specific decoration before lowering.
+                Decoration::Box(box_) if box_.custom_border.is_some() => {
                     box_.direction_requirement(true)
                 }
                 _ => None,

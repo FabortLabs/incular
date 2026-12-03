@@ -19,6 +19,7 @@ use super::decoration::{
     DecorationImage, DecorationImageSource, faded_decoration_image,
 };
 use super::geometry::{BorderRadius, Radius};
+use crate::layout::ClipDelegate;
 use crate::{
     ClipPath, ClipShape, CustomClipper, CustomPaint, IgnorePointer, Image,
     LayoutBuilder, Positioned, Stack, StackFit, Widget,
@@ -216,6 +217,7 @@ impl BoxDecoration {
             .custom_clipper(BoxDecorationClipper(BoxDecoration {
                 shape: self.shape,
                 border_radius: self.border_radius,
+                directional_border_radius: self.directional_border_radius.clone(),
                 ..BoxDecoration::default()
             }))
             .into()
@@ -349,6 +351,22 @@ impl BoxDecoration {
 }
 
 struct BoxDecorationClipper(BoxDecoration);
+
+/// The retained ClipPath resolves a Container's logical corners in the
+/// same scope as its painter, not in a builder around the authored child.
+pub(crate) fn resolve_box_decoration_clip(
+    clipper: &ClipDelegate,
+    direction: impl FnOnce() -> TextDirection,
+) -> ClipDelegate {
+    if let Some(box_clipper) = clipper.downcast_ref::<BoxDecorationClipper>()
+        && box_clipper.0.directional_border_radius.is_some()
+    {
+        return ClipDelegate::new(BoxDecorationClipper(
+            box_clipper.0.clone().resolved_for_direction(direction()),
+        ));
+    }
+    clipper.tracked()
+}
 
 impl CustomClipper for BoxDecorationClipper {
     fn get_clip(&self, size: Size) -> ClipShape {

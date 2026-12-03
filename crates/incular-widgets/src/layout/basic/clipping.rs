@@ -179,6 +179,10 @@ impl ClipDelegate {
         self.clip_hit_tests
     }
 
+    pub(crate) fn downcast_ref<C: CustomClipper>(&self) -> Option<&C> {
+        self.clipper.downcast_ref()
+    }
+
     /// Resolves the clip for `size`.
     #[must_use]
     pub(crate) fn clip(&self, size: Size) -> ClipShape {

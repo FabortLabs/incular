@@ -169,3 +169,68 @@ fn container_decorations_clip_the_mounted_child_at_the_pinned_pixel_edges() {
         }
     }
 }
+
+#[test]
+fn changing_a_container_clip_corner_does_not_remount_or_leave_a_stale_clip() {
+    use incular_widgets::{BorderRadiusDirectional, Radius};
+
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = executor.block_on(WgpuRenderer::new_headless()).unwrap();
+    let scene = |logical, direction| {
+        let decoration = if logical {
+            BoxDecoration::new().directional_border_radius(BorderRadiusDirectional {
+                top_start: Radius::elliptical(16., 8.),
+                ..BorderRadiusDirectional::ZERO
+            })
+        } else {
+            BoxDecoration::new()
+        };
+        Widget::from(RepaintBoundary::new(Directionality::new(
+            direction,
+            Container::new()
+                .decoration(decoration)
+                .clip_behavior(Clip::HardEdge)
+                .child(Widget::box_(SIZE, Color::WHITE).with_key("painted child")),
+        )))
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(false, TextDirection::Ltr)).unwrap();
+    let mut mounted = None;
+    for (logical, direction) in [
+        (false, TextDirection::Ltr),
+        (true, TextDirection::Ltr),
+        (true, TextDirection::Rtl),
+        (false, TextDirection::Rtl),
+        (true, TextDirection::Rtl),
+    ] {
+        tree.update(root, scene(logical, direction)).unwrap();
+        tree.layout(Constraints::tight(SIZE)).unwrap();
+        let child = tree.element_with_key(&"painted child".into()).unwrap();
+        let render = tree.render_id(child).unwrap();
+        assert_eq!(*mounted.get_or_insert((child, render)), (child, render));
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let actual = renderer
+            .capture_layer_image(&tree.record_repaint_boundary_for_image(root, 1.).unwrap())
+            .unwrap();
+        assert_eq!((actual.width, actual.height), (100, 100));
+
+        let rtl = direction == TextDirection::Rtl;
+        for ((x, y), covered) in [(1, 1), (98, 1), (1, 25), (98, 25)].into_iter().zip([
+            !logical || rtl,
+            !logical || !rtl,
+            true,
+            true,
+        ]) {
+            let offset = (y * 100 + x) * 4;
+            assert_eq!(
+                actual.rgba8[offset..offset + 4],
+                if covered { [255; 4] } else { [0; 4] },
+                "logical {logical}, {direction:?}, pixel {x},{y}"
+            );
+        }
+    }
+}

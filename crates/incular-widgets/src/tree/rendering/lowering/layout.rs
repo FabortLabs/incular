@@ -318,7 +318,11 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
         } => RenderKind::ClipPath {
             path: path.clone(),
             clip_behavior: *clip_behavior,
-            clipper: clipper.as_ref().map(crate::layout::ClipDelegate::tracked),
+            clipper: clipper.as_ref().map(|clipper| {
+                crate::painting_effects::resolve_box_decoration_clip(clipper, || {
+                    resolve_layout_direction(None, context)
+                })
+            }),
         },
         WidgetKind::CustomLayout { delegate, .. } => RenderKind::CustomLayout {
             delegate: delegate.tracked(),

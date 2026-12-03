@@ -79,3 +79,23 @@ the retained Padding to resolve, while its painter uses the same
 direction. The three pinned probes and 35 focused native checks passed.
 Explicit child clips and custom border types retain their earlier
 resolution path. This adds no upstream registration credit.
+
+### A retained explicit clip that gains a logical corner
+
+With explicit hard clipping enabled, the authored Flutter case
+switches a focused Container from a square to a 16 × 8 top-start
+ellipse, follows it across LTR and RTL, and removes then restores the
+corner. Flutter keeps the editor and both its text selection and
+keyboard connection. The previous native direction builder replaced
+the editor when the corner first became logical.
+
+Incular now resolves the BoxDecoration's corner in the existing
+ClipPath's scope. The live editor keeps its element, render object,
+input client, and real Backspace behavior. Both native path edges
+match the reference containment samples. Required Vulkan WGPU
+readback also verifies 20 RGBA samples through five clip changes
+without replacing the actual painted child; geometry outside the
+requested corner does not change. The pinned authored case, 30
+focused native checks, and four WGPU checks passed. Independently
+supplied custom clip delegates use their existing reclip behavior.
+This adds no upstream registration credit.
