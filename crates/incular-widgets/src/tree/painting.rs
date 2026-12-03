@@ -698,7 +698,7 @@ impl WidgetTree {
         { false }
     }
 
-    /// Toggles the inset cyan outline around measured render boxes.
+    /// Toggles measured render box outlines and their padding diagnostics.
     pub fn set_debug_paint_size(&mut self, enabled: bool) -> bool {
         #[cfg(debug_assertions)]
         {
@@ -2460,7 +2460,11 @@ impl WidgetTree {
                 .has_debug_foreground_picture();
             let clip_outline = self.debug_clip_outline(id);
             let debug_padding = match kind.as_ref() {
-                RenderKind::Padding { padding } if self.debug_paint_padding => Some(*padding),
+                RenderKind::Padding { padding }
+                    if self.debug_paint_padding || self.debug_paint_size =>
+                {
+                    Some(*padding)
+                }
                 _ => None,
             };
             let debug_sliver_padding = matches!(

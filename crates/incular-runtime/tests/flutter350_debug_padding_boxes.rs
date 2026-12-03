@@ -281,3 +281,90 @@ fn a_childless_padding_sliver_paints_only_its_gray_debug_extent() {
         PaintCommand::Rect { rect, color } if *color == SPACING_INK
             && *rect == Rect::from_origin_size(Offset::ZERO, Size::new(800., 20.)))));
 }
+
+#[test]
+fn occupied_outer_padding_and_childless_sliver_keep_separate_debug_shapes() {
+    use incular_config::TextDirection;
+    use incular_core::Transform;
+    use incular_widgets::{Directionality, Sliver, SliverPadding, Viewport};
+    let padding = EdgeInsets::all(10.);
+    let sliver = Box::new(SliverPadding::empty(padding)) as Box<dyn Sliver>;
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        Padding::new(padding, Viewport::new([sliver])),
+    );
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    let frame = Constraints::tight(Size::new(800., 600.));
+    let (normal, _) = runtime.run_frame(frame).unwrap();
+    assert!(overlay_colors(&normal).is_empty());
+    let layouts = runtime.tree().diagnostics().layouts;
+
+    runtime.set_debug_paint_size(true);
+    let (picture, _) = runtime.run_frame(frame).unwrap();
+    assert_eq!(runtime.tree().diagnostics().layouts, layouts);
+
+    let mut transforms = vec![Transform::IDENTITY];
+    let mut gray = Vec::new();
+    let mut outer_box = Vec::new();
+    let mut cyan_outlines = 0;
+    let guide = Color::rgba(0x33, 0xcc, 0x33, 0xff);
+    for command in picture.commands() {
+        let transform = *transforms.last().unwrap();
+        match command {
+            PaintCommand::PushTransform { transform: next } => {
+                transforms.push(next.then(transform));
+            }
+            PaintCommand::PopTransform => {
+                transforms.pop();
+            }
+            PaintCommand::Rect { rect, color } if *color == SPACING_INK => {
+                gray.push(transform.transform_rect_bbox(*rect));
+            }
+            PaintCommand::StrokePath {
+                brush: Brush::Solid(color),
+                stroke,
+                ..
+            } if *color == BOUNDS_INK => {
+                assert_eq!(stroke.width, 1.);
+                cyan_outlines += 1;
+            }
+            PaintCommand::FillPath {
+                path,
+                brush: Brush::Solid(color),
+                fill_rule,
+            } if [FILL_INK, OUTLINE_INK].contains(color) => {
+                assert_eq!(*fill_rule, FillRule::EvenOdd);
+                let local = |point| transform.inverse_transform_point(point).unwrap();
+                assert!(path.contains(local(Offset::new(9.5, 40.)), *fill_rule));
+                assert!(!path.contains(local(Offset::new(25., 40.)), *fill_rule));
+                outer_box.push(*color);
+            }
+            PaintCommand::PushBlur { .. } => panic!("the native diagnostic unexpectedly introduced a blurred guide"),
+            PaintCommand::Rect { color, .. }
+            | PaintCommand::FillPath {
+                brush: Brush::Solid(color),
+                ..
+            }
+            | PaintCommand::StrokePath {
+                brush: Brush::Solid(color),
+                ..
+            } if *color == guide => panic!("the native diagnostic unexpectedly introduced an axis guide"),
+            _ => {}
+        }
+    }
+    assert_eq!(transforms, [Transform::IDENTITY]);
+    assert!(cyan_outlines >= 1);
+    assert_eq!(outer_box, [FILL_INK, OUTLINE_INK]);
+    assert_eq!(
+        gray,
+        [Rect::from_origin_size(
+            Offset::new(10., 10.),
+            Size::new(780., 20.)
+        )]
+    );
+
+    runtime.set_debug_paint_size(false);
+    let (normal, _) = runtime.run_frame(frame).unwrap();
+    assert!(overlay_colors(&normal).is_empty());
+    assert_eq!(runtime.tree().diagnostics().layouts, layouts);
+}

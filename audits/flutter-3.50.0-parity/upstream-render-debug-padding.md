@@ -85,3 +85,25 @@ remain separate; those registrations are still partial. Centered
 and nested virtual wrapper placement is not claimed by these tests.
 
 Both originals, the two authored Flutter controls, and 24 focused native tests passed.
+
+## Size diagnostics inside an ordinary padded viewport
+
+Both exact same-name originals :85 and :123 passed again. The native
+case constructs the :123 topology: ordinary outer Padding, a raw
+Viewport, and an empty SliverPadding inside it. Previously, enabling
+the size switch painted cyan bounds and the sliver's gray rectangle,
+but skipped the outer box's blue fill and inset outline. Both debug
+size and the dedicated padding switch now enable those shapes.
+
+The mounted frame checks the two separate blue paths, the untouched
+viewport interior and the exact gray (10,10)–(790,30) bounds. Turning
+the switch off removes all diagnostic ink without scheduling layout.
+All nine focused native padding and pipeline tests passed.
+
+A separate direct Flutter canvas recording shows that the empty sliver
+actually paints four blurred green guides before its gray rectangle.
+The original :123 negatives only reject the longer sequence with the
+blue sliver ring; they do not reject those four guides independently.
+Incular's gray and outer-box behavior now pairs as a recorded difference
+for :123 because native still omits the blurred guides. :85, the occupied
+sliver case, remains separately partial. No renderer was changed.

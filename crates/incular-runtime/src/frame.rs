@@ -1173,7 +1173,7 @@ impl Runtime {
         self.tree.debug_paint_size_enabled()
     }
 
-    /// Draws Flutter-style render box outlines in debug frames only.
+    /// Draws Flutter-style render box outlines and padding in debug frames only.
     pub fn set_debug_paint_size(&mut self, enabled: bool) {
         self.frame_requested |= self.tree.set_debug_paint_size(enabled);
     }
