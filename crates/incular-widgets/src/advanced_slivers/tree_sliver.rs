@@ -189,6 +189,28 @@ struct TreeState<T> {
     animations: HashMap<TreeSliverNodeId, TreeAnimationState>,
     revision: u64,
     on_toggle: Option<TreeToggleCallback>,
+    callback_sequence: u64,
+    pending_callbacks: HashMap<TreeSliverNodeId, u64>,
+}
+
+// Complete the state change after notifying the user, even if the callback
+// unwinds. Nested changes to the same branch supersede earlier completions.
+struct TreeToggleCompletion<'a, T> {
+    state: &'a RefCell<TreeState<T>>,
+    node: TreeSliverNodeId,
+    sequence: u64,
+    expanded: bool,
+    start: Option<Instant>,
+}
+
+impl<T> Drop for TreeToggleCompletion<'_, T> {
+    fn drop(&mut self) {
+        let mut state = self.state.borrow_mut();
+        if state.pending_callbacks.get(&self.node) == Some(&self.sequence) {
+            state.pending_callbacks.remove(&self.node);
+            state.finish_toggle(self.node, self.expanded, self.start);
+        }
+    }
 }
 
 type TreeToggleCallback = Rc<dyn Fn(TreeSliverNodeId)>;
@@ -207,6 +229,8 @@ impl<T> TreeState<T> {
             animations: HashMap::new(),
             revision: 1,
             on_toggle: None,
+            callback_sequence: 0,
+            pending_callbacks: HashMap::new(),
         };
         state.rebuild_active();
         state
@@ -229,25 +253,20 @@ impl<T> TreeState<T> {
         find_node_in_mut(&mut self.roots, id)
     }
 
-    fn toggle_at(
-        &mut self,
-        id: TreeSliverNodeId,
-        start: Option<Instant>,
-    ) -> (bool, Option<TreeToggleCallback>) {
-        let Some(node) = self.find_node(id) else {
-            return (false, None);
-        };
+    fn flip_expansion(&mut self, id: TreeSliverNodeId) -> Option<bool> {
+        let node = self.find_node_mut(id)?;
         if node.children.is_empty() {
-            return (false, None);
+            return None;
         }
-        let expanded = !node.expanded;
+        node.expanded = !node.expanded;
+        Some(node.expanded)
+    }
+
+    fn finish_toggle(&mut self, id: TreeSliverNodeId, expanded: bool, start: Option<Instant>) {
         let current_value = self
             .animations
             .get(&id)
             .map(|animation| animation.controller.value());
-        if let Some(node) = self.find_node_mut(id) {
-            node.expanded = expanded;
-        }
         let duration = self
             .toggle_animation_style
             .duration
@@ -286,7 +305,6 @@ impl<T> TreeState<T> {
         }
         self.rebuild_active();
         self.revision = self.revision.checked_add(1).expect("revision exhausted");
-        (true, self.on_toggle.clone())
     }
 
     fn tick(&mut self, now: Instant) -> bool {
@@ -564,14 +582,38 @@ impl<T> TreeSliverController<T> {
     }
 
     fn toggle_node_starting(&self, node: TreeSliverNodeId, start: Option<Instant>) -> bool {
-        let result = self.with_state_mut(|state| state.toggle_at(node, start));
-        let Some((changed, callback)) = result else {
+        let Some(owner) = self.core.borrow().state.clone() else {
             return false;
         };
-        if changed && let Some(callback) = callback {
-            callback(node);
-        }
-        changed
+        let Ok(mut state) = owner.try_borrow_mut() else {
+            return false;
+        };
+        let Some(expanded) = state.flip_expansion(node) else {
+            return false;
+        };
+        let Some(callback) = state.on_toggle.clone() else {
+            state.pending_callbacks.remove(&node);
+            state.finish_toggle(node, expanded, start);
+            return true;
+        };
+        let sequence = state
+            .callback_sequence
+            .checked_add(1)
+            .expect("tree toggle sequence exhausted");
+        state.callback_sequence = sequence;
+        state.pending_callbacks.insert(node, sequence);
+        drop(state);
+        let _complete = TreeToggleCompletion {
+            state: &owner,
+            node,
+            sequence,
+            expanded,
+            start,
+        };
+        // The new expansion flag is visible now. The old row indices
+        // remain queryable until the notification has returned.
+        callback(node);
+        true
     }
 
     pub fn expand_node(&self, node: TreeSliverNodeId) -> bool {

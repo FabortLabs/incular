@@ -512,3 +512,75 @@ fn stock_tree_expansion_keeps_flutter_paint_order_at_each_sample() {
         assert_eq!(node.bounds.origin, Offset::new(56., y));
     }
 }
+
+#[test]
+fn stock_toggle_callback_sees_old_active_indices_and_new_expansion_flag() {
+    use incular_core::{Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase};
+    use incular_widgets::{Directionality, RawPointerEvent, TextDirection};
+    use std::{cell::RefCell, rc::Rc};
+
+    let child = TreeSliverNode::new("child");
+    let child_id = child.id();
+    let parent = TreeSliverNode::new("parent").with_children([child]);
+    let parent_id = parent.id();
+    let later = TreeSliverNode::new("later");
+    let later_id = later.id();
+    let stock = TreeSliver::from_nodes(vec![parent, later]).duration(Duration::ZERO);
+    let controller = Rc::new(stock.controller());
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let sliver = stock.on_node_toggle({
+        let controller = Rc::downgrade(&controller);
+        let calls = calls.clone();
+        move |node| {
+            assert_eq!(node, parent_id);
+            let controller = controller.upgrade().unwrap();
+            calls.borrow_mut().push((
+                controller.is_expanded(node),
+                controller.active_index_for(child_id),
+                controller.active_index_for(later_id),
+            ));
+        }
+    });
+    let view = CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>]);
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+    let host = Constraints::tight(Size::new(800., 600.));
+    let tap = |runtime: &mut Runtime, time| {
+        for (phase, buttons) in [
+            (PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+            (PointerPhase::Up, 0),
+        ] {
+            let _ = runtime.handle_raw_pointer_event(
+                RawPointerEvent::new(
+                    1,
+                    91,
+                    PointerDeviceKind::Mouse,
+                    buttons,
+                    Offset::new(23., 20.),
+                    phase,
+                    time,
+                )
+                .with_button(Some(PRIMARY_POINTER_BUTTON)),
+            );
+        }
+    };
+    let now = Instant::now();
+    runtime.run_frame_at(host, now).unwrap();
+    tap(&mut runtime, now + Duration::from_millis(10));
+    assert_eq!(*calls.borrow(), [(true, None, Some(1))]);
+    assert_eq!(controller.active_index_for(child_id), Some(1));
+    assert_eq!(controller.active_index_for(later_id), Some(2));
+    runtime
+        .run_frame_at(host, now + Duration::from_millis(20))
+        .unwrap();
+
+    tap(&mut runtime, now + Duration::from_millis(50));
+    assert_eq!(
+        *calls.borrow(),
+        [(true, None, Some(1)), (false, Some(1), Some(2))]
+    );
+    assert_eq!(controller.active_index_for(child_id), None);
+    assert_eq!(controller.active_index_for(later_id), Some(1));
+    runtime
+        .run_frame_at(host, now + Duration::from_millis(60))
+        .unwrap();
+}

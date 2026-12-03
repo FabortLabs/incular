@@ -54,3 +54,19 @@ without copying their subtrees, and a not-yet-active child has no
 assigned depth. Authored controls do not increase the original count.
 
 All three authored Flutter checks and 32 focused native checks passed.
+
+## Active row indices inside an actual toggle callback
+
+With animation disabled, a stock disclosure tap in pinned Flutter
+calls the handler with the new expansion flag before rebuilding the
+active list. On expand the callback sees the child absent and the
+later root at index 1; on collapse it sees the child at index 1 and
+the later root at index 2. The changed list is available as soon as
+the callback returns.
+
+Incular previously exposed the new indices too early. It now delivers
+the callback outside the tree-state borrow before completing the row
+transition. A nested toggle of the same branch supersedes the pending
+outer completion rather than leaving a stale child or restarting it.
+The pinned pointer probe and 30 focused native tests passed. This
+adds no original registration credit.

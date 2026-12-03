@@ -244,3 +244,35 @@ fn check_bulk(animated: bool) {
     tree.layout(host()).unwrap();
     assert!(!controller.is_active(c_id));
 }
+
+#[test]
+fn a_callback_can_reverse_its_own_pending_toggle_without_leaving_an_active_child() {
+    let child = TreeSliverNode::new("child");
+    let child_id = child.id();
+    let branch = TreeSliverNode::new("branch").with_children([child]);
+    let branch_id = branch.id();
+    let stock = TreeSliver::from_nodes(vec![branch]).duration(Duration::ZERO);
+    let controller = Rc::new(stock.controller());
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sliver = stock.on_node_toggle({
+        let controller = Rc::downgrade(&controller);
+        let seen = Rc::clone(&seen);
+        move |node| {
+            let controller = controller.upgrade().unwrap();
+            let expanded = controller.is_expanded(node);
+            seen.borrow_mut()
+                .push((expanded, controller.active_index_for(child_id)));
+            if expanded {
+                assert!(controller.collapse_node(node));
+            }
+        }
+    });
+    let mut tree = mount(sliver);
+
+    assert!(controller.expand_node(branch_id));
+    assert_eq!(*seen.borrow(), [(true, None), (false, None)]);
+    assert!(!controller.is_expanded(branch_id));
+    assert_eq!(controller.active_index_for(child_id), None);
+    tree.layout(host()).unwrap();
+    assert_eq!(controller.active_index_for(child_id), None);
+}
