@@ -40,3 +40,20 @@ main-axis budget. Finite expansion no longer rebuilds a layout
 descriptor, and the focused preview diagnostics still identify
 unbounded expanding axes. This does not compare the separate
 Flutter debug failure for an unbounded expanding box outside a preview.
+
+## Missing geometry versus a real zero-size result
+
+The unchanged :349 original passed again. Before layout, pinned Flutter
+reports missing constraints and missing size on the empty decoration,
+not a zero-size result. Incular's inspector previously reported its
+arena's initial zero placeholder as measured geometry. The read-only
+inspector now omits size, offsets, bounds, and layout details until
+the first successful layout, while preserving genuine measured zero
+under loose constraints.
+
+The same mounted decoration then reports the tight 780 × 580 size
+at (10, 10), its padding parent, zero border width, and no fill. It
+keeps its render ID, no child, and no paint commands. Incular uses
+typed mounted diagnostics rather than Flutter's detached text dump and
+does not expose its ImageConfiguration diagnostic leaf. This is a
+paired diagnostic difference. All 42 focused native checks passed.

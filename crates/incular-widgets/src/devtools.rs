@@ -470,6 +470,9 @@ impl WidgetTree {
         #[cfg(not(feature = "devtools"))]
         let properties = Vec::new();
 
+        // The arena starts with zero placeholders. Constraints are committed
+        // alongside measured geometry, including a genuine zero-size result.
+        let measured = render_node.constraints.is_some();
         let constraints = render_node.constraints.map(|c| DebugValue::Constraints {
             min_width: c.min_width(),
             max_width: c.max_width(),
@@ -492,11 +495,15 @@ impl WidgetTree {
                 composites: per_node_composites(element),
                 semantic_updates: per_node_semantic_updates(element),
                 constraints,
-                size: Some([render_node.size.width, render_node.size.height]),
-                offset: Some([render_node.offset.x, render_node.offset.y]),
-                world_bounds: self.element_bounds(id).map(rect_array),
+                size: measured.then_some([render_node.size.width, render_node.size.height]),
+                offset: measured.then_some([render_node.offset.x, render_node.offset.y]),
+                world_bounds: if measured {
+                    self.element_bounds(id).map(rect_array)
+                } else {
+                    None
+                },
                 baseline: render_node.baseline,
-                clip: render_node.object.layers.clip().map(|_| {
+                clip: (measured && render_node.object.layers.clip().is_some()).then(|| {
                     [
                         render_node.offset.x,
                         render_node.offset.y,
@@ -553,7 +560,7 @@ impl WidgetTree {
     fn devtools_layout_inspection(&self, id: ElementId) -> Option<LayoutInspection> {
         let element = self.dev_elements().get(id.0)?;
         let render = self.dev_renders().get(element.render.0)?;
-        let constraints = render.constraints;
+        let constraints = Some(render.constraints?);
         let size = render.size;
         let offset = render.offset;
         let (local, world, content) = self.devtools_layout_transforms(id)?;

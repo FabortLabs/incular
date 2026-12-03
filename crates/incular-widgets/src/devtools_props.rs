@@ -219,14 +219,23 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
         }
         WidgetKind::Wrap {
             axis,
+            alignment,
             spacing,
+            run_alignment,
             run_spacing,
+            cross_axis_alignment,
             children,
             ..
         } => {
             out.push(prop("direction", DebugValue::Enum(format!("{axis:?}"))));
+            out.push(prop("alignment", DebugValue::Enum(format!("{alignment:?}"))));
             out.push(number("spacing", *spacing, 0., 200., 1.));
+            out.push(prop("runAlignment", DebugValue::Enum(format!("{run_alignment:?}"))));
             out.push(number("runSpacing", *run_spacing, 0., 200., 1.));
+            out.push(prop(
+                "crossAxisAlignment",
+                DebugValue::Enum(format!("{cross_axis_alignment:?}")),
+            ));
             out.push(prop("childCount", DebugValue::Uint(children.len() as u64)));
         }
         WidgetKind::Stack {

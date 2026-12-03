@@ -46,3 +46,16 @@ tentative picture, preserving previously published siblings.
 Both pinned Flutter originals and all 27 focused rendering tests
 passed. These cases verify the lifecycle and advisory metadata,
 not GPU cache allocation.
+
+## Cold Wrap inspector defaults
+
+The unchanged `wrap_test.dart:13` passed again. Native DevTools now
+reports the Wrap's horizontal direction, start alignment for items,
+runs and the cross axis, and zero spacing on both axes from the live
+configuration. The cold node is pending layout and paint, with no
+measured constraint, size or placement. The inspector no longer
+confuses a never-laid-out Wrap with a real zero-sized Wrap, and
+reading the defaults leaves the tree untouched. This is a paired
+diagnostic difference: Flutter formats its detached render object's
+tree as text; native publishes typed data only for mounted nodes.
+All 42 focused native checks passed in the same batch.
