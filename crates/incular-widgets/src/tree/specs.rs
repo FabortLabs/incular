@@ -765,6 +765,7 @@ pub(crate) struct DirectionRequirement {
 /// Hit-only geometry of a decoration, independent of its paint layers.
 #[derive(Clone)]
 pub(crate) enum DecorationHitGeometry {
+    Bounds,
     Box {
         decoration: Rc<crate::BoxDecoration>,
         is_container_background: bool,
@@ -783,6 +784,10 @@ impl DecorationHitGeometry {
         direction: impl FnOnce() -> Option<TextDirection>,
     ) -> bool {
         match self {
+            Self::Bounds => {
+                position.x >= 0. && position.x < size.width
+                    && position.y >= 0. && position.y < size.height
+            }
             Self::Box { decoration, .. } if decoration.directional_border_radius.is_some() => decoration
                 .hit_test_for_direction(size, position, direction().unwrap_or(TextDirection::Ltr)),
             Self::Box { decoration, .. } => decoration.hit_test(size, position),
@@ -798,6 +803,7 @@ impl DecorationHitGeometry {
 impl PartialEq for DecorationHitGeometry {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Bounds, Self::Bounds) => true,
             (
                 Self::Box { decoration: a, is_container_background: container_a },
                 Self::Box { decoration: b, is_container_background: container_b },

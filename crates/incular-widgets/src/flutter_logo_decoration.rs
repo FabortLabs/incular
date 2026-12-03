@@ -6,14 +6,14 @@ use std::{borrow::Cow, cell::RefCell, fmt, rc::Rc, sync::Arc};
 use incular_config::{Clip, EdgeInsets, TextDirection};
 use incular_core::{Color, Lerp, Offset, Rect, Size, Transform, debug_format_double};
 use incular_rendering::{
-    Canvas, ClipCoverage, FillRule, GlyphRun, GradientStop, GradientStops, LinearGradient,
+    Canvas, ClipCoverage, CornerRadii, FillRule, GlyphRun, GradientStop, GradientStops, LinearGradient,
 };
 use incular_text::{FontWeight, TextEngine, TextPainter, TextRange, TextSpan, TextStyle};
 
 use crate::flutter_logo::{BASE_FONT_SIZE, paint_mark, polygon};
 use crate::{
-    CustomPaint, DecorationPosition, FlutterLogo, FlutterLogoStyle, IgnorePointer, LayoutBuilder,
-    Opacity, Positioned, ShaderMask, SizedBox, Stack, StackFit, Widget,
+    CustomPaint, DecorationPosition, FlutterLogo, FlutterLogoStyle, LayoutBuilder, Opacity,
+    ShaderMask, SizedBox, Stack, StackFit, Widget,
 };
 
 /// The logo artwork, its word mark, and the inset from the decoration bounds.
@@ -123,10 +123,20 @@ impl FlutterLogoDecoration {
     /// or consume pointer input.
     #[must_use]
     pub fn decorate(self, child: impl Into<Widget>, position: DecorationPosition) -> Widget {
-        decorate_with_art(child.into(), self.artwork(), position)
+        // Logo hit testing covers the entire decoration, including the
+        // transparent margin. The painter itself never handles input.
+        let widget = Widget::decorated_with_geometry(
+            None,
+            None,
+            None,
+            CornerRadii::ZERO,
+            Some(child.into()),
+            Some(crate::tree::DecorationHitGeometry::Bounds),
+        );
+        crate::painting_effects::attach_decoration_painter(widget, self.artwork(), position)
     }
 
-    pub(crate) fn artwork(self) -> Widget {
+    fn artwork(self) -> Widget {
         LayoutBuilder::new(move |_, constraints| {
             let size = constraints.biggest();
             let Some(inner) = self.margin.deflate_size(size) else {
@@ -168,27 +178,6 @@ impl FlutterLogoDecoration {
         })
         .into()
     }
-}
-
-pub(crate) fn decorate_with_art(
-    child: Widget,
-    artwork: Widget,
-    position: DecorationPosition,
-) -> Widget {
-    let art = Positioned::new(IgnorePointer::new(artwork))
-        .left(0.)
-        .top(0.)
-        .right(0.)
-        .bottom(0.)
-        .into();
-    let children = match position {
-        DecorationPosition::Background => [art, child],
-        DecorationPosition::Foreground => [child, art],
-    };
-    Stack::new(children)
-        .fit(StackFit::Passthrough)
-        .clip_behavior(Clip::None)
-        .into()
 }
 
 impl PartialEq for FlutterLogoDecoration {

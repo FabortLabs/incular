@@ -975,7 +975,7 @@ fn decorated_with_source(
 
 /// A decoration painter is kept apart from the application child, so moving
 /// it between foreground and background cannot remount the content.
-pub(super) fn attach_decoration_painter(
+pub(crate) fn attach_decoration_painter(
     mut widget: Widget,
     painted: Widget,
     position: DecorationPosition,

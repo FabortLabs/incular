@@ -29,7 +29,8 @@ pub use table_border::TableBorder;
 
 pub use box_painter::DecorationPosition;
 pub(crate) use box_painter::{
-    DebugDisableBoxShadowBlur, ImagePaint, decorated, decorated_box, paint_image,
+    DebugDisableBoxShadowBlur, ImagePaint, attach_decoration_painter, decorated, decorated_box,
+    paint_image,
     resolve_box_decoration_clip, rrect_path,
 };
 pub use custom_paint::{CustomPainter, CustomPainterSemantics, SemanticsBuilder};

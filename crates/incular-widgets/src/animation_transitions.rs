@@ -645,25 +645,8 @@ impl From<TweenAnimation<ShapeDecoration>> for TweenAnimation<Decoration> {
 impl From<DecoratedBoxTransition> for Widget {
     fn from(value: DecoratedBoxTransition) -> Self {
         let parent = value.decoration.parent().clone();
-        let includes_logo = matches!(value.decoration.tween.begin, Decoration::Logo(_))
-            || matches!(value.decoration.tween.end, Decoration::Logo(_));
         animated_widget_for(parent, move |_| {
             let decoration = value.decoration.value();
-            if includes_logo {
-                // Whichever decoration is sampled, the live child stays
-                // in the same slot. Crossing the midpoint must not
-                // replace an editor, focus node, or stateful child.
-                use crate::flutter_logo_decoration::decorate_with_art;
-                let art = match decoration {
-                    Decoration::Logo(logo) => logo.artwork(),
-                    Decoration::Box(decoration) => DecoratedBox::new(crate::SizedBox::expand())
-                        .decoration(decoration).into(),
-                    Decoration::Shape(decoration) => {
-                        DecoratedShapeBox::new(decoration, crate::SizedBox::expand()).into()
-                    }
-                };
-                return decorate_with_art(value.child.clone(), art, value.position);
-            }
             decoration.decorate(value.child.clone(), value.position)
         })
     }

@@ -145,3 +145,21 @@ Moving back restores the same child. Without clipping, the white
 corner remains visible. Both pinned cases, 29 focused native tests,
 and six required WGPU tests passed. This authored coverage does not
 add an original registration.
+
+### Logo decoration focus and transparent hit bounds
+
+Three pinned authored cases cover both clip modes when a live Container
+changes between box and logo decorations, plus real taps on the logo's
+transparent margin. In both implementations the editor retains its
+element, render object, selection, and input connection through the
+switches, and Backspace still changes `draft` to `dft`. Taps at
+(1, 1) and (99, 99) reach the decoration of a 100 × 100 box; the
+point at (100, 50) remains outside.
+
+The previous stack wrapper remounted the editor and lost the tap at
+(1, 1). The logo now uses the ordinary retained decoration painter
+slot and rectangular hit bounds, with no special animation wrapper.
+It uses the same ClipPath descriptor as other families and still
+lowers its rectangular clip without a path mask. All 34 focused
+native tests and four required WGPU tests passed. No original case
+was added to the upstream count.

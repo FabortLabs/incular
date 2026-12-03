@@ -342,9 +342,11 @@ impl Container {
             if value.clip_behavior != Clip::None {
                 current = match decoration {
                     Some(Decoration::Box(box_)) => box_.clip_child(value.clip_behavior, current),
-                    Some(Decoration::Logo(_)) => ClipRect::new(current)
-                        .clip_behavior(value.clip_behavior)
-                        .into(),
+                    // FlutterLogoDecoration's clip is its full rectangle.
+                    // Share the ClipPath descriptor and keep the fast rect clip.
+                    Some(Decoration::Logo(_)) => {
+                        crate::BoxDecoration::new().clip_child(value.clip_behavior, current)
+                    }
                     _ => current,
                 };
             }
