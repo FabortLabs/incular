@@ -18,11 +18,28 @@ file case reads it through the filesystem provider.
 
 ## Native and web file availability
 
-The unchanged registration at `widgets/image_test.dart:2893` passed on
-the reference Linux runner. The native file constructor is also shown
-to mount and decode in Incular. The constructor rejects browser file
-paths with guidance toward asset or network images, but this batch did
-not run the browser branch of the upstream case or its native equivalent.
+The unchanged registration at `widgets/image_test.dart:2893` passes
+on pinned Flutter Linux and in Chromium. On native Rust, constructing the
+descriptor does not touch the file, so a nonexistent path is accepted;
+the neighboring real-file case still mounts and decodes. In actual Rust
+WebAssembly loaded by Chromium, the same constructor immediately rejects
+the path. The panic hook verifies the cause, and the fixture fails if the
+constructor returns normally or WebAssembly merely fails to load.
+
+This is a paired difference: Flutter raises a Dart assertion recommending
+assets or network sources; Incular traps with a Rust panic recommending
+assets or a browser-compatible provider. No browser renderer or download
+is needed to check this constructor behavior.
+
+```sh
+CHROME_EXECUTABLE="$CHROME" bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
+  web-image widgets/image_test.dart 'Image.file throws a non-implemented error on web'
+cargo build --locked -j1 --target wasm32-unknown-unknown -p incular-web \
+  --no-default-features --example flutter350_image_file_availability
+CI=true python audits/flutter-3.50.0-parity/check-web-image-file.py \
+  target/wasm32-unknown-unknown/debug/examples/flutter350_image_file_availability.wasm \
+  --browser "$CHROME" --wasm-bindgen "$WASM_BINDGEN"
+```
 
 The native HTTP-loader convenience constructor is target gated to match its
 native-only argument types. The web library now builds, and the linked

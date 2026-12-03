@@ -117,6 +117,14 @@ fn asset_constructor_applies_logical_cache_dimensions_inside_the_selected_bundle
 }
 
 #[test]
+fn native_file_constructor_accepts_a_path_before_decoding_it() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/missing-image-for-construction-probe.png");
+    assert!(!fixture.exists());
+    let _ = Image::file(fixture);
+}
+
+#[test]
 fn native_file_constructor_applies_logical_cache_dimensions_to_the_file() {
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "../../audits/flutter-3.50.0-parity/reference-probes/fixtures/resize_source_50x50.png",
