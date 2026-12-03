@@ -2809,7 +2809,7 @@ packages/flutter/test/painting/border_radius_test.dart	348	BorderRadiusDirection
 packages/flutter/test/painting/border_radius_test.dart	363	resolve method throws detailed error when TextDirection is null	paired-match	upstream-border-radius-direction.md
 packages/flutter/test/painting/border_rtl_test.dart	977	BoxDecoration.border takes a BorderDirectional	paired-match	upstream-logical-box-border-decoration.md#public-padding-and-a-start-only-border
 packages/flutter/test/rendering/repaint_boundary_test.dart	13	nested repaint boundaries - smoke test	paired-match	upstream-repaint-boundary-updates.md
-packages/flutter/test/rendering/repaint_boundary_test.dart	32	Repaint boundary can get new parent after markNeedsCompositingBitsUpdate	partial-match	upstream-repaint-boundary-updates.md
+packages/flutter/test/rendering/repaint_boundary_test.dart	32	Repaint boundary can get new parent after markNeedsCompositingBitsUpdate	paired-mismatch	upstream-repaint-boundary-updates.md
 packages/flutter/test/services/text_input_test.dart	259	Invalid TextRange fails loudly when being converted to JSON	paired-match	upstream-full-text-input-channel.md
 packages/flutter/test/widgets/transitions_test.dart	42	decoration test	paired-match	upstream-decorated-box-transition.md#linear-eased-and-zero-area-originals
 packages/flutter/test/widgets/transitions_test.dart	86	animations work with curves test	paired-match	upstream-decorated-box-transition.md#linear-eased-and-zero-area-originals
@@ -6815,7 +6815,7 @@ packages/flutter/test/rendering/layers_test.dart	593	Layer.dispose disposes the 
 packages/flutter/test/rendering/layers_test.dart	603	Layer.engineLayer (set) disposes the engineLayer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/rendering/layers_test.dart	630	LayerHandle disposes the layer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/rendering/paint_error_test.dart	17	reentrant paint error	paired-mismatch	upstream-render-mutation-and-paint-guards.md
-packages/flutter/test/rendering/paint_error_test.dart	67	needsCompositingBitsUpdate paint error	partial-mismatch	upstream-render-mutation-and-paint-guards.md
+packages/flutter/test/rendering/paint_error_test.dart	67	needsCompositingBitsUpdate paint error	paired-mismatch	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	40	moving children	paired-mismatch	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	101	on disposed render objects	paired-mismatch	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	123	marking itself dirty in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
