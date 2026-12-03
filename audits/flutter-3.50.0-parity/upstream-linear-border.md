@@ -67,3 +67,5 @@ without relaxing layout constraints or clamping the Flutter path.
 The authored reference and 20 focused native paint, clip and morph
 checks passed. This is a path/command comparison, not raster output
 or additional upstream registration credit.
+
+See [tight-border pixels on WGPU](upstream-star-border-raster.md#tight-border-pixels-on-wgpu) for the separate live raster controls.

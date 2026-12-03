@@ -109,3 +109,15 @@ passes signed extents into its existing radius and transform
 calculation and retains the finite guard at collapsed dimensions.
 The authored reference and 11 focused native checks passed. This
 is a command/geometry comparison and adds no upstream registration.
+
+### Tight-border pixels on WGPU
+
+An authored Flutter picture and Vulkan WGPU readback use identical
+64 × 64 transparent frames and translation. They agree at all 17
+sampled RGBA locations: LTR and RTL LinearBorder paint their signed
+start contours outside the short box, preserve the requested top
+and bottom ink, and do not paint the opposite edge. The thick
+StarBorder paints the sampled stroke and leaves the two outer
+controls transparent. These are exact sampled pixels, not a
+byte-for-byte frame claim. The four existing StarBorder raster and
+mesh checks also passed with the Vulkan renderer required.
