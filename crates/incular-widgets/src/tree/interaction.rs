@@ -5011,11 +5011,7 @@ impl WidgetTree {
                     if let Some(content) = layers.content()
                         && self.compositor.update_transform(
                             content,
-                            scroll_transform(scroll_translation(
-                                &config.controller,
-                                config.axis,
-                                config.reverse,
-                            )),
+                            scroll_transform(sliver_scroll_translation(config)),
                         )
                     {
                         changed = true;

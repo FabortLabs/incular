@@ -32,6 +32,31 @@ pub(in crate::tree) fn scroll_translation(
     axis.offset(-offset, 0.)
 }
 
+/// A reversed sliver only needs a common coordinate origin for its
+/// retained children and scroll transform. Keep the normal origin until
+/// one logical pixel is no longer representable at the content extent;
+/// large lazy seek estimates then use zero rather than cancelling two
+/// enormous f32 translations to obtain a small viewport coordinate.
+#[inline]
+pub(in crate::tree) fn sliver_mirror_origin(content: f32) -> f32 {
+    const FIRST_NONCONSECUTIVE_INTEGER: f32 = (1_u32 << f32::MANTISSA_DIGITS) as f32;
+    if content >= FIRST_NONCONSECUTIVE_INTEGER { 0. } else { content }
+}
+
+#[inline]
+pub(in crate::tree) fn sliver_scroll_translation(
+    config: &crate::scrolling::SliverViewportConfig,
+) -> Offset {
+    let controller = &config.controller;
+    let offset = controller.offset();
+    let main = if config.reverse {
+        -(sliver_mirror_origin(controller.content_extent()) - controller.viewport_extent() - offset)
+    } else {
+        -offset
+    };
+    config.axis.offset(main, 0.)
+}
+
 #[inline]
 pub(in crate::tree) fn scroll_viewport_extent(axis: Axis, size: Size) -> f32 {
     axis.main_extent(size)

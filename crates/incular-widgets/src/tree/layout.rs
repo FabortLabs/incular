@@ -1625,7 +1625,7 @@ impl WidgetTree {
                 ..
             } => CoreTransform::translation(scroll_translation(controller, *axis, *reverse)),
             RenderKind::SliverViewport { config } => CoreTransform::translation(
-                scroll_translation(&config.controller, config.axis, config.reverse),
+                sliver_scroll_translation(config),
             ),
             RenderKind::PersistentHeader {
                 controller,
@@ -2203,11 +2203,7 @@ impl WidgetTree {
                     reverse,
                     ..
                 } => Some(scroll_translation(controller, *axis, *reverse)),
-                RenderKind::SliverViewport { config } => Some(scroll_translation(
-                    &config.controller,
-                    config.axis,
-                    config.reverse,
-                )),
+                RenderKind::SliverViewport { config } => Some(sliver_scroll_translation(config)),
                 _ => None,
             };
             if current != id
@@ -2282,7 +2278,7 @@ impl WidgetTree {
                 } => origin = origin + scroll_translation(controller, *axis, *reverse),
                 RenderKind::SliverViewport { config } => {
                     origin =
-                        origin + scroll_translation(&config.controller, config.axis, config.reverse)
+                        origin + sliver_scroll_translation(config)
                 }
                 RenderKind::PersistentHeader {
                     controller,
@@ -2323,7 +2319,7 @@ impl WidgetTree {
                     } => origin = origin + scroll_translation(controller, *axis, *reverse),
                     RenderKind::SliverViewport { config } => {
                         origin = origin
-                            + scroll_translation(&config.controller, config.axis, config.reverse)
+                            + sliver_scroll_translation(config)
                     }
                     RenderKind::PersistentHeader {
                         controller,
@@ -2374,7 +2370,12 @@ impl WidgetTree {
             .renders
             .get(scroll.0)
             .map_or(0., |node| axis.main_extent(node.size));
-        let physical_scroll = physical_scroll_offset(controller, reverse);
+        let owner = self.render_live(scroll, "scroll owner must remain live");
+        let physical_scroll = if let RenderKind::SliverViewport { config } = owner.object.kind() {
+            -scroll_delta_for_axis(axis, sliver_scroll_translation(config))
+        } else {
+            physical_scroll_offset(controller, reverse)
+        };
         let current_position = flow_position - physical_scroll;
         let leading_position = if reverse {
             (viewport_extent - header_extent).max(0.)
@@ -2905,14 +2906,10 @@ impl WidgetTree {
             && let Some(content) = object.layers.content()
         {
             // Layout may publish a new extent or correct the controller
-            // offset after the compositor tick. In reverse, the extent is
-            // part of the translation even at logical offset zero. Update
+            // offset after the compositor tick. Reversed viewports also
+            // use the current mirror origin. Update
             // the layer in this frame as well as on compositor-only scrolls.
-            let translation = CoreTransform::translation(scroll_translation(
-                &config.controller,
-                config.axis,
-                config.reverse,
-            ));
+            let translation = CoreTransform::translation(sliver_scroll_translation(config));
             let stretch = self.element_for_render(id).and_then(|element| {
                 self.scroll_overscroll_indicator(element)
                     .filter(|_| !self.animation_muted(element))

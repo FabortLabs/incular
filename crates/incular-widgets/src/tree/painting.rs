@@ -3709,7 +3709,7 @@ fn hit_child_origin(kind: &RenderKind, current: Offset) -> Offset {
             ..
         } => current + scroll_translation(controller, *axis, *reverse),
         RenderKind::SliverViewport { config } => {
-            current + scroll_translation(&config.controller, config.axis, config.reverse)
+            current + sliver_scroll_translation(config)
         }
         _ => current,
     }

@@ -3204,7 +3204,7 @@ impl WidgetTree {
             // A reversed axis positions children mirrored inside the content;
             // the cache window is in scroll space.
             let child_start = if config.reverse {
-                config.controller.content_extent() - child_start - child_extent
+                sliver_mirror_origin(config.controller.content_extent()) - child_start - child_extent
             } else {
                 child_start
             };

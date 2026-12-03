@@ -178,3 +178,89 @@ fn lazy_sliver_before_center_has_its_own_open_leading_range() {
     runtime.run_frame(viewport).unwrap();
     assert_eq!(scroll_semantics(&runtime, -320., -320., false), semantic_id);
 }
+
+#[test]
+fn both_lazy_ranges_around_a_reversed_horizontal_center() {
+    use incular_config::Axis;
+    use incular_core::{Color, Offset, Rect};
+    use incular_widgets::SliverChildBuilderDelegate;
+    use std::{cell::RefCell, rc::Rc};
+
+    let scroll = ScrollController::new();
+    let leading = Rc::new(RefCell::new(Vec::new()));
+    let trailing = Rc::new(RefCell::new(Vec::new()));
+    let lane = |prefix, limit, calls| {
+        let log: Rc<RefCell<Vec<usize>>> = calls;
+        SliverFixedExtentList::delegate(
+            40.,
+            SliverChildBuilderDelegate::new(move |index| {
+                log.borrow_mut().push(index);
+                (index < limit).then(|| {
+                    Widget::box_(Size::new(40., 200.), Color::WHITE)
+                        .with_key(format!("{prefix} {index}").as_str())
+                })
+            }),
+        )
+    };
+    let slivers = vec![
+        Box::new(lane("leading", 8, leading.clone())) as Box<dyn Sliver>,
+        Box::new(lane("trailing", 5, trailing.clone())),
+    ];
+    let view = CustomScrollView::new(slivers)
+        .controller(scroll.clone())
+        .scroll_direction(Axis::Horizontal)
+        .center(1)
+        .cache_extent(20.);
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Rtl, view).into()).unwrap();
+    let viewport = Constraints::tight(Size::new(100., 200.));
+
+    for (offset, min, max, key, x) in [
+        (None, f32::NEG_INFINITY, f32::INFINITY, "trailing 0", 60.),
+        (Some(-315.), -320., f32::INFINITY, "leading 7", 65.),
+        (Some(85.), -320., 100., "trailing 4", -15.),
+        (Some(0.), -320., 100., "trailing 0", 60.),
+        (Some(-315.), -320., 100., "leading 7", 65.),
+    ] {
+        if let Some(offset) = offset {
+            assert!(scroll.jump_to(offset));
+        }
+        runtime.run_frame(viewport).unwrap();
+        let m = scroll.metrics();
+        assert_eq!(
+            (m.min_scroll_extent, m.max_scroll_extent, m.pixels),
+            (min, max, offset.unwrap_or(0.))
+        );
+        let tree = runtime.tree();
+        let item = tree.element_with_key(&key.into()).unwrap();
+        assert_eq!(
+            tree.element_bounds(item),
+            Some(Rect::from_origin_size(
+                Offset::new(x, 0.),
+                Size::new(40., 200.)
+            )),
+            "bounds at offset {offset:?}"
+        );
+        let hit = tree
+            .hit_test(Offset::new(x + 20., 100.))
+            .and_then(|id| tree.element_for_render(id));
+        assert!(
+            std::iter::successors(hit, |&id| tree.parent(id)).any(|id| id == item),
+            "hit {hit:?} did not reach {key} at offset {offset:?}"
+        );
+    }
+
+    // Unlike the reference's estimates, an unchanged native delegate keeps
+    // its measured edge when it leaves the cache. Neither end is polled twice.
+    assert_eq!(
+        leading.borrow().iter().filter(|&&index| index == 8).count(),
+        1
+    );
+    assert_eq!(
+        trailing
+            .borrow()
+            .iter()
+            .filter(|&&index| index == 5)
+            .count(),
+        1
+    );
+}

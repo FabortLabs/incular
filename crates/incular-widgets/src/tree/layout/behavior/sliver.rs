@@ -221,7 +221,7 @@ impl WidgetTree {
                 layout.offset
             };
             let main = if config.reverse {
-                content_extent - position - measured
+                sliver_mirror_origin(content_extent) - position - measured
             } else {
                 position
             };
@@ -236,7 +236,7 @@ impl WidgetTree {
                 let scroll = f64::from(controller.offset());
                 let actual = f64::from(controller.viewport_extent())
                     - (f64::from(position) - scroll) - f64::from(measured);
-                let main = f64::from(physical_scroll_offset(controller, true)) + actual;
+                let main = actual - f64::from(scroll_delta_for_axis(config.axis, sliver_scroll_translation(config)));
                 let cross = f64::from(layout.cross_offset);
                 let (x, y) = if config.axis.is_horizontal() { (main, cross) } else { (cross, main) };
                 Some(CoreTransform::from_coefficients([1., 0., 0., 1., x, y]))

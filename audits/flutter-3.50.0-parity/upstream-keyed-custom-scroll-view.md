@@ -74,3 +74,25 @@ negative infinity. It publishes −320 on the following idle frame.
 Incular already exposes the resolved extent on the discovery frame.
 This intentional timing difference does not delay the screen reader's
 new range. The pinned probe and ten focused native checks passed.
+
+### Two unknown ends in a right-to-left viewport
+
+Two nullable fixed-extent lists flank the center of a horizontal RTL
+viewport. In a 100 px viewport the first forward tile starts at x=60.
+At offset −315 the last backward tile starts at x=65, and at +85 the
+last forward tile starts at x=−15. Each of those 40 px tiles receives
+hits in its visible portion. Before the native fix, both tiles that
+were visited with an unresolved range incorrectly started at x=0.
+
+The reversed retained layout now uses a shared local mirror origin
+when the content estimate is too large to represent consecutive
+logical pixels. The paint, coordinate, hit-test, and cache conversions
+share that origin without changing the seek estimate or simple box
+scroll views. On revisiting the center, pinned Flutter may publish an
+unknown bound again as the terminal tile leaves cache. Incular retains
+a discovered end for the same delegate, and therefore does not rerun
+that terminal builder query. This does not claim exact parity for
+reopening estimated bounds.
+
+The pinned probe and 32 focused Rust checks passed for geometry, hit
+targets, anchor behavior, cache geometry, and obstruction reveal.
