@@ -69,3 +69,14 @@ and direction on both starts. The projection removes the retired native
 node. Flutter does not schedule a frame merely to release the request;
 Incular intentionally wakes its native host to release the held
 projection. This remains a partial match for scheduling.
+
+## Labeled containers and explicit child nodes
+
+The authored Flutter probe `explicit_semantic_child_boundaries_test.dart`
+checks both configurations on the same mounted semantic container.
+By default its label and the text child are one node, `parent\nchild`.
+Enabling explicit child nodes preserves the parent's ID but restores
+a separate `child` under it. The old native edges-only fixture expected
+separate labels without requesting separate children. Its replacement
+tests both real configurations and passes all eight focused widget
+semantics cases. No production change or original registration credit.

@@ -86,27 +86,37 @@ fn default_semantics_remain_independent_when_a_cloned_descriptor_is_labeled() {
 }
 
 #[test]
-fn first_semantics_pass_wires_parent_child_edges() {
-    let child: Widget = Text::new("child")
-        .text_direction(incular_widgets::TextDirection::Ltr)
-        .into();
-    let root: Widget = Widget::from(Column::new([child]))
-        .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("parent"));
+fn a_labeled_container_merges_text_until_child_nodes_are_explicit() {
+    let scene = |explicit| -> Widget {
+        let child = Text::new("child").text_direction(incular_widgets::TextDirection::Ltr);
+        Semantics::new(Column::new([child]))
+            .label("parent")
+            .container(true)
+            .explicit_child_nodes(explicit)
+            .into()
+    };
     let mut tree = WidgetTree::new();
-    tree.mount(root).expect("mount semantics tree");
-    tree.layout(Constraints::tight(Size::new(160.0, 80.0)))
-        .expect("layout semantics tree");
+    let element = tree.mount(scene(false)).expect("mount semantics tree");
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::tight(Size::new(160.0, 80.0)))
+            .expect("layout semantics tree");
+        tree.update_semantics();
+    };
+    frame(&mut tree);
+    let id = tree.semantics().root().expect("semantic root");
+    let merged = tree.semantics().node(id).expect("merged root");
+    assert_eq!(merged.label.as_deref(), Some("parent\nchild"));
+    assert!(merged.children.is_empty());
 
-    tree.update_semantics();
-
-    let root = tree.semantics().root().expect("semantic root");
-    let root = tree.semantics().node(root).expect("semantic root node");
-    assert_eq!(root.label.as_deref(), Some("parent"));
-    assert_eq!(root.children.len(), 1);
-    let child = tree
-        .semantics()
-        .node(root.children[0])
-        .expect("semantic child node");
+    tree.update(element, scene(true)).unwrap();
+    frame(&mut tree);
+    assert_eq!(tree.semantics().root(), Some(id));
+    let parent = tree.semantics().node(id).expect("semantic parent");
+    assert_eq!(parent.label.as_deref(), Some("parent"));
+    let [child] = parent.children.as_slice() else {
+        panic!("expected one explicit semantic child");
+    };
+    let child = tree.semantics().node(*child).expect("semantic child");
     assert_eq!(child.label.as_deref(), Some("child"));
 }
 
