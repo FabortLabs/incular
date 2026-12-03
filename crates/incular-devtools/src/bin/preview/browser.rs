@@ -182,25 +182,7 @@ pub(super) struct BrowserProcess {
 impl BrowserProcess {
     pub(super) async fn close(mut self) -> io::Result<()> {
         self.stop()?;
-        // Chromium workers can still finish cache writes just after the
-        // browser process exits. Retry only this session's private profile.
-        for attempt in 0..8 {
-            match fs::remove_dir_all(self.profile.path()) {
-                Ok(()) => return Ok(()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                Err(error)
-                    if attempt < 7
-                        && matches!(
-                            error.kind(),
-                            io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::PermissionDenied
-                        ) =>
-                {
-                    tokio::time::sleep(std::time::Duration::from_millis(75)).await;
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        unreachable!()
+        remove_private_profile(self.profile.path()).await
     }
 
     fn stop(&mut self) -> io::Result<()> {
@@ -221,6 +203,40 @@ impl BrowserProcess {
     }
 }
 
+// Chromium subprocesses can finish cache writes after the browser parent
+// has exited, including recreating a directory after a successful removal.
+async fn remove_private_profile(path: &Path) -> io::Result<()> {
+    use std::time::Duration;
+
+    for _ in 0..8 {
+        match fs::remove_dir_all(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                tokio::time::sleep(Duration::from_millis(75)).await;
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        // A successful remove is not sufficient: let the exiting worker
+        // settle and retry if it recreated this session's private path.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+            Ok(_) => {}
+        }
+    }
+    Err(io::Error::other(
+        "Chromium's preview profile did not settle after shutdown",
+    ))
+}
+
 impl Drop for BrowserProcess {
     fn drop(&mut self) {
         let _ = self.stop();
@@ -231,6 +247,36 @@ impl Drop for BrowserProcess {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn profile_cleanup_retries_after_an_exiting_worker_recreates_the_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = temp.path().join("private");
+        fs::create_dir(&profile).unwrap();
+        fs::write(temp.path().join("other"), b"not the preview profile").unwrap();
+
+        let worker_path = profile.clone();
+        let worker = tokio::spawn(async move {
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while worker_path.exists() {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                let cache = worker_path.join("Default/Cache/Cache_Data");
+                fs::create_dir_all(&cache).unwrap();
+                fs::write(cache.join("index"), b"late write").unwrap();
+            })
+            .await
+            .unwrap();
+        });
+
+        remove_private_profile(&profile).await.unwrap();
+        worker.await.unwrap();
+        assert!(!profile.exists());
+        assert_eq!(
+            fs::read(temp.path().join("other")).unwrap(),
+            b"not the preview profile"
+        );
+    }
 
     fn browser(root: &Path, name: &str) -> PathBuf {
         let path = root.join(name);

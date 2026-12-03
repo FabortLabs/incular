@@ -150,6 +150,16 @@ Ctrl-C stops the server and browser and removes that browser's private
 profile. There is no production DevTools debugging port; the native
 test wrapper exposes one on loopback only for browser observation.
 
+A later Chromium run exposed a shutdown race: its worker recreated
+part of the temporary cache just after a reported successful removal.
+The cleanup now rechecks after a short settling interval and retries
+only that private profile. A deterministic unit test recreates the
+cache after removal and checks it is removed again without touching
+a neighboring file. All four focused browser unit tests passed. The
+real headless browser check again painted all 680 WebGPU pixels and
+exited on Ctrl-C with the profile gone. This is a native stability
+check, not another upstream registration.
+
 ## Native preview bundle server
 
 The production `PreviewWebServer` starts from a prepared build directory
