@@ -1895,7 +1895,34 @@ impl GestureRecognizer for TapGestureRecognizer {
     }
 
     fn dispatch(&mut self, action: GestureAction) {
-        self.0.dispatch(action);
+        match action {
+            GestureAction::ArenaAccepted { pointer } => {
+                self.0.accept_tap_on_arena_close(pointer);
+            }
+            action => self.0.dispatch(action),
+        }
+    }
+
+    fn raw_deadline(&self, pointer: u64) -> Option<Instant> {
+        let down = self.0.down.filter(|press| press.pointer == pointer)?;
+        // A tap-only callback needs no timer work before it can fire on Up.
+        // An observable Down (or its subsequent Cancel) does.
+        (self.0.pending_tap_down.is_some()
+            && (self.0.callbacks.on_tap_down.is_some() || self.0.callbacks.on_tap_cancel.is_some()))
+        .then_some(down.time + PRESS_TIMEOUT)
+    }
+
+    fn poll_raw(&mut self, pointer: u64, now: Instant) -> GestureDecision {
+        if self.0.down.is_some_and(|press| press.pointer == pointer) {
+            self.0.poll(now)
+        } else {
+            GestureDecision::Pending
+        }
+    }
+
+    fn can_win_uncontested(&self, pointer: u64) -> bool {
+        self.0.down.is_some_and(|press| press.pointer == pointer)
+            && self.0.can_accept_tap_on_press()
     }
 
     fn cancel(&mut self) {

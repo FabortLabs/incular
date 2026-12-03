@@ -121,3 +121,19 @@ The original exercises standalone recognizers; this pairing does
 not claim that Incular's mounted raw-detector adapter can yet hold
 a terminal contact. The adjacent native managed-arena, double-tap,
 and tap-and-drag targets passed.
+
+### Plain raw taps use the press deadline too
+
+The public TapGestureRecognizer factory previously exposed no timer to the
+retained raw arena. With a competing hold and no pointer movement, the
+mounted tap never reported down at 100 ms. It also failed to report down
+when it was the only recognizer and won immediately.
+
+The pinned authored probe checks both cases. With a competing hold neither
+handler runs at 99 ms; tap-down fires at 100 ms without claiming the arena.
+At 500 ms the hold wins, the prior tap reports cancel, and release ends
+only the hold. An uncontested tap instead reports down on default acceptance
+before the deadline and completes normally on release. The native raw
+adapter now forwards acceptance and the existing tap press timer to the same
+state machine. A tap without a down or cancel callback does not need a new
+timer. No upstream registration was added for these authored tests.

@@ -129,3 +129,68 @@ fn a_late_frame_settles_the_earliest_raw_deadline_even_if_registered_last() {
     );
     assert_eq!(events.take(), ["down#2", "up#2"]);
 }
+
+fn plain_tap(
+    events: &Trace,
+) -> GestureRecognizerFactoryWithHandlers<incular_gestures::TapGestureRecognizer> {
+    use incular_gestures::TapGestureRecognizer;
+    let events = events.clone();
+    GestureRecognizerFactoryWithHandlers::new(
+        move || {
+            let (down, cancel, tap) = (events.clone(), events.clone(), events.clone());
+            TapGestureRecognizer::new(GestureCallbacks {
+                on_tap_down: Some(Rc::new(move |_| down.borrow_mut().push("down"))),
+                on_tap_cancel: Some(Rc::new(move || cancel.borrow_mut().push("tap-cancel"))),
+                on_tap: Some(Rc::new(move || tap.borrow_mut().push("tap"))),
+                ..Default::default()
+            })
+        },
+        |_| {},
+    )
+}
+
+#[test]
+fn raw_plain_tap_uses_its_press_deadline_then_cancels_when_the_hold_wins() {
+    let events = Trace::default();
+    let mut tree = mount(
+        detector()
+            .gesture(plain_tap(&events))
+            .gesture(hold(&events)),
+    );
+    let first = Instant::now();
+    pointer(&mut tree, first, PointerPhase::Down);
+    assert!(tree.pump_gesture_timers(first + Duration::from_millis(99)));
+    assert!(events.borrow().is_empty());
+    assert!(tree.pump_gesture_timers(first + Duration::from_millis(100)));
+    assert_eq!(events.borrow().as_slice(), ["down"]);
+    assert!(tree.pump_gesture_timers(first + Duration::from_millis(499)));
+    assert_eq!(events.borrow().as_slice(), ["down"]);
+    assert!(!tree.pump_gesture_timers(first + Duration::from_millis(500)));
+    assert_eq!(events.borrow().as_slice(), ["down", "tap-cancel", "start"]);
+    pointer(
+        &mut tree,
+        first + Duration::from_millis(550),
+        PointerPhase::Up,
+    );
+    assert_eq!(
+        events.borrow().as_slice(),
+        ["down", "tap-cancel", "start", "end"]
+    );
+}
+
+#[test]
+fn raw_plain_tap_reports_down_at_default_acceptance_before_the_press_deadline() {
+    let events = Trace::default();
+    let mut tree = mount(detector().gesture(plain_tap(&events)));
+    let first = Instant::now();
+    pointer(&mut tree, first, PointerPhase::Down);
+    assert_eq!(events.borrow().as_slice(), ["down"]);
+    assert!(!tree.pump_gesture_timers(first + Duration::from_millis(100)));
+    assert_eq!(events.borrow().as_slice(), ["down"]);
+    pointer(
+        &mut tree,
+        first + Duration::from_millis(150),
+        PointerPhase::Up,
+    );
+    assert_eq!(events.borrow().as_slice(), ["down", "tap"]);
+}
