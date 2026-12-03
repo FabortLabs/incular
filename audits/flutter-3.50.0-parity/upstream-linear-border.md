@@ -69,3 +69,18 @@ checks passed. This is a path/command comparison, not raster output
 or additional upstream registration credit.
 
 See [tight-border pixels on WGPU](upstream-star-border-raster.md#tight-border-pixels-on-wgpu) for the separate live raster controls.
+
+## Direction changes through a live interpolated decoration
+
+An authored Flutter 3.50.0 probe paints a real ShapeDecoration midpoint
+through its BoxPainter. The 2 px and 6 px outlines have opposing start
+alignments and exchange a top edge for a bottom edge. At the midpoint
+each of the three segments is exactly 4 px thick; nothing paints on the
+logical end. The probe checks all 4,800 RGBA pixels per frame, including
+the transparent background, with both endpoint orders and text directions.
+
+The native comparison captures the same outlined decoration on the
+retained widget tree using wgpu Vulkan. Switching LTR → RTL → LTR on the
+same root mirrors both horizontal alignments and moves the start segment
+without leaving ink from the last frame. This is an authored pixel
+comparison; it does not add an original upstream registration.
