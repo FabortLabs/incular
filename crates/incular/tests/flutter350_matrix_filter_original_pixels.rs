@@ -9,8 +9,8 @@ use incular_text::{TextStyle, register_application_font_as};
 use incular_wgpu::{CapturedFrame, WgpuRenderer};
 use incular_widgets::{
     Align, Banner, BannerLocation, BoxDecoration, BoxShape, Center, ColoredBox, Column,
-    DecoratedBox, Directionality, Expanded, ImageFiltered, Padding, RepaintBoundary, SizedBox,
-    Text, Transform, Widget, internal::WidgetTree,
+    DecoratedBox, Directionality, Expanded, ImageFiltered, Padding, RawImage, RepaintBoundary,
+    SizedBox, Text, Transform, Widget, internal::WidgetTree,
 };
 
 fn page(family: &str) -> Widget {
@@ -63,10 +63,13 @@ fn page(family: &str) -> Widget {
 fn capture_page(renderer: &mut WgpuRenderer, root: Widget) -> CapturedFrame {
     let mut tree = WidgetTree::new();
     let boundary = tree.mount(RepaintBoundary::new(root).into()).unwrap();
-    tree.layout(Constraints::tight(Size::new(800., 600.))).unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
     tree.update_compositor(Instant::now()).unwrap();
     let _ = tree.paint();
-    let scene = tree.record_repaint_boundary_for_image(boundary, 1.).unwrap();
+    let scene = tree
+        .record_repaint_boundary_for_image(boundary, 1.)
+        .unwrap();
     let frame = renderer.capture_layer_image(&scene).unwrap();
     assert_eq!((frame.width, frame.height), (800, 600));
     frame
@@ -87,34 +90,47 @@ fn capture_original_matrix_filter_scenes_for_pixel_comparison() {
         .unwrap();
     let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
 
-    if std::env::var_os("INCULAR_MATRIX_CAPTURE_SOURCE").is_some() {
-        let frame = capture_page(&mut renderer, page(family));
-        std::fs::write(directory.join("incular_matrix_source.rgba"), &frame.rgba8).unwrap();
-    }
-
-    for rotated in [false, true] {
-        let matrix = if rotated {
-            Affine::rotation(std::f32::consts::PI / 18.)
-        } else {
-            Affine::scale(0.5)
-        };
-        let filtered: Widget = ImageFiltered::new(ImageFilter::matrix(matrix), page(family))
-            .unwrap()
-            .into();
-        let scene = if rotated {
-            Transform::new(Affine::translation(Offset::new(50., 50.)), filtered).into()
-        } else {
-            filtered
-        };
-
+    let mut save = |suffix, scene| {
         let frame = capture_page(&mut renderer, scene);
-        let suffix = if rotated { "_offset" } else { "" };
         std::fs::write(
             directory.join(format!("incular_matrix{suffix}.rgba")),
             &frame.rgba8,
         )
         .unwrap();
+    };
+    let filtered = |child, rotated| {
+        let matrix = if rotated {
+            Affine::rotation(std::f32::consts::PI / 18.)
+        } else {
+            Affine::scale(0.5)
+        };
+        let widget: Widget = ImageFiltered::new(ImageFilter::matrix(matrix), child)
+            .unwrap()
+            .into();
+        if rotated {
+            Transform::new(Affine::translation(Offset::new(50., 50.)), widget).into()
+        } else {
+            widget
+        }
+    };
+
+    if std::env::var_os("INCULAR_MATRIX_CAPTURE_SOURCE").is_some() {
+        save("_source", page(family));
+        let pixels = std::fs::read(directory.join("shared_matrix_bitmap.rgba")).unwrap();
+        let image = incular_image::ImageHandle::from_rgba8(800, 600, pixels).unwrap();
+        let bitmap = || {
+            RawImage::new()
+                .image(image.clone())
+                .alignment(Alignment::TOP_LEFT)
+                .filter_quality(incular_rendering::FilterQuality::None)
+                .into()
+        };
+        save("_bitmap", bitmap());
+        save("_bitmap_scale", filtered(bitmap(), false));
+        save("_bitmap_offset", filtered(bitmap(), true));
     }
+    save("", filtered(page(family), false));
+    save("_offset", filtered(page(family), true));
 }
 
 #[test]

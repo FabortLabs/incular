@@ -351,3 +351,14 @@ exactly and 1,383 differ by more than one level. The filtered edges
 also extend one extra native row at the bottom in each scene. Both
 unchanged Flutter registrations and all four focused Vulkan checks
 pass; neither full-scene comparison is exact.
+
+The optional replay also feeds the same captured Flutter PNG back to
+both renderers as a nearest-sampled bitmap. All 480,000 unfiltered
+pixels match, so this control isolates the filter from text and shape
+rasterization. At half scale the visible bounds are identical and no
+sample differs by more than one premultiplied 8-bit level (479,344
+exact). With ten-degree rotation and the same (50, 50) translation,
+the bounds agree and 479,236 pixels match exactly. Of the remaining
+pixels, 385 differ by more than one level, almost all in alpha. The
+bitmap does not reproduce the original display-list crop: it checks
+sampling with the same input and bounds, not full-scene equivalence.

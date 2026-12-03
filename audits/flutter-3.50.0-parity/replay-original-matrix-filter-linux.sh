@@ -30,10 +30,14 @@ probe = """  testWidgets('Unfiltered source for the matrix image fixtures', (Wid
     await expectLater(find.byKey(key), matchesGoldenFile('image_filter_matrix_source.png'));
   });
 
+
 """
 Path("test/matrix_source_probe_test.dart").write_text(source.replace(marker, probe + marker))
 PYCODE
     nice -n 12 "$ref/bin/flutter" test --no-pub --update-goldens --concurrency=1 --reporter expanded --name '^Unfiltered source for the matrix image fixtures$' test/matrix_source_probe_test.dart
+    cp -- "$audit/matrix-shared-bitmap-probe.dart" test/matrix_shared_bitmap_test.dart
+    nice -n 12 "$ref/bin/flutter" test --no-pub --update-goldens --concurrency=1 --reporter expanded test/matrix_shared_bitmap_test.dart
+    python3 -c 'from PIL import Image; import sys; sys.stdout.buffer.write(Image.open("test/image_filter_matrix_source.png").convert("RGBA").tobytes())' > shared_matrix_bitmap.rgba
   fi
 )
 cd "$root"

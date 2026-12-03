@@ -7,8 +7,9 @@ from PIL import Image
 
 root = Path(sys.argv[1])
 suffixes = ["", "_offset"]
-if (root / "test" / "image_filter_matrix_source.png").is_file():
-    suffixes.append("_source")
+for probe in ["_source", "_bitmap", "_bitmap_scale", "_bitmap_offset"]:
+    if (root / "test" / f"image_filter_matrix{probe}.png").is_file():
+        suffixes.append(probe)
 for suffix in suffixes:
     expected = Image.open(root / "test" / f"image_filter_matrix{suffix}.png").convert("RGBA")
     actual = Image.frombytes(
@@ -28,6 +29,11 @@ for suffix in suffixes:
             *(abs(a[i] * a[3] - b[i] * b[3]) for i in range(3)),
         )
         visible_difference += maximum > 255
+
+    if suffix == "_bitmap" and exact != expected.width * expected.height:
+        raise SystemExit("The shared bitmap control does not use identical source pixels.")
+    if suffix == "_bitmap_scale" and (visible_difference or expected.getbbox() != actual.getbbox()):
+        raise SystemExit("Half-scale sampling changed bounds or differs by more than one 8-bit level.")
 
     print(
         f"{suffix or 'scale'}: reference bounds {expected.getbbox()}, "
