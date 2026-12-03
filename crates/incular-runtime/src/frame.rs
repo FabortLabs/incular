@@ -2488,7 +2488,9 @@ impl Runtime {
         }
         // Check the live keyboard target, not the last semantic snapshot.
         // An explicit application handler above is independent of focus.
-        if from_native
+        let merged_editor = self.tree.merged_semantic_text_editor(element, kind);
+        let element = merged_editor.unwrap_or(element);
+        if (from_native || merged_editor.is_some())
             && match kind {
                 incular_semantics::SemanticActionKind::SetText => self.focused != Some(element),
                 incular_semantics::SemanticActionKind::SetSelection => {

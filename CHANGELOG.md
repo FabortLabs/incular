@@ -851,6 +851,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A labelled group with one editable field exposes its current value and
+  editing actions to accessibility while preserving password masking.
+
 - MergeSemantics forwards explicit keyboard focus and reveal requests,
   while keeping screen-reader focus notifications separate.
 

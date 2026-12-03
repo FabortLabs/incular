@@ -73,6 +73,7 @@ struct MergedSemanticSummary {
     label_attributes: Vec<StringAttribute>,
     routed_value: Option<Box<AttributedString>>,
     slider_values: Option<Box<MergedSliderValues>>,
+    text_editor: MergedTextEditor,
     direction: Option<TextDirection>,
     heading: Option<u8>,
     validation: SemanticValidationResult,
@@ -93,6 +94,30 @@ struct MergedSemanticSummary {
     keyboard_focus_action: bool,
     hit_test: SemanticsHitTestBehavior,
     tags: Vec<incular_semantics::SemanticsTag>,
+}
+
+#[derive(Default)]
+enum MergedTextEditor {
+    #[default]
+    Absent,
+    Single(ElementId),
+    Ambiguous,
+}
+
+impl MergedTextEditor {
+    fn add(&mut self, editor: ElementId) {
+        *self = match self {
+            Self::Absent => Self::Single(editor),
+            Self::Single(_) | Self::Ambiguous => Self::Ambiguous,
+        };
+    }
+
+    fn unique(&self) -> Option<ElementId> {
+        match *self {
+            Self::Single(editor) => Some(editor),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1919,99 +1944,9 @@ impl WidgetTree {
                 )
             }
             WidgetKind::TextField(spec) => {
-                let value = spec.controller.value();
-                let spoken = self
-                    .editable_span_semantics(render_id)
-                    .and_then(|semantics| semantics.spoken.as_ref());
-                let focused = self.text_field_state_live(render_id).focused;
-                let selection = (spec.enabled && spec.keyboard_selection_enabled)
-                    .then(|| spec.controller.selection_if_set())
-                    .flatten();
-                let mut actions = actions_with_room(&[SemanticActionKind::Focus]);
-                if focused && spec.enabled && spec.keyboard_selection_enabled {
-                    actions.push(SemanticActionKind::SetSelection);
-                }
-                if let Some(selection) = selection {
-                    if selection.extent > 0 {
-                        actions.push(SemanticActionKind::MoveCursorBackwardByCharacter);
-                        actions.push(SemanticActionKind::MoveCursorBackwardByWord);
-                    }
-                    if selection.extent < value.text.len() {
-                        actions.push(SemanticActionKind::MoveCursorForwardByCharacter);
-                        actions.push(SemanticActionKind::MoveCursorForwardByWord);
-                    }
-                }
-                // Flutter advertises setText only on the focused, editable field.
-                if spec.enabled && !spec.read_only && focused {
-                    actions.push(SemanticActionKind::SetText);
-                }
-                // The selection controls own clipboard affordances even when
-                // their toolbar is closed. A bare editor has no such controls.
-                if focused && !spec.obscure_text && selection.is_some_and(|s| !s.is_collapsed()) {
-                    if let Some(options) = editor_semantic_clipboard_options(spec) {
-                        if options.copy {
-                            actions.push(SemanticActionKind::Copy);
-                        }
-                        if options.cut && !spec.read_only {
-                            actions.push(SemanticActionKind::Cut);
-                        }
-                    }
-                }
-                if focused && selection.is_some() && self.semantic_pasteable_editor == Some(element)
-                {
-                    actions.push(SemanticActionKind::Paste);
-                }
-                (
-                    Some(if spec.multiline {
-                        SemanticRole::TextArea
-                    } else {
-                        SemanticRole::TextField
-                    }),
-                    None,
-                    Some(if spec.obscure_text {
-                        super::text::with_text_field_display(
-                            &spec.controller,
-                            "",
-                            Some(spec.obscuring_character),
-                            str::to_owned,
-                        )
-                    } else {
-                        spoken.map_or(value.text, |spoken| spoken.as_str().to_owned())
-                    }),
-                    SemanticState {
-                        enabled: spec.enabled,
-                        text_attributes: spoken
-                            .filter(|spoken| !spoken.attributes().is_empty())
-                            .map(|spoken| {
-                                Arc::new(incular_semantics::SemanticTextAttributes {
-                                    value: spoken.attributes().to_vec(),
-                                    ..Default::default()
-                                })
-                            }),
-                        focused,
-                        focusable: spec.enabled,
-                        editable: spec.enabled && !spec.read_only,
-                        input_type: match self.editable_input_type(entry, spec) {
-                            incular_platform::TextInputType::Phone => SemanticsInputType::Phone,
-                            incular_platform::TextInputType::Email => SemanticsInputType::Email,
-                            incular_platform::TextInputType::Url => SemanticsInputType::Url,
-                            _ => SemanticsInputType::Text,
-                        },
-                        multiline: spec.multiline,
-                        obscured: spec.obscure_text,
-                        read_only: spec.read_only,
-                        text_direction: match render.object.kind() {
-                            RenderKind::TextField(field) => Some(field.text_direction),
-                            _ => None,
-                        },
-                        selection: selection.map(|selection| SemanticTextSelection {
-                            base: selection.base,
-                            extent: selection.extent,
-                        }),
-                        ..SemanticState::default()
-                    },
-                    actions,
-                )
+                let (role, value, state, actions) =
+                    self.editor_semantics(element, entry, render, spec);
+                (Some(role), None, Some(value), state, actions)
             }
             WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. } => {
                 let (state, actions) = semantic_scroll_state_and_actions(render.object.kind());
@@ -2226,6 +2161,27 @@ impl WidgetTree {
                 role = Some(SemanticRole::Slider);
             }
             values.apply(&mut state);
+        }
+        if explicitly_merges
+            && role == Some(SemanticRole::GenericContainer)
+            && let Some(editor) = merged.text_editor.unique()
+            && let Some(editor_entry) = self.elements.get(editor.0)
+            && let WidgetKind::TextField(spec) = editor_entry.widget.kind()
+            && let Some(editor_render) = self.renders.get(editor_entry.render.0)
+        {
+            let (editor_role, editor_value, mut editor_state, editor_actions) =
+                self.editor_semantics(editor, editor_entry, editor_render, spec);
+            role = Some(editor_role);
+            value.get_or_insert(editor_value);
+            overlay_semantic_state(&mut editor_state, &state);
+            state = editor_state;
+            if !self.pointer_actions_blocked(editor) {
+                for (bit, action) in MERGED_BOUND_ACTIONS.into_iter().enumerate() {
+                    if merged_editor_action(action) && editor_actions.contains(&action) {
+                        merged.standard_actions |= 1 << (MERGEABLE_SEMANTIC_ACTIONS.len() + bit);
+                    }
+                }
+            }
         }
         if properties.label.is_none()
             && properties.explicit.as_ref().is_none_or(|explicit| explicit.label.is_none())
@@ -3837,6 +3793,108 @@ impl WidgetTree {
         true
     }
 
+    fn editor_semantics(
+        &self,
+        element: ElementId,
+        entry: &Element,
+        render: &RenderNode,
+        spec: &super::specs::TextFieldSpec,
+    ) -> (SemanticRole, String, SemanticState, Vec<SemanticActionKind>) {
+        let render_id = entry.render;
+        let value = spec.controller.value();
+        let spoken = self
+            .editable_span_semantics(render_id)
+            .and_then(|semantics| semantics.spoken.as_ref());
+        let focused = self.text_field_state_live(render_id).focused;
+        let selection = (spec.enabled && spec.keyboard_selection_enabled)
+            .then(|| spec.controller.selection_if_set())
+            .flatten();
+        let mut actions = actions_with_room(&[SemanticActionKind::Focus]);
+        if focused && spec.enabled && spec.keyboard_selection_enabled {
+            actions.push(SemanticActionKind::SetSelection);
+        }
+        if let Some(selection) = selection {
+            if selection.extent > 0 {
+                actions.push(SemanticActionKind::MoveCursorBackwardByCharacter);
+                actions.push(SemanticActionKind::MoveCursorBackwardByWord);
+            }
+            if selection.extent < value.text.len() {
+                actions.push(SemanticActionKind::MoveCursorForwardByCharacter);
+                actions.push(SemanticActionKind::MoveCursorForwardByWord);
+            }
+        }
+        // Flutter advertises setText only on the focused, editable field.
+        if spec.enabled && !spec.read_only && focused {
+            actions.push(SemanticActionKind::SetText);
+        }
+        // The selection controls own clipboard affordances even when
+        // their toolbar is closed. A bare editor has no such controls.
+        if focused && !spec.obscure_text && selection.is_some_and(|s| !s.is_collapsed()) {
+            if let Some(options) = editor_semantic_clipboard_options(spec) {
+                if options.copy {
+                    actions.push(SemanticActionKind::Copy);
+                }
+                if options.cut && !spec.read_only {
+                    actions.push(SemanticActionKind::Cut);
+                }
+            }
+        }
+        if focused && selection.is_some() && self.semantic_pasteable_editor == Some(element)
+        {
+            actions.push(SemanticActionKind::Paste);
+        }
+        (
+            if spec.multiline {
+                SemanticRole::TextArea
+            } else {
+                SemanticRole::TextField
+            },
+            if spec.obscure_text {
+                super::text::with_text_field_display(
+                    &spec.controller,
+                    "",
+                    Some(spec.obscuring_character),
+                    str::to_owned,
+                )
+            } else {
+                spoken.map_or(value.text, |spoken| spoken.as_str().to_owned())
+            },
+            SemanticState {
+                enabled: spec.enabled,
+                text_attributes: spoken
+                    .filter(|spoken| !spoken.attributes().is_empty())
+                    .map(|spoken| {
+                        Arc::new(incular_semantics::SemanticTextAttributes {
+                            value: spoken.attributes().to_vec(),
+                            ..Default::default()
+                        })
+                    }),
+                focused,
+                focusable: spec.enabled,
+                editable: spec.enabled && !spec.read_only,
+                input_type: match self.editable_input_type(entry, spec) {
+                    incular_platform::TextInputType::Phone => SemanticsInputType::Phone,
+                    incular_platform::TextInputType::Email => SemanticsInputType::Email,
+                    incular_platform::TextInputType::Url => SemanticsInputType::Url,
+                    _ => SemanticsInputType::Text,
+                },
+                multiline: spec.multiline,
+                obscured: spec.obscure_text,
+                read_only: spec.read_only,
+                text_direction: match render.object.kind() {
+                    RenderKind::TextField(field) => Some(field.text_direction),
+                    _ => None,
+                },
+                selection: selection.map(|selection| SemanticTextSelection {
+                    base: selection.base,
+                    extent: selection.extent,
+                }),
+                ..SemanticState::default()
+            },
+            actions,
+        )
+    }
+
     fn push_merged_semantics(&self, element: ElementId, merged: &mut MergedSemanticSummary) {
         let Some(entry) = self.elements.get(element.0) else {
             return;
@@ -3848,10 +3906,17 @@ impl WidgetTree {
             return;
         }
         if entry.widget.semantic_properties().merge_inline_paragraph {
+            // Inline paragraph fragments contribute labels, not an editor
+            // target. The dispatch walk also skips this fragment subtree.
+            let editor = std::mem::take(&mut merged.text_editor);
             with_recursive_tree_stack(|| {
                 self.push_ordered_inline_paragraph_labels(element, merged, Self::push_merged_semantics);
             });
+            merged.text_editor = editor;
             return;
+        }
+        if self.is_merged_text_editor(entry) {
+            merged.text_editor.add(element);
         }
         if let Some(label) = element_own_label(entry) {
             merged.add_label(
@@ -4079,7 +4144,7 @@ impl WidgetTree {
         self.find_merged_callback(
             element,
             action.is_accessibility_focus_notification(),
-            &|properties| properties.callbacks.bound_callback(action),
+            &mut |_, entry| entry.widget.semantic_properties().callbacks.bound_callback(action),
         )
     }
 
@@ -4091,12 +4156,72 @@ impl WidgetTree {
         if !MERGED_SLIDER_ACTIONS.contains(&action) {
             return None;
         }
-        self.find_merged_callback(element, false, &|properties| {
+        self.find_merged_callback(element, false, &mut |_, entry| {
+            let properties = entry.widget.semantic_properties();
             let explicit = properties.explicit.as_ref()?;
             (explicit.role == SemanticRole::Slider)
                 .then(|| properties.callbacks.callback(action))
                 .flatten()
         })
+    }
+
+    fn single_merged_text_editor(&self, element: ElementId) -> Option<ElementId> {
+        let mut editor = MergedTextEditor::Absent;
+        let _ = self.find_merged_callback(element, true, &mut |id, entry| {
+            if self.is_merged_text_editor(entry) {
+                editor.add(id);
+            }
+            matches!(editor, MergedTextEditor::Ambiguous).then_some(())
+        });
+        editor.unique()
+    }
+
+    fn is_merged_text_editor(&self, entry: &Element) -> bool {
+        matches!(entry.widget.kind(), WidgetKind::TextField(spec)
+            if spec.literal_spans.is_none() || !self.editable_has_semantic_fragments(entry.render))
+    }
+
+    pub(super) fn mark_merged_editor_semantics(&mut self, render: RenderObjectId) {
+        let Some(mut parent) = self.element_for_render(render) else {
+            return;
+        };
+        let mut owner = None;
+        // A leaf's Node mark normally rewrites only its own published node.
+        // An absorbed editor instead contributes to the outermost merge
+        // owner, which has already consumed the previous pass's dirty bits.
+        while let Some(ancestor) = self.elements.get(parent.0).and_then(|entry| entry.parent) {
+            let Some(entry) = self.elements.get(ancestor.0) else {
+                break;
+            };
+            if absorbs_descendant_semantics(entry) {
+                owner = Some(entry.render);
+            }
+            parent = ancestor;
+        }
+        if let Some(owner) = owner.filter(|&owner| owner != render) {
+            self.mark_render_semantics(owner, SemanticsDirty::Node);
+        }
+    }
+
+    /// The live underlying editor of a merged semantic field. Revalidate
+    /// visibility and the user-action mask before dispatch.
+    #[doc(hidden)]
+    pub fn merged_semantic_text_editor(
+        &self,
+        element: ElementId,
+        action: SemanticActionKind,
+    ) -> Option<ElementId> {
+        if !merged_editor_action(action) {
+            return None;
+        }
+        let node = self.semantics.node(*self.semantic_ids.get(&element)?)?;
+        if !matches!(node.role, SemanticRole::TextField | SemanticRole::TextArea)
+            || !node.actions.contains(&action)
+        {
+            return None;
+        }
+        let editor = self.single_merged_text_editor(element)?;
+        (!self.pointer_actions_blocked(editor)).then_some(editor)
     }
 
     /// Uses the same visible, independent descendants as the merged summary.
@@ -4106,7 +4231,7 @@ impl WidgetTree {
         &self,
         element: ElementId,
         allow_blocked: bool,
-        callback: &impl Fn(&SemanticProperties) -> Option<T>,
+        callback: &mut impl FnMut(ElementId, &Element) -> Option<T>,
     ) -> Option<T> {
         let entry = self.elements.get(element.0)?;
         if !absorbs_descendant_semantics(entry) {
@@ -4120,7 +4245,7 @@ impl WidgetTree {
         element: ElementId,
         entry: &Element,
         allow_blocked: bool,
-        callback: &impl Fn(&SemanticProperties) -> Option<T>,
+        callback: &mut impl FnMut(ElementId, &Element) -> Option<T>,
     ) -> Option<T> {
         let children = match self.child_configuration_routes.delegate(element) {
             // Routed text fragments do not contribute to the action summary.
@@ -4138,7 +4263,7 @@ impl WidgetTree {
                 {
                     return None;
                 }
-                callback(properties).or_else(|| {
+                callback(child, entry).or_else(|| {
                     self.find_callback_in_merged_children(child, entry, allow_blocked, callback)
                 })
             })
@@ -5464,6 +5589,18 @@ fn keeps_explicit_child_nodes(entry: &Element) -> bool {
 
 fn absorbs_descendant_semantics(entry: &Element) -> bool {
     entry.widget.semantic_properties().merge_descendants && !keeps_explicit_child_nodes(entry)
+}
+
+fn merged_editor_action(action: SemanticActionKind) -> bool {
+    matches!(
+        action,
+        SemanticActionKind::SetText
+            | SemanticActionKind::SetSelection
+            | SemanticActionKind::MoveCursorForwardByCharacter
+            | SemanticActionKind::MoveCursorBackwardByCharacter
+            | SemanticActionKind::MoveCursorForwardByWord
+            | SemanticActionKind::MoveCursorBackwardByWord
+    )
 }
 
 fn editor_semantic_clipboard_options(

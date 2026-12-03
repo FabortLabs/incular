@@ -737,3 +737,55 @@ fn merged_text_editing_and_scroll_dispatch_payloads_to_current_handlers() {
         .collect();
     assert_eq!(*calls.borrow(), expected);
 }
+
+#[test]
+fn merging_a_password_editor_never_publishes_its_unmasked_value() {
+    use incular_semantics::Role;
+    use incular_text::TextEditingController;
+    use incular_widgets::{EditableText, SizedBox};
+
+    let controller = TextEditingController::with_text("secret");
+    let mut runtime = Runtime::new(directional(MergeSemantics::new(Row::new([
+        Widget::from(Semantics::new(SizedBox::square(20.)).label("password")),
+        Widget::from(
+            EditableText::new(controller)
+                .size(Size::new(140., 20.))
+                .obscure_text(true)
+                .autofocus(true),
+        ),
+    ]))))
+    .unwrap();
+    frame(&mut runtime);
+    let tree = runtime.tree().semantics();
+    let node = tree.node(tree.root().unwrap()).unwrap();
+    assert_eq!(node.role, Role::TextField);
+    assert_eq!(node.label.as_deref(), Some("password"));
+    assert!(node.state.obscured);
+    assert_eq!(node.value.as_deref(), Some("••••••"));
+}
+
+#[test]
+fn a_merge_does_not_route_an_ambiguous_edit_to_either_of_two_fields() {
+    use incular_text::TextEditingController;
+    use incular_widgets::EditableText;
+
+    let first = TextEditingController::with_text("one");
+    let second = TextEditingController::with_text("two");
+    let mut runtime = Runtime::new(directional(MergeSemantics::new(Row::new([
+        Widget::from(
+            EditableText::new(first.clone())
+                .size(Size::new(140., 20.))
+                .autofocus(true),
+        ),
+        Widget::from(EditableText::new(second.clone()).size(Size::new(140., 20.))),
+    ]))))
+    .unwrap();
+    frame(&mut runtime);
+    let tree = runtime.tree().semantics();
+    let id = tree.root().unwrap();
+    let node = tree.node(id).unwrap();
+    assert!(!node.actions.contains(&SemanticActionKind::SetText));
+    assert!(!runtime.dispatch_semantic_action(id, SemanticAction::SetText("unexpected".into())));
+    assert_eq!(first.text(), "one");
+    assert_eq!(second.text(), "two");
+}

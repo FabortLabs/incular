@@ -486,3 +486,110 @@ fn stale_native_editing_requests_do_not_modify_an_unfocused_editor() {
     assert_eq!(second.text(), "second");
     assert_eq!((second.selection().base, second.selection().extent), (1, 3));
 }
+
+#[test]
+fn merged_live_editor_publishes_its_field_role_value_and_native_editing_actions() {
+    use incular_platform::WindowLifecycle;
+    use incular_semantics::{Role, SemanticActionKind};
+    use incular_text::TextEditingController;
+    use incular_widgets::{
+        Column, Directionality, EditableText, Focus, FocusNode, MergeSemantics, SizedBox,
+        TextDirection,
+    };
+
+    let controller = TextEditingController::with_text("hello");
+    let (editor_focus, outside_focus) = (FocusNode::new(), FocusNode::new());
+    let scene: Widget = Directionality::new(
+        TextDirection::Ltr,
+        Column::new([
+            Widget::from(MergeSemantics::new(Column::new([
+                Widget::from(Semantics::new(SizedBox::new().height(20.)).label("quantity")),
+                Widget::from(
+                    EditableText::new(controller.clone())
+                        .focus_node(editor_focus.clone())
+                        .autofocus(true),
+                ),
+            ]))),
+            Widget::from(Focus::new(SizedBox::new().height(20.)).node(outside_focus.clone())),
+        ]),
+    )
+    .into();
+    let mut app = Application::new(move |_| scene.clone()).unwrap();
+    let view = app.primary_window();
+    app.handle_window_event(WindowEvent::lifecycle(view, WindowLifecycle::Focused));
+
+    let group = first_semantic_node(&mut app, view, "quantity");
+    let snapshot = |app: &mut Application| {
+        let mut projection = MobileAccessibilityProjection::new();
+        app.sync_semantics_projection(view, &mut projection)
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|node| node.semantic.id == group)
+            .unwrap()
+            .semantic
+    };
+    let data = snapshot(&mut app);
+    assert!(editor_focus.has_primary_focus());
+    assert_eq!(data.role, Role::TextField);
+    assert!(data.state.focused && data.state.editable);
+    assert_eq!(data.value.as_deref(), Some("hello"));
+    assert!(data.actions.contains(&SemanticActionKind::SetText));
+    assert!(data.actions.contains(&SemanticActionKind::SetSelection));
+
+    let dispatch = |app: &mut Application, action| {
+        app.dispatch_accessibility_action(
+            view,
+            SemanticActionRequest {
+                node: group,
+                action,
+            },
+        )
+    };
+    assert!(dispatch(
+        &mut app,
+        SemanticAction::SetText("changed".into())
+    ));
+    assert!(dispatch(
+        &mut app,
+        SemanticAction::SetSelection { base: 1, extent: 4 }
+    ));
+    assert_eq!(controller.text(), "changed");
+    frame(&mut app, view);
+    let updated = snapshot(&mut app);
+    assert_eq!(updated.value.as_deref(), Some("changed"));
+    assert_eq!(
+        updated
+            .state
+            .selection
+            .map(|selection| (selection.base, selection.extent)),
+        Some((1, 4))
+    );
+    assert_eq!(controller.text(), "changed");
+
+    assert!(dispatch(
+        &mut app,
+        SemanticAction::MoveCursorForwardByCharacter {
+            extend_selection: true
+        }
+    ));
+    frame(&mut app, view);
+    assert_eq!(
+        snapshot(&mut app)
+            .state
+            .selection
+            .map(|selection| (selection.base, selection.extent)),
+        Some((1, 5))
+    );
+
+    outside_focus.request_focus();
+    frame(&mut app, view);
+    assert!(outside_focus.has_primary_focus());
+    let blurred = snapshot(&mut app);
+    assert!(!blurred.actions.contains(&SemanticActionKind::SetText));
+    assert!(!dispatch(&mut app, SemanticAction::SetText("stale".into())));
+    assert_eq!(controller.text(), "changed");
+    controller.set_text("model update");
+    frame(&mut app, view);
+    assert_eq!(snapshot(&mut app).value.as_deref(), Some("model update"));
+}

@@ -2524,6 +2524,7 @@ impl WidgetTree {
         // Ancestors learn whether content below them changed, so a node
         // that only has moved descendants can keep its own retained text.
         let content = scope.is_content_scope();
+        let is_editor = scope.own_content() && matches!(node.object.kind(), RenderKind::TextField(_));
         let geometry = scope.own_bounds();
         let mut current = node.parent;
         while let Some(render) = current {
@@ -2544,6 +2545,9 @@ impl WidgetTree {
                 node.semantics_dirty = node.semantics_dirty.union(SemanticsDirty::DescendantBounds);
             }
             current = node.parent;
+        }
+        if is_editor && self.semantics_enabled() {
+            self.mark_merged_editor_semantics(id);
         }
     }
 

@@ -166,3 +166,35 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_custom_painter_actions --test flutter350_sliver_semantics_actions \
   -- --test-threads=1
 ```
+
+## A labelled group containing one real editor
+
+The authored Flutter probe uses a focused EditableText below a merged
+label. The one published node reports the field flags and live value.
+A replacement, explicit range selection and cursor motion reach the editor
+through that node. Moving focus removes SetText; a stale request is ignored.
+A later model update still changes the published value without moving focus.
+
+The native host comparison exercises the same sequence through the
+application's accessibility projection and dispatch. Previously the group
+was a generic container without the editor's identity or actions. One
+unambiguous, visible field now supplies its ordinary role, safe value and
+selection metadata, with editing actions admitted from its current field
+configuration. The runtime checks the real target's focus. A field's
+content or focus changes invalidate its published merged owner even when
+the absorbed descendants had no node of their own to update. Explicit
+handlers still take precedence.
+
+The native negative controls preserve password masking and reject ambiguous
+edits when one group contains multiple fields. Multiple-editor resolution,
+editable spans with independently accessible fragments, and implicit
+clipboard actions are outside this case. This is an authored comparison,
+not additional coverage for an upstream registration.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe merged_live_editor_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_multi_view_binding --test flutter350_upstream_merge_semantics \
+  --test semantic_set_text_user_edit --test flutter350_password_editor_semantics \
+  -- --test-threads=1
+```
