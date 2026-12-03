@@ -21,7 +21,7 @@ pub use alignment::{
     WrapCrossAlignment,
 };
 pub use alignment_geometry::{AlignmentGeometry, AlignmentResolutionError};
-pub use constraints::{ConstraintError, Constraints, ViewConstraints};
+pub use constraints::{BoxConstraintValidationError, ConstraintError, Constraints, ViewConstraints};
 pub use defaults::{ApplicationDefaults, TransparencyMode, WidgetDefaults, WindowSizePolicy};
 pub use environment::{
     Brightness, ContentSensitivity, DeviceGestureSettings, DisplayCornerRadii, DisplayFeature, DisplayFeatureState,

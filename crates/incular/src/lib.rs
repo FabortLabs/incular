@@ -140,7 +140,8 @@ pub mod prelude {
     // Route observation, focus order, application-wide shortcuts, inherited
     // notifiers, text context menus and typed restorable values.
     pub use incular_config::{
-        Alignment, AlignmentDirectional, ApplicationDefaults, Axis, AxisDirection, Brightness,
+        Alignment, AlignmentDirectional, ApplicationDefaults, Axis, AxisDirection,
+        BoxConstraintValidationError, Brightness,
         Constraints, ContentSensitivity, CrossAxisAlignment, DisplayFeature, DisplayFeatureState,
         DisplayFeatureType, EdgeInsets, EdgeInsetsDirectional, FlexFit, FractionalOffset,
         InputCapabilities, Locale, LocaleResolver, LocalizationCatalog, LocalizationError,

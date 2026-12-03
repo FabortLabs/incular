@@ -1547,7 +1547,7 @@ packages/flutter/test/rendering/sliver_persistent_header_test.dart	14	RenderSliv
 packages/flutter/test/rendering/sliver_persistent_header_test.dart	29	RenderSliverFloatingPinnedPersistentHeader maxScrollObstructionExtent is minExtent	paired-match	upstream-sliver-obstruction.md
 packages/flutter/test/rendering/limited_box_test.dart	129	LimitedBox: no child use parent	paired-mismatch	upstream-limited-box-and-decoration-contracts.md#retained-constraint-diagnostics
 packages/flutter/test/rendering/constraints_test.dart	13	RenderFractionallySizedBox constraints	paired-match	upstream-render-box-edges.md
-packages/flutter/test/rendering/constraints_test.dart	34	BoxConstraints with NaN	partial-match	upstream-render-box-edges.md
+packages/flutter/test/rendering/constraints_test.dart	34	BoxConstraints with NaN	paired-match	upstream-render-box-edges.md#raw-constraint-validation-reports-every-nan-bound
 packages/flutter/test/rendering/offstage_test.dart	13	offstage	paired-match	upstream-render-box-edges.md
 packages/flutter/test/rendering/relayout_boundary_test.dart	9	relayout boundary change does not trigger relayout	paired-match	upstream-render-box-edges.md
 packages/flutter/test/widgets/fractionally_sized_box_test.dart	53	FractionallySizedBox alignment (direction-sensitive)	paired-match	upstream-fractional-sizing-and-direction.md

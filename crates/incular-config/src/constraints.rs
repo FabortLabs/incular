@@ -49,6 +49,89 @@ impl ViewConstraints {
             && self.max_height >= self.min_height
     }
 
+    /// Validates the raw bounds without changing them. A tight
+    /// positive-infinite axis may still represent a parent-fill request.
+    pub fn validate(self) -> Result<(), BoxConstraintValidationError> {
+        self.validate_bounds(false)
+    }
+
+    /// Validates bounds for direct application to a render box. A maximum
+    /// may be unbounded; its minimum must be finite.
+    pub fn validate_for_layout(self) -> Result<(), BoxConstraintValidationError> {
+        self.validate_bounds(true)
+    }
+
+    fn validate_bounds(self, applied: bool) -> Result<(), BoxConstraintValidationError> {
+        let fields = [
+            ("minWidth", self.min_width),
+            ("maxWidth", self.max_width),
+            ("minHeight", self.min_height),
+            ("maxHeight", self.max_height),
+        ];
+        let invalid_count = fields.iter().filter(|(_, value)| value.is_nan()).count();
+        if invalid_count != 0 {
+            let mut summary = if invalid_count == 1 {
+                String::from("BoxConstraints has a NaN value in ")
+            } else {
+                String::from("BoxConstraints has NaN values in ")
+            };
+            for (index, (name, _)) in fields
+                .into_iter()
+                .filter(|(_, value)| value.is_nan())
+                .enumerate()
+            {
+                if index > 0 {
+                    summary.push_str(if index + 1 < invalid_count {
+                        ", "
+                    } else if invalid_count == 2 {
+                        " and "
+                    } else {
+                        ", and "
+                    });
+                }
+                summary.push_str(name);
+            }
+            summary.push('.');
+            return Err(BoxConstraintValidationError {
+                bounds: self,
+                summary: Cow::Owned(summary),
+            });
+        }
+
+        let summary = match (self.min_width < 0., self.min_height < 0.) {
+            (true, true) => {
+                "BoxConstraints has both a negative minimum width and a negative minimum height."
+            }
+            (true, false) => "BoxConstraints has a negative minimum width.",
+            (false, true) => "BoxConstraints has a negative minimum height.",
+            (false, false) => match (
+                self.max_width < self.min_width,
+                self.max_height < self.min_height,
+            ) {
+                (true, true) => {
+                    "BoxConstraints has both width and height constraints non-normalized."
+                }
+                (true, false) => "BoxConstraints has non-normalized width constraints.",
+                (false, true) => "BoxConstraints has non-normalized height constraints.",
+                (false, false) if applied => {
+                    match (self.min_width.is_infinite(), self.min_height.is_infinite()) {
+                        (true, true) => {
+                            "BoxConstraints forces an infinite width and infinite height."
+                        }
+                        (true, false) => "BoxConstraints forces an infinite width.",
+                        (false, true) => "BoxConstraints forces an infinite height.",
+                        (false, false) => return Ok(()),
+                    }
+                }
+                (false, false) => return Ok(()),
+            },
+        };
+        Err(BoxConstraintValidationError {
+            bounds: self,
+            summary: Cow::Borrowed(summary),
+        })
+    }
+
     /// Interpolates raw bounds, preserving pairs that are both infinite.
     ///
     /// A finite/infinite mismatch, invalid endpoint, or nonfinite time is
@@ -85,6 +168,30 @@ impl ViewConstraints {
             && size.width <= self.max_width
             && self.min_height <= size.height
             && size.height <= self.max_height
+    }
+}
+
+/// Why raw box bounds failed validation, with their unchanged values.
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("{summary}\nThe offending constraints were:\n  {bounds}")]
+pub struct BoxConstraintValidationError {
+    bounds: ViewConstraints,
+    summary: Cow<'static, str>,
+}
+
+impl BoxConstraintValidationError {
+    #[must_use]
+    pub const fn offending_constraints(&self) -> ViewConstraints {
+        self.bounds
+    }
+}
+
+#[cold]
+#[track_caller]
+fn panic_with_invalid_bounds(message: &str, bounds: ViewConstraints) -> ! {
+    match bounds.validate_for_layout() {
+        Ok(()) => panic!("{message}"),
+        Err(error) => panic!("{message}\n{error}"),
     }
 }
 
@@ -233,8 +340,10 @@ impl Constraints {
     /// # Panics
     /// Panics if the host bounds cannot be used for layout.
     #[must_use]
+    #[track_caller]
     pub fn from_view_constraints(view: ViewConstraints) -> Self {
-        Self::try_from(view).expect("invalid view constraints")
+        Self::try_from(view)
+            .unwrap_or_else(|_| panic_with_invalid_bounds("invalid view constraints", view))
     }
 
     /// Constructs validated bounds.
@@ -242,8 +351,14 @@ impl Constraints {
     /// # Panics
     /// Panics for invalid bounds; use [`Self::try_new`] for fallible input.
     #[must_use]
+    #[track_caller]
     pub fn new(min_width: f32, max_width: f32, min_height: f32, max_height: f32) -> Self {
-        Self::try_new(min_width, max_width, min_height, max_height).expect("invalid constraints")
+        Self::try_new(min_width, max_width, min_height, max_height).unwrap_or_else(|_| {
+            panic_with_invalid_bounds(
+                "invalid constraints",
+                ViewConstraints::new(min_width, max_width, min_height, max_height),
+            )
+        })
     }
 
     /// Validates externally supplied bounds. Minimums must be finite and
