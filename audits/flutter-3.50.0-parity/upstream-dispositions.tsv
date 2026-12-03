@@ -6182,7 +6182,7 @@ packages/flutter/test/widgets/overlay_portal_test.dart	2657	between overlayChild
 packages/flutter/test/widgets/overlay_portal_test.dart	2732	between child & overlayChild	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	2781	between child & overlayChild, featuring LayoutBuilder	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	280	The overlay portal update semantics does not dirty overlay	paired-match	upstream-overlay-semantics.md
-packages/flutter/test/widgets/overlay_portal_test.dart	1096	throws when no Overlay	partial-mismatch	upstream-overlay-semantics.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1096	throws when no Overlay	paired-mismatch	upstream-overlay-semantics.md
 packages/flutter/test/widgets/overlay_portal_test.dart	3060	ordering and transform	paired-match	upstream-overlay-semantics.md
 packages/flutter/test/widgets/navigator_test.dart	544	Gestures between push and build are ignored	paired-match	upstream-navigator-push-input.md
 packages/flutter/test/widgets/navigator_test.dart	659	Pending gestures are rejected	paired-match	upstream-navigator-push-input.md
@@ -6685,7 +6685,7 @@ packages/flutter/test/widgets/overlay_test.dart	1975	Overlay is not visible from
 packages/flutter/test/widgets/overlay_test.dart	14	OverlayEntry dispatches memory events	paired-match	upstream-overlay-offstage.md
 packages/flutter/test/widgets/overlay_test.dart	24	OverflowEntries context contains Overlay	paired-mismatch	upstream-overlay-offstage.md
 packages/flutter/test/widgets/overlay_test.dart	106	Offstage overlay	paired-mismatch	upstream-overlay-offstage.md
-packages/flutter/test/widgets/overlay_test.dart	788	debugVerifyInsertPosition	partial-match	upstream-overlay-offstage.md
+packages/flutter/test/widgets/overlay_test.dart	788	debugVerifyInsertPosition	paired-mismatch	upstream-overlay-offstage.md
 packages/flutter/test/widgets/shortcuts_test.dart	1854	doesn't override text field shortcuts	paired-match	upstream-shortcut-registry-groups.md
 packages/flutter/test/widgets/shortcuts_test.dart	2038	Updating shortcuts triggers dependency rebuild	paired-match	upstream-shortcut-registry-groups.md
 packages/flutter/test/widgets/shortcuts_test.dart	2109	using a disposed token asserts	paired-match	upstream-shortcut-registry-groups.md

@@ -24,5 +24,8 @@ and the actual browser probe passed.
 The :1096 exception is deliberately different in Incular: the native
 test mounts a portal without a manual Overlay, verifies it receives
 the owning view's 800×600 bounds, and paints its real popup once at
-the requested location. The implicit view surface is an Incular
-extension, not a match to Flutter's missing-Overlay error.
+the requested location. In the strengthened fixture, the declaration
+is inside the original's 50-pixel box: the popup takes a real hit beyond
+that box, then stops painting and taking input when its controller hides
+it. The implicit view surface is an intentional paired difference, not
+a match to Flutter's missing-Overlay error.

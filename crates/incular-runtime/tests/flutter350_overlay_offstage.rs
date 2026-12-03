@@ -234,12 +234,22 @@ fn invalid_overlay_anchors_leave_the_live_order_and_incoming_entry_untouched() {
     let added = OverlayEntry::new(Widget::box_(SIZE, COLORS[1]));
     let mut runtime = Runtime::new(overlay.host()).unwrap();
     let first = frame(&mut runtime);
-    assert_eq!(
-        overlay.try_insert_all(OverlayInsertPosition::Above(missing.id()), [added.clone()]),
-        Err(OverlayInsertError::MissingAnchor)
-    );
-    assert_eq!(frame(&mut runtime), first);
-
+    for position in [
+        OverlayInsertPosition::Above(missing.id()),
+        OverlayInsertPosition::Below(missing.id()),
+    ] {
+        let error = overlay
+            .try_insert_all(position, [added.clone()])
+            .unwrap_err();
+        assert_eq!(error, OverlayInsertError::MissingAnchor);
+        assert_eq!(
+            error.to_string(),
+            "The supplied anchor is not present in the target Overlay."
+        );
+        assert_eq!(overlay.entries().len(), 1);
+        assert!(!added.mounted());
+        assert_eq!(frame(&mut runtime), first);
+    }
     assert_eq!(
         overlay.try_insert_above(base.id(), added.clone()),
         Ok(Some(added.id()))
@@ -249,9 +259,25 @@ fn invalid_overlay_anchors_leave_the_live_order_and_incoming_entry_untouched() {
         second.iter().map(|(color, _)| *color).collect::<Vec<_>>(),
         [COLORS[0], COLORS[1]]
     );
+    for anchor in [missing.id(), added.id()] {
+        assert_eq!(
+            overlay.try_rearrange([base.clone()], OverlayInsertPosition::Above(anchor)),
+            Err(OverlayInsertError::MissingAnchor)
+        );
+        assert!(base.mounted() && added.mounted());
+        assert_eq!(frame(&mut runtime), second);
+    }
+
+    let lower = OverlayEntry::new(Widget::box_(SIZE, COLORS[2]));
     assert_eq!(
-        overlay.try_rearrange([base], OverlayInsertPosition::Above(added.id())),
-        Err(OverlayInsertError::MissingAnchor)
+        overlay.try_insert_below(base.id(), lower.clone()),
+        Ok(Some(lower.id()))
     );
-    assert_eq!(frame(&mut runtime), second);
+    assert_eq!(
+        frame(&mut runtime)
+            .iter()
+            .map(|(color, _)| *color)
+            .collect::<Vec<_>>(),
+        [COLORS[2], COLORS[0], COLORS[1]]
+    );
 }
