@@ -13,6 +13,22 @@ use crate::{
     message_codecs::{MessageCodecError, MessageValue, StandardMessageCodec},
 };
 
+/// Whether the standard restoration codec can encode this value in a debug
+/// build. Like Flutter's diagnostic, this returns false in release builds.
+/// A false result does not modify or dirty any restoration bucket.
+///
+/// Arbitrary Rust objects are rejected by the wire-value type:
+///
+/// ```compile_fail,E0308
+/// use incular_platform::debug_is_serializable_for_restoration;
+/// struct AppObject;
+/// debug_is_serializable_for_restoration(&AppObject);
+/// ```
+#[must_use]
+pub fn debug_is_serializable_for_restoration(value: &MessageValue) -> bool {
+    cfg!(debug_assertions) && StandardMessageCodec::encode_message(value).is_ok()
+}
+
 /// Optional diagnostic identity associated with a bucket's live owner.
 pub type FlutterRestorationDebugOwner = Rc<dyn Any>;
 

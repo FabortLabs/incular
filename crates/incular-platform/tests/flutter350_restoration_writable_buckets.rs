@@ -7,7 +7,7 @@ use std::{
 
 use incular_platform::{
     FlutterRestorationBucketError, FlutterRestorationChannel, FlutterRestorationDebugOwner,
-    FlutterRestorationSession,
+    FlutterRestorationSession, debug_is_serializable_for_restoration,
     message_codecs::{MessageValue as V, MethodCall, StandardMessageCodec, StandardMethodCodec},
 };
 
@@ -615,6 +615,10 @@ fn standard_restoration_values_keep_nested_non_string_keys_through_flush() {
         ),
     ];
     for (key, value) in &values {
+        assert_eq!(
+            debug_is_serializable_for_restoration(value),
+            cfg!(debug_assertions)
+        );
         assert!(root.write(*key, value.clone()).unwrap());
     }
     let decoded = flush(&session);
@@ -622,4 +626,18 @@ fn standard_restoration_values_keep_nested_non_string_keys_through_flush() {
     for (key, value) in &values {
         assert_eq!(field(fields, key), Some(value));
     }
+}
+
+#[test]
+fn debug_restoration_predicate_checks_the_actual_wire_depth_without_dirtying() {
+    let session = FlutterRestorationSession::new(None, None);
+    let root = session.root();
+    root.write("kept", V::Int(5)).unwrap();
+    let _ = flush(&session);
+    // A typed wire value can still exceed the codec's nesting guard.
+    let too_deep = (0..130).fold(V::Int(1), |value, _| V::List(vec![value]));
+    assert!(StandardMessageCodec::encode_message(&too_deep).is_err());
+    assert!(!debug_is_serializable_for_restoration(&too_deep));
+    assert_eq!(root.read("kept").unwrap(), Some(V::Int(5)));
+    assert!(!session.is_dirty());
 }

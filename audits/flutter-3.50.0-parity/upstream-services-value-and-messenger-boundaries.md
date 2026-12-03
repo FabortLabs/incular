@@ -9,13 +9,15 @@ the pinned Flutter reference.
   decoder maps KeyA to its real physical HID usage. These sample
   real key behavior, not just the presence or absence of a table
   entry.
-- `restoration_test.dart:343` is partial. Native writes every
-  reference-supported scalar and list plus both maps through a real
-  restoration bucket, flushes and decodes the standard wire bytes,
-  and preserves integer keys and booleans without turning the
-  inner map into JSON string keys. Arbitrary Dart Object and
-  Widget values are outside the Rust wire enum, so the native API
-  has no equivalent runtime dynamic-object debug predicate.
+- `restoration_test.dart:343` is a paired language-boundary difference.
+  The unchanged pinned original passes. Native checks every supported
+  scalar, list and map using the actual codec; a real bucket flush then
+  preserves all values, including integer keys and booleans. Its debug
+  predicate rejects inputs that exceed the codec's nesting budget without
+  dirtying the bucket. Flutter rejects arbitrary Object and Widget values
+  at runtime; two native compiler tests verify that both an application
+  object and a real Widget are rejected at the typed API boundary.
+  Twenty-two focused bucket tests and both compiler controls passed.
 - `set_method_call_handler_test.dart:13` is a paired mismatch.
   The pinned implicit channel rejects clearing its handler until the UI
   binding exists. An explicit native inbound messenger can clear the

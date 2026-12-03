@@ -117,7 +117,7 @@ pub use flutter_restoration::{
 };
 pub use flutter_restoration_session::{
     FlutterRestorationBucketError, FlutterRestorationBucketHandle, FlutterRestorationDebugOwner,
-    FlutterRestorationSession,
+    FlutterRestorationSession, debug_is_serializable_for_restoration,
 };
 pub use content_sensitivity::{
     ContentSensitivityBackend, ContentSensitivityCapability, ContentSensitivityNoOpReason,

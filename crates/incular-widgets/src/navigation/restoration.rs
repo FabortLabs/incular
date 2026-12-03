@@ -97,6 +97,16 @@ pub(crate) fn render_restoration_scope(
 
 /// Establishes an explicitly owned restoration scope without asking the
 /// runtime to register or synchronize it.
+///
+/// Widget descriptors can be inside a scope, but are not saved values in the
+/// Flutter-compatible restoration codec:
+///
+/// ```compile_fail,E0308
+/// use incular_platform::debug_is_serializable_for_restoration;
+/// use incular_widgets::{Text, Widget};
+/// let widget: Widget = Text::new("Hello").into();
+/// debug_is_serializable_for_restoration(&widget);
+/// ```
 #[derive(Clone)]
 pub struct UnmanagedRestorationScope {
     scope: Option<CoreRestorationScope>,
