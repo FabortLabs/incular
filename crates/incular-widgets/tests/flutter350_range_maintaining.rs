@@ -488,3 +488,36 @@ fn inserting_and_removing_content_during_trailing_overscroll_keeps_relative_geom
     assert!(!frame(&mut tree, release + Duration::from_millis(800)));
     assert_eq!(controller.offset(), 0.);
 }
+
+#[test]
+fn shrinking_a_driven_list_does_not_jump_on_the_layout_frame() {
+    let controller = ScrollController::new();
+    let physics = ScrollPhysics::CLAMPING.range_maintaining();
+    let list = |count| {
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            ListView::new((0..count).map(|_| SizedBox::new()))
+                .item_extent(25.)
+                .controller(controller.clone())
+                .physics(physics),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(list(28)).unwrap();
+    let start = Instant::now();
+    frame(&mut tree, start);
+    assert_eq!(controller.max_offset(), 100.);
+    assert!(controller.jump_to(70.));
+    frame(&mut tree, start);
+    assert!(controller.animate_to(100., Duration::from_millis(300), Curve::Linear));
+    frame(&mut tree, start);
+    frame(&mut tree, start + Duration::from_millis(200));
+    assert!((controller.offset() - 90.).abs() < 1e-4);
+    assert!(controller.activity_velocity() > 0.);
+    let retained = controller.offset();
+    tree.update(root, list(26)).unwrap();
+    tree.layout(Constraints::tight(SCREEN)).unwrap();
+    assert_eq!(controller.max_offset(), 50.);
+    assert_eq!(controller.offset(), retained);
+    tree.verify_invariants().unwrap();
+}

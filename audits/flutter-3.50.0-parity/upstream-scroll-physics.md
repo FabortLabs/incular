@@ -193,3 +193,19 @@ mounted overscroll probe exercise the actual corrected bounds.
 A retained attachment sends one metrics notification when those bounds
 change without a content resize, and none on a repeated identical layout.
 Neither authored geometry probe adds original registration credit.
+
+### Range maintenance keeps the driven pixels on the resize frame
+
+The authored Flutter `range_maintaining_active_velocity_test.dart`
+checks velocity 0 and ±300 px/s while an extent shrinks. A zero-velocity
+position clamps or preserves prior overscroll as before; at nonzero
+velocity it keeps its current pixels, even temporarily beyond the new
+extent. The native controller had clamped 90 px to 60 during that
+publication. It now looks up velocity from the current activity only.
+A retired activity or velocity implied by a jump does not count.
+
+The mounted ListView comparison takes a real linear drive from 70
+toward 100 and shrinks the end from 100 to 50 while it is at 90.
+The layout frame retains 90 in both implementations. This does not
+claim identical subsequent animation frames or settling behavior.
+The authored probes add no original registration credit.

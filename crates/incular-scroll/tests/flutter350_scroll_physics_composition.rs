@@ -282,3 +282,22 @@ fn inherited_user_rejection_does_not_reject_implicit_reveal() {
     // A final explicit no-touch policy takes ownership of both flags.
     assert!(!clamping.never_scrollable().allows_implicit_scrolling());
 }
+
+#[test]
+fn changing_extents_does_not_correct_pixels_during_a_nonzero_activity_velocity() {
+    use incular_scroll::{ActivityOrigin, ScrollController};
+
+    let physics = ScrollPhysics::CLAMPING.range_maintaining();
+    for (velocity, expected) in [(0., 60.), (-300., 90.), (300., 90.)] {
+        let controller = ScrollController::new();
+        controller.update_extents_with_physics(200., 100., physics).unwrap();
+        assert!(controller.jump_to(90.));
+        let activity = controller.start_owned_activity(ActivityOrigin::Animation);
+        assert!(activity.set_velocity(velocity));
+        controller.update_extents_with_physics(160., 100., physics).unwrap();
+        assert_eq!(controller.max_offset(), 60.);
+        assert_eq!(controller.offset(), expected);
+        assert!(activity.is_current());
+        assert!(activity.finish());
+    }
+}

@@ -1702,6 +1702,13 @@ impl ScrollController {
                 );
                 crate::pixels_for_page(page, viewport, fraction).clamp(min, max)
             } else if update.physics.is_range_maintaining()
+                && state.effective_activity_velocity() != 0.
+            {
+                // Flutter leaves an already driven position on its trajectory.
+                // A drag reports zero here, and jump-implied loading velocity
+                // must not disable layout corrections.
+                old_offset
+            } else if update.physics.is_range_maintaining()
                 && (old_offset < old_min_offset || old_offset > old_max_offset)
             {
                 // Flutter `RangeMaintainingScrollPhysics

@@ -346,6 +346,17 @@ pub(crate) struct ScrollState {
 }
 
 impl ScrollState {
+    pub(crate) fn effective_activity_velocity(&self) -> f32 {
+        match self.activity_velocity {
+            Some((generation, velocity))
+                if self.activity_active && generation == self.activity_generation =>
+            {
+                velocity
+            }
+            _ => 0.,
+        }
+    }
+
     pub(crate) fn retire_startup_pixels(&mut self, attachment: u64) {
         if self.startup_pixel_owner != Some(attachment) {
             return;
@@ -1187,15 +1198,7 @@ impl ScrollController {
     /// and during drags, which Flutter reports as having no velocity.
     #[must_use]
     pub fn activity_velocity(&self) -> f32 {
-        let state = self.state.borrow();
-        match state.activity_velocity {
-            Some((generation, velocity))
-                if state.activity_active && generation == state.activity_generation =>
-            {
-                velocity
-            }
-            _ => 0.,
-        }
+        self.state.borrow().effective_activity_velocity()
     }
 
     /// Flutter `ScrollPosition.recommendDeferredLoading`: asks the physics
