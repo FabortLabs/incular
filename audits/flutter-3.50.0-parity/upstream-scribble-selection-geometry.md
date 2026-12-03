@@ -121,3 +121,21 @@ The opt-out and a stale client are no-ops. Sixteen focused runtime tests
 passed, including existing caret paint, Scribble rectangle, and input
 connection cases. This does not exercise Apple Pencil/UIKit hardware or
 claim the separate emoji-fallback width in :496.
+
+## Bounds pause during touch momentum
+
+The pinned authored iOS probe `scribble_fling_idle_test.dart` sends a
+fast upward gesture into a mounted multiline editor. The scroll offset
+continues increasing after release, user scroll direction remains
+non-idle, and no `TextInput.setSelectionRects` message is sent until
+the position settles. The native red case stopped at finger-up.
+
+Incular now uses its iOS velocity estimator and existing ballistic
+simulation for a bounded vertical editor fling. The live user-scroll
+gate carries through momentum, so the same editor and text client
+publish one changed handwriting snapshot on settle. A held release
+still stops immediately. An external controller can supersede the
+fling; the old motion does not overwrite its jump or its bounds.
+All 21 focused native cases passed. This comparison does not add an upstream registration or establish
+parity for the edge bounce, carried momentum, physical Scribble input,
+single-line editors, or other platforms.

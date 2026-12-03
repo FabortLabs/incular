@@ -7,6 +7,7 @@ use super::*;
 use crate::text_shortcuts::{TextIntent, TextShortcutPlatform};
 use incular_config::Axis;
 use incular_core::{DragStartBehavior, SECONDARY_POINTER_BUTTON};
+use incular_gestures::{VelocityTracker, VelocityTrackerKind};
 use incular_platform::{
     CheckedSystemContextMenuError, SystemContextMenuCommand, SystemContextMenuController,
     SystemContextMenuError, SystemContextMenus, TextSelectionAction, TextSelectionActionRequest,
@@ -3341,6 +3342,7 @@ impl Runtime {
         let tap = self.text_taps.is_some_and(|tap| invalid(tap.field));
         let scroll = self
             .editable_scroll_drag
+            .as_ref()
             .is_some_and(|drag| invalid(drag.field));
         let restore = self
             .editable_toolbar_restore
@@ -3383,7 +3385,6 @@ impl Runtime {
 }
 
 /// A direct finger drag in an editor's private viewport.
-#[derive(Clone, Copy)]
 pub(crate) struct EditableScrollDrag {
     field: ElementId,
     axis: Axis,
@@ -3391,6 +3392,24 @@ pub(crate) struct EditableScrollDrag {
     last: Offset,
     started: bool,
     remember_toolbar: bool,
+    velocity: Option<VelocityTracker>,
+}
+
+pub(super) struct EditableScrollFling {
+    field: ElementId,
+    simulation: incular_scroll::FlingSimulation,
+    started: Option<Instant>,
+    expected: incular_scroll::ScrollMetrics,
+    physics: incular_scroll::ScrollPhysics,
+    activity: Option<(incular_scroll::OwnedActivity, u64)>,
+}
+
+impl EditableScrollFling {
+    fn finish(self) {
+        if let Some((activity, _)) = self.activity {
+            activity.finish();
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -3451,6 +3470,23 @@ impl Runtime {
         if axis.is_horizontal() && self.text_shortcut_platform == TextShortcutPlatform::Ios {
             return;
         }
+        if self
+            .editable_scroll_fling
+            .as_ref()
+            .is_some_and(|fling| fling.field == field)
+            && let Some(fling) = self.editable_scroll_fling.take()
+        {
+            fling.finish();
+        }
+        let velocity = (self.text_shortcut_platform == TextShortcutPlatform::Ios
+            && axis.is_vertical())
+        .then(|| {
+            let mut tracker = VelocityTracker::new(VelocityTrackerKind::IosScrollViewFling);
+            if let Ok(local) = self.tree.element_global_to_local(field, position, None) {
+                let _ = tracker.try_add_position(self.input_now(), local);
+            }
+            tracker
+        });
         self.editable_scroll_drag = Some(EditableScrollDrag {
             field,
             axis,
@@ -3458,6 +3494,7 @@ impl Runtime {
             last: position,
             started: false,
             remember_toolbar: toolbar_was_visible,
+            velocity,
         });
     }
 
@@ -3465,6 +3502,13 @@ impl Runtime {
         let Some(mut drag) = self.editable_scroll_drag.take() else {
             return false;
         };
+        if let Some(tracker) = drag.velocity.as_mut()
+            && let Ok(local) = self
+                .tree
+                .element_global_to_local(drag.field, position, None)
+        {
+            let _ = tracker.try_add_position(self.input_now(), local);
+        }
         if !drag.started {
             let delta = position - drag.down;
             let (main, cross) = if drag.axis.is_vertical() {
@@ -3482,7 +3526,8 @@ impl Runtime {
                 return false;
             }
             drag.started = true;
-            if self.tree.editable_drag_start_behavior(drag.field) == Some(DragStartBehavior::Start) {
+            if self.tree.editable_drag_start_behavior(drag.field) == Some(DragStartBehavior::Start)
+            {
                 drag.last = position;
             }
             self.frame_requested = true;
@@ -3490,7 +3535,9 @@ impl Runtime {
             self.captured_text_field = None;
             self.text_taps = None;
             self.cancel_text_long_press();
-            if drag.remember_toolbar && let Some(controller) = self.tree.text_controller(drag.field) {
+            if drag.remember_toolbar
+                && let Some(controller) = self.tree.text_controller(drag.field)
+            {
                 self.editable_toolbar_restore = Some(EditableToolbarRestore {
                     field: drag.field,
                     revisions: controller.revisions(),
@@ -3499,26 +3546,168 @@ impl Runtime {
             }
             self.hide_text_field_toolbar_only(drag.field);
         }
-        self.frame_requested |= self.tree.editable_drag_scroll(drag.field, drag.axis, drag.last, position);
+        self.frame_requested |= self
+            .tree
+            .editable_drag_scroll(drag.field, drag.axis, drag.last, position);
         drag.last = position;
         self.editable_scroll_drag = Some(drag);
         true
     }
 
-    pub(super) fn editable_scroll_drag_active(&self, field: ElementId) -> bool {
-        self.editable_scroll_drag.is_some_and(|drag| drag.field == field && drag.started)
+    pub(super) fn editable_user_scroll_active(&self, field: ElementId) -> bool {
+        self.editable_scroll_drag
+            .as_ref()
+            .is_some_and(|drag| drag.field == field && drag.started)
+            || self
+                .editable_scroll_fling
+                .as_ref()
+                .is_some_and(|fling| fling.field == field)
     }
 
-    pub(super) fn finish_editable_scroll_drag(&mut self) -> bool {
+    pub(super) fn finish_editable_scroll_drag(&mut self, released: bool) -> bool {
         let Some(drag) = self.editable_scroll_drag.take().filter(|drag| drag.started) else {
             return false;
         };
+        if released && let Some(tracker) = drag.velocity.as_ref() {
+            self.start_editable_scroll_fling(drag.field, tracker, drag.down, drag.last);
+        }
         if let Some(restore) = self.editable_toolbar_restore.as_mut()
             && drag.field == restore.field
         {
             restore.after_drag = true;
         }
         self.frame_requested = true;
+        true
+    }
+
+    fn start_editable_scroll_fling(
+        &mut self,
+        field: ElementId,
+        tracker: &VelocityTracker,
+        down: Offset,
+        last: Offset,
+    ) {
+        let Some((metrics, physics, controller)) =
+            self.tree.editable_vertical_fling_position(field)
+        else {
+            return;
+        };
+        let (Ok(down), Ok(last), Ok(estimate)) = (
+            self.tree.element_global_to_local(field, down, None),
+            self.tree.element_global_to_local(field, last, None),
+            tracker.try_velocity_at(self.input_now()),
+        ) else {
+            return;
+        };
+        let speed = -estimate.pixels_per_second.y;
+        if !speed.is_finite()
+            || speed.abs() <= physics.min_fling_velocity()
+            || (last.y - down.y).abs() <= physics.min_fling_distance()
+            || (speed < 0. && metrics.pixels <= metrics.min_scroll_extent)
+            || (speed > 0. && metrics.pixels >= metrics.max_scroll_extent)
+            || controller
+                .as_ref()
+                .is_some_and(|controller| controller.is_scrolling())
+        {
+            return;
+        }
+        let limit = physics.max_fling_velocity();
+        let Some(simulation) = physics.release_for_metrics(metrics, speed.clamp(-limit, limit))
+        else {
+            return;
+        };
+        let activity = if let Some(controller) = controller {
+            let revision = controller.revision();
+            let activity = controller.start_owned_activity(incular_scroll::ActivityOrigin::Drag);
+            if !activity.is_current()
+                || controller.revision() != revision
+                || controller.offset() != metrics.pixels
+            {
+                activity.finish();
+                return;
+            }
+            Some((activity, revision))
+        } else {
+            None
+        };
+        if let Some(previous) = self.editable_scroll_fling.replace(EditableScrollFling {
+            field,
+            simulation,
+            started: None,
+            expected: metrics,
+            physics,
+            activity,
+        }) {
+            previous.finish();
+        }
+    }
+
+    pub(super) fn pump_editable_scroll_fling(
+        &mut self,
+        now: Instant,
+        reduced_motion: bool,
+    ) -> bool {
+        let Some(mut fling) = self.editable_scroll_fling.take() else {
+            return false;
+        };
+        if reduced_motion || self.text_shortcut_platform != TextShortcutPlatform::Ios {
+            fling.finish();
+            return false;
+        }
+        let Some((metrics, physics, controller)) =
+            self.tree.editable_vertical_fling_position(fling.field)
+        else {
+            fling.finish();
+            return false;
+        };
+        let owned = fling
+            .activity
+            .as_ref()
+            .map(|(activity, _)| activity.controller());
+        if metrics != fling.expected
+            || physics != fling.physics
+            || controller.as_ref() != owned
+            || fling.activity.as_ref().is_some_and(|(activity, revision)| {
+                !activity.is_current() || activity.controller().revision() != *revision
+            })
+        {
+            fling.finish();
+            return false;
+        }
+        let started = *fling.started.get_or_insert(now);
+        let elapsed = now.saturating_duration_since(started).as_secs_f32();
+        let sample = fling.simulation.x(elapsed);
+        if !sample.is_finite() {
+            fling.finish();
+            return false;
+        }
+        let pixels = sample.clamp(metrics.min_scroll_extent, metrics.max_scroll_extent);
+        if let Some((activity, revision)) = fling.activity.as_mut() {
+            let velocity = fling.simulation.dx(elapsed);
+            activity.set_velocity(velocity);
+            let Some(committed) = activity.drive_simulation_sample(sample, velocity) else {
+                return false;
+            };
+            if !activity.is_current() || activity.controller().revision() != committed.revision {
+                fling.finish();
+                return false;
+            }
+            *revision = committed.revision;
+            fling.expected.pixels = committed.offset;
+        } else if pixels != metrics.pixels {
+            if !self
+                .tree
+                .apply_editable_vertical_fling_sample(fling.field, pixels)
+            {
+                return false;
+            }
+            fling.expected.pixels = pixels;
+        }
+        if sample != pixels || fling.simulation.is_done(elapsed) {
+            fling.finish();
+            return false;
+        }
+        self.editable_scroll_fling = Some(fling);
         true
     }
 
@@ -3531,7 +3720,7 @@ impl Runtime {
             self.editable_toolbar_restore = None;
             return false;
         }
-        if !restore.after_drag || self.editable_scroll_drag.is_some_and(|drag| drag.started) {
+        if !restore.after_drag || self.editable_user_scroll_active(restore.field) {
             return false;
         }
         if self.tree.editable_toolbar_selection_is_visible(restore.field) {

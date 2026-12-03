@@ -421,6 +421,7 @@ pub struct Runtime {
     /// A press on the focused field's selection handles, until it lifts.
     pub(crate) text_handle_drag: Option<text_gestures::TextHandleDrag>,
     editable_scroll_drag: Option<text_gestures::EditableScrollDrag>,
+    editable_scroll_fling: Option<text_gestures::EditableScrollFling>,
     editable_toolbar_restore: Option<text_gestures::EditableToolbarRestore>,
     editable_toolbar_scroll: Option<text_gestures::EditableToolbarScroll>,
     /// Modifier keys held, from the latest key event (`HardwareKeyboard`).
@@ -847,6 +848,7 @@ impl Runtime {
             text_long_press: None,
             text_handle_drag: None,
             editable_scroll_drag: None,
+            editable_scroll_fling: None,
             editable_toolbar_restore: None,
             editable_toolbar_scroll: None,
             keyboard_modifiers: incular_core::Modifiers::empty(),
@@ -4260,7 +4262,7 @@ impl Runtime {
             }
             PointerPhase::Up => {
                 self.pending_selectable_span_press = None;
-                if self.finish_editable_scroll_drag() {
+                if self.finish_editable_scroll_drag(true) {
                     self.release_legacy_pointer(device, pointer, phase, primary_changed);
                     return None;
                 }
@@ -4341,7 +4343,7 @@ impl Runtime {
                 self.captured_text_field = None;
                 self.cancel_text_long_press();
                 self.cancel_text_handle_drag();
-                self.finish_editable_scroll_drag();
+                self.finish_editable_scroll_drag(false);
                 self.captured_selectable_text = None;
                 self.finalize_selectable_gesture();
                 self.selectable_taps = None;
@@ -7295,7 +7297,8 @@ impl Runtime {
         // frame, not the next refresh, supplies its first timestamp.
         let scrollbar_press_live = self.tree.pump_explicit_scrollbar_track_press(now);
         let reduced_motion = self.environment.borrow().reduced_motion;
-        let fling_live = self.tree.pump_scroll_flings(now, reduced_motion);
+        let fling_live = self.tree.pump_scroll_flings(now, reduced_motion)
+            | self.pump_editable_scroll_fling(now, reduced_motion);
         let selection_scroll_move = if warm_up {
             None
         } else {

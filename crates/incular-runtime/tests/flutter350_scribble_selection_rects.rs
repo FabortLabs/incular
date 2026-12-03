@@ -314,6 +314,20 @@ fn resized_rewrapped_clipped_and_scrolled_editor_updates_the_same_client() {
 
 #[test]
 fn scribble_waits_for_the_editors_touch_scroll_to_end_before_publishing_bounds() {
+    verify_scribble_user_scroll_idle(false, false);
+}
+
+#[test]
+fn scribble_waits_for_the_editors_touch_fling_to_settle_before_publishing_bounds() {
+    verify_scribble_user_scroll_idle(true, false);
+}
+
+#[test]
+fn a_controller_jump_during_an_editor_fling_wins_and_publishes_its_bounds() {
+    verify_scribble_user_scroll_idle(true, true);
+}
+
+fn verify_scribble_user_scroll_idle(fling: bool, interrupt: bool) {
     use incular_core::{
         InputEvent, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
     };
@@ -322,16 +336,47 @@ fn scribble_waits_for_the_editors_touch_scroll_to_end_before_publishing_bounds()
     if !register_test_font() {
         return;
     }
-    let controller = TextEditingController::with_text("Text1\nText2\nText3\nText4\nText5\nText6");
+    let text = if fling {
+        (0..80)
+            .map(|i| format!("Text{i}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        "Text1\nText2\nText3\nText4\nText5\nText6".to_owned()
+    };
+    let controller = TextEditingController::with_text(text);
     let focus = FocusNode::new();
-    let editor = configured_editor(
-        &controller,
-        &focus,
-        (Some(200.), Some(50.)),
-        TextAlign::Start,
-        None,
-        true,
-    );
+    let scroll = interrupt.then(incular_scroll::ScrollController::default);
+    let editor = if let Some(scroll) = scroll.as_ref() {
+        Align::new(
+            Alignment::CENTER,
+            ConstrainedBox::new(
+                Constraints::tight(Size::new(200., 50.)),
+                EditableText::new(controller.clone())
+                    .focus_node(focus.clone())
+                    .text_direction(TextDirection::Ltr)
+                    .max_lines(None)
+                    .style(
+                        TextStyle::new()
+                            .font_size(14.)
+                            .font_family("ScribbleFlutterTest"),
+                    )
+                    .cursor_width(0.)
+                    .allow_implicit_caret_scrolling(false)
+                    .scroll_controller(scroll.clone()),
+            ),
+        )
+        .into()
+    } else {
+        configured_editor(
+            &controller,
+            &focus,
+            (Some(200.), Some(50.)),
+            TextAlign::Start,
+            None,
+            true,
+        )
+    };
     let mut runtime = Runtime::new(editor).unwrap();
     runtime.set_text_shortcut_platform(TextShortcutPlatform::Ios);
     focus.request_focus();
@@ -345,7 +390,8 @@ fn scribble_waits_for_the_editors_touch_scroll_to_end_before_publishing_bounds()
     let bounds = runtime.tree().element_bounds(field).unwrap();
     let center =
         bounds.origin + incular_core::Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
-    let moved = center - incular_core::Offset::new(0., 40.);
+    let distance = if fling { 80. } else { 40. };
+    let moved = center - incular_core::Offset::new(0., distance);
     let now = Instant::now();
     let send = |runtime: &mut Runtime, phase, position, millis| {
         let _ = runtime.handle_input_at(
@@ -373,7 +419,18 @@ fn scribble_waits_for_the_editors_touch_scroll_to_end_before_publishing_bounds()
         center - incular_core::Offset::new(0., 20.),
         15,
     );
-    send(&mut runtime, PointerPhase::Move, moved, 25);
+    if fling {
+        for (index, distance) in [40., 60., 80.].into_iter().enumerate() {
+            send(
+                &mut runtime,
+                PointerPhase::Move,
+                center - incular_core::Offset::new(0., distance),
+                32 + index as u64 * 16,
+            );
+        }
+    } else {
+        send(&mut runtime, PointerPhase::Move, moved, 25);
+    }
     frame(&mut runtime);
     assert!(runtime.tree().text_field_scroll_offset(field).unwrap().y > 0.);
     let _ = runtime
@@ -381,8 +438,51 @@ fn scribble_waits_for_the_editors_touch_scroll_to_end_before_publishing_bounds()
         .unwrap();
     assert!(selection_rects(&mut controls).is_empty());
 
-    send(&mut runtime, PointerPhase::Up, moved, 55);
-    frame(&mut runtime);
+    let release_ms = if fling { 67 } else { 200 };
+    send(&mut runtime, PointerPhase::Up, moved, release_ms);
+    if fling {
+        let constraints = Constraints::tight(Size::new(800., 600.));
+        let offset = |runtime: &Runtime| runtime.tree().text_field_scroll_offset(field).unwrap().y;
+        runtime
+            .run_frame_at(constraints, now + Duration::from_millis(release_ms))
+            .unwrap();
+        let mut previous = offset(&runtime);
+        let _ = runtime
+            .publish_flutter_text_input_rects(&mut controls)
+            .unwrap();
+        assert!(selection_rects(&mut controls).is_empty());
+        for delay in [16, 32] {
+            runtime
+                .run_frame_at(constraints, now + Duration::from_millis(release_ms + delay))
+                .unwrap();
+            let next = offset(&runtime);
+            assert!(next > previous, "editor stopped moving after finger-up");
+            previous = next;
+            let _ = runtime
+                .publish_flutter_text_input_rects(&mut controls)
+                .unwrap();
+            assert!(
+                selection_rects(&mut controls).is_empty(),
+                "sent bounds during user momentum"
+            );
+        }
+        if let Some(scroll) = scroll.as_ref() {
+            assert!(scroll.is_scrolling());
+            assert!(scroll.jump_to(140.));
+        }
+        runtime
+            .run_frame_at(
+                constraints,
+                now + Duration::from_millis(release_ms + 10_000),
+            )
+            .unwrap();
+        if let Some(scroll) = scroll.as_ref() {
+            assert!(!scroll.is_scrolling());
+            assert_eq!(offset(&runtime), 140.);
+        }
+    } else {
+        frame(&mut runtime);
+    }
     assert_eq!(
         runtime.flutter_text_input_configuration().unwrap().0,
         client

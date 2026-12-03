@@ -2575,6 +2575,7 @@ dependencies = [
  "incular-controls",
  "incular-core",
  "incular-devtools-protocol",
+ "incular-gestures",
  "incular-image",
  "incular-navigation",
  "incular-platform",

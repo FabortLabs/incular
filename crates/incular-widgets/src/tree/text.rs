@@ -1267,6 +1267,78 @@ impl WidgetTree {
         self.update_editor_scroll(render, target)
     }
 
+    /// Snapshot and retained position identity for a vertical editor fling.
+    #[doc(hidden)]
+    pub fn editable_vertical_fling_position(
+        &self,
+        id: ElementId,
+    ) -> Option<(
+        incular_scroll::ScrollMetrics,
+        incular_scroll::ScrollPhysics,
+        Option<ScrollController>,
+    )> {
+        if self.editable_drag_scroll_axis(id)? != Axis::Vertical {
+            return None;
+        }
+        let element = self.elements.get(id.0)?;
+        let node = self.renders.get(element.render.0)?;
+        let RenderKind::TextField(field) = node.object.kind() else {
+            return None;
+        };
+        let position = field.scroll_controller.as_ref();
+        if position.is_some_and(|position| !self.viewport_lease_live(id, position)) {
+            return None;
+        }
+        let inherited = element
+            .render_context
+            .read_shared::<crate::ScrollBehavior>()
+            .map_or_else(
+                || {
+                    incular_scroll::ScrollPhysics::clamping()
+                        .bouncing()
+                        .range_maintaining()
+                },
+                |behavior| behavior.get_scroll_physics(),
+            );
+        let physics = field
+            .scroll_physics
+            .map_or(inherited, |physics| physics.apply_to(inherited));
+        let state = self.text_field_state_live(element.render);
+        Some((
+            incular_scroll::ScrollMetrics {
+                pixels: field.scroll_offset(state.scroll_x, state.scroll_y).y,
+                min_scroll_extent: 0.,
+                max_scroll_extent: self.editable_max_scroll_extent(id)?,
+                viewport_dimension: (node.size.height - field.content_padding.vertical()).max(0.),
+                axis: Axis::Vertical,
+                axis_direction: incular_config::AxisDirection::Down,
+                device_pixel_ratio: self.environment.scale_factor as f32,
+                page_viewport_fraction: None,
+            },
+            physics,
+            position.cloned(),
+        ))
+    }
+
+    /// Applies a bounded pixel sample to the mounted editor's existing position.
+    #[doc(hidden)]
+    pub fn apply_editable_vertical_fling_sample(&mut self, id: ElementId, pixels: f32) -> bool {
+        if !pixels.is_finite() {
+            return false;
+        }
+        let Some(render) = self.render_id(id) else {
+            return false;
+        };
+        let Some(maximum) = self.editable_max_scroll_extent(id) else {
+            return false;
+        };
+        let Some(mut target) = self.text_field_scroll_offset(id) else {
+            return false;
+        };
+        target.y = pixels.clamp(0., maximum);
+        self.update_editor_scroll(render, target)
+    }
+
     /// The text field's current scroll offsets in content pixels.
     #[must_use]
     pub fn text_field_scroll_offset(&self, id: ElementId) -> Option<Offset> {
