@@ -2139,6 +2139,36 @@ impl HeaderScrollState {
         self.effective_scroll_offset
     }
 
+    /// Flutter's persistent delegate keeps its full hidden scroll distance.
+    /// A user reversal starts at the fully hidden edge, but an explicit
+    /// show-on-screen tween begins at the stored distance, even far past it.
+    fn update_persistent_offset(
+        &mut self,
+        scroll_offset: f32,
+        max_extent: f32,
+        allow_floating_expansion: bool,
+    ) -> f32 {
+        let previous = self.last_scroll_offset.replace(scroll_offset);
+        if previous.is_some_and(|previous| scroll_offset != previous) {
+            self.snap = HeaderSnapProgress::Idle;
+        }
+        if let Some(previous) = previous
+            && (scroll_offset < previous || self.effective_scroll_offset < max_extent)
+        {
+            let mut delta = previous - scroll_offset;
+            if allow_floating_expansion {
+                self.effective_scroll_offset = self.effective_scroll_offset.min(max_extent);
+            } else {
+                delta = delta.min(0.);
+            }
+            self.effective_scroll_offset =
+                (self.effective_scroll_offset - delta).clamp(0., scroll_offset);
+        } else {
+            self.effective_scroll_offset = scroll_offset;
+        }
+        self.effective_scroll_offset
+    }
+
     /// Drops a running snap without touching the effective offset, so
     /// presentation falls back to whatever the scroll offset determines.
     pub(super) fn cancel_snap(&mut self) {
@@ -3303,26 +3333,24 @@ impl RenderSliver for ResizingHeaderRenderSliver {
                     controller.layout_user_scroll_direction_sign() == leading
                 });
         let effective_offset = match self.scroll_behavior {
-            SliverHeaderScrollBehavior::Floating => {
-                self.scroll_state.update_with_floating_expansion(
+            SliverHeaderScrollBehavior::Floating | SliverHeaderScrollBehavior::FloatingPinned
+                if self.delegate.is_some() =>
+            {
+                self.scroll_state.update_persistent_offset(
                     scroll_offset,
                     self.max_extent,
                     allow_floating_expansion,
                 )
             }
-            SliverHeaderScrollBehavior::FloatingPinned => {
-                // Flutter's persistent delegate tracks how far the entire
-                // header has scrolled, even while minExtent remains pinned.
-                // The separate Incular resizing widget reveals from its
-                // collapsed span without that initial dead distance.
-                let reveal_extent = if self.delegate.is_some() {
+            SliverHeaderScrollBehavior::Floating | SliverHeaderScrollBehavior::FloatingPinned => {
+                let extent = if self.scroll_behavior == SliverHeaderScrollBehavior::Floating {
                     self.max_extent
                 } else {
                     range
                 };
                 self.scroll_state.update_with_floating_expansion(
                     scroll_offset,
-                    reveal_extent,
+                    extent,
                     allow_floating_expansion,
                 )
             }

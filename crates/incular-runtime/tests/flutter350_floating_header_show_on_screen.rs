@@ -147,10 +147,13 @@ fn second_reveal_does_not_retarget_a_running_expansion() {
         reveal(&runtime, 0., 150., Duration::from_secs(3));
         assert!(pump(&mut runtime, now, 32));
         assert!(pump(&mut runtime, now, 1032));
-        let between = extent(&runtime, axis);
-        let expected = 100. + 50. / 3.;
-        assert!((between - expected).abs() < 0.0001, "{axis:?}: {between}");
+        assert_eq!(extent(&runtime, axis), 100.);
         reveal(&runtime, 0., 300., Duration::ZERO);
+        assert!(pump(&mut runtime, now, 2732));
+        assert_eq!(extent(&runtime, axis), 100.);
+        assert!(pump(&mut runtime, now, 2932));
+        let between = extent(&runtime, axis);
+        assert!((between - 105.).abs() < 0.001, "{axis:?}: {between}");
         pump(&mut runtime, now, 3032);
         pump(&mut runtime, now, 3048);
         assert_eq!(extent(&runtime, axis), 150.);
@@ -222,7 +225,20 @@ fn programmatic_reversal_does_not_float_but_an_active_user_drag_does() {
         }
         pump(&mut runtime, now, 56);
         assert_eq!(controller.offset(), 4450.);
-        assert_eq!(extent(&runtime, axis), 125., "held drag: {axis:?}");
+        assert_eq!(extent(&runtime, axis), 100., "first held move: {axis:?}");
+        let moved = center + axis.offset(125., 0.);
+        let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Touch,
+            PRIMARY_POINTER_BUTTON,
+            moved,
+            PointerPhase::Move,
+            now + Duration::from_millis(72),
+        ));
+        pump(&mut runtime, now, 72);
+        assert_eq!(controller.offset(), 4350.);
+        assert_eq!(extent(&runtime, axis), 125., "second held move: {axis:?}");
         let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
             1,
             0,

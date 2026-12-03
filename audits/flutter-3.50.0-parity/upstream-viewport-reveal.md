@@ -311,12 +311,14 @@ verifies native descendant requests for four of the registrations:
   collapsed 100 px header to expand to 300 px without changing the 4500 px
   scroll offset. A requested rectangle starting at −1 is trimmed at the
   growth-leading edge, so it does not move the viewport.
-- A 3-second 100-to-150 px animation reaches its measured one-third
-  frame and then 150 px. A second request for 300 px cannot retarget it
-  while it is running. An unconfigured header does not expand.
+- A 3-second reveal at scroll offset 4500 retains the collapsed 100 px
+  at 1 s and 2.7 s, reaches 105 px at 2.9 s, and finishes at 150 px.
+  A second request for 300 px cannot retarget it while it is running.
+  An unconfigured header does not expand.
 - A 200 px cap or floor limits expansion, but never contracts a 250 px
   child. An idle programmatic jump to 3050 gives the natural 250 px
-  extent; a held user drag can float the header before its layout slot.
+  extent. From far beyond the header, the first held 25 px reversal
+  keeps the 100 px minimum; a further 100 px opens it to 125 px.
 - A request from a descendant with 10 px of padding inside a
   sliver-opacity wrapper expands the 100 px header to 150 px for a
   140 px descendant rectangle. It schedules a frame with no scroll move.
@@ -327,9 +329,16 @@ top-level persistent-header slot directly. Both axes expand from 100 to
 300 px at offset 4500, including a second request beginning at −1 px,
 without remounting the header or moving the position. Requests addressing
 a tile or an absent slot are rejected. Both pinned executions and the
-focused native replay passed. Two neighboring native assertions for
-intermediate animation and held-drag timing remain under comparison;
-they do not exercise this direct entry point.
+focused native replay passed.
+
+The authored timing probe checks both samples in each direction. Flutter
+starts the reveal tween from the full hidden distance (1500 px in this
+scene), not a value capped at the 300 px header extent. The cap caused
+Incular to show 135 px at 2.7 s, when Flutter still shows 100 px. A held
+user reversal, unlike an explicit reveal, starts from the fully hidden
+edge. Only the Flutter delegate-backed header uses the full distance;
+Incular's separate resizing and natural headers retain their policies.
+These timing probes do not add upstream registrations.
 
 ## Approximate clip query versus painted clip
 
