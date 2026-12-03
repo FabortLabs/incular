@@ -152,3 +152,16 @@ Its accessibility callback source remains the primary configuration,
 regardless of the last raw mouse button. The ordinary primary-only
 configuration allocates no additional callback storage. The authored
 test is separate from original test registration counts.
+
+### A lost raw tap releases its contact for the next touch
+
+The pinned mounted probe lets a long press defeat the first tap, ends
+that hold, then taps with a different pointer ID. Flutter dispatches the
+second tap normally. Incular previously left the first contact attached
+to the losing recognizer, which stopped receiving events at arena loss;
+the next unrelated touch was rejected.
+
+Raw tap cancellation now clears the retired press rather than waiting
+for an Up that will not be routed. A rejection for a different pointer
+does not cancel the live one. The authored test is not a new upstream
+registration.

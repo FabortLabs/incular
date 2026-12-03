@@ -2016,6 +2016,22 @@ impl GestureRecognizer for TapGestureRecognizer {
 
     fn cancel(&mut self) {
         self.0.cancel();
+        // A raw arena loser is no longer routed the eventual Up. Drop
+        // the old contact now so the next physical press can participate.
+        self.0.down = None;
+        self.0.down_buttons = None;
+    }
+
+    fn reject_pointer(&mut self, pointer: u64) {
+        self.cancel_pointer(pointer);
+    }
+
+    fn cancel_pointer(&mut self, pointer: u64) {
+        // A rejected second contact must not finish the first press.
+        // When Down is absent, cancellation can still retire a staged Up.
+        if self.0.down.is_none_or(|press| press.pointer == pointer) {
+            self.cancel();
+        }
     }
 
     fn enable_platform_view_claims(&mut self) {

@@ -194,3 +194,81 @@ fn raw_plain_tap_reports_down_at_default_acceptance_before_the_press_deadline() 
     );
     assert_eq!(events.borrow().as_slice(), ["down", "tap"]);
 }
+
+#[test]
+fn a_raw_tap_can_accept_a_new_pointer_after_losing_to_a_hold() {
+    let events = Trace::default();
+    let mut tree = mount(
+        detector()
+            .gesture(plain_tap(&events))
+            .gesture(hold(&events)),
+    );
+    let first = Instant::now();
+    pointer(&mut tree, first, PointerPhase::Down);
+    assert!(!tree.pump_gesture_timers(first + Duration::from_millis(500)));
+    assert_eq!(events.take(), ["down", "tap-cancel", "start"]);
+    pointer(
+        &mut tree,
+        first + Duration::from_millis(550),
+        PointerPhase::Up,
+    );
+    assert_eq!(events.take(), ["end"]);
+
+    for (phase, millis, buttons) in [(PointerPhase::Down, 600, 1), (PointerPhase::Up, 630, 0)] {
+        tree.dispatch_raw_pointer(RawPointerEvent::new(
+            8,
+            0,
+            PointerDeviceKind::Touch,
+            buttons,
+            Offset::new(30., 30.),
+            phase,
+            first + Duration::from_millis(millis),
+        ));
+    }
+    let actual = events.take();
+    assert_eq!(
+        actual.iter().filter(|event| **event == "tap").count(),
+        1,
+        "{actual:?}"
+    );
+    assert!(!actual.contains(&"start"));
+}
+
+#[test]
+fn a_rejected_second_pointer_cannot_cancel_the_active_raw_tap() {
+    use incular_gestures::{GestureAction, GestureDecision, GestureRecognizerFactory};
+
+    let events = Trace::default();
+    let mut tap = plain_tap(&events).create();
+    let time = Instant::now();
+    let pointer = |pointer, phase, buttons| {
+        RawPointerEvent::new(
+            pointer,
+            0,
+            PointerDeviceKind::Touch,
+            buttons,
+            Offset::new(30., 30.),
+            phase,
+            time,
+        )
+    };
+    assert_eq!(
+        tap.observe_raw(pointer(7, PointerPhase::Down, 1)),
+        GestureDecision::Pending
+    );
+    tap.dispatch(GestureAction::ArenaAccepted { pointer: 7 });
+    assert_eq!(events.borrow().as_slice(), ["down"]);
+
+    assert_eq!(
+        tap.observe_raw(pointer(8, PointerPhase::Down, 1)),
+        GestureDecision::Reject
+    );
+    tap.reject_pointer(8);
+    assert_eq!(events.borrow().as_slice(), ["down"]);
+
+    let GestureDecision::Accept(action) = tap.observe_raw(pointer(7, PointerPhase::Up, 0)) else {
+        panic!("the accepted pointer should still deliver its tap");
+    };
+    tap.dispatch(action);
+    assert_eq!(events.borrow().as_slice(), ["down", "tap"]);
+}

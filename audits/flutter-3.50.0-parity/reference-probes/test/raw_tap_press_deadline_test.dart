@@ -69,4 +69,22 @@ void main() {
       expect(events, ['down', 'tap']);
     },
   );
+
+  testWidgets('a fresh touch taps after the previous touch lost to a hold', (
+    tester,
+  ) async {
+    final events = <String>[];
+    await tester.pumpWidget(detector(events, competing: true));
+    final at = tester.getCenter(find.byType(RawGestureDetector));
+    final first = await tester.startGesture(at, pointer: 7);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(events, ['down', 'cancel', 'hold']);
+    await first.up();
+    expect(events, ['down', 'cancel', 'hold', 'end']);
+    events.clear();
+
+    final second = await tester.startGesture(at, pointer: 8);
+    await second.up();
+    expect(events, ['down', 'tap']);
+  });
 }
