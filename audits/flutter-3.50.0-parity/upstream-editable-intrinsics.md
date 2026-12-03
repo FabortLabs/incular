@@ -61,3 +61,18 @@ does not suppress the retained editor's subsequent reflow.
 The original is marked partial: native tests now cover its minimum
 and maximum width and height, but not Dart's detached render object's
 diagnostic tree. The authored probe adds no original registration.
+
+## WidgetSpan content scales once around its logical child
+
+The pinned authored controller returns literal `test` followed by a
+WidgetSpan containing Ahem `one two`. At 1×, minimum / maximum / height
+are approximately 42 / 139 / 20; at 2× they are 84 / 277 / 40. The
+inline Text itself is 98 px wide in both layouts, but its painted
+width grows from 98 to 196. The 1 px caret gap is not scaled.
+
+The previous 2× native test expected 80 / 179, effectively omitting
+the placeholder's outer scale. The corrected fixture measures both
+scales, verifies the intrinsic query does no retained layout, and
+checks the actual child's unscaled render size and scaled world bounds.
+All 13 editable-span tests pass without a production change for this
+case. The authored probe adds no original registration credit.
