@@ -34,9 +34,11 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             let behavior = ambient_scroll_behavior(context, controller);
             // Flutter resolves the ambient horizontal direction first,
             // then applies the caller's reverse flag.
-            let rtl = *axis == Axis::Horizontal
-                && context.depend::<TextDirection>() == Some(TextDirection::Rtl);
             let mut resolved = behavior.resolve();
+            let rtl = (*axis == Axis::Horizontal || resolved.scrollbar)
+                && context.depend::<TextDirection>() == Some(TextDirection::Rtl);
+            resolved.vertical_scrollbar_on_left =
+                resolved.scrollbar && *axis == Axis::Vertical && rtl;
             if let Some(dismiss) = keyboard_dismiss {
                 resolved.keyboard_dismiss = *dismiss;
             }
@@ -56,7 +58,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                         .map(|scope| Rc::new(scope.child((**id).clone())))
                 }),
                 axis: *axis,
-                reverse: *reverse ^ rtl,
+                reverse: *reverse ^ (*axis == Axis::Horizontal && rtl),
                 physics,
                 clip_behavior: *clip_behavior,
                 drag_start_behavior: *drag_start_behavior,
@@ -202,6 +204,9 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 SliverKeyboardDismissal::Explicit(policy) => policy,
             };
             let text_direction = context.depend::<TextDirection>();
+            resolved.vertical_scrollbar_on_left = resolved.scrollbar
+                && config.axis == Axis::Vertical
+                && text_direction == Some(TextDirection::Rtl);
             let (safe_insets, media_axis_padding) = if config.media_axis_padding
                 == MediaAxisPadding::Disabled
             {

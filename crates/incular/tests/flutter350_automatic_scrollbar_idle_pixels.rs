@@ -31,9 +31,13 @@ fn desktop_automatic_scrollbar_paints_no_ink_before_scrolling() {
     let view = CustomScrollView::new([sliver]).controller(scroll.clone());
     let desktop = ScrollConfiguration::new(view)
         .behavior(ScrollBehavior::new().platform(TargetPlatform::Linux));
-    let mut runtime =
-        Runtime::new(RepaintBoundary::new(Directionality::new(TextDirection::Ltr, desktop)).into())
-            .unwrap();
+    let build = |direction| {
+        Widget::from(RepaintBoundary::new(Directionality::new(
+            direction,
+            desktop.clone(),
+        )))
+    };
+    let mut runtime = Runtime::new(build(TextDirection::Ltr)).unwrap();
     let origin = Instant::now();
     let mut sample = |runtime: &mut Runtime, ms| {
         runtime
@@ -66,16 +70,24 @@ fn desktop_automatic_scrollbar_paints_no_ink_before_scrolling() {
     }
     assert!(scroll.jump_to(20.));
     sample(&mut runtime, 717);
-    let active = sample(&mut runtime, 1117);
-    for (i, pixel) in active.chunks_exact(4).enumerate() {
-        let (x, y) = (i % 80, i / 80);
-        let expected = match (x, y) {
-            (74..=79, 4..=22) => [228, 75, 75, 255],
-            (74..=79, 23) => [250, 15, 15, 255],
-            _ => [255, 0, 0, 255],
-        };
-        assert_eq!(pixel, expected, "square thumb at ({x}, {y})");
-    }
+    let assert_thumb = |active: Vec<u8>, left| {
+        for (i, pixel) in active.chunks_exact(4).enumerate() {
+            let (x, y) = (i % 80, i / 80);
+            let in_thumb = if left { x < 6 } else { x >= 74 };
+            let expected = match (in_thumb, y) {
+                (true, 4..=22) => [228, 75, 75, 255],
+                (true, 23) => [250, 15, 15, 255],
+                _ => [255, 0, 0, 255],
+            };
+            assert_eq!(pixel, expected, "square thumb left={left} at ({x}, {y})");
+        }
+    };
+    assert_thumb(sample(&mut runtime, 1117), false);
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, build(TextDirection::Rtl))
+        .unwrap();
+    assert_thumb(sample(&mut runtime, 1118), true);
     assert_eq!(scroll.offset(), 20.);
     assert_eq!(changed(&sample(&mut runtime, 3517)), 0);
 }

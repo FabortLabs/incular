@@ -95,3 +95,21 @@ edge, and the tested idle and post-fade frames stay plain red.
 Explicit radius and track-style painting remain separate and still
 pass their required Vulkan checks. The pinned probe and 59 selected
 Rust input, fade, and wgpu tests passed. This probe is authored.
+
+### Moving the automatic bar on a live direction change
+
+Changing a mounted vertical viewport from LTR to RTL moves Flutter's
+visible desktop thumb from the physical right edge to the left. This
+keeps its measured y position, the same scroll position, and the same
+viewport element. The old native right-edge assumption left x=0
+unpainted after the change.
+
+The lowered scrollbar policy now follows the inherited direction.
+The active paint and pointer geometry share the selected edge; the
+larger hit region moves with it. A horizontal scrollbar stays on the
+bottom, independently of its main-axis reversal.
+
+The pinned probe and required Vulkan readback match every active
+pixel after the flip. Both native box and sliver viewports retain the
+same keyed element; a touch on the previous edge no longer owns the
+drag, and a touch on the new thumb does. All 60 focused tests passed.

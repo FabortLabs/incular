@@ -13,35 +13,35 @@ void main() {
     final boundary = GlobalKey();
     final scroll = ScrollController();
     addTearDown(scroll.dispose);
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: RepaintBoundary(
-            key: boundary,
-            child: SizedBox(
-              width: 80,
-              height: 96,
-              child: ScrollConfiguration(
-                behavior: const ScrollBehavior(),
-                child: CustomScrollView(
-                  controller: scroll,
-                  slivers: const [
-                    SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: 480,
-                        child: ColoredBox(color: Color(0xffff0000)),
-                      ),
+    Widget view(TextDirection direction) => Directionality(
+      textDirection: direction,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: RepaintBoundary(
+          key: boundary,
+          child: SizedBox(
+            width: 80,
+            height: 96,
+            child: ScrollConfiguration(
+              behavior: const ScrollBehavior(),
+              child: CustomScrollView(
+                controller: scroll,
+                slivers: const [
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 480,
+                      child: ColoredBox(color: Color(0xffff0000)),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
         ),
       ),
     );
+    await tester.pumpWidget(view(TextDirection.ltr));
+    final mounted = find.byType(CustomScrollView).evaluate().single;
     Future<ByteData> capturePixels() async {
       final render =
           boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -80,22 +80,31 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(scroll.offset, 20);
-    final active = await capturePixels();
-    for (var y = 0; y < 96; y++) {
-      for (var x = 0; x < 80; x++) {
-        final expected = x >= 74 && y >= 4 && y < 23
-            ? 0xe44b4bff
-            : x >= 74 && y == 23
-            ? 0xfa0f0fff
-            : 0xff0000ff;
-        final pixel = active.getUint32((y * 80 + x) * 4);
-        if (pixel != expected) {
-          fail(
-            'at ($x, $y): ${pixel.toRadixString(16)} != ${expected.toRadixString(16)}',
-          );
+    Future<void> expectThumb({required bool left}) async {
+      final active = await capturePixels();
+      for (var y = 0; y < 96; y++) {
+        for (var x = 0; x < 80; x++) {
+          final inThumb = left ? x < 6 : x >= 74;
+          final expected = inThumb && y >= 4 && y < 23
+              ? 0xe44b4bff
+              : inThumb && y == 23
+              ? 0xfa0f0fff
+              : 0xff0000ff;
+          final pixel = active.getUint32((y * 80 + x) * 4);
+          if (pixel != expected) {
+            fail(
+              'at ($x, $y): ${pixel.toRadixString(16)} != ${expected.toRadixString(16)}',
+            );
+          }
         }
       }
     }
+
+    await expectThumb(left: false);
+    await tester.pumpWidget(view(TextDirection.rtl));
+    expect(find.byType(CustomScrollView).evaluate().single, same(mounted));
+    expect(scroll.offset, 20);
+    await expectThumb(left: true);
     await tester.pump(const Duration(seconds: 2));
     await tester.pump(const Duration(milliseconds: 400));
     expect(await changedPixels(), 0);

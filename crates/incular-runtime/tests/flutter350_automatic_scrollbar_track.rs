@@ -112,3 +112,72 @@ fn automatic_track_motion_or_cancel_does_not_restart_an_accepted_page() {
         assert_eq!(scene.controller.offset(), 500.);
     }
 }
+
+#[test]
+fn a_live_direction_change_moves_the_thumb_and_its_pointer_owner() {
+    use incular_widgets::{CustomScrollView, Sliver, SliverToBoxAdapter};
+
+    for use_sliver in [false, true] {
+        let controller = ScrollController::new();
+        let child = || Widget::box_(Size::new(80., 480.), Color::WHITE);
+        let view = if use_sliver {
+            Widget::from(
+                CustomScrollView::new([
+                    Box::new(SliverToBoxAdapter::new(child())) as Box<dyn Sliver>
+                ])
+                .controller(controller.clone()),
+            )
+        } else {
+            Widget::from(SingleChildScrollView::new(child()).controller(controller.clone()))
+        }
+        .with_key("viewport");
+        let build = |direction| {
+            Directionality::new(
+                direction,
+                ScrollConfiguration::new(view.clone())
+                    .behavior(ScrollBehavior::new().platform(TargetPlatform::Linux)),
+            )
+            .into()
+        };
+        let mut runtime = Runtime::new(build(TextDirection::Ltr)).unwrap();
+        let size = Constraints::tight(Size::new(80., 96.));
+        let origin = Instant::now();
+        runtime.run_frame_at(size, origin).unwrap();
+        assert!(controller.jump_to(20.));
+        runtime
+            .run_frame_at(size, origin + Duration::from_millis(1))
+            .unwrap();
+        runtime
+            .run_frame_at(size, origin + Duration::from_millis(401))
+            .unwrap();
+        let id = runtime.tree().element_with_key(&"viewport".into()).unwrap();
+
+        let root = runtime.tree().root().unwrap();
+        runtime
+            .schedule_update(root, build(TextDirection::Rtl))
+            .unwrap();
+        runtime
+            .run_frame_at(size, origin + Duration::from_millis(402))
+            .unwrap();
+        assert_eq!(
+            runtime.tree().element_with_key(&"viewport".into()),
+            Some(id)
+        );
+        assert_eq!(controller.offset(), 20.);
+
+        let pointer = |runtime: &mut Runtime, phase, x, y| {
+            runtime.tree_mut().automatic_scrollbar_pointer_with_kind(
+                phase,
+                Offset::new(x, y),
+                PointerDeviceKind::Touch,
+            )
+        };
+        assert!(!pointer(&mut runtime, PointerPhase::Down, 77., 12.));
+        assert!(pointer(&mut runtime, PointerPhase::Down, 3., 12.));
+        assert!(runtime.tree().scrollbar_drag_diagnostics().active);
+        assert!(pointer(&mut runtime, PointerPhase::Move, 3., 22.));
+        assert!(controller.offset() > 20.);
+        assert!(pointer(&mut runtime, PointerPhase::Up, 3., 22.));
+        assert!(!runtime.tree().scrollbar_drag_diagnostics().active);
+    }
+}

@@ -3528,6 +3528,10 @@ impl WidgetTree {
         // gives horizontal scroll views none.
         geometry.visible &= behavior.scrollbar
             && (axis == incular_config::Axis::Vertical || behavior.horizontal_scrollbar);
+        if behavior.vertical_scrollbar_on_left {
+            geometry.track.origin.x = 0.;
+            geometry.thumb.origin.x = 0.;
+        }
         Some((controller, geometry))
     }
     pub(super) fn scrollbar_local_point(
