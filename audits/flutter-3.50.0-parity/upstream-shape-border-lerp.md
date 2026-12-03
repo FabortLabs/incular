@@ -28,6 +28,26 @@ partial because Dart's assertions check object identity of
 individual sides; Rust stores these small border-side values by copy.
 All 17 focused border, shape interpolation and paint tests passed.
 
+## Same-family dynamic interpolation
+
+Distinct `LinearBorder`, `BeveledRectangleBorder`, and
+`ContinuousRectangleBorder` values used to select an endpoint through
+the dynamic APIs even though concrete interpolation worked. A 2-pixel
+top line moving toward a 6-pixel bottom line now draws a 75-pixel top
+and 25-pixel bottom, each 3 pixels thick, at the original quarter step
+or the corresponding reversed step. The pinned probe checks the painted
+segments and the untouched area. Native typed and general dispatch, and
+the direct forward hook, emit exactly the two expected edge rectangles.
+Actual Vulkan/wgpu readback of the mounted decoration at 2× matches all
+48,000 pixels across both directions, with no extra painted line.
+
+Beveled and continuous outlines preserve the intermediate directional
+radius and stroke. Their decorations now ask for inherited direction;
+the same retained decoration paints the expected paths in LTR, RTL and
+back in LTR. Missing endpoints still scale, and unsupported mixed families
+still select the endpoint. Both pinned probes and all 37 focused native
+widget tests passed. These authored regressions add no registration credit.
+
 ## Circle and star contour interpolation
 
 The authored `star_circle_morph_test.dart` compared a 5.5-point star

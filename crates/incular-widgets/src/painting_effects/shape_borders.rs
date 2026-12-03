@@ -271,6 +271,36 @@ macro_rules! outlined_projection {
     };
 }
 
+// Preserve directional radius geometry until the interpolated border is
+// painted. The value is shared with the concrete border's Lerp implementation.
+macro_rules! interpolate_radius_family {
+    ($border:ident, $family:ident) => {
+        fn lerp_from(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
+            let Some(other) = other else {
+                return self.scaled(t);
+            };
+            let ShapeBorderValue::$family(side, radius) = other.equality_value()? else {
+                return None;
+            };
+            let from = $border::new(side, radius);
+            let to = $border::new(self.side, self.border_radius.into());
+            Some(Rc::new(incular_core::Lerp::lerp(&from, &to, t)))
+        }
+
+        fn lerp_to(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
+            let Some(other) = other else {
+                return self.scaled(1. - t);
+            };
+            let ShapeBorderValue::$family(side, radius) = other.equality_value()? else {
+                return None;
+            };
+            let from = $border::new(self.side, self.border_radius.into());
+            let to = $border::new(side, radius);
+            Some(Rc::new(incular_core::Lerp::lerp(&from, &to, t)))
+        }
+    };
+}
+
 /// Incompatible shape borders layered from outside to inside, like Flutter's
 /// compound shape border. Every inner border is inset by its outer neighbors.
 #[derive(Clone)]
@@ -1387,9 +1417,14 @@ impl<R: Copy + Into<BorderRadiusGeometry>> OutlinedBorder for BeveledRectangleBo
 
 impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for BeveledRectangleBorder<R> {
     outlined_projection!();
+    interpolate_radius_family!(BeveledRectangleBorder, Beveled);
 
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Beveled(self.side, self.border_radius.into()))
+    }
+
+    fn needs_text_direction(&self) -> bool {
+        !matches!(self.border_radius.into(), BorderRadiusGeometry::Physical(_))
     }
 
     fn scaled(&self, factor: f32) -> Option<Rc<dyn ShapeBorder>> {
@@ -2404,9 +2439,14 @@ impl<R: Copy + Into<BorderRadiusGeometry>> OutlinedBorder for ContinuousRectangl
 
 impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for ContinuousRectangleBorder<R> {
     outlined_projection!();
+    interpolate_radius_family!(ContinuousRectangleBorder, Continuous);
 
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Continuous(self.side, self.border_radius.into()))
+    }
+
+    fn needs_text_direction(&self) -> bool {
+        !matches!(self.border_radius.into(), BorderRadiusGeometry::Physical(_))
     }
 
     fn scaled(&self, factor: f32) -> Option<Rc<dyn ShapeBorder>> {
@@ -2731,6 +2771,26 @@ impl OutlinedBorder for LinearBorder {
 
 impl ShapeBorder for LinearBorder {
     outlined_projection!();
+
+    fn lerp_from(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
+        let Some(other) = other else {
+            return self.scaled(t);
+        };
+        let ShapeBorderValue::Linear(from) = other.equality_value()? else {
+            return None;
+        };
+        Some(Rc::new(incular_core::Lerp::lerp(&from, self, t)))
+    }
+
+    fn lerp_to(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
+        let Some(other) = other else {
+            return self.scaled(1. - t);
+        };
+        let ShapeBorderValue::Linear(to) = other.equality_value()? else {
+            return None;
+        };
+        Some(Rc::new(incular_core::Lerp::lerp(self, &to, t)))
+    }
 
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Linear(*self))
