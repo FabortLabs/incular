@@ -1,5 +1,7 @@
 use super::prelude::*;
 use super::*;
+#[cfg(incular_d3d11)]
+use crate::d3d11 as wgpu;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ClipRect {
@@ -30,6 +32,8 @@ pub(crate) enum ClipState {
     Empty,
 }
 impl ClipState {
+    /// Soft clips exist only on wgpu backends; D3D11 clips by stencil.
+    #[cfg(not(incular_d3d11))]
     pub(crate) fn soft_index(self) -> u32 {
         match self {
             Self::Rect(rect)

@@ -7,6 +7,8 @@
 #[cfg(not(incular_d3d11))]
 use super::effects::EffectPasses;
 use super::*;
+#[cfg(incular_d3d11)]
+use crate::d3d11 as wgpu;
 
 impl WgpuRenderer {
     /// Lowers a matrix filter group to the `Filtered` composite of its
