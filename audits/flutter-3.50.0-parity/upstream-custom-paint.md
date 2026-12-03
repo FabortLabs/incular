@@ -209,3 +209,21 @@ native checks passed, including the no-repaint assertion. The single
 painter path is unchanged. This comparison does not cover simultaneous
 loss of both builders or change the partial status of the two originals'
 Flutter-specific getter-count assertions.
+
+## Accessibility boundary changes retain an active editor
+
+The pinned authored editor fixture tests a background painter alone and
+a background painter with a second foreground painter. The painter starts
+without regions, adds a labeled region, removes it, then supplies a
+different label. Flutter keeps the unkeyed editor element, render
+object, bounds, focus, selection, and text-input connection throughout.
+A real Backspace deletes the selected middle of “draft” to produce “dft”.
+
+On the previous native build, adding the first region remounted the
+active editor in both configurations. The native stack now owns its
+conditional semantics annotation directly; private slot keys preserve
+the unkeyed child when generated siblings appear or leave. The paired
+owner stays mounted and discards inactive region data so the old label
+cannot return when the boundary is enabled again. Both pinned probes and
+all 53 focused native checks passed. This regression does
+not change the upstream registration count.

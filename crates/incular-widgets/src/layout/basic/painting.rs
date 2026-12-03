@@ -7,7 +7,7 @@ use std::{
 };
 
 use incular_config::{Clip, StackFit};
-use incular_core::{Color, Offset, Size, finite_non_negative};
+use incular_core::{Color, Offset, Size, ValueKey, finite_non_negative};
 use incular_rendering::{Canvas, DisplayList, Path, PictureCacheHints, Stroke};
 use typed_builder::TypedBuilder;
 
@@ -207,6 +207,16 @@ impl CustomPaint {
     }
 }
 
+// The child keeps its own key, if any. Private keys keep optional paint
+// and semantics siblings from shifting an unkeyed child's retained slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CustomPaintSlot {
+    Background,
+    BackgroundRegions,
+    Foreground,
+    ForegroundRegions,
+}
+
 impl From<CustomPaint> for Widget {
     fn from(value: CustomPaint) -> Self {
         let background_semantics = value
@@ -217,13 +227,20 @@ impl From<CustomPaint> for Widget {
             .foreground_painter
             .as_ref()
             .filter(|painter| painter.semantics_builder().is_some());
+        let has_regions = background_semantics.is_some() || foreground_semantics.is_some();
         if let (Some(background), Some(foreground)) = (&value.painter, &value.foreground_painter)
-            && (background_semantics.is_some() || foreground_semantics.is_some())
+            && (has_regions || value.child.is_some())
         {
             let painters = [background.clone(), foreground.clone()];
             return Widget::mount_scoped_builder(
                 |_| SharedPainterRegions::default(),
                 move |state, _| {
+                    // Keep the same outer owner when the first or last
+                    // callback changes, with no region slots when empty.
+                    if !has_regions {
+                        state.0.borrow_mut().take();
+                        return value.clone().with_painter_regions(None, None);
+                    }
                     let [background, foreground] = std::array::from_fn(|slot| {
                         let state = state.clone();
                         let painters = painters.clone();
@@ -285,14 +302,21 @@ impl CustomPaint {
             } else {
                 display_list.set_picture_cache_hints(PictureCacheHints::NONE);
             }
-            Positioned::fill(Widget::from_kind(WidgetKind::CustomPaint {
-                size: None,
-                display_list,
-                tight_bounds: None,
-                painter,
-                foreground,
-            }))
-            .into()
+            let slot = if foreground {
+                CustomPaintSlot::Foreground
+            } else {
+                CustomPaintSlot::Background
+            };
+            Widget::from(Positioned::fill(Widget::from_kind(
+                WidgetKind::CustomPaint {
+                    size: None,
+                    display_list,
+                    tight_bounds: None,
+                    painter,
+                    foreground,
+                },
+            )))
+            .with_key(ValueKey::new(slot))
         };
         let has_child = child.is_some();
         // RenderCustomPaint introduces one accessibility boundary only when
@@ -302,23 +326,37 @@ impl CustomPaint {
         if painter.is_some() || !display_list.is_empty() {
             children.push(layer(painter, display_list, false));
         }
-        children.extend(background_semantics);
+        children
+            .extend(background_semantics.map(|regions| {
+                regions.with_key(ValueKey::new(CustomPaintSlot::BackgroundRegions))
+            }));
         children.extend(child);
         if let Some(foreground) = foreground_painter {
             children.push(layer(Some(foreground), DisplayList::default(), true));
         }
-        children.extend(foreground_semantics);
+        children
+            .extend(foreground_semantics.map(|regions| {
+                regions.with_key(ValueKey::new(CustomPaintSlot::ForegroundRegions))
+            }));
         let stack: Widget = Stack::new(children)
             .fit(StackFit::Passthrough)
             .clip_behavior(Clip::None)
             .into();
         let stack = if has_region_boundary {
-            Widget::from(
-                crate::Semantics::new(stack)
-                    .container(true)
-                    .explicit_child_nodes(true),
-            )
-            .with_semantic_child_order()
+            use incular_semantics::{SemanticRole, SemanticState};
+            // The retained stack owns the annotation. Adding or removing
+            // the boundary must not wrap or replace the child's element.
+            stack
+                .semantics(
+                    crate::ExplicitSemantics::new(SemanticRole::GenericContainer).state(
+                        SemanticState {
+                            container: true,
+                            explicit_child_nodes: true,
+                            ..Default::default()
+                        },
+                    ),
+                )
+                .with_semantic_child_order()
         } else {
             stack
         };
