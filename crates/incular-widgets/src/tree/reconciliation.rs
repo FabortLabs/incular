@@ -4939,6 +4939,14 @@ fn direction_need(kind: &WidgetKind) -> Option<DirectionNeed> {
         CrossAxisAlignment, MainAxisAlignment, WrapAlignment, WrapCrossAlignment,
     };
     match kind {
+        WidgetKind::Decorated {
+            hit_decoration: Some(DecorationHitGeometry::Box(decoration)),
+            ..
+        } => decoration.direction_requirement(false).map(|requirement| DirectionNeed {
+            widget: requirement.widget,
+            reason: requirement.reason,
+            always: true,
+        }),
         WidgetKind::LayoutBuilder {
             direction_requirement: Some(requirement),
             ..

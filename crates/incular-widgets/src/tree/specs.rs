@@ -773,8 +773,15 @@ pub(crate) enum DecorationHitGeometry {
 }
 
 impl DecorationHitGeometry {
-    pub(crate) fn hit_test(&self, size: Size, position: Offset) -> bool {
+    pub(crate) fn hit_test(
+        &self,
+        size: Size,
+        position: Offset,
+        direction: impl FnOnce() -> Option<TextDirection>,
+    ) -> bool {
         match self {
+            Self::Box(decoration) if decoration.directional_border_radius.is_some() => decoration
+                .hit_test_for_direction(size, position, direction().unwrap_or(TextDirection::Ltr)),
             Self::Box(decoration) => decoration.hit_test(size, position),
             Self::Shape { border, direction } => border.hit_test(
                 Rect::from_origin_size(Offset::ZERO, size),
@@ -827,6 +834,7 @@ pub(crate) enum WidgetKind {
         background: Option<Brush>,
         border: Option<Border>,
         radius: CornerRadii,
+        resolve_paint_radius: bool,
         paint_position: crate::DecorationPosition,
         hit_decoration: Option<DecorationHitGeometry>,
         child: Option<Widget>,

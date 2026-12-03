@@ -745,6 +745,7 @@ impl Widget {
                 background,
                 border,
                 radius,
+                resolve_paint_radius: false,
                 paint_position: crate::DecorationPosition::Background,
                 hit_decoration,
                 child,

@@ -194,14 +194,13 @@ impl BoxDecoration {
     }
 
     fn has_elliptical_corners(&self) -> bool {
+        let elliptical = |direction| {
+            self.effective_radius(direction)
+                .is_some_and(BorderRadius::has_elliptical_corners)
+        };
         self.shape == BoxShape::Rectangle
-            && self
-                .effective_radius(TextDirection::Ltr)
-                .is_some_and(|radius| {
-                    clockwise_radii(radius)
-                        .iter()
-                        .any(|radius| radius.x != radius.y)
-                })
+            && (elliptical(TextDirection::Ltr)
+                || self.directional_border_radius.is_some() && elliptical(TextDirection::Rtl))
     }
 
     /// Clip the child, not the container's foreground, background, or shadow.

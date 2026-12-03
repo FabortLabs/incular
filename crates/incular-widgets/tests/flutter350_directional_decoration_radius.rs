@@ -158,3 +158,29 @@ fn interpolation_keeps_physical_and_directional_radius_components_until_resoluti
         assert!(resolved.directional_border_radius.is_none());
     }
 }
+
+#[test]
+fn childless_directional_hit_geometry_does_not_keep_the_old_corner_after_a_direction_flip() {
+    let decorated = Widget::from(DecoratedBox::empty().decoration(decoration())).with_key("box");
+    let mut tree = WidgetTree::new();
+    assert!(tree.mount(decorated.clone()).is_err());
+    let scene = |direction| Directionality::new(direction, decorated.clone()).into();
+    let root = tree.mount(scene(TextDirection::Ltr)).unwrap();
+    tree.layout(Constraints::tight(SIZE)).unwrap();
+    let element = tree.element_with_key(&"box".into()).unwrap();
+    let render = tree.render_id(element).unwrap();
+    let left = Offset::new(10., 10.);
+    let right = Offset::new(990., 10.);
+    for (direction, excluded, included) in [
+        (TextDirection::Ltr, left, right),
+        (TextDirection::Rtl, right, left),
+    ] {
+        tree.update(root, scene(direction)).unwrap();
+        tree.layout(Constraints::tight(SIZE)).unwrap();
+        check_fill(&tree.paint(), direction);
+        assert_eq!(tree.element_with_key(&"box".into()), Some(element));
+        assert_eq!(tree.render_id(element), Some(render));
+        assert_eq!(tree.hit_test(excluded), None);
+        assert_eq!(tree.hit_test(included), Some(render));
+    }
+}

@@ -341,20 +341,42 @@ fn check_position_with_shapes(shapes: [incular_widgets::BoxShape; 3]) {
 
 #[test]
 fn switching_a_circle_decoration_keeps_a_tapped_editor_focused() {
-    check_editor_focus_across_painters([incular_widgets::BoxShape::Circle; 3]);
+    use incular_widgets::BoxShape::Circle;
+    check_editor_focus_across_painters([Circle; 3].map(editor_decoration));
 }
 
 #[test]
 fn moving_between_compact_and_layered_decoration_keeps_the_editor_focused() {
     use incular_widgets::BoxShape::{Circle, Rectangle};
-    check_editor_focus_across_painters([Rectangle, Circle, Rectangle]);
+    check_editor_focus_across_painters([Rectangle, Circle, Rectangle].map(editor_decoration));
 }
 
-fn check_editor_focus_across_painters(shapes: [incular_widgets::BoxShape; 3]) {
+#[test]
+fn moving_between_physical_and_directional_decoration_keeps_the_editor_focused() {
+    use incular_widgets::{BorderRadiusDirectional, BoxShape::Rectangle, Radius};
+    let plain = editor_decoration(Rectangle);
+    let directional = plain
+        .clone()
+        .directional_border_radius(BorderRadiusDirectional {
+            top_start: Radius::circular(16.),
+            ..BorderRadiusDirectional::ZERO
+        });
+    check_editor_focus_across_painters([plain.clone(), directional, plain]);
+}
+
+fn editor_decoration(shape: incular_widgets::BoxShape) -> BoxDecoration {
+    BoxDecoration::new()
+        .color(Color::rgba(255, 0, 0, 128))
+        .shape(shape)
+}
+
+fn check_editor_focus_across_painters(decorations: [BoxDecoration; 3]) {
     use incular_core::{InputEvent, Offset, PointerPhase};
     use incular_platform::{PlatformEvent, TextInputState};
     use incular_text::TextEditingController;
-    use incular_widgets::{DecorationPosition, EditableText, FocusNode, TextDirection};
+    use incular_widgets::{
+        DecorationPosition, Directionality, EditableText, FocusNode, TextDirection,
+    };
 
     let controller = TextEditingController::with_text("a");
     let focus = FocusNode::new();
@@ -365,19 +387,19 @@ fn check_editor_focus_across_painters(shapes: [incular_widgets::BoxShape; 3]) {
             .focus_node(focus.clone()),
     )
     .with_key(CHILD);
-    let scene = |shape, position| {
-        Widget::from(
-            DecoratedBox::new(editor.clone())
-                .decoration(
-                    BoxDecoration::new()
-                        .color(Color::rgba(255, 0, 0, 128))
-                        .shape(shape),
-                )
-                .position(position),
-        )
-        .with_key(PARENT)
+    let scene = |decoration, position| {
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            Widget::from(
+                DecoratedBox::new(editor.clone())
+                    .decoration(decoration)
+                    .position(position),
+            )
+            .with_key(PARENT),
+        ))
     };
-    let mut runtime = Runtime::new(scene(shapes[0], DecorationPosition::Background)).unwrap();
+    let [initial, second, third] = decorations;
+    let mut runtime = Runtime::new(scene(initial, DecorationPosition::Background)).unwrap();
     let viewport = Constraints::tight(Size::new(180., 40.));
     runtime.run_frame(viewport).unwrap();
     let root = runtime.tree().root().unwrap();
@@ -393,12 +415,12 @@ fn check_editor_focus_across_painters(shapes: [incular_widgets::BoxShape; 3]) {
     runtime.run_frame(viewport).unwrap();
     assert!(focus.has_primary_focus());
     assert_eq!(runtime.focused_element(), Some(child));
-    for (shape, position, text) in [
-        (shapes[1], DecorationPosition::Foreground, "ab"),
-        (shapes[2], DecorationPosition::Background, "abc"),
+    for (decoration, position, text) in [
+        (second, DecorationPosition::Foreground, "ab"),
+        (third, DecorationPosition::Background, "abc"),
     ] {
         runtime
-            .schedule_update(root, scene(shape, position))
+            .schedule_update(root, scene(decoration, position))
             .unwrap();
         runtime.run_frame(viewport).unwrap();
         assert!(focus.has_primary_focus());

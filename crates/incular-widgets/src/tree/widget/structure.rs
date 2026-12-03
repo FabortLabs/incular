@@ -1251,6 +1251,7 @@ impl PartialEq for WidgetKind {
                     background: b,
                     border: c,
                     radius: d,
+                    resolve_paint_radius: source_directional_radius,
                     child: e,
                     paint_child: source_painter,
                     paint_position: source_position,
@@ -1261,6 +1262,7 @@ impl PartialEq for WidgetKind {
                     background: g,
                     border: h,
                     radius: i,
+                    resolve_paint_radius: target_directional_radius,
                     child: j,
                     paint_child: target_painter,
                     paint_position: target_position,
@@ -1268,6 +1270,7 @@ impl PartialEq for WidgetKind {
                 },
             ) => {
                 a == f && b == g && c == h && d == i && e == j
+                    && source_directional_radius == target_directional_radius
                     && source_painter == target_painter
                     && source_position == target_position && source_hit == target_hit
             }

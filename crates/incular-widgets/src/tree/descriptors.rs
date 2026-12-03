@@ -817,7 +817,9 @@ impl DecoratedBox {
 impl From<DecoratedBox> for Widget {
     fn from(value: DecoratedBox) -> Self {
         if value.decoration.as_ref().is_some_and(|decoration| {
-            decoration.directional_border_radius.is_some() && !decoration.has_aligned_gradient()
+            decoration.directional_border_radius.is_some()
+                && decoration.needs_full_painter()
+                && !decoration.has_aligned_gradient()
         }) {
             return crate::Builder::new(move |context| {
                 let direction = context
@@ -867,6 +869,8 @@ impl From<DecoratedBox> for Widget {
             .radius
             .or_else(|| decoration?.border_radius.map(|radius| radius.to_corner_radii()))
             .unwrap_or(CornerRadii::ZERO);
+        let resolve_paint_radius = value.radius.is_none()
+            && decoration.is_some_and(|decoration| decoration.directional_border_radius.is_some());
         let mut widget = Widget::decorated_with_hit(
             value.size,
             background,
@@ -875,8 +879,13 @@ impl From<DecoratedBox> for Widget {
             value.child,
             value.decoration.map(Rc::new),
         );
-        if let WidgetKind::Decorated { paint_position, .. } = widget.kind_mut() {
+        if let WidgetKind::Decorated {
+            paint_position,
+            resolve_paint_radius: resolve,
+            ..
+        } = widget.kind_mut() {
             *paint_position = value.position;
+            *resolve = resolve_paint_radius;
         }
         widget
     }

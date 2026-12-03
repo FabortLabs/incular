@@ -96,3 +96,24 @@ the native `devtools` feature at compile time. The inspector now publishes
 the child only when present. A mounted test toggles absent → Text →
 absent and checks all three node-detail replies; all 15 focused DevTools
 checks passed. No upstream registration was added.
+
+## Switching to a direction-dependent rounded corner
+
+The authored Flutter probe changes a focused editor's rectangular
+decoration from square/background to a 16px top-start corner/foreground
+and back. It retains the same mounted editor and accepts both text
+updates. The pre-fix native test found a different live focus owner
+after the first switch, even though the external focus node still
+reported primary focus.
+
+Compact rounded decorations now resolve the corner in the existing
+render object, rather than inserting or removing a builder around the
+authored child. The direction used for hit testing comes from the same
+mounted scope. The childless control checks both top corners through an
+LTR → RTL change, the actual rounded paint command, and unchanged
+element and render IDs. Direction is still required where the corner
+cannot resolve without it. This authored comparison adds no original
+registration, and does not cover complex directional painter changes.
+
+All three pinned authored cases and 33 focused native cases passed,
+with the native inspector feature enabled.

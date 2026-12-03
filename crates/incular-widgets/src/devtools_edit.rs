@@ -209,10 +209,11 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
             let border = border.as_mut()?;
             set(&mut border.color, next)
         }
-        (WidgetKind::Decorated { radius, .. }, "radius") => set(
-            radius,
-            CornerRadii::uniform(non_negative(value)?.min(4096.)),
-        ),
+        (WidgetKind::Decorated { radius, resolve_paint_radius, .. }, "radius") => {
+            let next = CornerRadii::uniform(non_negative(value)?.min(4096.));
+            let changed = std::mem::take(resolve_paint_radius);
+            set(radius, next).map(|updated| changed || updated)
+        }
         (WidgetKind::Padding { padding, .. }, "padding") => {
             let DebugValue::Insets([left, top, right, bottom]) = value else {
                 return None;

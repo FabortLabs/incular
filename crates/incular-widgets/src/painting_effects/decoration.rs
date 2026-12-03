@@ -1972,7 +1972,7 @@ impl BoxDecoration {
         self
     }
 
-    pub(super) fn effective_radius(&self, direction: TextDirection) -> Option<BorderRadius> {
+    pub(crate) fn effective_radius(&self, direction: TextDirection) -> Option<BorderRadius> {
         let Some(logical) = &self.directional_border_radius else {
             return self.border_radius;
         };

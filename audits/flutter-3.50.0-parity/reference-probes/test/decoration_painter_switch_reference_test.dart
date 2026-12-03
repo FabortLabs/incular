@@ -3,63 +3,70 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets(
-    'a decoration shape change does not replace or blur a tapped editor',
-    (tester) async {
-      final focus = FocusNode();
-      final text = TextEditingController(text: 'a');
-      addTearDown(focus.dispose);
-      addTearDown(text.dispose);
-      const field = ValueKey<String>('editor');
+  for (final directional in [false, true]) {
+    testWidgets(
+      'a decoration change does not replace or blur a tapped editor (directional: $directional)',
+      (tester) async {
+        final focus = FocusNode();
+        final text = TextEditingController(text: 'a');
+        addTearDown(focus.dispose);
+        addTearDown(text.dispose);
+        const field = ValueKey<String>('editor');
 
-      Widget scene(BoxShape shape, DecorationPosition position) =>
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Center(
-              child: SizedBox(
-                width: 180,
-                height: 40,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0x80FF0000),
-                    shape: shape,
-                  ),
-                  position: position,
-                  child: EditableText(
-                    key: field,
-                    controller: text,
-                    focusNode: focus,
-                    style: const TextStyle(
-                      color: Color(0xFF000000),
-                      fontSize: 14,
+        Widget scene(bool alternate, DecorationPosition position) =>
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Center(
+                child: SizedBox(
+                  width: 180,
+                  height: 40,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0x80FF0000),
+                      shape: alternate && !directional
+                          ? BoxShape.circle
+                          : BoxShape.rectangle,
+                      borderRadius: alternate && directional
+                          ? const BorderRadiusDirectional.only(
+                              topStart: Radius.circular(16),
+                            )
+                          : null,
                     ),
-                    cursorColor: const Color(0xFF000000),
-                    backgroundCursorColor: const Color(0xFFFFFFFF),
+                    position: position,
+                    child: EditableText(
+                      key: field,
+                      controller: text,
+                      focusNode: focus,
+                      style: const TextStyle(
+                        color: Color(0xFF000000),
+                        fontSize: 14,
+                      ),
+                      cursorColor: const Color(0xFF000000),
+                      backgroundCursorColor: const Color(0xFFFFFFFF),
+                    ),
                   ),
                 ),
               ),
-            ),
-          );
-      await tester.pumpWidget(
-        scene(BoxShape.rectangle, DecorationPosition.background),
-      );
-      final element = tester.element(find.byKey(field));
-      await tester.tap(find.byKey(field));
-      await tester.pump();
-      expect(focus.hasPrimaryFocus, isTrue);
-      for (final (shape, position, next) in [
-        (BoxShape.circle, DecorationPosition.foreground, 'ab'),
-        (BoxShape.rectangle, DecorationPosition.background, 'abc'),
-      ]) {
-        await tester.pumpWidget(scene(shape, position));
-        expect(tester.element(find.byKey(field)), same(element));
-        expect(focus.hasPrimaryFocus, isTrue);
-        tester.testTextInput.enterText(next);
+            );
+        await tester.pumpWidget(scene(false, DecorationPosition.background));
+        final element = tester.element(find.byKey(field));
+        await tester.tap(find.byKey(field));
         await tester.pump();
-        expect(text.text, next);
-      }
-    },
-  );
+        expect(focus.hasPrimaryFocus, isTrue);
+        for (final (alternate, position, next) in [
+          (true, DecorationPosition.foreground, 'ab'),
+          (false, DecorationPosition.background, 'abc'),
+        ]) {
+          await tester.pumpWidget(scene(alternate, position));
+          expect(tester.element(find.byKey(field)), same(element));
+          expect(focus.hasPrimaryFocus, isTrue);
+          tester.testTextInput.enterText(next);
+          await tester.pump();
+          expect(text.text, next);
+        }
+      },
+    );
+  }
 
   testWidgets(
     'decoration does not contribute to dry or real content geometry',
