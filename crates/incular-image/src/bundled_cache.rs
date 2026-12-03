@@ -227,6 +227,19 @@ pub struct BundleImageCacheStatus {
     pub live: bool,
 }
 
+pub(crate) fn status_or_report(
+    status: Result<BundleImageCacheStatus, ImageError>,
+    report: impl FnOnce(ImageError),
+) -> Option<BundleImageCacheStatus> {
+    match status {
+        Ok(status) => Some(status),
+        Err(error) => {
+            report(error);
+            None
+        }
+    }
+}
+
 struct State {
     limits: ImageCacheLimits,
     pending: HashMap<BundleDecodeKey, Pending>,

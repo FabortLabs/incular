@@ -232,6 +232,19 @@ impl AssetImage {
         Ok(shared_bundle_image_cache().status_for_key(&key))
     }
 
+    /// Like [`Self::obtain_cache_status`], but directs key errors to the
+    /// supplied reporting hook and returns no status for a failed lookup.
+    pub async fn obtain_cache_status_on_error(
+        &self,
+        configuration: &ImageConfiguration,
+        report: impl FnOnce(ImageError),
+    ) -> Option<BundleImageCacheStatus> {
+        crate::bundled_cache::status_or_report(
+            self.obtain_cache_status(configuration).await,
+            report,
+        )
+    }
+
     fn obtain_key_from_bundle(
         &self,
         bundle: ImageAssetBundle,

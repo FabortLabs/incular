@@ -1192,6 +1192,11 @@ fn a_key_error_is_delivered_through_both_stream_and_cache_query_without_image_io
     let mut query = pin!(provider.obtain_cache_status(&config));
     let mut cx = Context::from_waker(Waker::noop());
     assert_eq!(query.as_mut().poll(&mut cx), Poll::Pending);
+    let reported = RefCell::new(Vec::new());
+    let mut reporting = pin!(provider.obtain_cache_status_on_error(&config, |error| {
+        reported.borrow_mut().push(error);
+    }));
+    assert_eq!(reporting.as_mut().poll(&mut cx), Poll::Pending);
     let stream = provider.resolve(&config);
     assert!(matches!(stream.state(), ImageLoadState::Loading(_)));
     let observed = Rc::new(RefCell::new(Vec::new()));
@@ -1204,7 +1209,7 @@ fn a_key_error_is_delivered_through_both_stream_and_cache_query_without_image_io
     assert_eq!(
         transport.pending(),
         1,
-        "both routes share the manifest request"
+        "all three routes share the manifest request"
     );
     transport.take("AssetManifest.bin")(Ok(Arc::from([0xff, 0xff])));
     let Poll::Ready(Err(error)) = query.as_mut().poll(&mut cx) else {
@@ -1213,6 +1218,8 @@ fn a_key_error_is_delivered_through_both_stream_and_cache_query_without_image_io
     assert!(
         matches!(&error, ImageError::Asset(AssetError::Parse { key, .. }) if key == "AssetManifest.bin")
     );
+    assert_eq!(reporting.as_mut().poll(&mut cx), Poll::Ready(None));
+    assert_eq!(reported.borrow().as_slice(), std::slice::from_ref(&error));
     finish_pending_streams();
     assert_eq!(stream.state(), ImageLoadState::Failed(error.clone()));
     assert_eq!(observed.borrow().as_slice(), &[error]);

@@ -169,6 +169,17 @@ impl<K: Clone + Eq + Hash + Send + Sync + 'static> ProviderImageCache<K> {
         self.core.status_for_decode_key(&Self::key(key.clone()))
     }
 
+    /// Resolves a provider key then checks the cache without starting a load
+    /// or changing eviction order. Key failures reach the caller's reporting
+    /// hook exactly once and yield no status.
+    pub async fn obtain_status_on_error(
+        &self,
+        key: impl Future<Output = Result<K, ImageError>>,
+        report: impl FnOnce(ImageError),
+    ) -> Option<BundleImageCacheStatus> {
+        status_or_report(key.await.map(|key| self.status(&key)), report)
+    }
+
     /// Evicts the current lookup entry, not the stream held by listeners.
     pub fn evict(&self, key: &K) -> bool {
         self.core.evict_decode_key(Self::key(key.clone()), true)

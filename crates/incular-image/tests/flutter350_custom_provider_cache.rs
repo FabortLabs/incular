@@ -230,3 +230,47 @@ fn dropping_a_loader_completion_reports_failure_instead_of_stranding_waiters() {
     assert!(cache.evict(&1));
     assert_eq!(cache.status(&1), BundleImageCacheStatus::default());
 }
+
+#[test]
+fn a_cache_only_query_reports_a_key_failure_and_does_not_touch_eviction_order() {
+    use std::{
+        future::Future,
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+
+    let cache = ProviderImageCache::<u64>::with_limits(ImageCacheLimits::new(2, 512));
+    let errors = RefCell::new(Vec::new());
+    let (key, ready) = futures_channel::oneshot::channel();
+    let mut status = pin!(cache.obtain_status_on_error(
+        async { ready.await.expect("the key lookup completes") },
+        |error| errors.borrow_mut().push(error),
+    ));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert_eq!(status.as_mut().poll(&mut cx), Poll::Pending);
+    assert!(errors.borrow().is_empty());
+    let failure = ImageError::Provider("failed to obtain application image key".into());
+    key.send(Err(failure.clone())).unwrap();
+    assert_eq!(status.as_mut().poll(&mut cx), Poll::Ready(None));
+    assert_eq!(errors.borrow().as_slice(), &[failure]);
+    assert_eq!(cache.retained(), (0, 0));
+
+    let _first = cache.resolve(1, |done| done(Ok(image(1))));
+    let _second = cache.resolve(2, |done| done(Ok(image(2))));
+    let mut warm = pin!(
+        cache.obtain_status_on_error(std::future::ready(Ok(1)), |_| {
+            panic!("a valid provider key cannot report a key error");
+        })
+    );
+    assert_eq!(
+        warm.as_mut().poll(&mut cx),
+        Poll::Ready(Some(BundleImageCacheStatus {
+            keep_alive: true,
+            ..BundleImageCacheStatus::default()
+        }))
+    );
+    let _third = cache.resolve(3, |done| done(Ok(image(3))));
+    assert!(!cache.status(&1).keep_alive);
+    assert!(cache.status(&2).keep_alive);
+    assert!(cache.status(&3).keep_alive);
+}
