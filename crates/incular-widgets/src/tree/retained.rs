@@ -711,7 +711,7 @@ impl WidgetTree {
                         overlay_inverse.map_or(CoreTransform::translation(rect.origin), |inverse| {
                             inverse.then(CoreTransform::translation(rect.origin))
                         }),
-                        slot.track_paint_matrix.then(|| {
+                        slot.public_layout_info_only.then(|| {
                             incular_core::Matrix4::from_affine(
                                 overlay_inverse.unwrap_or(CoreTransform::IDENTITY)
                                     .then(CoreTransform::translation(rect.origin)),
@@ -742,7 +742,7 @@ impl WidgetTree {
                         relative.transform_point(local_center(size)),
                         size,
                         relative,
-                        slot.track_paint_matrix.then(|| {
+                        slot.public_layout_info_only.then(|| {
                             let Some((host, _, _)) = measured_host else {
                                 return self.render_world_paint_matrix(render);
                             };

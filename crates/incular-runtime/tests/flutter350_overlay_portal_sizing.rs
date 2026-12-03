@@ -502,3 +502,117 @@ fn reparenting_a_live_portal_rebinds_to_the_second_measured_host() {
     tap(&mut runtime, at_b_resized);
     assert_eq!(downs.get(), 3);
 }
+
+#[test]
+fn moving_a_manual_overlay_moves_its_popup_without_rebuilding_local_layout() {
+    use incular_core::{Color, InputEvent, Matrix4, PointerPhase, Transform as Affine};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::{
+        Align, Alignment, GestureDetector, HitTestBehavior, Positioned, Stack, Transform,
+    };
+
+    const INK: Color = Color::rgba(24, 91, 38, 255);
+    let calls = Rc::new(Cell::new(0));
+    let taps = Rc::new(Cell::new(0));
+    let info = Rc::new(Cell::new(None));
+    let portal = OverlayPortal::new(SizedBox::square(10.))
+        .presentation(TransientPresentation::Overlay)
+        .show(true)
+        .overlay_child_layout_builder({
+            let (calls, taps, observed) = (calls.clone(), taps.clone(), info.clone());
+            move |_, layout| {
+                calls.set(calls.get() + 1);
+                observed.set(Some(layout));
+                let listener = GestureDetector::new(Widget::box_(Size::new(12., 10.), INK))
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap_down({
+                        let taps = taps.clone();
+                        move |_| taps.set(taps.get() + 1)
+                    });
+                Stack::new([Widget::from(
+                    Positioned::new(Widget::from(listener).with_key("moving popup"))
+                        .left(30.)
+                        .top(40.),
+                )])
+                .into()
+            }
+        });
+    let host = Overlay::wrap(Center::new(portal));
+    let stamp = Rc::new(Cell::new(0));
+    let translation = Rc::new(Cell::new(Offset::new(10., 20.)));
+    let child = Widget::stateful_builder(stamp.clone(), {
+        let translation = translation.clone();
+        let host = Widget::from(SizedBox::square(100.).child(host));
+        move |_| Transform::new(Affine::translation(translation.get()), host.clone()).into()
+    });
+    let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, child).into()).unwrap();
+    frame(&mut runtime);
+    let initial = info.get().unwrap();
+    assert_eq!(
+        initial.child_paint_transform,
+        Matrix4::translation(45., 45., 0.)
+    );
+    assert_eq!(
+        bounds(&runtime, "moving popup").unwrap().origin,
+        Offset::new(40., 60.)
+    );
+    let initial_count = calls.get();
+    let popup = runtime
+        .tree()
+        .element_with_key(&"moving popup".into())
+        .unwrap();
+
+    translation.set(Offset::new(70., 90.));
+    stamp.set(1);
+    let (paint, _) = runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    assert_eq!(
+        bounds(&runtime, "moving popup").unwrap().origin,
+        Offset::new(100., 130.)
+    );
+    assert_eq!(
+        runtime.tree().element_with_key(&"moving popup".into()),
+        Some(popup)
+    );
+    assert_eq!(calls.get(), initial_count);
+    assert_eq!(info.get(), Some(initial));
+    let mut transforms = vec![Affine::IDENTITY];
+    let mut drawn = Vec::new();
+    for command in paint.commands() {
+        match command {
+            PaintCommand::PushTransform { transform } => {
+                transforms.push(transforms.last().unwrap().then(*transform));
+            }
+            PaintCommand::PopTransform => {
+                transforms.pop();
+            }
+            PaintCommand::Rect { rect, color } if *color == INK => {
+                drawn.push(transforms.last().unwrap().transform_rect_bbox(*rect));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        drawn,
+        [Rect::from_origin_size(
+            Offset::new(100., 130.),
+            Size::new(12., 10.)
+        )]
+    );
+
+    for (at, expected) in [(Offset::new(42., 62.), 0), (Offset::new(102., 132.), 1)] {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: at,
+            });
+        }
+        assert_eq!(
+            taps.get(),
+            expected,
+            "at {at:?}, hit {:?}",
+            runtime.tree().hit_test(at)
+        );
+    }
+}

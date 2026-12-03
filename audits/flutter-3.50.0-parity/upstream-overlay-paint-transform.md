@@ -31,3 +31,26 @@ The public API has since consolidated this callback into
 `info.child_paint_transform`. The core geometry and Z-only
 invalidation checks are the same. Internal bounds-only callbacks
 still do not walk the full matrix chain.
+
+## Moving the measured overlay as a whole
+
+The pinned authored manual-overlay probe changes the host translation
+from (10,20) to (70,90) while the public anchor size, matrix and overlay
+size stay fixed in overlay coordinates. Flutter does not call the
+layout builder again. The same popup moves from (40,60) to (100,130);
+only the new location accepts the pointer.
+
+The native baseline rebuilt the popup once for a private host transform
+that the public builder cannot observe. It also rejected the new hit
+outside a transparent component builder's synthetic bounds. Now the
+placement data always follows the host, but the public layout call is
+invalidated only by its own input; private builders retain their broader
+geometry dependencies. Context-free component builders forward hits
+outside their synthetic box to the transformed child. Actual tight
+layout and pointer boundaries are still respected.
+
+The native test checks unchanged builder count and popup identity,
+actual first-frame paint at the new rect, and old/new hit positions.
+Four pinned authored and 30 focused native tests passed, including the
+tight-ancestor and transformHitTests controls. No original registration
+credit is added by this authored case.

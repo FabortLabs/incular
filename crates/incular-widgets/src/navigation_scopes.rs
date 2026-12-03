@@ -352,7 +352,7 @@ impl OverlayPortal {
             }
         });
         if let Some(slot) = &mut portal.layout_slot {
-            slot.track_paint_matrix = true;
+            slot.public_layout_info_only = true;
         }
         portal
     }

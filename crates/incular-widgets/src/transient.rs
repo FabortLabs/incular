@@ -616,16 +616,25 @@ pub(crate) struct OverlayLayoutSlot {
     pub info: Rc<std::cell::Cell<Option<OverlayLayoutGeometry>>>,
     pub revision: Rc<std::cell::Cell<u64>>,
     pub suspend_outside_viewport: bool,
-    pub track_paint_matrix: bool,
+    /// The public builder reads just layout info, including the full
+    /// child paint matrix. Private builders can read positioning state.
+    pub public_layout_info_only: bool,
 }
 
 impl OverlayLayoutSlot {
-    /// Stores `info`; returns whether it changed.
+    /// Store the current placement state and return whether the builder's
+    /// own input changed. A public builder cannot see view-space movement
+    /// when both the overlay and child moved together.
     pub(crate) fn publish(&self, info: OverlayLayoutGeometry) -> bool {
-        if self.info.get() == Some(info) {
+        if self.info.replace(Some(info)).is_some_and(|previous| {
+            if self.public_layout_info_only {
+                previous.info == info.info
+            } else {
+                previous == info
+            }
+        }) {
             return false;
         }
-        self.info.set(Some(info));
         self.revision.set(self.revision.get().wrapping_add(1));
         true
     }

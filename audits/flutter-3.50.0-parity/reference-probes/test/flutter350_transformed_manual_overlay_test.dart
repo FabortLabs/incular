@@ -104,4 +104,77 @@ void main() {
       expectDown(transformHitTests && !tightBeforeTransform);
     });
   }
+
+  testWidgets(
+    'moving a manual overlay moves its popup without rebuilding local layout',
+    (tester) async {
+      final controller = OverlayPortalController()..show();
+      final translation = ValueNotifier(const Offset(10, 20));
+      final observed = <OverlayChildLayoutInfo>[];
+      var taps = 0;
+      const key = ValueKey<String>('moving popup');
+      final entry = OverlayEntry(
+        builder: (_) => Center(
+          child: OverlayPortal.overlayChildLayoutBuilder(
+            controller: controller,
+            child: const SizedBox.square(dimension: 10),
+            overlayChildBuilder: (_, info) {
+              observed.add(info);
+              return Stack(
+                children: [
+                  Positioned(
+                    left: 30,
+                    top: 40,
+                    child: Listener(
+                      key: key,
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: (_) => taps++,
+                      child: const SizedBox(width: 12, height: 10),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+      addTearDown(translation.dispose);
+      addTearDown(() {
+        entry.remove();
+        entry.dispose();
+      });
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: ValueListenableBuilder<Offset>(
+              valueListenable: translation,
+              child: SizedBox.square(
+                dimension: 100,
+                child: Overlay(initialEntries: [entry]),
+              ),
+              builder: (_, offset, child) =>
+                  Transform.translate(offset: offset, child: child),
+            ),
+          ),
+        ),
+      );
+      final popup = find.byKey(key);
+      expect(tester.getTopLeft(popup), const Offset(40, 60));
+      expect(
+        observed.last.childPaintTransform,
+        Matrix4.translationValues(45, 45, 0),
+      );
+      final calls = observed.length;
+      translation.value = const Offset(70, 90);
+      await tester.pump();
+      expect(tester.getTopLeft(popup), const Offset(100, 130));
+      expect(observed.length, calls);
+      await tester.tapAt(const Offset(42, 62));
+      expect(taps, 0);
+      await tester.tapAt(const Offset(102, 132));
+      expect(taps, 1);
+    },
+  );
 }

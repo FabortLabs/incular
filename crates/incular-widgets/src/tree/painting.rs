@@ -3056,7 +3056,26 @@ impl WidgetTree {
             return false;
         }
         let local = point - self.hit_origin(id, node, origin);
-        !half_open_hit(node.size, local)
+        let outside = !half_open_hit(node.size, local);
+        if outside
+            && matches!(node.object.kind(), RenderKind::LayoutBuilder)
+            && self.element_for_render(id).is_some_and(|element| {
+                matches!(
+                    self.elements.get(element.0).map(|entry| entry.widget.kind()),
+                    Some(WidgetKind::LayoutBuilder {
+                        constraint_dependent: false,
+                        environment: None,
+                        ..
+                    })
+                )
+            })
+        {
+            // A component builder has no Flutter render box of its own.
+            // Its synthetic geometry must not block a transformed child
+            // outside the component's untransformed layout bounds.
+            return false;
+        }
+        outside
             || (!matches!(node.object.kind(), RenderKind::Gesture)
                 && !node
                     .object
