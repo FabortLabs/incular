@@ -492,7 +492,12 @@ fn image_icon_tint_and_scale_default() {
     // Explicitly original-colored ImageIcon stays a plain image.
     let mut plain = WidgetTree::new();
     plain
-        .mount(ImageIcon::new(shared).size(32.).use_original_colors(true).into())
+        .mount(
+            ImageIcon::new(shared)
+                .size(32.)
+                .use_original_colors(true)
+                .into(),
+        )
         .expect("mount");
     plain
         .layout(Constraints::loose(Size::new(32., 32.)))
@@ -824,7 +829,9 @@ fn repeating_image_clips_partial_tiles_and_elides_an_unneeded_clip() {
         let mut offsets = Vec::new();
         for command in canvas.commands() {
             match command {
-                PaintCommand::PushClipRRect { rrect, coverage, .. } => {
+                PaintCommand::PushClipRRect {
+                    rrect, coverage, ..
+                } => {
                     assert_eq!(rrect.rect, Rect::from_origin_size(Offset::ZERO, bounds));
                     assert_eq!(rrect.radii, incular_rendering::CornerRadii::ZERO);
                     assert_eq!(*coverage, incular_rendering::ClipCoverage::AntiAlias);
@@ -894,6 +901,10 @@ fn raw_image_same_asset_preserves_retention_and_clear_releases_its_handle() {
         .expect("clear image");
     assert_eq!(tree.render_id(id), Some(render));
     assert!(image_commands(&frame_raw_image(&mut tree)).is_empty());
+    assert!(matches!(
+        tree.render_object_kind(render),
+        Some(incular_widgets::internal::RenderKind::Image { image: None, .. })
+    ));
     assert!(!weak.is_dropped(), "caller still owns an image handle");
     drop(image);
     assert!(
@@ -906,18 +917,44 @@ fn raw_image_same_asset_preserves_retention_and_clear_releases_its_handle() {
 // would own its own strong handle; this is solely the tree's lifetime.
 #[test]
 fn raw_image_tree_disposal_releases_retained_pixels() {
-    use incular_widgets::RawImage;
+    use incular_widgets::{RawImage, SizedBox};
 
-    let image = handle(10, 10);
-    let weak = image.downgrade();
-    let mut tree = WidgetTree::new();
-    tree.mount(RawImage::new().image(image.clone()).into())
-        .expect("mount");
-    assert_eq!(image_commands(&frame_raw_image(&mut tree)).len(), 1);
-    drop(image);
-    assert!(!weak.is_dropped());
-    drop(tree);
-    assert!(weak.is_dropped());
+    for remove_while_mounted in [false, true] {
+        let image = handle(10, 10);
+        let weak = image.downgrade();
+        let mut tree = WidgetTree::new();
+        let element = tree
+            .mount(RawImage::new().image(image.clone()).into())
+            .expect("mount");
+        let render = tree.render_id(element).unwrap();
+        let snapshot = frame_raw_image(&mut tree);
+        assert_eq!(image_commands(&snapshot).len(), 1);
+        drop(image);
+        assert!(!weak.is_dropped());
+
+        if remove_while_mounted {
+            tree.mount(SizedBox::shrink().into()).unwrap();
+            assert!(tree.render_object_kind(render).is_none());
+            assert!(image_commands(&frame_raw_image(&mut tree)).is_empty());
+            assert!(
+                !weak.is_dropped(),
+                "the published snapshot still owns its source"
+            );
+            drop(snapshot);
+            assert!(
+                weak.is_dropped(),
+                "the live tree no longer owns the removed image"
+            );
+        } else {
+            drop(snapshot);
+            assert!(
+                !weak.is_dropped(),
+                "the mounted render still owns its image"
+            );
+            drop(tree);
+            assert!(weak.is_dropped());
+        }
+    }
 }
 
 #[test]
@@ -959,15 +996,40 @@ fn raw_image_keeps_aspect_ratio_until_parent_limits_conflict() {
     ] {
         let [min_width, max_width, min_height, max_height] = limits;
         let constraints = Constraints::new(min_width, max_width, min_height, max_height);
-        let (tree, id) = layout(
-            || RawImage::new().image(handle(width, height)).into(),
-            constraints,
-        );
+        let image = handle(width, height);
+        let (mut tree, id) = layout(|| RawImage::new().image(image.clone()).into(), constraints);
         let render = tree.render_id(id).expect("render image");
         assert_eq!(
             tree.render_size(render),
             Some(Size::new(expected.0, expected.1))
         );
+        if expected == (25., 25.) {
+            use incular_rendering::ImageSampling;
+            use incular_widgets::{Alignment, internal::RenderKind};
+            assert!(matches!(
+                tree.render_object_kind(render),
+                Some(RenderKind::Image {
+                    alignment: Alignment::CENTER,
+                    sampling: ImageSampling::LinearMipmap,
+                    ..
+                })
+            ));
+            assert_eq!(tree.render_needs_paint(render), Some(true));
+            let paint = tree.paint();
+            assert_eq!(
+                image_commands(&paint),
+                [(
+                    Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.)),
+                    Rect::from_origin_size(Offset::new(7.5, 7.5), Size::new(10., 10.)),
+                )]
+            );
+            assert!(paint.commands().iter().any(|op| matches!(op,
+                PaintCommand::Image { image: drawn, .. } if drawn == &image)));
+            assert!(!paint.commands().iter().any(|op| matches!(
+                op,
+                PaintCommand::PushColorFilter { .. } | PaintCommand::PushImageColorFilter { .. }
+            )));
+        }
     }
 }
 
@@ -1094,7 +1156,10 @@ fn image_info_scale_remeasures_the_original_render_without_replacing_the_pixels(
         assert_eq!(tree.render_id(root), Some(render));
         assert_eq!(tree.render_size(render), Some(size));
         let painted = tree.paint();
-        assert_eq!(image_commands(&painted), [(full, Rect::from_origin_size(Offset::ZERO, size))]);
+        assert_eq!(
+            image_commands(&painted),
+            [(full, Rect::from_origin_size(Offset::ZERO, size))]
+        );
         assert!(painted.commands().iter().any(|command| {
             matches!(command, PaintCommand::Image { image, .. } if image.id() == original.id())
         }));
@@ -1130,7 +1195,8 @@ fn raw_image_keeps_the_configured_color_blend_mode_without_an_image_or_tint() {
     // Loading a tint and image uses the explicit mode rather than the
     // default tint mode or an unrelated destination blend.
     let color = Color::rgba(40, 80, 120, 255);
-    tree.update(root, explicit.image(handle(10, 10)).color(color).into()).unwrap();
+    tree.update(root, explicit.image(handle(10, 10)).color(color).into())
+        .unwrap();
     tree.layout(bounds).unwrap();
     assert!(tree.paint().commands().iter().any(|command| {
         matches!(command, PaintCommand::PushImageColorFilter { filter }

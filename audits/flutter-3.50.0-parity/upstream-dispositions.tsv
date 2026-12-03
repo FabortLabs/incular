@@ -2438,11 +2438,11 @@ packages/flutter/test/rendering/image_test.dart	217	RenderImage blendMode defaul
 packages/flutter/test/rendering/image_test.dart	222	RenderImage blendMode can be set via constructor and setter	paired-match	upstream-raw-image-blend.md
 packages/flutter/test/widgets/image_test.dart	3145	RawImage forwards default blendMode to RenderImage	paired-match	upstream-raw-image-blend.md
 packages/flutter/test/widgets/image_test.dart	3155	RawImage forwards custom blendMode to RenderImage	paired-match	upstream-raw-image-blend.md
-packages/flutter/test/rendering/image_test.dart	18	Image sizing	partial-match	upstream-render-image-lifetime.md
+packages/flutter/test/rendering/image_test.dart	18	Image sizing	paired-mismatch	upstream-render-image-lifetime.md#live-defaults-and-disposal-beyond-the-dart-diagnostic-surface
 packages/flutter/test/rendering/image_test.dart	154	Null image sizing	paired-match	upstream-render-image-lifetime.md
-packages/flutter/test/rendering/image_test.dart	229	RenderImage disposes its image	partial-match	upstream-render-image-lifetime.md
-packages/flutter/test/rendering/image_test.dart	246	RenderImage does not dispose its image if setting the same image twice	partial-match	upstream-render-image-lifetime.md
-packages/flutter/test/rendering/image_test.dart	264	Render image disposes its image when it is disposed	partial-match	upstream-render-image-lifetime.md
+packages/flutter/test/rendering/image_test.dart	229	RenderImage disposes its image	paired-mismatch	upstream-render-image-lifetime.md#live-defaults-and-disposal-beyond-the-dart-diagnostic-surface
+packages/flutter/test/rendering/image_test.dart	246	RenderImage does not dispose its image if setting the same image twice	paired-mismatch	upstream-render-image-lifetime.md#live-defaults-and-disposal-beyond-the-dart-diagnostic-surface
+packages/flutter/test/rendering/image_test.dart	264	Render image disposes its image when it is disposed	paired-mismatch	upstream-render-image-lifetime.md#live-defaults-and-disposal-beyond-the-dart-diagnostic-surface
 packages/flutter/test/widgets/basic_test.dart	24	properties	partial-match	upstream-raw-image-blend.md#retaining-the-source-effects-with-the-render-object
 packages/flutter/test/rendering/image_test.dart	210	update image colorBlendMode	paired-match	upstream-raw-image-blend.md#round-trip-of-the-configured-tint-blend-mode
 packages/flutter/test/widgets/routes_test.dart	2051	requestFocus can be updated	paired-match	upstream-route-focus-scopes.md#explicit-route-and-dialog-focus
