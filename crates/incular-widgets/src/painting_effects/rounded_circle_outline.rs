@@ -2,6 +2,7 @@
 
 use std::{
     hash::{Hash, Hasher},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -9,6 +10,7 @@ use incular_config::{EdgeInsets, TextDirection};
 use incular_core::{Lerp, Offset, Rect, Size};
 use incular_rendering::{Canvas, FillRule, Paint, Path};
 
+use super::shape_borders::OutlinedBorder;
 use super::{
     BorderRadius, BorderRadiusGeometry, BorderSide, BorderStyle, CircleBorder,
     EllipticalRoundedRect, Radius, RoundedRectangleBorder, RoundedSuperellipseBorder, ShapeBorder,
@@ -443,7 +445,20 @@ impl StadiumMorph {
     }
 }
 
+impl OutlinedBorder for RoundedCircleOutline {
+    fn outline_side(&self) -> BorderSide {
+        self.side()
+    }
+}
+
 impl ShapeBorder for RoundedCircleOutline {
+    fn into_outlined<'a>(self: Rc<Self>) -> Option<Rc<dyn OutlinedBorder + 'a>>
+    where
+        Self: 'a,
+    {
+        Some(self)
+    }
+
     fn equality_value(&self) -> Option<super::shape_borders::ShapeBorderValue<'_>> {
         Some(super::shape_borders::ShapeBorderValue::RoundedOutline(*self))
     }

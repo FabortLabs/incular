@@ -12,9 +12,14 @@ can win, and a successful forward hook prevents further calls.
 ShapeDecoration uses this same dispatch. The returned outline
 covers exactly 75 of 100 pixels in the runtime test; filling,
 clipping and hit testing all use the returned contour rather than
-a discrete switch to the original outline. The separate Flutter
-OutlinedBorder-specific entry point remains partial: Incular has
-one shared ShapeBorder protocol, not two dynamic types.
+a discrete switch to the original outline. The separate outlined entry
+point now accepts and returns typed `Rc<dyn OutlinedBorder>` handles
+while sharing the same hook order with general shapes. Both exact
+reverse hooks produce the 75-pixel outline at reversed time 0.75.
+The native test checks its actual 3-pixel stroke and path. Null and
+identical handles are preserved, and a general shape returned by a hook
+is a typed error rather than silently falling back to an endpoint.
+The exact pinned :50 registration is paired.
 
 Pinned `painting/border_test.dart:18,27` also passed. Native tests
 verify all four edge values and actual physical paint coverage

@@ -60,6 +60,15 @@ impl Hash for dyn ShapeBorder + '_ {
 /// Flutter's `ShapeBorder` for the outlined shapes Incular paints itself:
 /// the shape's outline and the area inside its stroke, and the stroke.
 pub trait ShapeBorder {
+    /// Projects an owned interpolation result to the outlined-border family.
+    /// An implementation of [`OutlinedBorder`] should return `Some(self)`.
+    fn into_outlined<'a>(self: Rc<Self>) -> Option<Rc<dyn OutlinedBorder + 'a>>
+    where
+        Self: 'a,
+    {
+        None
+    }
+
     /// Returns a stable paint value for built-in borders. Opaque custom
     /// borders without a value compare by shared instance.
     #[doc(hidden)]
@@ -202,11 +211,64 @@ pub fn lerp_shape_border(
     }
     let from = a.map(Rc::as_ref);
     let to = b.map(Rc::as_ref);
+    lerp_border_hooks(from, to, t).or_else(|| if t < 0.5 { a.cloned() } else { b.cloned() })
+}
+
+fn lerp_border_hooks(
+    from: Option<&dyn ShapeBorder>,
+    to: Option<&dyn ShapeBorder>,
+    t: f32,
+) -> Option<Rc<dyn ShapeBorder>> {
     to.and_then(|shape| shape.lerp_from(from, t))
         .or_else(|| from.and_then(|shape| shape.lerp_to(to, t)))
         .or_else(|| to.and_then(|shape| shape.lerp_to(from, 1. - t)))
         .or_else(|| from.and_then(|shape| shape.lerp_from(to, 1. - t)))
-        .or_else(|| if t < 0.5 { a.cloned() } else { b.cloned() })
+}
+
+/// A shape whose outline is drawn with a single border side.
+pub trait OutlinedBorder: ShapeBorder {
+    /// The outline's width, color, style, and alignment.
+    fn outline_side(&self) -> BorderSide;
+}
+
+/// An outlined border hook returned a shape outside the outlined family.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, thiserror::Error)]
+#[error("an outlined border must interpolate to another outlined border")]
+pub struct OutlinedBorderLerpError;
+
+/// Interpolates outlined borders with the same forward and reverse hooks
+/// as general shape interpolation. Equal allocations retain their identity.
+/// A hook returning an unoutlined shape is an error rather than a fallback.
+pub fn lerp_outlined_border(
+    a: Option<&Rc<dyn OutlinedBorder>>,
+    b: Option<&Rc<dyn OutlinedBorder>>,
+    t: f32,
+) -> Result<Option<Rc<dyn OutlinedBorder>>, OutlinedBorderLerpError> {
+    if let (Some(a), Some(b)) = (a, b)
+        && Rc::ptr_eq(a, b)
+    {
+        return Ok(Some(a.clone()));
+    }
+    let from = a.map(|value| value.as_ref() as &dyn ShapeBorder);
+    let to = b.map(|value| value.as_ref() as &dyn ShapeBorder);
+    match lerp_border_hooks(from, to, t) {
+        Some(result) => result
+            .into_outlined()
+            .map(Some)
+            .ok_or(OutlinedBorderLerpError),
+        None => Ok(if t < 0.5 { a.cloned() } else { b.cloned() }),
+    }
+}
+
+macro_rules! outlined_projection {
+    () => {
+        fn into_outlined<'a>(self: Rc<Self>) -> Option<Rc<dyn OutlinedBorder + 'a>>
+        where
+            Self: 'a,
+        {
+            Some(self)
+        }
+    };
 }
 
 /// Incompatible shape borders layered from outside to inside, like Flutter's
@@ -649,7 +711,15 @@ impl StadiumBorder {
     }
 }
 
+impl OutlinedBorder for StadiumBorder {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl ShapeBorder for StadiumBorder {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         self.rounded_circle_outline().map(ShapeBorderValue::RoundedOutline)
     }
@@ -757,7 +827,15 @@ impl<R: Copy + Into<BorderRadiusGeometry>> RoundedRectangleBorder<R> {
     }
 }
 
+impl<R: Copy + Into<BorderRadiusGeometry>> OutlinedBorder for RoundedRectangleBorder<R> {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for RoundedRectangleBorder<R> {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         self.rounded_circle_outline().map(ShapeBorderValue::RoundedOutline)
     }
@@ -926,7 +1004,15 @@ impl<R: Copy + Into<BorderRadiusGeometry>> RoundedSuperellipseBorder<R> {
     }
 }
 
+impl<R: Copy + Into<BorderRadiusGeometry>> OutlinedBorder for RoundedSuperellipseBorder<R> {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for RoundedSuperellipseBorder<R> {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         self.rounded_circle_outline().map(ShapeBorderValue::RoundedOutline)
     }
@@ -1082,7 +1168,15 @@ impl Hash for CircleBorder {
     }
 }
 
+impl OutlinedBorder for CircleBorder {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl ShapeBorder for CircleBorder {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         self.rounded_circle_outline().map(ShapeBorderValue::RoundedOutline)
     }
@@ -1181,7 +1275,15 @@ impl OvalBorder {
     }
 }
 
+impl OutlinedBorder for OvalBorder {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl ShapeBorder for OvalBorder {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Oval(*self))
     }
@@ -1277,7 +1379,15 @@ impl<R: Copy + Into<BorderRadiusGeometry>> BeveledRectangleBorder<R> {
     }
 }
 
+impl<R: Copy + Into<BorderRadiusGeometry>> OutlinedBorder for BeveledRectangleBorder<R> {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for BeveledRectangleBorder<R> {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Beveled(self.side, self.border_radius.into()))
     }
@@ -1799,7 +1909,15 @@ impl StarBorder {
     }
 }
 
+impl OutlinedBorder for StarBorder {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl ShapeBorder for StarBorder {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Star(*self))
     }
@@ -2278,7 +2396,15 @@ impl<R: Copy + Into<BorderRadiusGeometry>> ContinuousRectangleBorder<R> {
     }
 }
 
+impl<R: Copy + Into<BorderRadiusGeometry>> OutlinedBorder for ContinuousRectangleBorder<R> {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for ContinuousRectangleBorder<R> {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Continuous(self.side, self.border_radius.into()))
     }
@@ -2597,7 +2723,15 @@ fn hairline() -> Stroke {
     }
 }
 
+impl OutlinedBorder for LinearBorder {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl ShapeBorder for LinearBorder {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Linear(*self))
     }

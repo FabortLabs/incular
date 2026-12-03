@@ -53,9 +53,9 @@ pub use snapshot_painter::{SnapshotPainter, SnapshotPainterHandle};
 pub(crate) use snapshot_painter::default_snapshot_picture;
 pub use shape_borders::{
     BeveledRectangleBorder, BorderComposition, CircleBorder, CompoundBorder,
-    ContinuousRectangleBorder, LinearBorder, LinearBorderEdge, OvalBorder, RoundedRectangleBorder,
+    ContinuousRectangleBorder, LinearBorder, LinearBorderEdge, OutlinedBorder, OutlinedBorderLerpError, OvalBorder, RoundedRectangleBorder,
     RoundedSuperellipseBorder, ShapeBorder, StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate,
-    lerp_shape_border,
+    lerp_outlined_border, lerp_shape_border,
 };
 pub use shape_decoration::{AlignedShapeGradient, DecoratedShapeBox, ShapeBorderClipper, ShapeDecoration};
 

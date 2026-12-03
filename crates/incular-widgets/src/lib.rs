@@ -455,12 +455,12 @@ pub use painting_effects::{
     BoxDecoration, BoxLinearGradient, BoxRadialGradient, BoxShadow, BoxShape, BoxSweepGradient,
     AutomaticNotchedShape, CircleBorder, CircularNotchedRectangle, ClipRSuperellipse, CompoundBorder, ContinuousRectangleBorder, CustomBoxBorder, CustomBoxBorderHandle, CustomPainter,
     CustomPainterSemantics, DecoratedShapeBox, DecorationImage, DecorationImageErrorHandler, DecorationImageSource, DecorationPosition, GridPaper,
-    EllipticalRoundedRect, ImageFiltered, ImageIcon, LinearBorder, LinearBorderEdge, NotchedShape, OvalBorder,
+    EllipticalRoundedRect, ImageFiltered, ImageIcon, LinearBorder, LinearBorderEdge, NotchedShape, OutlinedBorder, OutlinedBorderLerpError, OvalBorder,
     PhysicalModel, PhysicalShape, Radius, RawImage, RoundedCircleOutline, RoundedRectangleBorder, RoundedSuperellipseBorder,
     SemanticsBuilder, ShapeBorder, ShapeBorderClipper, ShapeDecoration, SnapshotController,
     SnapshotMode, SnapshotPainter, SnapshotPainterHandle, SnapshotWidget,
     StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate, TableBorder, TileMode,
-    lerp_shape_border,
+    lerp_outlined_border, lerp_shape_border,
 };
 pub use texture::{Texture, TextureAlreadyRegistered, TextureRegistration, TextureRegistry};
 pub use tree::{DisposableBuildContext, DisposableBuildContextError};

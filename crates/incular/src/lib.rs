@@ -419,7 +419,7 @@ pub mod prelude {
         NoopAuxiliaryViewHost, NoopWindowChromeSink, Notification, NotificationDispatcher,
         NotificationListener,
         Offstage, Opacity, OptionsViewOpenDirection, OrderedTraversalPolicy, Orientation,
-        OrientationBuilder, OverflowBar, OverflowBox, OverlayHost, OverlayPortal, OverlayPortalController,
+        OrientationBuilder, OutlinedBorder, OutlinedBorderLerpError, OverflowBar, OverflowBox, OverlayHost, OverlayPortal, OverlayPortalController,
         Padding, PageController, PageControllerError, PageMetrics, PageReadError,
         PageMetricsUpdate, PageStorage, PageStorageBucket, PageStorageIdentifier, PageStorageKey,
         PageView, PanAxis, PathView, PerformanceOverlay, PerformanceOverlayOption, PersistentHeaderShowOnScreenConfiguration,
@@ -489,7 +489,7 @@ pub mod prelude {
         WheelChildDelegate, WheelChildLayout,
         WheelLayout, WheelMatrix, WheelProjection, Widget, WidgetOrderTraversalPolicy, WidgetsApp,
         WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions, WindowChromeSink, WindowDragRegion,
-        WindowResizeRegion, Wrap, normalize_route_location,
+        WindowResizeRegion, Wrap, lerp_outlined_border, normalize_route_location,
     };
     pub use incular_widgets::{
         AnimatedBuilder, Listenable, ListenableBuilder, OpacityController, RelativeRect,
