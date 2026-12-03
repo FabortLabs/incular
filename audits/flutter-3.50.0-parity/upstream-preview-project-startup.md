@@ -34,18 +34,20 @@ resolution. When invoked from `my_app`, the real generated scaffold
 lands at the workspace root and is not created in the member. An
 explicit relative directory with spaces resolves to its own package
 rather than the invocation directory. Discovery does not create a
-scaffold or lockfile. The workspace launch registration at :499 is
-partial: native verifies the actual location and scaffold creation,
-not end-to-end preview startup. Five native resolver tests and six
-adjacent asset tests passed.
+scaffold or lockfile. The unchanged workspace launch at :499 passed.
+The native compiled host starts from the workspace member, paints its
+factory's color, and produces a scaffold only at the workspace root.
+This is a paired difference because the Rust host does not start
+Flutter's browser or use Flutter's clean command. Five native resolver
+tests and six adjacent asset tests also passed.
 
 ## Analyzer readiness and startup errors
 
 Pinned :404 and :654 describe a failed workspace preview lookup and
 waiting for analysis before launch. The exact runner reached :404 and
 finished dependency setup, but timed out before completing the preview
-start; it did not reach the second test. The separate pinned :499 run
-likewise reached dependency setup and timed out before final startup.
+start; it did not reach the second test. The earlier pinned :499 run
+also timed out, but the focused rerun passed after SDK cache preparation.
 
 The native startup gate waits for analysis, then requests a workspace
 snapshot, then runs the host callback once. A controlled barrier
@@ -112,9 +114,10 @@ lock permits reseeding, and linked locks are not followed.
 
 The selected native project and source-scaffold tests and the compiled
 smoke passed. The unchanged pinned cold start without `.dart_tool`
-(:554) passed too. This is a paired difference: the Incular host starts
-without a previous project build and handles an empty registry, but
-its preparer does not run Flutter's CLI or emit its launch-timing event.
+(:554) and first scaffold creation (:579) passed too. These are paired
+differences: the Incular host creates its scaffold, starts without a
+previous project build and handles an empty registry, but its preparer
+does not run Flutter's CLI or emit its launch-timing event.
 
 The unchanged pinned :793 and :853 both passed after restoring the
 SDK packages and the previewer's Pub dependencies. They verify
