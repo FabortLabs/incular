@@ -213,13 +213,11 @@ impl From<Container> for Widget {
             .decoration
             .as_ref()
             .and_then(|decoration| match decoration {
-                // Without a child clip, a logical radius is paint/hit
-                // geometry only. Resolve it in the retained paint object.
-                // Custom and logical borders can still need layout context.
+                // The paint object and Padding resolve ordinary logical
+                // geometry in place. A child clip or custom border still
+                // uses the scope-specific decoration before lowering.
                 Decoration::Box(box_)
-                    if value.clip_behavior != Clip::None
-                        || box_.directional_border.is_some()
-                        || box_.custom_border.is_some() =>
+                    if value.clip_behavior != Clip::None || box_.custom_border.is_some() =>
                 {
                     box_.direction_requirement(true)
                 }
@@ -345,16 +343,18 @@ impl Container {
             .into();
         } else {
             let border_padding = match decoration {
-                Some(Decoration::Box(box_)) => box_.padding().map_or(EdgeInsets::ZERO, |insets| {
-                    insets.resolve(direction.unwrap_or(TextDirection::Ltr))
+                Some(Decoration::Box(box_)) => {
+                    box_.padding().map_or(EdgeInsetsGeometry::ZERO, |insets| {
+                        direction.map_or(insets, |direction| insets.resolve(direction).into())
+                    })
+                }
+                None => value.border.map_or(EdgeInsetsGeometry::ZERO, |border| {
+                    EdgeInsets::all(border.width).into()
                 }),
-                None => value
-                    .border
-                    .map_or(EdgeInsets::ZERO, |border| EdgeInsets::all(border.width)),
-                _ => EdgeInsets::ZERO,
+                _ => EdgeInsetsGeometry::ZERO,
             };
-            let effective_padding = value.padding.unwrap_or(EdgeInsetsGeometry::ZERO)
-                + EdgeInsetsGeometry::from(border_padding);
+            let effective_padding =
+                value.padding.unwrap_or(EdgeInsetsGeometry::ZERO) + border_padding;
             if needs_padding(effective_padding) {
                 current = Padding::new(effective_padding, current).into();
             }

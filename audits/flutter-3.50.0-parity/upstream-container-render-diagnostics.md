@@ -60,3 +60,22 @@ correct side throughout. Both pinned probes, 47 focused native tests,
 and three WGPU fixtures passed. This does not claim coverage for
 switching the direction requirement of an explicitly clipped child or
 for changes to directional border padding.
+
+### A logical border that changes content padding
+
+The authored start-border test moves a 4 px red stroke from foreground
+to background, changes the ambient direction while it is behind the
+text, then moves it forward and back. The same editor is retained
+in both implementations. The background consumes exactly 4 px of
+width (192→188); it moves the content 4 px right in LTR but not in
+RTL. The foreground consumes no space. The native painter emits one
+red side on the correct physical edge and on the correct side of
+the glyph draw. Its text-input client stays connected and its
+selected range still responds to Backspace.
+
+Before the fix Container's background direction resolver replaced
+the editor. The background now leaves standard logical insets for
+the retained Padding to resolve, while its painter uses the same
+direction. The three pinned probes and 35 focused native checks passed.
+Explicit child clips and custom border types retain their earlier
+resolution path. This adds no upstream registration credit.
