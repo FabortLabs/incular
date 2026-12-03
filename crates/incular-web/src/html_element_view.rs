@@ -131,6 +131,9 @@ impl From<HtmlElementView> for Widget {
             view_type,
             move |reservation| {
                 let controller = reservation.create_controller(params.clone(), TextDirection::Ltr);
+                // Browser allocation is independent of placement. This
+                // includes initially zero-size and nonvisual elements.
+                let _ = controller.create_without_layout();
                 let on_element = view.on_element_created.clone();
                 let on_id = view.on_platform_view_created.clone();
                 if on_element.is_some() || on_id.is_some() {

@@ -1,7 +1,7 @@
 //! Browser fixture for the public tag-based HtmlElementView API.
 #[cfg(target_arch = "wasm32")]
 mod browser {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use incular_core::Color;
     use incular_runtime::{Application, Signal};
@@ -18,6 +18,7 @@ mod browser {
         static CREATED: Cell<u32> = const { Cell::new(0) };
         static CONNECTED_AT_CREATION: Cell<bool> = const { Cell::new(false) };
         static TAPS: Cell<u32> = const { Cell::new(0) };
+        static LAST_CREATED: RefCell<Option<web_sys::HtmlElement>> = const { RefCell::new(None) };
     }
 
     fn watch(view: HtmlElementView) -> HtmlElementView {
@@ -28,6 +29,7 @@ mod browser {
             element
                 .set_attribute("data-fixture-created", &element.tag_name())
                 .unwrap();
+            LAST_CREATED.set(Some(element));
         })
         .on_platform_view_created(|_| CREATED.with(|count| count.set(count.get() + 1)))
     }
@@ -142,6 +144,8 @@ mod browser {
                     200.,
                 ),
                 13 => (Some(registered("shared").into()), 200., 100.),
+                17 => (Some(view("div").into()), 0., 0.),
+                18 => (Some(view("div").into()), 100., 100.),
                 _ => (None, 100., 50.),
             };
             let mut sized = SizedBox::new().width(width).height(height);
@@ -166,6 +170,15 @@ mod browser {
     #[wasm_bindgen]
     pub fn creation_callbacks() -> u32 {
         CREATED.with(Cell::get)
+    }
+
+    #[wasm_bindgen]
+    pub fn last_created_element() -> JsValue {
+        LAST_CREATED.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .map_or(JsValue::NULL, |node| node.clone().into())
+        })
     }
 
     #[wasm_bindgen]

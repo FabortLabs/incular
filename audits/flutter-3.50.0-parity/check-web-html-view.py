@@ -10,11 +10,11 @@ spec.loader.exec_module(frame)
 
 frame.PAGE = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 <script type="module">
-import init, {start_html_view_fixture, set_html_view_mode, creation_callbacks, connected_at_creation, tap_count}
+import init, {start_html_view_fixture, set_html_view_mode, creation_callbacks, connected_at_creation, tap_count, last_created_element}
   from "./app.js";
 await init();
 start_html_view_fixture();
-window.fixture = {set_html_view_mode, creation_callbacks, connected_at_creation, tap_count};
+window.fixture = {set_html_view_mode, creation_callbacks, connected_at_creation, tap_count, last_created_element};
 </script></body></html>"""
 
 SELECTOR = "'[data-incular-platform-view]'"
@@ -243,6 +243,16 @@ def check(browser, url):
 
         frame.evaluate(browser, session, "window.fixture.set_html_view_mode(10)")
         frame.wait_for(browser, session, f"!{GET} && !{semantic}")
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(17)")
+        frame.wait_for(browser, session, "window.fixture.creation_callbacks() === 11")
+        frame.evaluate(browser, session, "window.zeroNode = window.fixture.last_created_element()")
+        assert frame.evaluate(browser, session, "window.zeroNode.getBoundingClientRect().width") == 0
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(18)")
+        frame.wait_for(browser, session, f"{GET} === window.zeroNode && "
+                       "window.zeroNode.getBoundingClientRect().width === 100")
+        assert frame.evaluate(browser, session, "window.fixture.creation_callbacks()") == 11
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(10)")
+        frame.wait_for(browser, session, f"!{GET} && !window.zeroNode.isConnected")
         assert frame.evaluate(browser, session, "window.__smoke.errors") == []
         print("Built-in tags and registered factories passed creation, resize, replacement, parameters, and disposal.")
     finally:

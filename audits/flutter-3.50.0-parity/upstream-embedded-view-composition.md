@@ -105,3 +105,19 @@ projection. Flutter exposes a local zero-origin rectangle and a separate
 translation matrix in its test, whereas the Rust browser path publishes
 the resolved window-space rectangle. That representation remains a
 paired difference, not an exact Flutter transform API claim.
+
+## Creation before layout
+
+The pinned authored `html_view_zero_layout_test.dart` starts with
+tight zero-size constraints and uses the real Flutter widget with a
+controlled platform-view method handler. Flutter sends one Create and
+delivers its ID before the view measures any nonempty pixels. Growing to
+100 × 100 does not issue a second Create; removal disposes the same ID.
+
+The native baseline rendered the page but withheld the browser callback
+while the view was empty. The public HTML widget now requests layoutless
+creation through the existing controller path. Chromium receives the
+actual DOM element at zero size; widening attaches that same object at
+100 × 100 without another callback, and unmount disconnects it. Other
+portable platform-view controllers keep their existing default of
+waiting for useful layout. This authored case adds no upstream count.
