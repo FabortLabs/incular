@@ -2885,7 +2885,7 @@ impl WidgetTree {
         object
             .layers
             .update_layout_geometry(&mut self.compositor, object.kind(), size, transform);
-        if let RenderKind::SliverViewport { config } = object.kind()
+        let sliver_scroll_moved = if let RenderKind::SliverViewport { config } = object.kind()
             && let Some(content) = object.layers.content()
         {
             // Layout may publish a new extent or correct the controller
@@ -2905,8 +2905,10 @@ impl WidgetTree {
             self.compositor.update_transform(
                 content,
                 stretch.map_or(translation, |stretch| stretch.then(translation)),
-            );
-        }
+            )
+        } else {
+            false
+        };
         if let RenderKind::Scroll {
             controller,
             axis,
@@ -2916,6 +2918,12 @@ impl WidgetTree {
         {
             let translation = scroll_translation(controller, *axis, *reverse);
             self.sync_single_child_scroll_clip(id, translation);
+        }
+        if sliver_scroll_moved {
+            // Updating placement in layout can leave the compositor tick
+            // with no change to observe. Cached descendants still moved.
+            self.diagnostics.scroll_offset_updates += 1;
+            self.mark_render_semantics(id, SemanticsDirty::Bounds.union(SemanticsDirty::Node));
         }
         if matches!(kind.as_ref(), RenderKind::FittedBox { .. }) {
             self.sync_fitted_clip(id);

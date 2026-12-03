@@ -22,6 +22,19 @@ point and a typed error rather than Dart's debug assertion. The existing
 scheduling/detachment cases remain paired. No layout is required for a
 label-only change.
 
+## Scroll geometry published during layout
+
+The existing incremental-versus-full semantics regression caught a
+stale cached row after a −2.304 px wheel step: its bounds remained at
+y=111.700195 while a full collection reported y=114.00415. The exact
+pre-Flow-fix runtime reproduces this, so it was not introduced by the
+post-paint pass. When layout applies the sliver translation, the
+subsequent compositor tick sees the transform already updated. Layout
+now records that movement for semantic geometry at the point where
+it commits the layer. All four seeds (1,000 frames), two geometry
+controls, the Flow probe, and three publication tests passed. This
+does not add an original Flutter registration.
+
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream rendering/object_test.dart \
   'ensure frame is scheduled for markNeedsSemanticsUpdate' \
