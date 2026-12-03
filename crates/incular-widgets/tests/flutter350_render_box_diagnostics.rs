@@ -64,6 +64,50 @@ fn a_failed_initial_layout_can_be_retried_before_measuring_an_actual_baseline() 
 }
 
 #[test]
+fn later_layout_failure_preserves_the_last_valid_baseline_and_can_retry_in_place() {
+    let reject = Rc::new(Cell::new(false));
+    let scene = |target| {
+        let reject = reject.clone();
+        let child = Widget::from(Text::new("X").text_direction(TextDirection::Ltr)).with_key("leaf");
+        let baseline = Widget::from(Baseline::new(target, child)).with_key("baseline");
+        Widget::from(ConstraintsTransformBox::try_new(
+            move |bounds| {
+                if reject.get() {
+                    Constraints::try_new(100., 50., 0., 50.)
+                } else {
+                    Ok(bounds)
+                }
+            },
+            baseline,
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(20.)).unwrap();
+    let bounds = Constraints::tight(Size::new(100., 80.));
+    tree.layout(bounds).unwrap();
+    let baseline = tree.element_with_key(&"baseline".into()).unwrap();
+    let render = tree.render_id(baseline).unwrap();
+    let leaf = tree.element_with_key(&"leaf".into()).unwrap();
+    let previous_leaf_bounds = tree.element_bounds(leaf).unwrap();
+    assert_eq!(tree.baseline(render), Some(20.));
+
+    reject.set(true);
+    tree.update(root, scene(26.)).unwrap();
+    assert!(tree.layout(bounds).is_err());
+    assert_eq!(tree.baseline(render), Some(20.));
+    assert_eq!(tree.element_bounds(leaf), Some(previous_leaf_bounds));
+
+    reject.set(false);
+    tree.layout(bounds).unwrap();
+    assert_eq!(tree.render_id(baseline), Some(render));
+    assert_eq!(tree.baseline(render), Some(26.));
+    assert_eq!(tree.element_with_key(&"leaf".into()), Some(leaf));
+    let now = tree.element_bounds(leaf).unwrap();
+    assert_eq!(now.size, previous_leaf_bounds.size);
+    assert_eq!(now.origin, previous_leaf_bounds.origin + Offset::new(0., 6.));
+}
+
+#[test]
 fn childless_constraints_transform_exposes_a_real_centered_render_kind_before_layout() {
     let mut tree = WidgetTree::new();
     let root = tree

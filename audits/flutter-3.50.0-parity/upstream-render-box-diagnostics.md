@@ -13,10 +13,10 @@ compile-fail check passed.
 | `:300`, actual-baseline child size | Partial. A native baseline layout legitimately measures a 20×20 padded child and uses its measured height for bottom-edge placement at y=75. The native child has no true alphabetic metric; Flutter uses a custom render class that reports the height as an explicit actual baseline. |
 | `:733`, unconstrained box diagnostics | Partial. A childless centered constraints transform exposes its real render configuration and pending layout/paint flags before layout, and resolves to zero size under loose constraints. This is typed mounted information, not Flutter's detached RenderBox text. |
 | `:1199`, invalid hit tests | Partial. The checked native hit test reports the matching never-laid-out summary and hint; a valid zero-size layout and an ordinary miss still return no target. A real 100×100 layout hits at (99, 99) but not at (100, 100). The second Flutter case fakes an impossible missing size after successful layout; Incular does not expose that override. |
-| `:1329`, baseline recovery after error | Partial. A real rejected initial layout leaves no hittable geometry; a retry on the same tree then resolves a 20 px text baseline. The native lifecycle has no Dart `debugDoingBaseline` flag. |
+| `:1329`, baseline recovery after error | Paired diagnostic difference. Both recover from a real layout-time failure; see the mounted retry below. The native lifecycle has no Dart `debugDoingBaseline` flag. |
 | `size_test.dart:13` | Partial. The original's body lays out a 100×100 constrained box under loose constraints. Native gives exactly the same dimensions but does not use Flutter's private `_DebugSize` type. |
 
-No paired credit was added.
+The original partial comparisons carried no paired credit; the focused follow-ups below supersede the relevant dispositions.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh
@@ -49,3 +49,21 @@ DevTools reads the updated declared alignment and direction. This
 is a paired diagnostic difference: Flutter prints a detached render
 object's deep dump while Incular exposes typed data for a mounted
 one. Both pinned cases and 38 focused native checks passed.
+
+## Retrying an actual baseline after a layout error
+
+The unchanged :1329 original passed. Flutter catches a throw from an
+overridable baseline method, then lays out a valid root. In the authored
+mounted probe `baseline_layout_retry_test.dart`, a 20 × 10 child is at
+local y=10 for baseline 20. Resizing the baseline target to 26 throws
+during layout; after the override recovers, the same render objects
+place the child at y=16, not the cached y=10.
+
+Incular rejects an invalid replacement layout with a typed constraints
+error. The last valid baseline and text geometry remain readable and
+the same mounted render objects recover to baseline 26, moving the
+text exactly 6 px without changing its size. A separate native case
+covers failure before the first successful layout. The failure
+mechanisms differ: this does not assert equivalence with Flutter's
+debug flag or its overridable render callback. Both pinned cases and
+20 focused native checks passed.

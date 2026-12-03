@@ -6800,7 +6800,7 @@ packages/flutter/test/rendering/box_test.dart	300	Does not throw when accessing 
 packages/flutter/test/rendering/box_test.dart	733	UnconstrainedBox.toStringDeep returns useful information	paired-mismatch	upstream-render-box-diagnostics.md#inspecting-a-cold-constraints-transform
 packages/flutter/test/rendering/box_test.dart	1199	error message	partial-match	upstream-render-box-diagnostics.md
 packages/flutter/test/rendering/box_test.dart	1298	Error message when size has not been set in RenderBox performLayout should be well versed	partial-match	upstream-render-box-diagnostics.md
-packages/flutter/test/rendering/box_test.dart	1329	debugDoingBaseline flag is cleared after exception	partial-match	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/box_test.dart	1329	debugDoingBaseline flag is cleared after exception	paired-mismatch	upstream-render-box-diagnostics.md#retrying-an-actual-baseline-after-a-layout-error
 packages/flutter/test/rendering/size_test.dart	13	Stack can layout with top, right, bottom, left 0.0	partial-match	upstream-render-box-diagnostics.md
 packages/flutter/test/rendering/localized_fonts_test.dart	17	Material2 - RichText TextSpan styles with different locales	scope-excluded	upstream-render-localized-glyphs.md
 packages/flutter/test/rendering/localized_fonts_test.dart	63	Material3 - RichText TextSpan styles with different locales	scope-excluded	upstream-render-localized-glyphs.md
