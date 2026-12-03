@@ -4314,6 +4314,7 @@ impl Sliver for SliverResizingHeader {
             child: self.child.clone(),
             delegate: self.delegate.clone(),
             delegate_sample: None,
+            delegate_presentation: None,
             min_extent: self.min_extent(),
             max_extent: self.max_extent(),
             prototypes: self.extent_prototypes.as_ref().map(|(min, max)| {

@@ -107,6 +107,24 @@ Fresh delegate descriptors and child measurement invalidation can
 rebuild it. The pinned authored probe and all 16 persistent header
 widget cases passed; this is not an additional upstream registration.
 
+## Short children in scrolling persistent headers
+
+The authored pinned probe gives an unpinned, nonfloating header a
+200-pixel scroll extent and a 30-pixel child. The child stays 30 pixels
+tall and a physical tap in the gap at y=40 does not reach it. After a
+190-pixel scroll, the same child is at y=−20, the body starts at y=10,
+and only the visible 10 pixels accept header taps. The available scroll
+range remains 400 pixels throughout.
+
+The native child previously stretched to 200 pixels. It now receives
+a maximum main-axis constraint and contributes its measured size to
+the child position, without changing logical scroll extent. The native
+checks assert actual hit targets at y=10 and y=40, then y=5 and y=15.
+Existing full-height examples now request their intended size explicitly
+in the fixtures, as the Flutter delegates do. All 17 focused persistent
+header checks passed. This comparison is authored and does not change
+coverage totals; it does not change pinned or floating child sizing.
+
 ## Open Dart diagnostics comparison
 
 The pinned :484 original passed. It replaces a live delegate getter

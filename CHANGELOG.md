@@ -851,6 +851,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Scrolling persistent headers no longer stretch short children or
+  intercept taps outside them. Use `SizedBox::expand()` to fill the header.
+
 - Persistent sliver headers build from their live shrink and overlap
   during layout. Standalone header viewports now keep their delegate,
   and unrelated re-layouts do not repeat it.

@@ -2744,11 +2744,21 @@ impl ResizingHeaderPrototypes {
     }
 }
 
+/// Measured presentation of a scrolling persistent delegate with a loose
+/// main-axis cap. Its scroll extent is still independent of the child's size.
+#[derive(Clone, Copy)]
+pub(super) struct ScrollingDelegatePresentation {
+    constraints: Constraints,
+    extent: f32,
+    measured: bool,
+}
+
 pub(super) struct ResizingHeaderRenderSliver {
     pub(super) child: Widget,
     pub(super) delegate: Option<crate::scrolling::PersistentHeaderBuilder>,
     // The retained child descriptor already holds the result of this sample.
     pub(super) delegate_sample: Option<(f32, bool)>,
+    pub(super) delegate_presentation: Option<ScrollingDelegatePresentation>,
     pub(super) min_extent: f32,
     pub(super) max_extent: f32,
     pub(super) prototypes: Option<Box<ResizingHeaderPrototypes>>,
@@ -3287,12 +3297,21 @@ impl RenderSliver for ResizingHeaderRenderSliver {
     }
 
     fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
+        if child == SliverChildId(0)
+            && let Some(presentation) = &mut self.delegate_presentation
+        {
+            presentation.measured = true;
+            return std::mem::replace(&mut presentation.extent, extent) != extent;
+        }
         self.prototypes.as_mut().is_some_and(|model| model.record(child, extent))
     }
 
     fn invalidate_child_measurement(&mut self, child: SliverChildId) {
         if child == SliverChildId(0) {
             self.delegate_sample = None;
+            if let Some(presentation) = &mut self.delegate_presentation {
+                presentation.measured = false;
+            }
         }
         if let Some(model) = self.prototypes.as_mut() {
             match child {
@@ -3379,15 +3398,45 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             .clamp(self.min_extent, self.max_extent.max(self.min_extent))
             + stretch)
             .min(f32::MAX);
-        let (child_constraints, current) = self.prototypes.as_mut().map_or_else(
-            || (
-                sliver_child_constraints(constraints.axis, constraints.cross_axis_extent, Some(requested_extent)),
-                requested_extent,
-            ),
-            |model| model.visible_child_layout(
-                constraints.axis, constraints.cross_axis_extent, self.min_extent, requested_extent,
-            ),
-        );
+        let scrolling_delegate = self.delegate.is_some()
+            && self.scroll_behavior == SliverHeaderScrollBehavior::Scroll;
+        let (child_constraints, current) = if scrolling_delegate {
+            let cross = constraints.cross_axis_extent.max(0.);
+            let bounds = match constraints.axis {
+                Axis::Vertical => Constraints::new(cross, cross, 0., requested_extent),
+                Axis::Horizontal => Constraints::new(0., requested_extent, cross, cross),
+            };
+            let presentation = self.delegate_presentation
+                .filter(|previous| previous.measured && previous.constraints == bounds)
+                .unwrap_or(ScrollingDelegatePresentation {
+                    constraints: bounds,
+                    extent: requested_extent,
+                    measured: false,
+                });
+            self.delegate_presentation = Some(presentation);
+            (bounds, presentation.extent)
+        } else {
+            self.prototypes.as_mut().map_or_else(
+                || {
+                    (
+                        sliver_child_constraints(
+                            constraints.axis,
+                            constraints.cross_axis_extent,
+                            Some(requested_extent),
+                        ),
+                        requested_extent,
+                    )
+                },
+                |model| {
+                    model.visible_child_layout(
+                        constraints.axis,
+                        constraints.cross_axis_extent,
+                        self.min_extent,
+                        requested_extent,
+                    )
+                },
+            )
+        };
         // Pinned persistent headers trim their leading edge even without
         // a floating expansion configuration or an animation provider.
         if self.reveal_configuration.is_some()
@@ -3453,7 +3502,13 @@ impl RenderSliver for ResizingHeaderRenderSliver {
                     has_visual_overflow: true,
                     ..SliverGeometry::from_scroll_extent(constraints, self.max_extent)
                 },
-                scroll_offset.min(range),
+                if scrolling_delegate {
+                    // Keep a short child at the leading edge until the
+                    // remaining header is shorter than the child itself.
+                    scroll_offset.min((self.max_extent - current).max(0.))
+                } else {
+                    scroll_offset.min(range)
+                },
                 SliverChildPlacement::Flow,
             ),
             SliverHeaderScrollBehavior::Floating => (
