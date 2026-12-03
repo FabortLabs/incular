@@ -35,6 +35,23 @@ pub enum SystemContextMenuItem {
     },
 }
 
+/// An editor menu item before resolving optional titles against the
+/// owning editor's localizations. The wire item always has a resolved title
+/// for Look Up, Search Web, and Share; system-owned titles stay absent.
+#[derive(Clone, PartialEq)]
+pub enum SystemContextMenuItemRequest {
+    Exact(SystemContextMenuItem),
+    LocalizedLookUp,
+    LocalizedSearchWeb,
+    LocalizedShare,
+}
+
+impl From<SystemContextMenuItem> for SystemContextMenuItemRequest {
+    fn from(value: SystemContextMenuItem) -> Self {
+        Self::Exact(value)
+    }
+}
+
 impl PartialEq for SystemContextMenuItem {
     fn eq(&self, other: &Self) -> bool {
         use SystemContextMenuItem::*;

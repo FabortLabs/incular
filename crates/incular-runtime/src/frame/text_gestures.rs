@@ -761,16 +761,59 @@ impl Runtime {
         items: Option<Vec<incular_platform::SystemContextMenuItem>>,
     ) -> Result<Option<incular_platform::SystemContextMenuCommand>, incular_platform::CheckedSystemContextMenuError>
     {
-        use incular_platform::CheckedSystemContextMenuError;
         if items.as_ref().is_some_and(Vec::is_empty) {
             return Ok(None);
         }
-        let (field, client, rect) = self.focused_system_context_menu_target()?;
-        if !self.supports_system_context_menu_for_field(field) {
-            return Err(CheckedSystemContextMenuError::Unsupported);
-        }
+        let (field, client, rect) = self.checked_system_context_menu_target()?;
         let items = items.unwrap_or_else(|| self.default_system_context_menu_items(field));
         Ok(menus.show_with_items(controller, Some(client), rect, items)?)
+    }
+
+    /// Builds the focused editor's menu from ordered item requests. Missing
+    /// titles come from that editor's current localizations; supplied titles
+    /// (including empty ones) and system-owned items are preserved exactly.
+    pub fn show_focused_system_context_menu_with_requests(
+        &self,
+        menus: &mut incular_platform::SystemContextMenus,
+        controller: &incular_platform::SystemContextMenuController,
+        requests: Vec<incular_platform::SystemContextMenuItemRequest>,
+    ) -> Result<
+        Option<incular_platform::SystemContextMenuCommand>,
+        incular_platform::CheckedSystemContextMenuError,
+    > {
+        use incular_platform::{
+            SystemContextMenuItem as Item, SystemContextMenuItemRequest as Request,
+        };
+        if requests.is_empty() {
+            return Ok(None);
+        }
+        let (field, client, rect) = self.checked_system_context_menu_target()?;
+        let label = |kind| self.adaptive_text_menu_label(field, kind);
+        let items = requests
+            .into_iter()
+            .map(|request| match request {
+                Request::Exact(item) => item,
+                Request::LocalizedLookUp => Item::LookUp(label(ContextMenuButtonType::LookUp)),
+                Request::LocalizedSearchWeb => {
+                    Item::SearchWeb(label(ContextMenuButtonType::SearchWeb))
+                }
+                Request::LocalizedShare => Item::Share(label(ContextMenuButtonType::Share)),
+            })
+            .collect();
+        Ok(menus.show_with_items(controller, Some(client), rect, items)?)
+    }
+
+    fn checked_system_context_menu_target(
+        &self,
+    ) -> Result<
+        (ElementId, incular_platform::TextInputClientId, incular_core::Rect),
+        incular_platform::CheckedSystemContextMenuError,
+    > {
+        let target = self.focused_system_context_menu_target()?;
+        if !self.supports_system_context_menu_for_field(target.0) {
+            return Err(incular_platform::CheckedSystemContextMenuError::Unsupported);
+        }
+        Ok(target)
     }
 
     /// Queries the focused text editor's default system menu and builds its

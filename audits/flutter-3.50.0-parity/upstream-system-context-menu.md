@@ -166,9 +166,15 @@ reference runner because the Linux host is not a browser.
   an empty request leaving no visible native menu, a zero-width
   caret changing to a nonempty anchored rectangle, and transfer of
   menu ownership after dismissal, not an automatic menu widget.
-- **:295** is partial: default editor items use localized titles and
-  explicit lists preserve supplied titles, but a specifically selected
-  item in an explicit list still requires its title from the caller.
+- **:295** remains partial for the separate mounted toolbar widget.
+  The original iOS variant passed unchanged. The checked native editor
+  now resolves a requested default title for explicitly chosen Look Up,
+  Search Web, and Share items against the mounted field's localizations.
+  In the English test, the observed wire list is Copy (no title key)
+  followed by Share (title "Share"), like the original. A French
+  control proves that ordered defaults come from the closest catalog,
+  an explicit empty title stays empty, and showing and hiding does not
+  move focus or change the selection or input connection.
 - **:35/:750** now compare a real checked activation; see
   [native editor capability guard](#native-editor-capability-guard).
 

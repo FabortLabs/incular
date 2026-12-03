@@ -220,7 +220,7 @@ pub use spell_check::{
 };
 pub use system_context_menu::{
     CheckedSystemContextMenuError, SystemContextMenuCommand, SystemContextMenuController, SystemContextMenuError,
-    SystemContextMenuItem, SystemContextMenus,
+    SystemContextMenuItem, SystemContextMenuItemRequest, SystemContextMenus,
 };
 pub use system_chrome::{
     ApplicationSwitcherDescription, DeviceOrientation, SystemChrome, SystemUiChangeCallback,

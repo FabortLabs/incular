@@ -800,3 +800,107 @@ fn checked_editor_menu_delivers_supported_explicit_items_once_and_keeps_the_live
     assert_eq!(runtime.focused_element(), Some(focus));
     assert_eq!(text.selection(), selection);
 }
+
+#[test]
+fn explicit_system_menu_items_resolve_only_the_missing_framework_titles() {
+    use incular_config::{Locale, LocalizationCatalog};
+    use incular_platform::{
+        SystemContextMenuItem as Item, SystemContextMenuItemRequest as Request,
+    };
+    use incular_widgets::{Localizations, Widget};
+
+    struct French([Locale; 1]);
+    impl LocalizationCatalog for French {
+        fn supported_locales(&self) -> &[Locale] {
+            &self.0
+        }
+
+        fn message(&self, locale: &Locale, key: &str) -> Option<&str> {
+            if locale != &self.0[0] {
+                return None;
+            }
+            match key {
+                "widgets.share_button_label" => Some("Partager"),
+                "widgets.look_up_button_label" => Some("Consulter"),
+                "widgets.search_web_button_label" => Some("Chercher"),
+                _ => None,
+            }
+        }
+    }
+
+    let value = TextEditingController::with_text("one two three");
+    for french in [false, true] {
+        let editor = with_ios_capability(Align::new(
+            Alignment::TOP_LEFT,
+            ios_editor(&value, false, false),
+        ));
+        let scene: Widget = if french {
+            let locale: Locale = "fr".parse().unwrap();
+            Localizations::new(locale.clone(), French([locale]), editor).into()
+        } else {
+            editor.into()
+        };
+        let mut runtime = Runtime::new(scene).unwrap();
+        runtime.set_text_target_platform(incular_config::TargetPlatform::Ios);
+        frame(&mut runtime);
+        focus_by_press(&mut runtime);
+        let focused = runtime.focused_element().unwrap();
+        let client = runtime.flutter_text_input_configuration().unwrap().0;
+        let selection = value.selection();
+        let mut menus = SystemContextMenus::default();
+        let controller = SystemContextMenuController::new();
+        let mut wire = Wire::default();
+        let mut requests = vec![Item::Copy.into(), Request::LocalizedShare];
+        if french {
+            requests.extend([
+                Request::LocalizedLookUp,
+                Request::LocalizedSearchWeb,
+                Item::Share("".to_owned()).into(),
+            ]);
+        }
+        wire.send(
+            runtime
+                .show_focused_system_context_menu_with_requests(&mut menus, &controller, requests)
+                .unwrap()
+                .unwrap(),
+        );
+        let [show] = &wire.0[..] else {
+            panic!("exactly one show request")
+        };
+        assert_eq!(show.method, "ContextMenu.showSystemContextMenu");
+        let items = show.arguments["items"].as_array().unwrap();
+        let actual: Vec<_> = items
+            .iter()
+            .map(|item| {
+                (
+                    item["type"].as_str().unwrap(),
+                    item.get("title").and_then(Value::as_str),
+                )
+            })
+            .collect();
+        if french {
+            assert_eq!(
+                actual,
+                [
+                    ("copy", None),
+                    ("share", Some("Partager")),
+                    ("lookUp", Some("Consulter")),
+                    ("searchWeb", Some("Chercher")),
+                    ("share", Some("")),
+                ]
+            );
+        } else {
+            assert_eq!(actual, [("copy", None), ("share", Some("Share"))]);
+        }
+        assert!(menus.is_visible(&controller));
+        wire.send(menus.hide(&controller).unwrap());
+        assert_eq!(wire.0[1].method, "ContextMenu.hideSystemContextMenu");
+        assert!(!menus.is_visible(&controller));
+        assert_eq!(runtime.focused_element(), Some(focused));
+        assert_eq!(value.selection(), selection);
+        assert_eq!(
+            runtime.flutter_text_input_configuration().unwrap().0,
+            client
+        );
+    }
+}
