@@ -33,6 +33,8 @@ a version and date when publishing.
 
 - The browser exposes `HtmlElementView::from_tag_name`, with detached
   creation callbacks, invisible tags, and transparent hit testing.
+  Registered factories also accept JSON creation parameters and retain
+  their element on resize.
 
 - FileImage can resolve through a scoped custom decoder without populating
   the shared provider cache. Empty files report an error before decoding.

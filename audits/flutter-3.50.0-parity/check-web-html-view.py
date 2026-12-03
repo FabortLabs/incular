@@ -116,8 +116,73 @@ def check(browser, url):
 
         frame.evaluate(browser, session, "window.fixture.set_html_view_mode(5)")
         frame.wait_for(browser, session, f"!{GET}")
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(6)")
+        frame.wait_for(browser, session, f"{GET}?.dataset.fixtureFactory === 'webview' "
+                       "&& window.fixture.creation_callbacks() === 4")
+        frame.evaluate(browser, session, f"window.registeredNode = {GET}")
+        assert frame.evaluate(browser, session, "window.registeredNode.dataset.fixtureParams") == "absent"
+        assert frame.evaluate(
+            browser, session,
+            "window.registeredNode.dataset.fixtureFactoryId === window.registeredNode.dataset.incularPlatformView",
+        )
+        frame.wait_for(browser, session, "window.registeredNode.getBoundingClientRect().width === 200")
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(7)")
+        frame.wait_for(browser, session, "window.registeredNode.getBoundingClientRect().width === 100 "
+                       "&& window.registeredNode.getBoundingClientRect().height === 50")
+        assert frame.evaluate(browser, session, f"{GET} === window.registeredNode")
+        assert frame.evaluate(browser, session, "window.fixture.creation_callbacks()") == 4
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(8)")
+        frame.wait_for(browser, session, f"{GET}?.dataset.fixtureFactory === 'maps' "
+                       "&& !window.registeredNode.isConnected && window.fixture.creation_callbacks() === 5")
+        frame.evaluate(browser, session, f"window.mapsNode = {GET}")
+        assert frame.evaluate(browser, session, "window.mapsNode.tagName") == "SECTION"
+        assert frame.evaluate(
+            browser, session,
+            "Number(window.mapsNode.dataset.incularPlatformView) "
+            "=== Number(window.registeredNode.dataset.incularPlatformView) + 1",
+        )
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(9)")
+        frame.wait_for(
+            browser, session,
+            f"document.querySelectorAll({SELECTOR}).length === 2 && !window.mapsNode.isConnected "
+            "&& window.fixture.creation_callbacks() === 7",
+        )
+        assert frame.evaluate(
+            browser, session,
+            f"Array.from(document.querySelectorAll({SELECTOR}))"
+            ".sort((a,b) => a.getBoundingClientRect().y - b.getBoundingClientRect().y)"
+            ".map(n => JSON.parse(n.dataset.fixtureParams))",
+        ) == ["foobar", 123]
+        assert frame.evaluate(
+            browser, session,
+            f"Array.from(document.querySelectorAll({SELECTOR}))"
+            ".every(n => n.dataset.fixtureFactoryId === n.dataset.incularPlatformView)",
+        )
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(10)")
+        frame.wait_for(browser, session, f"!{GET}")
+        assert frame.evaluate(browser, session, "window.fixture.connected_at_creation()") is False
+        # Reject ownership of the same DOM object by two mounted views.
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(11)")
+        frame.wait_for(browser, session, f"{GET}?.dataset.fixtureFactory === 'shared' "
+                       "&& window.fixture.creation_callbacks() === 8")
+        frame.evaluate(browser, session, f"window.sharedNode = {GET}")
+        frame.animation_turns(browser, session, 4)
+        assert frame.evaluate(browser, session, f"document.querySelectorAll({SELECTOR}).length") == 1
+        assert frame.evaluate(browser, session, "window.fixture.creation_callbacks()") == 8
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(12)")
+        frame.wait_for(browser, session, "!window.sharedNode.isConnected")
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(13)")
+        frame.wait_for(browser, session, f"{GET} === window.sharedNode && window.fixture.creation_callbacks() === 9")
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(10)")
+        frame.wait_for(browser, session, f"!{GET}")
         assert frame.evaluate(browser, session, "window.__smoke.errors") == []
-        print("DIV retained on resize, SCRIPT hidden, TABLE transparent, and all callbacks detached.")
+        print("Built-in tags and registered factories passed creation, resize, replacement, parameters, and disposal.")
     finally:
         browser.call("Target.closeTarget", {"targetId": target})
 

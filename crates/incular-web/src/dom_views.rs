@@ -14,9 +14,24 @@ use winit::{
 };
 
 pub(crate) const HTML_TAG_VIEW_TYPE: &str = "incular.html.tag";
+pub(crate) const HTML_FACTORY_VIEW_TYPE: &str = "incular.html.factory:";
+
+type Factory = dyn Fn(PlatformViewId, Option<&serde_json::Value>) -> Result<HtmlElement, JsValue>;
 
 thread_local! {
     static ELEMENTS: RefCell<HashMap<PlatformViewId, HtmlElement>> = RefCell::new(HashMap::new());
+    static FACTORIES: RefCell<HashMap<String, Rc<Factory>>> = RefCell::new(HashMap::new());
+    static LIVE_ELEMENTS: js_sys::WeakSet<HtmlElement> = js_sys::WeakSet::new_typed();
+}
+
+pub(crate) fn register_factory(name: String, factory: Rc<Factory>) -> bool {
+    FACTORIES.with(|factories| match factories.borrow_mut().entry(name) {
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            entry.insert(factory);
+            true
+        }
+        std::collections::hash_map::Entry::Occupied(_) => false,
+    })
 }
 
 pub(crate) fn created_element(id: PlatformViewId) -> Option<HtmlElement> {
@@ -33,7 +48,30 @@ struct DomView {
     visible: bool,
     clip: HtmlElement,
     slot: HtmlElement,
-    element: HtmlElement,
+    element: LiveElement,
+}
+
+struct LiveElement {
+    node: HtmlElement,
+}
+
+impl LiveElement {
+    fn reserve(node: HtmlElement) -> Option<Self> {
+        LIVE_ELEMENTS.with(|entries| {
+            if node.is_connected() || entries.has(&node) {
+                None
+            } else {
+                entries.add(&node);
+                Some(Self { node })
+            }
+        })
+    }
+}
+
+impl Drop for LiveElement {
+    fn drop(&mut self) {
+        let _ = LIVE_ELEMENTS.try_with(|entries| entries.delete(&self.node));
+    }
 }
 
 impl DomViews {
@@ -54,41 +92,16 @@ impl DomViews {
                 if self.views.borrow().contains_key(&key) {
                     return Some(PlatformViewHostEvent::Created(id));
                 }
-                let result = if view_type == HTML_TAG_VIEW_TYPE
-                    || view_type.starts_with("incular.html.tag:")
-                {
-                    let (tag, visible, transparent) = match creation_params.as_slice() {
-                        [0, visible, transparent, tag @ ..] => {
-                            (tag, *visible != 0, *transparent != 0)
-                        }
-                        raw => (raw, true, false),
-                    };
-                    std::str::from_utf8(tag)
-                        .map_err(|_| JsValue::from_str("invalid HTML tag encoding"))
-                        .and_then(|tag| {
-                            DomView::new(
-                                tag,
-                                id,
-                                matches!(layout_direction, incular_widgets::TextDirection::Rtl),
-                                visible,
-                                transparent,
-                            )
-                        })
-                        .map_err(|error| {
-                            PlatformOperationError::with_context(
-                                PlatformOperationErrorKind::RejectedByPlatform,
-                                error
-                                    .as_string()
-                                    .unwrap_or_else(|| "HTML element creation failed".into()),
-                            )
-                        })
-                } else {
-                    Err(PlatformOperationError::unsupported())
-                };
+                let result = DomView::create(
+                    id,
+                    view_type,
+                    creation_params,
+                    *layout_direction == incular_widgets::TextDirection::Rtl,
+                );
                 Some(match result {
                     Ok(view) => {
                         ELEMENTS.with(|entries| {
-                            entries.borrow_mut().insert(id, view.element.clone());
+                            entries.borrow_mut().insert(id, view.element.node.clone());
                         });
                         self.views.borrow_mut().insert(key, Rc::new(view));
                         PlatformViewHostEvent::Created(id)
@@ -118,7 +131,7 @@ impl DomViews {
                     .views
                     .borrow()
                     .get(&key)
-                    .map(|view| view.element.clone());
+                    .map(|view| view.element.node.clone());
                 if let Some(element) = element {
                     let _ = element.set_attribute(
                         "dir",
@@ -154,15 +167,61 @@ impl DomViews {
 }
 
 impl DomView {
+    fn create(
+        id: PlatformViewId,
+        view_type: &str,
+        params: &[u8],
+        rtl: bool,
+    ) -> Result<Self, PlatformOperationError> {
+        let (value, visible, transparent) = match params {
+            [0, visible, transparent, value @ ..] => (value, *visible != 0, *transparent != 0),
+            raw => (raw, true, false),
+        };
+        let doc = super::document().ok_or_else(PlatformOperationError::unavailable)?;
+        let result =
+            if view_type == HTML_TAG_VIEW_TYPE || view_type.starts_with("incular.html.tag:") {
+                std::str::from_utf8(value)
+                    .map_err(|_| JsValue::from_str("invalid HTML tag encoding"))
+                    .and_then(|tag| {
+                        doc.create_element(tag)?
+                            .dyn_into::<HtmlElement>()
+                            .map_err(JsValue::from)
+                    })
+            } else if let Some(name) = view_type
+                .strip_prefix(HTML_FACTORY_VIEW_TYPE)
+                .and_then(|parts| parts.splitn(3, ':').nth(2))
+            {
+                let factory = FACTORIES
+                    .with(|factories| factories.borrow().get(name).cloned())
+                    .ok_or_else(PlatformOperationError::unsupported)?;
+                let parameters = if value.is_empty() {
+                    Ok(None)
+                } else {
+                    serde_json::from_slice(value)
+                        .map(Some)
+                        .map_err(|_| JsValue::from_str("invalid HTML creation parameters"))
+                };
+                parameters.and_then(|parameters| factory(id, parameters.as_ref()))
+            } else {
+                return Err(PlatformOperationError::unsupported());
+            };
+        let element = LiveElement::reserve(result.map_err(creation_error)?).ok_or_else(|| {
+            PlatformOperationError::with_context(
+                PlatformOperationErrorKind::InvalidState,
+                "factory must return a new detached HTML element",
+            )
+        })?;
+        Self::new(doc, element, id, rtl, visible, transparent).map_err(creation_error)
+    }
+
     fn new(
-        tag: &str,
+        doc: web_sys::Document,
+        element: LiveElement,
         id: PlatformViewId,
         rtl: bool,
         visible: bool,
         transparent: bool,
     ) -> Result<Self, JsValue> {
-        let doc =
-            super::document().ok_or_else(|| JsValue::from_str("browser document unavailable"))?;
         let create = |tag| {
             doc.create_element(tag)?
                 .dyn_into::<HtmlElement>()
@@ -170,17 +229,24 @@ impl DomView {
         };
         let clip = create("div")?;
         let slot = create("div")?;
-        let element = create(tag)?;
         clip.set_attribute("style", "position:fixed;overflow:hidden;display:none;")?;
         slot.set_attribute("style", "position:absolute;")?;
-        element.set_attribute("data-incular-platform-view", &id.0.to_string())?;
-        element.set_attribute("dir", if rtl { "rtl" } else { "ltr" })?;
-        element.style().set_property("width", "100%")?;
-        element.style().set_property("height", "100%")?;
+        element
+            .node
+            .set_attribute("data-incular-platform-view", &id.0.to_string())?;
+        element
+            .node
+            .set_attribute("dir", if rtl { "rtl" } else { "ltr" })?;
+        let style = element.node.style();
+        for dimension in ["width", "height"] {
+            if style.get_property_value(dimension)?.is_empty() {
+                style.set_property(dimension, "100%")?;
+            }
+        }
         if transparent {
             clip.style().set_property("pointer-events", "none")?;
         }
-        slot.append_child(&element)?;
+        slot.append_child(&element.node)?;
         clip.append_child(&slot)?;
         Ok(Self {
             id,
@@ -244,6 +310,15 @@ impl Drop for DomView {
         });
         self.clip.remove();
     }
+}
+
+fn creation_error(error: JsValue) -> PlatformOperationError {
+    PlatformOperationError::with_context(
+        PlatformOperationErrorKind::RejectedByPlatform,
+        error
+            .as_string()
+            .unwrap_or_else(|| "HTML element creation failed".into()),
+    )
 }
 
 fn set_box(

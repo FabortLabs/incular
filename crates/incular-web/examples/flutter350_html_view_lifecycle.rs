@@ -5,10 +5,11 @@ mod browser {
 
     use incular_core::Color;
     use incular_runtime::{Application, Signal};
-    use incular_web::HtmlElementView;
+    use incular_web::{HtmlElementView, register_view_factory};
     use incular_widgets::{
-        Center, ColoredBox, GestureDetector, PlatformViewHitTestBehavior, SizedBox, Widget,
+        Center, ColoredBox, Column, GestureDetector, PlatformViewHitTestBehavior, SizedBox, Widget,
     };
+    use serde_json::{Value, json};
     use wasm_bindgen::prelude::*;
 
     thread_local! {
@@ -18,21 +19,63 @@ mod browser {
         static TAPS: Cell<u32> = const { Cell::new(0) };
     }
 
+    fn watch(view: HtmlElementView) -> HtmlElementView {
+        view.on_element_created(|element| {
+            if element.is_connected() {
+                CONNECTED_AT_CREATION.set(true);
+            }
+            element
+                .set_attribute("data-fixture-created", &element.tag_name())
+                .unwrap();
+        })
+        .on_platform_view_created(|_| CREATED.with(|count| count.set(count.get() + 1)))
+    }
+
     fn view(tag: &str) -> HtmlElementView {
-        HtmlElementView::from_tag_name(tag)
-            .on_element_created(|element| {
-                if element.is_connected() {
-                    CONNECTED_AT_CREATION.set(true);
-                }
-                element
-                    .set_attribute("data-fixture-created", &element.tag_name())
-                    .unwrap();
-            })
-            .on_platform_view_created(|_| CREATED.with(|count| count.set(count.get() + 1)))
+        watch(HtmlElementView::from_tag_name(tag))
+    }
+
+    fn registered(name: &str) -> HtmlElementView {
+        watch(HtmlElementView::new(name))
+    }
+
+    fn register_fixtures() {
+        use wasm_bindgen::JsCast as _;
+
+        let doc = web_sys::window().unwrap().document().unwrap();
+        for (name, tag) in [("webview", "div"), ("maps", "section")] {
+            let doc = doc.clone();
+            assert!(register_view_factory(name, move |id, params| {
+                let node = doc
+                    .create_element(tag)?
+                    .dyn_into::<web_sys::HtmlElement>()
+                    .map_err(JsValue::from)?;
+                node.set_attribute("data-fixture-factory", name)?;
+                node.set_attribute("data-fixture-factory-id", &id.0.to_string())?;
+                let params = params.map_or_else(|| "absent".into(), Value::to_string);
+                node.set_attribute("data-fixture-params", &params)?;
+                Ok(node)
+            }));
+        }
+        assert!(!register_view_factory("webview", |_, _| panic!(
+            "duplicate replaced factory"
+        )));
+        let shared = doc
+            .create_element("div")
+            .unwrap()
+            .dyn_into::<web_sys::HtmlElement>()
+            .unwrap();
+        shared
+            .set_attribute("data-fixture-factory", "shared")
+            .unwrap();
+        assert!(register_view_factory("shared", move |_, _| Ok(
+            shared.clone()
+        )));
     }
 
     #[wasm_bindgen]
     pub fn start_html_view_fixture() {
+        register_fixtures();
         let app = Application::new(move |_| {
             let (node, width, height): (Option<Widget>, _, _) = match MODE.with(Signal::get) {
                 0 => (Some(view("div").into()), 200., 100.),
@@ -47,6 +90,36 @@ mod browser {
                     200.,
                     100.,
                 ),
+                6 => (Some(registered("webview").into()), 200., 100.),
+                7 => (Some(registered("webview").into()), 100., 50.),
+                8 => (Some(registered("maps").into()), 200., 100.),
+                9 => (
+                    Some(
+                        Column::new([json!("foobar"), json!(123)].into_iter().map(|params| {
+                            SizedBox::new()
+                                .width(200.)
+                                .height(100.)
+                                .child(registered("webview").creation_params(params))
+                        }))
+                        .into(),
+                    ),
+                    200.,
+                    200.,
+                ),
+                11 => (
+                    Some(
+                        Column::new((0..2).map(|_| {
+                            SizedBox::new()
+                                .width(200.)
+                                .height(100.)
+                                .child(registered("shared"))
+                        }))
+                        .into(),
+                    ),
+                    200.,
+                    200.,
+                ),
+                13 => (Some(registered("shared").into()), 200., 100.),
                 _ => (None, 100., 50.),
             };
             let mut sized = SizedBox::new().width(width).height(height);

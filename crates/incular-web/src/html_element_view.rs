@@ -5,9 +5,29 @@ use incular_widgets::{
     Directionality, PlatformViewHitTestBehavior, PlatformViewLink, PlatformViewSurface,
     TextDirection, Widget,
 };
+use serde_json::Value;
+use wasm_bindgen::JsValue;
 use web_sys::HtmlElement;
 
-use crate::dom_views::{HTML_TAG_VIEW_TYPE, created_element};
+use crate::dom_views::{HTML_FACTORY_VIEW_TYPE, HTML_TAG_VIEW_TYPE, created_element};
+
+/// Registers a browser factory for [HtmlElementView::new].
+///
+/// The factory receives the reserved view ID and optional JSON creation
+/// parameters. Return a new, detached element for each call. Registering
+/// the same view type twice returns false without replacing its factory.
+pub fn register_view_factory(
+    view_type: impl Into<String>,
+    factory: impl Fn(PlatformViewId, Option<&Value>) -> Result<HtmlElement, JsValue> + 'static,
+) -> bool {
+    crate::dom_views::register_factory(view_type.into(), Rc::new(factory))
+}
+
+#[derive(Clone)]
+enum HtmlViewSource {
+    Tag(String),
+    Registered(String),
+}
 
 /// An HTML element embedded above the Incular browser canvas.
 ///
@@ -16,7 +36,8 @@ use crate::dom_views::{HTML_TAG_VIEW_TYPE, created_element};
 /// draws above this element, and translucent DOM input is not supported.
 #[derive(Clone)]
 pub struct HtmlElementView {
-    tag: String,
+    source: HtmlViewSource,
+    creation_params: Option<Value>,
     visible: bool,
     hit_test_behavior: PlatformViewHitTestBehavior,
     on_element_created: Option<Rc<dyn Fn(HtmlElement)>>,
@@ -24,16 +45,35 @@ pub struct HtmlElementView {
 }
 
 impl HtmlElementView {
+    /// Creates a view using a browser factory registered for this type.
+    #[must_use]
+    pub fn new(view_type: impl Into<String>) -> Self {
+        Self::from_source(HtmlViewSource::Registered(view_type.into()))
+    }
+
     /// Flutter `HtmlElementView.fromTagName`, for a built-in HTML tag.
     #[must_use]
     pub fn from_tag_name(tag: impl Into<String>) -> Self {
+        Self::from_source(HtmlViewSource::Tag(tag.into()))
+    }
+
+    fn from_source(source: HtmlViewSource) -> Self {
         Self {
-            tag: tag.into(),
+            source,
+            creation_params: None,
             visible: true,
             hit_test_behavior: PlatformViewHitTestBehavior::Opaque,
             on_element_created: None,
             on_platform_view_created: None,
         }
+    }
+
+    /// JSON parameters forwarded to a registered factory at creation.
+    /// Built-in tag views only use their tag name.
+    #[must_use]
+    pub fn creation_params(mut self, params: Value) -> Self {
+        self.creation_params = Some(params);
+        self
     }
 
     /// Whether this element should occupy visible DOM space. Invisible
@@ -71,12 +111,22 @@ impl From<HtmlElementView> for Widget {
     fn from(view: HtmlElementView) -> Self {
         let behavior = view.hit_test_behavior;
         let transparent = behavior == PlatformViewHitTestBehavior::Transparent;
-        let view_type = format!(
-            "{HTML_TAG_VIEW_TYPE}:{}:{behavior:?}:{}",
-            view.visible, view.tag
-        );
         let mut params = vec![0, u8::from(view.visible), u8::from(transparent)];
-        params.extend_from_slice(view.tag.as_bytes());
+        let view_type = match &view.source {
+            HtmlViewSource::Tag(tag) => {
+                params.extend_from_slice(tag.as_bytes());
+                format!("{HTML_TAG_VIEW_TYPE}:{}:{behavior:?}:{tag}", view.visible)
+            }
+            HtmlViewSource::Registered(view_type) => {
+                if let Some(creation_params) = &view.creation_params {
+                    params.extend_from_slice(creation_params.to_string().as_bytes());
+                }
+                format!(
+                    "{HTML_FACTORY_VIEW_TYPE}{}:{behavior:?}:{view_type}",
+                    view.visible
+                )
+            }
+        };
         PlatformViewLink::new(
             view_type,
             move |reservation| {

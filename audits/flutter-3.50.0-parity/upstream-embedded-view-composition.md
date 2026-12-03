@@ -19,11 +19,9 @@ controlled framework tests, not an Android emulator or a real device.
 A non-web Flutter app can construct HtmlElementView, but mounting it
 raises Flutter's target-specific unimplemented error.
 
-The Android originals and general registry-backed browser originals
-remain reference-only at this boundary.
-The browser host supports actual built-in tag allocation and above-canvas
-placement. The public tag constructor is compared below; the custom
-factory registry remains open. AndroidViewSurface's engine
+The Android originals remain reference-only at this boundary.
+The browser host supports built-in tag and registered factory allocation
+above the WGPU canvas. Remaining browser gaps are recorded per case. AndroidViewSurface's engine
 TextureLayer/PlatformViewLayer split remains independent.
 
 ## Hosted tag lifecycle
@@ -64,6 +62,27 @@ The app-facing callback and these two hit outcomes pair. The tag
 construction rows remain differences because Incular uses its own
 typed browser host request, not Flutter's visible/invisible factory
 registry names or encoded parameter map. Above-canvas placement is
-still not full layer interleaving; registry-backed factories, view IDs
-across arbitrary tree moves, and accessibility are not established by
-this fixture.
+still not full layer interleaving. The tag fixture does not establish
+render identity across tree moves or accessibility placement.
+
+## Registered view factory lifecycle
+
+Chromium mounts one real registered DIV with the reserved ID and absent
+creation parameters. It delivers one callback, changes the CSS bounds
+from 200 × 100 to 100 × 50 without remounting, then replaces that node
+with a SECTION from a different factory at the next ID. Two views using
+the same factory then independently receive the exact JSON string
+"foobar" and number 123. Removing the widget tree disconnects both.
+
+Duplicate registrations leave the original factory intact. A separate
+authored case attempts to use one DOM node for two live view IDs. The
+second request is rejected without stealing the first node, and the
+same node can be reused after the first view releases it. A browser
+weak set tracks that ownership without scanning all views. Factory
+callbacks execute outside the registration map borrow.
+
+These comparisons cover the original registered creation, creation
+callback, parameters, resize, type change and disposal outcomes. Rust
+accepts JSON values for creation parameters rather than arbitrary Dart
+objects. Global-key retentions and accessibility placement are
+independent follow-ups; browser layer interleaving is still open.

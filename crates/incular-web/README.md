@@ -93,6 +93,11 @@ natively and in a page.
   mounted without visible area; transparent input passes through to the
   canvas. This is not inline compositing: WGPU content cannot paint over
   the DOM slot.
+- For an application-defined element, register a browser factory with
+  `incular::web::register_view_factory` and use
+  `HtmlElementView::new("registered-type")`. The factory gets the view ID
+  and optional JSON creation parameters. Use a fresh, detached element
+  per mounted view; a duplicate registration keeps the prior factory.
 - Browser history: give a `Router` a `BrowserRouteInformationProvider`. The
   router starts at the route in the URL, its navigations add history entries,
   and the back and forward buttons deliver the entry they reach. Routes live in

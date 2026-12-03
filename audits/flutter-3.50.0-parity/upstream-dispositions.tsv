@@ -8716,12 +8716,12 @@ packages/flutter/test/widgets/widget_inspector_test.dart	3781	has createdByLocal
 packages/flutter/test/widgets/widget_inspector_test.dart	3801	does not have createdByLocalProject if the pubRootDirectory has a different suffix	paired-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
 packages/flutter/test/widgets/widget_inspector_test.dart	3822	has createdByLocalProject if at least one of the pubRootDirectories matches	paired-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
 packages/flutter/test/widgets/widget_inspector_test.dart	3843	widget is part of core framework and is the child of a widget in the package pubRootDirectories	partial-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
-packages/flutter/test/widgets/html_element_view_test.dart	61	Create HTML view	reference-ran-incular-open	upstream-embedded-view-composition.md
-packages/flutter/test/widgets/html_element_view_test.dart	79	Create HTML view with PlatformViewCreatedCallback	reference-ran-incular-open	upstream-embedded-view-composition.md
-packages/flutter/test/widgets/html_element_view_test.dart	112	Create HTML view with creation params	reference-ran-incular-open	upstream-embedded-view-composition.md
-packages/flutter/test/widgets/html_element_view_test.dart	146	Resize HTML view	reference-ran-incular-open	upstream-embedded-view-composition.md
-packages/flutter/test/widgets/html_element_view_test.dart	174	Change HTML view type	reference-ran-incular-open	upstream-embedded-view-composition.md
-packages/flutter/test/widgets/html_element_view_test.dart	198	Dispose HTML view	reference-ran-incular-open	upstream-embedded-view-composition.md
+packages/flutter/test/widgets/html_element_view_test.dart	61	Create HTML view	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
+packages/flutter/test/widgets/html_element_view_test.dart	79	Create HTML view with PlatformViewCreatedCallback	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
+packages/flutter/test/widgets/html_element_view_test.dart	112	Create HTML view with creation params	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
+packages/flutter/test/widgets/html_element_view_test.dart	146	Resize HTML view	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
+packages/flutter/test/widgets/html_element_view_test.dart	174	Change HTML view type	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
+packages/flutter/test/widgets/html_element_view_test.dart	198	Dispose HTML view	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
 packages/flutter/test/widgets/html_element_view_test.dart	211	HTML view survives widget tree change	reference-ran-incular-open	upstream-embedded-view-composition.md
 packages/flutter/test/widgets/html_element_view_test.dart	243	HtmlElementView has correct semantics	reference-ran-incular-open	upstream-embedded-view-composition.md
 packages/flutter/test/widgets/html_element_view_test.dart	288	Create platform view from tagName	paired-mismatch	upstream-embedded-view-composition.md#public-tag-constructor
