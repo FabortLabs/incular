@@ -2811,17 +2811,14 @@ impl WidgetTree {
         };
         let thumb = faded(style.thumb_color);
         let track = faded(style.track_color);
+        // The neutral desktop ScrollBehavior creates a RawScrollbar
+        // without a radius or shape. Rounded thumbs belong to explicitly
+        // styled controls and must not change this decoration's edges.
         if track.alpha > 0 {
-            cache.push(PaintCommand::RRect {
-                rrect: RRect::uniform(geometry.track, style.width * 0.5),
-                brush: track.into(),
-            });
+            cache.push(PaintCommand::Rect { rect: geometry.track, color: track });
         }
         if thumb.alpha > 0 {
-            cache.push(PaintCommand::RRect {
-                rrect: RRect::uniform(geometry.thumb, style.width * 0.5),
-                brush: thumb.into(),
-            });
+            cache.push(PaintCommand::Rect { rect: geometry.thumb, color: thumb });
         }
     }
 

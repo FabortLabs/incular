@@ -392,14 +392,17 @@ fn an_automatic_desktop_scrollbar_also_waits_without_redrawing() {
     scene.frame(40);
     let painted_alpha = |frame: &DisplayList| {
         frame.commands().iter().find_map(|command| match command {
-            PaintCommand::RRect {
-                brush: incular_rendering::Brush::Solid(color),
-                ..
-            } => Some(color.alpha),
+            PaintCommand::Rect { rect, color }
+                if rect.origin.x == 794. && rect.size.width == 6.
+                    && (color.red, color.green, color.blue) == (188, 188, 188) =>
+            {
+                Some(color.alpha)
+            }
             _ => None,
         })
     };
     let full = painted_alpha(&scene.frame(540)).expect("automatic thumb");
+    assert_eq!(full, 102);
     scene.pointer(540, PointerPhase::Up, PointerDeviceKind::Touch, 400., 280.);
     scene.frame(540);
     assert!(!scene.runtime.frame_requested());

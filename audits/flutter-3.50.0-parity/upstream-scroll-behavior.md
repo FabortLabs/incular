@@ -79,3 +79,19 @@ lifecycle comparison adds no upstream registration credit.
 
 The pinned probe and 38 focused native scroll-policy, pointer and
 painting checks passed.
+
+## Square automatic thumb on desktop
+
+Pinned Flutter's neutral Linux policy mounts an actual default
+RawScrollbar. It paints no pixels before scrolling, then a six-pixel
+square thumb on a red viewport, and returns to the clean red frame
+after the fade. The active thumb has 19 fully covered rows and one
+fractional row. Incular's automatic painter incorrectly rounded both
+ends; at (74, 4) it left bare red instead of (228, 75, 75, 255).
+
+Automatic thumb and track drawing now use the neutral square shape.
+All 7,680 active pixels agree with Flutter, including the fractional
+edge, and the tested idle and post-fade frames stay plain red.
+Explicit radius and track-style painting remain separate and still
+pass their required Vulkan checks. The pinned probe and 59 selected
+Rust input, fade, and wgpu tests passed. This probe is authored.
