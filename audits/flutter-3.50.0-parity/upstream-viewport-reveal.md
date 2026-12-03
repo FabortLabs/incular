@@ -305,7 +305,7 @@ additional solid-color captures add no registration credit.
 All ten pinned Flutter executions for the five registrations at
 `rendering/viewport_test.dart:1589,1640,1690,1735,1803` passed (vertical
 and horizontal). Incular's `flutter350_floating_header_show_on_screen`
-verifies native descendant requests for the four paired registrations:
+verifies native descendant requests for four of the registrations:
 
 - Opting into `PersistentHeaderShowOnScreenConfiguration` allows a
   collapsed 100 px header to expand to 300 px without changing the 4500 px
@@ -322,9 +322,14 @@ verifies native descendant requests for the four paired registrations:
   140 px descendant rectangle. It schedules a frame with no scroll move.
 
 Flutter line 1690 addresses the sliver render object itself, without a
-descendant. Incular only exposes the mounted box child as a reveal
-target, so the corresponding presentation is verified but that direct
-render-sliver entry point is partial.
+descendant. The native equivalent addresses the mounted viewport and its
+top-level persistent-header slot directly. Both axes expand from 100 to
+300 px at offset 4500, including a second request beginning at −1 px,
+without remounting the header or moving the position. Requests addressing
+a tile or an absent slot are rejected. Both pinned executions and the
+focused native replay passed. Two neighboring native assertions for
+intermediate animation and held-drag timing remain under comparison;
+they do not exercise this direct entry point.
 
 ## Approximate clip query versus painted clip
 

@@ -95,6 +95,51 @@ fn configured_floating_header_reveals_full_height_without_scrolling() {
     }
 }
 
+/// The header is addressed directly at :1690, not via its box descendant.
+#[test]
+fn direct_persistent_header_reveal_expands_without_scrolling_or_remounting() {
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        let (mut runtime, controller, now) = mount(axis, Some(Default::default()));
+        let tree = runtime.tree();
+        let header = tree.element_with_key(&"header".into()).unwrap();
+        let viewport = tree.parent(header).unwrap();
+        assert!(
+            tree.viewport_persistent_header_settings(viewport, 10)
+                .is_some()
+        );
+        for wrong_index in [0, 9, 11, 20, usize::MAX] {
+            assert_eq!(
+                Scrollable::show_persistent_header_on_screen(
+                    runtime.tree(),
+                    viewport,
+                    wrong_index,
+                    ShowOnScreen::new(),
+                ),
+                None,
+            );
+        }
+        for (origin, ms) in [(0., 30), (-1., 46)] {
+            let rect = Rect::from_origin_size(Offset::new(origin, origin), Size::new(300., 300.));
+            assert_eq!(
+                Scrollable::show_persistent_header_on_screen(
+                    runtime.tree(),
+                    viewport,
+                    10,
+                    ShowOnScreen::new().rect(rect),
+                ),
+                Some(0),
+            );
+            pump(&mut runtime, now, ms);
+            assert_eq!(extent(&runtime, axis), 300.);
+            assert_eq!(controller.offset(), 4500.);
+            assert_eq!(
+                runtime.tree().element_with_key(&"header".into()),
+                Some(header)
+            );
+        }
+    }
+}
+
 #[test]
 fn second_reveal_does_not_retarget_a_running_expansion() {
     for axis in [Axis::Vertical, Axis::Horizontal] {

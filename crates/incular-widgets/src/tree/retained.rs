@@ -2811,6 +2811,44 @@ impl WidgetTree {
         Some((child, *entry.sliver_child_ids().get(slot)?))
     }
 
+    /// The unique presented content slot for a top-level persistent header.
+    /// Header measurement prototypes and semantics anchors are not reveal
+    /// targets. The caller checks that this is a persistent header.
+    pub(crate) fn viewport_persistent_header_content(
+        &self,
+        viewport: ElementId,
+        sliver_index: usize,
+    ) -> Option<ElementId> {
+        let entry = self.elements.get(viewport.0)?;
+        let render = self.render_id(viewport)?;
+        let RenderKind::SliverViewport { config } = self.render_object_kind(render)? else {
+            return None;
+        };
+        // The top-level scope saturates at the last representable slot.
+        // Never direct a request to an ambiguous header in that scope.
+        let max_scope = usize::from(u8::MAX) - 1;
+        if sliver_index > max_scope
+            || (sliver_index == max_scope && config.delegate.sliver_count() > max_scope + 1)
+        {
+            return None;
+        }
+        let mut content = entry
+            .children
+            .iter()
+            .copied()
+            .zip(entry.sliver_child_ids().iter().copied())
+            .filter_map(|(element, id)| {
+                (id.scope() == sliver_index && id.0 & u64::from(u32::MAX) == 0)
+                    .then_some(element)
+            });
+        let child = content.next()?;
+        if content.next().is_some() {
+            return None;
+        }
+        self.element_geometry(child)?;
+        Some(child)
+    }
+
     /// The actual before/after padding of a top-level viewport sliver in
     /// its last layout, including a childless or offscreen padding sliver.
     #[must_use]

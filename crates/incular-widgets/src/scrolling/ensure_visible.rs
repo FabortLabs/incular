@@ -538,6 +538,25 @@ impl Scrollable {
         Self::query_reveal(tree, target, alignment, rect, Some(axis))
     }
 
+    /// Reveals a top-level persistent header itself, without a descendant
+    /// target. The index is relative to the viewport's sliver list in its
+    /// latest completed layout; an explicit rectangle uses the header's
+    /// presented content coordinates.
+    ///
+    /// Returns the number of viewports that move, which may be zero even
+    /// when the header expands. Returns `None` if the indexed header has
+    /// no presented content or its layout is not ready.
+    pub fn show_persistent_header_on_screen(
+        tree: &WidgetTree,
+        viewport: ElementId,
+        sliver_index: usize,
+        options: ShowOnScreen,
+    ) -> Option<usize> {
+        tree.viewport_persistent_header_settings(viewport, sliver_index)?;
+        let child = tree.viewport_persistent_header_content(viewport, sliver_index)?;
+        Some(Self::show_on_screen(tree, child, options))
+    }
+
     /// Reveals the target with the least scroll movement in each enclosing
     /// viewport, innermost first. An oversized target keeps its currently
     /// visible portion if the position is already between the two aligned
