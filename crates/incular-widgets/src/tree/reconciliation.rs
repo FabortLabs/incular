@@ -4976,9 +4976,9 @@ fn direction_need(kind: &WidgetKind) -> Option<DirectionNeed> {
     };
     match kind {
         WidgetKind::Decorated {
-            hit_decoration: Some(DecorationHitGeometry::Box(decoration)),
+            hit_decoration: Some(DecorationHitGeometry::Box { decoration, is_container_background }),
             ..
-        } => decoration.direction_requirement(false).map(|requirement| DirectionNeed {
+        } => decoration.direction_requirement(*is_container_background).map(|requirement| DirectionNeed {
             widget: requirement.widget,
             reason: requirement.reason,
             always: true,

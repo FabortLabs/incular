@@ -39,3 +39,24 @@ run, the same text-input client without reconnecting, and a real
 Backspace. Forty-seven focused native checks and five required
 WGPU Vulkan readbacks passed, including pinned shadow and clip
 pixel fixtures. This authored case adds no upstream registration credit.
+
+### Directional radius without a child clip
+
+The same input comparison now includes a 16 × 8 top-start ellipse
+under RTL. Flutter kept the editor mounted, but Incular's background
+used a direction-resolving builder above the content and replaced
+the editor. For a decoration without child clipping or logical border
+padding, the retained paint object and its painter now resolve the
+radius in scope. Missing direction still reports the Container as
+the owner. The real editor retained its render ID, selection, client,
+and Backspace behavior through all three moves. The mounted fill
+contour includes (1, 1) and excludes (199, 1), matching the pinned
+RTL shape.
+
+A separate actual Vulkan WGPU test follows twenty exact RGBA samples
+through five frames, switching LTR/RTL and circular/elliptical paint.
+The same Container and render object paint the clear corner on the
+correct side throughout. Both pinned probes, 47 focused native tests,
+and three WGPU fixtures passed. This does not claim coverage for
+switching the direction requirement of an explicitly clipped child or
+for changes to directional border padding.

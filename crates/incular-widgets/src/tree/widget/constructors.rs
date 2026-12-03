@@ -726,8 +726,34 @@ impl Widget {
         hit_decoration: Option<Rc<crate::BoxDecoration>>,
     ) -> Self {
         Self::decorated_with_geometry(
-            size, background, border, radius, child, hit_decoration.map(DecorationHitGeometry::Box),
+            size,
+            background,
+            border,
+            radius,
+            child,
+            hit_decoration.map(|decoration| DecorationHitGeometry::Box {
+                decoration,
+                is_container_background: false,
+            }),
         )
+    }
+
+    /// Keeps Container's diagnostic owner on the actual paint descriptor,
+    /// even when sizing or margin wraps that descriptor.
+    pub(crate) fn as_container_background(mut self, resolve_directional_radius: bool) -> Self {
+        if let WidgetKind::Decorated {
+            hit_decoration: Some(DecorationHitGeometry::Box {
+                is_container_background,
+                ..
+            }),
+            resolve_paint_radius,
+            ..
+        } = self.kind_mut()
+        {
+            *is_container_background = true;
+            *resolve_paint_radius = resolve_directional_radius;
+        }
+        self
     }
 
     pub(crate) fn decorated_with_geometry(

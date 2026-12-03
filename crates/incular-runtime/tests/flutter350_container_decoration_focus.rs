@@ -3,17 +3,32 @@ use incular_core::{
     Code, Color, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PointerPhase, Size,
 };
 use incular_platform::TextInputCommand;
-use incular_rendering::{Brush, PaintCommand};
+use incular_rendering::{Brush, FillRule, PaintCommand};
 use incular_runtime::Runtime;
 use incular_text::{TextEditingController, TextSelection};
 use incular_widgets::{
-    Align, BoxDecoration, BoxShadow, Container, EditableText, FocusNode, Widget,
+    Align, BorderRadiusDirectional, BoxDecoration, BoxShadow, Container, Directionality,
+    EditableText, FocusNode, Radius, Widget,
 };
 
 const DECORATION_COLOR: Color = Color::rgba(0, 0, 255, 0x11);
 
 #[test]
 fn moving_a_shadowed_decoration_leaves_the_editor_connected() {
+    exercise(false);
+}
+
+#[test]
+fn moving_a_right_to_left_shadowed_decoration_leaves_the_editor_connected() {
+    exercise(true);
+}
+
+fn exercise(directional: bool) {
+    let direction = if directional {
+        TextDirection::Rtl
+    } else {
+        TextDirection::Ltr
+    };
     let focus = FocusNode::new();
     let text = TextEditingController::with_text("draft");
     let key = "draft editor".into();
@@ -25,6 +40,14 @@ fn moving_a_shadowed_decoration_leaves_the_editor_connected() {
                 offset: Offset::new(2., 3.),
                 ..BoxShadow::default()
             }]);
+        let decoration = if directional {
+            decoration.directional_border_radius(BorderRadiusDirectional {
+                top_start: Radius::elliptical(16., 8.),
+                ..BorderRadiusDirectional::ZERO
+            })
+        } else {
+            decoration
+        };
         let editor = Widget::from(
             EditableText::new(text.clone())
                 .focus_node(focus.clone())
@@ -41,7 +64,7 @@ fn moving_a_shadowed_decoration_leaves_the_editor_connected() {
         } else {
             container.decoration(decoration)
         };
-        Align::new(Alignment::TOP_LEFT, container).into()
+        Directionality::new(direction, Align::new(Alignment::TOP_LEFT, container)).into()
     };
     let mut runtime = Runtime::new(scene(true)).unwrap();
     let bounds = Constraints::tight(Size::new(320., 240.));
@@ -95,6 +118,16 @@ fn moving_a_shadowed_decoration_leaves_the_editor_connected() {
             .iter()
             .enumerate()
             .filter_map(|(index, command)| match command {
+                PaintCommand::FillPath {
+                    path,
+                    brush: Brush::Solid(color),
+                    ..
+                } if *color == DECORATION_COLOR => {
+                    assert!(directional);
+                    assert!(path.contains(Offset::new(1., 1.), FillRule::NonZero));
+                    assert!(!path.contains(Offset::new(199., 1.), FillRule::NonZero));
+                    Some(index)
+                }
                 PaintCommand::Rect { color, .. }
                 | PaintCommand::RRect {
                     brush: Brush::Solid(color),
@@ -103,7 +136,7 @@ fn moving_a_shadowed_decoration_leaves_the_editor_connected() {
                 _ => None,
             });
         let fill = fills.next().expect("the blue decoration is painted");
-        assert_eq!(fills.next(), None, "never paint a duplicate border layer");
+        assert_eq!(fills.next(), None, "never paint the decoration twice");
         let glyph = commands
             .iter()
             .position(|command| {

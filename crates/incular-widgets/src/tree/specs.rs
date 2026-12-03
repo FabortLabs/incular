@@ -765,7 +765,10 @@ pub(crate) struct DirectionRequirement {
 /// Hit-only geometry of a decoration, independent of its paint layers.
 #[derive(Clone)]
 pub(crate) enum DecorationHitGeometry {
-    Box(Rc<crate::BoxDecoration>),
+    Box {
+        decoration: Rc<crate::BoxDecoration>,
+        is_container_background: bool,
+    },
     Shape {
         border: Rc<dyn crate::ShapeBorder>,
         direction: Option<TextDirection>,
@@ -780,9 +783,9 @@ impl DecorationHitGeometry {
         direction: impl FnOnce() -> Option<TextDirection>,
     ) -> bool {
         match self {
-            Self::Box(decoration) if decoration.directional_border_radius.is_some() => decoration
+            Self::Box { decoration, .. } if decoration.directional_border_radius.is_some() => decoration
                 .hit_test_for_direction(size, position, direction().unwrap_or(TextDirection::Ltr)),
-            Self::Box(decoration) => decoration.hit_test(size, position),
+            Self::Box { decoration, .. } => decoration.hit_test(size, position),
             Self::Shape { border, direction } => border.hit_test(
                 Rect::from_origin_size(Offset::ZERO, size),
                 position,
@@ -795,7 +798,10 @@ impl DecorationHitGeometry {
 impl PartialEq for DecorationHitGeometry {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Box(a), Self::Box(b)) => a == b,
+            (
+                Self::Box { decoration: a, is_container_background: container_a },
+                Self::Box { decoration: b, is_container_background: container_b },
+            ) => a == b && container_a == container_b,
             (
                 Self::Shape { border: a, direction: direction_a },
                 Self::Shape { border: b, direction: direction_b },

@@ -54,7 +54,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             background: background.clone(),
             border: *border,
             radius: match hit_decoration {
-                Some(DecorationHitGeometry::Box(decoration)) if *resolve_paint_radius => {
+                Some(DecorationHitGeometry::Box { decoration, .. }) if *resolve_paint_radius => {
                     let direction = context.depend::<TextDirection>().unwrap_or(TextDirection::Ltr);
                     decoration.effective_radius(direction)
                         .map_or(*radius, |radii| radii.to_corner_radii())

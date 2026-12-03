@@ -213,8 +213,17 @@ impl From<Container> for Widget {
             .decoration
             .as_ref()
             .and_then(|decoration| match decoration {
-                Decoration::Box(box_) => box_.direction_requirement(true),
-                Decoration::Shape(_) | Decoration::Logo(_) => None,
+                // Without a child clip, a logical radius is paint/hit
+                // geometry only. Resolve it in the retained paint object.
+                // Custom and logical borders can still need layout context.
+                Decoration::Box(box_)
+                    if value.clip_behavior != Clip::None
+                        || box_.directional_border.is_some()
+                        || box_.custom_border.is_some() =>
+                {
+                    box_.direction_requirement(true)
+                }
+                _ => None,
             })
         {
             return Widget::from(
@@ -389,9 +398,12 @@ impl Container {
                     DecorationPosition::Background,
                     None,
                     Some(current),
-                );
+                )
+                .as_container_background(false);
             }
             Some(Decoration::Box(box_)) => {
+                let resolve_directional_radius =
+                    value.radius.is_zero() && box_.directional_border_radius.is_some();
                 current = Widget::decorated_with_hit(
                     None,
                     background,
@@ -399,7 +411,8 @@ impl Container {
                     radius,
                     Some(current),
                     Some(Rc::new(box_)),
-                );
+                )
+                .as_container_background(resolve_directional_radius);
             }
             Some(decoration) => {
                 current = decoration.decorate(current, DecorationPosition::Background);

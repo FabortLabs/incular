@@ -79,3 +79,66 @@ fn retained_directional_decorations_move_only_their_intended_paint() {
         }
     }
 }
+
+#[test]
+fn container_corners_follow_direction_without_remounting_the_paint_object() {
+    use incular_widgets::Container;
+
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = executor.block_on(WgpuRenderer::new_headless()).unwrap();
+    let size = Size::new(60., 40.);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let scene = |direction, elliptical| {
+        let corner = if elliptical {
+            Radius::elliptical(12., 8.)
+        } else {
+            Radius::circular(12.)
+        };
+        let decoration =
+            BoxDecoration::new()
+                .color(blue)
+                .directional_border_radius(BorderRadiusDirectional {
+                    top_start: corner,
+                    ..BorderRadiusDirectional::ZERO
+                });
+        let container = Widget::from(Container::new().decoration(decoration)).with_key("container");
+        Widget::from(RepaintBoundary::new(Directionality::new(
+            direction, container,
+        )))
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(TextDirection::Ltr, false)).unwrap();
+    let mut mounted = None;
+    for (direction, elliptical) in [
+        (TextDirection::Ltr, false),
+        (TextDirection::Rtl, false),
+        (TextDirection::Rtl, true),
+        (TextDirection::Ltr, true),
+        (TextDirection::Ltr, false),
+    ] {
+        tree.update(root, scene(direction, elliptical)).unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
+        let element = tree.element_with_key(&"container".into()).unwrap();
+        let render = tree.render_id(element).unwrap();
+        assert_eq!(*mounted.get_or_insert((element, render)), (element, render));
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let actual = renderer
+            .capture_layer_image(&tree.record_repaint_boundary_for_image(root, 1.).unwrap())
+            .unwrap();
+        assert_eq!((actual.width, actual.height), (60, 40));
+        let pixels = [(1, 1), (58, 1), (4, 20), (55, 20)];
+        let left = direction == TextDirection::Ltr;
+        for ((x, y), covered) in pixels.into_iter().zip([!left, left, true, true]) {
+            let start = (y * 60 + x) * 4;
+            assert_eq!(
+                actual.rgba8[start..start + 4],
+                if covered { [0, 0, 255, 255] } else { [0; 4] },
+                "{direction:?}, elliptical {elliptical}, pixel {x},{y}"
+            );
+        }
+    }
+}
