@@ -7,7 +7,7 @@ Four focused native checks passed.
 | --- | --- |
 | `paint_error_test.dart:17` | Partial. Reentering the production paint path with the same live retained render ID already active produces a structured Paint recursion report with the constraints, repeated node and actual backtrace. After unwinding, the same tree paints the expected rectangle. Flutter's error console uses different report formatting. |
 | `paint_error_test.dart:67` | Partial mismatch. A native retained repaint boundary paints the correct scene without an external compositing-bit call; explicitly updating compositor state leaves those commands unchanged. Native code has no user-settable Flutter compositing-dirty bit and does not throw the Dart assertion. |
-| `mutations_test.dart:40` | Partial. Swapping two live keyed row children reverses their actual positions while preserving the element IDs. Their layout builders do not rerun because their constraints remain the same. Flutter's test instruments calls into its render layout method rather than rebuilding the child under identical constraints. |
+| `mutations_test.dart:40` | Paired mismatch. Keyed children move and keep their live render IDs. Flutter reenters the child layout method but skips the actual child layout work on equal constraints; the native Inspector measures actual work and has no Dart-style overridable layout entry. A cross-axis size change reruns both children on both backends. |
 | `mutations_test.dart:101` | Paired mismatch. Both reject a layout request on a disposed render object. The focused native test drives the actual layout-dirty method with the retired render ID after reusing its arena slot. The structured invariant panic identifies the exact old generation; the replacement stays clean and receives no layout. A request on the live generation still performs one layout. The native error is an internal retained-identity failure, not Flutter's public disposed-object `FlutterError`. A separate public boundary test covers paint invalidation of a retired element. |
 | `mutations_test.dart:123,147,176,196` | Reference only. The originals mutate the same, sibling, descendant or out-of-band Dart render object during layout. Native layout callbacks do not expose a mutable cross-render hierarchy, so those runtime assertions are not reproduced. |
 
@@ -30,4 +30,26 @@ cargo test --locked --offline -j1 -p incular-widgets \
   --lib paint_phase_tests -- --test-threads=1
 cargo test --locked --offline -j1 -p incular-widgets \
   --lib layout_builder_invalidation_tests -- --test-threads=1
+```
+
+
+## Actual work when a keyed child moves
+
+The original :40 passed unchanged. An authored pinned companion
+counts both layout method entry and actual execution, in addition to
+positions and identities. Reordering changes each child's counts from
+(1 entry, 1 execution) to (2, 1); a clean frame leaves those counts
+unchanged, and increasing row height to 60 changes them to (3, 2).
+Each child is still 20 pixels wide.
+
+The native Inspector reads real retained render counters rather than
+using builder calls as a proxy for layout. The parent runs once on
+the reorder while child render counts stay at one. The next clean
+frame does no work. At height 60 child counts advance to two and
+both retain the original render ID.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe keyed_child_actual_layout_counts_test.dart
+cargo test --locked --offline -j1 -p incular-widgets --features devtools \
+  --test flutter350_render_mutation_boundaries --test devtools -- --test-threads=1
 ```

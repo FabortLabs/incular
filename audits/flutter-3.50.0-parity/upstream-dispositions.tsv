@@ -6816,7 +6816,7 @@ packages/flutter/test/rendering/layers_test.dart	603	Layer.engineLayer (set) dis
 packages/flutter/test/rendering/layers_test.dart	630	LayerHandle disposes the layer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/rendering/paint_error_test.dart	17	reentrant paint error	partial-match	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/paint_error_test.dart	67	needsCompositingBitsUpdate paint error	partial-mismatch	upstream-render-mutation-and-paint-guards.md
-packages/flutter/test/rendering/mutations_test.dart	40	moving children	partial-match	upstream-render-mutation-and-paint-guards.md
+packages/flutter/test/rendering/mutations_test.dart	40	moving children	paired-mismatch	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	101	on disposed render objects	paired-mismatch	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	123	marking itself dirty in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	147	marking a sibling dirty in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md

@@ -71,3 +71,64 @@ fn a_retired_element_cannot_dirty_or_move_its_live_replacement() {
     assert_eq!(tree.render_needs_paint(render), Some(false));
     assert_eq!(tree.element_bounds(new), Some(before));
 }
+
+#[test]
+#[cfg(feature = "devtools")]
+fn keyed_reordering_skips_actual_child_layout_until_cross_constraints_change() {
+    use incular_config::CrossAxisAlignment;
+    use incular_devtools_protocol::DevWindowId;
+
+    let first = Widget::box_(Size::new(20., 20.), Color::WHITE).with_key("first");
+    let second = Widget::box_(Size::new(20., 20.), Color::BLACK).with_key("second");
+    let row = |children| {
+        Row::new(children)
+            .text_direction(TextDirection::Ltr)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(row([first.clone(), second.clone()])).unwrap();
+    let bounds = |height| Constraints::tight(Size::new(100., height));
+    tree.layout(bounds(40.)).unwrap();
+
+    let children = [
+        tree.element_with_key(&"first".into()).unwrap(),
+        tree.element_with_key(&"second".into()).unwrap(),
+    ];
+    let renders = children.map(|id| tree.render_id(id).unwrap());
+    let work = |tree: &WidgetTree, id| {
+        let target = tree.devtools_id_for_element(id).unwrap();
+        tree.devtools_node_details(id, target, DevWindowId::new(1, 1))
+            .unwrap()
+            .state
+            .layouts
+    };
+    let child_work = |tree: &WidgetTree| children.map(|child| work(tree, child));
+    let initial = child_work(&tree);
+    let parent_before = work(&tree, root);
+    assert_eq!(initial, [1, 1]);
+    tree.layout(bounds(40.)).unwrap();
+    assert_eq!(child_work(&tree), initial);
+    assert_eq!(work(&tree, root), parent_before);
+
+    tree.update(root, row([second, first])).unwrap();
+    tree.layout(bounds(40.)).unwrap();
+    assert_eq!(tree.children(root).unwrap(), [children[1], children[0]]);
+    assert_eq!(children.map(|id| tree.render_id(id).unwrap()), renders);
+    assert_eq!(child_work(&tree), initial);
+    assert_eq!(work(&tree, root), parent_before + 1);
+    assert_eq!(tree.element_bounds(children[0]).unwrap().origin.x, 20.);
+    assert_eq!(tree.element_bounds(children[1]).unwrap().origin.x, 0.);
+    tree.layout(bounds(40.)).unwrap();
+    assert_eq!(child_work(&tree), initial);
+
+    tree.layout(bounds(60.)).unwrap();
+    assert_eq!(child_work(&tree), [2, 2]);
+    assert_eq!(children.map(|id| tree.render_id(id).unwrap()), renders);
+    for child in children {
+        assert_eq!(
+            tree.element_bounds(child).unwrap().size,
+            Size::new(20., 60.)
+        );
+    }
+}
