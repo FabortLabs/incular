@@ -124,6 +124,7 @@ impl WgpuRenderer {
                     // exists on this path.
                     SurfaceAcquisitionStatus::Outdated => {
                         native.surface.configure(&self.device, &self.config);
+                        self.presented_scene = None;
                     }
                     SurfaceAcquisitionStatus::Lost => {
                         let surface = self.shared.create_surface(native.target.clone())?;
@@ -140,6 +141,7 @@ impl WgpuRenderer {
                             .surface
                             .configure(&self.device, &self.config);
                         self.window_gpu.presentation.surface_lost();
+                        self.presented_scene = None;
                     }
                     SurfaceAcquisitionStatus::Ready
                     | SurfaceAcquisitionStatus::ReadySuboptimal
@@ -653,6 +655,7 @@ impl WgpuRenderer {
                 debug_assert!(stats.presented);
                 self.window_gpu.presentation.record_present();
             }
+            FrameOutcome::Unchanged => self.window_gpu.presentation.record_unchanged(),
             FrameOutcome::Skipped(_) => {
                 self.window_gpu.presentation.record_skipped();
             }
@@ -680,6 +683,19 @@ impl WgpuRenderer {
             return Ok(FrameOutcome::Skipped(FrameSkipReason::UnconfiguredSurface));
         }
         let scale = normalized_scale(scale_factor);
+        // The surface already shows this exact scene at this scale: skip
+        // lowering, uploads, encoding and presentation entirely. Retained
+        // layer images can change pixels under one list, and a capture
+        // needs a frame to read back, so both always render.
+        let scene = list
+            .revision()
+            .filter(|_| !list.has_layer_images())
+            .map(|revision| (revision, scale));
+        if scene.is_some() && scene == self.presented_scene && !self.capture_requested {
+            return Ok(FrameOutcome::Unchanged);
+        }
+        // Until this frame presents, the surface's contents are not known.
+        self.presented_scene = None;
         let promote_destination = commands_have_destination_blend(list.commands());
         let (target_origin, target_width, target_height) =
             if promote_destination && self.background_color.alpha == 0 {
@@ -888,6 +904,8 @@ impl WgpuRenderer {
             if let Some(native) = &self.window_gpu.native {
                 native.surface.configure(&self.device, &self.config);
             }
+        } else {
+            self.presented_scene = scene;
         }
         #[cfg(feature = "gpu-profiling")]
         if self.gpu_timing_supported() {

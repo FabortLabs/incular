@@ -21,6 +21,7 @@ pub(crate) fn present_window(
             let _ = stats;
             true
         }
+        PresentOutcome::Unchanged => true,
         PresentOutcome::Skipped => false,
         PresentOutcome::Failed(error) => {
             let message = match error {

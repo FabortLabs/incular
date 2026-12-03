@@ -2876,11 +2876,14 @@ impl LayerTree {
         self.annotation_scene = annotations;
         self.scene_dirty = false;
         self.flatten_len_hint = out.len();
-        if out != self.flatten_published {
+        if out != self.flatten_published || self.flatten_published.revision().is_none() {
             // Publish the freshly recorded buffer itself and record the
             // next flatten into the retired one: no copy of the scene, and
             // both buffers keep their capacity once the previous frame's
-            // reader has let go of its clone.
+            // reader has let go of its clone. A new scene gets a new
+            // revision; an identical re-recording keeps the published one,
+            // so renderers can recognize a frame they already presented.
+            out.set_revision(crate::display_list::SceneRevision::next());
             std::mem::swap(&mut out, &mut self.flatten_published);
         }
         // Drop the scratch commands (and any resources they share) while

@@ -479,36 +479,43 @@ impl FrameSkipReason {
     }
 }
 
-/// The settled result of one frame attempt: either submitted and presented
-/// with its statistics, or skipped with its reason. Hosts must not infer
-/// presentation from counters or default statistics — match this type.
-/// Failures keep traveling the existing `RendererError` channel.
+/// The settled result of one frame attempt: submitted and presented with
+/// its statistics, already on screen, or skipped with its reason. Hosts must
+/// not infer presentation from counters or default statistics — match this
+/// type. Failures keep traveling the existing `RendererError` channel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FrameOutcome {
     Presented(RenderStats),
+    /// The surface already shows the requested scene (same
+    /// [`incular_rendering::SceneRevision`] and scale, contents intact), so
+    /// nothing was drawn or presented. The frame is settled: the window
+    /// shows what was asked for.
+    Unchanged,
     Skipped(FrameSkipReason),
 }
 
 impl FrameOutcome {
+    /// Whether the window shows the requested scene after this attempt:
+    /// a fresh presentation or an unchanged one.
     #[must_use]
     pub const fn presented(&self) -> bool {
-        matches!(self, Self::Presented(_))
+        matches!(self, Self::Presented(_) | Self::Unchanged)
     }
 
-    /// Statistics for a presented frame; `None` when skipped. There are no
-    /// statistics for attempts that never reached the surface.
+    /// Statistics for a presented frame; `None` when unchanged or skipped.
+    /// There are no statistics for attempts that drew nothing.
     #[must_use]
     pub const fn stats(&self) -> Option<&RenderStats> {
         match self {
             Self::Presented(stats) => Some(stats),
-            Self::Skipped(_) => None,
+            Self::Unchanged | Self::Skipped(_) => None,
         }
     }
 
     #[must_use]
     pub const fn skip_reason(&self) -> Option<FrameSkipReason> {
         match self {
-            Self::Presented(_) => None,
+            Self::Presented(_) | Self::Unchanged => None,
             Self::Skipped(reason) => Some(*reason),
         }
     }
@@ -518,7 +525,7 @@ impl FrameOutcome {
     #[must_use]
     pub const fn requests_retry(&self) -> bool {
         match self {
-            Self::Presented(_) => false,
+            Self::Presented(_) | Self::Unchanged => false,
             Self::Skipped(reason) => reason.should_request_retry(),
         }
     }

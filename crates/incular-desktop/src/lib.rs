@@ -2369,6 +2369,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     // any parking/backoff and repaint explicitly instead of
                     // waiting for demand.
                     state.surface.retry_mut().note_recovered();
+                    // The platform may have dropped the hidden window's
+                    // pixels: present the scene again even if unchanged.
+                    state.surface.renderer_mut().forget_presented_scene();
                     state.window.request_redraw();
                 }
             }
@@ -2413,6 +2416,15 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 }
             }
             WindowEvent::RedrawRequested => {
+                // An uncomposited X11 display reports exposed (erased)
+                // regions only as redraw requests, indistinguishable from
+                // our own, so X11 always presents instead of trusting the
+                // surface to still show the previous scene.
+                if self.window_system == Some(NativeWindowSystem::X11)
+                    && let Some(state) = self.windows.get_mut(&native_id)
+                {
+                    state.surface.renderer_mut().forget_presented_scene();
+                }
                 self.route_window_event(native_id, IncularWindowEvent::redraw_requested(id));
                 self.redraw_window(target, id);
             }

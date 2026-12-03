@@ -291,10 +291,29 @@ a version and date when publishing.
 
 ### Changed
 
+- Windows no longer redraw a frame whose scene is identical to the one they
+  already show. Scenes flattened by `LayerTree` now carry a
+  `SceneRevision` (`DisplayList::revision`) that changes only when the scene
+  does, and the renderer settles a repeat at the same scale as
+  `FrameOutcome::Unchanged` without lowering, uploading, encoding or
+  presenting. On a 1100×720 window an identical frame went from a full
+  render and vsync-paced present (~16.7 ms) to ~0.1 µs. Captures, resizes,
+  scale changes, surface loss, unocclusion and X11 redraws still present.
+
 - Flattening effect layers no longer re-walks their subtrees once per
   enclosing effect: subtree cache keys and source bounds are computed once
   per flatten. A 1000-card screen under three nested opacity groups
   flattens 37% faster, and flatten cost no longer grows with effect depth.
+
+- **Breaking (`incular-wgpu`):** `FrameOutcome` has a new `Unchanged`
+  variant, and `WindowGpuPresentation` a new `unchanged_frames` counter.
+  Exhaustive matches must handle `Unchanged`: the window shows the requested
+  scene, so treat it like `Presented` without statistics (`presented()` is
+  `true`, `stats()` is `None`). Call `WgpuRenderer::forget_presented_scene`
+  when the platform may have discarded a window's pixels.
+
+- **Breaking (`incular-host`):** `PresentOutcome` has a new `Unchanged`
+  variant for frames the window already showed; handle it like `Presented`.
 
 - **Breaking (`incular-rendering`):** Match `UnbalancedCanvas` as an
   enum. It distinguishes an unmatched restore from recording that

@@ -374,6 +374,21 @@ pub struct DisplayList {
     retired_opacity_sources: Option<Arc<Vec<LayerId>>>,
     has_layer_images: bool,
     picture_cache_hints: PictureCacheHints,
+    /// Identity of a published scene; see [`DisplayList::revision`].
+    revision: Option<SceneRevision>,
+}
+/// Process-unique identity a [`crate::LayerTree`] stamps on each scene it
+/// publishes. Two lists carrying the same revision record the same scene,
+/// so a renderer can recognize a frame it already presented without
+/// keeping the list (and its buffer) alive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SceneRevision(std::num::NonZeroU64);
+impl SceneRevision {
+    pub(crate) fn next() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let value = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(std::num::NonZeroU64::new(value).expect("scene revisions exhausted"))
+    }
 }
 impl PartialEq for DisplayList {
     fn eq(&self, other: &Self) -> bool {
@@ -455,7 +470,22 @@ impl DisplayList {
             retired_opacity_sources: None,
             has_layer_images: false,
             picture_cache_hints: PictureCacheHints::NONE,
+            revision: None,
         }
+    }
+
+    /// The published scene this list records, when it is one: lists a
+    /// [`crate::LayerTree`] flattens carry a revision that changes only when
+    /// the scene does. Recording into a list (or a clone of it) clears its
+    /// revision, so a list that was edited after publication never claims
+    /// to be the scene it came from.
+    #[must_use]
+    pub const fn revision(&self) -> Option<SceneRevision> {
+        self.revision
+    }
+
+    pub(crate) fn set_revision(&mut self, revision: SceneRevision) {
+        self.revision = Some(revision);
     }
 
     /// Returns the cache advisory attached to this individual recording.
@@ -467,6 +497,7 @@ impl DisplayList {
     /// Updates the advisory without altering paint commands.
     pub fn set_picture_cache_hints(&mut self, hints: PictureCacheHints) {
         self.picture_cache_hints = hints;
+        self.revision = None;
     }
 
     /// Layer-owned opacity sources withdrawn by this published scene.
@@ -480,9 +511,11 @@ impl DisplayList {
 
     pub(crate) fn set_retired_opacity_sources(&mut self, layers: Vec<LayerId>) {
         self.retired_opacity_sources = (!layers.is_empty()).then(|| Arc::new(layers));
+        self.revision = None;
     }
 
     fn commands_mut(&mut self) -> &mut Vec<PaintCommand> {
+        self.revision = None;
         std::sync::Arc::make_mut(
             self.commands
                 .get_or_insert_with(|| std::sync::Arc::new(Vec::new())),
@@ -513,6 +546,7 @@ impl DisplayList {
             retired_opacity_sources: self.retired_opacity_sources.clone(),
             has_layer_images: self.has_layer_images,
             picture_cache_hints: self.picture_cache_hints,
+            revision: self.revision,
         }
     }
     /// Makes room for `total` commands in one allocation, for a recording
@@ -871,6 +905,7 @@ impl DisplayList {
     }
     /// Removes every command, keeping the allocation for the next recording.
     pub fn clear(&mut self) {
+        self.revision = None;
         self.retired_opacity_sources = None;
         self.has_layer_images = false;
         self.picture_cache_hints = PictureCacheHints::NONE;

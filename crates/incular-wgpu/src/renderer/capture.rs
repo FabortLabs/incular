@@ -123,6 +123,14 @@ impl WgpuRenderer {
         self.capture_requested = true;
     }
 
+    /// Forgets which scene the surface shows, so the next [`Self::render`]
+    /// draws and presents even an unchanged scene. Hosts call this when the
+    /// platform may have discarded the window's pixels (an expose on an
+    /// uncomposited X11 display, a window restored from occlusion).
+    pub fn forget_presented_scene(&mut self) {
+        self.presented_scene = None;
+    }
+
     /// Takes the most recent completed capture, if one was requested.
     pub fn take_capture(&mut self) -> Option<Result<CapturedFrame, String>> {
         self.last_capture.take()

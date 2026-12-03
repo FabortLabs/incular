@@ -35,6 +35,8 @@ pub struct ResizeOutcome {
 pub enum PresentOutcome {
     /// The frame reached the screen.
     Presented(RenderStats),
+    /// The screen already showed this frame's scene; nothing was drawn.
+    Unchanged,
     /// The renderer skipped the frame; pacing decides when to retry.
     Skipped,
     /// The renderer failed. The runtime simulation waiters were failed with
@@ -124,6 +126,14 @@ impl HostSurface {
                 self.retry.note_outcome(&outcome, Instant::now());
                 let stats = match outcome {
                     FrameOutcome::Presented(stats) => stats,
+                    FrameOutcome::Unchanged => {
+                        // The window shows the requested scene: settle the
+                        // frame as presented, with no render work to report.
+                        application.note_presented(id, true);
+                        application.note_render_metrics(id, Default::default(), None);
+                        application.complete_simulation_frame(id, true, None);
+                        return PresentOutcome::Unchanged;
+                    }
                     FrameOutcome::Skipped(_) => {
                         // Skipped attempts record no presentation and an empty
                         // metrics sample; simulator waiters stay pending for

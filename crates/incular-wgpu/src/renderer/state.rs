@@ -25,6 +25,10 @@ pub struct WgpuRenderer {
     pub(super) profiler_frames: VecDeque<u64>,
     pub(super) latest_gpu_timing: Option<GpuFrameTimings>,
     pub(super) capture_requested: bool,
+    /// The scene (and scale) the surface currently shows, while its
+    /// contents are known to be intact. A frame asking for the same scene
+    /// again is settled as [`FrameOutcome::Unchanged`] without any GPU work.
+    pub(super) presented_scene: Option<(incular_painting::SceneRevision, f32)>,
     pub(super) last_capture: Option<Result<CapturedFrame, String>>,
     pub(super) owned_layer_images: Arc<std::sync::atomic::AtomicUsize>,
     pub(super) capture_supported: bool,
@@ -378,6 +382,7 @@ impl WgpuRenderer {
             profiler_frames: VecDeque::new(),
             latest_gpu_timing: None,
             capture_requested: false,
+            presented_scene: None,
             last_capture: None,
             owned_layer_images: Arc::default(),
             capture_supported,
@@ -695,6 +700,7 @@ impl WgpuRenderer {
         }
         self.config.width = size.width;
         self.config.height = size.height;
+        self.presented_scene = None;
         if let Some(native) = &self.window_gpu.native {
             native.surface.configure(&self.device, &self.config);
         }
@@ -722,6 +728,7 @@ impl WgpuRenderer {
         if self.capture_supported {
             self.config.usage.insert(wgpu::TextureUsages::COPY_SRC);
         }
+        self.presented_scene = None;
         if self.alpha_plan != alpha_plan {
             self.presentation_target = None;
             self.counters.surface_present_cached_bytes = 0;

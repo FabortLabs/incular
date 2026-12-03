@@ -65,7 +65,7 @@ impl PresentationRetry {
     /// armed attempt.
     pub fn note_outcome(&mut self, outcome: &FrameOutcome, now: incular_core::time::Instant) {
         match outcome {
-            FrameOutcome::Presented(_) => {
+            FrameOutcome::Presented(_) | FrameOutcome::Unchanged => {
                 *self = Self::new();
             }
             FrameOutcome::Skipped(reason) => {

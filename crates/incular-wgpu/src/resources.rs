@@ -754,6 +754,9 @@ pub struct WindowGpuPresentation {
     pub configured: bool,
     pub presented_frames: u64,
     pub skipped_frames: u64,
+    /// Frames settled as [`crate::FrameOutcome::Unchanged`]: the surface
+    /// already showed the requested scene, so nothing was drawn.
+    pub unchanged_frames: u64,
 }
 impl WindowGpuPresentation {
     #[must_use]
@@ -765,6 +768,7 @@ impl WindowGpuPresentation {
             configured,
             presented_frames: 0,
             skipped_frames: 0,
+            unchanged_frames: 0,
         }
     }
     /// Updates only this window's physical presentation state. A zero-sized
@@ -795,6 +799,9 @@ impl WindowGpuPresentation {
     }
     pub fn record_skipped(&mut self) {
         self.skipped_frames = self.skipped_frames.saturating_add(1);
+    }
+    pub fn record_unchanged(&mut self) {
+        self.unchanged_frames = self.unchanged_frames.saturating_add(1);
     }
 }
 
