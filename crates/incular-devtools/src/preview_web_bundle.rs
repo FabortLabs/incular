@@ -108,6 +108,20 @@ impl<'a> ProbedBindingGenerator<'a> {
             version: String::from_utf8_lossy(&version.stdout).trim().to_owned(),
         })
     }
+
+    pub(crate) fn validate_lock(&self, lock: &Path) -> Result<(), PreviewWebBundleError> {
+        self.validate_version(locked_binding_version(&fs::read_to_string(lock)?)?)
+    }
+
+    fn validate_version(&self, expected: String) -> Result<(), PreviewWebBundleError> {
+        if self.version.strip_prefix("wasm-bindgen ") != Some(expected.as_str()) {
+            return Err(PreviewWebBundleError::BindingVersion {
+                expected,
+                reported: self.version.clone(),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl PreviewWebBundle {
@@ -148,12 +162,7 @@ impl PreviewWebBundle {
         generator: &ProbedBindingGenerator<'_>,
         wanted: String,
     ) -> Result<Self, PreviewWebBundleError> {
-        if generator.version != format!("wasm-bindgen {wanted}") {
-            return Err(PreviewWebBundleError::BindingVersion {
-                expected: wanted,
-                reported: generator.version.clone(),
-            });
-        }
+        generator.validate_version(wanted)?;
 
         let stage = tempfile::Builder::new()
             .prefix("incular-preview-web-")

@@ -882,3 +882,93 @@ exit 23
             .contains("widget_preview.started")
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn incompatible_binding_version_stops_before_cargo_compilation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let project = temp.path().join("selected");
+    make_project(
+        &project,
+        &repository.join("crates/incular"),
+        "selected-preview",
+        "Selected",
+        113,
+    );
+    let source_lock = fs::read(repository.join("Cargo.lock")).unwrap();
+    fs::write(project.join("Cargo.lock"), &source_lock).unwrap();
+    let manifest = temp.path().join("preview-host.toml");
+    fs::write(
+        &manifest,
+        web_manifest(&repository, &repository.join("crates/incular")),
+    )
+    .unwrap();
+    let cargo = std::env::var_os("CARGO").expect("Cargo supplies its path to the test");
+    let wrapper = temp.path().join("cargo-probe");
+    let recorded = temp.path().join("forbidden-compilation");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+if [ "$1" = build ]; then
+    printf '%s\n' "$*" > "$PREVIEW_UNEXPECTED_BUILD"
+    exit 23
+fi
+exec "$PREVIEW_REAL_CARGO" "$@"
+"#,
+    )
+    .unwrap();
+    let bindgen = temp.path().join("wasm-bindgen");
+    fs::write(
+        &bindgen,
+        "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 24\nprintf 'wasm-bindgen 0.0.0\\n'\n",
+    )
+    .unwrap();
+    for path in [&wrapper, &bindgen] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    for locked in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
+        command
+            .current_dir(&project)
+            .args(["start", "--web-server", "--machine", "--wasm-bindgen"])
+            .arg(&bindgen)
+            .arg("--host-manifest")
+            .arg(&manifest)
+            .arg("--target-dir")
+            .arg(temp.path().join("target"))
+            .env("CARGO", &wrapper)
+            .env("PREVIEW_REAL_CARGO", &cargo)
+            .env("PREVIEW_UNEXPECTED_BUILD", &recorded);
+        if locked {
+            command.arg("--locked");
+        }
+        let output = command.output().unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(!output.status.success());
+        assert!(
+            !recorded.exists(),
+            "locked={locked}: expected a version error before compilation, got {stderr}"
+        );
+        assert!(
+            stderr.contains("preview requires wasm-bindgen "),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("the tool reports wasm-bindgen 0.0.0"),
+            "{stderr}"
+        );
+        assert!(
+            !String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("widget_preview.started")
+        );
+        assert_eq!(fs::read(project.join("Cargo.lock")).unwrap(), source_lock);
+        assert!(project.join(".widget_preview/Cargo.lock").is_file());
+    }
+}

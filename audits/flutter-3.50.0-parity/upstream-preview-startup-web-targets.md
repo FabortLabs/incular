@@ -12,9 +12,12 @@ is created, no started event is emitted, and the error identifies the
 missing tool and recommends installing `wasm-bindgen-cli`. Unlike
 Flutter's launch timing, Incular's initializing event can still be
 emitted. This is a paired difference, not a match of feature flags
-or event schemas. On the successful path the tool's version is queried
-only once and still checked against the actual compiled Cargo lockfile
-before generating bindings.
+or event schemas. If the tool exists but reports an incompatible version,
+the CLI compares it to the generated workspace lock before invoking the
+compiler. Both the default offline lock reconciliation and `--locked`
+reject the mismatch without a build, a started event, or a change to the
+source project's lockfile. The version is queried once and reused when
+checking the lock again during packaging before generating bindings.
 
 The first browser-target run stopped during Dart package resolution.
 The shallow checkout was at the right source commit, but Flutter

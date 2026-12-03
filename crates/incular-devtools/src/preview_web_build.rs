@@ -86,6 +86,27 @@ impl CompiledPreviewWebHost {
         cargo: &OsStr,
         lock_policy: PreviewLockPolicy,
     ) -> Result<Self, PreviewWebBuildError> {
+        PreviewWebBuildPlan::resolve(scaffold, target_dir, cargo, lock_policy)?.compile()
+    }
+}
+
+/// A validated scaffold with the same offline lockfile that Cargo will use
+/// with `--locked`. Web hosts can check their binding version before compiling.
+pub(crate) struct PreviewWebBuildPlan<'a> {
+    cargo: &'a OsStr,
+    scaffold: PathBuf,
+    manifest: PathBuf,
+    target_dir: PathBuf,
+    lock: PathBuf,
+}
+
+impl<'a> PreviewWebBuildPlan<'a> {
+    pub(crate) fn resolve(
+        scaffold: &Path,
+        target_dir: &Path,
+        cargo: &'a OsStr,
+        lock_policy: PreviewLockPolicy,
+    ) -> Result<Self, PreviewWebBuildError> {
         if !target_dir.is_absolute() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -128,24 +149,41 @@ impl CompiledPreviewWebHost {
         }
         fs::create_dir_all(target_dir)?;
         let target_dir = target_dir.canonicalize()?;
-        let command = |operation| {
-            let mut command = Command::new(cargo);
-            command
-                .current_dir(&scaffold)
-                .arg(operation)
-                .args(["--offline", "--manifest-path"])
-                .arg(&manifest)
-                .env("CARGO_TARGET_DIR", &target_dir)
-                .env("CARGO_PROFILE_DEV_DEBUG", "0");
-            command
+        let plan = Self {
+            cargo,
+            scaffold,
+            manifest,
+            target_dir,
+            lock,
         };
         if lock_policy == PreviewLockPolicy::ReconcileWorkspace {
-            let output = command("update").arg("--workspace").output()?;
+            let output = plan.command("update").arg("--workspace").output()?;
             if !output.status.success() {
                 return Err(cargo_failure("update", output.status, &output.stderr, &[]));
             }
         }
-        let output = command("build")
+        Ok(plan)
+    }
+
+    pub(crate) fn lock_path(&self) -> &Path {
+        &self.lock
+    }
+
+    fn command(&self, operation: &str) -> Command {
+        let mut command = Command::new(self.cargo);
+        command
+            .current_dir(&self.scaffold)
+            .arg(operation)
+            .args(["--offline", "--manifest-path"])
+            .arg(&self.manifest)
+            .env("CARGO_TARGET_DIR", &self.target_dir)
+            .env("CARGO_PROFILE_DEV_DEBUG", "0");
+        command
+    }
+
+    pub(crate) fn compile(self) -> Result<CompiledPreviewWebHost, PreviewWebBuildError> {
+        let output = self
+            .command("build")
             .args([
                 "--locked",
                 "--jobs",
@@ -164,8 +202,11 @@ impl CompiledPreviewWebHost {
                 &output.stdout,
             ));
         }
-        let wasm = selected_artifact(&output.stdout, &manifest, &target_dir)?;
-        Ok(Self { wasm, lock })
+        let wasm = selected_artifact(&output.stdout, &self.manifest, &self.target_dir)?;
+        Ok(CompiledPreviewWebHost {
+            wasm,
+            lock: self.lock,
+        })
     }
 }
 

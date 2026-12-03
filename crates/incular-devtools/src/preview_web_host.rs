@@ -6,7 +6,7 @@ use crate::{
     preview_manifest::PreviewManifestError,
     preview_project::PreviewProject,
     preview_source_scaffold::PreviewSourceScaffoldError,
-    preview_web_build::{CompiledPreviewWebHost, PreviewLockPolicy, PreviewWebBuildError},
+    preview_web_build::{PreviewLockPolicy, PreviewWebBuildError, PreviewWebBuildPlan},
     preview_web_bundle::{PreviewWebBundle, PreviewWebBundleError, ProbedBindingGenerator},
     preview_web_server::PreviewWebServer,
 };
@@ -87,8 +87,8 @@ impl PreparedPreviewWebHost {
         options: &PreviewWebHostOptions<'_>,
     ) -> Result<Self, PreviewWebHostError> {
         // A missing web tool cannot be fixed by generating or compiling a
-        // scaffold. Probe once here and compare against the resolved lock
-        // version after Cargo returns.
+        // scaffold. Probe once here, then compare with the isolated lock
+        // that Cargo will actually use before compiling anything.
         let generator = ProbedBindingGenerator::probe(options.wasm_bindgen)?;
         let source =
             project.prepare_web_source_scaffold(options.sdk_version, options.host_manifest)?;
@@ -96,12 +96,14 @@ impl PreparedPreviewWebHost {
         project
             .preview_manifest(options.sdk_version)
             .write_web_preview_entrypoint(WEB_HOST)?;
-        let host = CompiledPreviewWebHost::build(
+        let build = PreviewWebBuildPlan::resolve(
             &scaffold,
             options.target_dir,
             options.cargo,
             options.lock_policy,
         )?;
+        generator.validate_lock(build.lock_path())?;
+        let host = build.compile()?;
         let project_web = project.root_manifest().with_file_name("web");
         // The scaffold may still contain a previous snapshot after the user
         // removes their custom web folder. Do not serve that stale entrypoint.
