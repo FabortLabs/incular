@@ -73,6 +73,8 @@ fn later_windows_are_refused_and_closed() {
 fn frames_wait_for_a_surface() {
     let mut engine = engine();
     assert!(!engine.wants_frame());
+    assert!(!engine.sync_delayed_frame_wake());
+    assert_eq!(engine.frame_deadline(), None);
     assert!(!engine.frame(incular_core::time::Instant::now()));
 }
 

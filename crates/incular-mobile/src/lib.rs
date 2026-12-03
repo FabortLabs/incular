@@ -15,6 +15,8 @@
 //! only queue state here; [`MobileEngine::frame`] runs the runtime.
 
 mod entry;
+#[cfg(not(target_arch = "wasm32"))]
+mod delayed_frame_wake;
 mod environment;
 mod feedback;
 pub mod text_offsets;
@@ -132,6 +134,8 @@ pub struct MobileEngine {
     clipboard: Option<Box<dyn Clipboard>>,
     feedback: Rc<RefCell<Vec<MobileFeedback>>>,
     android_handwriting: Option<AndroidHandwritingHost>,
+    #[cfg(not(target_arch = "wasm32"))]
+    delayed_frame_wake: delayed_frame_wake::DelayedFrameWake,
 }
 
 impl MobileEngine {
@@ -143,7 +147,7 @@ impl MobileEngine {
         let launch =
             incular_platform::ApplicationActivation::Launch(application.launch_activation());
         application.handle_application_activation(launch);
-        application.set_wake_handler(wake);
+        application.set_wake_handler(wake.clone());
         let mut engine = Self {
             application,
             window: None,
@@ -155,6 +159,8 @@ impl MobileEngine {
             clipboard: None,
             feedback: Rc::default(),
             android_handwriting: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            delayed_frame_wake: delayed_frame_wake::DelayedFrameWake::new(wake),
         };
         engine.apply_window_commands();
         engine
@@ -457,6 +463,23 @@ impl MobileEngine {
         let window = self.window.as_ref()?;
         window.surface.as_ref()?;
         self.application.frame_deadline(window.id)
+    }
+
+    /// Arms the existing main-thread wake for an idle native display driver.
+    /// Hosts with their own timed looper (such as Android) can instead use
+    /// [Self::frame_deadline]. Returns immediate demand for the display
+    /// callback. The host rechecks that demand when the timer wakes it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sync_delayed_frame_wake(&mut self) -> bool {
+        let wants_frame = self.wants_frame();
+        let deadline = if wants_frame {
+            None
+        } else {
+            self.frame_deadline()
+        };
+        self.delayed_frame_wake
+            .sync(deadline, || self.application.tokio_handle());
+        wants_frame
     }
 
     fn apply_window_commands(&mut self) {

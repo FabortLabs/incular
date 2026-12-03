@@ -65,15 +65,17 @@ fn with_shell(f: impl FnOnce(&mut IosShell)) {
     update_display_link();
 }
 
-/// Runs the display link only while the engine wants frames.
+/// Runs the display link only for immediate work. An idle deadline wakes
+/// the shell once through the existing main-thread selector.
 fn update_display_link() {
     if IN_FRAME.get() {
         return;
     }
     SHELL.with(|shell| {
-        if let Some(shell) = shell.borrow().as_ref() {
+        if let Some(shell) = shell.borrow_mut().as_mut() {
+            let wants_frame = shell.engine.sync_delayed_frame_wake();
             // SAFETY: main-thread call on a live display link.
-            unsafe { shell.display_link.setPaused(!shell.engine.wants_frame()) };
+            unsafe { shell.display_link.setPaused(!wants_frame) };
         }
     });
 }

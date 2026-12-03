@@ -95,3 +95,24 @@ as an ancestor foreground still takes precedence over its
 descendants. The runtime reuses its pointer hit rather than walking
 the view tree again. The pinned probe and 113 focused native checks
 passed; the authored case adds no original-registration credit.
+
+### Mobile host delivery of an idle deadline
+
+Android and Winit already schedule the runtime's idle deadlines.
+UIKit used to pause its display link when there was no immediate
+work, without scheduling the next deadline. The mobile bridge now
+arms one cancellable delayed wake for UIKit on the existing Tokio
+runtime and reuses the main-thread wake callback. The shell rechecks
+the current native surface and frame demand before resuming the
+display link. Immediate work, replaced deadlines, and teardown no
+longer leave an active stale timer; Android keeps its native looper.
+
+The Linux mobile-engine validation includes simulated clock tests
+for exactly one wake, later/earlier deadline replacement, cancellation,
+and drop, plus the no-surface engine control. Nine focused tests
+passed. No iOS device presentation was measured.
+
+The Apple Rust target and dependencies were available for a
+cross-check, but it stopped before the iOS crate: a dependency's C
+build requires Apple's `xcrun` and SDK, which are absent from the
+Linux host. UIKit wiring remains source-checked, not device-verified.
