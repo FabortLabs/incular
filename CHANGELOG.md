@@ -851,6 +851,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- `Text.rich` and raw `RichText` keep distinct widget identity. Swapping
+  them replaces local inline child state but preserves global keys.
+
 - Paragraph diagnostics show the current locale, overflow, and both
   logical and resolved alignment, even before the first layout.
 

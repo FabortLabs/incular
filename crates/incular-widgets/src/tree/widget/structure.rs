@@ -96,7 +96,7 @@ impl std::fmt::Debug for WidgetKind {
                 inline,
                 strut,
             } => f
-                .debug_struct("Text")
+                .debug_struct(self.structure().widget_type.name())
                 .field("text", text)
                 .field("style", style)
                 .field("style_source", style_source)
@@ -2354,6 +2354,7 @@ pub(crate) enum WidgetType {
     Image,
     Button,
     Text,
+    RichText,
     SelectableText,
     SelectionArea,
     SelectionContainer,
@@ -2464,6 +2465,7 @@ impl WidgetType {
             Self::Image => "Image",
             Self::Button => "Button",
             Self::Text => "Text",
+            Self::RichText => "RichText",
             Self::SelectableText => "SelectableText",
             Self::SelectionArea => "SelectionArea",
             Self::SelectionContainer => "SelectionContainer",
@@ -2739,11 +2741,18 @@ impl WidgetKind {
                 Optional,
                 WidgetChildren::Optional(spec.child.as_ref()),
             ),
-            WidgetKind::Text { inline, .. } => match inline {
-                // A rich paragraph's `WidgetSpan` children (Flutter `RichText`).
-                Some(inline) => (WidgetType::Text, Visual, Many, ManyChildren(&inline.1)),
-                Option::None => (WidgetType::Text, Visual, None, NoChildren),
-            },
+            WidgetKind::Text { inline, style_source, .. } => {
+                // Text.rich uses Text's inherited descriptor. Raw RichText
+                // still uses the same render path but owns a separate element.
+                let widget_type = match style_source {
+                    crate::tree::specs::TextStyleSource::Inherited => WidgetType::Text,
+                    crate::tree::specs::TextStyleSource::Explicit => WidgetType::RichText,
+                };
+                match inline {
+                    Some(inline) => (widget_type, Visual, Many, ManyChildren(&inline.1)),
+                    Option::None => (widget_type, Visual, None, NoChildren),
+                }
+            }
             WidgetKind::SelectableText { .. } => {
                 (WidgetType::SelectableText, Visual, None, NoChildren)
             }
