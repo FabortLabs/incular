@@ -126,6 +126,17 @@ initialization PID, startup URL, event ordering and HTTP 200 response.
 The two transport paths were executed separately. Incular has no
 equivalent preview machine mode, so this is also reference-only.
 
+## Native preview bundle server
+
+The production `PreviewWebServer` starts from a prepared build directory
+and binds only to IPv4 loopback. Three focused tests exercise real HTTP
+entrypoint, JavaScript module and WASM responses, MIME, HEAD, shutdown,
+an absent entrypoint and a rejected asset link. Requests are exact
+lookups in a bounded snapshot rather than filesystem lookups. This
+adds native serving, not an automatic build or browser launch command.
+The pinned server-only original remains partial pending the full
+compiled-host comparison.
+
 ## Legacy hot reload after adding a preview file
 
 The exact upstream `widget_preview_legacy_test.dart:29` hit its
