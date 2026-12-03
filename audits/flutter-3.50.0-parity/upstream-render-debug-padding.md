@@ -107,3 +107,19 @@ blue sliver ring; they do not reject those four guides independently.
 Incular's gray and outer-box behavior now pairs as a recorded difference
 for :123 because native still omits the blurred guides. :85, the occupied
 sliver case, remains separately partial. No renderer was changed.
+
+## Occupied forward sliver and its separate empty box
+
+The exact :85 original records the outer sliver's four green
+mask-filtered guides followed by its two blue padding paths. Its
+wrapped, childless Padding box independently records a cyan bounds
+outline and a gray rectangle. Both :85 and :123 ran unchanged.
+
+The native :85 fixture mounts the same topology. Before diagnostics
+there is no border; with size diagnostics enabled it records the gray
+box at (10,10)–(790,30) and exactly two even-odd paths for the outer
+sliver. Both blue paths leave the box interior and the exterior
+untouched. Only the fill reaches farther than two pixels from the
+inner edge. Enabling and disabling diagnostics does not lay out the
+tree. Ten focused native tests passed. This is a paired difference:
+the real occupied sliver still lacks Flutter's blurred green guides.

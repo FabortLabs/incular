@@ -339,7 +339,9 @@ fn occupied_outer_padding_and_childless_sliver_keep_separate_debug_shapes() {
                 assert!(!path.contains(local(Offset::new(25., 40.)), *fill_rule));
                 outer_box.push(*color);
             }
-            PaintCommand::PushBlur { .. } => panic!("the native diagnostic unexpectedly introduced a blurred guide"),
+            PaintCommand::PushBlur { .. } => {
+                panic!("the native diagnostic unexpectedly introduced a blurred guide")
+            }
             PaintCommand::Rect { color, .. }
             | PaintCommand::FillPath {
                 brush: Brush::Solid(color),
@@ -348,7 +350,9 @@ fn occupied_outer_padding_and_childless_sliver_keep_separate_debug_shapes() {
             | PaintCommand::StrokePath {
                 brush: Brush::Solid(color),
                 ..
-            } if *color == guide => panic!("the native diagnostic unexpectedly introduced an axis guide"),
+            } if *color == guide => {
+                panic!("the native diagnostic unexpectedly introduced an axis guide")
+            }
             _ => {}
         }
     }
@@ -367,4 +371,93 @@ fn occupied_outer_padding_and_childless_sliver_keep_separate_debug_shapes() {
     let (normal, _) = runtime.run_frame(frame).unwrap();
     assert!(overlay_colors(&normal).is_empty());
     assert_eq!(runtime.tree().diagnostics().layouts, layouts);
+}
+
+#[test]
+fn occupied_padding_sliver_records_its_ring_separately_from_the_empty_box_it_wraps() {
+    use incular_config::TextDirection;
+    use incular_core::Transform;
+    use incular_widgets::{Directionality, Sliver, SliverPadding, SliverToBoxAdapter, Viewport};
+
+    let padding = EdgeInsets::all(10.);
+    let box_child = Widget::from(Padding::empty(padding)).with_key("empty inner box");
+    let sliver = SliverPadding::new(padding, SliverToBoxAdapter::new(box_child));
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        Viewport::new([Box::new(sliver) as Box<dyn Sliver>]),
+    );
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    let frame = Constraints::tight(Size::new(800., 600.));
+    let (normal, _) = runtime.run_frame(frame).unwrap();
+    assert!(overlay_colors(&normal).is_empty());
+    let child = runtime
+        .tree()
+        .element_with_key(&"empty inner box".into())
+        .unwrap();
+    let child_bounds = Rect::from_origin_size(Offset::new(10., 10.), Size::new(780., 20.));
+    assert_eq!(runtime.tree().element_bounds(child), Some(child_bounds));
+    let layout_count = runtime.tree().diagnostics().layouts;
+
+    runtime.set_debug_paint_size(true);
+    let (enabled, _) = runtime.run_frame(frame).unwrap();
+    assert_eq!(runtime.tree().diagnostics().layouts, layout_count);
+    let mut transforms = vec![Transform::IDENTITY];
+    let mut gray = Vec::new();
+    let mut blue = Vec::new();
+    let guide = Color::rgba(0x33, 0xcc, 0x33, 0xff);
+    for command in enabled.commands() {
+        let transform = *transforms.last().unwrap();
+        match command {
+            PaintCommand::PushTransform { transform: next } => {
+                transforms.push(next.then(transform));
+            }
+            PaintCommand::PopTransform => {
+                transforms.pop();
+            }
+            PaintCommand::Rect { rect, color } if *color == SPACING_INK => {
+                gray.push(transform.transform_rect_bbox(*rect));
+            }
+            PaintCommand::FillPath {
+                path,
+                brush: Brush::Solid(color),
+                fill_rule,
+            } if [FILL_INK, OUTLINE_INK].contains(color) => {
+                let covered = |point| {
+                    path.contains(
+                        transform.inverse_transform_point(point).unwrap(),
+                        *fill_rule,
+                    )
+                };
+                assert_eq!(*fill_rule, FillRule::EvenOdd);
+                assert!(covered(Offset::new(200., 9.)));
+                assert!(!covered(Offset::new(200., 15.)));
+                assert!(!covered(Offset::new(200., 41.)));
+                assert_eq!(covered(Offset::new(200., 3.)), *color == FILL_INK);
+                blue.push(*color);
+            }
+            PaintCommand::Rect { color, .. }
+            | PaintCommand::FillPath {
+                brush: Brush::Solid(color),
+                ..
+            }
+            | PaintCommand::StrokePath {
+                brush: Brush::Solid(color),
+                ..
+            } if *color == guide => {
+                panic!("native sliver axis guides were added; update the comparison")
+            }
+            PaintCommand::PushBlur { .. } | PaintCommand::PushDropShadow { .. } => {
+                panic!("native sliver axis blur was added; update the comparison")
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(gray, [child_bounds]);
+    assert_eq!(blue, [FILL_INK, OUTLINE_INK]);
+    assert_eq!(transforms, [Transform::IDENTITY]);
+
+    runtime.set_debug_paint_size(false);
+    let (normal_again, _) = runtime.run_frame(frame).unwrap();
+    assert!(overlay_colors(&normal_again).is_empty());
+    assert_eq!(runtime.tree().diagnostics().layouts, layout_count);
 }
