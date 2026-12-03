@@ -279,3 +279,143 @@ fn mounted_clamping_can_reveal_a_clipped_row_despite_inherited_no_touch() {
         tree.verify_invariants().unwrap();
     }
 }
+
+fn linear_release(metrics: ScrollMetrics, velocity: f32) -> Option<FlingSimulation> {
+    Some(FlingSimulation::curved(
+        metrics.pixels,
+        metrics.pixels + velocity,
+        1.,
+        incular_animation::Curves::LINEAR,
+    ))
+}
+
+fn defer_at_sample(velocity: f32, metrics: ScrollMetrics, _: f32) -> bool {
+    metrics.pixels == 100. && velocity == 40.
+}
+
+#[test]
+fn composed_parent_hooks_run_on_the_mounted_position_and_keep_local_precedence() {
+    use incular_scroll::ActivityOrigin;
+    let parent = ScrollPhysics::CLAMPING
+        .with_ballistic_factory(linear_release)
+        .with_deferred_loading_heuristic(defer_at_sample);
+    let controller = ScrollController::new().with_initial_scroll_offset(100.);
+    let nested = ScrollPhysics::ALWAYS_SCROLLABLE
+        .apply_to(ScrollPhysics::NEVER_SCROLLABLE)
+        .apply_to(parent);
+    let (mut tree, root) = mount(configured_list(&controller, nested));
+    let lease = controller.attachment_id().unwrap();
+    assert_eq!(controller.offset(), 100.);
+    let activity = controller.start_owned_activity(ActivityOrigin::Animation);
+    for wrapper in [
+        ScrollPhysics::ALWAYS_SCROLLABLE,
+        ScrollPhysics::NEVER_SCROLLABLE,
+        ScrollPhysics::ALWAYS_SCROLLABLE.range_maintaining(),
+        ScrollPhysics::ALWAYS_SCROLLABLE.apply_to(ScrollPhysics::NEVER_SCROLLABLE),
+    ] {
+        update(&mut tree, root, &controller, wrapper.apply_to(parent));
+        assert_eq!(controller.attachment_id(), Some(lease));
+        let simulation = controller
+            .attached_physics()
+            .release_for_metrics(controller.metrics(), 40.)
+            .unwrap();
+        for (seconds, pixels) in [(0., 100.), (0.25, 110.), (1., 140.)] {
+            assert_eq!(simulation.x(seconds), pixels);
+        }
+        assert!(activity.set_velocity(40.));
+        assert!(controller.recommend_deferred_loading(800.));
+        assert!(activity.set_velocity(5000.));
+        assert!(!controller.recommend_deferred_loading(800.));
+    }
+    update(
+        &mut tree,
+        root,
+        &controller,
+        ScrollPhysics::CLAMPING.apply_to(parent),
+    );
+    let clamping = controller.attached_physics();
+    assert_eq!(
+        clamping
+            .release_for_metrics(controller.metrics(), 40.)
+            .unwrap()
+            .kind(),
+        FlingSimulationKind::Clamping,
+    );
+    assert!(activity.set_velocity(40.));
+    assert!(controller.recommend_deferred_loading(800.));
+    assert_eq!(
+        ScrollPhysics::ALWAYS_SCROLLABLE
+            .with_ballistic_factory(stop_factory)
+            .apply_to(parent)
+            .release_for_metrics(controller.metrics(), 40.),
+        None,
+    );
+    assert_eq!(
+        ScrollPhysics::ALWAYS_SCROLLABLE
+            .resolve_with_ambient(|| parent)
+            .release_for_metrics(controller.metrics(), 40.)
+            .unwrap()
+            .x(0.25),
+        110.,
+    );
+    update(
+        &mut tree,
+        root,
+        &controller,
+        ScrollPhysics::ALWAYS_SCROLLABLE
+            .with_deferred_loading_heuristic(|_, _, _| false)
+            .apply_to(parent),
+    );
+    assert!(!controller.recommend_deferred_loading(800.));
+    assert_eq!(controller.attachment_id(), Some(lease));
+}
+
+fn fixed_release(metrics: ScrollMetrics, _: f32) -> Option<FlingSimulation> {
+    Some(FlingSimulation::curved(
+        metrics.pixels,
+        metrics.pixels + 200.,
+        1.,
+        incular_animation::Curves::LINEAR,
+    ))
+}
+
+#[test]
+fn release_after_a_real_touch_drag_uses_the_composed_parent_factory() {
+    for (factory, advances) in [
+        (fixed_release as incular_scroll::ScrollBallisticFactory, true),
+        (stop_factory, false),
+    ] {
+        let controller = ScrollController::new().with_initial_scroll_offset(100.);
+        let physics = ScrollPhysics::ALWAYS_SCROLLABLE
+            .apply_to(ScrollPhysics::CLAMPING.with_ballistic_factory(factory));
+        let (mut tree, _) = mount(configured_list(&controller, physics));
+        let now = Instant::now();
+        let release_at = now + Duration::from_millis(64);
+        for (phase, millis, y) in [
+            (PointerPhase::Down, 0, 320.),
+            (PointerPhase::Move, 16, 290.),
+            (PointerPhase::Move, 32, 260.),
+            (PointerPhase::Move, 48, 230.),
+            (PointerPhase::Up, 64, 230.),
+        ] {
+            tree.dispatch_pointer_gesture_in_window(
+                0,
+                1,
+                PointerDeviceKind::Touch,
+                PointerEvent {
+                    phase,
+                    pointer: 45,
+                    position: Offset::new(400., y),
+                    time: now + Duration::from_millis(millis),
+                },
+            );
+        }
+        let released = controller.offset();
+        assert!(released > 100. && released < 300.);
+        assert_eq!(tree.pump_scroll_flings(release_at, false), advances);
+        tree.pump_scroll_flings(release_at + Duration::from_millis(250), false);
+        layout(&mut tree);
+        assert_eq!(controller.offset(), released + if advances { 50. } else { 0. });
+        tree.verify_invariants().unwrap();
+    }
+}

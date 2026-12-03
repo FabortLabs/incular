@@ -416,7 +416,9 @@ impl ScrollPhysics {
         if self.inherit_boundary {
             let ambient = ambient();
             self.inherit_scrollability(ambient);
-            self.inherit_page_policy(ambient, self.boundary == BoundaryPhysics::Clamping);
+            let inherits_release = self.boundary == BoundaryPhysics::Clamping;
+            self.inherit_custom_hooks(ambient, inherits_release);
+            self.inherit_page_policy(ambient, inherits_release);
             // Directly replacing the public boundary with bouncing is
             // also an explicit override.
             if self.boundary == BoundaryPhysics::Clamping {
@@ -424,9 +426,6 @@ impl ScrollPhysics {
                 self.inherited_bounce = ambient.inherited_bounce;
             }
             self.maintain_range |= ambient.maintain_range;
-            self.deferred_loading_heuristic = self
-                .deferred_loading_heuristic
-                .or(ambient.deferred_loading_heuristic);
             self.inherit_boundary = false;
         }
         self
@@ -905,15 +904,30 @@ impl ScrollPhysics {
         }
     }
 
+    fn inherit_custom_hooks(&mut self, parent: Self, inherits_release: bool) {
+        // A wrapper which supplies no release behavior delegates to the
+        // parent. An explicit snap or locally provided factory still wins.
+        if inherits_release && self.snap == SnapPhysics::None {
+            self.ballistic_factory = self.ballistic_factory.or(parent.ballistic_factory);
+        }
+        // The stock physics families do not override this recommendation.
+        self.deferred_loading_heuristic = self
+            .deferred_loading_heuristic
+            .or(parent.deferred_loading_heuristic);
+    }
+
     /// Composes this policy with an ancestor. Explicit clamping still owns
     /// boundaries and ballistics, but inherits input behavior from a
     /// bouncing ancestor. An explicit boundary policy also owns release
     /// over a page ancestor, but still inherits its selection-edge gate.
-    /// Scrollability-only wrappers inherit the ancestor's release.
+    /// Scrollability-only wrappers inherit the ancestor's release, including
+    /// a custom factory. An ancestor's deferred-loading heuristic is used
+    /// when this policy does not supply one.
     #[must_use]
     pub fn apply_to(mut self, parent: Self) -> Self {
         self.inherit_scrollability(parent);
         let inherits_release = self.inherit_boundary && self.boundary == BoundaryPhysics::Clamping;
+        self.inherit_custom_hooks(parent, inherits_release);
         self.inherit_page_policy(parent, inherits_release);
         if inherits_release {
             self.boundary = parent.boundary;

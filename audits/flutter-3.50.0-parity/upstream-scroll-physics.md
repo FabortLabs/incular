@@ -72,6 +72,25 @@ subtype chains. The old value composer treated bare clamping as a
 fallback; the [mixed precedence follow-up](#mixed-clamping-and-bouncing-precedence)
 compares and repairs that behavior.
 
+## Custom hooks through policy wrappers
+
+The authored pinned and native comparisons verify that transparent
+scrollability wrappers keep their parent's release factory and
+deferred-loading recommendation. Samples of the inherited linear
+release are 100, 110 and 140 px at 0, 0.25 and 1 s. A real touch
+release with a fixed trajectory advances 50 px by 250 ms, and a local
+or inherited factory which returns no simulation leaves the position
+unchanged. Explicit clamping still owns its ballistic while inheriting
+the loading decision. A local loading callback takes precedence.
+The native listener reads the live metrics of the same mounted
+position throughout updates; its attachment is retained.
+
+Before the fix the wrapper discarded the parent factory and sampled
+100.726616 px instead of 110 px at 250 ms. The fix preserves the two
+hooks in the flattened policy, without adding a runtime subtype chain.
+Thirty focused native tests passed; these authored checks do not add
+an upstream registration.
+
 ## Mixed clamping and bouncing precedence
 
 The exact :67 original ran again, and the authored pinned probes separate
