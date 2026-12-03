@@ -91,3 +91,25 @@ supplied-directory legacy registration (line 973) and reached its
 overall time limit before reporting a result. The other registrations
 were inspected in source. All 14 focused native scaffold, startup, and
 watcher tests passed.
+
+### Compiled generated Cargo hosts
+
+The focused native smoke creates two separate Cargo applications with
+custom library names and source paths. The generated current-directory
+and explicitly selected hosts each compile and run with real Incular
+widgets. The generated registry invokes the right project's factory and
+the mounted gallery emits the expected colored drawing in the frame.
+This is a headless host comparison, not a browser launcher or a string
+inspection in place of running the generated code.
+
+A first build previously had to resolve the host from scratch even when
+the project had pinned dependencies. In this environment that failed on a
+yanked version that the project's existing lock allowed. A missing host
+lock is now seeded from the workspace's regular Cargo.lock. The host can
+add its own packages to the inherited selection; later preparation never
+overwrites the host's lock or edits the project lock. Deleting the host
+lock permits reseeding, and linked locks are not followed.
+
+The selected native project and source-scaffold tests and the compiled
+smoke pass. No further Flutter registration is counted from this
+authored case alone.

@@ -151,15 +151,18 @@ impl PreviewManifest {
     /// Reopening an unchanged scaffold does not rewrite its manifest or
     /// metadata. A lost generated Cargo.toml or changed host template is
     /// repaired independently of the project's own dependency changes.
+    /// A missing host lock can use the workspace's existing lock as a seed.
     pub fn prepare_cargo_scaffold(
         &self,
         host_template: &str,
     ) -> Result<PreviewRegeneration, PreviewScaffoldPreparationError> {
         let template_hash = fingerprint(host_template.bytes());
         let host = self.scaffold.join("Cargo.toml");
+        let host_lock = self.scaffold.join("Cargo.lock");
         for (path, directory) in [
             (self.scaffold.clone(), true),
             (host.clone(), false),
+            (host_lock.clone(), false),
             (self.path(), false),
         ] {
             match fs::symlink_metadata(&path) {
@@ -214,7 +217,45 @@ impl PreviewManifest {
             self.write_scaffold_dependencies(host_template)?;
             self.write_manifest(&metadata)?;
         }
+        self.seed_host_lockfile(&host_lock)?;
         Ok(work)
+    }
+
+    fn seed_host_lockfile(&self, host_lock: &Path) -> Result<(), PreviewManifestError> {
+        match fs::symlink_metadata(host_lock) {
+            Ok(metadata) if metadata.is_file() => return Ok(()),
+            Ok(_) => return Err(Self::io(
+                host_lock,
+                io::Error::new(io::ErrorKind::InvalidInput, "expected a regular preview lockfile"),
+            )),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(Self::io(host_lock, err)),
+        }
+        let source = self.root_manifest.with_file_name("Cargo.lock");
+        match fs::symlink_metadata(&source) {
+            Ok(metadata) if metadata.is_file() => {}
+            // The original lock is an optional seed. Do not follow links
+            // or read unusual file types supplied by a source workspace.
+            Ok(_) => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(Self::io(&source, err)),
+        }
+
+        let mut input = fs::File::open(&source).map_err(|err| Self::io(&source, err))?;
+        let mut output = tempfile::NamedTempFile::new_in(&self.scaffold)
+            .map_err(|err| Self::io(host_lock, err))?;
+        io::copy(&mut input, &mut output).map_err(|err| Self::io(host_lock, err))?;
+        match output.persist_noclobber(host_lock) {
+            Ok(_) => Ok(()),
+            // Another prepared host may have locked its own graph meanwhile.
+            Err(err)
+                if err.error.kind() == io::ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(host_lock).is_ok_and(|metadata| metadata.is_file()) =>
+            {
+                Ok(())
+            }
+            Err(err) => Err(Self::io(host_lock, err.error)),
+        }
     }
 
     #[cfg(feature = "preview-discovery")]

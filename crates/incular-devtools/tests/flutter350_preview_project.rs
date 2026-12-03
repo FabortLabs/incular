@@ -195,3 +195,69 @@ fn scaffold_preparation_refuses_to_write_through_an_existing_symlink() {
     assert!(!marker.exists());
     assert_eq!(fs::read(unrelated.join("Cargo.toml")).unwrap(), existing);
 }
+
+#[test]
+fn the_cargo_scaffold_seeds_only_a_missing_lock_from_the_workspace() {
+    use incular_devtools::preview_manifest::PreviewRegeneration;
+
+    const TEMPLATE: &str = "[package]\nname='preview-host'\nversion='0.1.0'\n";
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let member = root.join("gallery");
+    package(&member, "gallery");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers=['gallery']\nresolver='2'\n",
+    )
+    .unwrap();
+    let root_lock = root.join("Cargo.lock");
+    let root_v1 = b"# Workspace dependency versions\nversion = 4\n";
+    fs::write(&root_lock, root_v1).unwrap();
+    let project = PreviewProject::locate(&member, &[]).unwrap();
+    let manifest = project.preview_manifest("pinned");
+    manifest.prepare_cargo_scaffold(TEMPLATE).unwrap();
+    let host_lock = project.scaffold_path().join("Cargo.lock");
+    assert_eq!(fs::read(&host_lock).unwrap(), root_v1);
+    assert!(!member.join("Cargo.lock").exists());
+
+    let host_bytes = b"# The host has locked its own local dependency graph\nversion = 4\n";
+    fs::write(&host_lock, host_bytes).unwrap();
+    let root_v2 = b"# The application rebuilt with different dependencies\nversion = 4\n";
+    fs::write(&root_lock, root_v2).unwrap();
+    assert_eq!(
+        manifest.prepare_cargo_scaffold(TEMPLATE).unwrap(),
+        PreviewRegeneration::None
+    );
+    assert_eq!(fs::read(&host_lock).unwrap(), host_bytes);
+    assert_eq!(fs::read(&root_lock).unwrap(), root_v2);
+
+    fs::remove_file(&host_lock).unwrap();
+    assert_eq!(
+        manifest.prepare_cargo_scaffold(TEMPLATE).unwrap(),
+        PreviewRegeneration::None
+    );
+    assert_eq!(fs::read(&host_lock).unwrap(), root_v2);
+}
+
+#[cfg(unix)]
+#[test]
+fn preview_lock_preparation_never_follows_links() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("source");
+    package(&root, "gallery");
+    let borrowed = temp.path().join("outside");
+    fs::write(&borrowed, b"unrelated\n").unwrap();
+    symlink(&borrowed, root.join("Cargo.lock")).unwrap();
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let manifest = project.preview_manifest("pinned");
+    let template = "[package]\nname='preview-host'\nversion='0.1.0'\n";
+    manifest.prepare_cargo_scaffold(template).unwrap();
+    let host_lock = project.scaffold_path().join("Cargo.lock");
+    assert!(!host_lock.exists(), "a linked source lock is not a seed");
+
+    symlink(&borrowed, &host_lock).unwrap();
+    assert!(manifest.prepare_cargo_scaffold(template).is_err());
+    assert_eq!(fs::read(&borrowed).unwrap(), b"unrelated\n");
+}
