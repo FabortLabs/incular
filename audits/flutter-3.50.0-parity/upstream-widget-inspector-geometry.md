@@ -564,8 +564,28 @@ observations, not native matches.
 The four unchanged profiling originals :4429, :4456, :4502 and :4724
 passed with creation tracking. Incular has per-mounted-node creation
 metadata, bounded build/layout/paint counters, and opt-in parented
-traces. All 18 focused native widget diagnostics tests passed. The
-three comparisons for source lookup, rebuilds and repaints remain
-partial: native reads do not emit Dart's per-file location-ID arrays,
-count aggregation by call site, or extension-controlled event stream.
-Dart constructor tear-offs (:4429) are reference-only.
+traces. All 18 focused native widget diagnostics tests passed in the
+initial comparison.
+
+The focused :4429 and :4502 rerun passed with Flutter creation tracking.
+Incular previously produced no Build span when a mounted builder callback
+ran without a descriptor replacement. A function item passed as a builder
+now mounts and records the actual callback during opt-in Deep profiling,
+and an unchanged frame records no extra callback. With three stateful
+builders, five invalidations targeting two of them produce one Build
+span per changed builder and none for the third. This pairs :4429 as a
+typed profiling difference: a Rust function item and retained span are not
+a Dart constructor tear-off and VM bool extension. The detailed :4502
+comparison, source lookup and repaint cases remain partial. Incular does
+not emit Dart's per-file location-ID arrays, aggregate counts by call
+site, or expose the Dart extension-controlled event stream.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/widget_inspector_test.dart \
+  'ext.flutter.inspector.trackRebuildDirtyWidgets' \
+  'ext.flutter.inspector.trackRebuildDirtyWidgets with tear-offs'
+cargo test --locked --offline -j1 -p incular-widgets --features devtools \
+  --test flutter350_inspector_builder_trace --test flutter350_build_context_phase \
+  --test flutter350_inspector_creation_location --test devtools -- --test-threads=1
+```

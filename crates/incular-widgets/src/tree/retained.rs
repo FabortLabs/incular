@@ -1795,6 +1795,7 @@ impl WidgetTree {
         id: ElementId,
         phase: TracePhase,
     ) -> Option<u32> {
+        self.deep_trace.as_ref()?;
         let target = crate::devtools::dev_id(self.tree_id(), id);
         self.deep_trace.as_mut()?.begin(target, phase)
     }

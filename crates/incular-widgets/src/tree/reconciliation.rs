@@ -2987,6 +2987,15 @@ impl WidgetTree {
             self.invalidate_enclosing_sliver_measurement(element_id);
         }
         self.run_dependency_effect(element_id);
+        // A retained builder can run during layout without receiving a new
+        // descriptor. Trace its actual callback, not its dirty request, the
+        // dependency effect, or a cached or deferred placeholder.
+        #[cfg(feature = "devtools")]
+        let build_trace = if sensitivity_ready && failure.is_none() {
+            self.devtools_trace_begin_element(element_id, TracePhase::Build)
+        } else {
+            None
+        };
         let child = build_context.build(|context| {
             if !sensitivity_ready {
                 return Ok(crate::SizedBox::shrink().into());
@@ -3026,7 +3035,10 @@ impl WidgetTree {
                     )
                 },
             ))
-        })?;
+        });
+        #[cfg(feature = "devtools")]
+        self.devtools_trace_end(build_trace);
+        let child = child?;
         let owner = &self
             .element_live(element_id, "layout-builder element must remain live")
             .widget;

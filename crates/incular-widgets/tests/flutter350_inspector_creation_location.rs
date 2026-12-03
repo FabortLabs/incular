@@ -97,7 +97,7 @@ fn an_equivalent_widget_can_refresh_or_clear_its_source_without_relayout() {
 #[test]
 fn the_application_text_is_local_but_container_generated_padding_is_not() {
     use incular_config::EdgeInsets;
-    use incular_core::DiagnosticsSerializationOptions;
+    use incular_core::{DiagnosticsSerializationOptions, Offset};
     use incular_widgets::{Container, Directionality};
 
     let (target, source) = at_application_call_site(text("target").with_key("target"));
@@ -109,7 +109,11 @@ fn the_application_text_is_local_but_container_generated_padding_is_not() {
     tree.mount(
         Directionality::new(
             TextDirection::Ltr,
-            Container::with_child(target).padding(EdgeInsets::all(8.)),
+            // Keep generated Padding below the Container's nominal
+            // diagnostic node, even when its outer sizing is lowered.
+            Container::with_child(target)
+                .width(300.)
+                .padding(EdgeInsets::all(8.)),
         )
         .into(),
     )
@@ -121,6 +125,17 @@ fn the_application_text_is_local_but_container_generated_padding_is_not() {
     assert_eq!(
         diagnostics.to_json(DiagnosticsSerializationOptions::default(), &())["widgetRuntimeType"],
         "Padding"
+    );
+    let container = tree.parent(padding).unwrap();
+    assert_eq!(
+        tree.element_diagnostics(container)
+            .unwrap()
+            .to_json(DiagnosticsSerializationOptions::default(), &())["widgetRuntimeType"],
+        "Container"
+    );
+    assert_eq!(
+        tree.element_bounds(target).unwrap().origin - tree.element_bounds(padding).unwrap().origin,
+        Offset::new(8., 8.)
     );
     assert_eq!(
         tree.is_element_local_creation(target, &roots),
