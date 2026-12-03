@@ -152,6 +152,7 @@ impl WgpuRenderer {
                 Placed::new(Offset::ZERO, self.target_width, self.target_height),
                 scale,
                 incular_core::Matrix4::from_affine(place),
+                false,
             )?;
             instance.alpha[0] = self.content_opacity;
             instance.uv = [0., 0., u, v];

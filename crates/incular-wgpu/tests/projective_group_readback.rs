@@ -360,3 +360,69 @@ fn a_single_perspective_stroke_reports_its_destination_edge_coverage() {
     assert_eq!(renderer.counters().projective_stroke_direct_passes, count);
     assert!(rows(&thin).iter().flatten().any(|alpha| *alpha > 0));
 }
+
+#[test]
+fn a_projected_offscreen_edge_is_independent_of_transparent_source_padding() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for projected edge readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let surface = rect(0., 0., 40., 32.);
+    let content = rect(0., 0., 20., 20.);
+    let padded = rect(-2., -2., 24., 24.);
+    let projection = Matrix4::translation(5.25, 7.25, 0.).multiply(Matrix4::from_columns([
+        1., 0., 0., 0., 0., 1., 0., 0.018, 0., 0., 1., 0., 0., 0., 0., 1.,
+    ]));
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let commands = |bounds, generation| {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::PushProjectiveTransform {
+            layer: root,
+            matrix: Arc::new(projection),
+            generation,
+            bounds,
+            projected_bounds: surface,
+            draw_affine_direct: false,
+        });
+        list.push(PaintCommand::Rect {
+            rect: content,
+            color: Color::rgba(255, 0, 0, 255),
+        });
+        list.push(PaintCommand::PopEffect);
+        list
+    };
+    let capture = |tree: &mut LayerTree, renderer: &mut WgpuRenderer| {
+        let scene = tree
+            .record_offset_layer_for_image(root, surface, 1.)
+            .unwrap();
+        renderer.capture_layer_image(&scene).unwrap()
+    };
+    let picture = tree.create_picture(commands(content, 1), surface);
+    tree.set_children(root, vec![picture]);
+    tree.set_root(root);
+    let tight = capture(&mut tree, &mut renderer);
+    tree.update_picture(picture, commands(padded, 2), surface);
+    let padded = capture(&mut tree, &mut renderer);
+
+    for y in 0..32 {
+        for x in 0..40 {
+            let actual = pixel(&tight, x, y);
+            let reference = pixel(&padded, x, y);
+            // Slightly different texture interpolation coordinates can
+            // round an otherwise identical 8-bit result by one unit.
+            assert!(
+                actual
+                    .into_iter()
+                    .zip(reference)
+                    .all(|(a, b)| a.abs_diff(b) <= 1),
+                "transparent source padding changed ({x}, {y}): {actual:?} vs {reference:?}"
+            );
+        }
+    }
+}

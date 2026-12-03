@@ -485,3 +485,23 @@ baseline. Of the drawn union, 33,275/47,994 magnified pixels and
 differ by more than one premultiplied 8-bit unit. Extents agree and
 neither capture has a wholly missing or extra opaque pixel. The
 strict comparison remains red; neither upstream case is newly paired.
+
+### Transparent sampling at projected source boundaries
+
+A required WGPU readback renders the same projected opaque rectangle
+with tight and padded offscreen source bounds. Previously the first
+changed pixel, (5, 7), had alpha 255 with a tight target and 141 with
+transparent padding. The source extent was effectively changing the
+artwork. The compositor now maps actual fragment centers back through
+the projection and weights bilinear taps outside the source as
+transparent. It expands the sample footprint by half a texel without
+allocating a padded texture. The readbacks agree throughout the 40×32
+capture to at most one byte of interpolation rounding. Sixteen
+focused WGPU tests passed, including retained images and crops.
+
+The strict original wheel comparisons still differ. Extents and
+opaque coverage checks are unchanged, while the maximum-channel
+premultiplied absolute-error sum drops 2.76% for the magnified
+wheel and 2.94% for the curved wheel. The magnified count above
+one unit falls 32,671→32,607; the curved count rises 68,989→69,440
+despite the lower summed error. No registration credit is added.

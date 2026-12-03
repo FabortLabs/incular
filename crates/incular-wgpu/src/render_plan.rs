@@ -1494,6 +1494,7 @@ pub(crate) fn projective_composite_instance(
     parent: Placed,
     scale: f32,
     matrix: incular_core::Matrix4,
+    transparent_edge: bool,
 ) -> Option<GpuCompositeInstance> {
     let [a, b, _, wx, c, d, _, wy, _, _, _, _, tx, ty, _, w] = *matrix.columns();
     let scale = f64::from(scale);
@@ -1506,10 +1507,14 @@ pub(crate) fn projective_composite_instance(
             w as f32,
         ]
     };
-    let width = f64::from(source.width) / scale;
-    let height = f64::from(source.height) / scale;
-    let x = f64::from(source.origin.x);
-    let y = f64::from(source.origin.y);
+    // A bilinear sample has a half-texel footprint past the source.
+    // Extend the quad, not the texture; the shader accounts for the
+    // transparent neighbors instead of duplicating the edge texels.
+    let border = if transparent_edge { 0.5 } else { 0. };
+    let width = (f64::from(source.width) + 2. * border) / scale;
+    let height = (f64::from(source.height) + 2. * border) / scale;
+    let x = f64::from(source.origin.x) - border / scale;
+    let y = f64::from(source.origin.y) - border / scale;
     let u = project(a * width, b * width, wx * width);
     let v = project(c * height, d * height, wy * height);
     let base = project(a * x + c * y + tx, b * x + d * y + ty, wx * x + wy * y + w);
@@ -1522,10 +1527,20 @@ pub(crate) fn projective_composite_instance(
         // Negative mode uses the three available vec4 payloads as columns;
         // the shared affine upload layout and clip fields remain unchanged.
         rect: [u[0], u[1], u[2], 0.],
-        uv: [0., 0., 1., 1.],
+        uv: [
+            -(border / f64::from(source.width)) as f32,
+            -(border / f64::from(source.height)) as f32,
+            (1. + border / f64::from(source.width)) as f32,
+            (1. + border / f64::from(source.height)) as f32,
+        ],
         alpha: [1., v[0], v[1], v[2]],
         color: [base[0], base[1], base[2], 0.],
-        options: [-1., 0., 0., 0.],
+        options: [
+            if transparent_edge { -2. } else { -1. },
+            0.,
+            2. / parent.width as f32,
+            2. / parent.height as f32,
+        ],
         clip_rect: [0.; 4],
         clip_radii: [0.; 4],
     })

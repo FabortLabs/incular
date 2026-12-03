@@ -1147,6 +1147,7 @@ impl WgpuRenderer {
                         Placed::new(self.target_origin, self.target_width, self.target_height),
                         scale,
                         **matrix,
+                        true,
                     ) {
                         batches.push(DrawBatch::Offscreen {
                             clip,
