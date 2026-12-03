@@ -861,7 +861,16 @@ impl RawScrollbar {
     /// or the thumb drag or hover ends, the fade-out timer starts.
     pub fn tick(&mut self, now: Instant) -> bool {
         let metrics = self.painter_metrics();
-        let offset = metrics.map(|metrics| metrics.pixels);
+        self.record_scroll_activity_for_fade(metrics.map(|metrics| metrics.pixels));
+        // A centered sliver viewport can have a zero maximum and a negative
+        // minimum. Its scrollbar is governed by the span, not the sign.
+        let scrollable = metrics
+            .is_some_and(|metrics| metrics.max_scroll_extent > metrics.min_scroll_extent);
+        let show = self.show_scrollbar();
+        self.fade.advance(now, show, scrollable)
+    }
+
+    fn record_scroll_activity_for_fade(&mut self, offset: Option<f32>) {
         let active = self.controller.current_activity_id().is_some();
         let scrolled = self.last_offset.zip(offset).is_some_and(|(last, now)| last != now);
         self.last_offset = offset;
@@ -874,12 +883,6 @@ impl RawScrollbar {
             self.fade.queue(ScrollbarFadeCommand::StartTimer);
         }
         self.was_active = active;
-        // A centered sliver viewport can have a zero maximum and a negative
-        // minimum. Its scrollbar is governed by the span, not the sign.
-        let scrollable = metrics
-            .is_some_and(|metrics| metrics.max_scroll_extent > metrics.min_scroll_extent);
-        let show = self.show_scrollbar();
-        self.fade.advance(now, show, scrollable)
     }
 
     /// `RawScrollbarState.handleHover`: a mouse over the (padded) scrollbar
@@ -888,12 +891,15 @@ impl RawScrollbar {
         if self.over_scrollbar(viewport_size, point, kind, true) {
             self.hold_hover();
         } else if self.hover_active {
-            self.hover_active = false;
-            self.fade.queue(ScrollbarFadeCommand::StartTimer);
+            self.pointer_exit();
         }
     }
 
     pub(crate) fn hold_hover(&mut self) {
+        // A content drag can end before this hover but in the same frame.
+        // Observe that completed scroll activity before cancelling its timer,
+        // so the next tick cannot re-arm it out of event order.
+        self.record_scroll_activity_for_fade(self.painter_metrics().map(|metrics| metrics.pixels));
         self.hover_active = true;
         self.fade.queue(ScrollbarFadeCommand::Forward);
         self.fade.queue(ScrollbarFadeCommand::CancelTimer);
@@ -901,6 +907,7 @@ impl RawScrollbar {
 
     /// `RawScrollbarState.handleHoverExit`.
     pub fn pointer_exit(&mut self) {
+        self.record_scroll_activity_for_fade(self.painter_metrics().map(|metrics| metrics.pixels));
         self.hover_active = false;
         self.fade.queue(ScrollbarFadeCommand::StartTimer);
     }

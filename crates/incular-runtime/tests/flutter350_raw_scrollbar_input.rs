@@ -286,6 +286,41 @@ fn a_held_content_drag_stays_opaque_then_fades_at_the_exact_release_delay() {
 }
 
 #[test]
+fn a_late_frame_distinguishes_an_unsent_hover_from_real_hover_over_the_thumb() {
+    let full = Some((rect(3., 90.), 102));
+    for (mouse_x, hover_before_release) in [
+        (None, false),
+        (Some(790.), false),
+        (Some(795.), true),
+        (Some(795.), false),
+    ] {
+        let mut scene = Scene::new(4000., false);
+        drag_the_viewport(&mut scene);
+        if hover_before_release && let Some(x) = mouse_x {
+            scene.pointer(540, PointerPhase::Move, PointerDeviceKind::Mouse, x, 5.);
+        }
+        scene.pointer(540, PointerPhase::Up, PointerDeviceKind::Touch, 400., 280.);
+        if !hover_before_release && let Some(x) = mouse_x {
+            scene.pointer(540, PointerPhase::Move, PointerDeviceKind::Mouse, x, 5.);
+        }
+        let stays_visible = mouse_x == Some(795.) && !hover_before_release;
+        // Deliberately do not present at release or at the nominal deadline.
+        assert_eq!(fading_thumb(&scene.frame(3540)), full);
+        assert_eq!(fading_thumb(&scene.frame(3690)), full);
+        assert_eq!(fading_thumb(&scene.frame(3840)), full);
+        assert_eq!(fading_thumb(&scene.frame(4140)), full);
+        assert_eq!(
+            fading_thumb(&scene.frame(4290)),
+            if stays_visible { full } else { Some((rect(3., 90.), 79)) }
+        );
+        assert_eq!(
+            fading_thumb(&scene.frame(4440)),
+            if stays_visible { full } else { None }
+        );
+    }
+}
+
+#[test]
 fn reentering_the_track_reverses_an_in_progress_fade_without_moving_the_thumb() {
     let mut scene = Scene::new(4000., false);
     drag_the_viewport(&mut scene);
