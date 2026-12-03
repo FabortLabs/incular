@@ -167,5 +167,9 @@ its creation callback. A second idle frame does not repeat the error.
 The native report is a Rust framework diagnostic, not a Dart
 UnimplementedError. APIs that receive real raw DOM elements remain
 browser-only. The unchanged pinned case and six focused native web-crate
-checks passed. The browser example also compiled for wasm32 without a
-GPU backend; the live WebGPU regression is a separate check.
+checks passed. The browser example was also rebuilt for wasm32 with
+only the WebGPU backend and run in Chromium with ANGLE Vulkan. The
+existing live fixture passed creation, resize, raw detached callbacks,
+opaque/transparent hit behavior, keyed retention, accessibility,
+registered factory parameters, zero-to-nonzero layout, and disposal.
+This rechecks existing browser claims; it adds no upstream credit.
