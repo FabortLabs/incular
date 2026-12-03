@@ -201,7 +201,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         .build()?
         .block_on(async {
             let mut server = if args.restart_on_stdin {
-                prepared.serve_reloadable().await?
+                prepared.serve_live_reloadable().await?
             } else {
                 prepared.serve().await?
             };

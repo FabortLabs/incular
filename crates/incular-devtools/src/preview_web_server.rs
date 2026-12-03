@@ -36,10 +36,43 @@ type Assets = HashMap<String, Arc<Asset>>;
 
 const GENERATION_PREFIX: &str = "/.incular-preview/";
 
+// The entry URL only changes its redirect on successful publication.
+// Poll with HEAD so checking for a new generation never downloads its
+// HTML or assets. A failed or interrupted request leaves the tab alone.
+const LIVE_UPDATE_MODULE: &[u8] = br#"
+;
+(() => {
+    if (typeof document === "undefined") return;
+    const current = new URL("./", import.meta.url);
+    const entry = new URL("/", current);
+    async function checkPreviewGeneration() {
+        try {
+            const response = await fetch(entry, {
+                method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(3000),
+            });
+            if (response.ok && response.redirected) {
+                const next = new URL(response.url);
+                if (next.origin === current.origin &&
+                    next.pathname.startsWith("/.incular-preview/") &&
+                    next.pathname !== current.pathname) {
+                    window.location.replace(next);
+                    return;
+                }
+            }
+        } catch {
+            // A stopped listener or an interrupted request is not a new build.
+        }
+        window.setTimeout(checkPreviewGeneration, 1000);
+    }
+    window.setTimeout(checkPreviewGeneration, 1000);
+})();
+"#;
+
 enum Publication {
     Fixed(Assets),
     Reloadable {
         generation: u64,
+        live_updates: bool,
         current: Assets,
         previous: Assets,
     },
@@ -53,6 +86,7 @@ impl Publication {
                 generation,
                 current,
                 previous,
+                ..
             } => {
                 if path == "/" {
                     return Reply::Redirect(format!("{GENERATION_PREFIX}{generation}/"));
@@ -105,9 +139,20 @@ impl PreviewWebServer {
     /// and their relative assets are fetched from the same build.
     /// A custom entrypoint must use relative bundle URLs in this mode.
     pub async fn start_reloadable(bundle: impl AsRef<Path>) -> io::Result<Self> {
-        let current = snapshot(bundle.as_ref()).await?;
+        Self::start_replacing(bundle.as_ref(), false).await
+    }
+
+    /// Like [Self::start_reloadable], with a local check in the generated
+    /// `app.js` module that advances open tabs after successful publication.
+    pub async fn start_live_reloadable(bundle: impl AsRef<Path>) -> io::Result<Self> {
+        Self::start_replacing(bundle.as_ref(), true).await
+    }
+
+    async fn start_replacing(bundle: &Path, live_updates: bool) -> io::Result<Self> {
+        let current = reload_snapshot(bundle, live_updates).await?;
         Self::listen(Publication::Reloadable {
             generation: 1,
+            live_updates,
             current,
             previous: Assets::new(),
         })
@@ -118,21 +163,22 @@ impl PreviewWebServer {
     /// A rejected bundle leaves the current generation unchanged. The
     /// previous generation stays available until the next successful swap.
     pub async fn replace_bundle(&mut self, bundle: impl AsRef<Path>) -> io::Result<()> {
-        if matches!(
-            *self.publication.read().expect("preview publication"),
-            Publication::Fixed(_)
-        ) {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "preview listener is not reloadable",
-            ));
-        }
-        let replacement = snapshot(bundle.as_ref()).await?;
+        let live_updates = match &*self.publication.read().expect("preview publication") {
+            Publication::Reloadable { live_updates, .. } => *live_updates,
+            Publication::Fixed(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "preview listener is not reloadable",
+                ));
+            }
+        };
+        let replacement = reload_snapshot(bundle.as_ref(), live_updates).await?;
         let mut publication = self.publication.write().expect("preview publication");
         let Publication::Reloadable {
             generation,
             current,
             previous,
+            ..
         } = &mut *publication
         else {
             unreachable!("reload mode cannot change while serving");
@@ -188,6 +234,28 @@ async fn snapshot(root: &Path) -> io::Result<Assets> {
     tokio::task::spawn_blocking(move || load_assets(&root))
         .await
         .map_err(io::Error::other)?
+}
+
+async fn reload_snapshot(root: &Path, live_updates: bool) -> io::Result<Assets> {
+    let mut assets = snapshot(root).await?;
+    if live_updates {
+        if assets
+            .values()
+            .map(|asset| asset.bytes.len())
+            .sum::<usize>()
+            > MAX_ASSET_BYTES - LIVE_UPDATE_MODULE.len()
+        {
+            return Err(invalid("preview bundle exceeds the byte budget"));
+        }
+        let module = assets.get_mut("/app.js").ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "live preview bundle has no app.js")
+        })?;
+        Arc::get_mut(module)
+            .expect("a newly loaded asset is not shared")
+            .bytes
+            .extend_from_slice(LIVE_UPDATE_MODULE);
+    }
+    Ok(assets)
 }
 
 fn load_assets(root: &Path) -> io::Result<Assets> {

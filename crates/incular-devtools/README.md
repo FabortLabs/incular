@@ -52,9 +52,9 @@ for a GPU frame.
 To rebuild without changing the entry URL, start with
 `--restart-on-stdin` and send a line containing `restart` on standard input.
 The listener keeps serving the last successful build while Cargo runs. On
-success, go to the original entry URL to see the new build. Custom HTML in
-this mode must use relative bundle URLs. An already open tab is not
-automatically reloaded.
+success, an open tab using the generated `app.js` module reloads itself,
+and the original entry URL still opens the current build. Custom HTML in
+this mode must use relative bundle URLs.
 
 In machine mode, `widget_preview.restarted` reports the unchanged
 `params.url`. `widget_preview.restartFailed` reports that URL and

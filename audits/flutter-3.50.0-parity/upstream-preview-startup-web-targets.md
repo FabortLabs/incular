@@ -262,7 +262,8 @@ startup path. The original is reference-only.
 ## Recover the running preview after flutter clean
 
 The exact pinned `widget_preview_smoke_test.dart:154` integration
-case passed in real headless Chrome (2m09s for the focused run).
+case passed in real headless Chromium, including a fresh focused run
+after the native comparison was added.
 The fixture waits for the first scaffold Connected event, cleans its
 disposable project, restores packages offline, and requests a hot
 restart through the existing Dart Tooling Daemon. The browser logged
@@ -298,5 +299,22 @@ available. A successful second request emits
 stays coherent and the new generation serves changed HTML and compiled
 WASM. The original project lock is not changed. The CLI fixture checks
 process and HTTP behavior separately from the Chromium frame comparison
-above. This is still partial: the trigger is Incular's local CLI rather
-than Dart Tooling Daemon, and an open tab is not automatically navigated.
+above.
+
+The native browser-mode comparison then restarts the real CLI after
+removing the scaffold, with one Chromium tab kept open throughout.
+An invalid factory leaves the old document and all 680 old WebGPU
+pixels in the same tab. After a successful rebuild, that tab observes
+the published generation and reloads itself without test navigation.
+The new document reports its own first frame and draws all 680
+expected new pixels with none in the old card color. Both the preview
+PID and the stable entry URL remain unchanged. All four focused native
+machine-CLI tests and the four HTTP snapshot tests passed. The
+opt-in generated module uses a local HEAD check that does not download
+a bundle until the published generation changes.
+
+The original :154 is paired with a protocol difference: Flutter
+requests hot restart through the Dart Tooling Daemon and observes a
+second scaffold connection. Incular requests it through its CLI and
+observes a new browser first frame in the original tab. Native does
+not implement the Dart Tooling Daemon or claim its event schema.

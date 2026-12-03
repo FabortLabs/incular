@@ -151,6 +151,12 @@ impl PreparedPreviewWebHost {
         PreviewWebServer::start_reloadable(self.bundle_path()).await
     }
 
+    /// Starts a replaceable gallery that updates open tabs on successful
+    /// publication. The generated browser module does not change on disk.
+    pub async fn serve_live_reloadable(&self) -> io::Result<PreviewWebServer> {
+        PreviewWebServer::start_live_reloadable(self.bundle_path()).await
+    }
+
     /// Publishes this prepared build to a previously started reloadable
     /// gallery. An unsuccessful replacement leaves that gallery unchanged.
     pub async fn publish_to(&self, server: &mut PreviewWebServer) -> io::Result<()> {

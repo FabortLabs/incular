@@ -62,6 +62,8 @@ const WEB_INDEX: &str = r#"<!doctype html>
 <html><head><meta charset="utf-8"><title>Selected project's custom preview</title></head>
 <body><script type="module">
 import init from './app.js';
+window.__previewReadyFrames = 0;
+window.addEventListener("flutter-first-frame", () => window.__previewReadyFrames++);
 await init();
 </script></body></html>
 "#;
@@ -459,6 +461,13 @@ fn web_server_machine_restart_keeps_its_url_and_its_bundle_on_failure() {
     exercise_machine_start(false, true);
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "rebuilds a real preview and observes the original Chromium tab"]
+fn browser_machine_restart_updates_the_original_chromium_tab() {
+    exercise_machine_start(true, true);
+}
+
 fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
     use std::{
         io::{BufRead, BufReader, Read, Write},
@@ -602,7 +611,36 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
     let old_wasm = get(&format!("{entry}app_bg.wasm"));
     assert!(old_wasm.starts_with(b"\0asm"));
 
+    let browser_pixels = |route: &str, red: u8, expected_target: Option<&str>| {
+        let mut command = Command::new("python3");
+        command
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
+            .arg(&profile_path)
+            .arg(url.join(route).unwrap().as_str())
+            .arg(red.to_string());
+        if let Some(expected) = expected_target {
+            command.arg(expected);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+            fs::read_to_string(&diagnostics).unwrap(),
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        eprintln!("{}", stdout.trim());
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("target="))
+            .unwrap()
+            .to_owned()
+    };
+
     if restart_on_stdin {
+        let target = launch_browser.then(|| browser_pixels(&entry, 113, None));
         let card_file = selected.join("custom/cards.rs");
         let old_source = fs::read_to_string(&card_file).unwrap();
         let broken = old_source.replace("Color::rgba", "Color::no_such_color_constructor");
@@ -636,6 +674,10 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
             "failure replaced the previously served WASM"
         );
 
+        if let Some(target) = target.as_deref() {
+            browser_pixels(&entry, 113, Some(target));
+        }
+
         let new_source = old_source.replace("113, 9, 15", "129, 9, 15");
         assert_ne!(new_source, old_source);
         fs::write(&card_file, new_source).unwrap();
@@ -665,11 +707,14 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
             get(&format!("{entry}app_bg.wasm")) == old_wasm,
             "publishing a replacement changed the previous generation"
         );
+        if let Some(target) = target.as_deref() {
+            browser_pixels(&current, 129, Some(target));
+        }
     }
     assert!(child.0.try_wait().unwrap().is_none());
     assert!(!invocation.join(".widget_preview").exists());
     assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
-    if launch_browser {
+    if launch_browser && !restart_on_stdin {
         let output = Command::new("python3")
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
@@ -685,7 +730,7 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
                 .unwrap();
             assert!(status.success());
             assert!(child.0.wait().unwrap().success());
-            assert!(!Path::new(fs::read_to_string(profile_path).unwrap().trim()).exists());
+            assert!(!Path::new(fs::read_to_string(&profile_path).unwrap().trim()).exists());
         }
         assert!(
             output.status.success(),
@@ -716,6 +761,9 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         };
         assert!(status.success());
         assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+        if launch_browser {
+            assert!(!Path::new(fs::read_to_string(&profile_path).unwrap().trim()).exists());
+        }
     }
     drop(child);
     reader.join().unwrap();
