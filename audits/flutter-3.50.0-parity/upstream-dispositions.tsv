@@ -6748,9 +6748,9 @@ packages/flutter/test/rendering/object_test.dart	316	PaintingContext.pushClipPat
 packages/flutter/test/rendering/object_test.dart	334	PaintingContext.pushColorFilter reuses the layer	paired-match	upstream-render-object-layer-reuse.md
 packages/flutter/test/rendering/object_test.dart	350	PaintingContext.pushTransform reuses the layer	paired-match	upstream-render-object-layer-reuse.md
 packages/flutter/test/rendering/object_test.dart	367	PaintingContext.pushOpacity reuses the layer	paired-match	upstream-render-object-layer-reuse.md
-packages/flutter/test/rendering/object_test.dart	77	onSemanticsUpdate is called during flushSemantics.	partial-match	upstream-render-semantics-invalidation.md
-packages/flutter/test/rendering/object_test.dart	96	Enabling semantics without configuring onSemanticsUpdate is invalid.	partial-mismatch	upstream-render-semantics-invalidation.md
-packages/flutter/test/rendering/object_test.dart	101	onSemanticsUpdate during sendSemanticsUpdate.	partial-match	upstream-render-semantics-invalidation.md
+packages/flutter/test/rendering/object_test.dart	77	onSemanticsUpdate is called during flushSemantics.	paired-match	upstream-render-semantics-invalidation.md
+packages/flutter/test/rendering/object_test.dart	96	Enabling semantics without configuring onSemanticsUpdate is invalid.	paired-match	upstream-render-semantics-invalidation.md
+packages/flutter/test/rendering/object_test.dart	101	onSemanticsUpdate during sendSemanticsUpdate.	paired-match	upstream-render-semantics-invalidation.md
 packages/flutter/test/rendering/object_test.dart	480	Add composition callback works	paired-match	upstream-render-object-layer-reuse.md#composition-callback-timing
 packages/flutter/test/rendering/object_test.dart	128	ensure errors processing render objects are well formatted	partial-match	upstream-render-object-lifecycle.md
 packages/flutter/test/rendering/object_test.dart	173	ContainerParentDataMixin requires nulled out pointers to siblings before detach	partial-match	upstream-render-object-lifecycle.md

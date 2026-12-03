@@ -501,6 +501,7 @@ pub struct Runtime {
     #[cfg(not(target_arch = "wasm32"))]
     file_image_worker: incular_image::FileImageWorker,
     semantics_activation: Option<Rc<crate::semantics_activation::SemanticsActivation>>,
+    pub(crate) semantics_publication: Option<Box<crate::semantics_publication::SemanticsPublication>>,
     debugger_semantics_handle: Option<crate::SemanticsHandle>,
     semantic_owners_retired: u64,
     pub(crate) environment: Rc<RefCell<RuntimeEnvironment>>,
@@ -906,6 +907,7 @@ impl Runtime {
             #[cfg(debug_assertions)]
             debug_disable_physical_shape_layers: false,
             semantics_activation: None,
+            semantics_publication: None,
             debugger_semantics_handle: None,
             semantic_owners_retired: 0,
             warm_up_frame: None,
@@ -7519,6 +7521,7 @@ impl Runtime {
         } else {
             semantics
         };
+        self.publish_semantics_update();
         // Flutter `RenderView._updateSystemChrome`: the paint flattened the
         // compositor, so its annotations describe this frame.
         self.update_system_ui_overlay_style_from_annotations();

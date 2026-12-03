@@ -48,6 +48,7 @@ mod route_outlet;
 mod route_outlet_observers;
 mod route_tasks;
 mod semantics_activation;
+mod semantics_publication;
 mod simulation;
 mod system_assets;
 pub use system_assets::MemoryPressureSubscription;
@@ -111,6 +112,7 @@ pub use flutter_text_input::{
     FlutterTextInputLifecycleError, FlutterTextInputPrivateCommandError, FlutterTextInputSelectorError,
 };
 pub use semantics_activation::{GlobalSemanticsHandle, SemanticsEnabledSubscription, SemanticsHandle};
+pub use semantics_publication::{SemanticsPublicationError, SemanticsUpdate};
 pub use focus_keys::FocusKeySubscription;
 pub use first_frame::FirstFrameController;
 pub use render_debug::{RenderDebugFlags, RenderDebugFlagsEnabled};
