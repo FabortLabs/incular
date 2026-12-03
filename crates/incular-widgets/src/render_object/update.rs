@@ -442,6 +442,20 @@ fn custom_paint_only_change(old: &RenderKind, new: &RenderKind) -> bool {
 
 fn same_compositor_family(old: &RenderKind, new: &RenderKind) -> bool {
     if let (
+        RenderKind::Scroll { clip_behavior: old_clip, .. },
+        RenderKind::Scroll { clip_behavior: new_clip, .. },
+    ) = (old, new)
+        && old_clip != new_clip
+    {
+        let mut normalized = new.clone();
+        if let RenderKind::Scroll { clip_behavior, .. } = &mut normalized {
+            *clip_behavior = *old_clip;
+        }
+        // Overflow is determined from already measured content. Changing
+        // only the clip policy must not measure the viewport or child again.
+        return *old == normalized;
+    }
+    if let (
         RenderKind::FittedBox {
             fit: old_fit,
             alignment: old_alignment,

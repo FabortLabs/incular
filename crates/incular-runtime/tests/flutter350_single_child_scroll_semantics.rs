@@ -180,3 +180,90 @@ fn resizing_a_single_child_view_updates_hidden_tiles_without_scrolling_or_remoun
         retained = Some(scroll.children.clone());
     }
 }
+
+#[test]
+fn changing_the_scroll_clip_updates_visibility_without_recreating_nodes() {
+    use incular_config::{Alignment, Clip};
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+    use incular_widgets::Align;
+
+    let controller = ScrollController::new();
+    let content = Widget::from(Column::new((0..4).map(|index| {
+        Semantics::new(Widget::box_(
+            Size::new(200., 200.),
+            Color::rgba(0, 0, 255, 255),
+        ))
+        .container(true)
+        .label(format!("Toggle tile {index}"))
+    })));
+    let scene = |clip| {
+        let scroll = SingleChildScrollView::new(content.clone())
+            .controller(controller.clone())
+            .clip_behavior(clip);
+        let sized = SizedBox::new().width(800.).height(400.).child(scroll);
+        Directionality::new(TextDirection::Ltr, Align::new(Alignment::TOP_LEFT, sized)).into()
+    };
+    let frame = Constraints::tight(Size::new(800., 800.));
+    let mut runtime = Runtime::new(scene(Clip::HardEdge)).unwrap();
+    let mut previous = None;
+    let mut attachment = None;
+    let mut initial_layouts = None;
+    for (clip, hidden_below_window) in [
+        (Clip::HardEdge, true),
+        (Clip::None, false),
+        (Clip::AntiAlias, true),
+    ] {
+        if previous.is_some() {
+            let root = runtime.tree().root().unwrap();
+            runtime.schedule_update(root, scene(clip)).unwrap();
+        }
+        let (picture, _) = runtime.run_frame(frame).unwrap();
+        let clipped_picture = picture.commands().iter().any(|command| {
+            matches!(
+                command,
+                PaintCommand::PushClip { .. }
+                    | PaintCommand::PushClipRRect { .. }
+                    | PaintCommand::PushClipPath { .. }
+            )
+        });
+        assert_eq!(
+            clipped_picture, hidden_below_window,
+            "{clip:?}: actual paint clip"
+        );
+        let layouts = runtime.tree().diagnostics().layouts;
+        assert_eq!(
+            *initial_layouts.get_or_insert(layouts),
+            layouts,
+            "clip-only {clip:?}"
+        );
+        if let Some(lease) = attachment {
+            assert_eq!(controller.attachment_id(), Some(lease));
+        } else {
+            attachment = controller.attachment_id();
+        }
+        assert_eq!(controller.offset(), 0.);
+        let semantics = runtime.tree().semantics();
+        let (_, scroll) = semantics
+            .iter()
+            .find(|(_, node)| node.role == Role::ScrollView)
+            .unwrap();
+        assert_eq!(scroll.children.len(), 4);
+        if let Some(ids) = &previous {
+            assert_eq!(ids, &scroll.children);
+        }
+        for (index, &id) in scroll.children.iter().enumerate() {
+            let node = semantics.node(id).unwrap();
+            assert_eq!(
+                node.label.as_deref(),
+                Some(format!("Toggle tile {index}").as_str())
+            );
+            assert_eq!(
+                node.state.hidden,
+                hidden_below_window && index >= 2,
+                "{clip:?}, tile {index}"
+            );
+        }
+        previous = Some(scroll.children.clone());
+    }
+}

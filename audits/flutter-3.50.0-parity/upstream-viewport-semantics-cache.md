@@ -74,3 +74,19 @@ overflow, and NaN, then returns to the normal 250px cache. The visible
 node stays accessible; a farther node reappears only when the valid
 cache returns. Eleven focused native tests passed. This is a defensive
 native bounds check, not a new original Flutter registration.
+
+## Live clip changes do not require layout
+
+The pinned authored probe changes a mounted SingleChildScrollView from
+HardEdge to None to AntiAlias without scrolling. All four semantic IDs
+survive; only the labels below the viewport change their hidden flags.
+Flutter's clip setter invalidates paint and semantics, not layout.
+
+The native visibility flags already matched, but the first clip-only
+transition performed four extra layouts (13 to 17). Incular now updates
+the retained clip from the measured child and its current offset rather
+than laying out the viewport again. The native probe checks that a paint
+clip is present, absent, and present across the three states, without
+changing the layout count, semantic IDs, or scroll position. The pinned
+probe and nine focused native cases passed. No upstream registration
+credit is added for this authored probe.
