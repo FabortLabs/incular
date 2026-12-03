@@ -57,7 +57,7 @@ incular-widgets = { workspace = true }
 
 [features]
 default = []
-preview-discovery = ["dep:syn", "dep:proc-macro2"]
+preview-discovery = ["dep:syn", "dep:proc-macro2", "tokio/signal"]
 preview-watch = ["dep:notify", "dep:glob"]
 
 [package.metadata.docs.rs]

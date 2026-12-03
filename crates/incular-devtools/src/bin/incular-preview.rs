@@ -1,10 +1,13 @@
 //! Start a design-system-neutral Incular widget preview on WebGPU.
 
+#[path = "preview/browser.rs"]
+mod browser;
+
 use std::{
     env,
     error::Error,
     ffi::OsString,
-    fs, future,
+    fs,
     io::{self, Write},
     path::PathBuf,
     process::{self, ExitCode},
@@ -17,9 +20,11 @@ use incular_devtools::{
 };
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: incular-preview start --web-server [PROJECT_DIR] [OPTIONS]
+const USAGE: &str = "Usage: incular-preview start [PROJECT_DIR] [OPTIONS]
 
 Options:
+  --web-server           Serve without opening a browser
+  --headless             Launch the browser without a window
   --machine              Write one JSON event per line to stdout
   --locked               Do not reconcile the generated Cargo.lock
   --host-manifest PATH   Override the generated Cargo manifest template
@@ -44,6 +49,7 @@ const HOST_MANIFEST: &str = concat!(
 struct Args {
     project: Vec<PathBuf>,
     server: bool,
+    headless: bool,
     machine: bool,
     locked: bool,
     host_manifest: Option<PathBuf>,
@@ -72,6 +78,7 @@ fn parse(mut input: impl Iterator<Item = OsString>) -> Result<Option<Args>, Stri
                 Some("--") => positional = true,
                 Some("--help" | "-h") => return Ok(None),
                 Some("--web-server") => args.server = true,
+                Some("--headless") => args.headless = true,
                 Some("--machine") => args.machine = true,
                 Some("--locked") => args.locked = true,
                 Some("--host-manifest") => {
@@ -90,9 +97,6 @@ fn parse(mut input: impl Iterator<Item = OsString>) -> Result<Option<Args>, Stri
             args.project.push(arg.into());
         }
     }
-    if !args.server {
-        return Err("browser launch is not available; use --web-server".into());
-    }
     Ok(Some(args))
 }
 
@@ -110,6 +114,9 @@ fn report(machine: bool, event: &str, params: Value, plain: &str) -> io::Result<
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let invocation = env::current_dir()?;
     let project = PreviewProject::locate(&invocation, &args.project)?;
+    let browser = (!args.server)
+        .then(browser::Browser::discover)
+        .transpose()?;
     report(
         args.machine,
         "widget_preview.initializing",
@@ -148,13 +155,34 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         .block_on(async {
             let server = prepared.serve().await?;
             drop(prepared);
+            let mut browser = browser
+                .map(|browser| browser.launch(server.url(), args.headless))
+                .transpose()?;
             report(
                 args.machine,
                 "widget_preview.started",
                 json!({ "url": server.url().as_str() }),
                 &format!("Serving the WebGPU preview at {}", server.url()),
             )?;
-            future::pending::<()>().await;
+            let status = if let Some(browser) = &mut browser {
+                tokio::select! {
+                    stop = tokio::signal::ctrl_c() => stop.map(|()| None),
+                    status = browser.wait() => status.map(Some),
+                }
+            } else {
+                tokio::signal::ctrl_c().await.map(|()| None)
+            };
+            if let Some(browser) = browser {
+                browser.close().await?;
+            }
+            server.close().await;
+            if let Some(status) = status?
+                && !status.success()
+            {
+                return Err(
+                    io::Error::other(format!("preview browser exited with {status}")).into(),
+                );
+            }
             Ok(())
         })
 }

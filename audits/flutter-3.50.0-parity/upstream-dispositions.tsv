@@ -8786,10 +8786,10 @@ packages/flutter/test/widgets/framework_test.dart	1484	StatefulElement subclass 
 packages/flutter/test/widgets/framework_test.dart	1653	A widget whose element has an invalid visitChildren implementation triggers a useful error message	partial-match	upstream-build-scope-lifecycle.md#custom-element-hooks-and-dirty-descendant-retirement
 packages/flutter/test/widgets/semantics_tester_generate_test_semantics_expression_for_current_semantics_tree_test.dart	57	generates code	reference-ran-incular-open	upstream-semantics-test-expression.md
 packages/flutter/test/widgets/semantics_tester_generate_test_semantics_expression_for_current_semantics_tree_test.dart	99	generated code is correct	reference-ran-incular-open	upstream-semantics-test-expression.md
-packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1060	start exits if no web target is available.	reference-ran-incular-open	upstream-preview-startup-web-targets.md
+packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1060	start exits if no web target is available.	paired-mismatch	upstream-preview-startup-web-targets.md
 packages/flutter/test/widgets/widget_inspector_test.dart	968	On-device selection test	paired-mismatch	upstream-widget-inspector-geometry.md#on-device-pick-reaches-the-connected-inspector
-packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1086	always starts with Chrome when available.	reference-ran-incular-open	upstream-preview-startup-web-targets.md
-packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1113	starts with Edge if Chrome is not available.	reference-ran-incular-open	upstream-preview-startup-web-targets.md
+packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1086	always starts with Chrome when available.	paired-match	upstream-preview-startup-web-targets.md
+packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1113	starts with Edge if Chrome is not available.	paired-match	upstream-preview-startup-web-targets.md
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1006	invokes pub in online and offline modes	reference-ran-incular-open	upstream-preview-startup-web-targets.md
 packages/flutter/test/widgets/widget_inspector_test.dart	1061	Exit select mode button	paired-mismatch	upstream-widget-inspector-geometry.md#exiting-on-device-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	1121	[LTR] Move button group to the right then left	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection
@@ -8810,7 +8810,7 @@ packages/flutter/test/widgets/widget_inspector_test.dart	267	'assigns and remove
 packages/flutter/test/widgets/widget_inspector_test.dart	277	'returns null for absent value, $item'	reference-ran-incular-open	upstream-inspector-object-groups.md#weak-references-for-mixed-inspector-values
 packages/flutter/test/widgets/widget_inspector_test.dart	378	objectToDiagnosticsNode returns null for non-diagnosticable	reference-ran-incular-open	upstream-inspector-object-groups.md#weak-references-for-mixed-inspector-values
 packages/flutter_tools/test/integration.shard/widget_preview_machine_test.dart	131	launches web server	paired-match	upstream-preview-startup-web-targets.md#http-only-web-server-startup
-packages/flutter_tools/test/integration.shard/widget_preview_machine_test.dart	127	launches in browser	reference-ran-incular-open	upstream-preview-startup-web-targets.md#real-browser-startup
+packages/flutter_tools/test/integration.shard/widget_preview_machine_test.dart	127	launches in browser	paired-match	upstream-preview-startup-web-targets.md#real-browser-startup
 packages/flutter/test/widgets/widget_inspector_test.dart	1733	toObjectForSourceLocation	paired-mismatch	upstream-inspector-object-groups.md#find-the-object-that-supplies-a-source-location
 packages/flutter/test/widgets/widget_inspector_test.dart	3937	has createdByLocalProject when the widget is in the pubRootDirectory	paired-mismatch	upstream-inspector-object-groups.md#root-changes-through-inspector-service-extensions
 packages/flutter/test/widgets/widget_inspector_test.dart	3957	does not have createdByLocalProject if the prefix of the pubRootDirectory is different	paired-mismatch	upstream-inspector-object-groups.md#root-changes-through-inspector-service-extensions

@@ -419,6 +419,17 @@ fn web_build_rejects_stale_lock_without_rewriting_it() {
 #[test]
 #[ignore = "compiles and starts a real server-only widget preview process"]
 fn web_server_machine_start_reports_its_pid_and_a_serving_url() {
+    exercise_machine_start(false);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles and runs the real preview command and its Chromium child"]
+fn browser_machine_start_opens_the_preview_and_renders_webgpu() {
+    exercise_machine_start(true);
+}
+
+fn exercise_machine_start(launch_browser: bool) {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::{Ipv4Addr, TcpStream},
@@ -460,16 +471,21 @@ fn web_server_machine_start_reports_its_pid_and_a_serving_url() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| temp.path().join("cache"));
     let diagnostics = temp.path().join("stderr");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
+    command
+        .current_dir(&invocation)
+        .args(["start", "--machine"]);
+    let profile_path = temp.path().join("browser-profile-path");
+    if launch_browser {
+        configure_test_browser(&mut command, temp.path(), &profile_path);
+        command.arg("--headless");
+    } else {
+        command.arg("--web-server");
+    }
     let mut child = Process(
-        Command::new(env!("CARGO_BIN_EXE_incular-preview"))
-            .current_dir(&invocation)
-            .args([
-                "start",
-                "--machine",
-                "--web-server",
-                "../selected project",
-                "--host-manifest",
-            ])
+        command
+            .arg("../selected project")
+            .arg("--host-manifest")
             .arg(template)
             .arg("--target-dir")
             .arg(cache)
@@ -536,6 +552,92 @@ fn web_server_machine_start_reports_its_pid_and_a_serving_url() {
     assert!(child.0.try_wait().unwrap().is_none());
     assert!(!invocation.join(".widget_preview").exists());
     assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
+    if launch_browser {
+        let output = Command::new("python3")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
+            .arg(&profile_path)
+            .arg(url.as_str())
+            .output()
+            .unwrap();
+        let stopped = child.0.try_wait().unwrap().is_none();
+        if stopped {
+            let status = Command::new("kill")
+                .args(["-INT", &child.0.id().to_string()])
+                .status()
+                .unwrap();
+            assert!(status.success());
+            assert!(child.0.wait().unwrap().success());
+            assert!(!Path::new(fs::read_to_string(profile_path).unwrap().trim()).exists());
+        }
+        assert!(
+            output.status.success(),
+            "{}\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+            fs::read_to_string(&diagnostics).unwrap(),
+        );
+        eprintln!("{}", String::from_utf8_lossy(&output.stdout).trim());
+    }
     drop(child);
     reader.join().unwrap();
+}
+
+#[cfg(unix)]
+fn configure_test_browser(command: &mut Command, root: &Path, profile: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let wrapper = root.join("chromium-wrapper");
+    let browser = std::env::var_os("CHROME_EXECUTABLE").unwrap_or_else(|| "chromium".into());
+    put(
+        root,
+        "chromium-wrapper",
+        r#"#!/bin/sh
+for arg in "$@"; do
+    case "$arg" in --user-data-dir=*) printf '%s\n' "${arg#*=}" > "$PREVIEW_PROFILE_FILE";; esac
+done
+exec "$PREVIEW_TEST_CHROME" "$@" --remote-debugging-port=0 --window-size=800,600 \
+    --force-device-scale-factor=1 --enable-unsafe-webgpu --enable-unsafe-swiftshader \
+    --use-angle=swiftshader --use-webgpu-adapter=swiftshader --no-sandbox
+"#,
+    );
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    command
+        .env("CHROME_EXECUTABLE", wrapper)
+        .env("PREVIEW_TEST_CHROME", browser)
+        .env("PREVIEW_PROFILE_FILE", profile);
+}
+
+#[cfg(not(unix))]
+fn configure_test_browser(_: &mut Command, _: &Path, _: &Path) {
+    unreachable!("the browser integration fixture requires a Unix wrapper");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn command_without_a_browser_exits_before_generating_a_scaffold() {
+    let root = tempfile::tempdir().unwrap();
+    put(
+        root.path(),
+        "Cargo.toml",
+        "[package]\nname='no-browser'\nversion='0.1.0'\nedition='2024'\n",
+    );
+    put(root.path(), "src/lib.rs", "pub fn demo() {}");
+    let cargo = std::env::var_os("CARGO").expect("Cargo supplies its path to the test");
+    let output = Command::new(env!("CARGO_BIN_EXE_incular-preview"))
+        .current_dir(root.path())
+        .arg("start")
+        .env("CARGO", cargo)
+        .env("PATH", "")
+        .env_remove("CHROME_EXECUTABLE")
+        .env_remove("EDGE_EXECUTABLE")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("no Chrome or Edge browser found"),
+        "{stderr}"
+    );
+    assert!(!root.path().join(".widget_preview").exists());
 }

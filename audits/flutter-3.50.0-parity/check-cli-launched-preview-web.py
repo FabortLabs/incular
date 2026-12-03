@@ -1,0 +1,66 @@
+"""Read WebGPU pixels from the existing browser opened by the preview command."""
+
+import base64
+import importlib.util
+from pathlib import Path
+import sys
+import time
+
+SPEC = importlib.util.spec_from_file_location(
+    "generated", Path(__file__).with_name("check-generated-preview-web.py")
+)
+generated = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(generated)
+smoke = generated.smoke
+
+
+def wait_for(get, seconds=35):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = get()
+        if value:
+            return value
+        time.sleep(0.15)
+    raise RuntimeError("the browser launched by the preview CLI did not render")
+
+
+def browser_address(profile_path):
+    if profile_path.is_file():
+        port_file = Path(profile_path.read_text().strip()) / "DevToolsActivePort"
+        if port_file.is_file():
+            address = port_file.read_text().splitlines()
+            if len(address) >= 2:
+                return address[:2]
+
+
+def main(profile_path, url):
+    port, path = wait_for(lambda: browser_address(profile_path))
+    browser = smoke.Chrome.__new__(smoke.Chrome)
+    browser.socket = smoke.WebSocket("127.0.0.1", int(port), path)
+    browser.next_id = 0
+    browser.events = []
+    try:
+        def opened_page():
+            infos = browser.call("Target.getTargets")["targetInfos"]
+            return next((page["targetId"] for page in infos if page["url"] == url), None)
+
+        target = wait_for(opened_page)
+        session = browser.call("Target.attachToTarget", {
+            "targetId": target, "flatten": True,
+        })["sessionId"]
+
+        def screenshot_with_preview():
+            snap = browser.call("Page.captureScreenshot", {"format": "png"}, session=session)
+            _, _, rows, stride = smoke.decode_png(base64.b64decode(snap["data"]))
+            color = bytes((113, 9, 15))
+            pixels = sum(row[i:i + 3] == color for row in rows for i in range(0, len(row), stride))
+            return pixels if pixels else None
+
+        assert wait_for(screenshot_with_preview) == 34 * 20
+        print("CLI-launched Chromium rendered all 680 preview pixels without external navigation.")
+    finally:
+        browser.socket.close()
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), sys.argv[2])

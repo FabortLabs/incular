@@ -20,11 +20,19 @@ resolver check then found both `flutter` and `flutter_test`.
 The repeated run passed the original no-target case (:1060) after
 creating the real SDK project. A second run with a longer deadline
 passed both remaining originals. Chrome won even when the fixture
-registered Edge first (:1086), and Edge was selected when Chrome was
-absent (:1113). These are selection assertions against Flutter's
+registered Edge first (:1086), and Edge was selected when Chrome
+was absent (:1113). These are selection assertions against Flutter's
 stubbed device manager, not claims that real Chrome and Edge processes
-started. The retained Rust preview components have no comparable
-browser launcher, so all three results are reference-only.
+started.
+
+The native command now prefers Chrome or Chromium, falls back to Edge,
+and fails before generating the host if no supported browser is found.
+Three focused native tests exercise both orders and unavailable
+executables; a separate Linux CLI process with no browsers on PATH
+exits without generating a scaffold. The preference and fallback
+match the original :1086 and :1113 assertions. The no-browser case is
+a paired difference because the native error recommends its own
+`--web-server` command rather than Flutter's installation instructions.
 
 The original dependency-install case (:1006) also passed. The
 fixture started with real online Dart Pub, cleaned its generated
@@ -65,10 +73,10 @@ The default cloud Chromium configuration lost its GPU queue with both
 the old and new HTTP servers; Chromium with ANGLE Vulkan passed without
 changing Incular's renderer.
 
-This is a paired difference. The native fixture starts a prepared host and opens Chrome explicitly.
-There is no automatic preview-browser
-startup command, Dart debugging connection, or Flutter launch log.
-The native browser uses WebGPU alone; there is no fallback renderer.
+This remains a paired difference. Incular now has an automatic
+browser startup command, but the native command does not connect
+the Dart debugging service or emulate Flutter's launch log. The
+native browser uses WebGPU alone; there is no fallback renderer.
 
 ```bash
 CHROME_EXECUTABLE=/path/to/chrome bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
@@ -102,7 +110,7 @@ or regeneration. All seven focused project tests passed.
 
 This is a paired difference for reuse of generated artifacts:
 Flutter runs the actual browser both times; Incular's native
-project scaffold is Cargo-based and has no corresponding launcher.
+reuse test is Cargo-based and does not launch the browser twice.
 
 ## HTTP-only web-server startup
 
@@ -132,11 +140,15 @@ test passed in about 19 seconds. The PID, ordered events and HTTP 200
 contract asserted by :131 now match; browser launch and debugger
 attachment are separate registrations.
 
-The browser-mode machine fixture (:127 in the same file) passed in
-headless Chrome. Like the Web Server variant, it validated the
-initialization PID, startup URL, event ordering and HTTP 200 response.
-The two transport paths were executed separately. Incular has no
-equivalent preview machine mode, so this is also reference-only.
+The pinned browser-mode machine fixture (:127) passed in real
+headless Chrome. Like the Web Server variant, it validated PID,
+startup URL, event ordering and HTTP 200. The native command now
+passes the same sequence in browser mode. The test additionally
+attaches to the browser the command actually opened without navigating
+it, and reads all 680 expected WebGPU pixels from the selected preview.
+Ctrl-C stops the server and browser and removes that browser's private
+profile. There is no production DevTools debugging port; the native
+test wrapper exposes one on loopback only for browser observation.
 
 ## Native preview bundle server
 
