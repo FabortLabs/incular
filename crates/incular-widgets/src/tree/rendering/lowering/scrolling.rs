@@ -15,6 +15,19 @@ fn resolve_primary_controller(
     }
 }
 
+fn resolve_automatic_scrollbar_padding(
+    context: &DependencyContext,
+    behavior: &mut crate::scroll_behavior::ResolvedScrollBehavior,
+) {
+    if behavior.scrollbar {
+        behavior.automatic_scrollbar_padding = context
+            .depend::<crate::tree::context::MediaQueryPadding>()
+            .map(|padding| padding.0)
+            .or_else(|| context.depend::<crate::tree::context::RuntimeSafeInsets>().map(|padding| padding.0))
+            .unwrap_or(EdgeInsets::ZERO);
+    }
+}
+
 pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> RenderKind {
     match widget.kind() {
         WidgetKind::Scroll {
@@ -39,6 +52,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 && context.depend::<TextDirection>() == Some(TextDirection::Rtl);
             resolved.vertical_scrollbar_on_left =
                 resolved.scrollbar && *axis == Axis::Vertical && rtl;
+            resolve_automatic_scrollbar_padding(context, &mut resolved);
             if let Some(dismiss) = keyboard_dismiss {
                 resolved.keyboard_dismiss = *dismiss;
             }
@@ -207,6 +221,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             resolved.vertical_scrollbar_on_left = resolved.scrollbar
                 && config.axis == Axis::Vertical
                 && text_direction == Some(TextDirection::Rtl);
+            resolve_automatic_scrollbar_padding(context, &mut resolved);
             let (safe_insets, media_axis_padding) = if config.media_axis_padding
                 == MediaAxisPadding::Disabled
             {

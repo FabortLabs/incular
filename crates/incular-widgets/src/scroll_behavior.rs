@@ -4,7 +4,7 @@
 //!
 //! [`ScrollConfiguration`]: crate::ScrollConfiguration
 
-use incular_config::{AxisDirection, Clip, TargetPlatform};
+use incular_config::{AxisDirection, Clip, EdgeInsets, TargetPlatform};
 use incular_core::{
     Color, HardwareKeyboardState, PointerDeviceKind,
     input::{Code, Key},
@@ -511,6 +511,7 @@ impl ScrollBehavior {
             drag_devices,
             scrollbar: self.shows_scrollbar(),
             vertical_scrollbar_on_left: false,
+            automatic_scrollbar_padding: EdgeInsets::ZERO,
             horizontal_scrollbar: self.horizontal_scrollbars,
             velocity_tracker: self.velocity_tracker(),
             multitouch_drag_strategy: self.get_multitouch_drag_strategy(),
@@ -549,6 +550,7 @@ pub struct ResolvedScrollBehavior {
     drag_devices: u8,
     pub(crate) scrollbar: bool,
     pub(crate) vertical_scrollbar_on_left: bool,
+    pub(crate) automatic_scrollbar_padding: EdgeInsets,
     pub(crate) horizontal_scrollbar: bool,
     pub(crate) velocity_tracker: VelocityTrackerKind,
     pub(crate) multitouch_drag_strategy: MultitouchDragStrategy,

@@ -1419,7 +1419,7 @@ pub(super) fn track_inner_edge(
     }
 }
 
-pub(super) fn scrollbar_geometry(
+pub(crate) fn scrollbar_geometry(
     metrics: ScrollMetrics,
     content_extent: f32,
     style: RawScrollbarStyle,

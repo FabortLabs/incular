@@ -113,3 +113,21 @@ The pinned probe and required Vulkan readback match every active
 pixel after the flip. Both native box and sliver viewports retain the
 same keyed element; a touch on the previous edge no longer owns the
 drag, and a touch on the new thumb does. All 60 focused tests passed.
+
+### Nearest MediaQuery padding
+
+A pinned Linux CustomScrollView paints its automatic thumb inside
+asymmetric media padding. At offset 192 the same 80 × 96 viewport
+uses the right-hand box (68, 37)–(74, 55). Replacing the padding and
+switching to RTL moves that box to (7, 41)–(13, 59), without changing
+the scroll position. Incular previously painted at the raw viewport
+edge and left the expected inset positions empty.
+
+The automatic decoration now inherits media padding and uses the same
+padding, usable track, and minimum thumb calculation as the explicit
+RawScrollbar. Without padding it keeps the existing box geometry.
+The pinned and required Vulkan captures compare every pixel in both
+live configurations, including the old edge where no ink remains.
+
+The pinned test and 65 focused native input, semantics, and GPU
+checks passed. This comparison is authored.

@@ -3516,22 +3516,54 @@ impl WidgetTree {
         // The thumb runs along the scroll axis: a horizontal view gets a
         // horizontal thumb on its bottom edge, a reversed one starts at the
         // far end of the track.
-        let mut geometry = scrollbar_geometry_for_axis(
-            node.size,
-            &controller,
-            controller.scrollbar_style(),
-            axis,
-            reverse,
-        );
+        let style = controller.scrollbar_style();
+        let padding = behavior.automatic_scrollbar_padding;
+        let mut geometry = if padding == incular_config::EdgeInsets::ZERO {
+            let mut geometry = scrollbar_geometry_for_axis(node.size, &controller, style, axis, reverse);
+            if behavior.vertical_scrollbar_on_left {
+                geometry.track.origin.x = 0.;
+                geometry.thumb.origin.x = 0.;
+            }
+            geometry
+        } else {
+            use incular_config::AxisDirection;
+            use crate::advanced_scrolling::raw_scrollbar::{RawScrollbarStyle, scrollbar_geometry};
+            let mut metrics = controller.metrics();
+            metrics.axis_direction = match (axis, reverse) {
+                (incular_config::Axis::Vertical, false) => AxisDirection::Down,
+                (incular_config::Axis::Vertical, true) => AxisDirection::Up,
+                (incular_config::Axis::Horizontal, false) => AxisDirection::Right,
+                (incular_config::Axis::Horizontal, true) => AxisDirection::Left,
+            };
+            let padded = scrollbar_geometry(
+                metrics,
+                controller.content_extent(),
+                RawScrollbarStyle {
+                    thickness: style.width.min(axis.cross_extent(node.size)).max(0.),
+                    min_thumb_extent: style.min_thumb_extent,
+                    min_overscroll_thumb_extent: style.min_thumb_extent,
+                    padding: Some(padding.into()),
+                    ..RawScrollbarStyle::default()
+                },
+                if behavior.vertical_scrollbar_on_left { TextDirection::Rtl } else { TextDirection::Ltr },
+                node.size,
+            );
+            ScrollbarGeometry {
+                visible: padded.visible,
+                track: padded.track,
+                thumb: padded.thumb,
+                min_scroll_extent: padded.min_scroll_extent,
+                max_scroll_extent: padded.max_scroll_extent,
+                thumb_travel: padded.thumb_travel,
+                axis,
+                reverse,
+            }
+        };
         // Flutter's `ScrollBehavior.buildScrollbar`: only desktop platforms,
         // and only while the behavior keeps scrollbars, get one; Material's
         // gives horizontal scroll views none.
         geometry.visible &= behavior.scrollbar
             && (axis == incular_config::Axis::Vertical || behavior.horizontal_scrollbar);
-        if behavior.vertical_scrollbar_on_left {
-            geometry.track.origin.x = 0.;
-            geometry.thumb.origin.x = 0.;
-        }
         Some((controller, geometry))
     }
     pub(super) fn scrollbar_local_point(
