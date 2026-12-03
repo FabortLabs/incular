@@ -131,3 +131,27 @@ Four unchanged registrations passed: `sliver_cross_axis_group_test.dart`
 All 22 focused native tests passed. The neighboring constrained adapter
 fixture now checks measured and published geometry without assuming that
 feeding back its already-known explicit height must change state.
+
+### Unknown lane extent before a footer
+
+An authored Flutter probe uses a parallel group with a 160 px fixed
+lane and a nullable one-column grid. The grid eventually has eight
+40 px rows. A 30 px footer follows the group in a 100 px viewport
+with caching disabled. The initial range is open, and only the first
+three grid indices are built. At offset 225 the grid finds its end
+and the maximum becomes 250. The last grid row starts at (100, 55),
+and the footer moves into view at (0, 95), then to (0, 70) at the end.
+
+Incular originally published its internal 171,796,070,000 px estimate
+as a real maximum. The group correctly reported the unknown lane,
+but the viewport only honored that flag when it had a single sliver.
+The viewport now checks the entire forward growth run. The finite
+sibling and footer don't close the range prematurely. An off-window
+retained footer also no longer counts as cache coverage for an earlier
+visible gap, so the jump lays out the missing rows. The internal seek
+estimate and builder policy are unchanged. This probe is authored and
+doesn't add an upstream registration.
+
+A one-pixel native scroll inside the already materialized window invokes
+no builder and adds no layouts. The pinned probe and 36 distinct focused
+native checks passed, including cache geometry and centered viewports.

@@ -3225,11 +3225,18 @@ impl WidgetTree {
             // Coverage alone overlooks a page that was mounted during a
             // partial transition and has now moved completely out of cache.
             // Keep the compositor-only path while every page still overlaps.
-            if (config.evict_outside_cache || child_element.widget.keep_alive_request())
-                && child_extent > 0.
-                && (child_end <= wanted_start || child_start >= wanted_end)
-            {
-                return false;
+            if child_end <= wanted_start || child_start >= wanted_end {
+                if child_extent > 0.
+                    && (config.evict_outside_cache || child_element.widget.keep_alive_request())
+                {
+                    return false;
+                }
+                if wanted_start < wanted_end {
+                    // An off-window retained box (e.g. a footer after an
+                    // unresolved sliver) must not make a gap in the cache
+                    // look covered just by extending this bounding interval.
+                    continue;
+                }
             }
             materialized_start = materialized_start.min(child_start);
             materialized_end = materialized_end.max(child_end);

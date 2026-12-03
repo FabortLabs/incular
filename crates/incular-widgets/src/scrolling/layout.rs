@@ -6445,8 +6445,14 @@ impl SliverViewportDelegate for SequenceViewportDelegate {
 
     fn has_open_trailing_extent(&self) -> bool {
         let sequence = self.sequence.borrow();
-        self.center.is_leading() && matches!(sequence.children.as_slice(), [child]
-            if child.borrow().has_open_trailing_extent())
+        // Every sliver in the forward growth run contributes to the
+        // trailing extent. A finite sibling cannot resolve an open lane
+        // or lazy sequence, even though layout uses a finite seek estimate.
+        sequence
+            .children
+            .iter()
+            .skip(self.center.index)
+            .any(|child| child.borrow().has_open_trailing_extent())
     }
 
     fn sliver_layout_dimensions(&self, index: usize) -> Option<incular_scroll::SliverLayoutDimensions> {
