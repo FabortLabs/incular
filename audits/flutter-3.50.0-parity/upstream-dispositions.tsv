@@ -3654,7 +3654,7 @@ packages/flutter/test/widgets/animated_positioned_test.dart	749	AnimatedPosition
 packages/flutter/test/widgets/default_text_height_behavior_test.dart	9	Text widget parameter takes precedence over DefaultTextHeightBehavior	paired-match	upstream-text-height-defaults.md
 packages/flutter/test/widgets/default_text_height_behavior_test.dart	30	DefaultTextStyle.textHeightBehavior takes precedence over DefaultTextHeightBehavior 	paired-match	upstream-text-height-defaults.md
 packages/flutter/test/widgets/default_text_height_behavior_test.dart	71	DefaultTextHeightBehavior changes propagate to Text	paired-match	upstream-text-height-defaults.md
-packages/flutter/test/widgets/default_text_height_behavior_test.dart	99	DefaultTextHeightBehavior.of(context) returns null if no DefaultTextHeightBehavior widget in tree	partial-match	upstream-text-height-defaults.md
+packages/flutter/test/widgets/default_text_height_behavior_test.dart	99	DefaultTextHeightBehavior.of(context) returns null if no DefaultTextHeightBehavior widget in tree	paired-mismatch	upstream-text-height-defaults.md#no-provider-defaults-in-measured-text
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	532	are triggered when numlock is locked	paired-match	upstream-linux-numpad-editing.md
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	690	are triggered when numlock is unlocked	paired-match	upstream-linux-numpad-editing.md
 packages/flutter/test/painting/shape_border_test.dart	61	Outlined shape borders interpolate symmetrically	paired-mismatch	upstream-shape-outline-symmetry.md

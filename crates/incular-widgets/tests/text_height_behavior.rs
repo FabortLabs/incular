@@ -243,3 +243,58 @@ fn animated_style_applies_height_behavior_before_the_style_tween_advances() {
     assert_eq!((observed, size.height), (full, 30.));
     assert!(size.width > start.width, "{size:?} after {start:?}");
 }
+
+#[test]
+fn unscoped_ahem_paragraph_resolves_the_explicit_default_geometry_and_baseline() {
+    use incular_widgets::{Builder, internal::Key};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    const FAMILY: &str = "Pinned Text Height Ahem";
+    incular_text::register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    let style = TextStyle::new()
+        .font_family(FAMILY)
+        .font_size(10.)
+        .height(Some(3.))
+        .leading_distribution(TextLeadingDistribution::Even);
+    let key = Key::from("unscoped Ahem paragraph");
+    let full = TextHeightBehavior::default();
+
+    for (value, full_height, trimmed_height) in [("Hello", 30., 10.), ("Hello\nHi", 60., 40.)] {
+        for (specified, expected_height, expected_baseline) in [
+            (None, full_height, 18.),
+            (Some(full), full_height, 18.),
+            (Some(TRIMMED), trimmed_height, 8.),
+        ] {
+            let mut text = Text::new(value)
+                .style(style.clone())
+                .text_direction(TextDirection::Ltr);
+            if let Some(specified) = specified {
+                text = text.text_height_behavior(specified);
+            }
+            let text = Widget::from(text).with_key(key.clone());
+            let mut tree = WidgetTree::new();
+            tree.mount(
+                Builder::new(move |context| {
+                    assert_eq!(DefaultTextHeightBehavior::maybe_of(context), None);
+                    text.clone()
+                })
+                .into(),
+            )
+            .unwrap();
+            assert_eq!(
+                layout_text(&mut tree, &key),
+                (
+                    specified.unwrap_or_default(),
+                    Size::new(50., expected_height)
+                ),
+                "{value:?} with {specified:?}"
+            );
+            let render = tree
+                .render_id(tree.element_with_key(&key).unwrap())
+                .unwrap();
+            assert_eq!(tree.baseline(render), Some(expected_baseline));
+        }
+    }
+}
