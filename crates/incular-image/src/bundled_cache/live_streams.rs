@@ -11,6 +11,7 @@ enum SourceKey {
         scale: u64,
     },
     File(FileImage),
+    Provider(provider_cache::ProviderKey),
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -29,6 +30,7 @@ impl Key {
                 scale: crate::asset_image::comparable_scale(asset.scale),
             },
             DecodeSource::File(file) => SourceKey::File(file.clone()),
+            DecodeSource::Provider(key) => SourceKey::Provider(key.clone()),
         };
         Self {
             owner: Arc::as_ptr(&cache.0) as usize,
@@ -63,36 +65,44 @@ pub(super) fn remember(
     stream: &ImageStream,
     pending: Option<&Pending>,
 ) {
-    LIVE.with(|memo| {
+    let retired = LIVE.with(|memo| {
         let mut memo = memo.borrow_mut();
-        if memo.entries.len() >= memo.next_sweep {
-            memo.entries.retain(|_, entry| {
-                entry.owner.strong_count() != 0
-                    && entry
-                        .bundle
-                        .as_ref()
-                        .is_none_or(|bundle| bundle.strong_count() != 0)
-                    && (entry.stream.is_live()
-                        || entry
-                            .pending
+        let retired = if memo.entries.len() >= memo.next_sweep {
+            let retired = memo
+                .entries
+                .extract_if(|_, entry| {
+                    !(entry.owner.strong_count() != 0
+                        && entry
+                            .bundle
                             .as_ref()
-                            .is_some_and(|job| job.strong_count() != 0))
-            });
+                            .is_none_or(|bundle| bundle.strong_count() != 0)
+                        && (entry.stream.is_live()
+                            || entry
+                                .pending
+                                .as_ref()
+                                .is_some_and(|job| job.strong_count() != 0)))
+                })
+                .collect();
             memo.next_sweep = memo.entries.len().saturating_mul(2).max(32);
-        }
+            retired
+        } else {
+            Vec::new()
+        };
         memo.entries.insert(
             Key::new(cache, key),
             Entry {
                 owner: Arc::downgrade(&cache.0),
                 bundle: match &key.source {
                     DecodeSource::Bundle(asset) => Some(Arc::downgrade(asset.bundle.shared())),
-                    DecodeSource::File(_) => None,
+                    DecodeSource::File(_) | DecodeSource::Provider(_) => None,
                 },
                 stream: stream.downgrade(),
                 pending: pending.map(Arc::downgrade),
             },
         );
+        retired
     });
+    drop(retired);
 }
 
 pub(super) fn stream(cache: &BundleImageCache, key: &BundleDecodeKey) -> Option<ImageStream> {
@@ -152,7 +162,11 @@ pub(super) fn count(cache: &BundleImageCache, pending: &HashSet<usize>) -> usize
 }
 
 pub(super) fn remove(cache: &BundleImageCache, key: &BundleDecodeKey) {
-    let _ = LIVE.try_with(|memo| memo.borrow_mut().entries.remove(&Key::new(cache, key)));
+    let _ = LIVE.try_with(|memo| {
+        memo.borrow_mut()
+            .entries
+            .remove_entry(&Key::new(cache, key))
+    });
 }
 
 pub(super) fn clear(cache: &BundleImageCache) {
@@ -160,6 +174,7 @@ pub(super) fn clear(cache: &BundleImageCache) {
     let _ = LIVE.try_with(|memo| {
         memo.borrow_mut()
             .entries
-            .retain(|key, _| key.owner != owner)
+            .extract_if(|key, _| key.owner == owner)
+            .collect::<Vec<_>>()
     });
 }

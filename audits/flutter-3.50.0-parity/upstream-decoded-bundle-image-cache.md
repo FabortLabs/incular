@@ -173,8 +173,23 @@ stream without starting another load. It retains no decoded pixels.
 Before the fix the native listener observed `(false, false)`
 rather than `(true, true)` for pending and eviction. Inline decoder
 errors, low-level callback-only loads, and output-budget rejections
-retain the Rust retry behavior. The exact :291 Flutter registration
-passed, but remains partial: it uses an arbitrary custom provider
-where the native fixture drives the real asset bundle cache.
-All three authored Flutter comparisons and 58 focused native cases
-passed.
+retain the Rust retry behavior. All three authored Flutter comparisons
+and 58 focused native stock-provider cases passed.
+
+### Arbitrary provider keys and deferred errors
+
+The exact :291 Flutter registration passed. Its custom `ImageProvider`
+counterpart now uses an explicit `ProviderImageCache` with the same
+bounded decoded storage and generation checks as stock providers.
+Concurrent requests for key 1 share one pending stream. Its error
+listener sees the key still pending, evicts it successfully, and a
+retry delivers new pixels without retaining the failed result. This is
+a paired difference: Flutter enters the shared cache automatically;
+the Rust custom provider selects its own typed cache.
+
+Additional native tests verify that an evicted loader which finishes
+inline cannot displace its replacement, different keys with the same
+hash stay separate, inline errors remain retryable, dropping an unfinished
+callback reports an error, and an oversized image remains shareable
+while observed without using the retained-byte budget. All five custom
+provider tests and 50 unchanged bundle and file tests passed.
