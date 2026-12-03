@@ -142,5 +142,13 @@ same two-grapheme limit on separate input connections. They truncate
 a mixed emoji edit to a😀 and a CJK edit to 你好, keep the corresponding
 caret boundaries, and leave the other field untouched by a direct
 controller write. The pinned original, authored Flutter probe, and
-39 focused native tests passed. The row remains partial because
-Rust's explicit static storage is not automatic Dart const interning.
+39 focused native tests passed.
+
+A second native control declares two separately constructed constants
+of a custom formatter type and stores their values in live, distinct
+array slots. Both mount and filter the same emoji input identically.
+One editor retains its old full value on an over-limit edit, then
+accepts a CJK edit after clearing, without changing the other editor.
+Ten focused native editor tests passed. The original is a paired
+language difference: Dart canonicalizes the two const objects while
+Rust supplies two values, or shares explicitly named static storage.

@@ -238,3 +238,48 @@ fn two_mounted_fields_reuse_one_constant_formatter_but_not_editing_state() {
     left.assert_value("not a user edit", None);
     right.assert_value("你好", None);
 }
+
+#[test]
+fn separately_constructed_constants_format_equally_without_dart_object_interning() {
+    use incular_text::TextEditingValue;
+    use incular_widgets::TextInputFormatter;
+
+    struct ConstFormatter(Limit);
+    impl ConstFormatter {
+        const fn new() -> Self {
+            Self(Limit::with_enforcement(2, Mode::Enforced))
+        }
+    }
+    impl TextInputFormatter for ConstFormatter {
+        fn format_edit_update(
+            &self,
+            old: &TextEditingValue,
+            new: &TextEditingValue,
+        ) -> TextEditingValue {
+            self.0.format_edit_update(old, new)
+        }
+    }
+
+    const FIRST: ConstFormatter = ConstFormatter::new();
+    const SECOND: ConstFormatter = ConstFormatter::new();
+    let stored = [FIRST, SECOND];
+    // Rust stores the two const values in separate inline array slots.
+    // The Dart equivalent stores two references to one canonical object.
+    assert!(!std::ptr::eq(&stored[0], &stored[1]));
+    let [first, second] = stored;
+    let mut left = Editor::mount_formatter(TargetPlatform::Android, first);
+    let mut right = Editor::mount_formatter(TargetPlatform::Android, second);
+    left.update("a😀b", None);
+    right.update("a😀b", None);
+    left.assert_value("a😀", None);
+    right.assert_value("a😀", None);
+
+    left.update("你好啊", None);
+    left.assert_value("a😀", None);
+    left.update("", None);
+    left.update("你好啊", None);
+    left.assert_value("你好", None);
+    right.assert_value("a😀", None);
+    assert_eq!(left.controller.value().selection.extent, "你好".len());
+    assert_eq!(right.controller.value().selection.extent, "a😀".len());
+}
