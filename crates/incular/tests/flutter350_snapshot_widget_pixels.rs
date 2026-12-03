@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::{Color, Size, time::Instant};
-use incular_rendering::{DisplayList, LayerImageScene, PaintCommand};
+use incular_rendering::{
+    DisplayList, LayerId, LayerImageScene, LayerKind, LayerTree, PaintCommand,
+};
 use incular_wgpu::{CapturedFrame, WgpuRenderer};
 use incular_widgets::{
     Center, MediaQuery, RepaintBoundary, SnapshotController, SnapshotWidget, Widget,
@@ -138,6 +140,51 @@ fn enabled_snapshot_freezes_yellow_until_clear_then_paints_live_when_disabled() 
     tree.update(root, make(BLUE)).unwrap();
     assert!(raster(&frame(&mut tree)).is_none());
     expect_color(&mut renderer, &mut tree, root, [0, 0, 255, 255]);
+}
+
+#[test]
+fn snapshot_contributes_one_terminal_picture_when_enabled_and_disabled() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let controller = SnapshotController::with_allow_snapshotting(true);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(scene(
+            &controller,
+            1.,
+            Size::new(100., 100.),
+            YELLOW,
+            false,
+            false,
+        ))
+        .unwrap();
+
+    fn visit(layers: &LayerTree, id: LayerId, shape: &mut Vec<&'static str>) {
+        let (kind, children) = layers.layer(id).unwrap();
+        shape.push(match kind {
+            LayerKind::Picture { display_list, .. } if display_list.is_empty() => "empty",
+            LayerKind::Picture { .. } => "picture",
+            LayerKind::Transform { .. } => "transform",
+            _ => "other",
+        });
+        for &child in children {
+            visit(layers, child, shape);
+        }
+    }
+
+    for enabled in [true, false] {
+        controller.set_allow_snapshotting(enabled);
+        let output = frame(&mut tree);
+        assert_eq!(raster(&output).is_some(), enabled);
+        let layers = tree.compositor_layers();
+        let mut shape = Vec::new();
+        visit(layers, layers.root().unwrap(), &mut shape);
+        eprintln!("allow snapshotting {enabled}: {shape:?}");
+        assert_eq!(shape.iter().filter(|&&layer| layer == "picture").count(), 1);
+        assert_eq!(shape.last(), Some(&"picture"));
+        expect_color(&mut renderer, &mut tree, root, [170, 187, 17, 255]);
+    }
 }
 
 #[test]

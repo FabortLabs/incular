@@ -8064,7 +8064,7 @@ packages/flutter/test/widgets/view_test.dart	122	cannot have multiple views with
 packages/flutter/test/widgets/snapshot_widget_test.dart	25	SnapshotWidget can rasterize child	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	64	Changing devicePixelRatio does not repaint if snapshotting is not enabled	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	103	Changing devicePixelRatio forces raster regeneration	paired-match	upstream-snapshot-widget.md
-packages/flutter/test/widgets/snapshot_widget_test.dart	144	SnapshotWidget paints its child as a single picture layer	partial-match	upstream-snapshot-widget.md
+packages/flutter/test/widgets/snapshot_widget_test.dart	144	SnapshotWidget paints its child as a single picture layer	paired-mismatch	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	200	RenderSnapshotWidget does not error on rasterization of child with empty size	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	173	SnapshotWidget can update the painter type	paired-match	upstream-snapshot-widget.md
 packages/flutter/test/widgets/snapshot_widget_test.dart	217	RenderSnapshotWidget throws assertion if platform view is encountered	paired-match	upstream-snapshot-widget.md

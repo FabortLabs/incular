@@ -92,10 +92,16 @@ Permissive mode paints live and does not retry until a controller
 change. Forced mode captures framework content and hides the separate
 host surface while retaining the native view's measured layout.
 
-The image path emits one composite picture; the exact Flutter layer
-tree count (:144) remains partial. DPR recapture is verified, but
-the custom callback and previous-image release were completed in the
-next section.
+The image path emits one composite picture. The rerun of pinned :144
+verifies the same single terminal picture in both modes by walking the
+reachable native layer tree, not counting display-list commands as
+layers. WGPU draws the original 100 × 100 yellow child in both modes
+without paint outside its bounds. The full tree differs: Flutter
+exposes three layers in both modes, while the native run sees seven
+with freezing enabled and nine with it disabled. The additional nodes
+are retained transforms and empty recording slots, not additional
+drawn pictures. The row is a paired topology mismatch, not exact layer
+parity. DPR recapture and previous-image release are checked below.
 
 All five mounted snapshot checks and four neighboring WGPU text-contrast
 checks passed on the finalized code.
