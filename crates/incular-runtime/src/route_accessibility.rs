@@ -19,35 +19,39 @@ pub(crate) const ANDROID_REFOCUS_DELAY: Duration = Duration::from_millis(300);
 
 pub(crate) struct FocusDelivery {
     sender: Weak<dyn Fn(i64)>,
+    owner: Weak<RefCell<State>>,
+    generation: u64,
+    route: RouteId,
     node: i64,
     delay: Duration,
 }
 
 impl FocusDelivery {
     pub(crate) fn deliver(self, runtime: &mut Runtime) {
-        let Self {
-            sender,
-            node,
-            delay,
-        } = self;
-        if delay.is_zero() {
-            if let Some(send) = sender.upgrade() {
-                send(node);
-            }
+        if self.delay.is_zero() {
+            self.send_if_current();
             return;
         }
         runtime.spawner().spawn_into_in(
             &runtime.window_task_scope(),
-            crate::executor::sleep(delay),
+            crate::executor::sleep(self.delay),
             move |result, runtime| {
-                if result.is_ok()
-                    && !runtime.browser_text_input
-                    && let Some(send) = sender.upgrade()
-                {
-                    send(node);
+                if result.is_ok() && !runtime.browser_text_input {
+                    self.send_if_current();
                 }
             },
         );
+    }
+
+    fn send_if_current(self) {
+        let eligible = self.owner.upgrade().is_some_and(|owner| {
+            let state = owner.borrow();
+            state.delivery_generation == self.generation
+                && state.by_route.get(&self.route) == Some(&self.node)
+        });
+        if eligible && let Some(send) = self.sender.upgrade() {
+            send(self.node);
+        }
     }
 }
 
@@ -57,6 +61,7 @@ struct State {
     popped: HashSet<RouteId>,
     pending: Option<(RouteId, RouteId)>,
     pruned_revision: Option<u64>,
+    delivery_generation: u64,
 }
 
 pub(crate) struct RouteAccessibility {
@@ -97,6 +102,10 @@ impl RouteAccessibility {
                         .filter(|id| state.popped.remove(id));
                     let current = current.map(|route| route.id);
                     if navigator.current().map(|route| route.id) == current {
+                        state.delivery_generation = state
+                            .delivery_generation
+                            .checked_add(1)
+                            .expect("accessibility focus generation exhausted");
                         state.pending =
                             popped.zip(current.filter(|route| state.by_route.contains_key(route)));
                     }
@@ -152,6 +161,9 @@ impl RouteAccessibility {
         state.pending = None;
         Some(FocusDelivery {
             sender: Rc::downgrade(&self.send),
+            owner: Rc::downgrade(&self.state),
+            generation: state.delivery_generation,
+            route: incoming,
             node: *state.by_route.get(&incoming)?,
             delay: self.delay,
         })

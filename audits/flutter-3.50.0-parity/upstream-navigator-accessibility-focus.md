@@ -75,3 +75,25 @@ while the timer is outstanding suppresses delivery to the old host.
 This uses a window-owned timer, not animation-frame polling. Android
 device integration is still separate; this authored case adds no
 paired-registration credit.
+
+## A newer screen invalidates a queued return target
+
+The authored pinned overlapping-route probe records the exact
+Flutter focus envelope when a third route is current at delivery.
+Both iOS and Android still send node 5 if the third route covers the
+return target before disposal. Android also sends node 5 when the
+third route appears after disposal but before the 300 ms timer fires.
+All three Flutter host-channel variants passed. This does not establish
+that the operating system gives the hidden node actual focus.
+
+The explicit native iOS binding already suppresses a return request if
+the target is covered before the exit commits. The Android regression
+reproduced a stale node-5 request when a new route took over after the
+timer was armed. The native delivery now requires the same active-route
+generation and the same last focus report that were present at queueing.
+It neither sends to a newly covered route nor overrides a newer focus
+report on the current route. Undisturbed restores still fire without a
+new frame, and host unbinding still disables an outstanding request.
+Nine focused native checks passed. Suppressing the outdated request is
+an intentional host-level difference, not a change to the verified
+ordinary Flutter return timing or a device-bridge claim.

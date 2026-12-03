@@ -70,14 +70,23 @@ fn map(values: [(&str, MessageValue); 3]) -> MessageValue {
 #[derive(Clone, Copy)]
 enum HostPolicy {
     Ios,
+    IosCoveredBeforeDisposal,
     Web,
     Android,
     AndroidDetached,
+    AndroidCoveredAfterDisposal,
+    AndroidRefocusedBeforeDeadline,
 }
 
 fn verify_route_return(policy: HostPolicy, replace: bool, fail: bool) {
     let web = matches!(policy, HostPolicy::Web);
-    let android = matches!(policy, HostPolicy::Android | HostPolicy::AndroidDetached);
+    let android = matches!(
+        policy,
+        HostPolicy::Android
+            | HostPolicy::AndroidDetached
+            | HostPolicy::AndroidCoveredAfterDisposal
+            | HostPolicy::AndroidRefocusedBeforeDeadline
+    );
     let remembered_item_gains = Rc::new(Cell::new(0));
     let gains = remembered_item_gains.clone();
     let keyboard_focus = incular_widgets::FocusNode::new();
@@ -229,6 +238,29 @@ fn verify_route_return(policy: HostPolicy, replace: bool, fail: bool) {
             "the delay does not start at pop"
         );
     }
+    let cover_with_new_route = || {
+        navigator.push(
+            PageRouteBuilder::new(
+                "/new",
+                Semantics::new(SizedBox::expand())
+                    .container(true)
+                    .label("Current screen reader item"),
+            )
+            .build(),
+        );
+        report(17);
+    };
+    if matches!(policy, HostPolicy::IosCoveredBeforeDisposal) {
+        cover_with_new_route();
+        present(&mut runtime, 550);
+        present(&mut runtime, 950);
+        assert!(find_label(&runtime, "Current screen reader item").is_some());
+        assert!(
+            messages.borrow().is_empty(),
+            "never request focus for the covered screen when the old route disposes"
+        );
+        return;
+    }
     let disposal = Instant::now();
     present(&mut runtime, 900);
     assert!(find_label(&runtime, "Dialog subtree").is_none());
@@ -251,6 +283,28 @@ fn verify_route_return(policy: HostPolicy, replace: bool, fail: bool) {
         assert!(
             messages.borrow().is_empty(),
             "a detached host cannot receive delayed focus"
+        );
+        return;
+    }
+    if matches!(policy, HostPolicy::AndroidCoveredAfterDisposal) {
+        cover_with_new_route();
+        present(&mut runtime, 950);
+        assert!(find_label(&runtime, "Current screen reader item").is_some());
+        std::thread::sleep(Duration::from_millis(340));
+        runtime.process_runtime_work();
+        assert!(
+            messages.borrow().is_empty(),
+            "a timer for the covered old route cannot steal focus on the new route"
+        );
+        return;
+    }
+    if matches!(policy, HostPolicy::AndroidRefocusedBeforeDeadline) {
+        report(17);
+        std::thread::sleep(Duration::from_millis(340));
+        runtime.process_runtime_work();
+        assert!(
+            messages.borrow().is_empty(),
+            "a newer host focus report on the current route supersedes the timer"
         );
         return;
     }
@@ -324,4 +378,19 @@ fn android_waits_an_additional_300_ms_and_does_not_require_a_frame_to_deliver() 
 #[test]
 fn detaching_the_android_host_drops_its_pending_focus_request() {
     verify_route_return(HostPolicy::AndroidDetached, false, false);
+}
+
+#[test]
+fn ios_suppresses_the_old_return_focus_when_the_target_is_covered_before_disposal() {
+    verify_route_return(HostPolicy::IosCoveredBeforeDisposal, false, false);
+}
+
+#[test]
+fn android_cancels_a_pending_focus_timer_when_the_target_is_covered_again() {
+    verify_route_return(HostPolicy::AndroidCoveredAfterDisposal, false, false);
+}
+
+#[test]
+fn android_drops_a_pending_focus_timer_after_the_current_route_refocuses() {
+    verify_route_return(HostPolicy::AndroidRefocusedBeforeDeadline, false, false);
 }
