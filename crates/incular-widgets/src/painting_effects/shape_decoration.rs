@@ -623,78 +623,63 @@ impl From<DecoratedShapeBox> for Widget {
                 .aligned_gradient
                 .as_ref()
                 .is_some_and(AlignedShapeGradient::needs_text_direction);
-        let builder = Builder::new(move |context| {
+        let hit = DecorationHitGeometry::Shape {
+            border: decoration.shape.clone(),
+            needs_direction,
+        };
+        // The painter resolves direction in its own slot. Its paint order
+        // and geometry do not change the editor's parent or render identity.
+        let painted = LayoutBuilder::new(move |context, constraints| {
             let direction = context.text_direction();
-            let hit = DecorationHitGeometry::Shape {
-                border: decoration.shape.clone(),
-                direction,
-            };
-            let decoration = decoration.clone();
-            // Fill the stack at the child's final size; paint layers have no
-            // input surface. The outer decoration supplies the shape hit
-            // only when the real child does not accept the point.
-            let painted = LayoutBuilder::new(move |context, constraints| {
-                let size = constraints.biggest();
-                let disable_shadow_blur = cfg!(debug_assertions)
-                    && !decoration.shadows.is_empty()
-                    && context
-                        .depend_on::<super::DebugDisableBoxShadowBlur>()
-                        .is_some_and(|setting| setting.0);
-                let mut layers: Vec<Widget> = Vec::with_capacity(decoration.shadows.len() + 3);
-                layers.extend(decoration.shadows.iter().map(|shadow| {
-                    if disable_shadow_blur {
-                        return CustomPaint::new(size, decoration.paint_shadow(size, shadow, direction))
-                            .into();
-                    }
-                    super::box_shadow_values::styled_shadow(size, shadow, None, |paint| {
-                        decoration.paint_shadow(size, paint, direction)
-                    })
-                }));
-                layers.push(
-                    CustomPaint::new(size, decoration.paint_fill_with_direction(size, direction))
-                        .into(),
-                );
-                if let Some(image) = &decoration.image {
-                    // The decoration's public clip and hit testing use the
-                    // outer contour. Only its image is clipped inside the
-                    // border, including every layer of a compound stroke.
-                    let clip = Arc::new(decoration.shape.inner_path_with_direction(
-                        Rect::from_origin_size(Offset::ZERO, size),
-                        direction,
-                    ));
-                    let painted = super::box_painter::decoration_image_widget(image);
-                    layers.push(Positioned::fill(ClipPath::new(clip, painted)).into());
+            let size = constraints.biggest();
+            let disable_shadow_blur = cfg!(debug_assertions)
+                && !decoration.shadows.is_empty()
+                && context
+                    .depend_on::<super::DebugDisableBoxShadowBlur>()
+                    .is_some_and(|setting| setting.0);
+            let mut layers: Vec<Widget> = Vec::with_capacity(decoration.shadows.len() + 3);
+            layers.extend(decoration.shadows.iter().map(|shadow| {
+                if disable_shadow_blur {
+                    return CustomPaint::new(size, decoration.paint_shadow(size, shadow, direction))
+                        .into();
                 }
-                layers.push(
-                    CustomPaint::new(
-                        size,
-                        decoration.paint_outline_with_direction(size, direction),
-                    )
+                super::box_shadow_values::styled_shadow(size, shadow, None, |paint| {
+                    decoration.paint_shadow(size, paint, direction)
+                })
+            }));
+            layers.push(
+                CustomPaint::new(size, decoration.paint_fill_with_direction(size, direction))
                     .into(),
-                );
-                Stack::new(layers).clip_behavior(Clip::None).into()
-            });
-            Widget::decorated_with_geometry(
-                None,
-                None,
-                None,
-                CornerRadii::ZERO,
-                Some(super::box_painter::retained_paint_order_stack(
-                    painted.into(),
-                    child.clone(),
-                    position,
-                )),
-                Some(hit),
-            )
+            );
+            if let Some(image) = &decoration.image {
+                // The decoration's public clip and hit testing use the
+                // outer contour. Only its image is clipped inside the
+                // border, including every layer of a compound stroke.
+                let clip = Arc::new(decoration.shape.inner_path_with_direction(
+                    Rect::from_origin_size(Offset::ZERO, size),
+                    direction,
+                ));
+                let painted = super::box_painter::decoration_image_widget(image);
+                layers.push(Positioned::fill(ClipPath::new(clip, painted)).into());
+            }
+            layers.push(
+                CustomPaint::new(
+                    size,
+                    decoration.paint_outline_with_direction(size, direction),
+                )
+                .into(),
+            );
+            Stack::new(layers).clip_behavior(Clip::None).into()
         });
-        if needs_direction {
-            builder.require_directionality(&crate::tree::DirectionRequirement {
-                widget: "DecoratedShapeBox",
-                reason: "No TextDirection found. A logical shape border or shader requires Directionality",
-            }).into()
-        } else {
-            builder.into()
-        }
+        let widget = Widget::decorated_with_geometry(
+            None,
+            None,
+            None,
+            CornerRadii::ZERO,
+            Some(child),
+            Some(hit),
+        );
+        super::box_painter::attach_decoration_painter(widget, painted.into(), position)
     }
 }
 

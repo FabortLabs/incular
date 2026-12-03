@@ -965,21 +965,30 @@ fn decorated_with_source(
             Some(retained_paint_order_stack(painted, child, position)),
             Some(hit_decoration),
         ),
-        PainterContent::Direct { size, child } => {
-            let painter = Widget::from(IgnorePointer::new(painted))
-                .with_key(DECORATION_PAINTER_KEY.with(|key| *key));
-            let mut widget = Widget::decorated_with_hit(
-                size, None, None, CornerRadii::ZERO, child, Some(hit_decoration),
-            );
-            if let crate::tree::WidgetKind::Decorated { paint_child, paint_position, .. } =
-                widget.kind_mut()
-            {
-                *paint_child = Some(painter);
-                *paint_position = position;
-            }
-            widget
-        }
+        PainterContent::Direct { size, child } => attach_decoration_painter(
+            Widget::decorated_with_hit(size, None, None, CornerRadii::ZERO, child, Some(hit_decoration)),
+            painted,
+            position,
+        ),
     }
+}
+
+/// A decoration painter is kept apart from the application child, so moving
+/// it between foreground and background cannot remount the content.
+pub(super) fn attach_decoration_painter(
+    mut widget: Widget,
+    painted: Widget,
+    position: DecorationPosition,
+) -> Widget {
+    let painter = Widget::from(IgnorePointer::new(painted))
+        .with_key(DECORATION_PAINTER_KEY.with(|key| *key));
+    if let crate::tree::WidgetKind::Decorated { paint_child, paint_position, .. } =
+        widget.kind_mut()
+    {
+        *paint_child = Some(painter);
+        *paint_position = position;
+    }
+    widget
 }
 
 /// The paint and content slots belong to this private stack. Stable slot

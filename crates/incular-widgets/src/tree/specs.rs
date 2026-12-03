@@ -771,7 +771,7 @@ pub(crate) enum DecorationHitGeometry {
     },
     Shape {
         border: Rc<dyn crate::ShapeBorder>,
-        direction: Option<TextDirection>,
+        needs_direction: bool,
     },
 }
 
@@ -786,10 +786,10 @@ impl DecorationHitGeometry {
             Self::Box { decoration, .. } if decoration.directional_border_radius.is_some() => decoration
                 .hit_test_for_direction(size, position, direction().unwrap_or(TextDirection::Ltr)),
             Self::Box { decoration, .. } => decoration.hit_test(size, position),
-            Self::Shape { border, direction } => border.hit_test(
+            Self::Shape { border, .. } => border.hit_test(
                 Rect::from_origin_size(Offset::ZERO, size),
                 position,
-                *direction,
+                direction(),
             ),
         }
     }
@@ -803,8 +803,8 @@ impl PartialEq for DecorationHitGeometry {
                 Self::Box { decoration: b, is_container_background: container_b },
             ) => a == b && container_a == container_b,
             (
-                Self::Shape { border: a, direction: direction_a },
-                Self::Shape { border: b, direction: direction_b },
+                Self::Shape { border: a, needs_direction: direction_a },
+                Self::Shape { border: b, needs_direction: direction_b },
             ) => Rc::ptr_eq(a, b) && direction_a == direction_b,
             _ => false,
         }

@@ -4983,6 +4983,14 @@ fn direction_need(kind: &WidgetKind) -> Option<DirectionNeed> {
             reason: requirement.reason,
             always: true,
         }),
+        WidgetKind::Decorated {
+            hit_decoration: Some(DecorationHitGeometry::Shape { needs_direction: true, .. }),
+            ..
+        } => Some(DirectionNeed {
+            widget: "DecoratedShapeBox",
+            reason: "No TextDirection found. A logical shape border or shader requires Directionality",
+            always: true,
+        }),
         WidgetKind::LayoutBuilder {
             direction_requirement: Some(requirement),
             ..

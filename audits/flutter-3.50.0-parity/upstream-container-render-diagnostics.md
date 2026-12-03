@@ -99,3 +99,22 @@ requested corner does not change. The pinned authored case, 30
 focused native checks, and four WGPU checks passed. Independently
 supplied custom clip delegates use their existing reclip behavior.
 This adds no upstream registration credit.
+
+### Switching between BoxDecoration and ShapeDecoration
+
+The pinned authored test swaps a rectangular box's background to a
+stadium ShapeDecoration, back to the box, and again to the shape
+across direction changes. The previous Incular shape layout and painter
+both introduced different parents for the editor. Flutter retains it
+and does not clip it unless requested.
+
+The native painter now uses the same retained slot as BoxDecoration,
+and no-clip shape insets are resolved by the existing Padding.
+The focused editor's identity, measured rectangle, selection and
+keyboard connection stay intact; Backspace still changes `draft` to
+`dft`. A real WGPU capture checks the same white child at (1, 1)
+outside the stadium, while (7, 1) switches from blue to clear and the
+center stays blue. No clip was added. The pinned authored case and
+46 focused native checks and nine required WGPU checks passed. This
+does not yet compare switching
+between decoration families while the child is explicitly clipped.

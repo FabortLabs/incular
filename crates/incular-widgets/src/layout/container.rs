@@ -309,7 +309,15 @@ impl Container {
         // an inset even when its style is invisible.
         // A ShapeDecoration can provide directional insets and a
         // direction-sensitive clip path. Resolve both from the same scope.
-        if let Some(Decoration::Shape(shape)) = decoration {
+        if let Some(Decoration::Shape(shape)) = decoration
+            && value.clip_behavior == Clip::None
+        {
+            let effective_padding =
+                value.padding.unwrap_or(EdgeInsetsGeometry::ZERO) + shape.shape.dimensions_geometry();
+            if needs_padding(effective_padding) {
+                current = Padding::new(effective_padding, current).into();
+            }
+        } else if let Some(Decoration::Shape(shape)) = decoration {
             let shape = shape.shape.clone();
             let padding = value.padding.unwrap_or(EdgeInsetsGeometry::ZERO);
             let clip = value.clip_behavior;

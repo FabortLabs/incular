@@ -234,3 +234,61 @@ fn changing_a_container_clip_corner_does_not_remount_or_leave_a_stale_clip() {
         }
     }
 }
+
+#[test]
+fn live_box_and_shape_decoration_changes_never_clip_the_child_by_default() {
+    use incular_config::Alignment;
+    use incular_widgets::Align;
+
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = executor.block_on(WgpuRenderer::new_headless()).unwrap();
+    let blue = Color::rgba(0, 0, 255, 255);
+    let scene = |use_shape| {
+        let decoration: Decoration = if use_shape {
+            ShapeDecoration::new(StadiumBorder::default())
+                .color(blue)
+                .into()
+        } else {
+            BoxDecoration::new().color(blue).into()
+        };
+        let child = Widget::from(Align::new(
+            Alignment::TOP_LEFT,
+            Widget::box_(Size::new(4., 4.), Color::WHITE).with_key("visible corner"),
+        ));
+        Widget::from(RepaintBoundary::new(
+            Container::new().decoration(decoration).child(child),
+        ))
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(false)).unwrap();
+    let mut mounted = None;
+    for use_shape in [false, true, false, true] {
+        tree.update(root, scene(use_shape)).unwrap();
+        tree.layout(Constraints::tight(SIZE)).unwrap();
+        let child = tree.element_with_key(&"visible corner".into()).unwrap();
+        let render = tree.render_id(child).unwrap();
+        assert_eq!(*mounted.get_or_insert((child, render)), (child, render));
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let actual = renderer
+            .capture_layer_image(&tree.record_repaint_boundary_for_image(root, 1.).unwrap())
+            .unwrap();
+        assert_eq!((actual.width, actual.height), (100, 100));
+
+        for ((x, y), expected) in [
+            ((1, 1), [255; 4]), // Child paints even outside the stadium.
+            ((7, 1), if use_shape { [0; 4] } else { [0, 0, 255, 255] }),
+            ((50, 50), [0, 0, 255, 255]),
+        ] {
+            let offset = (y * 100 + x) * 4;
+            assert_eq!(
+                actual.rgba8[offset..offset + 4],
+                expected,
+                "shape={use_shape}, pixel {x},{y}"
+            );
+        }
+    }
+}
