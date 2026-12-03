@@ -118,3 +118,14 @@ center stays blue. No clip was added. The pinned authored case and
 46 focused native checks and nine required WGPU checks passed. This
 does not yet compare switching
 between decoration families while the child is explicitly clipped.
+
+### The same retained slots through a driven transition
+
+The authored DecoratedBoxTransition probes drive a mixed box-to-stadium
+decoration through 0, .25, 1, .25, and 0 in both paint positions.
+Neither endpoint or an intermediate value remounts the focused editor.
+The native comparison checks the actual fill is drawn exactly once, on
+the configured side of the glyph run, while the same editor, selected
+range, render identity and text-input client survive. Backspace still
+changes `draft` to `dft`. Both pinned cases and 20 focused native tests
+passed; no separate transition-specific production change was needed.
