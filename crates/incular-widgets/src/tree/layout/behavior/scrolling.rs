@@ -12,6 +12,7 @@ impl WidgetTree {
             RenderKind::Scroll {
                 ref controller,
                 ref restoration_bucket,
+                owns_scroll_position,
                 axis,
                 reverse,
                 physics,
@@ -29,9 +30,47 @@ impl WidgetTree {
                     // together. A render without an element has no lease
                     // and publishes context-free.
                     let viewport_element = self.element_for_render(id);
+                    let mut handoff = None;
                     if let Some(viewport) = viewport_element {
-                        self.claim_scroll_viewport(viewport, controller, None)?;
-                        self.sync_viewport_restoration(viewport, controller, restoration_bucket.as_deref(), None);
+                        // SingleChildScrollView owns the measured position;
+                        // its controller is only the current handle. A raw
+                        // viewport instead lets the supplied handle pick its
+                        // starting offset.
+                        let previous = owns_scroll_position
+                            .then(|| self.scroll_attachments.get(&viewport)?.first())
+                            .flatten()
+                            .map(|lease| lease.controller())
+                            .filter(|old| *old != controller && old.has_content_dimensions());
+                        let preserve_drive = previous.is_some_and(|old| {
+                            let direction = old.metrics().axis_direction;
+                            restoration_bucket.is_none()
+                                && direction.axis() == axis
+                                && direction.is_reversed() == reverse
+                                && old.attached_physics()
+                                    == physics.with_device_pixel_ratio(
+                                        self.environment.scale_factor as f32,
+                                    )
+                        });
+                        handoff = previous.map(|old| {
+                            incular_scroll::ViewportPositionHandoff::Pixels(old.offset())
+                        });
+                        self.claim_scroll_viewport_with_startup(
+                            viewport,
+                            controller,
+                            None,
+                            owns_scroll_position,
+                            preserve_drive,
+                        )?;
+                        self.sync_viewport_restoration(
+                            viewport,
+                            controller,
+                            restoration_bucket.as_deref(),
+                            None,
+                        );
+                        if restoration_bucket.is_some() && controller.has_pending_restored_offset()
+                        {
+                            handoff = None;
+                        }
                     }
                     self.publish_scroll_extents(
                         viewport_element,
@@ -42,7 +81,8 @@ impl WidgetTree {
                             axis,
                             reverse,
                             physics,
-                        ),
+                        )
+                        .with_position_handoff(handoff),
                     );
                     (size, ChildOffsets::One(Offset::ZERO))
                 } else {

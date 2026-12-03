@@ -237,8 +237,8 @@ fn single_child_scroll_view_controller_replacement_isolates_old() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
-    assert_eq!(second.offset(), 0.);
-    assert!(second.jump_to(100.));
+    assert_eq!(second.offset(), 100.);
+    assert!(second.jump_to(120.));
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     // The detached handle keeps its own record without moving the view.
@@ -246,11 +246,11 @@ fn single_child_scroll_view_controller_replacement_isolates_old() {
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert_eq!(first.offset(), 0.);
-    assert_eq!(second.offset(), 100.);
+    assert_eq!(second.offset(), 120.);
     let kids = tree.children(root).expect("items").to_vec();
     assert_eq!(
         tree.element_bounds(kids[0]).expect("bounds").origin,
-        Offset::new(0., -100.)
+        Offset::new(0., -120.)
     );
 }
 

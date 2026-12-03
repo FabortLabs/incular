@@ -19,6 +19,19 @@ const VIEW: Size = Size {
     height: 600.,
 };
 fn scroll(axis: Axis, extent: f32, controller: Option<ScrollController>, child_key: Key) -> Widget {
+    Directionality::new(
+        TextDirection::Ltr,
+        scroll_body(axis, extent, controller, child_key),
+    )
+    .into()
+}
+
+fn scroll_body(
+    axis: Axis,
+    extent: f32,
+    controller: Option<ScrollController>,
+    child_key: Key,
+) -> Widget {
     let size = match axis {
         Axis::Horizontal => Size::new(extent, VIEW.height),
         Axis::Vertical => Size::new(VIEW.width, extent),
@@ -28,7 +41,7 @@ fn scroll(axis: Axis, extent: f32, controller: Option<ScrollController>, child_k
     if let Some(controller) = controller {
         view = view.controller(controller);
     }
-    Directionality::new(TextDirection::Ltr, view).into()
+    view.into()
 }
 
 fn child_origin(runtime: &Runtime, key: &Key) -> Offset {
@@ -164,31 +177,68 @@ fn diagonal_touch_drag_moves_the_vertical_child_200_pixels_only() {
 }
 
 #[test]
-fn replacement_controller_owns_the_retained_viewport() {
-    let key = Key::Value(3);
-    let first = ScrollController::new();
-    let second = ScrollController::new().with_initial_scroll_offset(120.);
-    let mut runtime = Runtime::new(scroll(
-        Axis::Vertical,
-        2000.,
-        Some(first.clone()),
-        key.clone(),
-    ))
-    .unwrap();
-    runtime.run_frame(Constraints::tight(VIEW)).unwrap();
-    assert_eq!(first.max_offset(), 1400.);
-    let root = runtime.tree().root().unwrap();
-    runtime
-        .schedule_update(
-            root,
-            scroll(Axis::Vertical, 2000., Some(second.clone()), key.clone()),
-        )
-        .unwrap();
-    runtime.run_frame(Constraints::tight(VIEW)).unwrap();
-    assert_eq!(second.max_offset(), 1400.);
-    first.jump_to(20.);
-    runtime.run_frame(Constraints::tight(VIEW)).unwrap();
-    assert_eq!(child_origin(&runtime, &key), Offset::new(0., -120.));
+fn controller_handoff_keeps_the_mounted_offset_but_a_fresh_mount_uses_initial_offset() {
+    let constraints = Constraints::tight(VIEW);
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        let key = Key::Value(3);
+        let first = ScrollController::new().with_initial_scroll_offset(72.);
+        let second = ScrollController::new().with_initial_scroll_offset(450.);
+        let scene = |controller, generation| {
+            Directionality::new(
+                TextDirection::Ltr,
+                scroll_body(axis, 2000., controller, key.clone()).with_key(Key::Value(generation)),
+            )
+            .into()
+        };
+        let mut runtime = Runtime::new(scene(Some(first.clone()), 1)).unwrap();
+        runtime.run_frame(constraints).unwrap();
+        let child = runtime.tree().element_with_key(&key).unwrap();
+        let render = runtime.tree().render_id(child).unwrap();
+        let origin = |offset: f32| match axis {
+            Axis::Vertical => Offset::new(0., -offset),
+            Axis::Horizontal => Offset::new(-offset, 0.),
+        };
+        assert_eq!(child_origin(&runtime, &key), origin(72.));
+        first.jump_to(208.);
+        runtime.run_frame(constraints).unwrap();
+        assert_eq!(child_origin(&runtime, &key), origin(208.));
+
+        let update = |runtime: &mut Runtime, controller, generation| {
+            runtime
+                .schedule_update(
+                    runtime.tree().root().unwrap(),
+                    scene(controller, generation),
+                )
+                .unwrap();
+            runtime.run_frame(constraints).unwrap();
+        };
+        update(&mut runtime, Some(second.clone()), 1);
+        assert!(!first.has_clients());
+        assert!(second.has_clients());
+        assert_eq!(second.max_offset(), 2000. - axis.main_extent(VIEW));
+        assert_eq!(second.offset(), 208., "{axis:?}");
+        assert_eq!(runtime.tree().render_id(child), Some(render));
+        first.jump_to(20.);
+        runtime.run_frame(constraints).unwrap();
+        assert_eq!(child_origin(&runtime, &key), origin(208.));
+
+        second.jump_to(244.);
+        runtime.run_frame(constraints).unwrap();
+        assert_eq!(child_origin(&runtime, &key), origin(244.));
+        update(&mut runtime, None, 1);
+        assert!(!second.has_clients());
+        assert_eq!(runtime.tree().render_id(child), Some(render));
+        assert_eq!(child_origin(&runtime, &key), origin(244.));
+        update(&mut runtime, Some(second.clone()), 1);
+        assert_eq!(second.offset(), 244.);
+        assert_eq!(child_origin(&runtime, &key), origin(244.));
+
+        update(&mut runtime, Some(second.clone()), 2);
+        let replacement = runtime.tree().element_with_key(&key).unwrap();
+        assert_ne!(runtime.tree().render_id(replacement), Some(render));
+        assert_eq!(second.offset(), 450.);
+        assert_eq!(child_origin(&runtime, &key), origin(450.));
+    }
 }
 
 #[test]
@@ -246,4 +296,69 @@ fn centered_scroll_view_can_lay_out_at_zero_area() {
         assert_eq!(identity, *retained.get_or_insert(identity));
         assert_eq!(tree.element_bounds(viewport).unwrap().size, expected);
     }
+}
+
+#[test]
+fn controller_handoff_keeps_an_in_flight_pixel_animation_and_completes_its_original_waiter() {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use incular_animation::Curve;
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let first = ScrollController::new().with_on_detach({
+        let events = events.clone();
+        move |position| {
+            events
+                .borrow_mut()
+                .push(("detach", position.offset(), position.is_scrolling()));
+        }
+    });
+    let replacement = ScrollController::new()
+        .with_initial_scroll_offset(450.)
+        .with_on_attach({
+            let events = events.clone();
+            move |position| {
+                events
+                    .borrow_mut()
+                    .push(("attach", position.offset(), position.is_scrolling()));
+            }
+        });
+    let key = Key::Value(11);
+    let scene = |controller: &ScrollController| {
+        scroll(Axis::Vertical, 2000., Some(controller.clone()), key.clone())
+    };
+    let bounds = Constraints::tight(VIEW);
+    let mut runtime = Runtime::new(scene(&first)).unwrap();
+    let now = Instant::now();
+    runtime.run_frame_at(bounds, now).unwrap();
+    let completion = first
+        .try_animate_to(400., Duration::from_secs(1), Curve::Linear)
+        .unwrap();
+    runtime.run_frame_at(bounds, now).unwrap();
+
+    let at_250 = now + Duration::from_millis(250);
+    runtime.run_frame_at(bounds, at_250).unwrap();
+    assert_eq!(child_origin(&runtime, &key), Offset::new(0., -100.));
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(&replacement))
+        .unwrap();
+    runtime.run_frame_at(bounds, at_250).unwrap();
+    assert!(!first.has_clients());
+    assert_eq!(
+        &*events.borrow(),
+        &[("detach", 100., true), ("attach", 100., true)]
+    );
+    assert!(!completion.is_complete());
+    assert_eq!(child_origin(&runtime, &key), Offset::new(0., -100.));
+
+    runtime
+        .run_frame_at(bounds, now + Duration::from_millis(500))
+        .unwrap();
+    assert_eq!(child_origin(&runtime, &key), Offset::new(0., -200.));
+    assert!(!completion.is_complete());
+    runtime
+        .run_frame_at(bounds, now + Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(child_origin(&runtime, &key), Offset::new(0., -400.));
+    assert!(completion.is_complete());
 }

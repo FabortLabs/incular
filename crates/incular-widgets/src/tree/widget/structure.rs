@@ -1551,6 +1551,7 @@ impl PartialEq for WidgetKind {
                     controller: a,
                     restoration_id: restoration_a,
                     primary_selection: primary_a,
+                    owns_scroll_position: owns_position_a,
                     axis: e,
                     reverse: f,
                     physics: g,
@@ -1566,6 +1567,7 @@ impl PartialEq for WidgetKind {
                     controller: c,
                     restoration_id: restoration_b,
                     primary_selection: primary_b,
+                    owns_scroll_position: owns_position_b,
                     axis: h,
                     reverse: i,
                     physics: j,
@@ -1581,6 +1583,7 @@ impl PartialEq for WidgetKind {
                 a == c
                     && restoration_a == restoration_b
                     && primary_a == primary_b
+                    && owns_position_a == owns_position_b
                     && e == h
                     && f == i
                     && g == j

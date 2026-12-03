@@ -1136,6 +1136,7 @@ pub enum RenderKind {
         controller: ScrollController,
         restoration_bucket: Option<Rc<incular_core::RestorationScope>>,
         uses_primary_scope: bool,
+        owns_scroll_position: bool,
         axis: Axis,
         reverse: bool,
         physics: ScrollPhysics,

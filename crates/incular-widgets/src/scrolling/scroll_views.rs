@@ -245,8 +245,14 @@ impl From<SingleChildScrollView> for Widget {
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
         let mut viewport = single_child_scroll_view_widget(value)
             .with_scroll_increment_calculator(increment_calculator);
-        if let WidgetKind::Scroll { primary_selection, .. } = viewport.kind_mut() {
+        if let WidgetKind::Scroll {
+            primary_selection,
+            owns_scroll_position,
+            ..
+        } = viewport.kind_mut()
+        {
             *primary_selection = primary;
+            *owns_scroll_position = true;
         }
         keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
     }

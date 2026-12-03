@@ -1754,6 +1754,7 @@ impl Widget {
                 controller,
                 restoration_id: None,
                 primary_selection: crate::scrolling::PrimaryScrollSelection::Local,
+                owns_scroll_position: false,
                 axis,
                 reverse,
                 physics,

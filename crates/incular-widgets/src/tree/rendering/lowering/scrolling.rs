@@ -21,6 +21,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             controller,
             restoration_id,
             primary_selection,
+            owns_scroll_position,
             axis,
             reverse,
             physics,
@@ -48,6 +49,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             ));
             RenderKind::Scroll {
                 uses_primary_scope,
+                owns_scroll_position: *owns_scroll_position,
                 controller,
                 restoration_bucket: restoration_id.as_ref().and_then(|id| {
                     crate::navigation::render_restoration_scope(context)
