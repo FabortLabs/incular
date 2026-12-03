@@ -52,13 +52,35 @@ established the debug service, and emitted `Done loading previews.`
 The runner then stopped Chrome and exited normally.
 
 Unlike the browser-selection unit fixtures, this crossed the real
-compiler and browser boundary. Incular has no equivalent preview
-browser startup command. This is reference-only, and no comparer
-or renderer substitution is implied.
+compiler and browser boundary. The Incular counterpart now does too:
+it generates a scaffold from the explicitly selected Cargo project,
+keeps the project's custom index, and compiles the generated registry
+with the pinned vendored WGPU and `wasm-bindgen`. A loopback fixture
+serves the custom HTML and WASM, then starts real headless Chromium.
+Readiness follows a submitted WebGPU canvas frame. The screenshot
+contains all 680 expected pixels from the 34 × 20 preview and no pixels
+in the unselected project's color.
+
+This is a paired difference. The native fixture performs the build,
+serving, and launch explicitly. There is no automatic preview-browser
+startup command, Dart debugging connection, or Flutter launch log.
+The native browser uses WebGPU alone; there is no fallback renderer.
 
 ```bash
 CHROME_EXECUTABLE=/path/to/chrome bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
   tooling-integration widget_preview_smoke_test.dart 'flutter widget-preview start smoke test'
+```
+
+Native counterpart (requires the Rust `wasm32-unknown-unknown` target,
+the lockfile version of `wasm-bindgen`, and Chromium):
+
+```bash
+CHROME_EXECUTABLE=/path/to/chrome WASM_BINDGEN=/path/to/wasm-bindgen \
+  INCULAR_PREVIEW_WASM_TARGET="$PWD/target" \
+  cargo test --locked --offline -j1 -p incular-devtools --features preview-discovery \
+    --test flutter350_preview_compiled_host \
+    generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels \
+    -- --exact --ignored --nocapture --test-threads=1
 ```
 
 ## Repeat startup reuses the generated scaffold
@@ -87,8 +109,9 @@ a loopback HTTP port before orderly exit. This checks actual serving,
 not a mock device-selection line, and does not claim the browser
 debug extension was connected.
 
-Incular has no corresponding preview startup option. This result is
-reference-only and is independent of the real Chrome smoke comparison.
+The native browser fixture separately confirms HTTP 200 for both the
+custom entrypoint and the generated WASM before opening Chromium. This
+is partial: Incular has no corresponding server-only startup option.
 
 The pinned machine-mode Web Server integration (:131 in
 `widget_preview_machine_test.dart`) also passed. It received the

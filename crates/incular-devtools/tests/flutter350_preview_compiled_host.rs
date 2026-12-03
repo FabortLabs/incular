@@ -53,6 +53,37 @@ fn main() {
 }
 "#;
 
+const WEB_HOST: &str = r#"
+mod generated_previews;
+use incular::{
+    config::TextDirection,
+    runtime::Application,
+    widget_previews::PreviewGallery,
+    widgets::Directionality,
+};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(start)]
+pub fn launch() {
+    let [only] = generated_previews::PREVIEWS else {
+        panic!("expected the selected project's preview");
+    };
+    let app = Application::new(move |_| {
+        let gallery = PreviewGallery::new([only.gallery_entry()], "https://flutter.dev/to/widget-previews");
+        Directionality::new(TextDirection::Ltr, gallery).into()
+    }).unwrap();
+    incular::run(app).unwrap();
+}
+"#;
+
+const WEB_INDEX: &str = r#"<!doctype html>
+<html><head><meta charset="utf-8"><title>Selected project's custom preview</title></head>
+<body><script type="module">
+import init from './app.js';
+await init();
+</script></body></html>
+"#;
+
 fn put(root: &Path, file: &str, text: &str) {
     let path = root.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -221,4 +252,88 @@ fn cold_projects_compile_and_mount_their_own_preview_or_empty_gallery() {
         );
     }
     assert!(!member.join(".widget_preview").exists());
+}
+
+#[test]
+#[ignore = "requires the wasm32 Rust target, wasm-bindgen CLI and a Chromium browser"]
+fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
+    let temp = tempfile::tempdir().unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let framework = repository.join("crates/incular");
+    let target = std::env::var_os("INCULAR_PREVIEW_WASM_TARGET")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| temp.path().join("wasm-target"));
+    assert!(target.is_absolute(), "Cargo needs an absolute cache path");
+    let cwd = temp.path().join("unselected");
+    let selected = temp.path().join("selected project");
+    make_project(&cwd, &framework, "unselected-preview", "Unselected", 71);
+    make_project(&selected, &framework, "selected-preview", "Selected", 113);
+    put(&selected, "web/index.html", WEB_INDEX);
+    fs::copy(repository.join("Cargo.lock"), selected.join("Cargo.lock")).unwrap();
+    let lock = fs::read_to_string(repository.join("Cargo.lock")).unwrap();
+    let bindgen_version = lock
+        .split_once("name = \"wasm-bindgen\"\nversion = \"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    let manifest = format!(
+        "[package]\nname='preview-host'\nversion='0.1.0'\nedition='2024'\n\
+         [workspace]\nresolver='3'\n\
+         [lib]\ncrate-type=['cdylib']\n\
+         [dependencies]\nwasm-bindgen='={bindgen_version}'\n\
+         [dependencies.incular]\npath={}\ndefault-features=false\nfeatures=['webgpu']\n\
+         [patch.crates-io]\nparley_engine={{path={}}}\nwgpu={{path={}}}\nwgpu-core={{path={}}}\n",
+        toml_path(&framework),
+        toml_path(&repository.join("vendor/parley_engine")),
+        toml_path(&repository.join("vendor/wgpu")),
+        toml_path(&repository.join("vendor/wgpu-core")),
+    );
+    let project = PreviewProject::locate(&cwd, &[selected.clone()]).unwrap();
+    let prepared = project
+        .prepare_web_source_scaffold("compiled-fixture", &manifest)
+        .unwrap();
+    assert_eq!(prepared.preview_count, 1);
+    assert!(!cwd.join(".widget_preview").exists());
+    let scaffold = project.scaffold_path();
+    let web = scaffold.join("web");
+    assert_eq!(
+        fs::read_to_string(web.join("index.html")).unwrap(),
+        WEB_INDEX
+    );
+    put(&scaffold, "src/lib.rs", WEB_HOST);
+    cargo(&scaffold, &target, &["update", "--workspace", "--offline"]);
+    cargo(
+        &scaffold,
+        &target,
+        &[
+            "build",
+            "--locked",
+            "--offline",
+            "-j1",
+            "--target",
+            "wasm32-unknown-unknown",
+        ],
+    );
+    let wasm = target.join("wasm32-unknown-unknown/debug/preview_host.wasm");
+    let output = Command::new("python3")
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .arg(repository.join("audits/flutter-3.50.0-parity/check-generated-preview-web.py"))
+        .arg(&web)
+        .arg(wasm)
+        .arg(bindgen_version)
+        .output()
+        .expect("run the generated web preview in Chromium");
+    assert!(
+        output.status.success(),
+        "preview web smoke failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    eprintln!("{}", String::from_utf8_lossy(&output.stdout).trim());
+    assert!(!selected.join("target").exists());
 }
