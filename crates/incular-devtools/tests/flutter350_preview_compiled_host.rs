@@ -4,7 +4,9 @@
 use std::{fs, path::Path, process::Command};
 
 use incular_devtools::{
-    preview_project::PreviewProject, preview_web_server::PreviewWebServer,
+    preview_project::PreviewProject,
+    preview_web_bundle::{PreviewWebBundle, PreviewWebBundleError},
+    preview_web_server::PreviewWebServer,
 };
 
 const HOST_MAIN: &str = r#"
@@ -323,37 +325,43 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
     );
     let wasm = target.join("wasm32-unknown-unknown/debug/preview_host.wasm");
     let bindgen = std::env::var_os("WASM_BINDGEN").unwrap_or_else(|| "wasm-bindgen".into());
-    let version = Command::new(&bindgen)
-        .arg("--version")
-        .output()
-        .expect("inspect installed wasm-bindgen");
-    assert!(version.status.success());
-    assert_eq!(
-        String::from_utf8(version.stdout).unwrap().trim(),
-        format!("wasm-bindgen {bindgen_version}")
-    );
-    let generated = Command::new(&bindgen)
-        .args(["--target", "web", "--no-typescript", "--out-dir"])
-        .arg(&web)
-        .args(["--out-name", "app"])
-        .arg(wasm)
-        .output()
-        .expect("generate browser bindings");
+    let mismatched_lock = temp.path().join("mismatched.lock");
+    fs::write(
+        &mismatched_lock,
+        "[[package]]\nname='wasm-bindgen'\nversion='0.0.0'\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        PreviewWebBundle::prepare(&wasm, &mismatched_lock, Some(&web), &bindgen),
+        Err(PreviewWebBundleError::BindingVersion { expected, .. }) if expected == "0.0.0"
+    ));
+    let bundle = PreviewWebBundle::prepare(
+        &wasm,
+        &scaffold.join("Cargo.lock"),
+        Some(&web),
+        &bindgen,
+    )
+    .unwrap();
     assert!(
-        generated.status.success(),
-        "{}",
-        String::from_utf8_lossy(&generated.stderr)
+        !web.join("app.js").exists(),
+        "packaging must not change copied project assets",
+    );
+    assert_eq!(
+        fs::read_to_string(bundle.path().join("index.html")).unwrap(),
+        WEB_INDEX,
     );
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
         .unwrap();
-    let server = runtime.block_on(PreviewWebServer::start(&web)).unwrap();
+    let server = runtime
+        .block_on(PreviewWebServer::start(bundle.path()))
+        .unwrap();
     let output = Command::new("python3")
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .arg(repository.join("audits/flutter-3.50.0-parity/check-generated-preview-web.py"))
-        .arg(&web)
+        .arg(bundle.path())
         .arg(server.url().as_str())
         .output()
         .expect("run the generated web preview in Chromium");

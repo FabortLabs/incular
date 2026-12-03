@@ -147,6 +147,15 @@ The generated-host test also requests the exact custom HTML and the
 compiled WASM from the production listener and verifies both bodies
 before opening Chromium.
 
+The browser packaging step now runs through `PreviewWebBundle`. It
+uses the compiled host's Cargo.lock to check the installed binding
+generator, then stages the generated JavaScript and WASM in an isolated
+directory. A custom index is preserved byte-for-byte; when absent,
+the default index loads the bindings. Source and scaffold web assets
+are not rewritten. The compiled-host control exercises both a rejected
+tool version and the matching tool's real WebGPU output. Cargo compilation
+is still driven separately; no new upstream registration is counted.
+
 ## Legacy hot reload after adding a preview file
 
 The exact upstream `widget_preview_legacy_test.dart:29` hit its

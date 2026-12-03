@@ -24,6 +24,7 @@ pub mod preview_preferences;
 pub mod preview_preferences_service;
 pub mod preview_project;
 pub mod preview_reload;
+pub mod preview_web_bundle;
 pub mod preview_web_server;
 #[cfg(feature = "preview-discovery")]
 pub mod preview_source_scaffold;

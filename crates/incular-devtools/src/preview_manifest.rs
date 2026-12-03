@@ -392,7 +392,7 @@ impl PreviewManifest {
         Self::io(path, io::Error::new(io::ErrorKind::InvalidInput, reason))
     }
 
-    fn copy_web_directory(source: &Path, destination: &Path) -> Result<(), PreviewManifestError> {
+    pub(crate) fn copy_web_directory(source: &Path, destination: &Path) -> Result<(), PreviewManifestError> {
         let mut folders = vec![(source.to_owned(), destination.to_owned())];
         while let Some((source, destination)) = folders.pop() {
             fs::create_dir(&destination).map_err(|error| Self::io(&destination, error))?;
