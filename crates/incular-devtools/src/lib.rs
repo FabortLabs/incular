@@ -26,6 +26,8 @@ pub mod preview_project;
 pub mod preview_reload;
 pub mod preview_web_build;
 pub mod preview_web_bundle;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_web_host;
 pub mod preview_web_server;
 #[cfg(feature = "preview-discovery")]
 pub mod preview_source_scaffold;

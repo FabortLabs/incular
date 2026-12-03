@@ -1,0 +1,147 @@
+//! Build and serve a WebGPU gallery for an explicitly selected preview project.
+
+use std::{ffi::OsStr, fs, io, path::Path};
+
+use crate::{
+    preview_manifest::PreviewManifestError,
+    preview_project::PreviewProject,
+    preview_source_scaffold::PreviewSourceScaffoldError,
+    preview_web_build::{CompiledPreviewWebHost, PreviewLockPolicy, PreviewWebBuildError},
+    preview_web_bundle::{PreviewWebBundle, PreviewWebBundleError},
+    preview_web_server::PreviewWebServer,
+};
+
+const WEB_HOST: &str = r#"
+mod generated_previews;
+
+use incular::{
+    config::TextDirection,
+    runtime::Application,
+    widget_previews::PreviewGallery,
+    widgets::Directionality,
+};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(start)]
+pub fn launch() {
+    let app = Application::new(|_| {
+        let entries = generated_previews::PREVIEWS.iter().map(|entry| entry.gallery_entry());
+        let gallery = PreviewGallery::new(entries, "https://github.com/FabortLabs/incular");
+        Directionality::new(TextDirection::Ltr, gallery).into()
+    }).expect("create the preview application");
+    incular::run(app).expect("run the WebGPU preview application");
+}
+"#;
+
+/// Inputs for the offline WebGPU host build.
+pub struct PreviewWebHostOptions<'a> {
+    /// Version of the preview SDK or tool that owns this scaffold.
+    pub sdk_version: &'a str,
+    /// Cargo template for a standalone cdylib using Incular with WebGPU.
+    pub host_manifest: &'a str,
+    /// Absolute Cargo cache directory for the generated host.
+    pub target_dir: &'a Path,
+    /// Cargo executable, preferably its absolute path.
+    pub cargo: &'a OsStr,
+    /// Binding generator executable matching the compiled lockfile.
+    pub wasm_bindgen: &'a OsStr,
+    /// Whether the generated host's lockfile can be reconciled offline.
+    pub lock_policy: PreviewLockPolicy,
+}
+
+/// Failure to prepare the preview project's browser assets.
+#[derive(Debug, thiserror::Error)]
+pub enum PreviewWebHostError {
+    /// Project source discovery or scaffold generation failed.
+    #[error(transparent)]
+    Scaffold(#[from] PreviewSourceScaffoldError),
+    /// Writing the generated entrypoint failed.
+    #[error("could not install the WebGPU preview entrypoint: {0}")]
+    Entrypoint(#[from] PreviewManifestError),
+    /// Cargo could not compile the selected previews.
+    #[error(transparent)]
+    Build(#[from] PreviewWebBuildError),
+    /// WASM bindings or web assets could not be prepared.
+    #[error(transparent)]
+    Bundle(#[from] PreviewWebBundleError),
+    /// The web assets could not be inspected.
+    #[error("could not inspect preview web assets: {0}")]
+    Assets(#[from] io::Error),
+}
+
+/// A packaged WebGPU gallery built from the selected Cargo project.
+pub struct PreparedPreviewWebHost {
+    bundle: PreviewWebBundle,
+    preview_count: usize,
+}
+
+impl PreparedPreviewWebHost {
+    /// Discovers previews, generates the WebGPU entrypoint and registry,
+    /// builds the scaffold offline, and packages its browser assets. This is
+    /// blocking and does not start a listener or open a browser.
+    ///
+    /// # Errors
+    /// Returns the discovery, build, or packaging error before serving anything.
+    pub fn prepare(
+        project: &PreviewProject,
+        options: &PreviewWebHostOptions<'_>,
+    ) -> Result<Self, PreviewWebHostError> {
+        let source =
+            project.prepare_web_source_scaffold(options.sdk_version, options.host_manifest)?;
+        let scaffold = project.scaffold_path();
+        project
+            .preview_manifest(options.sdk_version)
+            .write_web_preview_entrypoint(WEB_HOST)?;
+        let host = CompiledPreviewWebHost::build(
+            &scaffold,
+            options.target_dir,
+            options.cargo,
+            options.lock_policy,
+        )?;
+        let project_web = project.root_manifest().with_file_name("web");
+        // The scaffold may still contain a previous snapshot after the user
+        // removes their custom web folder. Do not serve that stale entrypoint.
+        let custom = match fs::symlink_metadata(project_web) {
+            Ok(metadata) if metadata.is_dir() => Some(scaffold.join("web")),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "preview web assets must be a real directory",
+                )
+                .into());
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let bundle = PreviewWebBundle::prepare(
+            host.wasm_path(),
+            host.lock_path(),
+            custom.as_deref(),
+            options.wasm_bindgen,
+        )?;
+        Ok(Self {
+            bundle,
+            preview_count: source.preview_count,
+        })
+    }
+
+    /// The number of discovered factories in the gallery.
+    #[must_use]
+    pub fn preview_count(&self) -> usize {
+        self.preview_count
+    }
+
+    /// The isolated public files for this build.
+    #[must_use]
+    pub fn bundle_path(&self) -> &Path {
+        self.bundle.path()
+    }
+
+    /// Starts serving the completed gallery on IPv4 loopback.
+    ///
+    /// # Errors
+    /// Returns any resource snapshot or listener setup failure.
+    pub async fn serve(&self) -> io::Result<PreviewWebServer> {
+        PreviewWebServer::start(self.bundle_path()).await
+    }
+}

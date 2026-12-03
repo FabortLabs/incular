@@ -260,15 +260,32 @@ impl PreviewManifest {
 
     #[cfg(feature = "preview-discovery")]
     pub(crate) fn write_preview_registry(&self, source: &str) -> Result<bool, PreviewManifestError> {
+        self.write_generated_preview_source("generated_previews.rs", source)
+    }
+
+    #[cfg(feature = "preview-discovery")]
+    pub(crate) fn write_web_preview_entrypoint(
+        &self,
+        source: &str,
+    ) -> Result<bool, PreviewManifestError> {
+        self.write_generated_preview_source("lib.rs", source)
+    }
+
+    #[cfg(feature = "preview-discovery")]
+    fn write_generated_preview_source(
+        &self,
+        filename: &'static str,
+        source: &str,
+    ) -> Result<bool, PreviewManifestError> {
         let directory = self.scaffold.join("src");
-        let output = directory.join("generated_previews.rs");
+        let output = directory.join(filename);
         let require_kind = |path: &Path, is_dir: bool| match fs::symlink_metadata(path) {
             Ok(metadata) if if is_dir { metadata.is_dir() } else { metadata.is_file() } => Ok(true),
             Ok(_) => Err(Self::io(
                 path,
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "preview registry paths must not be symlinks or unexpected file types",
+                    "preview source paths must not be symlinks or unexpected file types",
                 ),
             )),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),

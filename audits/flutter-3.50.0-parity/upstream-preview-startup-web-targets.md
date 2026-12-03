@@ -58,14 +58,15 @@ keeps the project's custom index, and compiles the generated registry
 with the pinned vendored WGPU and `wasm-bindgen`. The production
 `PreviewWebServer` serves the generated bundle over loopback. A test
 then starts real headless Chromium. Readiness follows a submitted
-WebGPU canvas frame. The screenshot contains all 680 expected pixels
-from the 34 × 20 preview and no pixels in the unselected project's color.
+WebGPU canvas frame. The screenshot contains all 944 expected pixels from the two
+selected previews (34 × 20 and 22 × 12) and no pixels in the
+unselected project's color.
 The default cloud Chromium configuration lost its GPU queue with both
 the old and new HTTP servers; Chromium with ANGLE Vulkan passed without
 changing Incular's renderer.
 
-This is a paired difference. The native fixture performs the build,
-serving, and launch explicitly. There is no automatic preview-browser
+This is a paired difference. The native fixture starts a prepared host and opens Chrome explicitly.
+There is no automatic preview-browser
 startup command, Dart debugging connection, or Flutter launch log.
 The native browser uses WebGPU alone; there is no fallback renderer.
 
@@ -161,8 +162,12 @@ package have different names. The integration test checks that locked
 builds reject a stale generated lock without changing it, that
 reconciliation never changes the app's lock, and that an already
 reconciled scaffold can build locked before its real WebGPU frame is
-served. The complete preview command is still separate work; no new
-upstream registration is counted.
+served. `PreparedPreviewWebHost` now composes discovery, generation,
+compilation and packaging with a production gallery entrypoint; the
+test serves the resulting bundle and checks both cards. It also verifies
+that removing a custom index restores the default rather than serving
+the old copy from the cached scaffold. The preview command is still
+separate work; no new upstream registration is counted.
 
 ## Legacy hot reload after adding a preview file
 

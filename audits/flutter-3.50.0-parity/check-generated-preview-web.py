@@ -83,8 +83,10 @@ def main():
 
     selected = count_color(bytes((113, 9, 15)))
     assert selected == 34 * 20, f"expected a 34 × 20 preview, got {selected} pixels"
+    second = count_color(bytes((157, 9, 15)))
+    assert second == 22 * 12, f"expected a 22 × 12 second preview, got {second} pixels"
     assert count_color(bytes((71, 9, 15))) == 0, "unselected project's preview painted"
-    print(f"Generated preview: Incular HTTP 200, {frames} WebGPU submissions at readiness, {selected} expected pixels")
+    print(f"Generated preview: Incular HTTP 200, {frames} WebGPU submissions at readiness, {selected + second} expected pixels across both previews")
 
 
 if __name__ == "__main__":
