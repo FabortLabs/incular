@@ -2390,6 +2390,25 @@ impl Runtime {
         node: SemanticNodeId,
         action: SemanticAction,
     ) -> bool {
+        self.dispatch_semantic_action_inner(node, action, false)
+    }
+
+    /// A native client can hold a node published before keyboard focus moved.
+    /// Built-in text actions must still be permitted by the current editor.
+    pub(crate) fn dispatch_native_semantic_action(
+        &mut self,
+        node: SemanticNodeId,
+        action: SemanticAction,
+    ) -> bool {
+        self.dispatch_semantic_action_inner(node, action, true)
+    }
+
+    fn dispatch_semantic_action_inner(
+        &mut self,
+        node: SemanticNodeId,
+        action: SemanticAction,
+        from_native: bool,
+    ) -> bool {
         self.sync_semantics_activation();
         if !self.semantics_enabled() {
             return false;
@@ -2466,6 +2485,20 @@ impl Runtime {
                 self.frame_requested = true;
                 return true;
             }
+        }
+        // Check the live keyboard target, not the last semantic snapshot.
+        // An explicit application handler above is independent of focus.
+        if from_native
+            && match kind {
+                incular_semantics::SemanticActionKind::SetText => self.focused != Some(element),
+                incular_semantics::SemanticActionKind::SetSelection => {
+                    self.focused != Some(element)
+                        || !self.tree.text_field_keyboard_selection_enabled(element)
+                }
+                _ => false,
+            }
+        {
+            return false;
         }
         let previous_selection = match kind {
             incular_semantics::SemanticActionKind::SetText

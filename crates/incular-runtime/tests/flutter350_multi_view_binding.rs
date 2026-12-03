@@ -372,3 +372,117 @@ fn native_startup_mounts_immediately_but_only_paints_when_the_first_warm_up_runs
     assert_eq!(root_builds.get(), 1);
     assert_eq!(app.window_diagnostics(window).unwrap().presented_frames, 0);
 }
+
+#[test]
+fn stale_native_editing_requests_do_not_modify_an_unfocused_editor() {
+    use incular_platform::WindowLifecycle;
+    use incular_semantics::{Role, SemanticActionKind};
+    use incular_text::TextEditingController;
+    use incular_widgets::{Column, Directionality, EditableText, FocusNode, TextDirection};
+
+    let first = TextEditingController::with_text("first");
+    let second = TextEditingController::with_text("second");
+    let (first_focus, second_focus) = (FocusNode::new(), FocusNode::new());
+    let custom_calls = Rc::new(RefCell::new(Vec::new()));
+    let scene: Widget = Directionality::new(
+        TextDirection::Ltr,
+        Column::new([
+            Widget::from(EditableText::new(first.clone()).focus_node(first_focus.clone())),
+            Widget::from(
+                EditableText::new(second.clone())
+                    .focus_node(second_focus.clone())
+                    .read_only(true),
+            ),
+            Widget::from(
+                Semantics::new(tile(RED))
+                    .label("custom edit handler")
+                    .container(true)
+                    .on_set_text({
+                        let custom_calls = custom_calls.clone();
+                        move |text| custom_calls.borrow_mut().push(text)
+                    }),
+            ),
+        ]),
+    )
+    .into();
+    let mut app = Application::new(move |_| scene.clone()).unwrap();
+    let view = app.primary_window();
+    app.handle_window_event(WindowEvent::lifecycle(view, WindowLifecycle::Focused));
+    app.set_semantics_enabled(view, true);
+    frame(&mut app, view);
+
+    let mut projection = MobileAccessibilityProjection::new();
+    let nodes = app
+        .sync_semantics_projection(view, &mut projection)
+        .unwrap();
+    let find = |value: &str| {
+        let node = nodes
+            .nodes
+            .iter()
+            .find(|node| {
+                node.semantic.role == Role::TextField
+                    && node.semantic.value.as_deref() == Some(value)
+            })
+            .unwrap();
+        assert!(!node.semantic.actions.contains(&SemanticActionKind::SetText));
+        assert!(
+            !node
+                .semantic
+                .actions
+                .contains(&SemanticActionKind::SetSelection)
+        );
+        node.semantic.id
+    };
+    let (first_node, second_node) = (find("first"), find("second"));
+    let dispatch = |app: &mut Application, node, action| {
+        app.dispatch_accessibility_action(view, SemanticActionRequest { node, action })
+    };
+    let change_text = || SemanticAction::SetText("changed".into());
+    let select_range = || SemanticAction::SetSelection { base: 1, extent: 3 };
+
+    assert!(!dispatch(&mut app, first_node, change_text()));
+    assert!(!dispatch(&mut app, first_node, select_range()));
+    assert_eq!(first.text(), "first");
+    let explicit = nodes
+        .nodes
+        .iter()
+        .find(|node| node.semantic.label.as_deref() == Some("custom edit handler"))
+        .unwrap()
+        .semantic
+        .id;
+    assert!(dispatch(&mut app, explicit, change_text()));
+    assert_eq!(*custom_calls.borrow(), ["changed"]);
+    assert!(!first_focus.has_primary_focus());
+    assert!(!second_focus.has_primary_focus());
+
+    assert!(dispatch(&mut app, first_node, SemanticAction::Focus));
+    assert!(first_focus.has_primary_focus());
+    frame(&mut app, view);
+    assert!(dispatch(&mut app, first_node, change_text()));
+    assert!(dispatch(&mut app, first_node, select_range()));
+    assert_eq!(first.text(), "changed");
+    assert_eq!((first.selection().base, first.selection().extent), (1, 3));
+
+    assert!(dispatch(&mut app, second_node, SemanticAction::Focus));
+    assert!(second_focus.has_primary_focus());
+    assert!(!first_focus.has_primary_focus());
+    let blurred = first.value();
+    // A host can act on the old announcement before another frame publishes.
+    assert!(!dispatch(
+        &mut app,
+        first_node,
+        SemanticAction::SetText("stale".into())
+    ));
+    assert!(!dispatch(
+        &mut app,
+        first_node,
+        SemanticAction::SetSelection { base: 0, extent: 2 }
+    ));
+    assert_eq!(first.value(), blurred);
+
+    frame(&mut app, view);
+    assert!(!dispatch(&mut app, second_node, change_text()));
+    assert!(dispatch(&mut app, second_node, select_range()));
+    assert_eq!(second.text(), "second");
+    assert_eq!((second.selection().base, second.selection().extent), (1, 3));
+}

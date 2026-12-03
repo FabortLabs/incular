@@ -2528,9 +2528,9 @@ impl Application {
         update
     }
 
-    /// Receives an already validated native semantic request for exactly one
-    /// window. It uses the ordinary retained runtime action dispatcher, so
-    /// native callbacks never mutate widget/controller state directly.
+    /// Receives a native semantic request for exactly one window. The
+    /// retained dispatcher checks live input focus before a built-in text
+    /// edit, since the previous native announcement may be out of date.
     pub fn dispatch_accessibility_action(
         &mut self,
         window_id: WindowId,
@@ -2538,7 +2538,7 @@ impl Application {
     ) -> bool {
         self.with_window_mut(window_id, |record| {
             !record.metrics.physical_size.is_zero()
-                && record.runtime.dispatch_semantic_action(request.node, request.action)
+                && record.runtime.dispatch_native_semantic_action(request.node, request.action)
         })
         .unwrap_or(false)
     }
