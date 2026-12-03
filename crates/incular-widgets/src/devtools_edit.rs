@@ -305,7 +305,7 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
         (WidgetKind::Wrap { run_spacing, .. }, "runSpacing") => {
             set(run_spacing, non_negative(value)?.min(4096.))
         }
-        (WidgetKind::Align { alignment, .. }, "alignment") => {
+        (WidgetKind::Align { alignment, is_center: false, .. }, "alignment") => {
             set(alignment, parse_alignment(enum_name(value)?)?.into())
         }
         (

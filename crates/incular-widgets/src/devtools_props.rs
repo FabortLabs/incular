@@ -321,14 +321,17 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             }
         }
         WidgetKind::Align {
-            alignment, child, ..
+            alignment, is_center, child, ..
         } => {
             let physical_name = match alignment {
                 crate::AlignmentGeometry::Physical(value) => alignment_name(*value),
                 _ => None,
             };
             match physical_name {
-                Some(name) => out.push(choice("alignment", name.to_owned(), ALIGNMENTS)),
+                Some(name) if !is_center => {
+                    out.push(choice("alignment", name.to_owned(), ALIGNMENTS));
+                }
+                Some(name) => out.push(prop("alignment", DebugValue::Enum(name.to_owned()))),
                 None => out.push(prop(
                     "alignment",
                     DebugValue::Enum(format!("{alignment:?}")),

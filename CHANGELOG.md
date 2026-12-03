@@ -851,6 +851,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- `Center` remains distinct from `Align` in the inspector and when
+  reconciling local child state, while using the same render layout.
+
 - Persistent header delegates no longer stretch short children or
   intercept taps outside them. Use `SizedBox::expand()` to fill the header.
 

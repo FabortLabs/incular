@@ -237,15 +237,32 @@ The native fixture measures a centered 800 × 14 row at local offset
 geometry from platform fonts. The retained row reports flex 1/loose
 even through the Builder; the selected child's typed layout data carries
 the same values. The Inspector Layout tab displays the new field. The
-Rust protocol doesn't expose Dart's serialized render classes, and the
-center/row relation is not asserted as a Dart diagnostic tree.
+Rust protocol uses typed retained layout reports instead of Dart's
+serialized render classes.
 
 The non-flex omission (:5465) and safe stale-generation lookup (:5439)
 match observable behavior. For the latter, a detached selection returns
 no native details without throwing, and cannot resolve to a replacement
 that reuses its arena slot. The flex data registration (:5503) is paired
-with a typed-protocol difference; the complete regular-box serializer
-(:5390) stays partial. Root and nested lookups are checked below.
+with a typed-protocol difference. The regular-box original (:5390) is
+now paired with that same wire difference. The pinned original ran
+unchanged, and the native fixture uses the pinned FlutterTest font on
+the actual two text children. It verifies that the Row's render is a
+horizontal flex box, its live parent really is Center, incoming maxima
+are 800 × 600 with zero minima, size is 800 × 14, local offset is
+(0, 293), and there is no flex parent slot. A repeated inspection
+does not run layout again.
+
+Before this change, the inspector mislabeled Center as Align and a
+local child survived replacing one with the other. The authored
+life-cycle test confirms Flutter retains the child across same-type
+updates but remounts it on the descriptor switch without moving it.
+Incular now preserves that identity while sharing the same render
+shape. Center's alignment is read-only in the inspector. The two
+reference runs and 27 focused native inspector and memory checks
+passed. Only :5390 adds an upstream registration here.
+
+Root and nested lookups are checked below.
 
 Both focused native widget targets passed 19 tests. The protocol target
 passed 19, including a round-trip and absent-field compatibility check,

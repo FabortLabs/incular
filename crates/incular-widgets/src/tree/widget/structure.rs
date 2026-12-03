@@ -313,9 +313,10 @@ impl std::fmt::Debug for WidgetKind {
                 alignment,
                 width_factor,
                 height_factor,
+                is_center,
                 child,
             } => f
-                .debug_struct("Align")
+                .debug_struct(if *is_center { "Center" } else { "Align" })
                 .field("alignment", alignment)
                 .field("width_factor", width_factor)
                 .field("height_factor", height_factor)
@@ -1955,15 +1956,17 @@ impl PartialEq for WidgetKind {
                     alignment: a,
                     width_factor: b,
                     height_factor: c,
+                    is_center: center_a,
                     child: d,
                 },
                 Self::Align {
                     alignment: e,
                     width_factor: f,
                     height_factor: g,
+                    is_center: center_b,
                     child: h,
                 },
-            ) => a == e && b == f && c == g && d == h,
+            ) => a == e && b == f && c == g && d == h && center_a == center_b,
             (
                 Self::Flex {
                     axis: a,
@@ -2382,6 +2385,7 @@ pub(crate) enum WidgetType {
     IgnorePointer,
     AbsorbPointer,
     Align,
+    Center,
     Flex,
     Flexible,
     Wrap,
@@ -2487,6 +2491,7 @@ impl WidgetType {
             Self::IgnorePointer => "IgnorePointer",
             Self::AbsorbPointer => "AbsorbPointer",
             Self::Align => "Align",
+            Self::Center => "Center",
             Self::Flex => "Flex",
             Self::Flexible => "Flexible",
             Self::Wrap => "Wrap",
@@ -2888,8 +2893,10 @@ impl WidgetKind {
                 Single,
                 WidgetChildren::Single(child),
             ),
-            WidgetKind::Align { child, .. } => (
-                WidgetType::Align,
+            WidgetKind::Align {
+                is_center, child, ..
+            } => (
+                if *is_center { WidgetType::Center } else { WidgetType::Align },
                 Layout,
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),

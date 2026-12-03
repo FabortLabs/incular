@@ -1051,6 +1051,7 @@ pub(crate) enum WidgetKind {
         alignment: crate::AlignmentGeometry,
         width_factor: Option<f32>,
         height_factor: Option<f32>,
+        is_center: bool,
         child: Option<Widget>,
     },
     Flex {
