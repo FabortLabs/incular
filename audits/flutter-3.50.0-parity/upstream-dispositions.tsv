@@ -5580,8 +5580,8 @@ packages/flutter/test/rendering/reattach_test.dart	138	objects can be detached a
 packages/flutter/test/rendering/reattach_test.dart	160	objects can be detached and re-attached: semantics (with change)	paired-match	upstream-render-reattach.md
 packages/flutter/test/rendering/sliver_tree_test.dart	65	asserts proper axis directions	paired-match	upstream-render-tree-sliver.md
 packages/flutter/test/rendering/sliver_tree_test.dart	134	Basic layout	paired-match	upstream-render-tree-sliver.md
-packages/flutter/test/rendering/sliver_tree_test.dart	263	Animating node segment	partial-match	upstream-render-tree-sliver.md
-packages/flutter/test/rendering/sliver_tree_test.dart	472	Multiple animating node segments	partial-match	upstream-render-tree-sliver.md
+packages/flutter/test/rendering/sliver_tree_test.dart	263	Animating node segment	paired-mismatch	upstream-render-tree-sliver.md#complete-stock-disclosure-sequences
+packages/flutter/test/rendering/sliver_tree_test.dart	472	Multiple animating node segments	paired-mismatch	upstream-render-tree-sliver.md#complete-stock-disclosure-sequences
 packages/flutter/test/rendering/sliver_tree_test.dart	614	only paints visible rows	paired-match	upstream-render-tree-sliver.md
 packages/flutter/test/widgets/sliver_tree_test.dart	188	Can get node for TreeSliverNode.content	paired-match	upstream-widget-tree-sliver-controller.md
 packages/flutter/test/widgets/sliver_tree_test.dart	202	Can get isExpanded for a node	paired-match	upstream-widget-tree-sliver-controller.md

@@ -20,7 +20,7 @@ The original at :65 rejects up, left, and right with an AxisDirection.down diagn
 
 Incular clamped the first incoming row at y=0 instead of retaining its true y=-40 and had no corresponding segment clip. The fix preserves signed positions and retains one hard-edge clip per animating segment. The clip starts at the parent row's trailing edge, so sliding descendants cannot draw over their parent; it is removed once the segment settles.
 
-The pinned authored reference and retained native display list agree on the single clip at t=0 and t=50 ms and its removal after settling. With simultaneous expansion and collapse the two clips also match at both samples, meeting at the moving second parent's trailing edge. The separate native probe explicitly checks the signed offstage position; the Flutter fixture checks the neighbouring visible positions. Both original animation registrations remain partial because these authored comparisons exercise controller-driven row geometry, not all stock icons, pointer taps, collapse timing, and text paint assertions in the originals. The 8 native tree cases and 24 focused sliver clip cases passed.
+The pinned authored reference and retained native display list agree on the single clip at t=0 and t=50 ms and its removal after settling. With simultaneous expansion and collapse the two clips also match at both samples, meeting at the moving second parent's trailing edge. The separate native probe explicitly checks the signed offstage position; the Flutter fixture checks the neighbouring visible positions. At this stage both original animation registrations remained partial because these authored comparisons exercise controller-driven row geometry, not all stock icons, pointer taps, collapse timing, and text paint assertions in the originals. The 8 native tree cases and 24 focused sliver clip cases passed.
 
 ## Controller changes without an animation ticker
 
@@ -50,3 +50,34 @@ disclosure paint order. Both exact original Flutter tests, three
 authored Flutter controls, and 28 focused native tests passed. The
 full original animations remain partial for unpaired stock paint and
 collapse details.
+
+## Complete stock disclosure sequences
+
+The exact original :263 and :472 sequences ran unchanged. The stock
+native fixture uses real disclosure taps, the same nested branch model,
+the pinned Ahem face, and the original 40-pixel rows and label style.
+
+- **:263.** Initial beta and kappa bounds are (56, 8) and (56, 48),
+  192×24 and 240×24. At 50 ms the three incoming text origins are
+  y=8, 48, and 88, then settle at 88, 128, and 168. Rebuilding the stock
+  widget with BounceIn keeps the same alpha element. Its outgoing
+  label origins at 200 and 400 ms are −22/18/58 and −25/15/55,
+  matching the reference. The branch is removed on completion and
+  the no-animation tap restores the final boxes without a segment
+  clip. At the first animated frame, native has already cached alpha
+  at y=−32, while Flutter does not report that widget yet. Native
+  omits fully clipped beta drawing rather than recording it.
+- **:472.** Two stock pointer taps before the first frame collapse
+  Third and expand Second together. Gamma remains exactly at
+  (56, 128), 240×24, through the overlapping movement; Third moves
+  from y=88 through 100 and 112 to 208. Alpha moves through −20 and
+  −8 before settling at y=88, and gamma is removed. The final glyph
+  runs follow the reference labels and disclosure order. The initial
+  Flutter paint recorder still observes two fully clipped incoming
+  paragraphs; Incular does not emit those draws and retains alpha in
+  its cache.
+
+All three native stock animation tests passed. Both originals are
+paired differences for the first-frame widget materialization and
+recorded paint, not failures of the verified visible geometry. No
+pixel-for-pixel backend comparison is claimed.
