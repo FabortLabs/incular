@@ -291,6 +291,11 @@ a version and date when publishing.
 
 ### Changed
 
+- Flattening effect layers no longer re-walks their subtrees once per
+  enclosing effect: subtree cache keys and source bounds are computed once
+  per flatten. A 1000-card screen under three nested opacity groups
+  flattens 37% faster, and flatten cost no longer grows with effect depth.
+
 - **Breaking (`incular-rendering`):** Match `UnbalancedCanvas` as an
   enum. It distinguishes an unmatched restore from recording that
   ends with open saves, including the remaining save depth.

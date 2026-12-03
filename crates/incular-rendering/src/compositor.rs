@@ -19,7 +19,7 @@ use incular_core::{Arena, ArenaId, Matrix4, Offset, Rect, Size, Transform};
 use std::fmt::Write as _;
 use std::{
     any::{Any, TypeId},
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
     sync::Arc,
@@ -642,8 +642,21 @@ struct Layer {
     /// Memoized local bounds of every picture in this subtree, used to cull
     /// whole subtrees during flattening.
     cull: CullBounds,
+    /// This subtree's generation and visual bounds as computed during one
+    /// flatten walk; see [`LayerTree::memo_pass`].
+    memo: Cell<PassMemo>,
     #[cfg(debug_assertions)]
     _allocation: incular_core::memory::allocations::ObjectLifetime,
+}
+
+/// Results that stay valid for the rest of one flatten walk, tagged with
+/// the walk that computed them. Every effect layer derives its cache key
+/// and source bounds from its whole subtree; without these, nested effects
+/// would walk the same descendants once per enclosing effect.
+#[derive(Clone, Copy, Debug, Default)]
+struct PassMemo {
+    generation: Option<(u64, u64)>,
+    bounds: Option<(u64, Transform, Option<Rect>)>,
 }
 
 /// Local-space bounds of the pictures under one layer. A layer with
@@ -728,6 +741,11 @@ pub struct LayerTree {
     annotation_scene: AnnotationScene,
     annotation_options: HashMap<LayerId, AnnotationSearchOptions>,
     next_generation: u64,
+    /// The flatten walk in progress, which may read [`Layer::memo`]; zero
+    /// outside a walk, when the tree may change between any two reads.
+    memo_pass: u64,
+    /// The last pass number handed out, so a memo never outlives its walk.
+    memo_passes: u64,
     /// Live annotated-region layers; the per-frame annotation pass is
     /// skipped entirely while there are none.
     annotation_layers: usize,
@@ -809,6 +827,8 @@ impl LayerTree {
             annotation_scene: AnnotationScene::default(),
             annotation_options: HashMap::new(),
             next_generation: 1,
+            memo_pass: 0,
+            memo_passes: 0,
             annotation_layers: 0,
             leader_layers: 0,
             follower_layers: 0,
@@ -1655,6 +1675,7 @@ impl LayerTree {
             color_filter_source_bounded: false,
             parent: None,
             cull: CullBounds::Unknown,
+            memo: Cell::default(),
             #[cfg(debug_assertions)]
             _allocation: incular_core::memory::allocations::ObjectLifetime::new(
                 "rendering",
@@ -2770,9 +2791,11 @@ impl LayerTree {
             });
         }
         self.recording_layer_image = true;
+        self.begin_memo_pass();
         self.visit_children(id, false, |tree, child| {
             tree.flatten_layer(child, translation, Some(image_bounds), &mut display_list);
         });
+        self.memo_pass = 0;
         self.recording_layer_image = false;
         self.raster_to_world = old_raster_to_world;
         self.flattened_pictures = old_pictures;
@@ -2843,7 +2866,9 @@ impl LayerTree {
             // its leader: paint, hit testing, and semantics all read the
             // same post-publication state.
             self.publish_leader_links();
+            self.begin_memo_pass();
             self.flatten_layer(root, Transform::IDENTITY, None, &mut out);
+            self.memo_pass = 0;
             if self.annotation_layers > 0 {
                 annotations.collect(self, root, Transform::IDENTITY);
             }
@@ -4183,11 +4208,37 @@ impl LayerTree {
             Some(world)
         }
     }
+    /// Starts a flatten walk: the tree holds still until `memo_pass` is
+    /// reset, so subtree results computed during it may be reused.
+    fn begin_memo_pass(&mut self) {
+        self.memo_passes = self
+            .memo_passes
+            .checked_add(1)
+            .expect("flatten passes exhausted");
+        self.memo_pass = self.memo_passes;
+    }
+
     fn subtree_generation(&self, id: LayerId) -> u64 {
         let Some(layer) = self.layers.get(id.0) else {
             return 0;
         };
-        self.children_generation(id, layer.generation.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+        let pass = self.memo_pass;
+        let memo = layer.memo.get();
+        if let Some((computed, generation)) = memo.generation
+            && pass != 0
+            && computed == pass
+        {
+            return generation;
+        }
+        let generation =
+            self.children_generation(id, layer.generation.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        if pass != 0 {
+            layer.memo.set(PassMemo {
+                generation: Some((pass, generation)),
+                ..layer.memo.get()
+            });
+        }
+        generation
     }
 
     fn children_generation(&self, id: LayerId, mut value: u64) -> u64 {
@@ -4426,6 +4477,29 @@ impl LayerTree {
 
     fn visual_subtree_bounds(&self, id: LayerId, world_transform: Transform) -> Option<Rect> {
         let layer = self.layers.get(id.0)?;
+        let pass = self.memo_pass;
+        if pass == 0 {
+            return self.compute_visual_subtree_bounds(layer, world_transform);
+        }
+        if let Some((computed, world, bounds)) = layer.memo.get().bounds
+            && computed == pass
+            && world == world_transform
+        {
+            return bounds;
+        }
+        let bounds = self.compute_visual_subtree_bounds(layer, world_transform);
+        layer.memo.set(PassMemo {
+            bounds: Some((pass, world_transform, bounds)),
+            ..layer.memo.get()
+        });
+        bounds
+    }
+
+    fn compute_visual_subtree_bounds(
+        &self,
+        layer: &Layer,
+        world_transform: Transform,
+    ) -> Option<Rect> {
         let child_bounds = |tree: &Self, transform: Transform| {
             join_bounds(
                 layer.children.iter().filter_map(|child| tree.visual_subtree_bounds(*child, transform)),
