@@ -97,6 +97,11 @@ impl ScrollbarFade {
         Curve::FastOutSlowIn.apply(self.value)
     }
 
+    /// A delay alone needs a single timed wake, not continuous animation.
+    pub(crate) fn frame_demand(&self) -> (bool, Option<Instant>) {
+        (self.animation.is_some(), self.timer_deadline)
+    }
+
     pub(crate) fn queue(&mut self, command: ScrollbarFadeCommand) {
         let slot = self
             .commands
@@ -868,6 +873,10 @@ impl RawScrollbar {
             .is_some_and(|metrics| metrics.max_scroll_extent > metrics.min_scroll_extent);
         let show = self.show_scrollbar();
         self.fade.advance(now, show, scrollable)
+    }
+
+    pub(crate) fn fade_frame_demand(&self) -> (bool, Option<Instant>) {
+        self.fade.frame_demand()
     }
 
     fn record_scroll_activity_for_fade(&mut self, offset: Option<f32>) {

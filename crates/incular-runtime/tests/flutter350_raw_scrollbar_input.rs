@@ -286,6 +286,107 @@ fn a_held_content_drag_stays_opaque_then_fades_at_the_exact_release_delay() {
 }
 
 #[test]
+fn an_opaque_scrollbar_sleeps_until_the_fade_deadline() {
+    let mut scene = Scene::new(4000., false);
+    drag_the_viewport(&mut scene);
+    scene.pointer(540, PointerPhase::Up, PointerDeviceKind::Touch, 400., 280.);
+    let full = Some((rect(3., 90.), 102));
+    assert_eq!(fading_thumb(&scene.frame(540)), full);
+    let deadline = scene.at + Duration::from_millis(1140);
+    assert_eq!(scene.runtime.next_frame_deadline(), Some(deadline));
+    assert!(
+        !scene.runtime.frame_requested(),
+        "no animation before the timer"
+    );
+    assert_eq!(fading_thumb(&scene.frame(1139)), full);
+    assert_eq!(scene.runtime.next_frame_deadline(), Some(deadline));
+    assert!(!scene.runtime.frame_requested());
+
+    assert_eq!(fading_thumb(&scene.frame(1140)), full);
+    assert_eq!(scene.runtime.next_frame_deadline(), None);
+    assert!(
+        scene.runtime.frame_requested(),
+        "the reverse animation is active"
+    );
+    assert_eq!(fading_thumb(&scene.frame(1290)), Some((rect(3., 90.), 79)));
+    assert_eq!(fading_thumb(&scene.frame(1440)), None);
+    assert!(!scene.runtime.frame_requested());
+    assert_eq!(scene.runtime.next_frame_deadline(), None);
+}
+
+#[test]
+fn an_automatic_desktop_scrollbar_also_waits_without_redrawing() {
+    let controller = ScrollController::new();
+    let widget = ScrollConfiguration::new(
+        SingleChildScrollView::new(Widget::box_(Size::new(4000., 4000.), Color::WHITE))
+            .controller(controller.clone()),
+    )
+    .behavior(ScrollBehavior::new().platform(incular_config::TargetPlatform::Linux));
+    let runtime = Runtime::new(Directionality::new(TextDirection::Ltr, widget).into()).unwrap();
+    let mut scene = Scene {
+        runtime,
+        controller,
+        at: Instant::now(),
+    };
+    scene.frame(0);
+    scene.pointer(10, PointerPhase::Down, PointerDeviceKind::Touch, 400., 300.);
+    scene.pointer(40, PointerPhase::Move, PointerDeviceKind::Touch, 400., 280.);
+    scene.frame(40);
+    let painted_alpha = |frame: &DisplayList| {
+        frame.commands().iter().find_map(|command| match command {
+            PaintCommand::RRect {
+                brush: incular_rendering::Brush::Solid(color),
+                ..
+            } => Some(color.alpha),
+            _ => None,
+        })
+    };
+    let full = painted_alpha(&scene.frame(540)).expect("automatic thumb");
+    scene.pointer(540, PointerPhase::Up, PointerDeviceKind::Touch, 400., 280.);
+    scene.frame(540);
+    assert!(!scene.runtime.frame_requested());
+    assert_eq!(
+        scene.runtime.next_frame_deadline(),
+        Some(scene.at + Duration::from_millis(1140))
+    );
+    scene.frame(1140);
+    assert!(scene.runtime.frame_requested());
+    let partial = painted_alpha(&scene.frame(1290)).expect("fading automatic thumb");
+    assert!(partial > 0 && partial < full);
+    assert_eq!(painted_alpha(&scene.frame(1440)), None);
+    assert_eq!(scene.runtime.next_frame_deadline(), None);
+}
+
+#[test]
+fn hovering_or_removing_the_scrollbar_retires_its_wake_deadline() {
+    let mut scene = Scene::new(4000., false);
+    drag_the_viewport(&mut scene);
+    scene.pointer(540, PointerPhase::Up, PointerDeviceKind::Touch, 400., 280.);
+    scene.frame(540);
+    assert!(scene.runtime.next_frame_deadline().is_some());
+    scene.pointer(600, PointerPhase::Move, PointerDeviceKind::Mouse, 795., 5.);
+    scene.frame(600);
+    assert_eq!(scene.runtime.next_frame_deadline(), None);
+    scene.pointer(620, PointerPhase::Move, PointerDeviceKind::Mouse, 750., 5.);
+    scene.frame(620);
+    assert_eq!(
+        scene.runtime.next_frame_deadline(),
+        Some(scene.at + Duration::from_millis(1220))
+    );
+    let root = scene.runtime.tree().root().unwrap();
+    scene
+        .runtime
+        .schedule_update(
+            root,
+            Directionality::new(TextDirection::Ltr, incular_widgets::SizedBox::shrink()).into(),
+        )
+        .unwrap();
+    scene.frame(640);
+    assert_eq!(scene.runtime.next_frame_deadline(), None);
+    assert!(!scene.runtime.frame_requested());
+}
+
+#[test]
 fn a_late_frame_distinguishes_an_unsent_hover_from_real_hover_over_the_thumb() {
     let full = Some((rect(3., 90.), 102));
     for (mouse_x, hover_before_release) in [

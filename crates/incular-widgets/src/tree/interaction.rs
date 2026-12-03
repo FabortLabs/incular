@@ -6181,9 +6181,22 @@ impl WidgetTree {
     /// always-visible thumb (`thumbVisibility`) fades in and stays.
     ///
     /// Returns whether a fade or timer is still pending, so the runtime
-    /// keeps producing frames until it settles.
+    /// knows work remains even if it cannot schedule a timed wake.
     pub fn pump_scrollbar_fades(&mut self, now: Instant) -> bool {
-        let mut live = false;
+        let (animating, deadline) = self.pump_scrollbar_fade_demand(now);
+        animating || deadline.is_some()
+    }
+
+    /// Advances scrollbar fades and returns immediate frame demand and the
+    /// first timer deadline separately, so an idle host can sleep.
+    #[doc(hidden)]
+    pub fn pump_scrollbar_fade_demand(&mut self, now: Instant) -> (bool, Option<Instant>) {
+        let mut animating = false;
+        let mut deadline = None;
+        let mut merge_demand = |(live, due): (bool, Option<Instant>)| {
+            animating |= live;
+            deadline = deadline.into_iter().chain(due).min();
+        };
         let explicit = self
             .tracked
             .raw_scrollbars
@@ -6197,7 +6210,8 @@ impl WidgetTree {
         for (render, size) in explicit {
             let state = self.raw_scrollbar_state_live_mut(render);
             if let Some(scrollbar) = state.scrollbar.as_mut() {
-                live |= scrollbar.tick(now);
+                scrollbar.tick(now);
+                merge_demand(scrollbar.fade_frame_demand());
                 let geometry = Some(scrollbar.geometry(size));
                 if state.geometry != geometry {
                     state.geometry = geometry;
@@ -6206,6 +6220,9 @@ impl WidgetTree {
             }
         }
         for render in self.scroll_view_renders() {
+            if self.renders.get(render.0).is_some_and(|node| node.parked) {
+                continue;
+            }
             let Some((controller, geometry)) = self.scrollbar_local_geometry(render) else {
                 continue;
             };
@@ -6252,12 +6269,13 @@ impl WidgetTree {
             }
             scroll.was_active = active;
             let before = scroll.fade.opacity();
-            live |= scroll.fade.advance(now, show, scrollable);
+            scroll.fade.advance(now, show, scrollable);
+            merge_demand(scroll.fade.frame_demand());
             if scroll.fade.opacity() != before {
                 self.mark_render_paint(render);
             }
         }
-        live
+        (animating, deadline)
     }
     #[must_use]
     pub fn scrollbar_diagnostics(&self) -> Vec<ScrollbarGeometry> {

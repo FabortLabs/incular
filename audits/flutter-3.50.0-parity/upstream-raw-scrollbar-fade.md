@@ -43,3 +43,22 @@ hover or exit, preserving the order of those two real input events
 without inventing a timer or moving the thumb. The x=790 and
 hover-before-release controls still fade. All 95 focused native input,
 cursor, notification, and scrollbar/2D tests passed.
+
+## Idle frame demand before the fade
+
+The pinned authored scheduler probe requests no frames until the
+600 ms fade timer expires. After 150 ms of fade the expected
+alpha-79 thumb is painted; at 300 ms thumb ink is gone, although
+Flutter's ticker still requests a terminal frame. The binder
+settles once that frame is drained.
+
+Native previously kept asking the host to draw while the timer
+was simply waiting. Both explicit and automatic desktop scrollbars
+now return one upcoming deadline separately from active animation.
+The native tests verify no immediate frame at 599 ms, active frame
+demand at 600 ms, the same fading ink, and no remaining wake at exact
+completion. Hover cancels a deadline, exit can set a new one, and
+removing the bar retires it. This reduces unnecessary frame requests
+without changing native fade geometry or interpolation. All 99
+focused native tests passed. This is an authored performance
+comparison, with no new original-registration credit.

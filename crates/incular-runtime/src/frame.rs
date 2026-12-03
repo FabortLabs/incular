@@ -345,6 +345,7 @@ pub struct Runtime {
     input_clock: Option<Instant>,
     /// The focused cursor can arm a timer without keeping the frame loop hot.
     cursor_blink_deadline: Option<Instant>,
+    scrollbar_fade_deadline: Option<Instant>,
     floating_caret: Option<floating_cursor::FloatingCaretRun>,
     debug_deterministic_cursor: bool,
     #[cfg(debug_assertions)]
@@ -781,6 +782,7 @@ impl Runtime {
             pending_event_processing_us: 0,
             input_clock: None,
             cursor_blink_deadline: None,
+            scrollbar_fade_deadline: None,
             floating_caret: None,
             debug_deterministic_cursor: false,
             #[cfg(debug_assertions)]
@@ -3000,6 +3002,7 @@ impl Runtime {
             .filter_map(UndoHistoryController::next_deadline)
             .chain(self.touch_resampling.deadline)
             .chain(self.cursor_blink_deadline)
+            .chain(self.scrollbar_fade_deadline)
             .chain(self.focused.and_then(|editor| self.tree.text_field_password_deadline(editor)))
             .chain(incular_animation::scheduler::next_scheduled_frame_deadline())
             .min()
@@ -7398,7 +7401,9 @@ impl Runtime {
         drop(_layout_guard);
         // Use this frame's viewport metrics, including on the first attached
         // frame. Paint-only fade invalidation still precedes painting.
-        let scrollbar_live = self.tree.pump_scrollbar_fades(now);
+        let (scrollbar_live, scrollbar_fade_deadline) =
+            self.tree.pump_scrollbar_fade_demand(now);
+        self.scrollbar_fade_deadline = scrollbar_fade_deadline;
         for (action, handler) in self.tree.take_pending_handlers() {
             self.handlers_stale = true;
             self.handlers.insert(action, handler);
