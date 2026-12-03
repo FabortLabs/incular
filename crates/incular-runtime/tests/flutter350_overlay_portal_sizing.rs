@@ -505,21 +505,27 @@ fn reparenting_a_live_portal_rebinds_to_the_second_measured_host() {
 
 #[test]
 fn moving_a_manual_overlay_moves_its_popup_without_rebuilding_local_layout() {
-    use incular_core::{Color, InputEvent, Matrix4, PointerPhase, Transform as Affine};
+    use incular_core::{
+        Color, InputEvent, Matrix4, PointerDeviceKind, PointerPhase, Transform as Affine,
+    };
+    use incular_platform::{HoverDeviceChange, HoverDeviceEvent, PlatformEvent};
     use incular_rendering::PaintCommand;
     use incular_widgets::{
-        Align, Alignment, GestureDetector, HitTestBehavior, Positioned, Stack, Transform,
+        Align, Alignment, GestureDetector, HitTestBehavior, MouseRegion, Positioned, Stack,
+        Transform,
     };
 
     const INK: Color = Color::rgba(24, 91, 38, 255);
     let calls = Rc::new(Cell::new(0));
     let taps = Rc::new(Cell::new(0));
+    let hover = Rc::new(RefCell::new(Vec::new()));
     let info = Rc::new(Cell::new(None));
     let portal = OverlayPortal::new(SizedBox::square(10.))
         .presentation(TransientPresentation::Overlay)
         .show(true)
         .overlay_child_layout_builder({
-            let (calls, taps, observed) = (calls.clone(), taps.clone(), info.clone());
+            let (calls, taps, observed, hover) =
+                (calls.clone(), taps.clone(), info.clone(), hover.clone());
             move |_, layout| {
                 calls.set(calls.get() + 1);
                 observed.set(Some(layout));
@@ -530,9 +536,27 @@ fn moving_a_manual_overlay_moves_its_popup_without_rebuilding_local_layout() {
                         move |_| taps.set(taps.get() + 1)
                     });
                 Stack::new([Widget::from(
-                    Positioned::new(Widget::from(listener).with_key("moving popup"))
-                        .left(30.)
-                        .top(40.),
+                    Positioned::new(
+                        MouseRegion::new(Widget::from(listener).with_key("moving popup"))
+                            .on_enter({
+                                let hover = hover.clone();
+                                move |event| {
+                                    hover
+                                        .borrow_mut()
+                                        .push((PointerPhase::Enter, event.local_position))
+                                }
+                            })
+                            .on_exit({
+                                let hover = hover.clone();
+                                move |event| {
+                                    hover
+                                        .borrow_mut()
+                                        .push((PointerPhase::Exit, event.local_position))
+                                }
+                            }),
+                    )
+                    .left(30.)
+                    .top(40.),
                 )])
                 .into()
             }
@@ -604,9 +628,15 @@ fn moving_a_manual_overlay_moves_its_popup_without_rebuilding_local_layout() {
 
     for (at, expected) in [(Offset::new(42., 62.), 0), (Offset::new(102., 132.), 1)] {
         for phase in [PointerPhase::Down, PointerPhase::Up] {
-            let _ = runtime.handle_input(InputEvent::Pointer {
+            let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+                pointer: 1,
+                device: 1,
+                kind: PointerDeviceKind::Touch,
                 phase,
                 position: at,
+                buttons: u32::from(phase == PointerPhase::Down),
+                button: Some(incular_core::PRIMARY_POINTER_BUTTON),
+                sample: Default::default(),
             });
         }
         assert_eq!(
@@ -643,4 +673,35 @@ fn moving_a_manual_overlay_moves_its_popup_without_rebuilding_local_layout() {
         Offset::new(100., 130.)
     );
     assert!(runtime.tree().hit_test(Offset::new(102., 132.)).is_some());
+
+    hover.borrow_mut().clear();
+    let position = Offset::new(102., 132.);
+    let _ = runtime.handle_platform_event(PlatformEvent::HoverDevice(HoverDeviceEvent {
+        pointer: 8,
+        device: 8,
+        kind: PointerDeviceKind::Mouse,
+        position,
+        change: HoverDeviceChange::Added,
+    }));
+    let local = Offset::new(2., 2.);
+    assert_eq!(*hover.borrow(), [(PointerPhase::Enter, local)]);
+    host_transform.set(Affine::translation(Offset::new(10., 20.)));
+    stamp.set(4);
+    frame(&mut runtime);
+    assert_eq!(
+        *hover.borrow(),
+        [(PointerPhase::Enter, local), (PointerPhase::Exit, local)]
+    );
+    host_transform.set(translated);
+    stamp.set(5);
+    frame(&mut runtime);
+    assert_eq!(
+        *hover.borrow(),
+        [
+            (PointerPhase::Enter, local),
+            (PointerPhase::Exit, local),
+            (PointerPhase::Enter, local)
+        ]
+    );
+    assert_eq!(calls.get(), initial_count);
 }

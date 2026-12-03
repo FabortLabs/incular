@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -112,6 +114,7 @@ void main() {
       final transform = ValueNotifier(Matrix4.translationValues(10, 20, 0));
       final observed = <OverlayChildLayoutInfo>[];
       var taps = 0;
+      final hover = <(String, Offset)>[];
       const key = ValueKey<String>('moving popup');
       final entry = OverlayEntry(
         builder: (_) => Center(
@@ -125,11 +128,17 @@ void main() {
                   Positioned(
                     left: 30,
                     top: 40,
-                    child: Listener(
-                      key: key,
-                      behavior: HitTestBehavior.opaque,
-                      onPointerDown: (_) => taps++,
-                      child: const SizedBox(width: 12, height: 10),
+                    child: MouseRegion(
+                      onEnter: (event) =>
+                          hover.add(('enter', event.localPosition)),
+                      onExit: (event) =>
+                          hover.add(('exit', event.localPosition)),
+                      child: Listener(
+                        key: key,
+                        behavior: HitTestBehavior.opaque,
+                        onPointerDown: (_) => taps++,
+                        child: const SizedBox(width: 12, height: 10),
+                      ),
                     ),
                   ),
                 ],
@@ -190,6 +199,27 @@ void main() {
       expect(tester.getTopLeft(popup), const Offset(100, 130));
       await tester.tapAt(const Offset(102, 132));
       expect(taps, 2);
+
+      hover.clear();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: const Offset(102, 132));
+      await tester.pump();
+      expect(hover, [('enter', const Offset(2, 2))]);
+      transform.value = Matrix4.translationValues(10, 20, 0);
+      await tester.pump();
+      expect(hover, [
+        ('enter', const Offset(2, 2)),
+        ('exit', const Offset(2, 2)),
+      ]);
+      transform.value = Matrix4.translationValues(70, 90, 0);
+      await tester.pump();
+      expect(hover, [
+        ('enter', const Offset(2, 2)),
+        ('exit', const Offset(2, 2)),
+        ('enter', const Offset(2, 2)),
+      ]);
+      expect(observed.length, calls);
     },
   );
 }

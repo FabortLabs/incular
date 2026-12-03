@@ -70,3 +70,13 @@ The test retains the original popup element and layout through scale
 zero, rejects the hit while collapsed, and verifies the restored bounds
 and hit. Four pinned authored tests and the same 30 focused native
 tests passed. No original registration was added.
+
+## The moved popup re-evaluates a stationary mouse
+
+With a mouse resting two pixels inside the visible popup, both pinned
+Flutter and Incular report one local (2,2) enter. Moving only the host
+away reports one exit in the previous local space; moving it back
+reports one enter, without moving the mouse or invoking the popup
+builder. The earlier taps explicitly use touch devices so they do not
+leave a second hover device active. Four pinned authored cases and
+29 focused native overlay and mouse tracker tests passed.
