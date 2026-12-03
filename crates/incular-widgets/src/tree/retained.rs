@@ -53,6 +53,8 @@ impl WidgetTree {
     #[must_use]
     pub fn with_text_engine(text_engine: TextEngine) -> Self {
         let dependency_root = DependencyContext::new();
+        let target_platform = incular_config::TargetPlatform::current();
+        dependency_root.insert(super::context::RuntimeTargetPlatform(target_platform));
         #[cfg(debug_assertions)]
         {
             dependency_root.insert(crate::painting_effects::DebugDisableBoxShadowBlur::default());
@@ -114,7 +116,7 @@ impl WidgetTree {
             snapshot_live_fallbacks: FastHashMap::default(),
             default_spell_check_provider: None,
             text_engine: RefCell::new(text_engine),
-            editable_target_platform: incular_config::TargetPlatform::current(),
+            editable_target_platform: target_platform,
             text_keyboard_platform: incular_platform::autofill::AutofillKeyboardPlatform::current(),
             dry_shape_refreshed_fonts: Cell::new(false),
             render_measurements: RefCell::default(),
@@ -308,6 +310,14 @@ impl WidgetTree {
             matches!(render.object.kind(), RenderKind::SliverViewport { config }
                 if element.sliver_delegate_revision() != config.delegate.revision())
         })
+    }
+
+    /// Overrides the framework's target OS for this retained tree. The
+    /// production default is the native or browser-reported platform;
+    /// this override does not change editor shortcut preferences.
+    #[doc(hidden)]
+    pub fn set_runtime_target_platform(&self, platform: incular_config::TargetPlatform) {
+        self.dependency_root.set(super::context::RuntimeTargetPlatform(platform));
     }
 
     /// Sets the ambient runtime environment (safe insets, scaling, etc.) and invalidates layout if needed.

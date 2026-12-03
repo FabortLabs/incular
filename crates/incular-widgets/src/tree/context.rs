@@ -31,6 +31,8 @@ struct RuntimeEnvironmentSnapshot(RuntimeEnvironment);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuntimeViewport(Size);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RuntimeTargetPlatform(pub(super) incular_config::TargetPlatform);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuntimeScaleFactor(f64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -998,6 +1000,12 @@ impl<'a> BuildContext<'a> {
     #[must_use]
     pub fn system_sound(&self) -> Option<incular_platform::SystemSound> {
         self.find()
+    }
+
+    pub(crate) fn runtime_target_platform(&self) -> incular_config::TargetPlatform {
+        self.inner
+            .depend::<RuntimeTargetPlatform>()
+            .map_or_else(incular_config::TargetPlatform::current, |value| value.0)
     }
 
     pub(crate) fn feedback_target(&self) -> Option<Rc<crate::feedback::FeedbackTarget>> {

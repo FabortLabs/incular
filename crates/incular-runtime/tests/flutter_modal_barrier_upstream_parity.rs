@@ -567,6 +567,9 @@ fn check_labeled_barrier_actions(kind: BarrierKind) {
         Directionality::new(TextDirection::Ltr, barrier).into()
     };
     let mut runtime = Runtime::new(build(true)).unwrap();
+    runtime
+        .tree()
+        .set_runtime_target_platform(incular_config::TargetPlatform::Ios);
     runtime.run_frame(bounds()).unwrap();
     let find_label = |runtime: &Runtime| {
         runtime
@@ -578,7 +581,7 @@ fn check_labeled_barrier_actions(kind: BarrierKind) {
     };
     let id = find_label(&runtime);
     let data = runtime.tree().semantics().node(id).unwrap();
-    assert_eq!(data.role, SemanticRole::Button);
+    assert_eq!(data.role, SemanticRole::GenericContainer);
     assert_eq!(data.state.text_direction, Some(TextDirection::Ltr));
     assert_eq!(
         data.bounds,
@@ -595,17 +598,13 @@ fn check_labeled_barrier_actions(kind: BarrierKind) {
     let root = runtime.tree().root().unwrap();
     runtime.schedule_update(root, build(false)).unwrap();
     runtime.run_frame(bounds()).unwrap();
-    let locked = find_label(&runtime);
     assert!(
-        runtime
+        !runtime
             .tree()
             .semantics()
-            .node(locked)
-            .unwrap()
-            .actions
-            .is_empty()
+            .iter()
+            .any(|(_, node)| { node.label.as_deref() == Some("Dismiss") })
     );
-    assert!(!runtime.dispatch_semantic_action(locked, SemanticAction::Dismiss));
     assert!(!runtime.dispatch_semantic_action(id, SemanticAction::Dismiss));
     assert_eq!(events.get(), 2);
 }
@@ -867,6 +866,9 @@ fn reactive_barrier_insets_clip_only_the_semantic_rectangle() {
         .into()
     };
     let mut runtime = Runtime::new(build(original.clone())).unwrap();
+    runtime
+        .tree()
+        .set_runtime_target_platform(incular_config::TargetPlatform::Ios);
     let now = Instant::now();
     let (before, _) = runtime.run_frame_at(bounds(), now).unwrap();
     let id = runtime
@@ -961,9 +963,7 @@ fn reactive_barrier_insets_clip_only_the_semantic_rectangle() {
     runtime
         .run_frame_at(bounds(), now + Duration::from_millis(64))
         .unwrap();
-    let node = runtime.tree().semantics().node(id).unwrap();
-    assert_eq!(node.bounds, rect(0., 0., 800., 600.));
-    assert!(node.actions.is_empty());
+    assert!(runtime.tree().semantics().node(id).is_none());
     replacement.set_value(EdgeInsets::all(100.));
     assert!(
         !runtime.frame_requested(),
@@ -1076,5 +1076,84 @@ fn locked_barriers_request_one_host_alert_only_after_a_stable_release() {
         runtime.shutdown();
         service.play(SystemSoundType::Alert);
         assert_eq!(&*requests.borrow(), &[SystemSoundType::Alert]);
+    }
+}
+
+#[test]
+fn barrier_semantics_follow_target_platform_without_changing_pointer_dismissal() {
+    use incular_config::TargetPlatform::{Android, Fuchsia, Ios, Linux, MacOs, Windows};
+    use incular_semantics::SemanticActionKind::{Activate, Dismiss};
+    use incular_widgets::{Directionality, Semantics, TextDirection};
+
+    for kind in [BarrierKind::Static, BarrierKind::Animated] {
+        let calls = Rc::new(Cell::new(0));
+        let dismiss = {
+            let calls = calls.clone();
+            move || calls.set(calls.get() + 1)
+        };
+        let barrier: Widget = match kind {
+            BarrierKind::Static => ModalBarrier::new()
+                .semantics_label("Dismiss")
+                .on_dismiss(dismiss)
+                .into(),
+            BarrierKind::Animated => AnimatedModalBarrier::with_flat_color(RED)
+                .semantics_label("Dismiss")
+                .on_dismiss(dismiss)
+                .into(),
+        };
+        let mut runtime = Runtime::new(
+            Directionality::new(
+                TextDirection::Rtl,
+                Stack::new([
+                    Semantics::new(SizedBox::expand()).label("Behind").into(),
+                    barrier,
+                ]),
+            )
+            .into(),
+        )
+        .unwrap();
+        let now = Instant::now();
+        for (step, (platform, supported)) in [
+            (Linux, false),
+            (Ios, true),
+            (Windows, false),
+            (Android, true),
+            (Fuchsia, false),
+            (MacOs, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            runtime.tree().set_runtime_target_platform(platform);
+            let t = now + Duration::from_millis(16 * step as u64);
+            runtime.run_frame_at(bounds(), t).unwrap();
+            let nodes = runtime.tree().semantics();
+            assert!(
+                !nodes
+                    .iter()
+                    .any(|(_, node)| node.label.as_deref() == Some("Behind"))
+            );
+            let node = nodes
+                .iter()
+                .find_map(|(_, node)| (node.label.as_deref() == Some("Dismiss")).then_some(node));
+            assert_eq!(node.is_some(), supported, "{kind:?} {platform:?}");
+            if let Some(node) = node {
+                assert_eq!(node.actions, [Activate, Dismiss]);
+                assert_eq!(node.state.text_direction, Some(TextDirection::Rtl));
+                assert_eq!(node.bounds.origin, Offset::ZERO);
+                assert_eq!(node.bounds.size, Size::new(800., 600.));
+            }
+            for (ms, phase) in [(1, PointerPhase::Down), (2, PointerPhase::Up)] {
+                send_touch(
+                    &mut runtime,
+                    t + Duration::from_millis(ms),
+                    100 + step as u64,
+                    phase,
+                    BARRIER_CENTER,
+                    PRIMARY_POINTER_BUTTON,
+                );
+            }
+            assert_eq!(calls.get(), step + 1, "{kind:?} {platform:?}");
+        }
     }
 }

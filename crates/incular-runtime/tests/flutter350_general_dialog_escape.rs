@@ -488,6 +488,10 @@ fn barrier_taps_respect_the_same_mounted_pop_scope_as_the_keyboard() {
 #[test]
 fn a_custom_barrier_builder_receives_live_details_and_wraps_the_mounted_barrier() {
     let mut fixture = Fixture::new(false);
+    fixture
+        .runtime
+        .tree()
+        .set_runtime_target_platform(incular_config::TargetPlatform::Android);
     let snapshot = Rc::new(RefCell::new(None::<RouteBarrierDetails>));
     let green = Color::from_argb32(0xFF00FF00);
     let id = fixture
@@ -731,7 +735,8 @@ fn a_popup_scope_precedes_its_labeled_barrier_in_accessibility_traversal() {
         Fixture::with_view(false, FOLDABLE_VIEW, Vec::new(), Some(TextDirection::Ltr));
     fixture
         .runtime
-        .set_text_target_platform(TargetPlatform::Ios);
+        .tree()
+        .set_runtime_target_platform(TargetPlatform::Ios);
     fixture
         .navigator
         .replace(Route::new("/home", Text::new("underlying page")));

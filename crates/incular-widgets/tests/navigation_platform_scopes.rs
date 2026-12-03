@@ -444,10 +444,8 @@ fn animated_modal_barrier_options() {
     let bridged = AnimatedModalBarrier::new().dismissal_handler(|| false);
     assert!(!bridged.dismiss());
 
-    // All flag combinations over Stack([sibling, barrier]): the modal
-    // always blocks the preceding sibling, the label survives whenever
-    // present, and Activate appears exactly when pointer dismissal and
-    // the semantic-dismiss flag agree — independent of the label.
+    // Only a labeled, semantically dismissible veil on a supported
+    // platform exposes dismissal; every veil still hides earlier siblings.
     for (dismissible, semantics_dismissible, labeled) in [
         (true, true, true),
         (true, true, false),
@@ -470,6 +468,7 @@ fn animated_modal_barrier_options() {
             .into();
         let stacked: Widget = Stack::new([sibling, config.into()]).into();
         let mut tree = WidgetTree::new();
+        tree.set_runtime_target_platform(incular_config::TargetPlatform::Ios);
         mount(&mut tree, stacked, 100., 40.);
         tree.update_semantics();
         let dump = tree.semantics_debug_dump();
@@ -477,46 +476,28 @@ fn animated_modal_barrier_options() {
             !dump.contains("sibling"),
             "modal blocks preceding siblings ({dismissible},{semantics_dismissible},{labeled}):\n{dump}"
         );
-        assert_eq!(
-            tree.semantics()
-                .iter()
-                .any(|(_, node)| node.label.as_deref() == Some("Dismiss")),
-            labeled,
-            "label survives dismissal flags ({dismissible},{semantics_dismissible},{labeled}):\n{dump}"
-        );
-        if labeled {
-            // The debug dump omits descriptions, so read the hint off the
-            // live node carrying the label.
-            let hinted = tree.semantics().iter().any(|(_, node)| {
-                node.label.as_deref() == Some("Dismiss")
-                    && node.description.as_deref() == Some("Double tap")
-            });
-            assert!(hinted, "hint rides the label node:\n{dump}");
-        }
-        assert_eq!(
-            dump.contains("Activate"),
-            dismissible && semantics_dismissible,
-            "semantic dismissal is gated by both flags:\n{dump}"
-        );
-        assert_eq!(
-            tree.semantics()
-                .iter()
-                .any(|(_, node)| { node.actions.contains(&SemanticActionKind::Dismiss) }),
-            dismissible && semantics_dismissible,
-            "dismiss action follows the same eligibility gate",
-        );
-        if dismissible && semantics_dismissible {
-            assert!(
-                dump.contains("Button"),
-                "dismissal node owns a Button role:\n{dump}"
+        let exposes = dismissible && semantics_dismissible && labeled;
+        let node = tree
+            .semantics()
+            .iter()
+            .find_map(|(_, node)| (node.label.as_deref() == Some("Dismiss")).then_some(node));
+        assert_eq!(node.is_some(), exposes, "{dump}");
+        assert_eq!(dump.contains("Activate"), exposes, "{dump}");
+        assert_eq!(dump.contains("Dismiss"), exposes, "{dump}");
+        if let Some(node) = node {
+            use incular_semantics::{CustomSemanticsAction, SemanticRole};
+            assert_eq!(node.role, SemanticRole::GenericContainer);
+            assert_eq!(node.description, None);
+            assert_eq!(
+                node.actions,
+                [SemanticActionKind::Activate, SemanticActionKind::Dismiss]
             );
-        } else if labeled {
-            assert!(
-                dump.contains("GenericContainer"),
-                "label-only node stays neutral:\n{dump}"
-            );
-        } else {
-            assert!(dump.is_empty(), "plain veil contributes no nodes:\n{dump}");
+            assert!(node.state.custom_actions.iter().any(|id| {
+                CustomSemanticsAction::get_action(*id).is_some_and(|action| {
+                    action.action() == Some(SemanticActionKind::Activate)
+                        && action.hint() == Some("Double tap")
+                })
+            }));
         }
     }
 
@@ -524,6 +505,7 @@ fn animated_modal_barrier_options() {
     // every mode; later siblings above the modal stay visible.
     for dismissible in [true, false] {
         let mut tree = WidgetTree::new();
+        tree.set_runtime_target_platform(incular_config::TargetPlatform::Ios);
         mount(
             &mut tree,
             AnimatedModalBarrier::new()
@@ -536,7 +518,7 @@ fn animated_modal_barrier_options() {
         );
         tree.update_semantics();
         let dump = tree.semantics_debug_dump();
-        assert!(dump.contains("Dismiss"), ":\n{dump}");
+        assert_eq!(dump.contains("Dismiss"), dismissible, ":\n{dump}");
         assert!(
             !dump.contains("behind"),
             "background child is blocked, not merged (dismissible={dismissible}):\n{dump}"
@@ -552,6 +534,7 @@ fn animated_modal_barrier_options() {
         .text_direction(incular_widgets::TextDirection::Ltr)
         .into();
     let mut tree = WidgetTree::new();
+    tree.set_runtime_target_platform(incular_config::TargetPlatform::Ios);
     mount(
         &mut tree,
         Stack::new([sibling, barrier, front]).into(),
@@ -627,6 +610,7 @@ fn animated_modal_barrier_semantic_ownership() {
     let fires = Rc::new(RefCell::new(0));
     let observed = fires.clone();
     let mut tree = WidgetTree::new();
+    tree.set_runtime_target_platform(incular_config::TargetPlatform::Ios);
     let root = mount(
         &mut tree,
         AnimatedModalBarrier::new()
@@ -673,14 +657,15 @@ fn animated_modal_barrier_semantic_ownership() {
     assert_eq!(*locked_fires.borrow(), 0);
 
     // Callback replacement retargets both pointer and semantic dismissal
-    // to the newest closure; absence of any callback still dismisses
-    // silently through the same paths.
+    // to the newest closure on an eligible, labeled veil.
     let first = Rc::new(RefCell::new(0));
     let second = Rc::new(RefCell::new(0));
     let mut tree = WidgetTree::new();
+    tree.set_runtime_target_platform(incular_config::TargetPlatform::Ios);
     let root = mount(
         &mut tree,
         AnimatedModalBarrier::new()
+            .semantics_label("Dismiss")
             .on_dismiss({
                 let first = first.clone();
                 move || *first.borrow_mut() += 1
@@ -692,6 +677,7 @@ fn animated_modal_barrier_semantic_ownership() {
     tree.update(
         root,
         AnimatedModalBarrier::new()
+            .semantics_label("Dismiss")
             .on_dismiss({
                 let second = second.clone();
                 move || *second.borrow_mut() += 1

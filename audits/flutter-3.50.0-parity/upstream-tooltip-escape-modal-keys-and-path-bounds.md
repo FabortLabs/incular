@@ -117,14 +117,8 @@ over an underlying Click region; the native constant-color animated
 path covers both locked and dismissible barriers.
 
 Pinned :910 and native agree that a locked unlabeled barrier does not
-add a semantic node. The three target variants of :922 passed upstream.
-Incular now exposes separately dispatchable Activate and Dismiss actions
-on the full-screen labeled veil. An explicit Semantics.on_dismiss is not
-an Activate alias. The mounted test also disables semantic dismissal
-and checks that stale actions no longer invoke the callback. This is
-partial parity: native label retention and platform eligibility differ,
-and AccessKit projects Activate to Click but has no separate Dismiss
-action to project.
+add a semantic node. See [Platform-specific modal semantics](#platform-specific-modal-semantics)
+for the :922 comparison and native host boundary.
 
 Pinned :630 verifies the platform alert request. See the later system
 sound comparison for the bound host seam and remaining playback gap.
@@ -153,8 +147,8 @@ node ID, identical paint commands, and zero rebuild, layout or repaint
 work on notifier changes. It also verifies detachment when the notifier
 is replaced, excluded or unmounted.
 
-Incular does not emulate Flutter's platform gating; the geometry
-applies whenever Incular exposes the barrier dismissal node.
+The geometry applies on platforms that expose the dismissal node;
+suppressing that node detaches the inset notifier.
 
 ### Non-animated ModalBarrier
 
@@ -180,12 +174,37 @@ Pinned :456/:499 pair for a locked unlabeled barrier and for zero-area
 layout. :1009 now exercises the static public type over a Click region.
 :968 pairs with its exact static type, inset rectangle, label and
 framework tap/dismiss actions. The native authored probe continues to
-verify semantics-only invalidation. :466 remains partial: both explicit
-actions, typed direction and full-screen bounds match, but native
-platform gating and a separate AccessKit Dismiss projection do not.
+verify semantics-only invalidation. See the platform-specific comparison
+below for :466.
 
 Pinned :159 verifies the system-alert request; see the comparison below.
 :409 now pairs; see Dismissal errors in the gesture context below.
+
+### Platform-specific modal semantics
+
+The exact pinned static :466 and animated :922 tests each passed on
+Flutter's Android, iOS, and macOS test variants. A separate pinned
+matrix mounts both kinds with each of Flutter's six target platforms.
+A labeled, dismissible veil has a full-screen node with Tap and Dismiss,
+the ambient text direction, and no explicit button flag. The word
+“button” in the original test name does not imply that flag. The node
+is absent on Linux, Windows, and Fuchsia, and when locked or explicitly
+excluded, even with a supplied label. An unlabeled veil does not invent
+a Dismiss action. A tap hint overrides the standard Tap description
+without supplying a new action or generic node description.
+
+The native red test reproduced a false Dismiss node on Linux. Both
+mounted descriptors now read the owning tree's target OS, independently
+of editor shortcut preferences, and remove ineligible annotations
+without removing pointer dismissal or the block on earlier siblings.
+The native tests switch platforms on the same retained barrier,
+dispatch actual press/release pairs, and check full geometry and
+separate Tap and Dismiss callbacks, including stale-action rejection.
+All 77 focused native barrier, route, and navigation checks passed.
+These two registrations compare the framework semantics tree, not a
+physical screen reader. AccessKit does not expose a separate Dismiss
+action; neither a platform-policy simulation nor this framework match
+claims otherwise.
 
 ### Window-bound system sound requests
 

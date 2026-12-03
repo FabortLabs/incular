@@ -4,7 +4,7 @@ use crate::{
     Animation, Color, Container, ExplicitSemantics, GestureDetector, HitTestBehavior, Widget,
 };
 use incular_animation::{AnimationController, Tween, TweenValue};
-use incular_config::EdgeInsets;
+use incular_config::{EdgeInsets, TargetPlatform};
 use incular_core::ValueNotifier;
 use incular_semantics::{SemanticActionKind, SemanticRole, SemanticState};
 use std::rc::Rc;
@@ -424,42 +424,45 @@ impl ModalBarrier {
             })
             .into();
 
-        // Retain a supplied label when native semantic dismissal is
-        // disabled. Pointer blocking is independent of semantic policy.
-        let semantic_dismiss = self.dismissible && self.barrier_semantics_dismissible;
-        if self.semantics_label.is_some() || semantic_dismiss {
-            let mut explicit = ExplicitSemantics::new(if semantic_dismiss {
-                SemanticRole::Button
-            } else {
-                SemanticRole::GenericContainer
-            });
+        // Match Flutter's framework semantics gate without changing the
+        // hit target, gesture recognition, or block on preceding siblings.
+        let expose = self.dismissible
+            && self.barrier_semantics_dismissible
+            && matches!(
+                context.runtime_target_platform(),
+                TargetPlatform::Android | TargetPlatform::Ios | TargetPlatform::MacOs
+            );
+        if expose && (self.semantics_label.is_some() || self.semantics_on_tap_hint.is_some()) {
+            let mut explicit = ExplicitSemantics::new(SemanticRole::GenericContainer);
             if let Some(label) = &self.semantics_label {
-                explicit = explicit.label(label.clone());
-                if semantic_dismiss {
-                    explicit = explicit.state(SemanticState {
+                explicit = explicit
+                    .label(label.clone())
+                    .state(SemanticState {
                         text_direction: context.text_direction(),
                         ..Default::default()
-                    });
-                }
-            }
-            if let Some(hint) = &self.semantics_on_tap_hint {
-                explicit = explicit.description(hint.clone());
-            }
-            if semantic_dismiss {
+                    })
+                    .actions([SemanticActionKind::Activate, SemanticActionKind::Dismiss]);
                 let dismiss = dismiss.unwrap_or_else(|| Rc::new(|| {}));
-                explicit =
-                    explicit.actions([SemanticActionKind::Activate, SemanticActionKind::Dismiss]);
                 veil = veil
-                    .semantics(explicit)
                     .with_semantic_callback(SemanticActionKind::Activate, dismiss.clone())
                     .with_semantic_callback(SemanticActionKind::Dismiss, dismiss);
-                if let Some(insets) = &self.clip_details_notifier {
-                    veil = veil.with_semantic_bounds_insets(insets.clone());
-                }
-            } else {
-                veil = veil.semantics(explicit);
             }
-            if semantic_dismiss && self.after_route_content {
+            veil = veil.semantics(explicit);
+            if let Some(hint) = &self.semantics_on_tap_hint {
+                veil = veil.with_custom_semantic_actions(vec![
+                    crate::semantics::CustomActionBinding {
+                        action: incular_semantics::CustomSemanticsAction::overriding_action(
+                            SemanticActionKind::Activate,
+                            hint.clone(),
+                        ),
+                        callback: None,
+                    },
+                ]);
+            }
+            if let Some(insets) = &self.clip_details_notifier {
+                veil = veil.with_semantic_bounds_insets(insets.clone());
+            }
+            if self.after_route_content {
                 veil = veil.with_navigation_barrier_after_content();
             }
         }
