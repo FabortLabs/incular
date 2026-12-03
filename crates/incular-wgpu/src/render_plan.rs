@@ -956,6 +956,98 @@ pub(crate) fn path_instance(
     }
 }
 
+/// A single butt-capped line can keep its original tessellation and be
+/// projected without first rasterizing its edges. Compound outlines keep
+/// the offscreen path: their resolved triangle boundaries are not a
+/// rectangle and need different antialiasing data.
+#[cfg(not(incular_d3d11))]
+pub(crate) fn projective_solid_stroke_instance(
+    path: &Path,
+    stroke: Stroke,
+    color: Color,
+    matrix: incular_core::Matrix4,
+    scale: f32,
+    surface: [f32; 2],
+) -> Option<GpuPathInstance> {
+    use kurbo::PathEl;
+
+    if !stroke.width.is_finite()
+        || stroke.width <= 0.
+        || !scale.is_finite()
+        || scale <= 0.
+        || stroke.cap != incular_painting::LineCap::Butt
+    {
+        return None;
+    }
+    let [PathEl::MoveTo(start), PathEl::LineTo(end)] = path.bez_path().elements() else {
+        return None;
+    };
+    let delta = *end - *start;
+    let length = delta.hypot();
+    if !length.is_finite() || length <= 0. {
+        return None;
+    }
+    let (ux, uy) = (delta.x / length, delta.y / length);
+    let [a, b, _, wx, c, d, _, wy, _, _, _, _, tx, ty, _, w0] = *matrix.columns();
+    let coeffs = [a, b, c, d, tx, ty, wx, wy, w0];
+    if !coeffs.into_iter().all(|n| n.is_finite() && (n as f32).is_finite()) {
+        return None;
+    }
+    let w_at = |x: f64, y: f64| wx * x + wy * y + w0;
+    let bounds = path.bounds()?;
+    let outset = f64::from(stroke.width) / 2.;
+    for x in [f64::from(bounds.origin.x) - outset, f64::from(bounds.origin.x + bounds.size.width) + outset] {
+        for y in [f64::from(bounds.origin.y) - outset, f64::from(bounds.origin.y + bounds.size.height) + outset] {
+            let w = w_at(x, y);
+            if !w.is_finite() || w <= 0.125 {
+                return None;
+            }
+            // Keep subpixel coverage representable after conversion to f32.
+            let limit = 1_000_000. * w / f64::from(scale);
+            if (a * x + c * y + tx).abs() > limit || (b * x + d * y + ty).abs() > limit {
+                return None;
+            }
+        }
+    }
+    let mut ends = [[0.; 2]; 2];
+    for (index, point) in [start, end].into_iter().enumerate() {
+        let w = w_at(point.x, point.y);
+        let px = (a * point.x + c * point.y + tx) / w;
+        let py = (b * point.x + d * point.y + ty) / w;
+        ends[index] = [px, py];
+        let (ja, jb, jc, jd) = ((a - wx * px) / w, (b - wx * py) / w,
+                                (c - wy * px) / w, (d - wy * py) / w);
+        let tangent = (ja * ux + jc * uy).hypot(jb * ux + jd * uy);
+        let normal = (-ja * uy + jc * ux).hypot(-jb * uy + jd * ux);
+        let determinant = (ja * jd - jb * jc).abs();
+        let width = f64::from(stroke.width) * f64::from(scale) * determinant / tangent;
+        // Thin or near-singular projections preserve the existing raster path.
+        if !width.is_finite() || width < 1. || determinant < 0.125 * tangent * normal {
+            return None;
+        }
+    }
+    let projected_length = (ends[1][0] - ends[0][0]).hypot(ends[1][1] - ends[0][1]) * f64::from(scale);
+    if !projected_length.is_finite() || projected_length < 1. {
+        return None;
+    }
+
+    let scaled = |n: f64| (n * f64::from(scale)) as f32;
+    let affine = [a, b, c, d].map(scaled);
+    let translation = [scaled(tx), scaled(ty), wx as f32, wy as f32];
+    if !affine.into_iter().chain(translation).all(f32::is_finite) {
+        return None;
+    }
+    Some(GpuPathInstance {
+        affine,
+        translation,
+        surface: [surface[0], surface[1], w0 as f32, 0.],
+        color: incular_painting::working_rgba(color),
+        gradient: [ux as f32, uy as f32, 0., 0.],
+        options: [0., -1., 0., 0.],
+        gradient_ext: [0.; 4],
+    })
+}
+
 pub(crate) fn physical_affine(transform: Transform, scale: f32) -> ([f32; 4], [f32; 4]) {
     let [a, b, c, d, e, f] = transform.to_kurbo().as_coeffs();
     (

@@ -59,9 +59,9 @@ pub(crate) struct GpuRRectInstance {
 pub(crate) struct GpuPathInstance {
     /// Physical-space affine linear matrix `[a, b, c, d]`.
     pub(crate) affine: [f32; 4],
-    /// Physical-space affine translation `[e, f]`.
+    /// Physical-space translation `[e, f]`; `zw` hold homogeneous W coefficients for a projected stroke.
     pub(crate) translation: [f32; 4],
-    /// Target width/height; w is the translated sweep sample scale, or zero.
+    /// Target width/height; z is W's constant term for projection, w is the sweep sample scale.
     pub(crate) surface: [f32; 4],
     pub(crate) color: [f32; 4],
     pub(crate) gradient: [f32; 4],

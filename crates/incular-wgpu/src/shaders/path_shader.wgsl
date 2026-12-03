@@ -1,7 +1,7 @@
 
 // Per-instance values are passed flat; only `local` and `coverage` vary
 // across the mesh.
-struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f32>, @location(1) @interpolate(flat) color: vec4<f32>, @location(2) @interpolate(flat) gradient: vec4<f32>, @location(3) @interpolate(flat) options: vec4<f32>, @location(4) @interpolate(flat) gradient_ext: vec4<f32>, @location(5) coverage: f32, @location(6) @interpolate(flat) device_mapping: vec3<f32> };
+struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f32>, @location(1) @interpolate(flat) color: vec4<f32>, @location(2) @interpolate(flat) gradient: vec4<f32>, @location(3) @interpolate(flat) options: vec4<f32>, @location(4) @interpolate(flat) gradient_ext: vec4<f32>, @location(5) @interpolate(linear) coverage: f32, @location(6) @interpolate(flat) device_mapping: vec3<f32> };
 @group(0) @binding(0) var gradient_lut: texture_2d<f32>;
 @group(0) @binding(1) var gradient_sampler: sampler;
 @vertex fn vs_main(@location(0) local: vec2<f32>, @location(1) affine: vec4<f32>, @location(2) translation: vec4<f32>, @location(3) surface: vec4<f32>, @location(4) color: vec4<f32>, @location(5) gradient: vec4<f32>, @location(6) options: vec4<f32>, @location(7) gradient_ext: vec4<f32>, @location(8) extrude: vec2<f32>, @location(9) coverage: f32) -> Out {
@@ -12,12 +12,35 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
   let reach = vec2<f32>(affine.x * extrude.x + affine.z * extrude.y, affine.y * extrude.x + affine.w * extrude.y);
   // Hairline fringes are built in device space before being cached locally.
   let scale = select(sqrt(max(abs(affine.x * affine.w - affine.y * affine.z), 1e-12)), 1., options.y != 0.);
-  let physical = vec2<f32>(
+  let numerator = vec2<f32>(
     affine.x * local.x + affine.z * local.y + translation.x,
     affine.y * local.x + affine.w * local.y + translation.y,
-  ) + reach * (0.5 / scale);
+  );
+  var physical = numerator + reach * (0.5 / scale);
+  var w = 1.;
+  if options.y < 0. {
+    w = dot(translation.zw, local) + surface.z;
+    let center = numerator / w;
+    // Use the local Jacobian rather than scaling a rasterized source fringe.
+    let dx = (affine.xy - center * translation.z) / w;
+    let dy = (affine.zw - center * translation.w) / w;
+    let tangent = gradient.xy;
+    let normal = vec2<f32>(-tangent.y, tangent.x);
+    let projected_tangent = dx * tangent.x + dy * tangent.y;
+    let projected_normal = dx * normal.x + dy * normal.y;
+    let orientation = sign(dx.x * dy.y - dx.y * dy.x);
+    let cap_normal = orientation * normalize(vec2<f32>(projected_normal.y, -projected_normal.x));
+    let edge_normal = orientation * normalize(vec2<f32>(-projected_tangent.y, projected_tangent.x));
+    let cap_shift = 0.5 * dot(extrude, tangent);
+    let edge_shift = 0.5 * dot(extrude, normal);
+    let determinant = cap_normal.x * edge_normal.y - cap_normal.y * edge_normal.x;
+    physical = center + vec2<f32>(
+      edge_normal.y * cap_shift - cap_normal.y * edge_shift,
+      cap_normal.x * edge_shift - edge_normal.x * cap_shift,
+    ) / determinant;
+  }
   out.coverage = coverage;
-  out.position = vec4<f32>(physical.x / surface.x * 2. - 1., 1. - physical.y / surface.y * 2., 0., 1.);
+  out.position = vec4<f32>((physical.x / surface.x * 2. - 1.) * w, (1. - physical.y / surface.y * 2.) * w, 0., w);
   out.color = color;
   out.local = local;
   out.gradient = gradient;

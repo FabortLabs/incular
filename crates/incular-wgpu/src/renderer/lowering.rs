@@ -1123,6 +1123,13 @@ impl WgpuRenderer {
                         self.counters.projective_affine_direct_passes += 1;
                         continue;
                     }
+                    #[cfg(not(incular_d3d11))]
+                    if matrix.affine_xy_plane().is_none()
+                        && self.lower_projective_stroke(source_commands, **matrix, scale, translation, clip, batches)
+                    {
+                        self.counters.projective_stroke_direct_passes += 1;
+                        continue;
+                    }
                     let Some(source) = self.lower_source_group(LayerGroup {
                         commands: source_commands,
                         scale,
@@ -1719,6 +1726,64 @@ impl WgpuRenderer {
             batches.push(DrawBatch::StencilRRect { clip, instance, increment: false });
         }
         Ok(())
+    }
+
+    /// Bypass the offscreen texture only for one supported primitive.
+    /// A compound paint or nested effect keeps ordinary group semantics.
+    #[cfg(not(incular_d3d11))]
+    fn lower_projective_stroke(
+        &mut self,
+        commands: &[PaintCommand],
+        projection: incular_core::Matrix4,
+        scale: f32,
+        translation: Offset,
+        clip: ClipState,
+        batches: &mut Vec<DrawBatch>,
+    ) -> bool {
+        use incular_core::Matrix4;
+
+        let origin = self.target_origin;
+        let mut transform = Transform::translation(translation + origin);
+        let mut transforms = Vec::new();
+        let mut path = None;
+        for command in commands {
+            match command {
+                PaintCommand::PushTransform { transform: local } => {
+                    transforms.push(transform);
+                    transform = transform.then(*local);
+                }
+                PaintCommand::PopTransform => {
+                    let Some(previous) = transforms.pop() else { return false };
+                    transform = previous;
+                }
+                PaintCommand::StrokePath { path: shape, brush: Brush::Solid(color), stroke }
+                    if path.is_none() => {
+                    path = Some((shape, *color, *stroke, transform));
+                }
+                PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
+                _ => return false,
+            }
+        }
+        if !transforms.is_empty() {
+            return false;
+        }
+        let Some((path, color, stroke, transform)) = path else { return false };
+        let matrix = Matrix4::translation(-f64::from(origin.x), -f64::from(origin.y), 0.)
+            .multiply(projection)
+            .multiply(Matrix4::from_affine(transform));
+        let Some(instance) = projective_solid_stroke_instance(
+            path, stroke, color, matrix, scale,
+            [self.target_width as f32, self.target_height as f32],
+        ) else { return false };
+        let Some(kind) = stroke_mesh_kind(stroke, PathPlacement { transform, scale }) else {
+            return false;
+        };
+        let key = PathMeshKey { path: path.id(), kind };
+        if !self.ensure_path_mesh(key, path) {
+            return false;
+        }
+        batches.push(DrawBatch::Path { clip, key, gradient: None, instance });
+        true
     }
 
     pub(super) fn lower_source_group(

@@ -235,3 +235,128 @@ fn an_effectful_affine_piece_preserves_its_nested_isolation() {
     assert_eq!(pixel(&raster, 16, 16), [255, 0, 0, 128]);
     assert_eq!(pixel(&raster, 26, 16), [0; 4]);
 }
+
+#[test]
+fn a_single_perspective_stroke_reports_its_destination_edge_coverage() {
+    use incular_rendering::{Brush, Path, Stroke};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for perspective stroke readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |w, h| Rect::from_origin_size(Offset::ZERO, Size::new(w, h));
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let perspective = 0.018;
+    let dx = 6.;
+    let dy = 9.25;
+    let matrix = Matrix4::from_columns([
+        1.,
+        0.,
+        0.,
+        0.,
+        dx * perspective,
+        1. + dy * perspective,
+        0.,
+        perspective,
+        0.,
+        0.,
+        1.,
+        0.,
+        dx,
+        dy,
+        0.,
+        1.,
+    ]);
+    let mut path = Path::builder();
+    path.move_to(Offset::new(0., 20.))
+        .line_to(Offset::new(60., 20.));
+    let path = Arc::new(path.build());
+    let scene_bounds = rect(64., 48.);
+    let projection = tree.create_projective_transform(matrix);
+    let commands = |fallback: bool, width: f32| {
+        let mut list = DisplayList::new();
+        if fallback {
+            // Transparent paint makes this a compound group without
+            // changing the pixels of the legacy offscreen source.
+            list.push(PaintCommand::Rect {
+                rect: rect(1., 1.),
+                color: Color::TRANSPARENT,
+            });
+        }
+        list.push(PaintCommand::StrokePath {
+            path: path.clone(),
+            brush: Brush::Solid(Color::BLACK),
+            stroke: Stroke {
+                width,
+                ..Stroke::default()
+            },
+        });
+        list
+    };
+    let source_bounds = rect(60., 40.);
+    let picture = tree.create_picture(commands(true, 2.), source_bounds);
+    tree.set_children(root, vec![projection]);
+    tree.set_children(projection, vec![picture]);
+    tree.set_root(root);
+    let capture = |tree: &mut LayerTree, renderer: &mut WgpuRenderer, bounds| {
+        let image = tree
+            .record_offset_layer_for_image(root, bounds, 1.)
+            .unwrap();
+        renderer.capture_layer_image(&image).unwrap()
+    };
+    let before = renderer.counters().projective_stroke_direct_passes;
+    let offscreen = capture(&mut tree, &mut renderer, scene_bounds);
+    assert_eq!(renderer.counters().projective_stroke_direct_passes, before);
+    tree.update_picture(picture, commands(false, 2.), source_bounds);
+    let direct = capture(&mut tree, &mut renderer, scene_bounds);
+    assert_eq!(
+        renderer.counters().projective_stroke_direct_passes,
+        before + 1
+    );
+
+    let origin = Offset::new(12., 15.);
+    let crop = capture(
+        &mut tree,
+        &mut renderer,
+        Rect::from_origin_size(origin, Size::new(36., 24.)),
+    );
+    let rows =
+        |frame| [21, 22, 23, 24, 25, 26].map(|y| [20, 30, 40].map(|x| pixel(frame, x, y)[3]));
+    let direct_samples = rows(&direct);
+    assert!(
+        direct_samples
+            .iter()
+            .all(|row| row.iter().all(|value| *value == row[0]))
+    );
+    for y in 21..=26 {
+        for x in [20, 30, 40] {
+            assert_eq!(pixel(&crop, x - 12, y - 15), pixel(&direct, x, y));
+        }
+    }
+    // Values from projected_stroke_coverage_test.dart on pinned Flutter.
+    let reference = [0, 0, 128, 128, 0, 0].map(|alpha| [alpha; 3]);
+    let alpha_error = |actual: [[u8; 3]; 6]| -> u32 {
+        actual
+            .into_iter()
+            .flatten()
+            .zip(reference.into_iter().flatten())
+            .map(|(actual, pinned)| u32::from(actual.abs_diff(pinned)))
+            .sum()
+    };
+    let offscreen_samples = rows(&offscreen);
+    eprintln!("projected stroke alpha: direct {direct_samples:?}, offscreen {offscreen_samples:?}");
+    assert!(alpha_error(direct_samples) < alpha_error(offscreen_samples));
+
+    // A stroke that projects below one device pixel keeps the previous
+    // coverage path rather than inverting the projected inner AA fringe.
+    let count = renderer.counters().projective_stroke_direct_passes;
+    tree.update_picture(picture, commands(false, 0.75), source_bounds);
+    let thin = capture(&mut tree, &mut renderer, scene_bounds);
+    assert_eq!(renderer.counters().projective_stroke_direct_passes, count);
+    assert!(rows(&thin).iter().flatten().any(|alpha| *alpha > 0));
+}

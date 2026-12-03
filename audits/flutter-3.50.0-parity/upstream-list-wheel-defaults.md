@@ -458,3 +458,30 @@ drop from 42,630 to 32,584. The genuinely projective curved image
 is unchanged at 69,514. Six focused WGPU tests passed, including
 actual wheel touch and magnifier seam checks. Both original PNG
 comparisons remain open; no fuzzy threshold turns them green.
+
+### A single projected stroke
+
+A minimal pinned Flutter probe draws one opaque 2 px horizontal
+stroke through a perspective transform. The two nonempty output rows
+have alpha 128 and 128. Native Vulkan WGPU's offscreen texture path
+produces 172 and 121 in the same rows. Projecting the stroke mesh
+directly and computing its fringe in destination space gives 143 and
+128, cutting the per-column absolute alpha error from 51 to 15.
+A cropped capture is identical at the matching pixels.
+
+The direct path reuses the retained stroke mesh, avoids allocating
+a source texture, and only accepts an isolated solid butt-capped
+line. Thin lines, compound shapes, and nested effects keep the old
+path. A broader experimental pass made some compound wheel edges
+more opaque and erased six originally opaque pixels, so it was not
+kept. Four focused required WGPU tests and the pinned authored
+probe passed.
+
+The two unchanged wheel captures were replayed after these changes.
+Both continue through the fallback for their compound placeholder
+strokes; their exact pixels are unchanged from this recheck's
+baseline. Of the drawn union, 33,275/47,994 magnified pixels and
+70,849/91,023 curved pixels differ; 32,671 and 68,989 respectively
+differ by more than one premultiplied 8-bit unit. Extents agree and
+neither capture has a wholly missing or extra opaque pixel. The
+strict comparison remains red; neither upstream case is newly paired.

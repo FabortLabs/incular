@@ -50,6 +50,7 @@ fn mounted_wheel_capture_replays_the_two_original_image_fixtures() {
             .unwrap();
         assert_eq!(controller.offset(), offset);
         let boundary = runtime.tree().element_with_key(&key).unwrap();
+        let direct_before = renderer.counters().projective_stroke_direct_passes;
         let captured = renderer
             .capture_layer_image(
                 &runtime
@@ -59,6 +60,10 @@ fn mounted_wheel_capture_replays_the_two_original_image_fixtures() {
             )
             .unwrap();
         assert_eq!((captured.width, captured.height), (800, 600));
+        eprintln!(
+            "{file}: {} directly projected stroke groups",
+            renderer.counters().projective_stroke_direct_passes - direct_before,
+        );
         image::save_buffer(
             dir.join(file),
             &captured.rgba8,

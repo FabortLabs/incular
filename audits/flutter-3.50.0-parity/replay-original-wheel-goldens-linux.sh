@@ -21,7 +21,7 @@ done
 )
 cd "$root"
 export INCULAR_WHEEL_CAPTURE_DIR="$scratch" INCULAR_WGPU_REQUIRE_GPU=1 WGPU_BACKEND=vulkan
-nice -n 12 cargo test --locked --offline -j1 -p incular-parity-harness   --test projective_wheel_original_images -- --test-threads=1
+nice -n 12 cargo test --locked --offline -j1 -p incular-parity-harness   --test projective_wheel_original_images -- --nocapture --test-threads=1
 printf 'Captured Flutter and WGPU PNGs: %s\n' "$scratch"
 python3 - "$scratch" <<'PYTHON'
 import sys
