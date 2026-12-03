@@ -82,7 +82,7 @@ struct MergedSemanticSummary {
     focus_block: AccessibilityFocusBlockType,
     custom_actions: Vec<CustomSemanticsActionId>,
     has_custom_callback: bool,
-    standard_actions: u16,
+    standard_actions: u32,
     enabled: Option<bool>,
     checked: Option<CheckedState>,
     selected: Option<bool>,
@@ -122,17 +122,19 @@ const MERGEABLE_SEMANTIC_ACTIONS: [SemanticActionKind; 11] = [
 // Explicit MergeSemantics may borrow these application-supplied handlers.
 // This neither broadens automatic action-fragment merging nor promotes a
 // text editor's implicit clipboard capabilities.
-const MERGED_BOUND_ACTIONS: [SemanticActionKind; 5] = [
+const MERGED_BOUND_ACTIONS: [SemanticActionKind; 7] = [
     SemanticActionKind::Expand,
     SemanticActionKind::Collapse,
     SemanticActionKind::Copy,
     SemanticActionKind::Cut,
     SemanticActionKind::Paste,
+    SemanticActionKind::DidGainAccessibilityFocus,
+    SemanticActionKind::DidLoseAccessibilityFocus,
 ];
 const _: () =
-    assert!(MERGEABLE_SEMANTIC_ACTIONS.len() + MERGED_BOUND_ACTIONS.len() <= u16::BITS as usize);
+    assert!(MERGEABLE_SEMANTIC_ACTIONS.len() + MERGED_BOUND_ACTIONS.len() <= u32::BITS as usize);
 
-fn merged_standard_actions(mask: u16) -> impl Iterator<Item = SemanticActionKind> {
+fn merged_standard_actions(mask: u32) -> impl Iterator<Item = SemanticActionKind> {
     MERGEABLE_SEMANTIC_ACTIONS
         .into_iter()
         .chain(MERGED_BOUND_ACTIONS)
@@ -2064,7 +2066,7 @@ impl WidgetTree {
             // A gesture that owns the node has already advertised its own
             // actions. A Focus owner is borrowing its descendant's actions.
             if gesture != element && !self.pointer_actions_blocked(gesture) {
-                merged.standard_actions |= actions;
+                merged.standard_actions |= u32::from(actions);
             }
         }
         if let Some(node) = focus_annotation {
@@ -2181,7 +2183,7 @@ impl WidgetTree {
                     );
                 }
                 if !self.pointer_actions_blocked(child) {
-                    merged.standard_actions |= mask;
+                    merged.standard_actions |= u32::from(mask);
                 }
             }
         }
@@ -2439,7 +2441,9 @@ impl WidgetTree {
             if focus_action {
                 state.blocked_user_actions.add(SemanticActionKind::Focus);
             }
-            for kind in merged_standard_actions(merged.standard_actions) {
+            for kind in merged_standard_actions(merged.standard_actions)
+                .filter(|kind| !kind.is_accessibility_focus_notification())
+            {
                 state.blocked_user_actions.add(kind);
             }
             if merged.has_custom_callback {
@@ -2449,6 +2453,13 @@ impl WidgetTree {
                 action.is_accessibility_focus_notification()
                     && entry.widget.semantic_properties().callbacks.supports(*action)
             });
+            for kind in merged_standard_actions(merged.standard_actions)
+                .filter(|kind| kind.is_accessibility_focus_notification())
+            {
+                if !actions.contains(&kind) {
+                    actions.push(kind);
+                }
+            }
             state.custom_actions = Box::default();
             state.implicit_show_on_screen = false;
         } else {
@@ -3848,12 +3859,17 @@ impl WidgetTree {
                 .and_then(|node| node.state.text_direction);
         }
         let callbacks = &entry.widget.semantic_properties().callbacks;
-        if (!callbacks.custom.is_empty() || !callbacks.bound.is_empty())
-            && !self.pointer_actions_blocked(element)
-        {
-            merged.add_custom_actions(callbacks);
+        if !callbacks.custom.is_empty() || !callbacks.bound.is_empty() {
+            let blocked = self.pointer_actions_blocked(element);
+            if !blocked {
+                merged.add_custom_actions(callbacks);
+            }
             for (bit, kind) in MERGED_BOUND_ACTIONS.into_iter().enumerate() {
-                if callbacks.supports(kind) {
+                // Focus notifications are platform lifecycle events, not
+                // user actions such as activation or clipboard requests.
+                if (!blocked || kind.is_accessibility_focus_notification())
+                    && callbacks.supports(kind)
+                {
                     merged.standard_actions |= 1 << (MERGEABLE_SEMANTIC_ACTIONS.len() + bit);
                 }
             }
@@ -4051,9 +4067,11 @@ impl WidgetTree {
         if !MERGED_BOUND_ACTIONS.contains(&action) {
             return None;
         }
-        self.find_merged_callback(element, &|properties| {
-            properties.callbacks.bound_callback(action)
-        })
+        self.find_merged_callback(
+            element,
+            action.is_accessibility_focus_notification(),
+            &|properties| properties.callbacks.bound_callback(action),
+        )
     }
 
     pub(super) fn merged_slider_action_callback(
@@ -4064,7 +4082,7 @@ impl WidgetTree {
         if !MERGED_SLIDER_ACTIONS.contains(&action) {
             return None;
         }
-        self.find_merged_callback(element, &|properties| {
+        self.find_merged_callback(element, false, &|properties| {
             let explicit = properties.explicit.as_ref()?;
             (explicit.role == SemanticRole::Slider)
                 .then(|| properties.callbacks.callback(action))
@@ -4078,19 +4096,21 @@ impl WidgetTree {
     fn find_merged_callback<T>(
         &self,
         element: ElementId,
+        allow_blocked: bool,
         callback: &impl Fn(&SemanticProperties) -> Option<T>,
     ) -> Option<T> {
         let entry = self.elements.get(element.0)?;
         if !absorbs_descendant_semantics(entry) {
             return None;
         }
-        self.find_callback_in_merged_children(element, entry, callback)
+        self.find_callback_in_merged_children(element, entry, allow_blocked, callback)
     }
 
     fn find_callback_in_merged_children<T>(
         &self,
         element: ElementId,
         entry: &Element,
+        allow_blocked: bool,
         callback: &impl Fn(&SemanticProperties) -> Option<T>,
     ) -> Option<T> {
         let children = match self.child_configuration_routes.delegate(element) {
@@ -4105,12 +4125,13 @@ impl WidgetTree {
                 if !self.can_contribute_merged_semantics(entry)
                     || self.child_configuration_routes.omitted(child)
                     || properties.merge_inline_paragraph
-                    || self.pointer_actions_blocked(child)
+                    || (!allow_blocked && self.pointer_actions_blocked(child))
                 {
                     return None;
                 }
-                callback(properties)
-                    .or_else(|| self.find_callback_in_merged_children(child, entry, callback))
+                callback(properties).or_else(|| {
+                    self.find_callback_in_merged_children(child, entry, allow_blocked, callback)
+                })
             })
         })
     }

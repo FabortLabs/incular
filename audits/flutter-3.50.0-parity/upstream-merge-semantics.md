@@ -86,3 +86,19 @@ same visible descendants used for publication. The explicit
 merge does not add keyboard fallback actions of its own. The
 authored reference and 51 focused native merge and action tests
 passed, with no new original registration credit.
+
+## Screen-reader focus lifecycle notifications
+
+The pinned authored test sends accessibility focus gain and loss to
+the merged node itself. Both callbacks go to the current descendant
+without changing keyboard focus or the public semantic node ID.
+Replacing only the callbacks uses the new handlers. Blocking user
+actions on the descendant leaves these platform lifecycle events
+available; removing the callbacks retires both actions.
+
+Incular previously omitted the two actions from the merged node.
+It now advertises and resolves only explicitly bound lifecycle
+callbacks through the same visible descendant route. This does not
+grant tap, clipboard, or other blocked user actions. The reference
+probe and 24 focused native dispatch, merge, and focus checks passed.
+The authored case adds no upstream registrations.

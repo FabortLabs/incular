@@ -851,6 +851,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Screen-reader focus gain and loss reach live handlers inside
+  MergeSemantics without moving keyboard focus.
+
 - `Text.rich` and raw `RichText` keep distinct widget identity. Swapping
   them replaces local inline child state but preserves global keys.
 

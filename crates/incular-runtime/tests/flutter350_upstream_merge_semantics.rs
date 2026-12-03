@@ -389,3 +389,82 @@ fn merged_slider_announces_and_changes_the_live_range_value() {
     }
     assert_eq!(level.get(), 40);
 }
+
+#[test]
+fn merged_screen_reader_focus_notifies_the_current_descendant() {
+    use incular_widgets::SizedBox;
+    use std::cell::RefCell;
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let scene = |version, registered, blocked| {
+        let mut control = Semantics::new(SizedBox::from_size(Size::new(25., 20.)))
+            .label("control")
+            .block_user_actions(blocked);
+        if registered {
+            let gain = calls.clone();
+            let lose = calls.clone();
+            control = control
+                .on_did_gain_accessibility_focus(move || gain.borrow_mut().push((version, "gain")))
+                .on_did_lose_accessibility_focus(move || lose.borrow_mut().push((version, "lose")));
+        }
+        let label = Semantics::new(SizedBox::from_size(Size::new(25., 20.))).label("group");
+        directional(MergeSemantics::new(Row::new([
+            Widget::from(label),
+            Widget::from(control),
+        ])))
+    };
+    let mut runtime = Runtime::new(scene(1, true, false)).unwrap();
+    frame(&mut runtime);
+    let id = runtime.tree().semantics().root().unwrap();
+    let root = runtime.tree().root().unwrap();
+    let revision = runtime.tree().semantics().revision();
+    for (version, registered, blocked) in [
+        (1, true, false),
+        (2, true, false),
+        (3, true, true),
+        (4, false, false),
+    ] {
+        if version > 1 {
+            runtime
+                .schedule_update(root, scene(version, registered, blocked))
+                .unwrap();
+            frame(&mut runtime);
+        }
+        let tree = runtime.tree().semantics();
+        assert_eq!(tree.roots(), &[id]);
+        if version == 2 {
+            assert_eq!(tree.revision(), revision);
+        }
+        let node = tree.node(id).unwrap();
+        assert_eq!(node.label.as_deref(), Some("group\ncontrol"));
+        assert!(!node.state.focused);
+        for action in [
+            SemanticAction::DidGainAccessibilityFocus,
+            SemanticAction::DidLoseAccessibilityFocus,
+        ] {
+            assert_eq!(
+                runtime
+                    .tree()
+                    .semantics()
+                    .node(id)
+                    .unwrap()
+                    .actions
+                    .contains(&action.kind()),
+                registered
+            );
+            assert_eq!(runtime.dispatch_semantic_action(id, action), registered);
+            assert!(!runtime.tree().semantics().node(id).unwrap().state.focused);
+        }
+    }
+    assert_eq!(
+        *calls.borrow(),
+        [
+            (1, "gain"),
+            (1, "lose"),
+            (2, "gain"),
+            (2, "lose"),
+            (3, "gain"),
+            (3, "lose")
+        ]
+    );
+}
