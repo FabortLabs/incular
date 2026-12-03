@@ -67,7 +67,7 @@ natively and in a page.
   first primary-canvas render settles. Deferred initial renders and retriable
   surface skips do not trigger it.
 - The first window's title is the document title, and it takes keyboard
-  focus at launch. Canvases set `touch-action: none` so touches reach gesture
+  focus at launch without scrolling the page that contains it. Canvases set `touch-action: none` so touches reach gesture
   recognizers instead of panning or zooming the page, and file drops on them
   are refused instead of navigating away.
 - Keyboard: browser shortcuts (F5, F11, F12, Ctrl/Cmd+R, Ctrl/Cmd+L, page zoom

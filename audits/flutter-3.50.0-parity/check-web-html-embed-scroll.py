@@ -57,10 +57,22 @@ def check(browser, url):
             "window.saved.getBoundingClientRect().y - window.canvas.getBoundingClientRect().y",
         ) == 150
 
-        # Initial keyboard focus can scroll the canvas into view. Reset
-        # the outer page to a known position before measuring scroll deltas.
-        frame.evaluate(browser, session, "window.scroller.scrollTop = 0")
-        frame.animation_turns(browser, session, 5)
+        # Startup transfers keyboard focus without scrolling the enclosing page.
+        assert frame.evaluate(browser, session, "document.activeElement === window.canvas")
+        frame.evaluate(
+            browser, session,
+            "window.canvas.addEventListener('keydown', e => window.canvasKey = e.key, {once:true})",
+        )
+        for kind in ("keyDown", "keyUp"):
+            browser.call(
+                "Input.dispatchKeyEvent",
+                {"type": kind, "key": "a", "code": "KeyA",
+                 "windowsVirtualKeyCode": 65, "nativeVirtualKeyCode": 65},
+                session=session,
+            )
+        frame.wait_for(browser, session, "window.canvasKey === 'a'")
+        outer_offset = frame.evaluate(browser, session, "window.scroller.scrollTop")
+        assert outer_offset == 0, f"canvas startup moved outer scrollTop to {outer_offset}"
         assert frame.evaluate(browser, session, "window.canvas.getBoundingClientRect().y") == 100
         assert frame.evaluate(browser, session, "window.saved.getBoundingClientRect().y") == 250
 

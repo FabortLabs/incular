@@ -140,3 +140,13 @@ farther hides the same connected node, and returning restores it
 without another creation callback. The semantic overlay follows the
 canvas's same page-space movement. The scene still uses wgpu WebGPU.
 This authored host check adds no original registration credit.
+
+## Initial keyboard focus without page scrolling
+
+An embedded canvas still receives keyboard input immediately. In the
+live Chromium page, it is the active element and a real KeyA event
+arrives at it before any click. The former Winit focus call moved the
+enclosing scroller from 0 to 70 px during startup. The browser adapter
+now focuses the canvas with preventScroll, preserving the enclosing
+scroll offset while the same key still reaches the app. This authored
+host regression does not add an upstream registration.

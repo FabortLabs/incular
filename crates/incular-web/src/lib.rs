@@ -248,7 +248,13 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         if index == 0 {
             // The page sizes the first window; a requested size would pin
             // the canvas with inline CSS and stop it following its host.
-            let mut attributes = attributes;
+            // Winit's active flag calls focus() before window_created.
+            // Defer focus to our browser hook when we own the canvas.
+            let mut attributes = if self.primary_canvas.is_some() {
+                attributes.with_active(false)
+            } else {
+                attributes
+            };
             attributes.inner_size = None;
             attributes.min_inner_size = None;
             attributes.max_inner_size = None;
@@ -303,13 +309,19 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
     fn window_created(&self, window: &winit::window::Window, title: &str) {
         use winit::platform::web::WindowExtWebSys as _;
 
-        if let Some(canvas) = window.canvas() {
-            semantics::register(window.id(), canvas);
+        let canvas = window.canvas();
+        if let Some(canvas) = &canvas {
+            semantics::register(window.id(), canvas.clone());
         }
         if self.is_primary(window) {
             set_document_title(title);
-            // Keyboard input reaches the application without a first click.
-            window.focus_window();
+            // Keyboard input reaches the app without a first click, but
+            // focusing a canvas inside a page must not move that page.
+            let options = web_sys::FocusOptions::new();
+            options.set_prevent_scroll(true);
+            if canvas.is_none_or(|canvas| canvas.focus_with_options(&options).is_err()) {
+                window.focus_window();
+            }
         }
     }
 
