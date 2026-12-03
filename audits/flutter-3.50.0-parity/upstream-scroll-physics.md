@@ -38,9 +38,14 @@ travel. Incular keeps the same mounted position attachment when
 updating physics; Flutter replaces its distinct ScrollPosition for
 both changes. The rows are paired mismatches, not passes.
 
-Flutter's :538 Dart covariant-parent case ran on the reference. The
-Rust value type currently has no subtype parent graph to exercise
-that path, so the native counterpart remains open.
+The unchanged :538 Dart covariant-parent case passed. An authored
+reference and a mounted native test also replace the parent under
+the same list and controller. Before replacement a real drag clamps
+at the end. The replacement preserves the offset and extent but now
+inherits ambient bounce, so the same held drag moves past that end.
+Flutter replaces its ScrollPosition; native keeps the attachment
+and has no covariant Dart subtype dispatch. This is a paired typed
+difference. All nine focused native position tests passed.
 
 ## Composed policies and shorthand behavior
 

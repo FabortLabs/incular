@@ -419,3 +419,61 @@ fn release_after_a_real_touch_drag_uses_the_composed_parent_factory() {
         tree.verify_invariants().unwrap();
     }
 }
+
+#[test]
+fn replacing_a_mounted_physics_parent_changes_live_drag_boundaries_without_resetting_pixels() {
+    use incular_widgets::ScrollConfiguration;
+
+    let controller = ScrollController::new();
+    let scene = |parent| {
+        ScrollConfiguration::new(configured_list(
+            &controller,
+            ScrollPhysics::ALWAYS_SCROLLABLE.apply_to(parent),
+        ))
+        .physics(ScrollPhysics::BOUNCING)
+    };
+    let (mut tree, root) = mount(scene(ScrollPhysics::CLAMPING));
+    let attachment = controller.attachment_id().unwrap();
+    let end = controller.max_offset();
+    let drag = |tree: &mut WidgetTree, pointer| {
+        assert!(controller.jump_to(end - 5.));
+        layout(tree);
+        let start = Instant::now();
+        let send = |tree: &mut WidgetTree, phase, y, millis| {
+            tree.dispatch_pointer_gesture_in_window(
+                0,
+                1,
+                PointerDeviceKind::Touch,
+                PointerEvent {
+                    phase,
+                    pointer,
+                    position: Offset::new(400., y),
+                    time: start + Duration::from_millis(millis),
+                },
+            );
+        };
+        send(tree, PointerPhase::Down, 340., 0);
+        for (index, y) in [310., 280., 250.].into_iter().enumerate() {
+            send(tree, PointerPhase::Move, y, (index as u64 + 1) * 80);
+            layout(tree);
+        }
+        let held = controller.offset();
+        send(tree, PointerPhase::Up, 250., 500);
+        layout(tree);
+        held
+    };
+    assert_eq!(drag(&mut tree, 61), end);
+    assert_eq!(controller.offset(), end);
+
+    tree.update(
+        root,
+        Directionality::new(TextDirection::Ltr, scene(ScrollPhysics::ALWAYS_SCROLLABLE)).into(),
+    )
+    .unwrap();
+    layout(&mut tree);
+    assert_eq!(controller.offset(), end);
+    assert_eq!(controller.max_offset(), end);
+    assert_eq!(controller.attachment_id(), Some(attachment));
+    assert!(drag(&mut tree, 62) > end);
+    tree.verify_invariants().unwrap();
+}
