@@ -48,6 +48,71 @@ mod paint_phase_tests {
     }
 
     #[test]
+    fn reentry_of_a_dirty_retained_child_does_not_reuse_its_old_picture() {
+        use crate::{RepaintBoundary, Row};
+
+        let mut tree = WidgetTree::new();
+        let directory = std::env::temp_dir().join(format!(
+            "incular-reentrant-paint-child-{}",
+            std::process::id()
+        ));
+        tree.set_recursion_report_directory(&directory);
+        let red = Color::rgba(190, 20, 30, 255);
+        let blue = Color::rgba(30, 60, 190, 255);
+        let target = |color| Widget::box_(Size::new(30., 20.), color).with_key("target");
+        let left = RepaintBoundary::new(target(Color::WHITE));
+        let right = RepaintBoundary::new(Widget::box_(Size::new(20., 20.), blue));
+        tree.mount(
+            Row::new([Widget::from(left), right.into()])
+                .text_direction(TextDirection::Ltr)
+                .into(),
+        )
+        .unwrap();
+        let viewport = Constraints::tight(Size::new(100., 40.));
+        tree.layout(viewport).unwrap();
+        let initial = tree.paint();
+        let element = tree.element_with_key(&"target".into()).unwrap();
+        let render = tree.render_id(element).unwrap();
+        let painted = |list: &DisplayList| {
+            list.commands()
+                .iter()
+                .filter_map(|command| match command {
+                    PaintCommand::Rect { color, .. } => Some(*color),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(painted(&initial), [Color::WHITE, blue]);
+
+        tree.update(element, target(red)).unwrap();
+        tree.layout(viewport).unwrap();
+        let constraints = tree
+            .render_live(render, "test painter is still mounted")
+            .constraints;
+        let failure = catch_unwind(AssertUnwindSafe(|| {
+            let _active = tree.guard_render(FramePhase::Paint, render, constraints);
+            let _ = tree.paint();
+        }));
+        assert!(failure.is_err());
+        let report = tree.last_recursion_report().expect("structured report");
+        assert_eq!(report.phase, FramePhase::Paint);
+        assert!(report.reentered);
+        assert!(
+            report
+                .repeated_node
+                .contains(&format!("RenderObjectId({:?})", render.0))
+        );
+        assert!(!report.backtrace.is_empty());
+
+        let corrected = tree.paint();
+        assert_eq!(painted(&corrected), [red, blue]);
+        assert_eq!(tree.render_id(element), Some(render));
+        assert_eq!(painted(&tree.paint()), [red, blue]);
+        tree.verify_invariants().unwrap();
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
     fn a_retained_boundary_paints_without_an_external_compositing_bits_step() {
         let mut tree = WidgetTree::new();
         tree.mount(

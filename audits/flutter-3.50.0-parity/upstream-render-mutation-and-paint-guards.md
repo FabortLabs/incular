@@ -5,7 +5,7 @@ Four focused native checks passed.
 
 | Original | Native result |
 | --- | --- |
-| `paint_error_test.dart:17` | Partial. Reentering the production paint path with the same live retained render ID already active produces a structured Paint recursion report with the constraints, repeated node and actual backtrace. After unwinding, the same tree paints the expected rectangle. Flutter's error console uses different report formatting. |
+| `paint_error_test.dart:17` | Paired mismatch. Reentering the production paint path with the same live retained render ID already active produces a structured Paint recursion report with the constraints, repeated node and actual backtrace. After unwinding, the same tree paints the expected rectangle. Flutter's error console uses different report formatting. |
 | `paint_error_test.dart:67` | Partial mismatch. A native retained repaint boundary paints the correct scene without an external compositing-bit call; explicitly updating compositor state leaves those commands unchanged. Native code has no user-settable Flutter compositing-dirty bit and does not throw the Dart assertion. |
 | `mutations_test.dart:40` | Paired mismatch. Keyed children move and keep their live render IDs. Flutter reenters the child layout method but skips the actual child layout work on equal constraints; the native Inspector measures actual work and has no Dart-style overridable layout entry. A cross-axis size change reruns both children on both backends. |
 | `mutations_test.dart:101` | Paired mismatch. Both reject a layout request on a disposed render object. The focused native test drives the actual layout-dirty method with the retired render ID after reusing its arena slot. The structured invariant panic identifies the exact old generation; the replacement stays clean and receives no layout. A request on the live generation still performs one layout. The native error is an internal retained-identity failure, not Flutter's public disposed-object `FlutterError`. A separate public boundary test covers paint invalidation of a retired element. |
@@ -52,4 +52,26 @@ both retain the original render ID.
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe keyed_child_actual_layout_counts_test.dart
 cargo test --locked --offline -j1 -p incular-widgets --features devtools \
   --test flutter350_render_mutation_boundaries --test devtools -- --test-threads=1
+```
+
+
+## Reentry of a dirty picture below a repaint boundary
+
+The unchanged :17 and an authored nested pinned probe both passed.
+Flutter reports the reentrant child, then captures the corrected red
+picture next to the unchanged blue sibling. The old white picture is
+gone and the area beyond both remains clear.
+
+The native test drives the real paint path while the exact dirty render
+is already active. Its structured report identifies that render and
+includes a backtrace. The next successful paint keeps the same render
+identity, produces red alongside the original blue, and never restores
+the old white picture. A further clean paint stays corrected. This
+compares Flutter's error and pixel recovery with the native paint guard
+and recorded commands, not exact Dart console wording.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream rendering/paint_error_test.dart 'reentrant paint error'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe nested_paint_reentry_recovery_test.dart
+cargo test --locked --offline -j1 -p incular-widgets --features devtools --lib paint_phase_tests -- --test-threads=1
 ```

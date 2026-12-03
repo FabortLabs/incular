@@ -6814,7 +6814,7 @@ packages/flutter/test/rendering/layers_test.dart	429	mutating PerformanceOverlay
 packages/flutter/test/rendering/layers_test.dart	593	Layer.dispose disposes the engineLayer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/rendering/layers_test.dart	603	Layer.engineLayer (set) disposes the engineLayer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/rendering/layers_test.dart	630	LayerHandle disposes the layer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
-packages/flutter/test/rendering/paint_error_test.dart	17	reentrant paint error	partial-match	upstream-render-mutation-and-paint-guards.md
+packages/flutter/test/rendering/paint_error_test.dart	17	reentrant paint error	paired-mismatch	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/paint_error_test.dart	67	needsCompositingBitsUpdate paint error	partial-mismatch	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	40	moving children	paired-mismatch	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	101	on disposed render objects	paired-mismatch	upstream-render-mutation-and-paint-guards.md
