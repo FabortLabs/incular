@@ -345,7 +345,8 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
         .enable_all()
         .build()
         .unwrap();
-    let server = runtime.block_on(prepared.serve()).unwrap();
+    let mut server = runtime.block_on(prepared.serve_reloadable()).unwrap();
+    let entry = server.url().clone();
     let check_browser = |build: &PreparedPreviewWebHost, url: &str, red: u8| {
         let output = Command::new("python3")
             .env("PYTHONDONTWRITEBYTECODE", "1")
@@ -380,9 +381,9 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
     assert_eq!(recovered.preview_count(), 2);
     assert!(scaffold.join("Cargo.lock").is_file());
     assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
-    let new_server = runtime.block_on(recovered.serve()).unwrap();
-    check_browser(&recovered, new_server.url().as_str(), 129);
-    runtime.block_on(new_server.close());
+    runtime.block_on(recovered.publish_to(&mut server)).unwrap();
+    assert_eq!(server.url(), &entry);
+    check_browser(&recovered, entry.as_str(), 129);
     runtime.block_on(server.close());
     assert!(!selected.join("target").exists());
     fs::remove_dir_all(selected.join("web")).unwrap();

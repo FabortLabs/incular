@@ -267,8 +267,18 @@ not invalidate the published snapshot.
 
 The host then regenerates the scaffold and its own lock offline from
 the same project. A changed card paints in a second compiled WebGPU
-bundle served from a fresh listener, while the original project
-lock stays byte-identical and the unselected project's card never
-appears. The recovered frame explicitly rejects the old card color.
-This is partial: the public CLI still lacks an in-place restart on the
-existing URL, and native does not implement the Dart tooling daemon.
+bundle published to the original listener. Navigating to the same
+entry URL shows the new frame and explicitly rejects the old card
+color. The original project lock stays byte-identical and the
+unselected project's card never appears.
+
+The reloadable host sends each navigation to one immutable generation
+directory. The entrypoint, relative JS and WASM requests stay on that
+generation even if a new bundle is published between requests. HTTP
+tests check failed replacement, simultaneous availability of the
+current and immediately previous generation, and retirement at the
+next publication. This mode requires relative bundle references in
+custom HTML. The original static-server mode is unchanged. This is
+still partial: the prepared-host API accepts a manual replacement,
+but the CLI does not yet trigger that rebuild or navigate an open tab,
+and Incular does not implement the Dart tooling daemon.

@@ -29,6 +29,21 @@ def check_response(port, route, expected_type, expected_body):
         connection.close()
 
 
+def bundle_directory(port):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        connection.request("HEAD", "/")
+        response = connection.getresponse()
+        if response.status == 200:
+            return "/"
+        assert response.status == 307, response.status
+        location = response.headers["Location"]
+        assert location.startswith("/.incular-preview/") and location.endswith("/"), location
+        return location
+    finally:
+        connection.close()
+
+
 def screenshot_after_ready(browser, url):
     target = browser.call("Target.createTarget", {"url": "about:blank"})["targetId"]
     session = browser.call(
@@ -70,8 +85,9 @@ def main():
     address = urlsplit(args.url)
     assert address.scheme == "http" and address.hostname == "127.0.0.1", args.url
     port = address.port
-    check_response(port, "/", "text/html", (args.web / "index.html").read_bytes())
-    check_response(port, "/app_bg.wasm", "application/wasm", (args.web / "app_bg.wasm").read_bytes())
+    directory = bundle_directory(port)
+    check_response(port, directory, "text/html", (args.web / "index.html").read_bytes())
+    check_response(port, directory + "app_bg.wasm", "application/wasm", (args.web / "app_bg.wasm").read_bytes())
     with smoke.Chrome(
         os.environ.get("CHROME_EXECUTABLE") or smoke.find_browser(),
         headed=False, software=True,

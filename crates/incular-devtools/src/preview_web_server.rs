@@ -9,7 +9,7 @@ use std::{
     io::{self, Read},
     net::{Ipv4Addr, SocketAddr},
     path::{Component, Path},
-    sync::Arc,
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
@@ -32,7 +32,51 @@ struct Asset {
     bytes: Vec<u8>,
 }
 
-type Assets = HashMap<String, Asset>;
+type Assets = HashMap<String, Arc<Asset>>;
+
+const GENERATION_PREFIX: &str = "/.incular-preview/";
+
+enum Publication {
+    Fixed(Assets),
+    Reloadable {
+        generation: u64,
+        current: Assets,
+        previous: Assets,
+    },
+}
+
+impl Publication {
+    fn reply(&self, path: &str, head: bool) -> Reply {
+        let (assets, path) = match self {
+            Self::Fixed(assets) => (assets, path),
+            Self::Reloadable {
+                generation,
+                current,
+                previous,
+            } => {
+                if path == "/" {
+                    return Reply::Redirect(format!("{GENERATION_PREFIX}{generation}/"));
+                }
+                let Some((version, remainder)) = path
+                    .strip_prefix(GENERATION_PREFIX)
+                    .and_then(|route| route.split_once('/'))
+                else {
+                    return Reply::NotFound(head);
+                };
+                let assets = match version.parse::<u64>() {
+                    Ok(version) if version == *generation => current,
+                    Ok(version) if version != 0 && version == generation - 1 => previous,
+                    _ => return Reply::NotFound(head),
+                };
+                (assets, &path[path.len() - remainder.len() - 1..])
+            }
+        };
+        let key = if path == "/" { "/index.html" } else { path };
+        assets.get(key).map_or(Reply::NotFound(head), |asset| {
+            Reply::Asset(asset.clone(), head)
+        })
+    }
+}
 
 /// A localhost-only server for a generated and built preview bundle.
 ///
@@ -41,6 +85,7 @@ type Assets = HashMap<String, Asset>;
 pub struct PreviewWebServer {
     url: Url,
     work: JoinHandle<()>,
+    publication: Arc<RwLock<Publication>>,
 }
 
 impl PreviewWebServer {
@@ -52,15 +97,67 @@ impl PreviewWebServer {
     /// Returns an I/O error for an invalid or oversized bundle, or a bind
     /// failure. Must be awaited inside a Tokio runtime with I/O enabled.
     pub async fn start(bundle: impl AsRef<Path>) -> io::Result<Self> {
-        let root = bundle.as_ref().to_owned();
-        let assets = tokio::task::spawn_blocking(move || load_assets(&root))
-            .await
-            .map_err(io::Error::other)??;
+        Self::listen(Publication::Fixed(snapshot(bundle.as_ref()).await?)).await
+    }
+
+    /// Serves a replaceable bundle at a stable loopback address. The
+    /// root redirects to a generation-qualified directory, so entrypoints
+    /// and their relative assets are fetched from the same build.
+    /// A custom entrypoint must use relative bundle URLs in this mode.
+    pub async fn start_reloadable(bundle: impl AsRef<Path>) -> io::Result<Self> {
+        let current = snapshot(bundle.as_ref()).await?;
+        Self::listen(Publication::Reloadable {
+            generation: 1,
+            current,
+            previous: Assets::new(),
+        })
+        .await
+    }
+
+    /// Publishes a complete replacement without reopening the listener.
+    /// A rejected bundle leaves the current generation unchanged. The
+    /// previous generation stays available until the next successful swap.
+    pub async fn replace_bundle(&mut self, bundle: impl AsRef<Path>) -> io::Result<()> {
+        if matches!(
+            *self.publication.read().expect("preview publication"),
+            Publication::Fixed(_)
+        ) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "preview listener is not reloadable",
+            ));
+        }
+        let replacement = snapshot(bundle.as_ref()).await?;
+        let mut publication = self.publication.write().expect("preview publication");
+        let Publication::Reloadable {
+            generation,
+            current,
+            previous,
+        } = &mut *publication
+        else {
+            unreachable!("reload mode cannot change while serving");
+        };
+        let next = generation
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("preview generation exhausted"))?;
+        let evicted = std::mem::replace(previous, std::mem::replace(current, replacement));
+        *generation = next;
+        drop(publication);
+        drop(evicted);
+        Ok(())
+    }
+
+    async fn listen(publication: Publication) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let address = listener.local_addr()?;
         let url = Url::parse(&format!("http://{address}/")).expect("loopback HTTP URL");
-        let work = tokio::spawn(serve(listener, address, Arc::new(assets)));
-        Ok(Self { url, work })
+        let publication = Arc::new(RwLock::new(publication));
+        let work = tokio::spawn(serve(listener, address, publication.clone()));
+        Ok(Self {
+            url,
+            work,
+            publication,
+        })
     }
 
     /// The ready server's URL. Serving readiness is not browser readiness.
@@ -84,6 +181,13 @@ impl Drop for PreviewWebServer {
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+async fn snapshot(root: &Path) -> io::Result<Assets> {
+    let root = root.to_owned();
+    tokio::task::spawn_blocking(move || load_assets(&root))
+        .await
+        .map_err(io::Error::other)?
 }
 
 fn load_assets(root: &Path) -> io::Result<Assets> {
@@ -151,10 +255,10 @@ fn load_assets(root: &Path) -> io::Result<Assets> {
             }
             assets.insert(
                 url.path().to_owned(),
-                Asset {
+                Arc::new(Asset {
                     mime: mime(&resolved),
                     bytes,
-                },
+                }),
             );
         }
     }
@@ -167,7 +271,7 @@ fn load_assets(root: &Path) -> io::Result<Assets> {
     Ok(assets)
 }
 
-async fn serve(listener: TcpListener, address: SocketAddr, assets: Arc<Assets>) {
+async fn serve(listener: TcpListener, address: SocketAddr, publication: Arc<RwLock<Publication>>) {
     let host = Arc::<str>::from(address.to_string());
     let mut connections = JoinSet::new();
     loop {
@@ -175,31 +279,38 @@ async fn serve(listener: TcpListener, address: SocketAddr, assets: Arc<Assets>) 
             _ = connections.join_next(), if !connections.is_empty() => {}
             accepted = listener.accept(), if connections.len() < MAX_CONNECTIONS => {
                 let Ok((stream, _)) = accepted else { break };
-                let assets = assets.clone();
+                let publication = publication.clone();
                 let host = host.clone();
                 connections.spawn(async move {
-                    let _ = serve_connection(stream, &host, &assets).await;
+                    let _ = serve_connection(stream, &host, &publication).await;
                 });
             }
         }
     }
 }
 
-enum Reply<'a> {
-    Asset(&'a Asset, bool),
+enum Reply {
+    Asset(Arc<Asset>, bool),
+    Redirect(String),
     BadRequest,
     NotFound(bool),
     MethodNotAllowed,
 }
 
-async fn serve_connection(mut stream: TcpStream, host: &str, assets: &Assets) -> io::Result<()> {
-    let response = tokio::time::timeout(HEADER_TIMEOUT, read_request(&mut stream, host, assets))
-        .await
-        .map_err(io::Error::other)??;
-    let (status, mime, body, head) = match response {
-        Reply::Asset(asset, head) => ("200 OK", asset.mime, asset.bytes.as_slice(), head),
+async fn serve_connection(
+    mut stream: TcpStream,
+    host: &str,
+    publication: &RwLock<Publication>,
+) -> io::Result<()> {
+    let response =
+        tokio::time::timeout(HEADER_TIMEOUT, read_request(&mut stream, host, publication))
+            .await
+            .map_err(io::Error::other)??;
+    let (status, mime, body, head) = match &response {
+        Reply::Asset(asset, head) => ("200 OK", asset.mime, asset.bytes.as_slice(), *head),
+        Reply::Redirect(_) => ("307 Temporary Redirect", "text/plain", &b""[..], true),
         Reply::BadRequest => ("400 Bad Request", "text/plain", &b"Bad Request"[..], false),
-        Reply::NotFound(head) => ("404 Not Found", "text/plain", &b"Not Found"[..], head),
+        Reply::NotFound(head) => ("404 Not Found", "text/plain", &b"Not Found"[..], *head),
         Reply::MethodNotAllowed => (
             "405 Method Not Allowed",
             "text/plain",
@@ -212,8 +323,12 @@ async fn serve_connection(mut stream: TcpStream, host: &str, assets: &Assets) ->
     } else {
         ""
     };
+    let location = match &response {
+        Reply::Redirect(path) => format!("Location: {path}\r\n"),
+        _ => String::new(),
+    };
     let headers = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n{allow}\
+        "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n{allow}{location}\
          Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
          Cross-Origin-Resource-Policy: same-origin\r\n\r\n",
         body.len(),
@@ -229,11 +344,11 @@ async fn serve_connection(mut stream: TcpStream, host: &str, assets: &Assets) ->
     .map_err(io::Error::other)?
 }
 
-async fn read_request<'a>(
+async fn read_request(
     stream: &mut TcpStream,
     host: &str,
-    assets: &'a Assets,
-) -> io::Result<Reply<'a>> {
+    publication: &RwLock<Publication>,
+) -> io::Result<Reply> {
     let mut input = [0; MAX_REQUEST];
     let mut used = 0;
     loop {
@@ -242,7 +357,7 @@ async fn read_request<'a>(
             return Ok(Reply::BadRequest);
         }
         used += read;
-        if let Some(reply) = parse_request(&input[..used], host, assets) {
+        if let Some(reply) = parse_request(&input[..used], host, publication) {
             return Ok(reply);
         }
         if used == MAX_REQUEST {
@@ -251,7 +366,7 @@ async fn read_request<'a>(
     }
 }
 
-fn parse_request<'a>(input: &[u8], host: &str, assets: &'a Assets) -> Option<Reply<'a>> {
+fn parse_request(input: &[u8], host: &str, publication: &RwLock<Publication>) -> Option<Reply> {
     let mut headers = [httparse::EMPTY_HEADER; 40];
     let mut request = httparse::Request::new(&mut headers);
     match request.parse(input) {
@@ -275,11 +390,11 @@ fn parse_request<'a>(input: &[u8], host: &str, assets: &'a Assets) -> Option<Rep
         _ => return Some(Reply::MethodNotAllowed),
     };
     let path = request.path?.split('?').next()?;
-    let key = if path == "/" { "/index.html" } else { path };
     Some(
-        assets
-            .get(key)
-            .map_or(Reply::NotFound(head), |asset| Reply::Asset(asset, head)),
+        publication
+            .read()
+            .expect("preview publication")
+            .reply(path, head),
     )
 }
 

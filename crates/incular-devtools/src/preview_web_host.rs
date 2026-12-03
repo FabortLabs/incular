@@ -144,4 +144,16 @@ impl PreparedPreviewWebHost {
     pub async fn serve(&self) -> io::Result<PreviewWebServer> {
         PreviewWebServer::start(self.bundle_path()).await
     }
+
+    /// Starts a gallery that accepts rebuilds at the same loopback URL.
+    /// Relative asset references remain tied to their original generation.
+    pub async fn serve_reloadable(&self) -> io::Result<PreviewWebServer> {
+        PreviewWebServer::start_reloadable(self.bundle_path()).await
+    }
+
+    /// Publishes this prepared build to a previously started reloadable
+    /// gallery. An unsuccessful replacement leaves that gallery unchanged.
+    pub async fn publish_to(&self, server: &mut PreviewWebServer) -> io::Result<()> {
+        server.replace_bundle(self.bundle_path()).await
+    }
 }

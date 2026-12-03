@@ -107,3 +107,83 @@ async fn rejects_an_asset_link_instead_of_publishing_its_target() {
     let error = PreviewWebServer::start(&bundle).await.err().unwrap();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
 }
+
+#[tokio::test]
+async fn reloadable_preview_keeps_a_stable_entry_url_and_isolates_bundle_generations() {
+    let temp = tempfile::tempdir().unwrap();
+    let make_bundle = |name: &str, html: &[u8], js: &[u8]| {
+        let path = temp.path().join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("index.html"), html).unwrap();
+        fs::write(path.join("app.js"), js).unwrap();
+        path
+    };
+    let first = make_bundle("first", b"first html", b"first js");
+    let second = make_bundle("second", b"second html", b"second js");
+    let third = make_bundle("third", b"third html", b"third js");
+    let rejected = temp.path().join("missing index");
+    fs::create_dir(&rejected).unwrap();
+
+    let mut server = PreviewWebServer::start_reloadable(&first).await.unwrap();
+    let entry = server.url().clone();
+    assert_eq!(entry.path(), "/");
+    let port = entry.port().unwrap();
+    let version = |header: &str| {
+        assert!(header.starts_with("HTTP/1.1 307 "), "{header}");
+        header
+            .lines()
+            .find_map(|line| line.strip_prefix("Location: "))
+            .unwrap()
+            .to_owned()
+    };
+    let (head, body) = request(port, "GET", "/", None).await;
+    assert!(body.is_empty());
+    let previous = version(&head);
+    assert_eq!(request(port, "GET", &previous, None).await.1, b"first html");
+    fs::remove_dir_all(first).unwrap();
+
+    assert_eq!(
+        server.replace_bundle(&rejected).await.unwrap_err().kind(),
+        std::io::ErrorKind::NotFound,
+    );
+    assert_eq!(version(&request(port, "GET", "/", None).await.0), previous);
+
+    server.replace_bundle(&second).await.unwrap();
+    assert_eq!(*server.url(), entry);
+    let current = version(&request(port, "HEAD", "/", None).await.0);
+    assert_ne!(previous, current);
+    assert_eq!(request(port, "GET", &current, None).await.1, b"second html");
+    assert_eq!(
+        request(port, "GET", &format!("{previous}app.js"), None)
+            .await
+            .1,
+        b"first js",
+    );
+    assert_eq!(
+        request(port, "GET", &format!("{current}app.js"), None)
+            .await
+            .1,
+        b"second js",
+    );
+    assert!(
+        request(port, "GET", "/app.js", None)
+            .await
+            .0
+            .starts_with("HTTP/1.1 404 ")
+    );
+
+    server.replace_bundle(&third).await.unwrap();
+    assert!(
+        request(port, "GET", &previous, None)
+            .await
+            .0
+            .starts_with("HTTP/1.1 404 ")
+    );
+    assert_eq!(
+        request(port, "GET", &format!("{current}app.js"), None)
+            .await
+            .1,
+        b"second js",
+    );
+    server.close().await;
+}
