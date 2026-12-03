@@ -1970,7 +1970,9 @@ impl SliverFixedExtentList {
         Self {
             item_count,
             item_extent: finite_non_negative(item_extent),
-            builder: LazyBoxBuilder::Required(Rc::new(move |i| builder(i).into())),
+            builder: LazyBoxBuilder::Required(Rc::new(
+                super::lazy_builders::recover_required_builder(false, builder),
+            )),
             unbounded: false,
             find_child_index: None,
             estimate_scroll_extent: None,
@@ -2048,7 +2050,10 @@ impl SliverVariedExtentList {
         Self {
             item_count,
             extent_builder: Rc::new(extent_builder),
-            item_builder: Rc::new(move |i| item_builder(i).into()),
+            item_builder: Rc::new(super::lazy_builders::recover_required_builder(
+                false,
+                item_builder,
+            )),
         }
     }
 
@@ -2071,7 +2076,10 @@ impl SliverVariedExtentList {
         SliverWithLayoutExtents {
             item_count,
             extents: Rc::new(extent_builder),
-            builder: Rc::new(move |index| item_builder(index).into()),
+            builder: Rc::new(super::lazy_builders::recover_required_builder(
+                false,
+                item_builder,
+            )),
         }
     }
 }
@@ -2160,7 +2168,9 @@ impl SliverPrototypeExtentList {
         Self {
             item_count,
             prototype_item: prototype_item.into(),
-            builder: LazyBoxBuilder::Required(Rc::new(move |i| builder(i).into())),
+            builder: LazyBoxBuilder::Required(Rc::new(
+                super::lazy_builders::recover_required_builder(false, builder),
+            )),
             unbounded: false,
             find_child_index: None,
         }

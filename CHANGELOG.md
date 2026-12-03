@@ -851,8 +851,9 @@ a version and date when publishing.
 
 ### Fixed
 
-- A failing child builder in a direct SliverGrid or SliverFillViewport
-  now paints an error in its own slot without blocking later children.
+- A failing child builder in a direct SliverGrid, SliverFillViewport, or
+  fixed, prototype, or varied-extent sliver list paints an error in its
+  own slot without blocking later children.
 
 - A slider inside MergeSemantics keeps its announced values and still
   responds to accessibility increase and decrease actions.

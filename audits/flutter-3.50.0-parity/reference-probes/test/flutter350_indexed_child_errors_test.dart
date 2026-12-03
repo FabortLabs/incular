@@ -160,4 +160,50 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final (name, row1, row2) in [
+    ('fixed', 40.0, 80.0),
+    ('prototype', 45.0, 90.0),
+    ('varied', 30.0, 90.0),
+  ]) {
+    testWidgets('Direct $name extent list reserves its failed row', (
+      tester,
+    ) async {
+      Widget? item(BuildContext context, int index) {
+        if (index == 1) {
+          throw StateError('direct sliver list failed');
+        }
+        return Text('Item $index');
+      }
+
+      final sliver = switch (name) {
+        'fixed' => SliverFixedExtentList.builder(
+          itemCount: 3,
+          itemExtent: 40,
+          itemBuilder: item,
+        ),
+        'prototype' => SliverPrototypeExtentList.builder(
+          itemCount: 3,
+          prototypeItem: const SizedBox.square(dimension: 45),
+          itemBuilder: item,
+        ),
+        _ => SliverVariedExtentList.builder(
+          itemCount: 3,
+          itemExtentBuilder: (index, _) =>
+              index < 3 ? [30.0, 60.0, 35.0][index] : null,
+          itemBuilder: item,
+        ),
+      };
+      await tester.pumpWidget(host(CustomScrollView(slivers: [sliver])));
+      expect(tester.takeException(), isA<StateError>());
+      final first = tester.getTopLeft(find.text('Item 0')).dy;
+      final error = find.byType(ErrorWidget);
+      expect(error, findsOneWidget);
+      expect(tester.getTopLeft(error).dy - first, row1);
+      expect(tester.getTopLeft(find.text('Item 2')).dy - first, row2);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Item 2'), findsOneWidget);
+    });
+  }
 }

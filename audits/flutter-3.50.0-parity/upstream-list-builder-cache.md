@@ -146,10 +146,14 @@ own physical slot. Native tests originally unwound from each callback,
 losing the frame. The list now contains application callback unwinds,
 reports them through the scoped framework error handler, and paints the
 existing ErrorWidget without dropping unaffected rows or confusing an
-error with a nullable end. The mounted tests see zero errors before
-failure, one report and one accessible error label after, and no repeat
-from the retained cache. Core coverage checks nested recovery scopes
-restore their predecessor on unwind.
+error with a nullable end. The mounted tests see no fallback before
+failure, one report and one painted ErrorWidget after, and no repeat
+from the retained cache. The two exact fixture assertions were updated
+after the default ErrorWidget switched to Flutter-style custom paint:
+an accessibility label is not part of the Flutter assertion and both
+label checks failed on the unchanged native baseline. When the callback
+recovers, normal rows return and the fallback disappears. Core coverage
+checks nested recovery scopes restore their predecessor on unwind.
 
 All 25 narrow tests passed, and the broader list suite retained the
 same 31 older failures. The boundary does not catch layout or
@@ -193,6 +197,20 @@ or high-level callbacks twice. Both direct native cases, the two earlier
 widget comparisons, six child-builder neighbors, and 13 runtime grid
 and viewport geometry checks passed. The four pinned probes are authored
 and add no upstream registration credit.
+
+### Required direct list callbacks reserve their failed row
+
+The pinned authored fixed, prototype and varied-extent lists report
+one failure and paint it at its original row. The next row remains at
+80, 90 and 90 pixels respectively. The four native entry points
+(fixed, prototype, varied, and varied with live layout dimensions) had
+all propagated the callback panic before layout could reach that row.
+They now use the shared required-child boundary without catching
+geometry callbacks or adding an extra source allocation. Neighboring
+rows keep their offsets; idle frames keep the fallback without another
+report. Seven authored Flutter cases and 31 focused Rust checks passed.
+The two original ListView cases also reran, but their coverage was
+already counted.
 
 ## Constructor validation
 

@@ -115,9 +115,10 @@ impl LazyBoxBuilder {
     /// around it. A panic occupies the original slot instead of ending it.
     pub(super) fn recover_child_errors(self, separated: bool) -> Self {
         match self {
-            Self::Required(build) => Self::Required(Rc::new(move |index| {
-                recover_child(index, separated, || build(index), |widget| widget)
-            })),
+            Self::Required(build) => Self::Required(Rc::new(recover_required_builder(
+                separated,
+                move |index| build(index),
+            ))),
             Self::Nullable(build) => Self::Nullable(Rc::new(move |index| {
                 recover_child(index, separated, || build(index), Some)
             })),
@@ -181,6 +182,13 @@ impl LazyBoxBuilder {
         }
         None
     }
+}
+
+pub(super) fn recover_required_builder<W: Into<Widget>>(
+    separated: bool,
+    build: impl Fn(usize) -> W,
+) -> impl Fn(usize) -> Widget {
+    move |index| recover_child(index, separated, || build(index).into(), |widget| widget)
 }
 
 pub(super) fn recover_child<T>(
