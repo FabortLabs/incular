@@ -1212,6 +1212,7 @@ pub(crate) fn glyph_instance(
 impl GpuImageInstance {
     pub(crate) fn with_image_sampling(mut self, sampling: ImageSampling, mip_lod: f32) -> Self {
         self.translation[2] = match sampling {
+            ImageSampling::Nearest => -1.,
             ImageSampling::MatrixCubic => 1.,
             ImageSampling::LinearMipmap => 2.,
             _ => 0.,

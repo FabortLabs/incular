@@ -170,9 +170,29 @@ Both the ordinary image path and the separate mirrored/nine-slice
 painter now record the antialiased repeat clip. Fully fitted single
 tiles still elide the redundant clip. Actual WGPU pixels match all
 seven pinned soft-edge samples, with the same green RGB and transparent
-pixels outside the strip. The non-AA tile has a separate, retained
-half-pixel tie difference: Flutter places the half-covered pixel on
-the high-coordinate side (0/64 at the two ends); native GPU triangle
-coverage selects the low-coordinate side (64/0). Both now apply the
-correct half-alpha outer clip on the covered side. This authored probe
-does not add an upstream registration.
+pixels outside the strip. At this stage the non-AA tile still had a separate half-pixel tie
+difference. Flutter placed the half-covered pixel on the high-coordinate
+side (0/64 at the two ends); native GPU triangle coverage selected the
+low-coordinate side (64/0). The follow-up below addresses that difference.
+This authored probe does not add an upstream registration.
+
+### Hard edges and source sampling resolve separate ties
+
+A second pinned probe draws a red-blue two-pixel image at 0.25, 0.5,
+and 0.75 device-pixel translations, on each coordinate axis. At the
+half-pixel tie Flutter covers the two higher-coordinate pixels.
+The original source transform still determines their colors: the
+midpoint gives red for nearest (the lower source texel), or
+[128, 0, 128] for linear interpolation. The nearer and farther
+quarter-pixel controls distinguish resampling from snapping the
+whole texture in lockstep with the covered rectangle.
+
+The native shader now snaps axis-aligned non-AA coverage in physical
+pixels, carries the unsnapped texture coordinates through the vertex
+adjustment, and resolves nearest midpoint ties explicitly. The two
+engines compare 60 sampled RGBA pixels, with a further native 2x
+device-ratio control. The repeated-strip non-AA and AA rows now both
+match the pinned probe, including its 0/64 clipped hard-edge pair.
+Rotated/sheared geometry and analytic AA are unchanged; their other
+cross-renderer differences remain separate. These are authored raster
+checks, not new upstream registrations.

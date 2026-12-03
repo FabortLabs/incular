@@ -349,10 +349,9 @@ fn translated_repeated_images_apply_the_soft_canvas_clip_at_both_outer_edges() {
             [0, 255, 0, alpha]
         }
     };
-    // Flutter uses the high-coordinate tile at an exact hard pixel-center
-    // tie, while native GPU rasterization currently uses the low one.
-    // In both cases the separate canvas clip halves that tile's alpha.
-    assert_eq!(rows[0], [0, 64, 128, 128, 128, 0, 0].map(color));
+    // A hard tile owns the high-coordinate pixel at an exact tie; the
+    // independently antialiased clip still halves that pixel's opacity.
+    assert_eq!(rows[0], [0, 0, 128, 128, 128, 64, 0].map(color));
     assert_eq!(rows[1], [0, 32, 128, 112, 128, 32, 0].map(color));
 }
 

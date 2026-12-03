@@ -20,7 +20,7 @@ struct Out {
     @location(5) uv: vec4<f32>,
 ) -> Out {
     var out: Out;
-    let options = u32(surface.w);
+    var options = u32(surface.w);
     var destination_uv = quad;
     var inverse = vec4<f32>(0.);
     if (options & 2u) != 0u {
@@ -42,8 +42,20 @@ struct Out {
         affine.x * local.x + affine.z * local.y + translation.x,
         affine.y * local.x + affine.w * local.y + translation.y,
     );
-    out.position = vec4<f32>(p.x / surface.x * 2. - 1., 1. - p.y / surface.y * 2., 0., 1.);
-    out.uv = uv.xy + quad * (uv.zw - uv.xy);
+    var coverage_point = p;
+    var sample_quad = quad;
+    if (options & 2u) == 0u && affine.y == 0. && affine.z == 0. {
+        let physical_size = vec2<f32>(affine.x, affine.w) * rect.zw;
+        if all(abs(physical_size) > vec2<f32>(0.)) {
+            // Round covered pixels without moving the texture mapping.
+            // In particular, an edge at x+.5 starts coverage at x+1.
+            coverage_point = floor(p + vec2<f32>(0.5));
+            sample_quad += (coverage_point - p) / physical_size;
+            options |= 4u;
+        }
+    }
+    out.position = vec4<f32>(coverage_point.x / surface.x * 2. - 1., 1. - coverage_point.y / surface.y * 2., 0., 1.);
+    out.uv = uv.xy + sample_quad * (uv.zw - uv.xy);
     out.opacity = 1. - surface.z;
     out.source_uv = uv;
     out.options = options;
@@ -194,6 +206,12 @@ fn draw_color(input: Out) -> vec4<f32> {
         color = mipmapped_image(uv, input.sampling.y);
     } else if input.sampling.x > 0.5 {
         color = cubic_image(uv);
+    } else if input.sampling.x < 0. && (input.options & 4u) != 0u {
+        let size = textureDimensions(image, 0);
+        // Match the axis-aligned hard sampler's lower texel at an exact
+        // midpoint, rather than inheriting a backend's nearest tie rule.
+        let nearest = vec2<i32>(ceil(uv * vec2<f32>(size))) - vec2<i32>(1);
+        color = textureLoad(image, clamp(nearest, vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1)), 0);
     } else {
         color = textureSampleLevel(image, image_sampler, uv, 0.);
     }

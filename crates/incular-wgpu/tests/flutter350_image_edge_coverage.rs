@@ -2,7 +2,7 @@
 
 use incular_core::{Offset, Rect, Size, Transform};
 use incular_image::ImageHandle;
-use incular_rendering::{Canvas, ImageSampling, LayerTree};
+use incular_rendering::{Canvas, DisplayList, ImageSampling, LayerTree};
 use incular_wgpu::{CapturedFrame, WgpuRenderer};
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -25,10 +25,20 @@ fn capture(
         ImageSampling::Linear,
         antialias,
     );
+    capture_picture(renderer, canvas.finish(), destination, transform, dpr)
+}
+
+fn capture_picture(
+    renderer: &mut WgpuRenderer,
+    list: DisplayList,
+    destination: Rect,
+    transform: Transform,
+    dpr: f64,
+) -> CapturedFrame {
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);
     let transformed = tree.create_transform(transform);
-    let picture = tree.create_picture(canvas.finish(), destination);
+    let picture = tree.create_picture(list, destination);
     tree.set_children(root, vec![transformed]);
     tree.set_children(transformed, vec![picture]);
     tree.set_root(root);
@@ -38,15 +48,21 @@ fn capture(
     renderer.capture_layer_image(&scene).unwrap()
 }
 
-#[test]
-fn coverage_follows_fractional_physical_pixels_without_an_extra_border() {
-    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
-        Ok(renderer) => renderer,
+fn renderer() -> Option<WgpuRenderer> {
+    match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => Some(renderer),
         Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
             eprintln!("No renderer for image-edge readback: {error}");
-            return;
+            None
         }
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    }
+}
+
+#[test]
+fn coverage_follows_fractional_physical_pixels_without_an_extra_border() {
+    let Some(mut renderer) = renderer() else {
+        return;
     };
     let image = ImageHandle::from_rgba8(1, 1, [0, 0, 255, 128]).unwrap();
     let destination = rect(2.25, 2.25, 2.5, 2.5);
@@ -87,5 +103,69 @@ fn coverage_follows_fractional_physical_pixels_without_an_extra_border() {
             }
         }
         assert_ne!(frame.rgba8, hard.rgba8);
+    }
+}
+
+#[test]
+fn axis_aligned_hard_edges_snap_the_coverage_but_not_the_image_samples() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let clear = [0, 0, 0, 0];
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let expected = [
+        [clear, red, blue, clear, clear],
+        [clear, red, [64, 0, 191, 255], clear, clear],
+        [clear, clear, red, blue, clear],
+        [clear, clear, [128, 0, 128, 255], blue, clear],
+        [clear, clear, red, blue, clear],
+        [clear, clear, [191, 0, 64, 255], blue, clear],
+    ];
+    for vertical in [false, true] {
+        let (w, h) = if vertical { (1, 2) } else { (2, 1) };
+        let source =
+            ImageHandle::from_rgba8(w, h, [255, 0, 0, 255, 0, 0, 255, 255].to_vec()).unwrap();
+        for dpr in [1., 2.] {
+            let unit = (1. / dpr) as f32;
+            let mut rows = Vec::new();
+            for shift in [0.25, 0.5, 0.75] {
+                for sampling in [ImageSampling::Nearest, ImageSampling::Linear] {
+                    let mut canvas = Canvas::default();
+                    let (x, y) = if vertical {
+                        (unit, 2. * unit)
+                    } else {
+                        (2. * unit, unit)
+                    };
+                    let destination = rect(x, y, w as f32 * unit, h as f32 * unit);
+                    canvas.image_with_edge_antialiasing(
+                        source.clone(),
+                        rect(0., 0., w as f32, h as f32),
+                        destination,
+                        sampling,
+                        false,
+                    );
+                    let shift = shift * unit;
+                    let offset = if vertical {
+                        Offset::new(0., shift)
+                    } else {
+                        Offset::new(shift, 0.)
+                    };
+                    let got = capture_picture(
+                        &mut renderer,
+                        canvas.finish(),
+                        destination,
+                        Transform::translation(offset),
+                        dpr,
+                    );
+                    rows.push([1, 2, 3, 4, 5].map(|pixel| {
+                        let (x, y) = if vertical { (1, pixel) } else { (pixel, 1) };
+                        let start = ((y * got.width + x) * 4) as usize;
+                        <[u8; 4]>::try_from(&got.rgba8[start..start + 4]).unwrap()
+                    }));
+                }
+            }
+            assert_eq!(rows, expected, "vertical={vertical}, dpr={dpr}");
+        }
     }
 }
