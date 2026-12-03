@@ -77,4 +77,50 @@ void main() {
       expect(taps, 2);
     },
   );
+
+  for (final (name, pinned, floating, top, tapCount) in [
+    ('pinned', true, false, 0.0, 2),
+    ('floating', false, true, -20.0, 1),
+    ('floating-pinned', true, true, 0.0, 2),
+  ]) {
+    testWidgets('A $name persistent header keeps a short child near the end', (
+      tester,
+    ) async {
+      final controller = ScrollController(initialScrollOffset: 190);
+      addTearDown(controller.dispose);
+      final headerKey = GlobalKey();
+      const bodyKey = ValueKey('body');
+      var taps = 0;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: CustomScrollView(
+            controller: controller,
+            slivers: [
+              SliverPersistentHeader(
+                delegate: ShortHeader(headerKey, () => taps++),
+                pinned: pinned,
+                floating: floating,
+              ),
+              const SliverToBoxAdapter(
+                child: SizedBox(key: bodyKey, height: 800),
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(controller.offset, 190);
+      expect(controller.position.maxScrollExtent, 400);
+      expect(
+        tester.getRect(find.byKey(headerKey)),
+        Rect.fromLTWH(0, top, 800, 30),
+      );
+      expect(tester.getTopLeft(find.byKey(bodyKey)).dy, 10);
+      await tester.tapAt(const Offset(10, 5));
+      await tester.tapAt(const Offset(10, 20));
+      await tester.tapAt(const Offset(10, 35));
+      expect(taps, tapCount);
+    });
+  }
 }

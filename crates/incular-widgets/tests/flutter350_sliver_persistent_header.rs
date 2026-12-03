@@ -211,7 +211,7 @@ fn accessibility_keeps_cached_header_but_marks_it_hidden() {
 fn an_overlong_drive_does_not_extend_the_floating_header_scroll_range() {
     let position = ScrollController::new();
     let floating =
-        SliverPersistentHeader::with_delegate(200., 200., |_, _| Text::new(HEADER_LABEL))
+        SliverPersistentHeader::with_delegate(200., 200., |_, _| fixed_header_content())
             .scroll_behavior(SliverHeaderScrollBehavior::Floating);
     let mut tree = mount(
         vec![block(1000.), Box::new(floating), block(1000.)],
@@ -254,7 +254,8 @@ fn real_wheel_signal_reveals_exactly_fifty_pixels_of_the_floating_header() {
     const ITEM_KEY: u64 = 384_000;
     let position = ScrollController::new();
     let floating = SliverPersistentHeader::with_delegate(56., 56., |_, _| {
-        Widget::from(Text::new("Test Title")).with_key(HEADER_KEY)
+        Widget::from(SizedBox::new().height(56.).child(Text::new("Test Title")))
+            .with_key(HEADER_KEY)
     })
     .scroll_behavior(SliverHeaderScrollBehavior::Floating);
     let rows = SliverFixedExtentList::builder(50., Some(30), |index| {
@@ -349,7 +350,7 @@ impl FloatingFixture {
         };
         let (leading, first) = observed(keyed_block(LEADING));
         let header = SliverPersistentHeader::with_delegate(min, 200., |_, _| {
-            Widget::from(Text::new(HEADER_LABEL)).with_key(HEADER_KEY)
+            fixed_header_content()
         })
         .scroll_behavior(SliverHeaderScrollBehavior::Floating);
         let (header, middle) = observed(header);
@@ -530,7 +531,7 @@ impl HeaderPair {
             let (sliver, observation) = if matches!(index, 1 | 2) {
                 observed(
                     SliverPersistentHeader::with_delegate(min, 200., move |_, _| {
-                        Widget::from(Text::new(HEADER_LABEL)).with_key(key.clone())
+                        fixed_header_content().with_key(key.clone())
                     })
                     .scroll_behavior(behavior),
                 )
@@ -778,7 +779,7 @@ fn mounted_pinned_header_replaces_the_show_on_screen_configuration() {
     let position = ScrollController::new();
     let scene = |max| {
         let header = SliverPersistentHeader::with_delegate(200., 200., |_, _| {
-            Widget::from(Text::new(HEADER_LABEL)).with_key(HEADER_KEY)
+            fixed_header_content()
         })
         .scroll_behavior(SliverHeaderScrollBehavior::Pinned)
         .show_on_screen_configuration(PersistentHeaderShowOnScreenConfiguration::new(
@@ -954,7 +955,7 @@ fn check_delegate_layout_timing(direct: bool) {
         let trace = trace.clone();
         move |shrink, overlaps| {
             trace.borrow_mut().push((shrink, overlaps));
-            Widget::from(SizedBox::shrink()).with_key(HEADER_KEY)
+            Widget::from(SizedBox::expand()).with_key(HEADER_KEY)
         }
     })
     .scroll_behavior(SliverHeaderScrollBehavior::Pinned);
@@ -1049,4 +1050,60 @@ fn a_scrolling_persistent_delegate_does_not_stretch_its_short_child() {
     assert_eq!(position.max_offset(), 400.);
     assert_eq!(tree.hit_test(Offset::new(10., 5.)), Some(render));
     assert_ne!(tree.hit_test(Offset::new(10., 15.)), Some(render));
+}
+
+fn check_other_persistent_delegate_short_child(
+    behavior: SliverHeaderScrollBehavior,
+    expected_y: f32,
+    overlaps_body: bool,
+) {
+    let position = ScrollController::new().with_initial_scroll_offset(190.);
+    let header = SliverPersistentHeader::with_delegate(80., 200., |_, _| {
+        Widget::box_(Size::new(800., 30.), Color::BLACK).with_key(HEADER_KEY)
+    })
+    .scroll_behavior(behavior);
+    let body = SliverToBoxAdapter::new(
+        Widget::box_(Size::new(800., 800.), Color::WHITE).with_key(BODY_KEY),
+    );
+    let mut tree = mount(
+        vec![Box::new(header), Box::new(body)],
+        &position,
+        ScrollPhysics::CLAMPING,
+    );
+    frame(&mut tree, Instant::now());
+    assert_eq!(position.offset(), 190.);
+    assert_eq!(position.max_offset(), 400.);
+    assert_eq!(bounds(&tree, &BODY_KEY).origin.y, 10.);
+    assert_eq!(
+        bounds(&tree, &HEADER_KEY),
+        Rect::from_origin_size(Offset::new(0., expected_y), Size::new(800., 30.)),
+    );
+    let render = tree
+        .render_id(tree.element_with_key(&HEADER_KEY).unwrap())
+        .unwrap();
+    assert_eq!(tree.hit_test(Offset::new(10., 5.)), Some(render));
+    assert_eq!(
+        tree.hit_test(Offset::new(10., 20.)) == Some(render),
+        overlaps_body
+    );
+    assert_ne!(tree.hit_test(Offset::new(10., 35.)), Some(render));
+}
+
+#[test]
+fn short_persistent_delegate_pinned_near_the_end() {
+    check_other_persistent_delegate_short_child(SliverHeaderScrollBehavior::Pinned, 0., true);
+}
+
+#[test]
+fn short_persistent_delegate_floating_near_the_end() {
+    check_other_persistent_delegate_short_child(SliverHeaderScrollBehavior::Floating, -20., false);
+}
+
+#[test]
+fn short_persistent_delegate_floating_pinned_near_the_end() {
+    check_other_persistent_delegate_short_child(
+        SliverHeaderScrollBehavior::FloatingPinned,
+        0.,
+        true,
+    );
 }

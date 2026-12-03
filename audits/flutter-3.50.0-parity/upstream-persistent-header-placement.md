@@ -125,6 +125,22 @@ in the fixtures, as the Flutter delegates do. All 17 focused persistent
 header checks passed. This comparison is authored and does not change
 coverage totals; it does not change pinned or floating child sizing.
 
+## Short children in pinned and floating headers
+
+The same authored comparison starts at 190 pixels with a 30-pixel
+child in three additional modes. The body remains at y=10 and the
+maximum scroll offset at 400. A plain floating header places the child
+at y=−20; pinned and floating-pinned headers place it at y=0 and accept
+the tap at y=20 above the body. None accepts a tap at y=35.
+
+All three native baselines stretched the child to 80 pixels. The
+plain floating header also shifted it to y=−70. The layout cap
+now preserves the measured child in these modes. A floating-pinned
+header still reserves its minimum paint extent separately from the
+child's actual hit region. This comparison does not exercise invalid
+geometry from an undersized pinned child at zero scroll. It adds
+no upstream registration credit.
+
 ## Open Dart diagnostics comparison
 
 The pinned :484 original passed. It replaces a live delegate getter
