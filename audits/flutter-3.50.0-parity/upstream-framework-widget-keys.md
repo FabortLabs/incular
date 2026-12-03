@@ -55,3 +55,18 @@ all four retained identity transitions pass. The same render
 diagnostic remains RenderFlex in each case. One authored Flutter
 case and 37 focused native widget/inspector/memory checks passed;
 this is not an additional upstream registration.
+
+### Expanded and tight Flexible
+
+An authored 800-pixel row gives its first child 700 pixels under
+Expanded and still gives it 700 under a tight Flexible, but switching
+the descriptor replaces the locally keyed child in Flutter. A subsequent
+fit change on the same Flexible preserves the child while shrinking
+it to 40 pixels and shifting its sibling to x=40.
+
+Incular previously retained the child on both changes. It now records
+the actual descriptor independently of the fit, recognizes each writer
+in an incompatible Stack parent-data error, and exposes Expanded's
+fixed tight fit as read-only. The three authored pinned cases and 27
+focused native identity, parent-data, inspector and memory checks
+passed. These authored comparisons do not add registration credit.

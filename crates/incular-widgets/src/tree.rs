@@ -1005,6 +1005,7 @@ pub enum RenderKind {
     Flexible {
         flex: u32,
         fit: incular_config::FlexFit,
+        is_expanded: bool,
     },
     ListBody {
         direction: AxisDirection,

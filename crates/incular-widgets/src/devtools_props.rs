@@ -209,13 +209,17 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             out.push(number("spacing", *spacing, 0., 200., 1.));
             out.push(prop("childCount", DebugValue::Uint(children.len() as u64)));
         }
-        WidgetKind::Flexible { flex, fit, .. } => {
+        WidgetKind::Flexible { flex, fit, is_expanded, .. } => {
             let mut factor = editable("flexFactor", DebugValue::Uint(u64::from(*flex)));
             factor.min = Some(0.);
             factor.max = Some(f64::from(u32::MAX));
             factor.step = Some(1.);
             out.push(factor);
-            out.push(choice("flexFit", format!("{fit:?}"), FLEX_FITS));
+            if *is_expanded {
+                out.push(prop("flexFit", DebugValue::Enum(format!("{fit:?}"))));
+            } else {
+                out.push(choice("flexFit", format!("{fit:?}"), FLEX_FITS));
+            }
         }
         WidgetKind::Wrap {
             axis,

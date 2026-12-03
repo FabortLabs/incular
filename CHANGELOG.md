@@ -851,6 +851,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- `Expanded` stays distinct from a tight `Flexible` for child lifetime
+  and parent-data diagnostics. The inspector no longer makes Expanded's
+  fixed fit editable.
+
 - `Row` and `Column` keep their own widget identity. A generic `Flex`
   can still change direction without replacing its children.
 

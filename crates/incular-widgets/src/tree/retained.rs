@@ -3256,7 +3256,7 @@ impl WidgetTree {
         loop {
             let element = self.elements.get(id.0)?;
             let render = self.renders.get(element.render.0)?;
-            if let RenderKind::Flexible { flex, fit } = render.object.kind() {
+            if let RenderKind::Flexible { flex, fit, .. } = render.object.kind() {
                 return Some((id, *flex, *fit));
             }
             if !self.forwards_container_parent_data(element.render) {

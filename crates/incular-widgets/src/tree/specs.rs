@@ -1070,6 +1070,7 @@ pub(crate) enum WidgetKind {
     Flexible {
         flex: u32,
         fit: incular_config::FlexFit,
+        is_expanded: bool,
         child: Widget,
     },
     ListBody {

@@ -347,8 +347,8 @@ impl std::fmt::Debug for WidgetKind {
                 .field("spacing", spacing)
                 .field("children", children)
                 .finish(),
-            Self::Flexible { flex, fit, child } => f
-                .debug_struct("Flexible")
+            Self::Flexible { flex, fit, is_expanded, child } => f
+                .debug_struct(if *is_expanded { "Expanded" } else { "Flexible" })
                 .field("flex", flex)
                 .field("fit", fit)
                 .field("child", child)
@@ -2012,14 +2012,16 @@ impl PartialEq for WidgetKind {
                 Self::Flexible {
                     flex: a,
                     fit: b,
+                    is_expanded: expanded_a,
                     child: c,
                 },
                 Self::Flexible {
                     flex: d,
                     fit: e,
+                    is_expanded: expanded_b,
                     child: f,
                 },
-            ) => a == d && b == e && c == f,
+            ) => a == d && b == e && c == f && expanded_a == expanded_b,
 
             (
                 Self::Stack {
@@ -2394,6 +2396,7 @@ pub(crate) enum WidgetType {
     Row,
     Column,
     Flexible,
+    Expanded,
     Wrap,
     ListBody,
     OverflowBar,
@@ -2502,6 +2505,7 @@ impl WidgetType {
             Self::Row => "Row",
             Self::Column => "Column",
             Self::Flexible => "Flexible",
+            Self::Expanded => "Expanded",
             Self::Wrap => "Wrap",
             Self::ListBody => "ListBody",
             Self::OverflowBar => "OverflowBar",
@@ -2920,8 +2924,8 @@ impl WidgetKind {
                 };
                 (widget_type, Layout, Many, ManyChildren(children))
             }
-            WidgetKind::Flexible { child, .. } => (
-                WidgetType::Flexible,
+            WidgetKind::Flexible { child, is_expanded, .. } => (
+                if *is_expanded { WidgetType::Expanded } else { WidgetType::Flexible },
                 Layout,
                 Single,
                 WidgetChildren::Single(child),

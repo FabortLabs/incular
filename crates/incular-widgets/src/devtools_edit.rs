@@ -277,7 +277,7 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
             },
             "crossAxisAlignment",
         ) => set(cross_axis_alignment, parse_cross_axis(enum_name(value)?)?),
-        (WidgetKind::Flexible { fit, .. }, "flexFit") => {
+        (WidgetKind::Flexible { fit, is_expanded: false, .. }, "flexFit") => {
             let next = match enum_name(value)? {
                 "Loose" => FlexFit::Loose,
                 "Tight" => FlexFit::Tight,

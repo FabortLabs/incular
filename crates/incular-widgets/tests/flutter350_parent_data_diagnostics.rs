@@ -126,3 +126,21 @@ fn the_same_parent_data_family_conflicts_even_when_one_writer_is_generated() {
         tree.verify_invariants().unwrap();
     }
 }
+
+#[test]
+fn tight_flexible_does_not_report_its_writer_as_expanded() {
+    use incular_config::FlexFit;
+    use incular_widgets::{Flexible, SizedBox};
+
+    for (widget, name) in [
+        (
+            Widget::from(Flexible::new(SizedBox::shrink()).fit(FlexFit::Tight)),
+            "Flexible",
+        ),
+        (Widget::from(Expanded::new(SizedBox::shrink())), "Expanded"),
+    ] {
+        let mut tree = WidgetTree::new();
+        let error = attempt(&mut tree, scene_stack(widget)).unwrap_err();
+        report(error, &[&format!("{name}(flex: 1)"), "FlexParentData", "StackParentData"]);
+    }
+}

@@ -86,3 +86,60 @@ fn fixed_flex_descriptors_replace_local_state_but_a_live_flex_can_turn() {
     }
     assert_eq!(descriptors, ["Row", "Column", "Flex", "Flex"]);
 }
+
+#[test]
+fn expanded_and_tight_flexible_share_size_but_not_local_child_lifetime() {
+    use incular_config::FlexFit;
+    use incular_widgets::{Expanded, Flexible};
+
+    let scene = |mode| -> Widget {
+        let cell = Widget::from(SizedBox::new().width(40.).height(20.)).with_key("local");
+        let wrapper: Widget = match mode {
+            0 => Expanded::new(cell).into(),
+            1 => Flexible::new(cell).fit(FlexFit::Tight).into(),
+            _ => Flexible::new(cell).fit(FlexFit::Loose).into(),
+        };
+        let row = Row::new([
+            wrapper.with_key("flex-slot"),
+            Widget::from(SizedBox::new().width(100.).height(20.)).with_key("neighbor"),
+        ]);
+        Directionality::new(TextDirection::Ltr, row).into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(0)).unwrap();
+    let mut local = None;
+    let mut names = Vec::new();
+    for (mode, width, remount) in [(0, 700., false), (1, 700., true), (2, 40., false)] {
+        if mode != 0 {
+            tree.update(root, scene(mode)).unwrap();
+        }
+        tree.layout(Constraints::tight(VIEW)).unwrap();
+        let id = tree.element_with_key(&"local".into()).unwrap();
+        let sibling = tree.element_with_key(&"neighbor".into()).unwrap();
+        let parent = tree.element_with_key(&"flex-slot".into()).unwrap();
+        assert_eq!(tree.element_bounds(id).unwrap().size, Size::new(width, 20.));
+        assert_eq!(tree.element_bounds(sibling).unwrap().origin.x, width);
+        if let Some(old) = local {
+            assert_eq!(old != id, remount);
+        }
+        local = Some(id);
+        names.push(tree.element_widget(parent).unwrap().debug_type_name());
+        #[cfg(feature = "devtools")]
+        {
+            let details = tree
+                .devtools_node_details(
+                    parent,
+                    tree.devtools_id_for_element(parent).unwrap(),
+                    incular_devtools_protocol::DevWindowId::new(1, 1),
+                )
+                .unwrap();
+            let fit = details
+                .properties
+                .iter()
+                .find(|property| property.name == "flexFit")
+                .unwrap();
+            assert_eq!(fit.editable, mode != 0);
+        }
+    }
+    assert_eq!(names, ["Expanded", "Flexible", "Flexible"]);
+}

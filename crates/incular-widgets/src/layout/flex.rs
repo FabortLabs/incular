@@ -11,7 +11,7 @@ use incular_config::{
 use incular_text::TextBaseline;
 use typed_builder::TypedBuilder;
 
-use crate::{SizedBox, Widget, WidgetKind, macros::widget_from_kind};
+use crate::{SizedBox, Widget, WidgetKind};
 
 #[track_caller]
 fn checked_flex_spacing(spacing: f32) -> f32 {
@@ -411,7 +411,16 @@ impl Flexible {
     }
 }
 
-widget_from_kind!(Flexible => Flexible { flex, fit, child });
+impl From<Flexible> for Widget {
+    fn from(value: Flexible) -> Self {
+        Widget::from_kind(WidgetKind::Flexible {
+            flex: value.flex,
+            fit: value.fit,
+            is_expanded: false,
+            child: value.child,
+        })
+    }
+}
 
 /// A tight flexible child occupying its proportional share of available flex space.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
@@ -455,6 +464,7 @@ impl From<Expanded> for Widget {
         Widget::from_kind(WidgetKind::Flexible {
             flex: value.flex,
             fit: FlexFit::Tight,
+            is_expanded: true,
             child: value.child,
         })
     }

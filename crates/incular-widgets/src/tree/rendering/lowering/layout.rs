@@ -184,9 +184,10 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
                 spacing: *spacing,
             },
         },
-        WidgetKind::Flexible { flex, fit, .. } => RenderKind::Flexible {
+        WidgetKind::Flexible { flex, fit, is_expanded, .. } => RenderKind::Flexible {
             flex: *flex,
             fit: *fit,
+            is_expanded: *is_expanded,
         },
         WidgetKind::ListBody { axis, reverse, .. } => {
             let direction = match axis {

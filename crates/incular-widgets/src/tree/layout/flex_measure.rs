@@ -63,7 +63,7 @@ impl WidgetTree {
     pub(super) fn flex_child_metadata(&self, mut id: RenderObjectId) -> (u32, FlexFit) {
         loop {
             let node = self.render_live(&id, "flex child must remain live");
-            if let RenderKind::Flexible { flex, fit } = node.object.kind() {
+            if let RenderKind::Flexible { flex, fit, .. } = node.object.kind() {
                 return (*flex, *fit);
             }
             if !self.forwards_container_parent_data(id) {
