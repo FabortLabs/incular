@@ -1,14 +1,16 @@
 use std::rc::Rc;
 
-use incular_platform::PlatformViewId;
-use incular_widgets::{
-    Directionality, PlatformViewHitTestBehavior, PlatformViewLink, PlatformViewSurface,
-    TextDirection, Widget,
-};
+use incular_widgets::{PlatformViewHitTestBehavior, PlatformViewId, Widget};
 use serde_json::Value;
+
+#[cfg(target_arch = "wasm32")]
+use incular_widgets::{Directionality, PlatformViewLink, PlatformViewSurface, TextDirection};
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsValue;
+#[cfg(target_arch = "wasm32")]
 use web_sys::HtmlElement;
 
+#[cfg(target_arch = "wasm32")]
 use crate::dom_views::{HTML_FACTORY_VIEW_TYPE, HTML_TAG_VIEW_TYPE, created_element};
 
 /// Registers a browser factory for [HtmlElementView::new].
@@ -16,6 +18,7 @@ use crate::dom_views::{HTML_FACTORY_VIEW_TYPE, HTML_TAG_VIEW_TYPE, created_eleme
 /// The factory receives the reserved view ID and optional JSON creation
 /// parameters. Return a new, detached element for each call. Registering
 /// the same view type twice returns false without replacing its factory.
+#[cfg(target_arch = "wasm32")]
 pub fn register_view_factory(
     view_type: impl Into<String>,
     factory: impl Fn(PlatformViewId, Option<&Value>) -> Result<HtmlElement, JsValue> + 'static,
@@ -34,12 +37,15 @@ enum HtmlViewSource {
 /// The widget reserves layout using the surrounding constraints. It does
 /// not paint into the WGPU surface. Browser hosts cannot interleave canvas
 /// draws above this element, and translucent DOM input is not supported.
+/// The descriptor is portable; mounting it outside a browser reports an
+/// unsupported-widget error without creating a platform view.
 #[derive(Clone)]
 pub struct HtmlElementView {
     source: HtmlViewSource,
     creation_params: Option<Value>,
     visible: bool,
     hit_test_behavior: PlatformViewHitTestBehavior,
+    #[cfg(target_arch = "wasm32")]
     on_element_created: Option<Rc<dyn Fn(HtmlElement)>>,
     on_platform_view_created: Option<Rc<dyn Fn(PlatformViewId)>>,
 }
@@ -63,6 +69,7 @@ impl HtmlElementView {
             creation_params: None,
             visible: true,
             hit_test_behavior: PlatformViewHitTestBehavior::Opaque,
+            #[cfg(target_arch = "wasm32")]
             on_element_created: None,
             on_platform_view_created: None,
         }
@@ -94,6 +101,7 @@ impl HtmlElementView {
 
     /// Receives the actual element before it is attached to the document.
     #[must_use]
+    #[cfg(target_arch = "wasm32")]
     pub fn on_element_created(mut self, callback: impl Fn(HtmlElement) + 'static) -> Self {
         self.on_element_created = Some(Rc::new(callback));
         self
@@ -107,6 +115,7 @@ impl HtmlElementView {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 impl From<HtmlElementView> for Widget {
     fn from(view: HtmlElementView) -> Self {
         let behavior = view.hit_test_behavior;
@@ -159,6 +168,35 @@ impl From<HtmlElementView> for Widget {
                     .into()
             },
         )
+        .into()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, thiserror::Error)]
+#[error("HtmlElementView is only available on the web")]
+struct UnsupportedHtmlElementView;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl From<HtmlElementView> for Widget {
+    fn from(view: HtmlElementView) -> Self {
+        use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+        use incular_widgets::{Builder, ErrorWidget};
+
+        let context = match view.source {
+            HtmlViewSource::Tag(tag) => format!("while building HtmlElementView for tag {tag:?}"),
+            HtmlViewSource::Registered(view_type) => {
+                format!("while building HtmlElementView for view type {view_type:?}")
+            }
+        };
+        Builder::new(move |_| {
+            let error = UnsupportedHtmlElementView;
+            let details = FlutterErrorDetails::from_error(&error)
+                .library("widgets library")
+                .context(ErrorDescription::new(context.clone()));
+            FlutterError::report_error(&details);
+            ErrorWidget::with_message(error.to_string()).into()
+        })
         .into()
     }
 }

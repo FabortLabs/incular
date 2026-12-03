@@ -827,6 +827,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- Shared source can construct an HtmlElementView on native targets.
+  Mounting it reports a browser-only widget error without sending a
+  platform view creation request.
+
 - Replacing the controller of a mounted SingleChildScrollView keeps its
   scroll position instead of jumping to the new controller's initial offset.
   An in-flight programmatic scroll or accepted touch drag continues when

@@ -52,6 +52,12 @@ natively and in a page.
 - Do not block or spawn threads: the page has one thread, and a blocked UI
   thread never sees its reply.
 
+`HtmlElementView` can be constructed in shared source on native builds
+that include the web crate. A native mount reports that HTML embedding
+requires the web and displays an error in that widget's slot. Browser
+factory registration and raw DOM element callbacks are available only
+on the browser target.
+
 ## Page integration
 
 - `run_application` (and `incular::run`) draws the first window into a canvas

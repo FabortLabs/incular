@@ -150,3 +150,22 @@ enclosing scroller from 0 to 70 px during startup. The browser adapter
 now focuses the canvas with preventScroll, preserving the enclosing
 scroll offset while the same key still reaches the app. This authored
 host regression does not add an upstream registration.
+
+
+## Native HTML-view fallback
+
+The exact pinned `widgets/platform_view_test.dart:4389` passed. A Flutter
+native app can construct the HTML view; building it reports an
+UnimplementedError. Incular formerly gated the entire descriptor out of
+native compilation. The native build now accepts the same registered
+descriptor. Construction and conversion are silent; mounting it reports
+one typed unsupported-widget diagnostic and keeps the error in the
+100 × 100 slot without changing the neighboring render. Neither mounting
+nor removing the unsupported widget sends platform-view commands or runs
+its creation callback. A second idle frame does not repeat the error.
+
+The native report is a Rust framework diagnostic, not a Dart
+UnimplementedError. APIs that receive real raw DOM elements remain
+browser-only. The unchanged pinned case and six focused native web-crate
+checks passed. The browser example also compiled for wasm32 without a
+GPU backend; the live WebGPU regression is a separate check.
