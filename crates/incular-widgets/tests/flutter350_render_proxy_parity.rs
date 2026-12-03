@@ -108,7 +108,7 @@ fn fitted_box_clip_matches_all_modes_for_a_200_square_within_a_100_square() {
 }
 
 #[test]
-fn physical_model_emits_one_shadow_only_for_positive_elevation() {
+fn physical_model_emits_ambient_and_spot_only_for_positive_elevation() {
     let scene = |elevation| {
         PhysicalModel::new(Color::rgba(255, 0, 255, 255), SizedBox::square(10.))
             .elevation(elevation)
@@ -117,20 +117,27 @@ fn physical_model_emits_one_shadow_only_for_positive_elevation() {
     let mut tree = WidgetTree::new();
     let root = tree.mount(scene(0.)).unwrap();
     let render = tree.render_id(root).unwrap();
-    for (elevation, count) in [(0., 0), (1., 1), (0., 0)] {
+    for elevation in [0., 1., 0.] {
         tree.update(root, scene(elevation)).unwrap();
         tree.layout(Constraints::loose(Size::new(800., 600.)))
             .unwrap();
         assert_eq!(tree.render_id(root), Some(render));
         let display = tree.paint();
-        assert_eq!(
-            display
-                .commands()
-                .iter()
-                .filter(|cmd| matches!(cmd, PaintCommand::PushDropShadow { .. }))
-                .count(),
-            count
-        );
+        let shadows: Vec<_> = display.commands().iter().filter_map(|cmd| match cmd {
+            PaintCommand::PushDropShadow { shadow, .. } => Some(shadow),
+            _ => None,
+        }).collect();
+        if elevation == 0. {
+            assert!(shadows.is_empty());
+        } else {
+            let [ambient, spot] = shadows.as_slice() else {
+                panic!("a physical shadow has two raster components: {shadows:?}");
+            };
+            assert_eq!((ambient.offset, spot.offset), (Offset::ZERO, Offset::new(0., 1.)));
+            assert_eq!((ambient.sigma_x, ambient.sigma_y), (0.22, 0.22));
+            assert_eq!((spot.sigma_x, spot.sigma_y), (800. / 600. / 2., 800. / 600. / 2.));
+            assert!(ambient.shadow_only && spot.shadow_only);
+        }
     }
 }
 

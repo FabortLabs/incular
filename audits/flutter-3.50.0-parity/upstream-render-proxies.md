@@ -18,9 +18,11 @@ native ports found three distinct issues.
   elevation went from zero to positive. A retained root rejected that
   update. The same retained proxy now stays active, but a completely
   transparent shadow is a compositor passthrough and adds neither an
-  effect command nor visual extent. The test counts zero, one, zero
-  shadow effects over retained updates; it does not claim matching the
-  Flutter ambient/spot shadow kernel.
+  effect command nor visual extent. Flutter emits one logical
+  `drawShadow` at positive elevation. Incular lowers it to separate
+  ambient and spot wgpu effects. The test now checks both passes'
+  offsets, blur and shadow-only masks, and verifies that neither
+  pass exists at zero. This does not claim matching the Flutter kernel.
 - Equivalent PhysicalShape geometry incurred repeated painting from a
   fresh layout builder. The path is already local geometry, so a tight
   positioned painter adopts the retained surface size directly. Equal
@@ -53,11 +55,10 @@ The original first-painter counter now passes at 0, .001, .003, .1 and 1.
 
 The pinned authored `opacity_paint_threshold_test.dart` verifies
 both neighboring representable Rust inputs around half an alpha byte.
-The renderer now applies the same threshold when flattening existing
-cached pictures, not just when generating a new picture. It keeps the
-opacity layer marker and ID, but omits its source commands and visual
-bounds when the effective alpha is zero. The adjacent visible value
-restores the same retained geometry. Targeted compositor, widget
+The renderer applies the same threshold when flattening existing
+cached pictures, not just when generating a new picture. Box Opacity
+now releases its owned effect at zero. The adjacent visible value
+restores the same retained child geometry. Targeted compositor, widget
 opacity and hit/semantics checks passed. This is not a GPU screenshot
 comparison.
 
@@ -66,9 +67,8 @@ comparison.
 All six pinned original opacity compositing cases at
 `rendering/proxy_box_test.dart:346,356,365,386,399,412` passed.
 The native cases inspect the real opacity group, nonzero child draw
-work, and retained generation for zero, partial and full opacity.
-A zero-alpha debug marker can retain a layer identity without any
-source draw, bounds scan or isolation. Repainting the child at half
+work, and retained generation for partial and full opacity.
+At zero, box opacity has no owned layer or source draw. Repainting the child at half
 opacity updates its source generation under the same opacity layer.
 
 The authored probe checks actual Flutter `OpacityLayer.alpha`
