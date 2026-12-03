@@ -443,17 +443,23 @@ fn web_build_rejects_stale_lock_without_rewriting_it() {
 #[test]
 #[ignore = "compiles and starts a real server-only widget preview process"]
 fn web_server_machine_start_reports_its_pid_and_a_serving_url() {
-    exercise_machine_start(false);
+    exercise_machine_start(false, false);
 }
 
 #[cfg(unix)]
 #[test]
 #[ignore = "compiles and runs the real preview command and its Chromium child"]
 fn browser_machine_start_opens_the_preview_and_renders_webgpu() {
-    exercise_machine_start(true);
+    exercise_machine_start(true, false);
 }
 
-fn exercise_machine_start(launch_browser: bool) {
+#[test]
+#[ignore = "compiles and restarts a real server-only widget preview process"]
+fn web_server_machine_restart_keeps_its_url_and_its_bundle_on_failure() {
+    exercise_machine_start(false, true);
+}
+
+fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::{Ipv4Addr, TcpStream},
@@ -506,6 +512,9 @@ fn exercise_machine_start(launch_browser: bool) {
     } else {
         command.arg("--web-server");
     }
+    if restart_on_stdin {
+        command.arg("--restart-on-stdin").stdin(Stdio::piped());
+    }
     let mut child = Process(
         command
             .arg("../selected project")
@@ -548,7 +557,7 @@ fn exercise_machine_start(launch_browser: bool) {
     assert_eq!(url.scheme(), "http");
 
     let port = url.port().unwrap();
-    let get = |route| {
+    let response = |route: &str| {
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(20)))
@@ -564,15 +573,99 @@ fn exercise_machine_start(launch_browser: bool) {
             .windows(4)
             .position(|bytes| bytes == b"\r\n\r\n")
             .unwrap();
-        assert!(
-            response.starts_with(b"HTTP/1.1 200 OK\r\n"),
-            "{route}: {}",
-            String::from_utf8_lossy(&response[..separator])
-        );
-        response.split_off(separator + 4)
+        let body = response.split_off(separator + 4);
+        (String::from_utf8(response).unwrap(), body)
     };
-    assert_eq!(get("/"), WEB_INDEX.as_bytes());
-    assert!(get("/app_bg.wasm").starts_with(b"\0asm"));
+    let get = |route: &str| {
+        let (headers, body) = response(route);
+        assert!(
+            headers.starts_with("HTTP/1.1 200 OK\r\n"),
+            "{route}: {headers}"
+        );
+        body
+    };
+    let generation = || {
+        let (headers, _) = response("/");
+        assert!(headers.starts_with("HTTP/1.1 307 "), "{headers}");
+        headers
+            .lines()
+            .find_map(|line| line.strip_prefix("Location: "))
+            .unwrap()
+            .to_owned()
+    };
+    let entry = if restart_on_stdin {
+        generation()
+    } else {
+        "/".into()
+    };
+    assert_eq!(get(&entry), WEB_INDEX.as_bytes());
+    let old_wasm = get(&format!("{entry}app_bg.wasm"));
+    assert!(old_wasm.starts_with(b"\0asm"));
+
+    if restart_on_stdin {
+        let card_file = selected.join("custom/cards.rs");
+        let old_source = fs::read_to_string(&card_file).unwrap();
+        let broken = old_source.replace("Color::rgba", "Color::no_such_color_constructor");
+        assert_ne!(old_source, broken);
+        fs::write(&card_file, broken).unwrap();
+        fs::remove_dir_all(selected.join(".widget_preview")).unwrap();
+        child
+            .0
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"restart\n")
+            .unwrap();
+        let failed = next();
+        assert_eq!(failed["event"], "widget_preview.restartFailed", "{failed}");
+        assert_eq!(failed["params"]["url"], url.as_str());
+        assert!(
+            failed["params"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("no_such_color_constructor"),
+            "{failed}"
+        );
+        assert_eq!(
+            generation(),
+            entry,
+            "failed builds must not advance the generation"
+        );
+        assert!(
+            get(&format!("{entry}app_bg.wasm")) == old_wasm,
+            "failure replaced the previously served WASM"
+        );
+
+        let new_source = old_source.replace("113, 9, 15", "129, 9, 15");
+        assert_ne!(new_source, old_source);
+        fs::write(&card_file, new_source).unwrap();
+        let new_index = WEB_INDEX.replace("custom preview", "rebuilt preview");
+        put(&selected, "web/index.html", &new_index);
+        child
+            .0
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"restart\r\n")
+            .unwrap();
+        let restarted = next();
+        assert_eq!(
+            restarted["event"], "widget_preview.restarted",
+            "{restarted}"
+        );
+        assert_eq!(restarted["params"]["url"], url.as_str());
+        let current = generation();
+        assert_ne!(entry, current);
+        assert_eq!(get(&current), new_index.as_bytes());
+        let new_wasm = get(&format!("{current}app_bg.wasm"));
+        assert!(new_wasm.starts_with(b"\0asm"));
+        assert!(new_wasm != old_wasm, "the replacement WASM did not change");
+        assert_eq!(get(&entry), WEB_INDEX.as_bytes());
+        assert!(
+            get(&format!("{entry}app_bg.wasm")) == old_wasm,
+            "publishing a replacement changed the previous generation"
+        );
+    }
     assert!(child.0.try_wait().unwrap().is_none());
     assert!(!invocation.join(".widget_preview").exists());
     assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
@@ -602,6 +695,27 @@ fn exercise_machine_start(launch_browser: bool) {
             fs::read_to_string(&diagnostics).unwrap(),
         );
         eprintln!("{}", String::from_utf8_lossy(&output.stdout).trim());
+    }
+    #[cfg(unix)]
+    if restart_on_stdin {
+        let status = Command::new("kill")
+            .args(["-INT", &child.0.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.0.try_wait().unwrap() {
+                break status;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "preview shutdown waited on stdin"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success());
+        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
     }
     drop(child);
     reader.join().unwrap();

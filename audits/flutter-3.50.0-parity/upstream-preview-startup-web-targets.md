@@ -278,7 +278,15 @@ generation even if a new bundle is published between requests. HTTP
 tests check failed replacement, simultaneous availability of the
 current and immediately previous generation, and retirement at the
 next publication. This mode requires relative bundle references in
-custom HTML. The original static-server mode is unchanged. This is
-still partial: the prepared-host API accepts a manual replacement,
-but the CLI does not yet trigger that rebuild or navigate an open tab,
-and Incular does not implement the Dart tooling daemon.
+custom HTML. The original static-server mode is unchanged.
+
+The opt-in CLI restart fixture sends `restart` on stdin to the same
+running process after deleting its scaffold. A failed Cargo build
+emits `widget_preview.restartFailed` and the old HTML and WASM remain
+available. A successful second request emits
+`widget_preview.restarted` with the same entry URL; the old generation
+stays coherent and the new generation serves changed HTML and compiled
+WASM. The original project lock is not changed. The CLI fixture checks
+process and HTTP behavior separately from the Chromium frame comparison
+above. This is still partial: the trigger is Incular's local CLI rather
+than Dart Tooling Daemon, and an open tab is not automatically navigated.

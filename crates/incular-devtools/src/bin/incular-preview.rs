@@ -8,9 +8,10 @@ use std::{
     error::Error,
     ffi::OsString,
     fs,
-    io::{self, Write},
+    io::{self, BufRead, Write},
     path::PathBuf,
     process::{self, ExitCode},
+    sync::Arc,
 };
 
 use incular_devtools::{
@@ -26,6 +27,7 @@ Options:
   --web-server           Serve without opening a browser
   --headless             Launch the browser without a window
   --machine              Write one JSON event per line to stdout
+  --restart-on-stdin     Rebuild on a line containing restart, keeping the entry URL
   --locked               Do not reconcile the generated Cargo.lock
   --host-manifest PATH   Override the generated Cargo manifest template
   --target-dir PATH      Reuse an absolute or invocation-relative Cargo cache
@@ -51,6 +53,7 @@ struct Args {
     server: bool,
     headless: bool,
     machine: bool,
+    restart_on_stdin: bool,
     locked: bool,
     host_manifest: Option<PathBuf>,
     target_dir: Option<PathBuf>,
@@ -80,6 +83,7 @@ fn parse(mut input: impl Iterator<Item = OsString>) -> Result<Option<Args>, Stri
                 Some("--web-server") => args.server = true,
                 Some("--headless") => args.headless = true,
                 Some("--machine") => args.machine = true,
+                Some("--restart-on-stdin") => args.restart_on_stdin = true,
                 Some("--locked") => args.locked = true,
                 Some("--host-manifest") => {
                     args.host_manifest =
@@ -111,6 +115,43 @@ fn report(machine: bool, event: &str, params: Value, plain: &str) -> io::Result<
     stdout.flush()
 }
 
+// A blocking input reader on its own thread does not delay listener or
+// browser shutdown when the terminal is still open. Keep at most one
+// pending restart while Cargo is building the previous request.
+fn restart_requests() -> io::Result<tokio::sync::mpsc::Receiver<()>> {
+    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    std::thread::Builder::new()
+        .name("preview restart input".into())
+        .spawn(move || {
+            let mut input = io::stdin().lock();
+            let mut candidate = [0; 8];
+            let mut used = 0usize;
+            while let Ok(buffer) = input.fill_buf() {
+                if buffer.is_empty() || sender.is_closed() {
+                    break;
+                }
+                let consumed = buffer.len();
+                for &byte in buffer {
+                    if byte == b'\n' {
+                        if (used == 7 && &candidate[..7] == b"restart")
+                            || (used == 8 && &candidate == b"restart\r")
+                        {
+                            let _ = sender.try_send(());
+                        }
+                        used = 0;
+                    } else if used < candidate.len() {
+                        candidate[used] = byte;
+                        used += 1;
+                    } else {
+                        used = candidate.len() + 1;
+                    }
+                }
+                input.consume(consumed);
+            }
+        })?;
+    Ok(receiver)
+}
+
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let invocation = env::current_dir()?;
     let project = PreviewProject::locate(&invocation, &args.project)?;
@@ -123,8 +164,11 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         json!({ "pid": process::id() }),
         "Building the WebGPU preview…",
     )?;
-    let manifest_file = args.host_manifest.map(fs::read_to_string).transpose()?;
-    let manifest = manifest_file.as_deref().unwrap_or(HOST_MANIFEST);
+    let manifest = args
+        .host_manifest
+        .map(fs::read_to_string)
+        .transpose()?
+        .unwrap_or_else(|| HOST_MANIFEST.to_owned());
     let target = args.target_dir.map_or_else(
         || project.scaffold_path().join("target"),
         |path| invocation.join(path),
@@ -134,27 +178,35 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         .wasm_bindgen
         .or_else(|| env::var_os("WASM_BINDGEN"))
         .unwrap_or_else(|| "wasm-bindgen".into());
-    let prepared = PreparedPreviewWebHost::prepare(
-        &project,
-        &PreviewWebHostOptions {
-            sdk_version: env!("CARGO_PKG_VERSION"),
-            host_manifest: manifest,
-            target_dir: &target,
-            cargo: &cargo,
-            wasm_bindgen: &bindgen,
-            lock_policy: if args.locked {
-                PreviewLockPolicy::Locked
-            } else {
-                PreviewLockPolicy::ReconcileWorkspace
+    let prepare = Arc::new(move || {
+        PreparedPreviewWebHost::prepare(
+            &project,
+            &PreviewWebHostOptions {
+                sdk_version: env!("CARGO_PKG_VERSION"),
+                host_manifest: &manifest,
+                target_dir: &target,
+                cargo: &cargo,
+                wasm_bindgen: &bindgen,
+                lock_policy: if args.locked {
+                    PreviewLockPolicy::Locked
+                } else {
+                    PreviewLockPolicy::ReconcileWorkspace
+                },
             },
-        },
-    )?;
+        )
+    });
+    let prepared = prepare()?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
-            let server = prepared.serve().await?;
+            let mut server = if args.restart_on_stdin {
+                prepared.serve_reloadable().await?
+            } else {
+                prepared.serve().await?
+            };
             drop(prepared);
+            let mut restarts = args.restart_on_stdin.then(restart_requests).transpose()?;
             let mut browser = browser
                 .map(|browser| browser.launch(server.url(), args.headless))
                 .transpose()?;
@@ -164,13 +216,42 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
                 json!({ "url": server.url().as_str() }),
                 &format!("Serving the WebGPU preview at {}", server.url()),
             )?;
-            let status = if let Some(browser) = &mut browser {
+            let status = loop {
                 tokio::select! {
-                    stop = tokio::signal::ctrl_c() => stop.map(|()| None),
-                    status = browser.wait() => status.map(Some),
+                    stop = tokio::signal::ctrl_c() => break stop.map(|()| None),
+                    status = async {
+                        match browser.as_mut() {
+                            Some(browser) => browser.wait().await,
+                            None => std::future::pending().await,
+                        }
+                    } => break status.map(Some),
+                    request = async { restarts.as_mut().unwrap().recv().await }, if restarts.is_some() => {
+                        if request.is_none() {
+                            restarts = None;
+                            continue;
+                        }
+                        let build = prepare.clone();
+                        let result: Result<(), Box<dyn Error>> = async {
+                            let replacement = tokio::task::spawn_blocking(move || build()).await??;
+                            replacement.publish_to(&mut server).await?;
+                            Ok(())
+                        }.await;
+                        match result {
+                            Ok(()) => report(
+                                args.machine,
+                                "widget_preview.restarted",
+                                json!({ "url": server.url().as_str() }),
+                                &format!("Rebuilt the WebGPU preview at {}", server.url()),
+                            )?,
+                            Err(error) => report(
+                                args.machine,
+                                "widget_preview.restartFailed",
+                                json!({ "url": server.url().as_str(), "error": error.to_string() }),
+                                &format!("Preview rebuild failed; serving the previous build: {error}"),
+                            )?,
+                        }
+                    }
                 }
-            } else {
-                tokio::signal::ctrl_c().await.map(|()| None)
             };
             if let Some(browser) = browser {
                 browser.close().await?;
