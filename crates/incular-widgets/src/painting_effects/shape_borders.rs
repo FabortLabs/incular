@@ -637,17 +637,6 @@ pub(super) fn deflate_border(rect: Rect, insets: EdgeInsets) -> Rect {
     )
 }
 
-/// Flutter `Rect.inflate`; a negative `delta` deflates.
-fn inflate(rect: Rect, delta: f32) -> Rect {
-    Rect::from_origin_size(
-        Offset::new(rect.origin.x - delta, rect.origin.y - delta),
-        Size::new(
-            rect.size.width + 2.0 * delta,
-            rect.size.height + 2.0 * delta,
-        ),
-    )
-}
-
 /// Signed edge coordinates preserve inverted inner bounds. Flutter's
 /// deflated RRect can have these when a stroke is larger than its box.
 fn inflated_edges(rect: Rect, delta: f32) -> [f32; 4] {
@@ -1847,7 +1836,7 @@ impl StarBorder {
         }
     }
 
-    fn generate(&self, rect: Rect) -> Path {
+    fn generate(&self, rect: Rect, inset_delta: f32) -> Path {
         StarGenerator {
             points: f64::from(self.points),
             inner_radius_ratio: f64::from(self.inner_ratio()),
@@ -1856,7 +1845,7 @@ impl StarBorder {
             rotation: f64::from(self.rotation_radians),
             squash: f64::from(self.squash),
         }
-        .generate(rect)
+        .generate(rect, inset_delta)
     }
 }
 
@@ -1997,18 +1986,18 @@ impl ShapeBorder for StarBorder {
     }
 
     fn outer_path(&self, rect: Rect) -> Path {
-        self.generate(rect)
+        self.generate(rect, 0.)
     }
 
     fn inner_path(&self, rect: Rect) -> Path {
-        self.generate(inflate(rect, -self.side.stroke_inset()))
+        self.generate(rect, -self.side.stroke_inset())
     }
 
     fn paint(&self, canvas: &mut Canvas, rect: Rect) {
         if self.side.style == BorderStyle::None {
             return;
         }
-        let path = self.generate(inflate(rect, self.side.stroke_offset() / 2.0));
+        let path = self.generate(rect, self.side.stroke_offset() / 2.0);
         stroke(canvas, &self.side, path);
     }
 }
@@ -2089,19 +2078,20 @@ impl StarGenerator {
         clippy::cast_possible_truncation,
         reason = "path coordinates are f32; f64 math is narrowed on output"
     )]
-    fn generate(&self, rect: Rect) -> Path {
-        let width = f64::from(rect.size.width);
-        let height = f64::from(rect.size.height);
-        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-            // No drawable area. Computing the scale here divides by a zero
-            // diameter and can propagate NaNs through the rendering path.
+    fn generate(&self, rect: Rect, inset_delta: f32) -> Path {
+        // Flutter's deflated paint rectangle can have signed extents when
+        // the stroke is thicker than the box. Do not create a layout Size
+        // from it; the signed radius and transform determine the path.
+        let width = f64::from(rect.size.width + 2.0 * inset_delta);
+        let height = f64::from(rect.size.height + 2.0 * inset_delta);
+        if !width.is_finite() || !height.is_finite() || width == 0.0 || height == 0.0 {
             return Path::builder().build();
         }
         let shortest = width.min(height);
         let radius = shortest / 2.0;
         let center = Point::new(
-            f64::from(rect.origin.x) + width / 2.0,
-            f64::from(rect.origin.y) + height / 2.0,
+            f64::from(rect.origin.x - inset_delta) + width / 2.0,
+            f64::from(rect.origin.y - inset_delta) + height / 2.0,
         );
         const MIN_INNER_RADIUS_RATIO: f64 = 0.002;
         let mapped_inner_radius_ratio =

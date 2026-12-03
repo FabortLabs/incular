@@ -92,3 +92,20 @@ satisfy them. `point_rounding_100` differs at physical pixels (1198, 0) and
 each. There were no stroke discrepancies in this comparison. The test
 permits this documented nine-level clip-edge delta only at those two
 locations in that frame; the original remains a paired mismatch.
+
+## Signed insets when the stroke is thicker than the box
+
+An authored pinned control draws a four-point star with a 20 px inside
+stroke in 10 × 10 and 30 × 10 boxes. Flutter's inner paint rectangle
+has signed dimensions. The inner paths respectively have bounds
+(-10, -10)–(20, 20) and (10, -10)–(20, 20). The actual stroke center
+paths have bounds (0, 0)–(10, 10) and (10, 0)–(20, 10), and the
+recorded stroke is 20 px on both. Center containment and an
+outside point are also verified.
+
+Native panicked before generating the path because it treated the
+deflated paint bounds as a layout Size. The star generator now
+passes signed extents into its existing radius and transform
+calculation and retains the finite guard at collapsed dimensions.
+The authored reference and 11 focused native checks passed. This
+is a command/geometry comparison and adds no upstream registration.

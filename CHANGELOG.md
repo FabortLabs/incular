@@ -831,7 +831,8 @@ a version and date when publishing.
   on the same side it paints, including during a live RTL change.
 
 - Thick LinearBorder edges no longer panic when the box is shorter than
-  the combined top and bottom insets.
+  the combined top and bottom insets. Oversized inside StarBorder
+  strokes also preserve Flutter's signed paint geometry without panicking.
 
 - Shared source can construct an HtmlElementView on native targets.
   Mounting it reports a browser-only widget error without sending a
