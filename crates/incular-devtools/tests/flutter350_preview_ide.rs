@@ -380,7 +380,7 @@ async fn startup_does_not_request_or_launch_before_analysis_finishes() {
 }
 
 #[tokio::test]
-async fn a_failed_workspace_lookup_does_not_run_the_host_callback() {
+async fn a_failed_workspace_lookup_does_not_launch_and_can_retry() {
     let connection = Connection::ready();
     connection.0.lock().unwrap().refuse_preview_query = true;
     let ide = PreviewIde::new(connection.clone());
@@ -400,7 +400,28 @@ async fn a_failed_workspace_lookup_does_not_run_the_host_callback() {
     let message = result.unwrap_err().to_string();
     assert!(message.contains("Failed to retrieve widget previews"));
     assert!(message.contains("running and reachable"));
-    assert_eq!(connection.0.lock().unwrap().barriers, 1);
+    let recovered_path = PathBuf::from("src/recovered.rs");
+    {
+        let mut trace = connection.0.lock().unwrap();
+        assert_eq!(trace.barriers, 1);
+        assert_eq!(trace.requested_documents, [None]);
+        trace.refuse_preview_query = false;
+        trace.preview_result = vec![recovered_path.clone()];
+    }
+
+    let recovered = ide
+        .start_with_previews(|snapshot| async {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok::<_, io::Error>(snapshot)
+        })
+        .await
+        .unwrap();
+    assert_eq!(recovered, [recovered_path]);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    let trace = connection.0.lock().unwrap();
+    assert_eq!(trace.barriers, 2);
+    assert_eq!(trace.requested_documents, [None, None]);
+    assert_eq!((trace.subscriptions, trace.registry_queries), (1, 1));
 }
 
 #[cfg(feature = "preview-watch")]

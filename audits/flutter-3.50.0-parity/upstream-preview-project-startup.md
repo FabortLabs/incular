@@ -43,19 +43,18 @@ tests and six adjacent asset tests also passed.
 
 ## Analyzer readiness and startup errors
 
-Pinned :404 and :654 describe a failed workspace preview lookup and
-waiting for analysis before launch. The exact runner reached :404 and
-finished dependency setup, but timed out before completing the preview
-start. The focused rerun passed :654 after SDK cache preparation.
+Pinned :404 and :654 passed after SDK cache preparation. They cover a
+failed workspace preview lookup and waiting for analysis before launch.
 
 The native startup gate waits for analysis, then requests a workspace
 snapshot, then runs the host callback once. A controlled barrier
 confirms neither snapshot lookup nor the host runs early. A failed
 snapshot query produces a recoverable error that names the analyzer
-and never runs the host callback. Twelve focused IDE tests passed.
-The analysis barrier is a paired difference for :654: both startup paths
-wait, but Incular waits on its supplied transport, not Flutter's analysis
-server. The failure path at :404 remains partial.
+and never runs the host callback. The focused retry then launches once
+with the new snapshot, without registering another transport listener.
+These are paired differences: Incular waits on its supplied transport,
+does not run Flutter's Dart Tooling Daemon, and does not emit Flutter's
+launch-timing event. The retry assertion is an additional native control.
 
 ## Preparing source factories at startup
 
@@ -84,12 +83,14 @@ For most remaining calls these are partial counterparts. The caller
 owns the host build and launch. The compiled-host comparison below
 covers the exact CWD and explicitly selected LSP registrations.
 
-The exact upstream supplied-directory LSP registration (line 853)
-passed against the pinned checkout. The same focused run reached the
-supplied-directory legacy registration (line 973) and reached its
-overall time limit before reporting a result. The other registrations
-were inspected in source. All 14 focused native scaffold, startup, and
-watcher tests passed.
+The exact supplied-directory legacy registration (:973) passed after
+SDK cache preparation. The native source scanner's compiled host also
+selects the supplied library instead of the invocation directory and
+paints the selected factory. The Rust macro/source scanner and Cargo
+host replace Dart source discovery, generation, and launch telemetry;
+the two startup contracts are a paired difference. Other unpaired
+registrations were inspected in source. All 14 focused native scaffold,
+startup, and watcher tests passed.
 
 ### Compiled generated Cargo hosts
 
