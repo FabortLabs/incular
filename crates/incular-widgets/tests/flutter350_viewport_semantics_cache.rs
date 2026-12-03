@@ -207,3 +207,54 @@ fn removing_a_viewport_factor_restores_pixel_default_and_updates_live_semantics(
     assert_eq!(cache_clip(&tree, root), Some(vertical_clip(250.)));
     check(&tree, true, false);
 }
+
+#[test]
+fn unrepresentable_cache_extents_do_not_remove_visible_semantics_or_inflate_layout() {
+    let child = Widget::from(
+        Column::new([
+            Widget::box_(Size::new(200., 20.), Color::WHITE)
+                .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("visible")),
+            Widget::from(SizedBox::new().height(660.)),
+            Widget::box_(Size::new(200., 20.), Color::WHITE)
+                .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("hidden")),
+        ])
+        .text_direction(TextDirection::Ltr),
+    );
+    let mut tree = WidgetTree::new();
+    let scene = |extent| viewport(child.clone(), Axis::Vertical, Some(extent));
+    let root = tree.mount(scene(ScrollCacheExtent::pixels(0.))).unwrap();
+    for invalid in [
+        ScrollCacheExtent::pixels(f32::INFINITY),
+        ScrollCacheExtent::pixels(f32::MAX),
+        ScrollCacheExtent::viewport(f32::MAX),
+        ScrollCacheExtent::viewport(f32::NAN),
+    ] {
+        tree.update(root, scene(invalid)).unwrap();
+        frame(&mut tree, Size::new(800., 600.));
+        assert_eq!(
+            cache_clip(&tree, root),
+            Some(vertical_clip(0.)),
+            "{invalid:?}"
+        );
+        assert!(
+            tree.semantics()
+                .iter()
+                .any(|(_, node)| node.label.as_deref() == Some("visible"))
+        );
+        assert!(
+            !tree
+                .semantics()
+                .iter()
+                .any(|(_, node)| node.label.as_deref() == Some("hidden"))
+        );
+    }
+    tree.update(root, scene(ScrollCacheExtent::pixels(250.)))
+        .unwrap();
+    frame(&mut tree, Size::new(800., 600.));
+    assert_eq!(cache_clip(&tree, root), Some(vertical_clip(250.)));
+    assert!(
+        tree.semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some("hidden"))
+    );
+}

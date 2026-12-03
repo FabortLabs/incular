@@ -36,11 +36,20 @@ impl ScrollCacheExtent {
         }
     }
 
+    /// Resolves an offscreen extent that fits the finite viewport geometry.
+    /// Invalid or unrepresentable extents do not request any extra cache.
     #[must_use]
     pub fn resolve(self, viewport_extent: f32) -> f32 {
-        match self {
-            Self::Pixels(value) => value.max(0.),
-            Self::Viewport(value) => (value * viewport_extent).max(0.),
+        let extent = match self {
+            Self::Pixels(value) => value,
+            Self::Viewport(value) => value * viewport_extent,
+        }
+        .max(0.);
+        let viewport = incular_core::finite_non_negative(viewport_extent);
+        if (viewport + 2. * extent).is_finite() {
+            extent
+        } else {
+            0.
         }
     }
 }

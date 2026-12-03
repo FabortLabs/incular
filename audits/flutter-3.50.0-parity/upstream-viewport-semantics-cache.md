@@ -61,3 +61,16 @@ not. The fix does not add work to unchanged-size layout or alter the
 paint clip. Both pinned authored probes and all 12 focused native
 viewport/scroll cases passed. The authored resize tests add no
 separate registration credit.
+
+## Unrepresentable cache geometry
+
+A bounded viewport previously panicked when an explicit infinite pixel
+cache reached the semantics rectangle's finite size constructor. A
+finite input that overflows during multiplication or when both ends
+are added has the same risk. The shared resolver now treats such a
+configuration as no offscreen cache before it reaches layout or
+accessibility. A mounted test covers infinity, both forms of f32
+overflow, and NaN, then returns to the normal 250px cache. The visible
+node stays accessible; a farther node reappears only when the valid
+cache returns. Eleven focused native tests passed. This is a defensive
+native bounds check, not a new original Flutter registration.
