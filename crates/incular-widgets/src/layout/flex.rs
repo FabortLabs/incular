@@ -184,6 +184,7 @@ macro_rules! axis_flex {
             fn from(value: $name) -> Self {
                 Widget::from_kind(WidgetKind::Flex {
                     axis: Axis::$axis,
+                    fixed_axis: true,
                     main_axis_alignment: value.main_axis_alignment,
                     main_axis_size: value.main_axis_size,
                     cross_axis_alignment: value.cross_axis_alignment,
@@ -341,6 +342,7 @@ impl From<Flex> for Widget {
     fn from(value: Flex) -> Self {
         Widget::from_kind(WidgetKind::Flex {
             axis: value.direction,
+            fixed_axis: false,
             main_axis_alignment: value.main_axis_alignment,
             main_axis_size: value.main_axis_size,
             cross_axis_alignment: value.cross_axis_alignment,

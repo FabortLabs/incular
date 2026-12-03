@@ -37,3 +37,21 @@ text again, and preserves the original scroll attachment. All six focused
 keyed-sliver tests passed. This is partial: Flutter invokes the element's
 child manager directly within one frame, while the verified Incular
 test applies each delegate update in a separate frame.
+
+## Flex descriptor identity and direction changes
+
+The authored pinned reference mounts a Row, a Column, then vertical
+and horizontal generic Flex widgets. Row-to-Column and Column-to-Flex
+each replace the locally keyed child, while both keep its globally
+keyed sibling. Turning the same Flex from vertical to horizontal
+keeps both children. The local 40 × 20 box moves between (0, 290)
+and (380, 0) without resizing.
+
+The native baseline reported Row as Flex and preserved local state
+across the Row-to-Column change. Incular now preserves the three
+descriptor identities without inserting render objects or changing
+flex geometry. The actual centered boxes, global-key grafts, and
+all four retained identity transitions pass. The same render
+diagnostic remains RenderFlex in each case. One authored Flutter
+case and 37 focused native widget/inspector/memory checks passed;
+this is not an additional upstream registration.

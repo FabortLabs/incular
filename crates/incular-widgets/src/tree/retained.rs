@@ -2253,24 +2253,18 @@ impl WidgetTree {
     }
 
     fn diagnostic_widget_type(&self, element: &Element) -> &'static str {
-        match element.widget.kind() {
-            WidgetKind::Flex { axis: Axis::Horizontal, .. } => "Row",
-            WidgetKind::Flex { axis: Axis::Vertical, .. } => "Column",
-            _ => {
-                if let Some(scope) = element.environment_override.as_deref() {
-                    if scope.value.is::<TextDirection>() {
-                        return "Directionality";
-                    }
-                    if scope.value.is::<crate::MediaQueryData>() {
-                        return "MediaQuery";
-                    }
-                    if scope.value.is::<incular_gestures::FocusOrder>() {
-                        return "FocusTraversalOrder";
-                    }
-                }
-                element.widget.ancestry_diagnostic_name()
+        if let Some(scope) = element.environment_override.as_deref() {
+            if scope.value.is::<TextDirection>() {
+                return "Directionality";
+            }
+            if scope.value.is::<crate::MediaQueryData>() {
+                return "MediaQuery";
+            }
+            if scope.value.is::<incular_gestures::FocusOrder>() {
+                return "FocusTraversalOrder";
             }
         }
+        element.widget.ancestry_diagnostic_name()
     }
 
     fn diagnostic_widget_identity(&self, element: &Element) -> String {

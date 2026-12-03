@@ -1056,6 +1056,7 @@ pub(crate) enum WidgetKind {
     },
     Flex {
         axis: Axis,
+        fixed_axis: bool,
         main_axis_alignment: MainAxisAlignment,
         main_axis_size: MainAxisSize,
         cross_axis_alignment: CrossAxisAlignment,

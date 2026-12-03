@@ -333,8 +333,9 @@ impl std::fmt::Debug for WidgetKind {
                 spacing,
                 clip_behavior,
                 children,
+                ..
             } => f
-                .debug_struct("Flex")
+                .debug_struct(self.structure().widget_type.name())
                 .field("clip_behavior", clip_behavior)
                 .field("axis", axis)
                 .field("main_axis_alignment", main_axis_alignment)
@@ -1970,6 +1971,7 @@ impl PartialEq for WidgetKind {
             (
                 Self::Flex {
                     axis: a,
+                    fixed_axis: fixed_a,
                     main_axis_alignment: b,
                     main_axis_size: c,
                     cross_axis_alignment: d,
@@ -1982,6 +1984,7 @@ impl PartialEq for WidgetKind {
                 },
                 Self::Flex {
                     axis: i,
+                    fixed_axis: fixed_b,
                     main_axis_alignment: j,
                     main_axis_size: k,
                     cross_axis_alignment: l,
@@ -2003,6 +2006,7 @@ impl PartialEq for WidgetKind {
                     && h == p
                     && q == r
                     && s == t
+                    && fixed_a == fixed_b
             }
             (
                 Self::Flexible {
@@ -2387,6 +2391,8 @@ pub(crate) enum WidgetType {
     Align,
     Center,
     Flex,
+    Row,
+    Column,
     Flexible,
     Wrap,
     ListBody,
@@ -2493,6 +2499,8 @@ impl WidgetType {
             Self::Align => "Align",
             Self::Center => "Center",
             Self::Flex => "Flex",
+            Self::Row => "Row",
+            Self::Column => "Column",
             Self::Flexible => "Flexible",
             Self::Wrap => "Wrap",
             Self::ListBody => "ListBody",
@@ -2901,8 +2909,16 @@ impl WidgetKind {
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),
             ),
-            WidgetKind::Flex { children, .. } => {
-                (WidgetType::Flex, Layout, Many, ManyChildren(children))
+            WidgetKind::Flex {
+                axis, fixed_axis, children, ..
+            } => {
+                // Flex can change direction without changing descriptor type.
+                let widget_type = match (fixed_axis, axis) {
+                    (true, Axis::Horizontal) => WidgetType::Row,
+                    (true, Axis::Vertical) => WidgetType::Column,
+                    (false, _) => WidgetType::Flex,
+                };
+                (widget_type, Layout, Many, ManyChildren(children))
             }
             WidgetKind::Flexible { child, .. } => (
                 WidgetType::Flexible,

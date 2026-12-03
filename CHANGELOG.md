@@ -851,6 +851,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- `Row` and `Column` keep their own widget identity. A generic `Flex`
+  can still change direction without replacing its children.
+
 - `Center` remains distinct from `Align` in the inspector and when
   reconciling local child state, while using the same render layout.
 

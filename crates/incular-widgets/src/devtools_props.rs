@@ -662,13 +662,7 @@ fn brush_summary(brush: &incular_rendering::Brush) -> DebugValue {
 
 /// Display name for any widget kind (single source used by tree + props).
 pub fn kind_display_name(kind: &WidgetKind) -> String {
-    match kind {
-        WidgetKind::Flex { axis, .. } => match axis {
-            incular_config::Axis::Vertical => "Column".to_owned(),
-            incular_config::Axis::Horizontal => "Row".to_owned(),
-        },
-        _ => kind.structure().widget_type.name().to_owned(),
-    }
+    kind.structure().widget_type.name().to_owned()
 }
 
 #[cfg(test)]
