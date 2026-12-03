@@ -31,3 +31,21 @@ value-only fragments unless a delegate explicitly routes them.
 
 Three paired native tests, both authored reference variants and 35
 adjacent focus, role, custom action and activation tests passed.
+
+## Live disclosure actions
+
+The mounted native merge previously kept its descendant's collapsed
+state but dropped the expand action. A pinned Flutter probe observes a
+single node with label `options`; changing just the callback keeps the
+same node but dispatches to the new handler. Expanding withdraws
+`Expand` and publishes `Collapse`. Blocking the action does not
+remove the label or collapsed state; removing the callback and state
+leaves neither action published.
+
+Incular now borrows disclosure actions only for explicit merges and
+resolves callback ownership from live, visible contributing descendants.
+The mounted test verifies stable node identity, unchanged revision for
+a callback-only replacement, the same handlers called in sequence, and
+rejection of blocked and removed action requests. Implicit merges and
+standalone actions are unchanged. The authored fixture adds no original
+registration credit; 34 focused native merge and semantics tests passed.

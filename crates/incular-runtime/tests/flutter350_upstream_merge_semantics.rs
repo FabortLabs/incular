@@ -142,3 +142,82 @@ fn merge_semantics_carries_the_link_uri_and_inner_control_contract() {
     assert_eq!(node.actions.as_slice(), [SemanticActionKind::Activate]);
     assert!(!runtime.dispatch_semantic_action(id, SemanticAction::Focus));
 }
+
+#[test]
+fn merged_disclosure_dispatches_to_the_current_descendant_callback() {
+    use incular_widgets::SizedBox;
+    use std::cell::RefCell;
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let scene = |expanded: Option<bool>, version, blocked| {
+        let label =
+            Widget::from(Semantics::new(SizedBox::from_size(Size::new(20., 20.))).label("options"));
+        let child =
+            Semantics::new(SizedBox::from_size(Size::new(20., 20.))).block_user_actions(blocked);
+        let control = match expanded {
+            Some(false) => {
+                let calls = Rc::clone(&calls);
+                child
+                    .expanded(false)
+                    .on_expand(move || calls.borrow_mut().push((version, "expand")))
+            }
+            Some(true) => {
+                let calls = Rc::clone(&calls);
+                child
+                    .expanded(true)
+                    .on_collapse(move || calls.borrow_mut().push((version, "collapse")))
+            }
+            None => child,
+        };
+        directional(MergeSemantics::new(Row::new([label, control.into()])))
+    };
+
+    let mut runtime = Runtime::new(scene(Some(false), 1, false)).unwrap();
+    frame(&mut runtime);
+    let sem_id = runtime.tree().semantics().root().unwrap();
+    let root = runtime.tree().root().unwrap();
+    let initial_revision = runtime.tree().semantics().revision();
+    for (expanded, version, blocked) in [
+        (Some(false), 1, false),
+        (Some(false), 2, false),
+        (Some(false), 3, true),
+        (Some(true), 4, false),
+        (None, 5, false),
+    ] {
+        if version != 1 {
+            runtime
+                .schedule_update(root, scene(expanded, version, blocked))
+                .unwrap();
+            frame(&mut runtime);
+        }
+        let tree = runtime.tree().semantics();
+        assert_eq!(tree.roots(), &[sem_id]);
+        if version == 2 {
+            assert_eq!(tree.revision(), initial_revision);
+        }
+        let node = tree.node(sem_id).unwrap();
+        assert_eq!(node.label.as_deref(), Some("options"));
+        assert_eq!(node.state.expanded, expanded);
+        assert!(node.children.is_empty());
+        assert_eq!(
+            node.actions.contains(&SemanticActionKind::Expand),
+            expanded == Some(false) && !blocked
+        );
+        assert_eq!(
+            node.actions.contains(&SemanticActionKind::Collapse),
+            expanded == Some(true) && !blocked
+        );
+        assert_eq!(
+            runtime.dispatch_semantic_action(sem_id, SemanticAction::Expand),
+            expanded == Some(false) && !blocked
+        );
+        assert_eq!(
+            runtime.dispatch_semantic_action(sem_id, SemanticAction::Collapse),
+            expanded == Some(true) && !blocked
+        );
+    }
+    assert_eq!(
+        *calls.borrow(),
+        [(1, "expand"), (2, "expand"), (4, "collapse")]
+    );
+}

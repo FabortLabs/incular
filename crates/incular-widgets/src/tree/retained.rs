@@ -3593,6 +3593,7 @@ impl WidgetTree {
             .semantic_properties()
             .callbacks
             .bound_callback(action)
+            .or_else(|| self.merged_disclosure_callback(id, action))
     }
 
     #[must_use]

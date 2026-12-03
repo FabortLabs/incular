@@ -109,6 +109,19 @@ const MERGEABLE_SEMANTIC_ACTIONS: [SemanticActionKind; 11] = [
     SemanticActionKind::ScrollDown,
 ];
 
+// Disclosure handlers carry a bound action. Only an explicit MergeSemantics
+// may borrow them; they must not broaden automatic action-fragment merging.
+const MERGED_DISCLOSURE_ACTIONS: [SemanticActionKind; 2] =
+    [SemanticActionKind::Expand, SemanticActionKind::Collapse];
+
+fn merged_standard_actions(mask: u16) -> impl Iterator<Item = SemanticActionKind> {
+    MERGEABLE_SEMANTIC_ACTIONS
+        .into_iter()
+        .chain(MERGED_DISCLOSURE_ACTIONS)
+        .enumerate()
+        .filter_map(move |(bit, kind)| (mask & (1 << bit) != 0).then_some(kind))
+}
+
 fn mergeable_callback_mask(callbacks: &SemanticCallbacks) -> u16 {
     MERGEABLE_SEMANTIC_ACTIONS
         .into_iter()
@@ -2402,10 +2415,8 @@ impl WidgetTree {
             if focus_action {
                 state.blocked_user_actions.add(SemanticActionKind::Focus);
             }
-            for (bit, kind) in MERGEABLE_SEMANTIC_ACTIONS.into_iter().enumerate() {
-                if merged.standard_actions & (1 << bit) != 0 {
-                    state.blocked_user_actions.add(kind);
-                }
+            for kind in merged_standard_actions(merged.standard_actions) {
+                state.blocked_user_actions.add(kind);
             }
             if merged.has_custom_callback {
                 state.blocked_user_actions.add(SemanticActionKind::Custom);
@@ -2438,8 +2449,8 @@ impl WidgetTree {
             {
                 actions.push(SemanticActionKind::Activate);
             }
-            for (bit, kind) in MERGEABLE_SEMANTIC_ACTIONS.into_iter().enumerate() {
-                if merged.standard_actions & (1 << bit) != 0 && !actions.contains(&kind) {
+            for kind in merged_standard_actions(merged.standard_actions) {
+                if !actions.contains(&kind) {
                     actions.push(kind);
                 }
             }
@@ -3813,8 +3824,15 @@ impl WidgetTree {
                 .and_then(|node| node.state.text_direction);
         }
         let callbacks = &entry.widget.semantic_properties().callbacks;
-        if !callbacks.custom.is_empty() && !self.pointer_actions_blocked(element) {
+        if (!callbacks.custom.is_empty() || !callbacks.bound.is_empty())
+            && !self.pointer_actions_blocked(element)
+        {
             merged.add_custom_actions(callbacks);
+            for (bit, kind) in MERGED_DISCLOSURE_ACTIONS.into_iter().enumerate() {
+                if callbacks.supports(kind) {
+                    merged.standard_actions |= 1 << (MERGEABLE_SEMANTIC_ACTIONS.len() + bit);
+                }
+            }
         }
         if let Some(node) = self.merged_keyboard_focus_node(element, entry) {
             merged.focusable = true;
@@ -3984,6 +4002,54 @@ impl WidgetTree {
             self.visible_semantic_children(element, entry)
                 .iter()
                 .find_map(|&child| self.find_semantic_activation_target(child, true))
+        })
+    }
+
+    /// Uses the same visible, independent descendants as the merged summary.
+    /// Resolve the handler at dispatch time so callback-only rebuilds do not
+    /// need a new semantic node or a platform tree update.
+    pub(super) fn merged_disclosure_callback(
+        &self,
+        element: ElementId,
+        action: SemanticActionKind,
+    ) -> Option<crate::semantics::BoundSemanticCallback> {
+        if !MERGED_DISCLOSURE_ACTIONS.contains(&action) {
+            return None;
+        }
+        let entry = self.elements.get(element.0)?;
+        if !absorbs_descendant_semantics(entry) {
+            return None;
+        }
+        self.find_disclosure_in_merged_children(element, entry, action)
+    }
+
+    fn find_disclosure_in_merged_children(
+        &self,
+        element: ElementId,
+        entry: &Element,
+        action: SemanticActionKind,
+    ) -> Option<crate::semantics::BoundSemanticCallback> {
+        let children = match self.child_configuration_routes.delegate(element) {
+            // Routed text fragments do not contribute to the action summary.
+            Some((_, _, independent)) => Cow::Borrowed(independent),
+            None => self.visible_semantic_children(element, entry),
+        };
+        with_recursive_tree_stack(|| {
+            children.iter().find_map(|&child| {
+                let entry = self.elements.get(child.0)?;
+                let properties = entry.widget.semantic_properties();
+                if !self.can_contribute_merged_semantics(entry)
+                    || self.child_configuration_routes.omitted(child)
+                    || properties.merge_inline_paragraph
+                    || self.pointer_actions_blocked(child)
+                {
+                    return None;
+                }
+                properties
+                    .callbacks
+                    .bound_callback(action)
+                    .or_else(|| self.find_disclosure_in_merged_children(child, entry, action))
+            })
         })
     }
 

@@ -848,6 +848,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Merged accessibility nodes now expose and dispatch their descendants’ expand
+  and collapse actions, including after the callback changes.
+
 - A LinearBorder now reserves a Container's logical start or end space
   on the same side it paints, including during a live RTL change.
 
