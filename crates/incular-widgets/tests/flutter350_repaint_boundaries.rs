@@ -245,3 +245,65 @@ fn a_painter_failure_cannot_replace_the_live_boundary_or_its_child_effect() {
     ));
     tree.verify_invariants().unwrap();
 }
+
+#[test]
+fn a_pending_boundary_enters_and_leaves_its_new_parents_opacity_scope() {
+    let key = GlobalKey::new();
+    let scene = |moved, color| {
+        let boundary = Widget::from(RepaintBoundary::new(Widget::box_(
+            Size::new(12., 13.),
+            color,
+        )))
+        .with_key(key);
+        let child = if moved {
+            Padding::new(EdgeInsets::all(50.), Opacity::new(0.5, boundary)).into()
+        } else {
+            boundary
+        };
+        Stack::new([child]).into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(false, Color::WHITE)).unwrap();
+    let _ = frame(&mut tree);
+    let element = tree.element_with_key(&key.into()).unwrap();
+    let render = tree.render_id(element).unwrap();
+    let layer = tree.render_compositing_layer(element).unwrap();
+
+    for (moved, color, origin) in [
+        (true, Color::BLACK, Offset::new(50., 50.)),
+        (false, Color::WHITE, Offset::ZERO),
+    ] {
+        tree.mark_composited_layer_update(element).unwrap();
+        assert_eq!(
+            tree.render_needs_composited_layer_update(render),
+            Some(true)
+        );
+        tree.update(root, scene(moved, color)).unwrap();
+        let display = frame(&mut tree);
+        assert_eq!(tree.element_with_key(&key.into()), Some(element));
+        assert_eq!(tree.render_id(element), Some(render));
+        assert_eq!(tree.render_compositing_layer(element), Some(layer));
+        assert_eq!(
+            tree.render_needs_composited_layer_update(render),
+            Some(false)
+        );
+        assert_eq!(tree.element_bounds(element).unwrap().origin, origin);
+        let mut alpha = Vec::new();
+        let mut painted = Vec::new();
+        for op in display.commands() {
+            match op {
+                PaintCommand::PushOpacity { alpha: value, .. } => alpha.push(*value),
+                PaintCommand::PopOpacity => {
+                    alpha.pop().unwrap();
+                }
+                PaintCommand::Rect { color, .. } => painted.push((*color, alpha.clone())),
+                _ => {}
+            }
+        }
+        assert!(alpha.is_empty());
+        assert_eq!(
+            painted,
+            [(color, if moved { vec![128. / 255.] } else { vec![] })]
+        );
+    }
+}

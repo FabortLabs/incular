@@ -71,3 +71,19 @@ without invoking its removed child painter. This covers
 also carries a real pending layer refresh through reparenting. It keeps
 the original layer ID and consumes the request on the next frame. That
 still does not implement Flutter's distinct compositing-bits traversal.
+
+### Moving a pending boundary into and out of opacity
+
+A pinned authored probe dirties compositing bits and paint, moves a
+12 × 13 boundary under 50px padding and half opacity, then moves it
+back after invalidating compositing bits again. Both trips preserve the
+render and offset layer. The new opacity parent has a real alpha-128
+layer, and it detaches on the return trip.
+
+The native counterpart queues the pending layer refresh before both
+moves, checks the same render, layer and origins, and reads the actual
+paint commands. Only black under alpha 128 appears at the padded
+position, and only white without opacity appears after the return.
+Both probes and all six focused native repaint cases passed. Case :32
+remains partial because the two invalidation APIs are distinct; the
+authored probes do not add original registration credit.
