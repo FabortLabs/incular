@@ -1189,17 +1189,23 @@ impl ScrollPhysics {
         max: f32,
         page_extent: f32,
     ) -> Option<FlingSimulation> {
-        let parent = self.ballistic_simulation(position, velocity, min, max);
         if !(page_extent.is_finite() && page_extent > 0.) || !position.is_finite() {
-            return parent;
+            return self.ballistic_simulation(position, velocity, min, max);
         }
         let (leading, trailing) = (min.min(max), max.max(min));
         if (velocity <= 0. && position <= leading) || (velocity >= 0. && position >= trailing) {
-            return parent;
+            return self.ballistic_simulation(position, velocity, min, max);
         }
-        let target = self
-            .snap_target_for_extent(position, velocity, leading, trailing, page_extent)
-            .clamp(leading, trailing);
+        // A live PageView reads its current page from the bounded position,
+        // while the spring itself still starts at the actual overscroll.
+        let page_pixels = if self.snap == SnapPhysics::PageViewport
+            && self.page_geometry_fraction.is_some()
+        {
+            position.clamp(leading, trailing)
+        } else {
+            position
+        };
+        let target = self.snap_target_for_extent(page_pixels, velocity, leading, trailing, page_extent);
         (target != position).then(|| {
             FlingSimulation::scroll_spring(
                 self.spring(),

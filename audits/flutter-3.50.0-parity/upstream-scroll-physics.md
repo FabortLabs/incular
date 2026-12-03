@@ -160,3 +160,19 @@ Explicit fixed-extent page snapping, ordinary snapshots, a fallback
 configured fraction, and custom factories are unchanged. Unlike the
 two Dart runtime types, Rust snapshots explicitly encode whether
 they carry live page geometry. No original registration is added.
+
+### Page release after deep overscroll
+
+The pinned `page_ballistic_overscroll_test.dart` drives real touch
+moves more than 65 px beyond each edge of a 100 px viewport (fraction
+1.25), then tests both velocity directions against the live position.
+An inward leading release at 300 px/s targets 137.5 px. A trailing
+inward release at −300 px/s targets 637.5 px because the half-page
+tie rounds up at page 4.5. Outward motion delegates to bouncing.
+
+The native simulation previously based both snap decisions and spring
+origin on raw overscroll. It now uses bounded pixels to choose the
+target but starts the spring at the actual displaced position. Native
+direct metrics with bounds 12.5–637.5 match; the live Incular control
+exposed a separate mismatch, publishing bounds 0–650 instead.
+The direct simulation fix does not yet establish mounted edge parity.

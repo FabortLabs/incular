@@ -125,3 +125,24 @@ fn page_release_uses_live_metrics_fraction_before_the_policy_default() {
         50.
     );
 }
+
+#[test]
+fn page_release_from_deep_overscroll_targets_from_the_nearest_bounded_page() {
+    let physics = ScrollPhysics::PAGE.apply_to(ScrollPhysics::BOUNCING);
+    for (pixels, inward_velocity, target) in [(-120., 300., 137.5), (770., -300., 637.5)] {
+        let live = ScrollMetrics {
+            pixels,
+            min_scroll_extent: 12.5,
+            max_scroll_extent: 637.5,
+            page_viewport_fraction: Some(1.25),
+            ..position(pixels)
+        };
+        let spring = physics.release_for_metrics(live, inward_velocity).unwrap();
+        assert_eq!(spring.kind(), FlingSimulationKind::Spring);
+        assert_eq!(spring.x(0.), pixels);
+        assert_eq!(spring.final_x(), target);
+
+        let outward = physics.release_for_metrics(live, -inward_velocity).unwrap();
+        assert_eq!(outward.kind(), FlingSimulationKind::Bouncing);
+    }
+}
