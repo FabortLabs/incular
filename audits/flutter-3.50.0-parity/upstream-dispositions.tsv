@@ -1027,7 +1027,7 @@ packages/flutter/test/painting/circle_border_test.dart	17	CircleBorder getInnerP
 packages/flutter/test/painting/oval_border_test.dart	21	OvalBorder	paired-match	upstream-border-constraints-formatters.md#circle-and-oval-paths
 packages/flutter/test/rendering/box_constraints_test.dart	35	BoxConstraints operators	paired-match	upstream-border-constraints-formatters.md#layout-bound-arithmetic-and-view-conversion
 packages/flutter/test/rendering/box_constraints_test.dart	200	BoxConstraints.fromViewConstraints	paired-match	upstream-border-constraints-formatters.md#layout-bound-arithmetic-and-view-conversion
-packages/flutter/test/rendering/flex_test.dart	194	Defaults	partial-match	upstream-flex-retained-placement.md
+packages/flutter/test/rendering/flex_test.dart	194	Defaults	paired-mismatch	upstream-flex-retained-placement.md#attached-defaults-and-the-first-meaningful-overflow
 packages/flutter/test/rendering/flex_test.dart	216	Parent data	paired-match	upstream-flex-retained-placement.md
 packages/flutter/test/rendering/flex_test.dart	236	Stretch	paired-match	upstream-flex-retained-placement.md
 packages/flutter/test/rendering/flex_test.dart	265	Space evenly	paired-match	upstream-flex-retained-placement.md
@@ -1043,7 +1043,7 @@ packages/flutter/test/rendering/flex_test.dart	650	MainAxisSize.min inside uncon
 packages/flutter/test/rendering/flex_test.dart	689	MainAxisSize.min inside unconstrained	paired-match	upstream-flex-retained-placement.md#flexible-sizing-before-shrink-wrap
 packages/flutter/test/rendering/flex_test.dart	716	MainAxisSize.min inside unconstrained	paired-match	upstream-flex-retained-placement.md#flexible-sizing-before-shrink-wrap
 packages/flutter/test/rendering/flex_test.dart	16	Overconstrained flex	paired-match	upstream-flex-retained-placement.md#constrained-overflow-and-rounding
-packages/flutter/test/rendering/flex_test.dart	33	Inconsequential overflow is ignored	partial-match	upstream-flex-retained-placement.md#constrained-overflow-and-rounding
+packages/flutter/test/rendering/flex_test.dart	33	Inconsequential overflow is ignored	paired-mismatch	upstream-flex-retained-placement.md#attached-defaults-and-the-first-meaningful-overflow
 packages/flutter/test/rendering/flex_test.dart	937	Vertical Flex Baseline	paired-match	upstream-flex-retained-placement.md#baseline-of-a-nested-flex
 packages/flutter/test/rendering/baseline_test.dart	13	RenderBaseline	paired-match	upstream-baseline-signed-placement.md
 packages/flutter/test/rendering/baseline_test.dart	56	RenderBaseline different baseline types	paired-match	upstream-baseline-signed-placement.md

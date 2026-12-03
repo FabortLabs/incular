@@ -235,3 +235,24 @@ one typed error naming the render and first affected child. The
 `See also:` line gives both valid recovery paths. Restoring the
 valid child layout works without replacing the inner render object.
 Fifteen focused native checks passed.
+
+## Attached defaults and the first meaningful overflow
+
+The exact :194 default-diagnostics registration was rerun. The fresh
+native Flex starts with no layout size and pending layout and paint.
+An actual default LTR row under 200×100 loose constraints measures
+200×30 and places 30×10 and 20×30 children at (0,10) and (30,0).
+The authored Flutter geometry matches. The observed defaults, dirty
+flags and initial placement are compared; Dart's detached render
+dump has no exact portable counterpart.
+
+The exact :33 rounding regression was rerun as well. Its two Dart
+64-bit values remain distinguishable in layout, without painting an
+overflow clip. The same two source literals collapse to one native
+single-precision value. A pinned authored control and native control
+then use adjacent f32-representable widths 438.857147216796875 and
+438.85711669921875. Both clamp the Flex and issue a hard clip when
+the child exceeds the smaller limit. Both original registrations
+are paired differences, for detached diagnostic format and numeric
+representation respectively. Both originals, both authored Flutter
+probes and 16 focused native tests passed.
