@@ -1221,11 +1221,19 @@ impl WidgetTree {
     /// Axis of a laid-out editor's freely scrollable private viewport.
     #[doc(hidden)]
     pub fn editable_drag_scroll_axis(&self, id: ElementId) -> Option<Axis> {
+        self.editable_touch_scroll_axis(id, false)
+    }
+
+    /// Axis that accepts a finger drag, including iOS's default single-line
+    /// restriction. Explicit physics can replace that default.
+    #[doc(hidden)]
+    pub fn editable_touch_scroll_axis(&self, id: ElementId, ios: bool) -> Option<Axis> {
         let node = self.renders.get(self.render_id(id)?.0)?;
         let RenderKind::TextField(field) = node.object.kind() else {
             return None;
         };
         (field.fixed_scroll_offset.is_none()
+            && (!ios || field.multiline || field.scroll_physics.is_some())
             && self.editable_max_scroll_extent(id)? > 0.
             && field.scroll_physics.is_none_or(|physics| {
                 physics.scrollability != incular_scroll::Scrollability::Never

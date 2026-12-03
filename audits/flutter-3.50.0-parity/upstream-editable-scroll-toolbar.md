@@ -9,7 +9,9 @@ the drag and a further 10 px to scroll. Before the fix the native editor did not
 vertical drag now scrolls its own multiline viewport without moving
 the text selection. The toolbar is hidden while scrolling and, with
 the same editing value and the selection still in view, a separate
-paint frame mounts it again after release.
+paint frame mounts it again after release. The timed native fixture
+holds still before lifting and asserts that the offset does not advance
+after release, keeping this specifically a non-fling comparison.
 
 The native assertion checks the actual newly mounted toolbar and the
 runtime's request for that frame. It does not get a frame indirectly
@@ -105,10 +107,22 @@ An authored Android Flutter probe supplies the same overflowing single-line
 text and a 100 px horizontal drag. Its private viewport scrolls without
 focusing the editor or setting a selection. Native formerly discarded the
 drag because only multiline fields had a recognizer. The recognizer now
-uses the editor's scroll axis and retains iOS's horizontal exclusion.
-This is a touch/viewport comparison, not an equivalence claim for
-post-release velocity, scroll physics overrides, or externally attached
-editable scroll controllers. All 20 focused native editor tests passed.
+uses the editor's scroll axis and retains iOS's default horizontal
+exclusion. This is a touch/viewport comparison, not an equivalence
+claim for post-release velocity or externally attached editable scroll
+controllers. All 20 focused native editor tests passed.
+
+### Explicit physics on a single-line iOS editor
+
+The authored pinned probe passes a real horizontal finger drag to three
+overflowing editors. The default and explicit NeverScrollable settings
+both stay at zero; explicit Clamping allows 80 px on the same gesture
+without focusing the editor or setting a selection. Before the fix,
+Incular's platform override also blocked the explicit Clamping case.
+The mounted native fixture now verifies the same three outcomes and
+keeps the default Android and multiline controls. This compares drag
+acceptance, not the horizontal release trajectory or every physics
+subclass. It adds no upstream registration credit.
 
 ## Upward reverse selections track the actively dragged end
 

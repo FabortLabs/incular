@@ -3462,14 +3462,10 @@ impl Runtime {
         position: Offset,
         toolbar_was_visible: bool,
     ) {
-        let Some(axis) = self.tree.editable_drag_scroll_axis(field) else {
+        let ios = self.text_shortcut_platform == TextShortcutPlatform::Ios;
+        let Some(axis) = self.tree.editable_touch_scroll_axis(field, ios) else {
             return;
         };
-        // Flutter's default iOS single-line physics permits implicit caret
-        // reveals but prevents an ordinary finger drag from scrolling.
-        if axis.is_horizontal() && self.text_shortcut_platform == TextShortcutPlatform::Ios {
-            return;
-        }
         if self
             .editable_scroll_fling
             .as_ref()
@@ -3478,9 +3474,7 @@ impl Runtime {
         {
             fling.finish();
         }
-        let velocity = (self.text_shortcut_platform == TextShortcutPlatform::Ios
-            && axis.is_vertical())
-        .then(|| {
+        let velocity = (ios && axis.is_vertical()).then(|| {
             let mut tracker = VelocityTracker::new(VelocityTrackerKind::IosScrollViewFling);
             if let Ok(local) = self.tree.element_global_to_local(field, position, None) {
                 let _ = tracker.try_add_position(self.input_now(), local);
