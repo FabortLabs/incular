@@ -15,3 +15,24 @@ inserting additional grid child elements. The native Rust model exposes
 the two positions directly instead of constructing two nested framework
 widgets. Focused scope, restoration, resize, wheel and retained advanced
 scrolling tests passed using one offline build job and serial tests.
+
+## Keyboard scroll ownership inside a nested grid
+
+The authored pinned `two_dimensional_keyboard_owner_test.dart` uses
+real Flutter shortcuts with an inner two-axis scrollable inside a
+separately controlled vertical list. Right moves the grid's
+horizontal position 50 px. Page Down from the same focused cell
+moves neither axis nor the outer list: the nearest position is
+horizontal before the action checks the intent's axis. Focus stays
+on the cell. From a focused sibling outside the grid, Page Down
+moves the outer list 480 px, leaving grid offsets alone.
+
+The mounted native grid previously skipped its two-dimensional
+ancestor when resolving a keyboard scroll action. Its Right intent
+left all positions at zero. The action now finds the grid's inner
+horizontal position without changing pointer, selection-scroll,
+or drag arbitration. The native check invokes the live action for
+Right, sends actual Page Down events, and compares all three
+controller offsets plus focus ownership. The authored probe does
+not add an upstream registration or claim parity for a custom
+two-dimensional increment calculator.

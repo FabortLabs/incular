@@ -2419,7 +2419,7 @@ impl WidgetTree {
 
     fn apply_scroll_intent(&self, origin: ElementId, intent: crate::ScrollIntent) -> bool {
         use incular_config::AxisDirection;
-        let target = self.scrollable_viewport_chain(origin).into_iter().next().or_else(|| {
+        let target = self.keyboard_scrollable_viewport(origin).or_else(|| {
             let primary = self.elements.get(origin.0)?.build_context.read::<ScrollController>()?;
             self.scroll_attachments.iter().find_map(|(element, leases)| {
                 if !leases.iter().any(|lease| lease.controller() == &primary) {

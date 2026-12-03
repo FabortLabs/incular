@@ -561,14 +561,25 @@ impl WidgetTree {
         &self,
         element: ElementId,
     ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
-        self.scrollable_viewport_chain_matching(element, |_, _| false)
+        self.scrollable_viewport_chain_matching(element, |_, _, _| false)
+    }
+
+    pub(super) fn keyboard_scrollable_viewport(
+        &self,
+        element: ElementId,
+    ) -> Option<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
+        // Flutter's inner horizontal Scrollable is nearest to a grid cell.
+        // ScrollAction resolves ownership first, then checks the intent axis.
+        self.scrollable_viewport_chain_matching(element, |_, _, axis| axis == Axis::Horizontal)
+            .into_iter()
+            .next()
     }
 
     fn scrollable_drag_viewport_chain(
         &self,
         element: ElementId,
     ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
-        self.scrollable_viewport_chain_matching(element, |behavior, innermost| {
+        self.scrollable_viewport_chain_matching(element, |behavior, innermost, _| {
             behavior == crate::DiagonalDragBehavior::None || innermost
         })
     }
@@ -576,7 +587,7 @@ impl WidgetTree {
     fn scrollable_viewport_chain_matching(
         &self,
         mut element: ElementId,
-        include_two_dimensional: impl Fn(crate::DiagonalDragBehavior, bool) -> bool,
+        include_two_dimensional: impl Fn(crate::DiagonalDragBehavior, bool, Axis) -> bool,
     ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
         let mut chain = Vec::new();
         // Flutter reads the tolerance's device pixel ratio from the metrics.
@@ -625,11 +636,11 @@ impl WidgetTree {
                         ));
                     }
                 }
-                RenderKind::TwoDimensionalScrollView { config }
-                    if include_two_dimensional(config.diagonal_drag_behavior, chain.is_empty()) =>
-                {
+                RenderKind::TwoDimensionalScrollView { config } => {
+                    let innermost = chain.is_empty();
                     for (controller, axis, reverse, physics) in config.scroll_interactions() {
-                        if self.viewport_lease_live(element, controller) {
+                        if include_two_dimensional(config.diagonal_drag_behavior, innermost, axis)
+                            && self.viewport_lease_live(element, controller) {
                             chain.push((
                                 element,
                                 controller.clone(),
@@ -2595,7 +2606,7 @@ impl WidgetTree {
             return false;
         };
         let mut handled = false;
-        for (_, controller, _, _, physics) in self.scrollable_viewport_chain_matching(target, |_, _| true) {
+        for (_, controller, _, _, physics) in self.scrollable_viewport_chain_matching(target, |_, _, _| true) {
             let attachment = controller.attachment_id();
             let kinetic = self.input.scroll_flings.iter().any(|driver| driver.controller == controller)
                 || controller.has_pending_ballistic();
@@ -5682,7 +5693,7 @@ impl WidgetTree {
         axes: WheelAxes<'_>,
     ) -> Option<(ElementId, ScrollController, ScrollPhysics, f32, Option<Vec<ScrollController>>)> {
         let element = self.hit_test(event.position).and_then(|render| self.element_for_render(render))?;
-        let chain = self.scrollable_viewport_chain_matching(element, |_, _| true);
+        let chain = self.scrollable_viewport_chain_matching(element, |_, _, _| true);
         let nested_path = chain
             .iter()
             .any(|(_, controller, ..)| controller.nested_outer_coordinator().is_some())

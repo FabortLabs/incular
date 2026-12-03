@@ -469,3 +469,94 @@ fn unavailable_primary_action_context_leaves_all_four_keys_stationary() {
 fn the_default_primary_action_context_still_serves_focus_above_a_custom_viewport() {
     compare_primary_actions(true);
 }
+
+#[test]
+fn the_inner_horizontal_grid_position_owns_a_focused_cells_scroll_action() {
+    use incular_config::AxisDirection;
+    use incular_widgets::{
+        ActionResult, ChildVicinity, Column, FocusNode, Intent, ScrollIntent,
+        SingleChildScrollView, TwoDimensionalChildDelegate, TwoDimensionalScrollView, WidgetsApp,
+    };
+
+    let outer = ScrollController::new();
+    let horizontal = ScrollController::new();
+    let vertical = ScrollController::new();
+    let cell = FocusNode::new();
+    let outside = FocusNode::new();
+    let cells = TwoDimensionalChildDelegate::new(20, 20, {
+        let cell = cell.clone();
+        move |index| {
+            let box_ = SizedBox::new().width(100.).height(100.);
+            Some(if index == ChildVicinity::new(0, 0) {
+                Focus::new(box_).node(cell.clone()).into()
+            } else {
+                box_.into()
+            })
+        }
+    });
+    let grid = TwoDimensionalScrollView::with_controllers(
+        cells,
+        horizontal.clone(),
+        vertical.clone(),
+        100.,
+        100.,
+    );
+    let page = SingleChildScrollView::new(Column::new([
+        Widget::from(SizedBox::new().height(200.).child(grid)),
+        Focus::new(SizedBox::new().height(100.))
+            .node(outside.clone())
+            .into(),
+        SizedBox::new().height(1000.).into(),
+    ]))
+    .controller(outer.clone());
+    let mut runtime = Runtime::new(WidgetsApp::new(page).into()).unwrap();
+    let view = Constraints::tight(Size::new(800., 600.));
+    let mut now = Instant::now();
+    runtime.run_frame_at(view, now).unwrap();
+    cell.request_focus();
+    now += Duration::from_millis(16);
+    runtime.run_frame_at(view, now).unwrap();
+    let focused = runtime.focused_element().unwrap();
+    assert!(cell.has_primary_focus());
+    let right = Intent::from(ScrollIntent::new(AxisDirection::Right));
+    assert_eq!(
+        runtime.invoke_action_at(focused, &right),
+        Some(ActionResult::Handled)
+    );
+    for _ in 0..10 {
+        now += Duration::from_millis(16);
+        runtime.run_frame_at(view, now).unwrap();
+    }
+    assert_eq!(
+        (horizontal.offset(), vertical.offset(), outer.offset()),
+        (50., 0., 0.)
+    );
+    press_and_settle(
+        &mut runtime,
+        view,
+        &mut now,
+        Code::PageDown,
+        NamedKey::PageDown,
+        Modifiers::empty(),
+    );
+    assert_eq!(
+        (horizontal.offset(), vertical.offset(), outer.offset()),
+        (50., 0., 0.)
+    );
+    assert!(cell.has_primary_focus());
+    outside.request_focus();
+    now += Duration::from_millis(16);
+    runtime.run_frame_at(view, now).unwrap();
+    press_and_settle(
+        &mut runtime,
+        view,
+        &mut now,
+        Code::PageDown,
+        NamedKey::PageDown,
+        Modifiers::empty(),
+    );
+    assert_eq!(
+        (horizontal.offset(), vertical.offset(), outer.offset()),
+        (50., 0., 480.)
+    );
+}
