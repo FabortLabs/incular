@@ -176,3 +176,20 @@ target but starts the spring at the actual displaced position. Native
 direct metrics with bounds 12.5–637.5 match; the live Incular control
 exposed a separate mismatch, publishing bounds 0–650 instead.
 The direct simulation fix does not yet establish mounted edge parity.
+
+### Oversized PageViews publish their centered endpoints
+
+For fraction 1.25 in a 100 px viewport, a PageView starts at 12.5 px.
+The Flutter position publishes 12.5–637.5 for six pages, not the raw
+sliver's 0–650 range. For zero or one page both bounds are 12.5.
+Flutter applies this adjustment at the position, leaving the sliver's
+physical layout geometry alone. This also applies to reversed
+vertical PageViews with end padding disabled.
+
+The native extent publication now keeps that same separation: it
+insets both logical bounds but preserves the raw content extent.
+This aligns the first and last finite resting positions and lets the
+mounted overscroll probe exercise the actual corrected bounds.
+A retained attachment sends one metrics notification when those bounds
+change without a content resize, and none on a repeated identical layout.
+Neither authored geometry probe adds original registration credit.

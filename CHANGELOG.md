@@ -21,6 +21,7 @@ a version and date when publishing.
 
 - Viewport-sized page release honors the mounted position's page fraction
   and centering origin, even if the physics has different fallback geometry.
+  Oversized PageViews now also expose centered first and last scroll bounds.
 
 - **Breaking (`widgets`):** `StateSetter::try_set_state` now returns
   `StateSetterError`. Replace matches for `StateSetterUnmounted` with

@@ -1532,17 +1532,28 @@ impl ScrollController {
             state.min_offset = -leading;
             state.max_offset = (state.content_extent - leading - state.viewport_extent).max(0.);
         }
+        let page_fraction = update.physics.page_geometry_fraction();
+        if let Some(fraction) = page_fraction.filter(|fraction| *fraction > 1.) {
+            // PagePosition exposes the centered first and last pages as
+            // its bounds, not the edges of the underlying sliver content.
+            let inset = crate::controller::initial_page_pixel_offset(state.viewport_extent, fraction);
+            state.min_offset += inset;
+            state.max_offset = (state.max_offset - inset).max(state.min_offset);
+        }
         let (min, max) = (state.min_offset, state.max_offset);
-        let explicit_bounds_changed = reported_end_changed
-            || (bounds.is_some() && (min != old_min_offset || max != old_max_offset));
         let previous_physics = state.last_physics.replace(update.physics);
+        let had_page_geometry = previous_physics
+            .and_then(ScrollPhysics::page_geometry_fraction)
+            .is_some();
+        let explicit_bounds_changed = reported_end_changed
+            || ((bounds.is_some() || page_fraction.is_some() || had_page_geometry)
+                && (min != old_min_offset || max != old_max_offset));
         if let Some((axis, reverse)) = update.context {
             state.notification_context = Some((axis, reverse));
         }
         let viewport = state.viewport_extent;
         let attachment = state.metric_attachment.map(|owner| owner.id);
         let cached_page = state.cached_zero_page.take();
-        let page_fraction = update.physics.page_geometry_fraction();
         let handoff = match update.position_handoff {
             Some(crate::ViewportPositionHandoff::Pixels(offset)) if offset.is_finite() => {
                 Some((offset, None))

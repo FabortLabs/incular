@@ -840,3 +840,32 @@ fn an_unmeasured_position_can_be_dropped_without_leaking_metric_ownership() {
     assert_eq!(controller.try_offset().unwrap(), 0.);
     assert_eq!(&*notifications.borrow(), &[ScrollNotificationType::Metrics]);
 }
+
+#[test]
+fn centered_page_bounds_notify_without_rewriting_content_geometry() {
+    let controller = ScrollController::new();
+    let lease = controller.try_attach(owner(1)).unwrap();
+    let raw = extents(750., 100.);
+    let page = ViewportMetricsUpdate::new(
+        750.,
+        100.,
+        ScrollPhysics::PAGE.with_page_geometry(1.25),
+    );
+    lease.update_extents(raw).unwrap();
+    assert_eq!((controller.min_offset(), controller.max_offset()), (0., 650.));
+    let (log, _guard) = notification_log(&controller);
+
+    lease.update_extents(page).unwrap();
+    assert_eq!((controller.min_offset(), controller.max_offset()), (12.5, 637.5));
+    assert_eq!(controller.content_extent(), 750.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+
+    log.borrow_mut().clear();
+    lease.update_extents(page).unwrap();
+    assert!(log.borrow().is_empty());
+
+    lease.update_extents(raw).unwrap();
+    assert_eq!((controller.min_offset(), controller.max_offset()), (0., 650.));
+    assert_eq!(controller.content_extent(), 750.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+}

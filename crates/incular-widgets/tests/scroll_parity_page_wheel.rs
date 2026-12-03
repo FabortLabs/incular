@@ -204,3 +204,91 @@ fn generic_page_release_reads_the_mounted_position_geometry() {
         tree.verify_invariants().unwrap();
     }
 }
+
+#[test]
+fn page_release_from_mounted_overscroll_uses_the_bounded_page() {
+    use std::time::{Duration, Instant};
+    use incular_core::{Offset, PointerDeviceKind, PointerPhase};
+    use incular_gestures::PointerEvent;
+    use incular_scroll::{FlingSimulationKind, ScrollDecelerationRate, ScrollPhysics};
+
+    let bounce = ScrollPhysics::BOUNCING.bouncing_with(ScrollDecelerationRate::Fast);
+    let paging = ScrollPhysics::PAGE.apply_to(bounce);
+    for (edge, outward, inward_speed, target) in [
+        (12.5, 1., 300., 137.5),
+        (637.5, -1., -300., 637.5),
+    ] {
+        let page = PageController::new().with_viewport_fraction(1.25);
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            Directionality::new(
+                TextDirection::Ltr,
+                PageView::new(numbered(6))
+                    .controller(page.clone())
+                    .page_snapping(false)
+                    .physics(bounce),
+            )
+            .into(),
+        )
+        .unwrap();
+        let bounds = Constraints::tight(Size::new(100., 100.));
+        tree.layout(bounds).unwrap();
+        assert_eq!((page.min_offset(), page.max_offset()), (12.5, 637.5));
+        let _ = page.jump_to(edge);
+        tree.layout(bounds).unwrap();
+
+        let start = Instant::now();
+        for step in 0..=8 {
+            tree.dispatch_pointer_gesture_in_window(
+                0,
+                1,
+                PointerDeviceKind::Touch,
+                PointerEvent {
+                    phase: if step == 0 { PointerPhase::Down } else { PointerPhase::Move },
+                    pointer: 1,
+                    position: Offset::new(50. + 50. * step as f32 * outward, 50.),
+                    time: start + Duration::from_millis(step * 16),
+                },
+            );
+            tree.layout(bounds).unwrap();
+        }
+        let metrics = page.metrics();
+        assert!((metrics.pixels - edge) * -outward > 65., "deep overscroll: {metrics:?}");
+        let inward = paging.release_for_metrics(metrics, inward_speed).unwrap();
+        assert_eq!(inward.kind(), FlingSimulationKind::Spring);
+        assert!((inward.x(0.) - metrics.pixels).abs() < 1e-4);
+        assert_eq!(inward.final_x(), target);
+        let outward = paging.release_for_metrics(metrics, -inward_speed).unwrap();
+        assert_eq!(outward.kind(), FlingSimulationKind::Bouncing);
+        tree.verify_invariants().unwrap();
+    }
+}
+
+#[test]
+fn oversized_pages_publish_centered_bounds_even_when_empty_or_reversed() {
+    use incular_config::Axis;
+
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        for count in [0, 1, 6] {
+            let page = PageController::new().with_viewport_fraction(1.25);
+            let mut tree = WidgetTree::new();
+            tree.mount(
+                Directionality::new(
+                    TextDirection::Ltr,
+                    PageView::new(numbered(count))
+                        .controller(page.clone())
+                        .scroll_direction(axis)
+                        .reverse(axis == Axis::Vertical)
+                        .pad_ends(axis == Axis::Horizontal),
+                )
+                .into(),
+            )
+            .unwrap();
+            tree.layout(Constraints::tight(Size::new(100., 100.))).unwrap();
+            assert_eq!(page.min_offset(), 12.5);
+            assert_eq!(page.max_offset(), if count < 2 { 12.5 } else { 637.5 });
+            assert_eq!(page.offset(), 12.5);
+            tree.verify_invariants().unwrap();
+        }
+    }
+}

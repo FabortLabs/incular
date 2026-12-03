@@ -17,7 +17,7 @@ use crate::{
 
 /// Flutter `PageMetrics` pad that centres pages when `viewportFraction` is
 /// above one (`ScrollPosition._initialPageOffset`).
-fn initial_page_pixel_offset(viewport: f32, viewport_fraction: f32) -> f32 {
+pub(crate) fn initial_page_pixel_offset(viewport: f32, viewport_fraction: f32) -> f32 {
     (viewport * (viewport_fraction - 1.) / 2.).max(0.)
 }
 
