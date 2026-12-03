@@ -1,3 +1,4 @@
+use crate::tree::reconciliation::ScrollActivityHandoff;
 use super::super::*;
 use incular_config::{AxisDirection, TextDirection};
 use incular_scroll::{SliverUserScrollDirection, ViewportPositionHandoff};
@@ -440,7 +441,11 @@ impl WidgetTree {
                         &config.controller,
                         uses_page_geometry.then_some(handoff.is_none()),
                         config.start_fresh_scroll_position,
-                        preserve_driven_activity,
+                        if preserve_driven_activity {
+                            ScrollActivityHandoff::Driven
+                        } else {
+                            ScrollActivityHandoff::None
+                        },
                     )?;
                     self.sync_viewport_restoration(
                         viewport,

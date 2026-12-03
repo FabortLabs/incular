@@ -537,11 +537,10 @@ impl WidgetTree {
         controller.hold_pending_driven_activity();
         let held = self.hold_scroll_flings(&controller);
         let (mut callbacks, release_sample) = Self::scroll_drag_callbacks(
-            &controller,
+            ScrollDragDriver::new(&controller),
             axis,
             reverse,
             physics,
-            Rc::new(std::cell::Cell::new(0.)),
             Rc::new(std::cell::Cell::new(Some(physics.carried_momentum(held)))),
         );
         let (gesture_axis, start, update, end) = match axis {

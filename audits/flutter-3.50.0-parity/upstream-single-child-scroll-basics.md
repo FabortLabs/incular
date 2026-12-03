@@ -76,8 +76,29 @@ ownership is unchanged.
 During a one-second driven scroll the two engines show 100, 200, and
 400 px at 250, 500, and 1000 ms. Detach and attach both observe 100 px
 with scrolling active, and the original completion resolves without
-restarting the drive. This exercises unchanged axis and physics, not a
-held pointer drag, an overscroll rebound, or a custom position subclass.
+restarting the drive. This exercises unchanged axis and physics, not an
+overscroll rebound or a custom position subclass. The separate held-touch
+comparison is below.
 The unchanged original, all three authored Flutter comparisons, and 80
 focused native controls passed (including primary controllers, restored
 positions, reveal geometry, and retained record-size budgets).
+
+### Same accepted touch contact through a controller swap
+
+The authored pinned held-touch test starts at 100 px and drags to 140.
+Swapping to a controller configured for 450 leaves the original drag
+active. The same finger moves the retained content to 170 px. After a
+stationary 100 ms pause, cancellation rests at 170 and closes the
+original notification bracket: exactly one Start and one End.
+
+Native previously transferred the pixels but retired the drag; the
+replacement still showed 140 and its scrolling flag was already false.
+The ordinary single-child position now transfers the held drag token,
+recognizer target and contact group together. It keeps the recognized
+gesture's velocity history, motion threshold and hit suppression; it does
+not open a second Start or allocate a new drag controller. This path
+requires compatible axis and physics and no restored position. It does
+not claim handoff of a trackpad stream, a coordinated outer position,
+a pending cross-axis capture, or an existing ballistic motion. The
+authored pinned case and 53 focused native checks passed. This adds no
+new upstream registration.

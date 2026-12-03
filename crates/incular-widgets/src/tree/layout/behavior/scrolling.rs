@@ -1,3 +1,4 @@
+use crate::tree::reconciliation::ScrollActivityHandoff;
 use super::super::*;
 
 impl WidgetTree {
@@ -59,7 +60,11 @@ impl WidgetTree {
                             controller,
                             None,
                             owns_scroll_position,
-                            preserve_drive,
+                            if preserve_drive {
+                                ScrollActivityHandoff::DrivenAndTouch
+                            } else {
+                                ScrollActivityHandoff::None
+                            },
                         )?;
                         self.sync_viewport_restoration(
                             viewport,

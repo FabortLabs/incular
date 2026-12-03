@@ -1327,6 +1327,22 @@ struct ScrollDragRelease {
     details: ScrollDragDetails,
 }
 
+/// Shared by the retained contact and its recognizer callbacks. Keeping
+/// the target next to the existing remainder avoids another allocation.
+struct ScrollDragDriver {
+    controller: RefCell<ScrollController>,
+    remainder: Cell<f32>,
+}
+
+impl ScrollDragDriver {
+    fn new(controller: &ScrollController) -> Rc<Self> {
+        Rc::new(Self {
+            controller: RefCell::new(controller.clone()),
+            remainder: Cell::new(0.),
+        })
+    }
+}
+
 /// Retained touch-drag scroll state for one gesture stream: the arena
 /// member carrying its slop mechanics, the controller captured at press
 /// time, the physics captured with it, the release velocity observed by
@@ -1352,7 +1368,7 @@ struct ScrollBracket {
     /// Physical remainder the innermost drive could not consume, along
     /// [`ScrollBracket::axis`]. Written by the recognizer callback,
     /// taken by the tree for outward routing after each motion action.
-    remainder: Rc<Cell<f32>>,
+    drag_driver: Rc<ScrollDragDriver>,
     /// Ancestor scrollable viewports, innermost ancestor first, each
     /// with the activity this stream opened on it, if any.
     outer: Vec<NestedDrive>,
@@ -1381,7 +1397,7 @@ struct CrossScroll {
     physics: ScrollPhysics,
     release: Rc<Cell<Option<ScrollDragRelease>>>,
     axis: Axis,
-    remainder: Rc<Cell<f32>>,
+    drag_driver: Rc<ScrollDragDriver>,
     outer: Vec<NestedDrive>,
 }
 

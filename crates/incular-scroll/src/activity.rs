@@ -842,6 +842,80 @@ impl OwnedActivity {
         Some(committed)
     }
 
+    /// Continues an already accepted drag on a replacement position handle.
+    /// Neither handle should emit a second Start or a premature End.
+    #[doc(hidden)]
+    pub fn try_retarget_drag(
+        &mut self,
+        previous: &crate::MetricAttachment,
+        next: &crate::MetricAttachment,
+    ) -> bool {
+        let replacement = next.controller();
+        if self.origin != ActivityOrigin::Drag
+            || &self.controller != previous.controller()
+            || &self.controller == replacement
+        {
+            return false;
+        }
+        let generation;
+        #[cfg(debug_assertions)]
+        let displaced_drag;
+        {
+            let mut old = self.controller.state.borrow_mut();
+            let mut new = replacement.state.borrow_mut();
+            if !old.activity_active
+                || !old.activity_has_drag_contact
+                || old.activity_is_driven
+                || old.activity_generation != self.generation
+                || old.metric_attachment.is_none_or(|live| live.id != previous.id())
+                || old.drag_update_details.is_some()
+                || old.activity_end_depth != 0
+                || old.drive_delegate.is_some()
+                || new.reports_scrolling()
+                || new.activity_end_depth != 0
+                || new.pending_animation.is_some()
+                || new.pending_jump_offset.is_some()
+                || new.pending_settle
+                || new.pending_ballistic.is_some()
+                || new.drive_delegate.is_some()
+                || new.metric_attachment.is_none_or(|live| live.id != next.id())
+            {
+                return false;
+            }
+            generation = next_activity_generation(&mut new);
+            old.activity_active = false;
+            old.activity_has_drag_contact = false;
+            new.activity_active = true;
+            new.activity_has_drag_contact = true;
+            new.activity_drag_blocks_children = std::mem::take(&mut old.activity_drag_blocks_children);
+            new.activity_user_direction = std::mem::take(&mut old.activity_user_direction);
+            new.drag_motion = old.drag_motion.take().and_then(|mut motion| {
+                if motion.generation != self.generation {
+                    return None;
+                }
+                motion.generation = generation;
+                Some(motion)
+            });
+            new.drag_position = old.drag_position.take();
+            new.activity_velocity = old.activity_velocity.take()
+                .filter(|(owner, _)| *owner == self.generation)
+                .map(|(_, velocity)| (generation, velocity));
+            #[cfg(debug_assertions)]
+            {
+                displaced_drag = std::mem::replace(&mut new.drag_allocation, old.drag_allocation.take());
+            }
+            if new.offset != old.offset {
+                new.offset = old.offset;
+                new.revision += 1;
+            }
+        }
+        self.controller = replacement.clone();
+        self.generation = generation;
+        #[cfg(debug_assertions)]
+        drop(displaced_drag);
+        true
+    }
+
     /// Whether a jump or an explicit external driver retired this drag contact.
     #[doc(hidden)]
     #[must_use]

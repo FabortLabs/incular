@@ -11,6 +11,13 @@ use crate::overscroll_indicator::ScrollOverscrollIndicator;
 use crate::scroll_behavior::OverscrollStyle;
 use crate::scrolling::SliverKeepAliveSource;
 
+#[derive(Clone, Copy)]
+pub(super) enum ScrollActivityHandoff {
+    None,
+    Driven,
+    DrivenAndTouch,
+}
+
 pub(super) fn editable_overlay_child_layer(
     renders: &incular_core::Arena<RenderNode>,
     node: &RenderNode,
@@ -3571,7 +3578,13 @@ impl WidgetTree {
         controller: &ScrollController,
         page_position: Option<bool>,
     ) -> Result<(), TreeError> {
-        self.claim_scroll_viewport_with_startup(element, controller, page_position, false, false)
+        self.claim_scroll_viewport_with_startup(
+            element,
+            controller,
+            page_position,
+            false,
+            ScrollActivityHandoff::None,
+        )
     }
 
     pub(super) fn claim_scroll_viewport_with_startup(
@@ -3580,7 +3593,7 @@ impl WidgetTree {
         controller: &ScrollController,
         page_position: Option<bool>,
         start_fresh_scroll_position: bool,
-        preserve_driven_activity: bool,
+        activity_handoff: ScrollActivityHandoff,
     ) -> Result<(), TreeError> {
         // Fast path: this element already drives this controller,
         // including same-controller reuse across updates. The stored
@@ -3620,7 +3633,7 @@ impl WidgetTree {
                 element,
                 attachment,
                 page_position.is_none(),
-                preserve_driven_activity,
+                activity_handoff,
             );
         } else {
             self.scroll_attachments.insert(element, vec![attachment]);
@@ -3689,7 +3702,12 @@ impl WidgetTree {
             previous.detach();
             self.announce_viewport_attachments(owner);
         } else {
-            self.install_replacement_viewport_lease(owner, replacement, page.is_none(), false);
+            self.install_replacement_viewport_lease(
+                owner,
+                replacement,
+                page.is_none(),
+                ScrollActivityHandoff::None,
+            );
         }
         true
     }
@@ -3789,7 +3807,12 @@ impl WidgetTree {
             .try_attach_position(MetricOwner::of_tree(self.tree_id), Some(true))
             .map_err(|conflict| self.attachment_conflict(conflict, element))?;
         replacement.inherit_covered_page(&previous, fraction);
-        self.install_replacement_viewport_lease(element, replacement, false, false);
+        self.install_replacement_viewport_lease(
+            element,
+            replacement,
+            false,
+            ScrollActivityHandoff::None,
+        );
         Ok(())
     }
 
@@ -3798,14 +3821,14 @@ impl WidgetTree {
         element: ElementId,
         replacement: MetricAttachment,
         bind_storage: bool,
-        preserve_driven_activity: bool,
+        activity_handoff: ScrollActivityHandoff,
     ) {
         // Commit new ownership before notifying old listeners. A failed
         // claim never enters this function and leaves the old lease intact.
         let controller = bind_storage.then(|| replacement.controller().clone());
         let previous = self.scroll_attachments.insert(element, vec![replacement]);
         let storage = self.scroll_storage.remove(&element);
-        if preserve_driven_activity
+        if !matches!(activity_handoff, ScrollActivityHandoff::None)
             && let Some([detached]) = previous.as_deref()
             && let Some([replacement]) =
                 self.scroll_attachments.get(&element).map(Vec::as_slice)
@@ -3814,6 +3837,9 @@ impl WidgetTree {
             detached.announce_detach();
             if replacement.controller().revision() == new_revision {
                 Self::retarget_scroll_drive(&mut self.input, detached, replacement);
+                if matches!(activity_handoff, ScrollActivityHandoff::DrivenAndTouch) {
+                    Self::retarget_scroll_contact(&mut self.input, detached, replacement);
+                }
             }
         }
         if let Some(previous) = previous {

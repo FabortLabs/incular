@@ -179,6 +179,41 @@ impl WidgetTree {
         }
     }
 
+    /// Moves an accepted ordinary drag without rebuilding its recognizer,
+    /// slop or velocity history. Other captured axes retain their own leases.
+    pub(super) fn retarget_scroll_contact(
+        input: &mut InputState,
+        previous: &incular_scroll::MetricAttachment,
+        next: &incular_scroll::MetricAttachment,
+    ) {
+        let moved = input.scroll_brackets.values_mut().any(|bracket| {
+            bracket.attachment == previous.id()
+                && bracket.parallel_grid.is_none()
+                && bracket.nested_header_activity.is_none()
+                && bracket.activity.as_mut().is_some_and(|activity| {
+                    activity.try_retarget_drag(previous, next)
+                })
+        });
+        if !moved {
+            return;
+        }
+        for bracket in input.scroll_brackets.values_mut() {
+            if bracket.attachment == previous.id() {
+                bracket.attachment = next.id();
+                bracket.controller = next.controller().clone();
+                bracket.drag_driver.controller.replace(bracket.controller.clone());
+            }
+        }
+        let windows: Vec<_> = input.scroll_contact_groups.keys()
+            .filter_map(|&(window, id)| (id == previous.id()).then_some(window))
+            .collect();
+        for window in windows {
+            if let Some(group) = input.scroll_contact_groups.remove(&(window, previous.id())) {
+                input.scroll_contact_groups.insert((window, next.id()), group);
+            }
+        }
+    }
+
     /// Removes one stream and hands its live activity to a survivor. The last
     /// contact alone can close the shared activity or start a ballistic.
     pub(super) fn take_scroll_contact(

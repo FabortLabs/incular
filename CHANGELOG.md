@@ -829,8 +829,8 @@ a version and date when publishing.
 
 - Replacing the controller of a mounted SingleChildScrollView keeps its
   scroll position instead of jumping to the new controller's initial offset.
-  An in-flight programmatic scroll continues when the axis and physics
-  are unchanged; a fresh mount still uses its initial offset.
+  An in-flight programmatic scroll or accepted touch drag continues when
+  the axis and physics are unchanged; a fresh mount still uses its initial offset.
 
 - A failed mounted widget build shows its error without losing the parent
   or siblings, including when a custom error fallback also fails.

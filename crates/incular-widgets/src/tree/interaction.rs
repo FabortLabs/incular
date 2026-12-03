@@ -312,14 +312,12 @@ impl WidgetTree {
     /// drive publishes zero. Returns the shared release-velocity cell
     /// alongside the callbacks.
     pub(super) fn scroll_drag_callbacks(
-        controller: &ScrollController,
+        driver: Rc<ScrollDragDriver>,
         axis: Axis,
         reverse: bool,
         physics: ScrollPhysics,
-        remainder: Rc<std::cell::Cell<f32>>,
         carried_velocity: Rc<std::cell::Cell<Option<f32>>>,
     ) -> (GestureCallbacks, Rc<Cell<Option<ScrollDragRelease>>>) {
-        let controller = controller.clone();
         // The recognizer reports each update as the movement since the
         // previous event (Flutter `DragUpdateDetails.primaryDelta`), which
         // is exactly the increment to drive.
@@ -330,7 +328,7 @@ impl WidgetTree {
         // is broken; the state below ports `_adjustForScrollStartThreshold`.
         // The nested coordinator constructs its own ScrollDragController;
         // unlike an ordinary Position, it doesn't pass a start threshold.
-        let threshold = if controller.nested_scroll_coordinator().is_some() {
+        let threshold = if driver.controller.borrow().nested_scroll_coordinator().is_some() {
             None
         } else {
             physics.drag_start_distance_motion_threshold()
@@ -362,9 +360,10 @@ impl WidgetTree {
             {
                 carried_for_drive.set(None);
             }
+            let controller = driver.controller.borrow().clone();
             let step = controller.adjust_scroll_drag_start(primary, details.source_time, threshold);
             if step == 0. {
-                remainder.set(0.);
+                driver.remainder.set(0.);
                 return;
             }
             // Content follows the finger.
@@ -384,7 +383,7 @@ impl WidgetTree {
             });
             // Back to finger units: the reversal sign is its own
             // inverse, so this is exactly input minus consumed.
-            remainder.set(if reverse {
+            driver.remainder.set(if reverse {
                 result.unconsumed
             } else {
                 -result.unconsumed
@@ -930,7 +929,7 @@ impl WidgetTree {
         bracket.physics = cross.physics;
         bracket.release = cross.release;
         bracket.axis = cross.axis;
-        bracket.remainder = cross.remainder;
+        bracket.drag_driver = cross.drag_driver;
         bracket.outer = cross.outer;
         if let Some(candidate) = self.input.active_gestures.get_mut(&key).and_then(|active| {
             active
@@ -1769,7 +1768,7 @@ impl WidgetTree {
                         });
                         active.members.push(member);
                     }
-                    let remainder = Rc::new(std::cell::Cell::new(0.0f32));
+                    let drag_driver = ScrollDragDriver::new(&controller);
                     let carried = if controller.nested_scroll_coordinator().is_some() {
                         0.
                     } else {
@@ -1778,11 +1777,10 @@ impl WidgetTree {
                     let carried_velocity =
                         Rc::new(std::cell::Cell::new((carried != 0.).then_some(carried)));
                     let (callbacks, release) = Self::scroll_drag_callbacks(
-                        &controller,
+                        drag_driver.clone(),
                         axis,
                         reverse,
                         physics,
-                        remainder.clone(),
                         carried_velocity,
                     );
                     let mut callbacks = callbacks;
@@ -1814,11 +1812,10 @@ impl WidgetTree {
                         && let Some((_, horizontal, Axis::Horizontal, reverse, physics)) = chain.get(1)
                     {
                         let (horizontal_callbacks, horizontal_release) = Self::scroll_drag_callbacks(
-                            horizontal,
+                            ScrollDragDriver::new(horizontal),
                             Axis::Horizontal,
                             *reverse,
                             *physics,
-                            Rc::new(Cell::new(0.0)),
                             Rc::new(Cell::new(None)),
                         );
                         callbacks = Self::grid_pan_callbacks(mode, horizontal_callbacks, callbacks);
@@ -1831,13 +1828,12 @@ impl WidgetTree {
                     let cross = parallel_grid.is_none().then(|| chain.iter().position(|link| link.2 != axis)).flatten().map(|index| {
                         let (element, controller, cross_axis, reverse, physics) =
                             chain[index].clone();
-                        let remainder = Rc::new(std::cell::Cell::new(0.0f32));
+                        let drag_driver = ScrollDragDriver::new(&controller);
                         let (cross_callbacks, release) = Self::scroll_drag_callbacks(
-                            &controller,
+                            drag_driver.clone(),
                             cross_axis,
                             reverse,
                             physics,
-                            remainder.clone(),
                             Rc::new(std::cell::Cell::new(None)),
                         );
                         match cross_axis {
@@ -1867,7 +1863,7 @@ impl WidgetTree {
                             physics,
                             release,
                             axis: cross_axis,
-                            remainder,
+                            drag_driver,
                             outer: nested(&chain[index + 1..]),
                         })
                     });
@@ -1930,7 +1926,7 @@ impl WidgetTree {
                             activity: None,
                             nested_header_activity: None,
                             axis,
-                            remainder,
+                            drag_driver,
                             outer: nested(&chain[1..]),
                             cross,
                             parallel_grid,
@@ -3819,7 +3815,7 @@ impl WidgetTree {
             let Some(bracket) = self.input.scroll_brackets.get(&key) else {
                 return;
             };
-            let remaining = bracket.remainder.take();
+            let remaining = bracket.drag_driver.remainder.take();
             if remaining == 0. || !remaining.is_finite() || bracket.outer.is_empty() {
                 return;
             }
