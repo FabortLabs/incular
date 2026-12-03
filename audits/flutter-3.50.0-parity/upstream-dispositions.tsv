@@ -6797,7 +6797,7 @@ packages/flutter/test/rendering/box_test.dart	139	applyPaintTransform error mess
 packages/flutter/test/rendering/box_test.dart	194	Set size error messages	reference-ran-incular-open	upstream-render-box-diagnostics.md
 packages/flutter/test/rendering/box_test.dart	274	Invalid size access error message	reference-ran-incular-open	upstream-render-box-diagnostics.md
 packages/flutter/test/rendering/box_test.dart	300	Does not throw when accessing child size from computeDistanceToActualBaseline	partial-match	upstream-render-box-diagnostics.md
-packages/flutter/test/rendering/box_test.dart	733	UnconstrainedBox.toStringDeep returns useful information	partial-match	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/box_test.dart	733	UnconstrainedBox.toStringDeep returns useful information	paired-mismatch	upstream-render-box-diagnostics.md#inspecting-a-cold-constraints-transform
 packages/flutter/test/rendering/box_test.dart	1199	error message	partial-match	upstream-render-box-diagnostics.md
 packages/flutter/test/rendering/box_test.dart	1298	Error message when size has not been set in RenderBox performLayout should be well versed	partial-match	upstream-render-box-diagnostics.md
 packages/flutter/test/rendering/box_test.dart	1329	debugDoingBaseline flag is cleared after exception	partial-match	upstream-render-box-diagnostics.md

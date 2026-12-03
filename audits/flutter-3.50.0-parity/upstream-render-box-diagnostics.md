@@ -34,3 +34,18 @@ cargo test --locked --offline -j1 -p incular-widgets \
 cargo test --locked --offline -j1 -p incular-widgets \
   --doc 'custom_layout::SingleChildLayoutDelegate::get_size' -- --test-threads=1
 ```
+
+## Inspecting a cold constraints transform
+
+The unchanged :733 original passed. Native DevTools now reports
+the actual center alignment and explicit LTR direction before the
+first layout, without presenting zero placeholders as measured
+bounds. The childless render is pending both layout and paint.
+
+In the authored follow-up both engines keep the same parent render
+when switching to RTL top-start alignment and adding a 20 × 30 child.
+Under tight 80 × 60 bounds, the child is at (60, 0), and native
+DevTools reads the updated declared alignment and direction. This
+is a paired diagnostic difference: Flutter prints a detached render
+object's deep dump while Incular exposes typed data for a mounted
+one. Both pinned cases and 38 focused native checks passed.

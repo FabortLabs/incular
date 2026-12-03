@@ -346,6 +346,19 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
                 summarize_child(&mut out, child);
             }
         }
+        WidgetKind::Unconstrained {
+            alignment,
+            text_direction,
+            ..
+        } => {
+            out.push(prop("alignment", DebugValue::Enum(alignment.to_string())));
+            if let Some(direction) = text_direction {
+                out.push(prop(
+                    "textDirection",
+                    DebugValue::Enum(format!("{direction:?}")),
+                ));
+            }
+        }
         WidgetKind::Decorated {
             background,
             border,

@@ -124,3 +124,66 @@ fn a_cold_wrap_reports_its_default_policies_without_placeholder_geometry() {
     }
     assert!(tree.children(root).unwrap().is_empty());
 }
+
+#[test]
+fn constraints_transform_inspection_reports_real_alignment_before_layout() {
+    use incular_widgets::{Alignment, AlignmentDirectional, ConstraintsTransformBox, SizedBox};
+
+    let new = || ConstraintsTransformBox::empty(ConstraintsTransformBox::unconstrained);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            new()
+                .alignment(Alignment::CENTER)
+                .text_direction(TextDirection::Ltr)
+                .into(),
+        )
+        .unwrap();
+    let cold = details(&tree, root);
+    let render = tree.render_id(root).unwrap();
+    assert_eq!(cold.state.constraints, None);
+    assert_eq!(cold.state.size, None);
+    assert_eq!(cold.layout, None);
+    assert_eq!(tree.render_needs_layout(render), Some(true));
+    assert_eq!(tree.render_needs_paint(render), Some(true));
+    assert!(tree.children(root).unwrap().is_empty());
+    for (name, value) in [("alignment", "Alignment.center"), ("textDirection", "Ltr")] {
+        assert!(
+            cold.properties.iter().any(|property| {
+                property.name == name && property.value == DebugValue::Enum(value.into())
+            }),
+            "missing {name}={value}"
+        );
+    }
+
+    let leaf = Widget::from(SizedBox::new().width(20.).height(30.)).with_key("leaf");
+    tree.update(
+        root,
+        new()
+            .alignment(AlignmentDirectional::TOP_START)
+            .text_direction(TextDirection::Rtl)
+            .child(leaf)
+            .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(Size::new(80., 60.)))
+        .unwrap();
+    let updated = details(&tree, root);
+    for (name, value) in [
+        ("alignment", "AlignmentDirectional.topStart"),
+        ("textDirection", "Rtl"),
+    ] {
+        assert!(
+            updated.properties.iter().any(|property| {
+                property.name == name && property.value == DebugValue::Enum(value.into())
+            }),
+            "missing {name}={value}"
+        );
+    }
+    let leaf = tree.element_with_key(&"leaf".into()).unwrap();
+    let seen = details(&tree, leaf);
+    let layout = seen.layout.unwrap();
+    assert_eq!(layout.resolved_size, [20., 30.]);
+    assert_eq!(layout.local_offset, [60., 0.]);
+    assert_eq!(tree.render_id(root), Some(render));
+}
