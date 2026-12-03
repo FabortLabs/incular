@@ -110,3 +110,53 @@ fn check(group: Group) {
         "group {group:?}: {ended:?}"
     );
 }
+
+#[test]
+fn an_implicit_fade_reports_its_constrained_lane_extent_to_the_group() {
+    use incular_config::Axis;
+    use incular_core::{Offset, Rect};
+    use incular_widgets::{SizedBox, SliverConstrainedCrossAxis};
+
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        let narrow = SliverAnimatedOpacity::new(
+            0.5,
+            Duration::from_millis(100),
+            SliverConstrainedCrossAxis::new(
+                100.,
+                SliverToBoxAdapter::new(
+                    Widget::from(SizedBox::square(40.)).with_key("narrow lane"),
+                ),
+            ),
+        );
+        let sibling =
+            SliverToBoxAdapter::new(Widget::from(SizedBox::square(40.)).with_key("sibling lane"));
+        let group = SliverCrossAxisGroup::new([
+            Box::new(narrow) as Box<dyn Sliver>,
+            Box::new(sibling) as Box<dyn Sliver>,
+        ]);
+        let viewport =
+            CustomScrollView::new([Box::new(group) as Box<dyn Sliver>]).scroll_direction(axis);
+        let scene = Directionality::new(TextDirection::Ltr, viewport);
+        let mut runtime = Runtime::new(scene.into()).unwrap();
+        runtime
+            .run_frame(Constraints::tight(Size::new(300., 300.)))
+            .unwrap();
+        let tree = runtime.tree();
+        let rect = |key| {
+            tree.element_bounds(tree.element_with_key(&key).unwrap())
+                .unwrap()
+        };
+        let (own, next) = match axis {
+            Axis::Vertical => (
+                Rect::from_origin_size(Offset::ZERO, Size::new(100., 40.)),
+                Rect::from_origin_size(Offset::new(100., 0.), Size::new(150., 40.)),
+            ),
+            Axis::Horizontal => (
+                Rect::from_origin_size(Offset::ZERO, Size::new(40., 100.)),
+                Rect::from_origin_size(Offset::new(0., 100.), Size::new(40., 150.)),
+            ),
+        };
+        assert_eq!(rect("narrow lane".into()), own, "{axis:?}");
+        assert_eq!(rect("sibling lane".into()), next, "{axis:?}");
+    }
+}

@@ -57,3 +57,17 @@ element survives and does not publish semantics while parked, then
 retires when its last request is released. All three pinned authored
 cases and 25 focused native checks passed. No original registration
 credit is added.
+
+## A faded lane keeps its measured cross-axis extent
+
+The pinned authored cross-axis group has a 300-pixel viewport and two
+150-pixel flex allocations. The first, wrapped in SliverAnimatedOpacity,
+reports its child's 100-pixel constraint. In both axes the next lane
+starts at 100, but still measures its 150-pixel allocation.
+
+The native fade retained the first child's actual 100 pixels but lost
+the explicit extent it reported to the group, so the sibling started
+at 150 and left a 50-pixel gap. The wrapper now forwards the measured
+extent without modifying group flex or alpha. Both pinned orientations
+and 27 focused native checks passed. This authored comparison adds
+no original registration credit.
