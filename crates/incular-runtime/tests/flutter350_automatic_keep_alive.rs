@@ -784,3 +784,86 @@ fn a_custom_render_sliver_can_park_and_release_its_own_keep_alive_child() {
     assert!(!runtime.tree().element_exists(element));
     assert_eq!(controller.offset(), 320.);
 }
+
+#[test]
+fn sliver_opacity_wrappers_keep_a_requested_row_and_release_it_while_parked() {
+    use incular_animation::AnimationController;
+    use incular_widgets::{
+        CustomScrollView, Sliver, SliverAnimatedOpacity, SliverFadeTransition,
+        SliverFixedExtentList, SliverOpacity,
+    };
+
+    for kind in ["static", "transition", "implicit"] {
+        let scroll = ScrollController::new();
+        let source = Rc::new(RefCell::new(None));
+        let key = Key::from("opacity retention row");
+        let list = SliverFixedExtentList::new(30, 40., {
+            let source = source.clone();
+            let key = key.clone();
+            move |index| {
+                if index != 0 {
+                    return Widget::box_(Size::new(50., 40.), Color::WHITE);
+                }
+                let source = source.clone();
+                let marker = Builder::new(move |context| {
+                    *source.borrow_mut() = Some(NotificationDispatcher::of(context));
+                    Semantics::new(Widget::box_(Size::new(50., 40.), Color::WHITE))
+                        .container(true)
+                        .label("retained row")
+                        .into()
+                });
+                AutomaticKeepAlive::new(Widget::from(marker).with_key(key.clone())).into()
+            }
+        });
+        let sliver: Box<dyn Sliver> = match kind {
+            "static" => Box::new(SliverOpacity::new(0.5, list)),
+            "transition" => {
+                let alpha = AnimationController::new(Duration::from_millis(100));
+                alpha.set_value(0.5);
+                Box::new(SliverFadeTransition::from_animation(alpha, list))
+            }
+            _ => Box::new(SliverAnimatedOpacity::new(
+                0.5,
+                Duration::from_millis(100),
+                list,
+            )),
+        };
+        let view = CustomScrollView::new([sliver])
+            .controller(scroll.clone())
+            .cache_extent(0.);
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+        let bounds = Constraints::tight(Size::new(100., 120.));
+        runtime.run_frame(bounds).unwrap();
+        let original = runtime.tree().element_with_key(&key).unwrap();
+        let handle = KeepAliveHandle::new();
+        source
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .dispatch(&KeepAliveNotification::new(handle.clone()));
+        assert!(handle.has_listeners());
+
+        assert!(scroll.jump_to(320.));
+        runtime.run_frame(bounds).unwrap();
+        assert_eq!(
+            runtime.tree().element_with_key(&key),
+            Some(original),
+            "{kind}"
+        );
+        assert_parked(&runtime, &key, original);
+        assert!(scroll.jump_to(0.));
+        runtime.run_frame(bounds).unwrap();
+        assert_eq!(runtime.tree().element_with_key(&key), Some(original));
+
+        assert!(scroll.jump_to(320.));
+        runtime.run_frame(bounds).unwrap();
+        handle.release();
+        runtime.run_frame(bounds).unwrap();
+        assert!(!runtime.tree().element_exists(original), "{kind}");
+        assert_eq!(scroll.offset(), 320.);
+        assert!(scroll.jump_to(0.));
+        runtime.run_frame(bounds).unwrap();
+        assert_ne!(runtime.tree().element_with_key(&key), Some(original));
+    }
+}

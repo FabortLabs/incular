@@ -286,6 +286,19 @@ impl RenderSliver for AnimatedOpacityRenderSliver {
         self.inner.borrow_mut().set_child_extent(child, extent)
     }
 
+    fn update_child_retention(
+        &mut self,
+        child: SliverChildId,
+        grid_tile: Option<usize>,
+        source: SliverKeepAliveSource,
+        keep_alive: bool,
+    ) -> bool {
+        // The fade owns opacity, not the wrapped list's child lifetime.
+        self.inner
+            .get_mut()
+            .update_child_retention(child, grid_tile, source, keep_alive)
+    }
+
     fn revision(&self) -> u64 {
         self.inner.borrow().revision()
     }

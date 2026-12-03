@@ -39,3 +39,21 @@ The native animation test changes half opacity to three quarters
 under the same scope and source generation. The public
 Incular-specific direct opacity controller keeps its existing
 per-row update path. No extra original registration is credited.
+
+## Automatic row retention under each sliver fade wrapper
+
+Three pinned authored cases wrap the same keyed fixed-extent row at
+alpha 0.5 in static opacity, a direct fade transition, and implicit
+animated opacity. An automatic keep-alive request retains the original
+row while it is outside the cache. The same row returns on scroll
+back, and releasing its request while parked disposes it without
+another scroll.
+
+The two native control wrappers already matched. The implicit wrapper
+lost the row on the first jump because it did not send the retention
+request to its child sliver. It now forwards the unchanged row, grid
+tile and retention source. The mounted test verifies the original
+element survives and does not publish semantics while parked, then
+retires when its last request is released. All three pinned authored
+cases and 25 focused native checks passed. No original registration
+credit is added.
