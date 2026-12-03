@@ -3728,7 +3728,8 @@ fn painted_bounds(commands: &[PaintCommand], size: Size) -> Rect {
     const MAX_DEPTH: usize = 32;
     let mut transforms = [incular_core::Transform::IDENTITY; MAX_DEPTH];
     let mut depth = 0usize;
-    for command in commands {
+    // A copied scene may share pictures; walk their commands in place.
+    for command in incular_rendering::expand_pictures(commands) {
         let transform = transforms[depth];
         let local = match command {
             PaintCommand::Rect { rect, .. } | PaintCommand::HardEdgeRect { rect, .. } => {
