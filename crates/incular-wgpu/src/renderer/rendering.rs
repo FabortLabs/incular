@@ -266,9 +266,11 @@ impl WgpuRenderer {
                 wgpu::RenderPassDepthStencilAttachment {
                     view,
                     depth_ops: None,
+                    // Every pass clears its clip stencil and no later pass
+                    // reads it: tiled GPUs need not write it back to memory.
                     stencil_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0),
-                        store: wgpu::StoreOp::Store,
+                        store: wgpu::StoreOp::Discard,
                     }),
                 }
             }),
