@@ -62,3 +62,21 @@ removing the bar retires it. This reduces unnecessary frame requests
 without changing native fade geometry or interpolation. All 99
 focused native tests passed. This is an authored performance
 comparison, with no new original-registration credit.
+
+## Automatically installed desktop scrollbars
+
+A pinned Linux ScrollBehavior installs the real RawScrollbar around
+the scrollable. A second genuine mouse move in the same track cancels
+the timer rearmed by programmatic movement. A hover immediately after
+a content drag release also holds the thumb, without a frame in
+between. The pinned thumb remains at (794, 3) with alpha 102 after
+enough time for the uncancelled fade to finish.
+
+Native's automatic overlay had both defects: unchanged hover targets
+did not cancel the timer, and a release plus hover within one frame
+could rearm the timer after the hover. It now observes the controller
+before applying hover and processes every real hover sample, not
+just entry. The mounted native tests verify both stale deadlines are
+gone and that the settled hovered scrollbar does not request more
+frames. Both pinned authored cases and 112 focused native checks
+passed. No new original registration is credited.

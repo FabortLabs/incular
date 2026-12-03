@@ -51,6 +51,22 @@ impl Scene {
         scene
     }
 
+    fn new_automatic() -> Self {
+        let controller = ScrollController::new();
+        let view = SingleChildScrollView::new(Widget::box_(Size::new(4000., 4000.), Color::WHITE))
+            .controller(controller.clone());
+        let widget = ScrollConfiguration::new(view)
+            .behavior(ScrollBehavior::new().platform(incular_config::TargetPlatform::Linux));
+        let runtime = Runtime::new(Directionality::new(TextDirection::Ltr, widget).into()).unwrap();
+        let mut scene = Self {
+            runtime,
+            controller,
+            at: Instant::now(),
+        };
+        scene.frame(0);
+        scene
+    }
+
     fn frame(&mut self, ms: u64) -> DisplayList {
         self.runtime
             .run_frame_at(
@@ -316,19 +332,7 @@ fn an_opaque_scrollbar_sleeps_until_the_fade_deadline() {
 
 #[test]
 fn an_automatic_desktop_scrollbar_also_waits_without_redrawing() {
-    let controller = ScrollController::new();
-    let widget = ScrollConfiguration::new(
-        SingleChildScrollView::new(Widget::box_(Size::new(4000., 4000.), Color::WHITE))
-            .controller(controller.clone()),
-    )
-    .behavior(ScrollBehavior::new().platform(incular_config::TargetPlatform::Linux));
-    let runtime = Runtime::new(Directionality::new(TextDirection::Ltr, widget).into()).unwrap();
-    let mut scene = Scene {
-        runtime,
-        controller,
-        at: Instant::now(),
-    };
-    scene.frame(0);
+    let mut scene = Scene::new_automatic();
     scene.pointer(10, PointerPhase::Down, PointerDeviceKind::Touch, 400., 300.);
     scene.pointer(40, PointerPhase::Move, PointerDeviceKind::Touch, 400., 280.);
     scene.frame(40);
@@ -354,6 +358,39 @@ fn an_automatic_desktop_scrollbar_also_waits_without_redrawing() {
     let partial = painted_alpha(&scene.frame(1290)).expect("fading automatic thumb");
     assert!(partial > 0 && partial < full);
     assert_eq!(painted_alpha(&scene.frame(1440)), None);
+    assert_eq!(scene.runtime.next_frame_deadline(), None);
+}
+
+#[test]
+fn each_real_hover_can_cancel_the_automatic_scrollbar_deadline_in_the_same_track() {
+    let mut scene = Scene::new_automatic();
+    scene.pointer(10, PointerPhase::Move, PointerDeviceKind::Mouse, 795., 5.);
+    scene.frame(10);
+    scene.frame(310);
+    assert_eq!(scene.runtime.next_frame_deadline(), None);
+
+    scene.controller.jump_to(20.);
+    scene.frame(400);
+    assert_eq!(
+        scene.runtime.next_frame_deadline(),
+        Some(scene.at + Duration::from_millis(1000))
+    );
+    scene.pointer(690, PointerPhase::Move, PointerDeviceKind::Mouse, 796., 6.);
+    scene.frame(690);
+    assert_eq!(scene.runtime.next_frame_deadline(), None);
+    assert!(!scene.runtime.frame_requested());
+}
+
+#[test]
+fn an_automatic_scrollbar_honors_a_hover_queued_after_release_in_one_frame() {
+    let mut scene = Scene::new_automatic();
+    scene.pointer(10, PointerPhase::Down, PointerDeviceKind::Touch, 400., 300.);
+    scene.pointer(40, PointerPhase::Move, PointerDeviceKind::Touch, 400., 280.);
+    scene.frame(40);
+    scene.frame(540);
+    scene.pointer(540, PointerPhase::Up, PointerDeviceKind::Touch, 400., 280.);
+    scene.pointer(540, PointerPhase::Move, PointerDeviceKind::Mouse, 795., 5.);
+    scene.frame(540);
     assert_eq!(scene.runtime.next_frame_deadline(), None);
 }
 

@@ -315,10 +315,27 @@ pub(crate) struct RenderScrollState {
     pub(crate) dragging: bool,
     /// Flutter's scrollbar fade-out machinery for this viewport.
     pub(crate) fade: crate::advanced_scrolling::ScrollbarFade,
-    /// The controller offset the last frame saw, to notice scrolling.
+    /// The last observed controller offset, to notice scrolling.
     pub(crate) last_offset: Option<f32>,
-    /// Whether the controller had a live activity at the last frame.
+    /// Whether the controller had a live activity when last observed.
     pub(crate) was_active: bool,
+}
+
+impl RenderScrollState {
+    pub(crate) fn record_scroll_activity_for_fade(&mut self, offset: f32, active: bool) {
+        use crate::advanced_scrolling::ScrollbarFadeCommand;
+
+        let scrolled = self.last_offset.is_some_and(|last| last != offset);
+        self.last_offset = Some(offset);
+        if scrolled {
+            self.fade.queue(ScrollbarFadeCommand::Forward);
+            self.fade.queue(ScrollbarFadeCommand::CancelTimer);
+        }
+        if (scrolled || self.was_active) && !active && !self.dragging {
+            self.fade.queue(ScrollbarFadeCommand::StartTimer);
+        }
+        self.was_active = active;
+    }
 }
 
 pub(crate) struct RetainedWheelRow {

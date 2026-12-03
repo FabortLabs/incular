@@ -6108,21 +6108,37 @@ impl WidgetTree {
                 let hovered = self.scrollbar_at(point, kind, true);
                 let mut changed = false;
                 for render in self.scroll_view_renders() {
-                    let node = self.render_live_mut(render, "retained render must remain live");
                     let is_hovered = hovered == Some(render);
-                    let Some(scroll) = node.scroll_state_mut() else {
+                    let Some(was_hovered) = self.renders.get(render.0)
+                        .and_then(RenderNode::scroll_state)
+                        .map(|scroll| scroll.hovered)
+                    else {
                         continue;
                     };
-                    if scroll.hovered != is_hovered {
-                        scroll.hovered = is_hovered;
-                        // handleHover: a hovered scrollbar is brought back
-                        // into view and held; leaving restarts the fade-out.
-                        if is_hovered {
-                            scroll.fade.queue(ScrollbarFadeCommand::Forward);
-                            scroll.fade.queue(ScrollbarFadeCommand::CancelTimer);
-                        } else {
-                            scroll.fade.queue(ScrollbarFadeCommand::StartTimer);
-                        }
+                    if !was_hovered && !is_hovered {
+                        continue;
+                    }
+                    let controller = self.scrollbar_local_geometry(render)
+                        .map(|(controller, _)| controller);
+                    let scroll = self.scroll_state_live_mut(render);
+                    if let Some(controller) = controller {
+                        // Observe any scroll end that happened before this
+                        // hover, even if no frame separated the two events.
+                        scroll.record_scroll_activity_for_fade(
+                            controller.offset(),
+                            controller.current_activity_id().is_some(),
+                        );
+                    }
+                    scroll.hovered = is_hovered;
+                    if is_hovered {
+                        // A later scroll can arm the timer under a stationary
+                        // cursor. Every genuine hover sample cancels it.
+                        scroll.fade.queue(ScrollbarFadeCommand::Forward);
+                        scroll.fade.queue(ScrollbarFadeCommand::CancelTimer);
+                    } else {
+                        scroll.fade.queue(ScrollbarFadeCommand::StartTimer);
+                    }
+                    if was_hovered != is_hovered {
                         self.mark_render_paint(render);
                         changed = true;
                     }
@@ -6256,18 +6272,7 @@ impl WidgetTree {
                 }
                 continue;
             }
-            let scrolled = scroll.last_offset.is_some_and(|last| last != offset);
-            scroll.last_offset = Some(offset);
-            if scrolled {
-                // ScrollUpdateNotification: any movement shows the scrollbar.
-                scroll.fade.queue(ScrollbarFadeCommand::Forward);
-                scroll.fade.queue(ScrollbarFadeCommand::CancelTimer);
-            }
-            if (scrolled || scroll.was_active) && !active && !scroll.dragging {
-                // ScrollEndNotification.
-                scroll.fade.queue(ScrollbarFadeCommand::StartTimer);
-            }
-            scroll.was_active = active;
+            scroll.record_scroll_activity_for_fade(offset, active);
             let before = scroll.fade.opacity();
             scroll.fade.advance(now, show, scrollable);
             merge_demand(scroll.fade.frame_demand());
