@@ -110,3 +110,73 @@ fn disabling_implicit_scrolling_keeps_the_cached_page_out_of_runtime_semantics()
         assert_eq!(tree.element_with_key(&Key::Value(2)), Some(cached));
     }
 }
+
+#[test]
+fn real_touch_drags_move_the_page_sized_slivers_through_the_painted_window() {
+    use incular_core::{
+        Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, time::Instant,
+    };
+    use incular_widgets::RawPointerEvent;
+    use std::time::Duration;
+
+    let items = (0..20).map(|i| Widget::from(Text::new(i.to_string())).with_key(Key::Value(i)));
+    let controller = ScrollController::new();
+    let mut runtime = viewport(SliverFillViewport::new(items), &controller);
+    let check = |runtime: &Runtime, offset: f32, expected: &[u64]| {
+        assert_eq!(controller.offset(), offset);
+        let tree = runtime.tree();
+        let mut actual = Vec::new();
+        for page in 0..20 {
+            if let Some(bounds) = tree
+                .element_with_key(&Key::Value(page))
+                .and_then(|element| tree.element_bounds(element))
+                && bounds.origin.y < 600.
+                && bounds.origin.y + bounds.size.height > 0.
+            {
+                assert_eq!(bounds.size, Size::new(800., 600.));
+                assert_eq!(bounds.origin, Offset::new(0., page as f32 * 600. - offset));
+                actual.push(page);
+            }
+        }
+        assert_eq!(actual, expected);
+    };
+    check(&runtime, 0., &[0]);
+    let time = Instant::now();
+    for (index, (dy, offset, pages)) in [
+        (-700_f32, 700., &[1, 2][..]),
+        (200., 500., &[0, 1]),
+        (700., 0., &[0]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pointer = index as u64 + 1;
+        let at = time + Duration::from_millis(pointer * 32);
+        // WidgetTester.drag separates the 20px touch-slop sample, then
+        // sends the remainder and releases in the same logical frame.
+        for (phase, distance) in [
+            (PointerPhase::Down, 0.),
+            (PointerPhase::Move, 20. * dy.signum()),
+            (PointerPhase::Move, dy),
+            (PointerPhase::Up, dy),
+        ] {
+            runtime.handle_raw_pointer_event(RawPointerEvent::new(
+                pointer,
+                1,
+                PointerDeviceKind::Touch,
+                if phase == PointerPhase::Up {
+                    0
+                } else {
+                    PRIMARY_POINTER_BUTTON
+                },
+                Offset::new(400., 300. + distance),
+                phase,
+                at,
+            ));
+        }
+        runtime
+            .run_frame_at(Constraints::tight(Size::new(800., 600.)), at)
+            .unwrap();
+        check(&runtime, offset, pages);
+    }
+}
