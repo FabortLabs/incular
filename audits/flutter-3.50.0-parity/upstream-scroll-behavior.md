@@ -131,3 +131,9 @@ live configurations, including the old edge where no ink remains.
 
 The pinned test and 65 focused native input, semantics, and GPU
 checks passed. This comparison is authored.
+
+The explicit RawScrollbar already followed the nearest MediaQuery.
+A companion pinned and wgpu readback now verifies both inset frames
+and checks that an explicit zero padding keeps the thumb at the
+physical edge, overriding the inherited value. No explicit-bar
+production change was needed.
