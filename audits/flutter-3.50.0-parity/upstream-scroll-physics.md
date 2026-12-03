@@ -124,3 +124,22 @@ overshoot geometry with bare clamping as the positive control. With
 the layered policy it has no selection-scroll owner, but its attached
 release still uses clamping. These authored controls do not change
 upstream registration coverage.
+
+### Rejecting touch does not necessarily reject implicit reveal
+
+The pinned authored `scroll_physics_inherited_never_test.dart` places
+NeverScrollable under clamping, then under another bouncing wrapper.
+Both receivers reject touch through `shouldAcceptUserOffset` but keep
+their own local `allowUserScrolling` and `allowImplicitScrolling`
+switches. Making NeverScrollable the outer policy disables both.
+AlwaysScrollable can override the inherited touch rejection, and a
+Page receiver keeps its own implicit and selection restrictions.
+
+Incular previously used its effective input gate for implicit
+reveal too, preventing it even with outer clamping. The effective
+gate still blocks drag and wheel input; the new `allows_user_scrolling`
+getter exposes the local switch separately. In mounted ListViews,
+showing a partially clipped row moves both implementations from
+35 px to 0 with a clamping receiver, but leaves the offset at 35 px
+with a NeverScrollable receiver. These two authored references add
+no upstream registration coverage.

@@ -7,7 +7,8 @@ use incular_scroll::{
     FlingSimulation, FlingSimulationKind, ScrollController, ScrollDecelerationRate, ScrollMetrics, ScrollPhysics,
 };
 use incular_widgets::{
-    Directionality, ListView, NestedScrollView, Sliver, SliverToBoxAdapter, Widget,
+    Directionality, ListView, NestedScrollView, Scrollable, ShowOnScreen, Sliver,
+    SliverToBoxAdapter, Widget,
     internal::{ElementId, WidgetTree},
 };
 
@@ -254,6 +255,27 @@ fn mounted_list_blocks_selection_edge_scroll_without_taking_page_release() {
             .release_for_metrics(controller.metrics(), 300.)
             .unwrap();
         assert_eq!(release.kind(), FlingSimulationKind::Clamping);
+        tree.verify_invariants().unwrap();
+    }
+}
+
+#[test]
+fn mounted_clamping_can_reveal_a_clipped_row_despite_inherited_no_touch() {
+    for (policy, reveal_count, offset) in [
+        (ScrollPhysics::CLAMPING.apply_to(ScrollPhysics::NEVER_SCROLLABLE), 1, 0.),
+        (ScrollPhysics::NEVER_SCROLLABLE.apply_to(ScrollPhysics::CLAMPING), 0, 35.),
+    ] {
+        let controller = ScrollController::new();
+        let rows: Vec<_> = (0..10_u64)
+            .map(|index| Widget::box_(Size::new(800., 140.), Color::WHITE).with_key(index + 1))
+            .collect();
+        let (mut tree, _) = mount(ListView::new(rows).controller(controller.clone()).physics(policy));
+        assert!(controller.jump_to(35.));
+        layout(&mut tree);
+        let anchor = tree.element_with_key(&1_u64.into()).unwrap();
+        assert!(!controller.attached_physics().should_accept_user_offset(35., 0., 800.));
+        assert_eq!(Scrollable::show_on_screen(&tree, anchor, ShowOnScreen::default()), reveal_count);
+        assert_eq!(controller.offset(), offset);
         tree.verify_invariants().unwrap();
     }
 }

@@ -254,11 +254,14 @@ impl PartialEq for BallisticFactory {
 /// subclasses with independent scrollability, boundary, and snap choices.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollPhysics {
+    /// Effective acceptance of user offsets after policy composition.
     pub scrollability: Scrollability,
     pub boundary: BoundaryPhysics,
     pub snap: SnapPhysics,
     // Always/NeverScrollable override acceptance, not platform boundaries.
     inherit_boundary: bool,
+    // An ancestor can reject input without setting either local allow flag.
+    inherited_never_scrollability: bool,
     // Clamping supplies bounds and ballistics, but can inherit the input
     // response of a bouncing ancestor.
     inherited_bounce: Option<ScrollDecelerationRate>,
@@ -282,6 +285,7 @@ impl Hash for ScrollPhysics {
         self.boundary.hash(state);
         self.snap.hash(state);
         self.inherit_boundary.hash(state);
+        self.inherited_never_scrollability.hash(state);
         self.inherited_bounce.hash(state);
         self.inherited_page_edge_block.hash(state);
         self.snap_is_inherited.hash(state);
@@ -356,6 +360,7 @@ impl ScrollPhysics {
             boundary: BoundaryPhysics::Clamping,
             snap: SnapPhysics::None,
             inherit_boundary: false,
+            inherited_never_scrollability: false,
             inherited_bounce: None,
             inherited_page_edge_block: false,
             snap_is_inherited: false,
@@ -371,12 +376,14 @@ impl ScrollPhysics {
     #[must_use]
     pub const fn always_scrollable(mut self) -> Self {
         self.scrollability = Scrollability::Always;
+        self.inherited_never_scrollability = false;
         self
     }
 
     #[must_use]
     pub const fn never_scrollable(mut self) -> Self {
         self.scrollability = Scrollability::Never;
+        self.inherited_never_scrollability = false;
         self
     }
 
@@ -408,6 +415,7 @@ impl ScrollPhysics {
     pub fn resolve_with_ambient(mut self, ambient: impl FnOnce() -> Self) -> Self {
         if self.inherit_boundary {
             let ambient = ambient();
+            self.inherit_scrollability(ambient);
             self.inherit_page_policy(ambient, self.boundary == BoundaryPhysics::Clamping);
             // Directly replacing the public boundary with bouncing is
             // also an explicit override.
@@ -532,6 +540,21 @@ impl ScrollPhysics {
         self.page_geometry_fraction.unwrap_or(1.)
     }
 
+    /// Flutter `ScrollPhysics.allowUserScrolling`: this policy's local user
+    /// scrolling switch. Use [`Self::should_accept_user_offset`] to include
+    /// ancestor policies and the actual position's extents.
+    #[must_use]
+    pub const fn allows_user_scrolling(self) -> bool {
+        self.inherited_never_scrollability || !matches!(self.scrollability, Scrollability::Never)
+    }
+
+    fn inherit_scrollability(&mut self, parent: Self) {
+        if self.scrollability == Scrollability::WhenScrollable {
+            self.scrollability = parent.scrollability;
+            self.inherited_never_scrollability = parent.scrollability == Scrollability::Never;
+        }
+    }
+
     /// Flutter `ScrollPhysics.shouldAcceptUserOffset`: whether user
     /// input can move this position, independently of controller commands.
     #[must_use]
@@ -584,7 +607,7 @@ impl ScrollPhysics {
         }
         self.page_geometry_fraction.is_none()
             && (self.snap_is_inherited || !self.has_page_snap())
-            && !matches!(self.scrollability, Scrollability::Never)
+            && self.allows_user_scrolling()
     }
 
     #[doc(hidden)]
@@ -889,9 +912,7 @@ impl ScrollPhysics {
     /// Scrollability-only wrappers inherit the ancestor's release.
     #[must_use]
     pub fn apply_to(mut self, parent: Self) -> Self {
-        if self.scrollability == Scrollability::WhenScrollable {
-            self.scrollability = parent.scrollability;
-        }
+        self.inherit_scrollability(parent);
         let inherits_release = self.inherit_boundary && self.boundary == BoundaryPhysics::Clamping;
         self.inherit_page_policy(parent, inherits_release);
         if inherits_release {

@@ -248,3 +248,37 @@ fn a_very_large_mixed_clamp_step_still_lands_exactly_on_a_finite_edge() {
     assert!(result.unconsumed.is_finite());
     assert_eq!(result.consumed, edge - start);
 }
+
+#[test]
+fn inherited_user_rejection_does_not_reject_implicit_reveal() {
+    let never = ScrollPhysics::NEVER_SCROLLABLE;
+    let clamping = ScrollPhysics::CLAMPING.apply_to(never);
+    let bouncing = ScrollPhysics::BOUNCING.apply_to(clamping);
+    for outer in [clamping, bouncing] {
+        assert!(!outer.should_accept_user_offset(35., 0., 400.));
+        assert!(outer.allows_user_scrolling());
+        assert!(outer.allows_implicit_scrolling());
+        assert!(outer.allows_selection_edge_scrolling());
+        assert_eq!(outer.apply_delta_in_viewport(35., 30., 0., 400., 100.).position, 35.);
+    }
+    let inner_clamping = never.apply_to(ScrollPhysics::CLAMPING);
+    assert!(!inner_clamping.should_accept_user_offset(35., 0., 400.));
+    assert!(!inner_clamping.allows_user_scrolling());
+    assert!(!inner_clamping.allows_implicit_scrolling());
+
+    let always = ScrollPhysics::ALWAYS_SCROLLABLE.apply_to(clamping);
+    assert!(always.should_accept_user_offset(35., 0., 400.));
+    assert!(always.allows_implicit_scrolling());
+
+    for page in [
+        ScrollPhysics::PAGE.apply_to(never),
+        ScrollPhysics::PAGE.resolve_with_ambient(|| never),
+    ] {
+        assert!(!page.should_accept_user_offset(35., 0., 400.));
+        assert!(page.allows_user_scrolling());
+        assert!(!page.allows_implicit_scrolling());
+        assert!(!page.allows_selection_edge_scrolling());
+    }
+    // A final explicit no-touch policy takes ownership of both flags.
+    assert!(!clamping.never_scrollable().allows_implicit_scrolling());
+}
