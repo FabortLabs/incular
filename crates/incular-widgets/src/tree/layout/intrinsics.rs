@@ -353,6 +353,7 @@ impl WidgetTree {
                 default_vertical_alignment,
                 text_direction,
                 row_decoration_slots,
+                sparse_grid,
                 ..
             } => {
                 let config = incular_layout::Table {
@@ -365,7 +366,13 @@ impl WidgetTree {
                     text_direction: *text_direction,
                 };
                 let count = row_decoration_slots.as_ref().map_or(0, |slots| slots.len());
-                self.dry_table_intrinsic_extent(&node.children[count..], &config, axis, kind, cross)
+                let cells = &node.children[count..];
+                let grid = crate::layout::table::TableSlots::new(
+                    *columns,
+                    cells.len(),
+                    sparse_grid.as_deref(),
+                );
+                self.dry_table_intrinsic_extent(cells, &config, grid, axis, kind, cross)
             }
             RenderKind::Text { .. } => match axis {
                 Axis::Horizontal => self.dry_paragraph_intrinsic_width(node, kind),
@@ -651,17 +658,18 @@ impl WidgetTree {
         &self,
         children: &[RenderObjectId],
         table: &incular_layout::Table,
+        grid: crate::layout::table::TableSlots<'_>,
         axis: Axis,
         kind: IntrinsicKind,
         cross: f32,
     ) -> Option<f32> {
-        if children.is_empty() {
+        if grid.row_count() == 0 {
             return Some(0.);
         }
         let columns = table.columns.max(1);
         let mut intrinsic = vec![[0.0_f32; 2]; columns];
         for (index, &child) in children.iter().enumerate() {
-            let column = index % columns;
+            let column = grid.column(index);
             if table.column_width(column).requires_intrinsic_measurement() {
                 let [min, max] = self.measure_table_cell_widths(child)?;
                 intrinsic[column][0] = intrinsic[column][0].max(min);
@@ -692,16 +700,18 @@ impl WidgetTree {
         let widths =
             incular_layout::table_column_widths_from_intrinsics(constraints, &intrinsic, table);
         let mut height = 0.;
-        for row in children.chunks(columns) {
+        for row in grid.rows() {
             let mut row_height = 0.0_f32;
-            for (column, &child) in row.iter().enumerate() {
+            for index in row {
+                let child = children[index];
+                let column = grid.column(index);
                 let child_height =
                     with_recursive_tree_stack(|| self.max_intrinsic_height(child, widths[column]))?;
                 row_height = row_height.max(child_height);
             }
             height += row_height;
         }
-        Some(height + table.row_spacing.max(0.) * (children.len().div_ceil(columns) - 1) as f32)
+        Some(height + table.row_spacing.max(0.) * (grid.row_count() - 1) as f32)
     }
 
     fn dry_paragraph_intrinsic_width(&self, node: &RenderNode, kind: IntrinsicKind) -> Option<f32> {

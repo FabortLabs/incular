@@ -1107,6 +1107,7 @@ pub(crate) enum WidgetKind {
         text_direction: Option<TextDirection>,
         text_baseline: Option<incular_text::TextBaseline>,
         row_decoration_slots: Option<Rc<Vec<usize>>>,
+        sparse_grid: Option<Rc<crate::layout::table::SparseTableGrid>>,
         explicit_row_keys: Option<Rc<Vec<Option<incular_core::KeyHandle>>>>,
         children: Vec<Widget>,
     },

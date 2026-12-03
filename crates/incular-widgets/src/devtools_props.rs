@@ -242,6 +242,7 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             columns,
             children,
             row_decoration_slots,
+            sparse_grid,
             default_column_width,
             ..
         } => {
@@ -251,11 +252,13 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
                 row_decoration_slots.as_deref().map_or(0, Vec::len),
             );
             let configured = (*columns).max(1);
-            let layout_columns = if count == 0 { 0 } else { configured };
+            let grid =
+                crate::layout::table::TableSlots::new(configured, count, sparse_grid.as_deref());
+            let layout_columns = if grid.row_count() == 0 { 0 } else { configured };
             for (name, count) in [
                 ("configuredColumns", configured),
                 ("columnCount", layout_columns),
-                ("rowCount", count.div_ceil(configured)),
+                ("rowCount", grid.row_count()),
                 ("cellCount", count),
             ] {
                 out.push(prop(name, DebugValue::Uint(count as u64)));

@@ -423,6 +423,7 @@ impl WidgetTree {
                 text_direction,
                 text_baseline,
                 ref row_decoration_slots,
+                ref sparse_grid,
                 ..
             } => {
                 let slots = row_decoration_slots
@@ -439,12 +440,17 @@ impl WidgetTree {
                     text_direction,
                 };
                 let columns_count = config.columns.max(1);
+                let grid = crate::layout::table::TableSlots::new(
+                    columns_count,
+                    children.len(),
+                    sparse_grid.as_deref(),
+                );
                 let column_needs_content =
                     |column| config.column_width(column).requires_intrinsic_measurement();
                 let measured = if (0..columns_count).any(column_needs_content) {
                     let mut measured = vec![[0.0_f32; 2]; columns_count];
                     for (index, &child) in children.iter().enumerate() {
-                        let column = index % columns_count;
+                        let column = grid.column(index);
                         if !column_needs_content(column) {
                             continue;
                         }
@@ -501,7 +507,7 @@ impl WidgetTree {
                     if alignment(self, child) == CellAlignment::Fill {
                         continue;
                     }
-                    let width = widths[index % columns_count];
+                    let width = widths[grid.column(index)];
                     self.layout_render(child, Constraints::new(width, width, 0., f32::INFINITY))?;
                 }
                 let measured_cell = |tree: &Self, child| {
@@ -512,12 +518,16 @@ impl WidgetTree {
                     cell
                 };
                 if stretch {
-                    for row in children.chunks(columns_count) {
+                    for row in grid.rows() {
                         let (height, _) = incular_layout::table_row_metrics(
-                            row.iter().map(|&child| measured_cell(self, child)),
+                            children[row.clone()]
+                                .iter()
+                                .map(|&child| measured_cell(self, child)),
                             default_vertical_alignment,
                         );
-                        for (column, &child) in row.iter().enumerate() {
+                        for index in row {
+                            let child = children[index];
+                            let column = grid.column(index);
                             if alignment(self, child).stretches() {
                                 self.layout_render(
                                     child,
@@ -532,15 +542,25 @@ impl WidgetTree {
                     .map(|&child| measured_cell(self, child))
                     .collect::<Vec<_>>();
                 self.render_live_mut(id, "table remains live").baseline =
-                    cells.chunks(columns_count).next().and_then(|row| {
+                    grid.rows().next().and_then(|row| {
                         incular_layout::table_row_metrics(
-                            row.iter().copied(),
+                            cells[row].iter().copied(),
                             default_vertical_alignment,
                         )
                         .1
                     });
-                let result =
-                    incular_layout::place_table_columns(constraints, &cells, &config, &widths);
+                let result = if sparse_grid.is_some() {
+                    incular_layout::place_table_slots(
+                        constraints,
+                        &cells,
+                        &config,
+                        &widths,
+                        grid.rows(),
+                        Some(|index| grid.column(index)),
+                    )
+                } else {
+                    incular_layout::place_table_columns(constraints, &cells, &config, &widths)
+                };
                 if let crate::render_object::RenderFeatureState::TableBorder(geometry) = &mut self
                     .render_live_mut(id, "bordered table remains live")
                     .object
@@ -548,7 +568,7 @@ impl WidgetTree {
                 {
                     geometry.rows.clear();
                     geometry.columns.clear();
-                    if cells.is_empty() {
+                    if grid.row_count() == 0 {
                         geometry.size = Size::ZERO;
                     } else {
                         let horizontal_spacing = column_spacing.max(0.);
@@ -567,13 +587,13 @@ impl WidgetTree {
                             x += widths[column];
                         }
                         let mut y = 0.;
-                        for (row, cells) in cells.chunks(columns_count).enumerate() {
+                        for (row, range) in grid.rows().enumerate() {
                             if row != 0 {
                                 geometry.rows.push(y + vertical_spacing / 2.);
                                 y += vertical_spacing;
                             }
                             y += incular_layout::table_row_metrics(
-                                cells.iter().copied(),
+                                cells[range].iter().copied(),
                                 default_vertical_alignment,
                             )
                             .0;
@@ -592,9 +612,9 @@ impl WidgetTree {
                         .zip(decorations.iter().copied())
                         .peekable();
                     let mut y = 0.;
-                    for (row, cells) in cells.chunks(columns_count).enumerate() {
+                    for (row, range) in grid.rows().enumerate() {
                         let height = incular_layout::table_row_metrics(
-                            cells.iter().copied(),
+                            cells[range].iter().copied(),
                             default_vertical_alignment,
                         )
                         .0;

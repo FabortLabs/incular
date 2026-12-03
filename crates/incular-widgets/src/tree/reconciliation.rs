@@ -2043,12 +2043,14 @@ impl WidgetTree {
                     columns: before,
                     explicit_row_keys: old_keys,
                     row_decoration_slots: old_slots,
+                    sparse_grid: None,
                     ..
                 },
                 WidgetKind::Table {
                     columns: after,
                     explicit_row_keys: new_keys,
                     row_decoration_slots: new_slots,
+                    sparse_grid: None,
                     ..
                 },
             ) if before != after || old_keys.is_some() || new_keys.is_some() => {

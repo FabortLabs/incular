@@ -422,7 +422,7 @@ pub use layout::{
     LayoutBuilder, LimitedBox, MaxIntrinsicSize, NavigationToolbar, Offstage, OverflowBar,
     OverflowBarAlignment,
     OverflowBox, OverflowBoxFit, Padding, Placeholder, Positioned, PreferredSize, RepaintBoundary,
-    RotatedBox, Row, SizedBox, SizedOverflowBox, Spacer, Stack, Table, TableCell,
+    RotatedBox, Row, SizedBox, SizedOverflowBox, Spacer, SparseTableError, Stack, Table, TableCell,
     TableCellVerticalAlignment, TableColumnWidth, TableRow, TableRowLengthError, UnconstrainedBox,
     Visibility, Wrap,
 };

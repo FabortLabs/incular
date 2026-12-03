@@ -1032,6 +1032,7 @@ pub enum RenderKind {
         text_direction: TextDirection,
         text_baseline: Option<incular_text::TextBaseline>,
         row_decoration_slots: Option<Rc<Vec<usize>>>,
+        sparse_grid: Option<Rc<crate::layout::table::SparseTableGrid>>,
     },
     Stack {
         stack: incular_layout::Stack,

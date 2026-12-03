@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `Table::sparse` mounts only occupied cells in a fixed grid. Empty slots
+  add no widgets, render objects, or accessibility nodes.
+
 - Built-in ListView constructors can opt into individual row repaint layers
   without changing the shared-layer default.
 

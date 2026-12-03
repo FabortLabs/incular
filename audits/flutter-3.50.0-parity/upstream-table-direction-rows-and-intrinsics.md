@@ -144,11 +144,25 @@ table is a direct render child of the outer table and the text is a
 direct render child of the inner table. The topology invariants hold
 with no row wrapper inserted between them.
 
-Pinned `rendering/table_test.dart:63` also passed. The native
-baseline-aligned intrinsic table starts at zero size, then measures
-100 × 200 and 130 × 230 as cells appear. The retained table ends
-at (335, 185), with the same four occupied child rectangles as the
-reference. This is partial: the native fixture uses measured
-zero-size placeholders rather than truly absent cell slots, and
-does not reproduce Flutter's exact sparse render diagnostics.
-Twenty focused native table checks passed.
+Pinned `rendering/table_test.dart:63` passed unchanged. The native
+`Table::sparse` fixture now mounts only the occupied coordinates:
+zero children initially, then one, then four. With the same
+intrinsic columns and baseline defaults it measures 0 × 0, 100 × 200
+and 130 × 230, ending at (335, 185). The four occupied child origins
+and sizes match exactly, including the cell with a requested width
+of 30 that is laid out at 100. Removing the three earlier cells restores
+100 × 200 without remounting the remaining cell. Dry width and height
+agree with the final 130 × 230 grid, and the default paints no strokes.
+
+This is a paired mismatch for diagnostics only. Flutter labels each
+physical coordinate and prints its null slots and complete offset arrays.
+Incular reports the configured five-by-five grid and the actual mounted
+count, naming its four occupied coordinates in the diagnostic tree,
+without enumerating nulls or printing Flutter's offset arrays.
+
+Additional native cases exercise invalid dimensions and coordinates,
+explicit-key movement when only a coordinate changes, RTL with a vacant
+fixed-width column and blank spaced rows, and retained accessibility
+row/cell IDs when filling then emptying an interior slot. The focused
+widget, inspector and memory checks passed with DevTools enabled
+(84 cases), as did the two adjacent layout-crate checks.

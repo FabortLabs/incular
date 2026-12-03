@@ -206,6 +206,14 @@ accept either logical pixels or a viewport multiple. The retained cache
 uses the current main-axis extent for a multiple. The same cache window
 sets the reach of offscreen semantics.
 
+## Sparse tables
+
+Use `Table::sparse(rows, columns, cells)` to lay out occupied
+`(row, column, child)` entries in a fixed grid without mounting empty slots.
+Unkeyed cells retain state at their coordinates; explicitly keyed cells can
+retain state when moved to another coordinate. Invalid coordinates return
+`SparseTableError`. For ordinary packed rows, use `Table::new` or `Table::from_rows`.
+
 ## Focused editable text
 
 `EditableText` is the renderer-neutral Widgets primitive. Its retained editing

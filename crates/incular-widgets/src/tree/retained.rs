@@ -2420,17 +2420,19 @@ impl WidgetTree {
                     RenderKind::Table {
                         columns,
                         row_decoration_slots,
+                        sparse_grid,
                         ..
                     } => {
                         let decorations = row_decoration_slots.as_ref().map_or(0, |slots| slots.len());
                         let cells = render.children.len().saturating_sub(decorations);
+                        let grid = crate::layout::table::TableSlots::new(
+                            *columns,
+                            cells,
+                            sparse_grid.as_deref(),
+                        );
                         properties.extend([
                             describe("columns", columns.to_string(), DiagnosticLevel::Info),
-                            describe(
-                                "rows",
-                                cells.div_ceil((*columns).max(1)).to_string(),
-                                DiagnosticLevel::Info,
-                            ),
+                            describe("rows", grid.row_count().to_string(), DiagnosticLevel::Info),
                         ]);
                         Some("RenderTable")
                     }
@@ -2584,6 +2586,17 @@ impl WidgetTree {
                 pending.extend(element.children.iter().enumerate().map(|(slot, &child)| {
                     (Some(index), child, names.get(slot).cloned())
                 }));
+            } else if let WidgetKind::Table {
+                sparse_grid: Some(grid),
+                ..
+            } = element.widget.kind()
+            {
+                debug_assert_eq!(grid.coordinates().len(), element.children.len());
+                pending.extend(element.children.iter().zip(grid.coordinates()).map(
+                    |(&child, &(row, column))| {
+                        (Some(index), child, Some(format!("cell ({row}, {column})")))
+                    },
+                ));
             } else {
                 pending.extend(element.children.iter().map(|&child| (Some(index), child, None)));
             }

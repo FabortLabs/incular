@@ -465,7 +465,7 @@ pub mod prelude {
         SliverResizingHeader, SliverSafeArea, SliverSemantics, SliverToBoxAdapter,
         SliverUserScrollDirection, SliverVariedExtentList, SliverVisibility, SnapshotController,
         SnapshotMode, SnapshotPainter, SnapshotPainterHandle, SnapshotWidget,
-        Spacer, Stack, StadiumBorder,
+        Spacer, SparseTableError, Stack, StadiumBorder,
         StarBorder, StarBorderError, StarBorderUpdate, StreamAlreadyListened, StreamBuilder, StreamBuilderBase, StreamEvent, StretchEffect,
         StretchingOverscrollIndicator, StringRouteInformationParser, Table, TableCell,
         TableBorder, TableCellVerticalAlignment, TableColumnWidth, TableRow, TableRowLengthError,

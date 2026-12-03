@@ -941,41 +941,73 @@ pub fn place_table_columns(
     config: &Table,
     widths: &[f32],
 ) -> LayoutResult {
-    if children.is_empty() {
+    let columns = config.columns.max(1);
+    let rows = (0..children.len().div_ceil(columns)).map(|row| {
+        let start = row * columns;
+        start..start.saturating_add(columns).min(children.len())
+    });
+    place_table_slots(
+        constraints,
+        children,
+        config,
+        widths,
+        rows,
+        None::<fn(usize) -> usize>,
+    )
+}
+
+/// Places compact measured cells at explicit logical columns without creating
+/// placeholder cells. The row ranges also describe empty rows.
+#[doc(hidden)]
+#[must_use]
+pub fn place_table_slots(
+    constraints: Constraints,
+    children: &[TableChild],
+    config: &Table,
+    widths: &[f32],
+    rows: impl ExactSizeIterator<Item = std::ops::Range<usize>>,
+    sparse_column: Option<impl Fn(usize) -> usize>,
+) -> LayoutResult {
+    let row_count = rows.len();
+    if row_count == 0 {
         return LayoutResult::empty(constraints.constrain(Size::ZERO));
     }
     let columns = config.columns.max(1);
     debug_assert_eq!(widths.len(), columns);
-    let rows: Vec<_> = children
-        .chunks(columns)
-        .map(|row| table_row_metrics(row.iter().copied(), config.default_vertical_alignment))
-        .collect();
     let column_spacing = finite_non_negative(config.column_spacing);
     let row_spacing = finite_non_negative(config.row_spacing);
     let natural_width =
         widths.iter().sum::<f32>() + column_spacing * columns.saturating_sub(1) as f32;
-    let natural_height = rows.iter().map(|&(height, _)| height).sum::<f32>()
-        + row_spacing * rows.len().saturating_sub(1) as f32;
-    let size = constraints.constrain(Size::new(natural_width, natural_height));
-    // RTL lays out logical column zero last in physical space. Build the
-    // same suffix offsets as RenderTable, rooted at the natural grid's
-    // left edge even when a tight parent makes the overall box wider.
-    let rtl_positions = (config.text_direction == TextDirection::Rtl).then(|| {
+    // Position all columns for RTL (suffix offsets), and for sparse LTR so
+    // omitted cells still contribute their configured column widths.
+    let rtl = config.text_direction == TextDirection::Rtl;
+    let positions = (rtl || sparse_column.is_some()).then(|| {
         let mut positions = vec![0.; columns];
-        for column in (0..columns - 1).rev() {
-            positions[column] = positions[column + 1] + widths[column + 1] + column_spacing;
+        if rtl {
+            for column in (0..columns - 1).rev() {
+                positions[column] = positions[column + 1] + widths[column + 1] + column_spacing;
+            }
+        } else {
+            for column in 1..columns {
+                positions[column] = positions[column - 1] + widths[column - 1] + column_spacing;
+            }
         }
         positions
     });
     let mut output = Vec::with_capacity(children.len());
     let mut y = 0.0;
-    for (row, &(row_height, baseline)) in rows.iter().enumerate() {
+    let mut heights = 0.0;
+    for row in rows {
+        let (row_height, baseline) = table_row_metrics(
+            children[row.clone()].iter().copied(),
+            config.default_vertical_alignment,
+        );
         let mut x = 0.0;
-        for (column, column_width) in widths.iter().enumerate() {
-            let index = row * columns + column;
-            let Some(child) = children.get(index).copied() else {
-                break;
-            };
+        for (dense_column, index) in row.enumerate() {
+            let column = sparse_column
+                .as_ref()
+                .map_or(dense_column, |column_of| column_of(index));
+            let child = children[index];
             let slack = (row_height - child.size.height).max(0.0);
             let alignment = child
                 .vertical_alignment
@@ -996,18 +1028,21 @@ pub fn place_table_columns(
             } else {
                 child.size
             };
-            let left = rtl_positions
-                .as_ref()
-                .map_or(x, |positions| positions[column]);
+            let left = positions.as_ref().map_or(x, |positions| positions[column]);
             output.push(
                 ChildLayout::new(Offset::new(left, y + dy), size)
                     .with_optional_baseline(child.baseline),
             );
-            x += *column_width + column_spacing;
+            x += widths[column] + column_spacing;
         }
         y += row_height + row_spacing;
+        heights += row_height;
     }
-    LayoutResult::new(size, output)
+    let natural_height = heights + row_spacing * (row_count - 1) as f32;
+    LayoutResult::new(
+        constraints.constrain(Size::new(natural_width, natural_height)),
+        output,
+    )
 }
 
 /// Resolves the width of every table column from its intrinsic policy and

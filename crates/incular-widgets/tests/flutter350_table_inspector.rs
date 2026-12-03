@@ -102,3 +102,25 @@ fn decorative_row_painters_are_not_counted_as_table_cells() {
         );
     }
 }
+
+#[test]
+fn sparse_counts_distinguish_grid_dimensions_from_mounted_cells() {
+    use incular_widgets::TableColumnWidth;
+
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            Table::sparse(5, 5, [(4, 2, SizedBox::square(40.))])
+                .unwrap()
+                .default_column_width(TableColumnWidth::Intrinsic)
+                .into(),
+        )
+        .unwrap();
+    tree.layout(Constraints::loose(Size::new(800., 600.)))
+        .unwrap();
+    let snapshot = details(&tree, root);
+    assert_eq!(value(&snapshot, "columnCount"), &DebugValue::Uint(5));
+    assert_eq!(value(&snapshot, "rowCount"), &DebugValue::Uint(5));
+    assert_eq!(value(&snapshot, "cellCount"), &DebugValue::Uint(1));
+    assert_eq!(snapshot.state.size, Some([40., 40.]));
+}

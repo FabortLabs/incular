@@ -298,19 +298,20 @@ fn intrinsic_baseline_table_recomputes_sparse_row_and_column_extents() {
     use incular_widgets::{Center, TableCellVerticalAlignment, TextBaseline};
 
     let table_key = Key::Value(91_000);
-    let cell_key = |slot| Key::Value(91_001 + slot as u64);
     let scene = |step| {
-        let cells = (0..25).map(|slot| {
-            let size = match (step, slot) {
-                (1.., 22) => Size::new(100., 200.),
-                (2, 0) => Size::new(10., 30.),
-                (2, 1) => Size::new(20., 20.),
-                (2, 2) => Size::new(30., 10.),
-                _ => Size::ZERO,
-            };
-            Widget::from(SizedBox::from_size(size)).with_key(cell_key(slot))
-        });
-        let table = Table::new(5, cells)
+        let mut cells = Vec::new();
+        if step >= 1 {
+            cells.push((4, 2, SizedBox::from_size(Size::new(100., 200.))));
+        }
+        if step == 2 {
+            cells.extend([
+                (0, 0, SizedBox::from_size(Size::new(10., 30.))),
+                (0, 1, SizedBox::from_size(Size::new(20., 20.))),
+                (0, 2, SizedBox::from_size(Size::new(30., 10.))),
+            ]);
+        }
+        let table = Table::sparse(5, 5, cells)
+            .unwrap()
             .text_direction(TextDirection::Ltr)
             .default_column_width(TableColumnWidth::Intrinsic)
             .default_vertical_alignment(TableCellVerticalAlignment::Baseline)
@@ -321,10 +322,12 @@ fn intrinsic_baseline_table_recomputes_sparse_row_and_column_extents() {
     let root = tree.mount(scene(0)).unwrap();
     let table = tree.element_with_key(&table_key).unwrap();
     let render = tree.render_id(table).unwrap();
-    for (step, expected) in [
-        (0, Size::ZERO),
-        (1, Size::new(100., 200.)),
-        (2, Size::new(130., 230.)),
+    let mut retained_last = None;
+    for (step, expected, count) in [
+        (0, Size::ZERO, 0),
+        (1, Size::new(100., 200.), 1),
+        (2, Size::new(130., 230.), 4),
+        (3, Size::new(100., 200.), 1),
     ] {
         if step != 0 {
             tree.update(root, scene(step)).unwrap();
@@ -332,18 +335,196 @@ fn intrinsic_baseline_table_recomputes_sparse_row_and_column_extents() {
         tree.layout(Constraints::tight(HOST)).unwrap();
         assert_eq!(tree.render_id(table), Some(render));
         assert_eq!(tree.render_size(render), Some(expected));
+        let children = tree.children(table).unwrap();
+        assert_eq!(children.len(), count, "vacant slots must not be mounted");
+        if step == 1 {
+            retained_last = children.last().copied();
+        } else if step > 1 {
+            assert_eq!(children.last().copied(), retained_last);
+        }
+        if step == 2 {
+            let bounds = tree.element_bounds(table).unwrap();
+            assert_eq!(bounds.origin, Offset::new(335., 185.));
+            for (&cell, (relative, size)) in children.iter().zip([
+                (Offset::new(0., 0.), Size::new(10., 30.)),
+                (Offset::new(10., 0.), Size::new(20., 20.)),
+                (Offset::new(30., 0.), Size::new(100., 10.)),
+                (Offset::new(30., 30.), Size::new(100., 200.)),
+            ]) {
+                let rect = tree.element_bounds(cell).unwrap();
+                assert_eq!(rect.origin - bounds.origin, relative);
+                assert_eq!(rect.size, size);
+            }
+            assert_eq!(tree.min_intrinsic_width(render, f32::INFINITY), Some(130.));
+            assert_eq!(tree.max_intrinsic_height(render, 130.), Some(230.));
+            let diagnostics = tree.element_diagnostics(table).unwrap();
+            assert_eq!(diagnostics.children().len(), 4);
+            let output = diagnostics.to_string_deep(incular_core::DiagnosticLevel::Info);
+            for cell in ["cell (0, 0)", "cell (0, 1)", "cell (0, 2)", "cell (4, 2)"] {
+                assert!(output.contains(cell), "{output}");
+            }
+            assert!(!output.contains("cell (3, 1)"), "{output}");
+        }
+        assert!(
+            tree.paint().commands().is_empty(),
+            "a default sparse table draws no border"
+        );
     }
-    let bounds = tree.element_bounds(table).unwrap();
-    assert_eq!(bounds.origin, Offset::new(335., 185.));
-    for (slot, relative, size) in [
-        (0, Offset::new(0., 0.), Size::new(10., 30.)),
-        (1, Offset::new(10., 0.), Size::new(20., 20.)),
-        (2, Offset::new(30., 0.), Size::new(100., 10.)),
-        (22, Offset::new(30., 30.), Size::new(100., 200.)),
+}
+
+#[test]
+fn sparse_table_rejects_invalid_coordinates_without_mounting_any_child() {
+    use incular_widgets::SparseTableError;
+
+    assert_eq!(
+        Table::sparse(2, 0, [(0, 0, SizedBox::shrink())]).unwrap_err(),
+        SparseTableError::NoColumns,
+    );
+    for (row, column) in [(2, 0), (0, 3), (1, usize::MAX), (usize::MAX, 2)] {
+        assert_eq!(
+            Table::sparse(2, 3, [(row, column, SizedBox::shrink())]).unwrap_err(),
+            SparseTableError::OutOfBounds { row, column },
+        );
+    }
+    assert_eq!(
+        Table::sparse(
+            2,
+            3,
+            [(0, 2, SizedBox::shrink()), (0, 2, SizedBox::shrink())]
+        )
+        .unwrap_err(),
+        SparseTableError::DuplicateCell { row: 0, column: 2 },
+    );
+}
+
+#[test]
+fn sparse_table_reserves_fixed_columns_and_blank_row_spacing_in_rtl() {
+    use incular_core::Offset;
+
+    let scene = |leading: bool| {
+        let mut cells = vec![(2, 2, SizedBox::square(8.))];
+        if leading {
+            cells.push((0, 0, SizedBox::square(12.)));
+        }
+        Table::sparse(4, 3, cells)
+            .unwrap()
+            .text_direction(TextDirection::Rtl)
+            .default_column_width(TableColumnWidth::Fixed(20.))
+            .column_width(1, TableColumnWidth::Fixed(30.))
+            .column_spacing(3.)
+            .row_spacing(5.)
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(true).into()).unwrap();
+    tree.layout(Constraints::loose(HOST)).unwrap();
+    let render = tree.render_id(root).unwrap();
+    let [leading, trailing] = tree.children(root).unwrap() else {
+        panic!("exactly two cells")
+    };
+    let trailing = *trailing;
+    let first = tree.element_bounds(*leading).unwrap();
+    let last = tree.element_bounds(trailing).unwrap();
+    assert_eq!(first.origin, Offset::new(56., 0.));
+    assert_eq!(last.origin, Offset::new(0., 22.));
+    assert_eq!(tree.render_size(render), Some(Size::new(76., 35.)));
+    assert_eq!(tree.max_intrinsic_height(render, 76.), Some(35.));
+
+    tree.update(root, scene(false).into()).unwrap();
+    tree.layout(Constraints::loose(HOST)).unwrap();
+    assert_eq!(tree.children(root), Some(&[trailing][..]));
+    assert_eq!(
+        tree.element_bounds(trailing).unwrap().origin,
+        Offset::new(0., 10.)
+    );
+    assert_eq!(tree.render_size(render), Some(Size::new(76., 23.)));
+}
+
+#[test]
+fn sparse_table_accessibility_skips_vacancies_and_keeps_surviving_cell_ids() {
+    use incular_widgets::{TableCell, Text};
+
+    let scene = |fill: bool| {
+        let cell = |label, key| {
+            Widget::from(TableCell::new(
+                Text::new(label).text_direction(TextDirection::Rtl),
+            ))
+            .with_key(Key::Value(key))
+        };
+        let mut cells = vec![(2, 2, cell("Left", 55)), (2, 0, cell("Right", 56))];
+        if fill {
+            cells.push((2, 1, cell("Middle", 57)));
+        }
+        Table::sparse(4, 3, cells)
+            .unwrap()
+            .text_direction(TextDirection::Rtl)
+            .default_column_width(TableColumnWidth::Fixed(40.))
+            .row_spacing(8.)
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(false).into()).unwrap();
+    let mut old = None;
+    for (step, contents) in [
+        (0, vec!["Left", "Right"]),
+        (1, vec!["Left", "Middle", "Right"]),
+        (2, vec!["Left", "Right"]),
     ] {
-        let cell = tree.element_with_key(&cell_key(slot)).unwrap();
-        let rect = tree.element_bounds(cell).unwrap();
-        assert_eq!(rect.origin - bounds.origin, relative);
-        assert_eq!(rect.size, size);
+        if step > 0 {
+            tree.update(root, scene(step == 1).into()).unwrap();
+        }
+        tree.layout(Constraints::loose(HOST)).unwrap();
+        tree.update_semantics();
+        let semantics = tree.semantics();
+        let table = semantics
+            .iter()
+            .map(|(_, n)| n)
+            .find(|n| format!("{:?}", n.role) == "Table")
+            .unwrap();
+        assert_eq!(
+            table.children.len(),
+            1,
+            "empty rows contribute no accessibility nodes"
+        );
+        let row = semantics.node(table.children[0]).unwrap();
+        assert_eq!(row.bounds.origin.y, 16.);
+        let values = row
+            .children
+            .iter()
+            .map(|&id| semantics.node(id).unwrap().label.as_deref().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(values, contents);
+        let ids = (row.id, row.children[0], *row.children.last().unwrap());
+        if let Some(old) = old {
+            assert_eq!(ids, old);
+        } else {
+            old = Some(ids);
+        }
     }
+}
+
+#[test]
+fn moving_only_the_sparse_coordinates_relayouts_the_same_keyed_cell() {
+    use incular_core::Offset;
+
+    let key = Key::Value(72);
+    let scene = |row, col| {
+        let cell = Widget::from(SizedBox::square(10.)).with_key(key.clone());
+        Table::sparse(3, 3, [(row, col, cell)])
+            .unwrap()
+            .default_column_width(TableColumnWidth::Fixed(20.))
+            .row_spacing(4.)
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(0, 0)).unwrap();
+    tree.layout(Constraints::loose(HOST)).unwrap();
+    let cell = tree.element_with_key(&key).unwrap();
+    assert_eq!(tree.element_bounds(cell).unwrap().origin, Offset::ZERO);
+
+    tree.update(root, scene(2, 2)).unwrap();
+    tree.layout(Constraints::loose(HOST)).unwrap();
+    assert_eq!(tree.element_with_key(&key), Some(cell));
+    assert_eq!(
+        tree.element_bounds(cell).unwrap().origin,
+        Offset::new(40., 8.)
+    );
 }
