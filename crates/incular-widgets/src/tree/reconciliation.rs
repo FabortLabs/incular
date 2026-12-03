@@ -3828,6 +3828,7 @@ impl WidgetTree {
         let controller = bind_storage.then(|| replacement.controller().clone());
         let previous = self.scroll_attachments.insert(element, vec![replacement]);
         let storage = self.scroll_storage.remove(&element);
+        let mut inherited_measurement = false;
         if !matches!(activity_handoff, ScrollActivityHandoff::None)
             && let Some([detached]) = previous.as_deref()
             && let Some([replacement]) =
@@ -3839,6 +3840,7 @@ impl WidgetTree {
                 Self::retarget_scroll_drive(&mut self.input, detached, replacement);
                 if matches!(activity_handoff, ScrollActivityHandoff::DrivenAndTouch) {
                     Self::retarget_scroll_contact(&mut self.input, detached, replacement);
+                    inherited_measurement = replacement.inherit_measured_box_position(detached);
                 }
             }
         }
@@ -3849,7 +3851,7 @@ impl WidgetTree {
         }
         drop(storage);
         if let Some(controller) = controller {
-            self.bind_scroll_storage(element, &controller, true);
+            self.bind_scroll_storage(element, &controller, !inherited_measurement);
             self.register_nested_body_position(element, &controller);
             self.bind_draggable_extent_notifications(element, &controller);
         }

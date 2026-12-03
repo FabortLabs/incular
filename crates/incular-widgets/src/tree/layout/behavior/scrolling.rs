@@ -72,7 +72,13 @@ impl WidgetTree {
                             restoration_bucket.as_deref(),
                             None,
                         );
-                        if restoration_bucket.is_some() && controller.has_pending_restored_offset()
+                        // When the existing dimensions were transferred,
+                        // the incoming handle had live pixels in onAttach.
+                        // A jump made there must survive this layout.
+                        if handoff.is_some()
+                            && (controller.has_content_dimensions()
+                                || (restoration_bucket.is_some()
+                                    && controller.has_pending_restored_offset()))
                         {
                             handoff = None;
                         }

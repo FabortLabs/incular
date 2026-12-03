@@ -102,3 +102,21 @@ not claim handoff of a trackpad stream, a coordinated outer position,
 a pending cross-axis capture, or an existing ballistic motion. The
 authored pinned case and 53 focused native checks passed. This adds no
 new upstream registration.
+
+### Replacement attach callbacks see the existing dimensions
+
+The authored pinned callback reads 208 px, a measured 600 px viewport,
+and a maximum offset of 1400 px before jumping to 231 px. The final
+content origin is y=-231, not the new controller's configured initial
+450 px or the earlier 208 px. Native previously reported an unmeasured
+zero position in the callback and discarded its jump during layout.
+
+The measured box snapshot now transfers silently with both leases
+still live, before attaching the new handle. The real layout still
+publishes any changed dimensions and does not overwrite the callback's
+jump. A lower-level control confirms that an unpublished source, a
+different tree, a page destination, and an already-published destination
+are rejected; the supported handoff creates no synthetic Metrics
+notification. This is the same-axis/physics, no-restoration case.
+The authored Flutter probe and 65 focused native checks passed.
+This adds no upstream registration.

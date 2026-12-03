@@ -261,6 +261,44 @@ impl MetricAttachment {
         Ok(())
     }
 
+    /// Makes the already measured box position visible to the incoming
+    /// handle's attach callback. Unlike layout publication this is not a
+    /// dimensions change: it sends no event and never touches page geometry.
+    /// The caller still publishes the current layout after the callback.
+    #[doc(hidden)]
+    pub fn inherit_measured_box_position(&self, previous: &Self) -> bool {
+        if self.controller == previous.controller || self.tree != previous.tree {
+            return false;
+        }
+        let old = previous.controller.state.borrow();
+        let mut new = self.controller.state.borrow_mut();
+        if !old.metric_attachment.is_some_and(|live| {
+            live.id == previous.id && live.viewport_published && !live.page_view
+        }) || !new.metric_attachment.is_some_and(|live| {
+            live.id == self.id && !live.viewport_published && !live.page_view
+        }) || old.open_trailing_extent
+            || new.pending_restored_offset.is_some()
+        {
+            return false;
+        }
+        if old.offset != new.offset {
+            new.offset = old.offset;
+            new.revision += 1;
+        }
+        new.content_extent = old.content_extent;
+        new.viewport_extent = old.viewport_extent;
+        new.min_offset = old.min_offset;
+        new.max_offset = old.max_offset;
+        new.open_trailing_extent = false;
+        new.notification_context = old.notification_context;
+        new.last_physics = old.last_physics;
+        // Initial pixels belong to a newly created position, not this one.
+        new.pending_initial_offset = None;
+        new.pending_jump_offset = None;
+        new.metric_attachment.as_mut().expect("checked live lease").viewport_published = true;
+        true
+    }
+
     /// Continues a retained PageView position while its route skips layout.
     /// A cold position carries a startup page without exposing dimensions.
     /// A measured position can keep its dimensions when the fraction matches.

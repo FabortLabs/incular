@@ -454,3 +454,40 @@ fn controller_handoff_keeps_the_same_accepted_touch_drag() {
     );
     assert_eq!(next.offset(), 170.);
 }
+
+#[test]
+fn replacement_on_attach_reads_and_drives_the_already_measured_position() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let first = ScrollController::new().with_initial_scroll_offset(100.);
+    let attachment = Rc::new(RefCell::new(Vec::new()));
+    let next = ScrollController::new()
+        .with_initial_scroll_offset(450.)
+        .with_on_attach({
+            let attachment = attachment.clone();
+            move |position| {
+                attachment.borrow_mut().push((
+                    position.offset(),
+                    position.has_content_dimensions(),
+                    position.viewport_extent(),
+                    position.max_offset(),
+                ));
+                position.jump_to(231.);
+            }
+        });
+    let content = Key::Value(13);
+    let scene = |controller| scroll(Axis::Vertical, 2000., Some(controller), content.clone());
+    let mut runtime = Runtime::new(scene(first.clone())).unwrap();
+    let bounds = Constraints::tight(VIEW);
+    runtime.run_frame(bounds).unwrap();
+    first.jump_to(208.);
+    runtime.run_frame(bounds).unwrap();
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(next.clone()))
+        .unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert!(!first.has_clients());
+    assert_eq!(&*attachment.borrow(), &[(208., true, 600., 1400.)]);
+    assert_eq!(next.offset(), 231.);
+    assert_eq!(child_origin(&runtime, &content), Offset::new(0., -231.));
+}

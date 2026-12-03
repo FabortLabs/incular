@@ -869,3 +869,49 @@ fn centered_page_bounds_notify_without_rewriting_content_geometry() {
     assert_eq!(controller.content_extent(), 750.);
     assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
 }
+
+#[test]
+fn measured_box_handoff_is_silent_and_requires_both_current_nonpage_leases() {
+    let old = ScrollController::new();
+    let next = ScrollController::new().with_initial_scroll_offset(450.);
+    let previous = old.try_attach(owner(7)).unwrap();
+    let replacement = next.try_attach(owner(7)).unwrap();
+    let (events, _subscription) = notification_log(&next);
+    assert!(!replacement.inherit_measured_box_position(&previous));
+
+    previous
+        .update_extents(ViewportMetricsUpdate::with_axis(
+            2000.,
+            600.,
+            incular_config::Axis::Horizontal,
+            true,
+            ScrollPhysics::clamping(),
+        ))
+        .unwrap();
+    old.jump_to(208.);
+    let foreign = ScrollController::new().try_attach(owner(8)).unwrap();
+    assert!(!foreign.inherit_measured_box_position(&previous));
+    let page = ScrollController::new()
+        .try_attach_position(owner(7), Some(true))
+        .unwrap();
+    assert!(!page.inherit_measured_box_position(&previous));
+    assert!(replacement.inherit_measured_box_position(&previous));
+    assert_eq!(next.metrics(), old.metrics());
+    assert!(next.has_content_dimensions());
+    assert!(events.borrow().is_empty());
+    assert!(!replacement.inherit_measured_box_position(&previous));
+
+    drop(previous);
+    next.jump_to(231.);
+    replacement
+        .update_extents(ViewportMetricsUpdate::with_axis(
+            2000.,
+            600.,
+            incular_config::Axis::Horizontal,
+            true,
+            ScrollPhysics::clamping(),
+        ))
+        .unwrap();
+    assert_eq!(next.offset(), 231.);
+    assert!(!events.borrow().contains(&ScrollNotificationType::Metrics));
+}
