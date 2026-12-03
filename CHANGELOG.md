@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- RawImage accepts paint diagnostic labels and animation-backed opacity
+  without routing the decoded image through a provider.
+
 - Editable text menus can forward host-provided Android text-processing
   actions and apply a returned replacement to the original selection.
 

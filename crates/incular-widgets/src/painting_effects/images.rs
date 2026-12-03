@@ -54,6 +54,8 @@ impl crate::tree::RasterSourceEffects {
 pub struct RawImage {
     #[builder(default, setter(strip_option))]
     image: Option<ImageHandle>,
+    #[builder(default, setter(strip_option, into))]
+    debug_image_label: Option<std::sync::Arc<str>>,
     #[builder(
         default,
         setter(transform = |width: f32| Some(width.max(0.0)))
@@ -91,6 +93,8 @@ pub struct RawImage {
         setter(transform = |opacity: f32| opacity.clamp(0.0, 1.0))
     )]
     pub(super) opacity: f32,
+    #[builder(default, setter(strip_option, into))]
+    opacity_animation: Option<incular_animation::DoubleAnimation>,
     /// Flutter `invertColors`.
     #[builder(default = false)]
     pub(super) invert_colors: bool,
@@ -121,6 +125,7 @@ impl RawImage {
     pub fn new() -> Self {
         Self {
             image: None,
+            debug_image_label: None,
             width: None,
             height: None,
             scale: 1.0,
@@ -131,6 +136,7 @@ impl RawImage {
             filter_quality: None,
             is_anti_alias: false,
             opacity: 1.0,
+            opacity_animation: None,
             invert_colors: false,
             color_blend_mode: None,
             blend_mode: BlendMode::SrcOver,
@@ -144,7 +150,18 @@ impl RawImage {
     #[must_use]
     pub fn from_image_info(info: ImageInfo) -> Self {
         let scale = info.scale().min(f64::from(f32::MAX)) as f32;
-        Self::new().image(info.into_image()).scale(scale)
+        let label = info.shared_debug_label();
+        let mut raw = Self::new().image(info.into_image()).scale(scale);
+        raw.debug_image_label = label;
+        raw
+    }
+
+    /// Labels this decoded image in paint diagnostics without changing its
+    /// source identity or intrinsic size.
+    #[must_use]
+    pub fn debug_image_label(mut self, label: impl Into<std::sync::Arc<str>>) -> Self {
+        self.debug_image_label = Some(label.into());
+        self
     }
 
     #[must_use]
@@ -207,10 +224,22 @@ impl RawImage {
         self
     }
 
-    /// Flutter `opacity`, clamped to `0..=1`.
+    /// Fixed source opacity, clamped to `0..=1` and overridden by an
+    /// attached opacity animation.
     #[must_use]
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Drives source opacity from an animation instead of the fixed value.
+    /// Samples update paint without changing the image's layout or source.
+    #[must_use]
+    pub fn opacity_animation(
+        mut self,
+        animation: impl Into<incular_animation::DoubleAnimation>,
+    ) -> Self {
+        self.opacity_animation = Some(animation.into());
         self
     }
 
@@ -263,7 +292,7 @@ impl From<RawImage> for Widget {
         Widget::image(
             value.image,
             ImageOptions {
-                debug_image_label: None,
+                debug_image_label: value.debug_image_label,
                 width: value.width,
                 height: value.height,
                 scale: if value.scale.is_finite() {
@@ -287,7 +316,7 @@ impl From<RawImage> for Widget {
                 invert_colors: value.invert_colors,
                 opacity: value.opacity,
                 paint_opacity: 1.0,
-                opacity_animation: None,
+                opacity_animation: value.opacity_animation,
             },
         )
     }

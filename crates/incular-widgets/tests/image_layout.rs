@@ -1155,6 +1155,13 @@ fn image_info_scale_remeasures_the_original_render_without_replacing_the_pixels(
         tree.layout(constraints).unwrap();
         assert_eq!(tree.render_id(root), Some(render));
         assert_eq!(tree.render_size(render), Some(size));
+        let Some(incular_widgets::internal::RenderKind::Image {
+            debug_image_label, ..
+        }) = tree.render_object_kind(render)
+        else {
+            panic!("retained raw image");
+        };
+        assert_eq!(debug_image_label.as_deref(), Some(label));
         let painted = tree.paint();
         assert_eq!(
             image_commands(&painted),

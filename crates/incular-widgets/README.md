@@ -601,3 +601,7 @@ Implement `Notification` for a custom event to get a short diagnostic
 description and to dispatch from a widget's optional build context.
 `NotificationDispatcher` also accepts typed events that do not implement
 the trait.
+
+
+`RawImage` accepts `debug_image_label` and `opacity_animation`. The label is
+diagnostic only; animated alpha does not replace or resize the decoded source.

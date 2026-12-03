@@ -299,3 +299,48 @@ fn gapless_replacement_keeps_the_visible_frame_label_until_the_new_pixels_arrive
         ("second.png", Size::new(70., 80.))
     );
 }
+
+#[test]
+fn raw_image_repaints_live_opacity_without_losing_its_label_or_layout() {
+    use incular_animation::AnimationController;
+    use incular_widgets::{RawImage, Widget, internal::Key};
+    use std::time::Duration;
+
+    let source = bitmap(10, 10);
+    let controller = AnimationController::new(Duration::from_millis(200)).with_vsync();
+    controller.set_value(0.25);
+    let key = Key::Value(350);
+    let raw = RawImage::builder()
+        .image(source.clone())
+        .debug_image_label("Live raw preview")
+        .opacity_animation(controller.clone())
+        .build();
+    let scene = Widget::from(raw).with_key(key.clone());
+    let mut runtime = Runtime::new(scene).unwrap();
+    let reports = witness(&mut runtime);
+    let bounds = Constraints::tight(Size::new(30., 20.));
+    let check = |paint: &incular_rendering::DisplayList, alpha| {
+        assert!(paint.commands().iter().any(|command| matches!(
+            command, PaintCommand::PushImageOpacity { alpha: value } if *value == alpha
+        )));
+        assert!(paint.commands().iter().any(|command| matches!(
+            command, PaintCommand::Image { image, .. } if image.id() == source.id()
+        )));
+    };
+    let (first, _) = runtime.run_frame(bounds).unwrap();
+    check(&first, 0.25);
+    assert_eq!(
+        reports.borrow().last().unwrap().source.as_ref(),
+        "Live raw preview"
+    );
+    let outer = runtime.tree().element_with_key(&key).unwrap();
+    let image = runtime.tree().children(outer).unwrap()[0];
+    let render = runtime.tree().render_id(image).unwrap();
+    let before = runtime.tree().diagnostics().layouts;
+    controller.set_value(0.75);
+    let (second, _) = runtime.run_frame(bounds).unwrap();
+    check(&second, 0.75);
+    assert_eq!(runtime.tree().render_id(image), Some(render));
+    assert_eq!(runtime.tree().diagnostics().layouts, before);
+    assert_eq!(reports.borrow().len(), 1);
+}

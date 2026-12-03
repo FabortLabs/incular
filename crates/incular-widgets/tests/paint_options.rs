@@ -1146,6 +1146,8 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
     let config = |kind: Option<&RenderKind>| match kind {
         Some(RenderKind::Image {
             image,
+            debug_image_label,
+            is_anti_alias,
             width,
             height,
             scale,
@@ -1158,6 +1160,8 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
             ..
         }) => (
             image.as_ref().map(ImageHandle::id),
+            debug_image_label.clone(),
+            *is_anti_alias,
             *width,
             *height,
             *scale,
@@ -1175,6 +1179,8 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
         (
             Some(original_image.id()),
             None,
+            false,
+            None,
             None,
             1.0,
             BoxFit::ScaleDown,
@@ -1189,11 +1195,13 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
     let center_slice = rect(0., 0., 1., 1.);
     let changed = RawImage::new()
         .image(replacement.clone())
+        .debug_image_label("debugImageLabel")
+        .is_anti_alias(true)
         .width(1.)
         .height(1.)
         .scale(2.)
         .color(Color::BLACK)
-        .opacity(0.)
+        .opacity_animation(incular_animation::AlwaysStoppedAnimation(0.))
         .color_blend_mode(BlendMode::Difference)
         .fit(BoxFit::Contain)
         .alignment(Alignment::TOP_CENTER)
@@ -1212,6 +1220,8 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
         config(tree.render_object_kind(render)),
         (
             Some(replacement.id()),
+            Some("debugImageLabel".into()),
+            true,
             Some(1.),
             Some(1.),
             2.,
