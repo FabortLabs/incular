@@ -133,3 +133,19 @@ recognizes equality. Six pinned and 121 focused native tests passed.
 The automatic overlay also distinguishes the same edge. Its older
 full-viewport paging action differs from RawScrollbar's 80% animated
 page and is a separate follow-up, not part of this comparison.
+
+## Automatic scrollbar track paging
+
+Pinned Flutter's Linux automatic scrollbar animates from 20 to
+500 over 100 ms; the 50 ms sample is 260. A held accepted track
+tap starts the same single page without waiting for release. A
+later release, cancel, or sideways movement does not undo or
+repeat the page once it owns the tap.
+
+The native automatic baseline jumped a full 600 px to 620 on
+pointer down. Both automatic and explicit mounted track paging
+now share the physics acceptance, clamped 80% target, and
+100 ms ease-in-out animation. This does not change the public
+low-level synchronous RawScrollbar pointer helper. Four pinned
+and 112 focused native cases passed, including the trailing-edge
+tap and reverse page. No original registration is credited.

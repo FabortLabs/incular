@@ -231,9 +231,7 @@ fn a_touch_at_the_trailing_thumb_edge_pages_the_track() {
 
 #[test]
 fn an_automatic_thumb_uses_the_same_trailing_edge_hit_rule() {
-    // Automatic paging still uses a full viewport; this test only
-    // distinguishes thumb capture from the track's existing page action.
-    for (y, expected) in [(89.99, 0.), (90., 600.), (90.01, 600.)] {
+    for (y, expected) in [(89.99, 0.), (90., 480.), (90.01, 480.)] {
         let mut scene = Scene::new_automatic();
         scene.controller.set_scrollbar_thumb_visibility(true);
         scene.frame(10);
@@ -243,6 +241,7 @@ fn an_automatic_thumb_uses_the_same_trailing_edge_hit_rule() {
         assert_eq!(track.thumb.origin.y + track.thumb.size.height, 90.);
         let x = track.thumb.origin.x + track.thumb.size.width / 2.;
         scene.pointer(320, PointerPhase::Down, PointerDeviceKind::Touch, x, y);
+        scene.frame(320);
         scene.pointer(340, PointerPhase::Up, PointerDeviceKind::Touch, x, y);
         scene.frame(460);
         assert_eq!(scene.controller.offset(), expected, "automatic bar at y={y}");

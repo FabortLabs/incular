@@ -4,7 +4,9 @@ use super::rendering::{
     fitted_transform, resolve_transform, transform_around, transform_around_alignment,
 };
 use super::*;
-use crate::advanced_scrolling::{ScrollbarFadeCommand, scrollbar_rect_contains};
+use crate::advanced_scrolling::{
+    ScrollbarFadeCommand, animate_scrollbar_track_page, scrollbar_rect_contains,
+};
 
 /// Flutter `ScrollDragController.momentumRetainStationaryDurationThreshold`.
 const MOMENTUM_RETAIN_STATIONARY_DURATION: std::time::Duration =
@@ -6086,15 +6088,11 @@ impl WidgetTree {
                     scroll.fade.queue(ScrollbarFadeCommand::CancelTimer);
                     scroll.fade.queue(ScrollbarFadeCommand::Forward);
                 } else {
-                    // Page toward the pointer; a reversed track runs the
-                    // other way.
+                    // The accepted track press drives one page. Like the
+                    // explicit painter, use ScrollAction's 80% animated page.
                     let toward_start = along < thumb_start;
-                    let delta = if toward_start != geometry.reverse {
-                        -controller.viewport_extent()
-                    } else {
-                        controller.viewport_extent()
-                    };
-                    let _ = controller.scroll_by(delta);
+                    let direction = if toward_start != geometry.reverse { -1. } else { 1. };
+                    animate_scrollbar_track_page(&controller, direction);
                 }
                 self.mark_render_paint(render);
                 true

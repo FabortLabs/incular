@@ -201,16 +201,22 @@ fn overlay_scrollbar_drag_and_track_share_geometry() {
     assert_eq!(controller.offset(), 100.);
     assert!(tree.scrollbar_pointer(PointerPhase::Up, Offset::new(96., 60.)));
 
-    // A track click below the thumb pages one viewport toward it; a click
+    // A track click below the thumb animates 80% of a viewport; a click
     // above pages back. Both derive from the same painted geometry.
     assert!(controller.jump_to(0.));
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert!(tree.scrollbar_pointer(PointerPhase::Down, Offset::new(96., 90.)));
-    assert_eq!(controller.offset(), 100.);
+    let now = Instant::now();
+    tree.pump_scroll_flings(now, false);
+    tree.pump_scroll_flings(now + std::time::Duration::from_millis(100), false);
+    assert_eq!(controller.offset(), 80.);
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert!(tree.scrollbar_pointer(PointerPhase::Down, Offset::new(96., 10.)));
+    let next = now + std::time::Duration::from_millis(120);
+    tree.pump_scroll_flings(next, false);
+    tree.pump_scroll_flings(next + std::time::Duration::from_millis(100), false);
     assert_eq!(controller.offset(), 0.);
 }
 

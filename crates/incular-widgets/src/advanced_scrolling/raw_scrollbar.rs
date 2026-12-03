@@ -1171,23 +1171,7 @@ impl RawScrollbar {
         let Some(direction) = self.track_page_direction(viewport_size, point) else {
             return false;
         };
-        let metrics = self.controller.metrics();
-        if !self.controller.attached_physics().should_accept_user_offset(
-            metrics.pixels,
-            metrics.min_scroll_extent,
-            metrics.max_scroll_extent,
-        ) {
-            return false;
-        }
-        // Flutter ScrollAction pages by 80% of the viewport. RawScrollbar
-        // uses ScrollPosition.moveTo, which clamps the target before driving
-        // the 100ms ease-in-out motion instead of overshooting and bouncing.
-        let target = (metrics.pixels + direction * 0.8 * metrics.viewport_dimension)
-            .clamp(metrics.min_scroll_extent, metrics.max_scroll_extent);
-        target != metrics.pixels
-            && self
-                .controller
-                .animate_to(target, Duration::from_millis(100), Curve::EaseInOut)
+        animate_scrollbar_track_page(&self.controller, direction)
     }
 
     /// Updates a thumb drag and returns whether it moved the controller.
@@ -1377,6 +1361,23 @@ pub(crate) fn scrollbar_rect_contains(rect: Rect, point: Offset) -> bool {
         && point.x < rect.origin.x + rect.size.width
         && point.y >= rect.origin.y
         && point.y < rect.origin.y + rect.size.height
+}
+
+pub(crate) fn animate_scrollbar_track_page(controller: &ScrollController, direction: f32) -> bool {
+    let metrics = controller.metrics();
+    if !controller.attached_physics().should_accept_user_offset(
+        metrics.pixels,
+        metrics.min_scroll_extent,
+        metrics.max_scroll_extent,
+    ) {
+        return false;
+    }
+    // Flutter ScrollAction pages by 80% of the viewport. RawScrollbar
+    // uses ScrollPosition.moveTo, clamping the 100 ms ease-in-out target.
+    let target = (metrics.pixels + direction * 0.8 * metrics.viewport_dimension)
+        .clamp(metrics.min_scroll_extent, metrics.max_scroll_extent);
+    target != metrics.pixels
+        && controller.animate_to(target, Duration::from_millis(100), Curve::EaseInOut)
 }
 
 fn padded_interactive_rect(track: Rect, thumb: Rect) -> Rect {
