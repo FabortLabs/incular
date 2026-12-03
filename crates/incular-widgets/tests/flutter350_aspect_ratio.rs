@@ -1,6 +1,7 @@
 use incular_config::{Axis, Constraints};
 use incular_core::{Color, Size};
 use incular_layout::AspectRatio as Ratio;
+use incular_rendering::PaintCommand;
 use incular_widgets::{
     AspectRatio, IntrinsicHeight, IntrinsicWidth, OverflowBox, SizedBox, Widget,
     internal::{Key, TreeError, WidgetTree},
@@ -133,32 +134,61 @@ fn live_aspect_ratio_obeys_tight_bounded_and_one_sided_resize_constraints() {
 
 #[test]
 fn both_unbounded_axes_report_an_error_instead_of_laying_out_at_zero() {
-    let mut tree = WidgetTree::new();
-    tree.mount(
-        OverflowBox::new(AspectRatio::new(
+    const ASPECT: Key = Key::Value(1150);
+    const CHILD: Key = Key::Value(1151);
+    let scene = |height| -> Widget {
+        let aspect = AspectRatio::new(
             0.5,
-            Widget::box_(Size::new(90., 70.), Color::WHITE),
-        ))
-        .min_width(0.)
-        .max_width(f32::INFINITY)
-        .min_height(0.)
-        .max_height(f32::INFINITY)
-        .into(),
-    )
-    .unwrap();
-    let error = tree
-        .layout(Constraints::tight(Size::new(800., 600.)))
-        .unwrap_err();
-    assert!(matches!(
-        &error,
-        TreeError::InvalidWidgetConfiguration {
-            widget: "AspectRatio",
-            ..
+            Widget::box_(Size::new(90., 70.), Color::WHITE).with_key(CHILD),
+        );
+        OverflowBox::new(Widget::from(aspect).with_key(ASPECT))
+            .min_width(0.)
+            .max_width(f32::INFINITY)
+            .min_height(0.)
+            .max_height(height)
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(f32::INFINITY)).unwrap();
+    let aspect = tree.element_with_key(&ASPECT).unwrap();
+    let child = tree.element_with_key(&CHILD).unwrap();
+    let host = Constraints::tight(Size::new(800., 600.));
+    for height in [90., 100.] {
+        let error = tree.layout(host).unwrap_err();
+        assert!(matches!(
+            &error,
+            TreeError::InvalidWidgetConfiguration {
+                widget: "AspectRatio",
+                ..
+            }
+        ));
+        assert!(
+            error
+                .to_string()
+                .contains("aspect ratio 0.5 has unbounded width and height")
+        );
+
+        tree.update(root, scene(height)).unwrap();
+        tree.layout(host).unwrap();
+        assert_eq!(tree.element_with_key(&ASPECT), Some(aspect));
+        assert_eq!(tree.element_with_key(&CHILD), Some(child));
+        let expected = Size::new(height / 2., height);
+        assert_eq!(tree.element_bounds(aspect).unwrap().size, expected);
+        assert_eq!(tree.element_bounds(child).unwrap().size, expected);
+        let painted = tree.paint();
+        let sizes = painted
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Rect { rect, color } if *color == Color::WHITE => Some(rect.size),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(sizes, [expected]);
+
+        // Exercise the invalid layout cold and after a previous valid frame.
+        if height == 90. {
+            tree.update(root, scene(f32::INFINITY)).unwrap();
         }
-    ));
-    assert!(
-        error
-            .to_string()
-            .contains("aspect ratio 0.5 has unbounded width and height")
-    );
+    }
 }
