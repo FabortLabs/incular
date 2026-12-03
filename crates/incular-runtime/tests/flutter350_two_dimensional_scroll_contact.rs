@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use incular_config::{Constraints, TargetPlatform, TextDirection};
+use incular_config::{Axis, Constraints, TargetPlatform, TextDirection};
 use incular_core::{
     Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Size, time::Instant,
 };
@@ -591,4 +591,62 @@ fn dual_axis_notifications_follow_the_current_controller_pair() {
         *events.borrow(),
         [(Axis::Vertical, 70., 0), (Axis::Horizontal, 90., 0)]
     );
+}
+
+#[test]
+fn explicit_horizontal_clamp_preserves_inherited_vertical_bounce() {
+    use incular_scroll::ScrollPhysics;
+    use incular_widgets::ScrollConfiguration;
+
+    let delegate = TwoDimensionalChildDelegate::new(6, 6, |_| {
+        Some(SizedBox::new().width(CELL).height(CELL).into())
+    });
+    let mut view = TwoDimensionalScrollView::new(delegate, CELL, CELL);
+    view.scrollable_mut()
+        .set_axis_physics(Axis::Horizontal, Some(ScrollPhysics::clamping()));
+    let x = view.scrollable().horizontal_controller();
+    let y = view.scrollable().vertical_controller();
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        ScrollConfiguration::new(view).physics(ScrollPhysics::clamping().bouncing()),
+    );
+    let mut contact = Contact {
+        runtime: Runtime::new(Widget::from(root)).unwrap(),
+        start: Instant::now(),
+        last_time: 0,
+        pointer: 0,
+    };
+    contact.frame(0);
+    let start = Offset::new(100., 100.);
+    for (pointer, outward) in [(1, Offset::new(1., 0.)), (2, Offset::new(0., 1.))] {
+        contact.pointer = pointer;
+        contact.touch(PointerPhase::Down, start, 1);
+        for distance in [30., 60., 90.] {
+            contact.touch(
+                PointerPhase::Move,
+                start + Offset::new(outward.x * distance, outward.y * distance),
+                16,
+            );
+            contact.frame(0);
+        }
+        if pointer == 1 {
+            assert_eq!((x.offset(), y.offset()), (0., 0.));
+        } else {
+            assert_eq!(x.offset(), 0.);
+            assert!((y.offset() + 44.079).abs() < 0.001, "{}", y.offset());
+        }
+        contact.touch(
+            PointerPhase::Up,
+            start + Offset::new(outward.x * 90., outward.y * 90.),
+            16,
+        );
+        contact.frame(0);
+        for _ in 0..120 {
+            if y.offset() == 0. && y.activity_velocity() == 0. {
+                break;
+            }
+            contact.frame(16);
+        }
+        assert_eq!((x.offset(), y.offset()), (0., 0.));
+    }
 }

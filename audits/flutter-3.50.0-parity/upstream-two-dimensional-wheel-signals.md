@@ -41,3 +41,24 @@ Native checks compare actual wheel acceptance and offsets and verify
 both controller attachments remain identical throughout. All 34
 focused native widget and runtime tests passed. The authored case
 does not change the upstream registration count.
+
+## Independent axis overrides
+
+The authored pinned `two_dimensional_axis_boundary_test.dart` mounts an
+explicitly clamped horizontal position inside an ambient bouncing
+`ScrollConfiguration`. Three 30 px touch moves into each leading edge
+leave horizontal at 0 and put vertical at -44.079 px while held. Both
+positions finish at 0 after release. The previous native two-axis setter
+could only clamp both or bounce both; the clamping control left vertical
+at 0 instead.
+
+Native `set_axis_physics` updates or clears one axis without masking the
+other's inherited policy. The viewport's explicit low-level override is
+applied only to its own axis. The mounted wheel fixture checks override
+precedence, clearing back to inherited blocking, and unchanged axis
+controller attachments. Neither authored fixture adds upstream
+registration credit.
+
+The pinned touch probe and all 19 focused native contact, wheel, scope,
+and reveal tests passed. Documentation lint and type checks could not
+start because the cloud checkout has no local Biome or TypeScript tools.

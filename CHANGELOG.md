@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Two-dimensional scroll views can override scroll physics on either axis
+  without changing the other axis’s inherited scroll behavior.
+
 - **Breaking (`scroll`):** Explicit `ScrollPhysics::clamping().parent(...)`
   and `apply_to(...)` keep clamping bounds and release. Use a bouncing
   receiver for bouncing bounds; a bouncing ancestor only supplies drag

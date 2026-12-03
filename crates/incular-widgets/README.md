@@ -277,6 +277,11 @@ scroll position. Use `Scrollable::ensure_visible` to apply a clamped
 explicit alignment, or `Scrollable::show_on_screen` to reveal the
 requested rectangle using the least movement in each enclosing viewport.
 
+A mounted `TwoDimensionalScrollView` inherits scroll physics independently
+for each position. Use `scrollable_mut().set_axis_physics(axis, Some(physics))`
+to override only one axis, or pass `None` to inherit it again. An explicit
+low-level viewport override takes precedence only on the same axis.
+
 ## Lazy sliver viewports
 
 `SliverFloatingHeader` measures its child and starts returning as soon as

@@ -1,4 +1,4 @@
-use incular_config::{AxisDirection, Constraints};
+use incular_config::{Axis, AxisDirection, Constraints};
 use incular_core::{Color, Offset, PointerDeviceKind, PointerPhase, Size, time::Instant};
 use incular_widgets::{
     RawPointerEvent, ScrollController, TwoDimensionalChildDelegate, TwoDimensionalScrollView,
@@ -127,7 +127,7 @@ fn mounted_grid_wheel_policy_inherits_and_overrides_each_axis_without_detaching(
     let h = ScrollController::new();
     let v = ScrollController::new();
     let cells = delegate();
-    let build = |ambient, horizontal_override| {
+    let build = |ambient, horizontal_override, viewport_override| {
         let mut grid = TwoDimensionalScrollView::with_controllers(
             cells.clone(),
             h.clone(),
@@ -135,10 +135,10 @@ fn mounted_grid_wheel_policy_inherits_and_overrides_each_axis_without_detaching(
             200.0,
             200.0,
         );
-        if horizontal_override {
-            grid.scrollable_mut()
-                .set_physics(ScrollPhysics::ALWAYS_SCROLLABLE, ScrollPhysics::clamping());
-        }
+        grid.scrollable_mut()
+            .set_axis_physics(Axis::Horizontal, horizontal_override);
+        grid.viewport_mut()
+            .set_axis_physics(Axis::Horizontal, viewport_override);
         let configuration = ScrollConfiguration::new(grid);
         match ambient {
             Some(ambient) => configuration.physics(ambient).into(),
@@ -147,7 +147,7 @@ fn mounted_grid_wheel_policy_inherits_and_overrides_each_axis_without_detaching(
     };
     let blocked = Some(ScrollPhysics::NEVER_SCROLLABLE);
     let mut tree = WidgetTree::new();
-    let root = tree.mount(build(blocked, false)).unwrap();
+    let root = tree.mount(build(blocked, None, None)).unwrap();
     frame(&mut tree);
     let inside = Offset::new(100.0, 100.0);
     let (h_lease, v_lease) = (h.attachment_id().unwrap(), v.attachment_id().unwrap());
@@ -158,13 +158,35 @@ fn mounted_grid_wheel_policy_inherits_and_overrides_each_axis_without_detaching(
     frame(&mut tree);
     assert_eq!(v.offset(), 10.0);
 
-    tree.update(root, build(blocked, true)).unwrap();
+    tree.update(
+        root,
+        build(blocked, Some(ScrollPhysics::ALWAYS_SCROLLABLE), None),
+    )
+    .unwrap();
     frame(&mut tree);
     assert!(scroll_at(&mut tree, inside, Offset::new(60.0, 0.0), false));
     assert!(!scroll_at(&mut tree, inside, Offset::new(0.0, 35.0), false));
     assert_eq!((h.offset(), v.offset()), (60.0, 10.0));
 
-    tree.update(root, build(None, false)).unwrap();
+    tree.update(
+        root,
+        build(
+            blocked,
+            Some(ScrollPhysics::ALWAYS_SCROLLABLE),
+            Some(ScrollPhysics::NEVER_SCROLLABLE),
+        ),
+    )
+    .unwrap();
+    frame(&mut tree);
+    assert!(!scroll_at(&mut tree, inside, Offset::new(60.0, 0.0), false));
+    assert_eq!((h.offset(), v.offset()), (60.0, 10.0));
+
+    tree.update(root, build(blocked, None, None)).unwrap();
+    frame(&mut tree);
+    assert!(!scroll_at(&mut tree, inside, Offset::new(60.0, 0.0), false));
+    assert_eq!((h.offset(), v.offset()), (60.0, 10.0));
+
+    tree.update(root, build(None, None, None)).unwrap();
     frame(&mut tree);
     assert!(scroll_at(&mut tree, inside, Offset::new(0.0, 35.0), false));
     assert_eq!((h.offset(), v.offset()), (60.0, 45.0));

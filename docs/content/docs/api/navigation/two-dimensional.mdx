@@ -30,3 +30,9 @@ Layouts: [`TwoDimensionalChildLayout`](/docs/api/navigation/two-dimensional), [`
 
 Related: [`ScrollController`](/docs/api/navigation/scroll-controller),
 [`CustomScrollView`](/docs/api/navigation/custom-scroll-view).
+
+In a mounted `TwoDimensionalScrollView`, use
+`scrollable_mut().set_axis_physics(axis, Some(physics))` to override one axis
+while the other follows its surrounding scroll configuration. Pass `None`
+to restore inheritance. An override set directly on the viewport takes
+precedence on that axis only.
