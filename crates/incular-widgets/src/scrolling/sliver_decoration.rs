@@ -123,8 +123,15 @@ impl RenderSliver for DecoratedRenderSliver {
         {
             self.painter = Some(Rc::new(PainterLease(RefCell::new(factory()))));
         }
-        let mut layout = self.inner.get_mut().perform_layout(constraints);
-        let geometry = layout.geometry;
+        let inner = self.inner.get_mut();
+        let mut layout = inner.perform_layout(constraints);
+        let mut geometry = layout.geometry;
+        if inner.has_open_trailing_extent() {
+            // The finite seek estimate is not a paint boundary. Match
+            // Flutter's open sliver by drawing only through the cache until
+            // the delegate reports its actual end.
+            geometry.max_paint_extent = f32::INFINITY;
+        }
         for child in &mut layout.children {
             child.id = SliverChildId::scoped(0, child.id);
         }

@@ -42,6 +42,10 @@ fn mounted(
 }
 
 fn border_rects(list: &DisplayList) -> Vec<Rect> {
+    border_rects_with_color(list, EDGE)
+}
+
+fn border_rects_with_color(list: &DisplayList, color: Color) -> Vec<Rect> {
     let mut transforms = vec![Offset::ZERO];
     let mut result = Vec::new();
     for cmd in list.commands() {
@@ -53,7 +57,7 @@ fn border_rects(list: &DisplayList) -> Vec<Rect> {
             PaintCommand::PopTransform => {
                 transforms.pop();
             }
-            PaintCommand::Border { rrect, border } if border.color == EDGE => {
+            PaintCommand::Border { rrect, border } if border.color == color => {
                 let half = border.width * 0.5;
                 result.push(Rect::from_origin_size(
                     rrect.rect.origin + *transforms.last().unwrap() + Offset::new(half, half),
@@ -468,6 +472,67 @@ fn infinite_max_paint_extent_stops_at_the_live_bottom_cache() {
         built.get() < 16,
         "the paint box must not materialize off-cache rows"
     );
+}
+
+#[test]
+fn a_public_uncounted_sliver_list_paints_its_border_only_through_the_cache() {
+    use incular_widgets::{SizedBox, SliverList};
+    use std::{cell::RefCell, rc::Rc};
+
+    for total in [None, Some(4)] {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let rows = SliverList::builder_unbounded({
+            let calls = calls.clone();
+            move |index| {
+                calls.borrow_mut().push(index);
+                total
+                    .is_none_or(|total| index < total)
+                    .then(|| SizedBox::new().height(100.))
+            }
+        });
+        let controller = ScrollController::new();
+        let size = Size::new(300., 100.);
+        let mut tree = mounted(
+            DecoratedSliver::new(
+                Decoration {
+                    border: Some(incular_rendering::Border::new(1., Color::BLACK)),
+                    ..Decoration::default()
+                },
+                rows,
+            ),
+            Axis::Vertical,
+            false,
+            controller.clone(),
+            size,
+        );
+        assert_eq!(
+            border_rects_with_color(&tree.paint(), Color::BLACK),
+            [Rect::from_origin_size(
+                Offset::new(0.5, 0.5),
+                Size::new(299., 349.)
+            )]
+        );
+
+        assert_eq!(controller.metrics().max_scroll_extent, f32::INFINITY);
+        assert!(controller.jump_to(200.));
+        tree.layout(Constraints::tight(size)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let outlined_height = if total.is_none() { 549. } else { 399. };
+        assert_eq!(
+            border_rects_with_color(&tree.paint(), Color::BLACK),
+            [Rect::from_origin_size(
+                Offset::new(0.5, -199.5),
+                Size::new(299., outlined_height)
+            )]
+        );
+        assert!(calls.borrow().len() < 16);
+        if total.is_some() {
+            assert!(calls.borrow().contains(&4));
+            assert_eq!(controller.metrics().max_scroll_extent, 300.);
+        } else {
+            assert_eq!(controller.metrics().max_scroll_extent, f32::INFINITY);
+        }
+    }
 }
 
 #[test]
