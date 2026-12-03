@@ -203,6 +203,7 @@ impl WgpuRenderer {
     /// demand. Returns the nominal bytes released.
     pub fn trim_idle(&mut self) -> usize {
         self.idle_trim_at = None;
+        self.offscreen_budget.reset();
         let last_frame = self.counters.frames.saturating_sub(1);
         let mut released = self.offscreen_target_pool.bytes();
         self.offscreen_target_pool.clear();

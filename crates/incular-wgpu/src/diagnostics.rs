@@ -145,6 +145,11 @@ pub struct GpuCounters {
     pub offscreen_stencil_texture_creations: u64,
     pub offscreen_texture_reuses: u64,
     pub offscreen_texture_evictions: u64,
+    /// Times the offscreen cache budget grew because a texture it evicted
+    /// to fit was rendered again within a few frames.
+    pub offscreen_budget_growths: u64,
+    /// The offscreen cache budget in bytes at the last frame.
+    pub offscreen_cache_budget_bytes: usize,
     pub offscreen_cached_bytes: usize,
     pub offscreen_peak_cached_bytes: usize,
     pub offscreen_render_passes: u64,

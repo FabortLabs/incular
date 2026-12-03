@@ -323,6 +323,10 @@ a version and date when publishing.
   Text and pixel-aligned or rounded rectangles that don't overlap no longer split
   each other's batches, so a list of rows with backgrounds and labels
   draws in two calls instead of two per row.
+  The offscreen effect cache budget adapts to the screen: it grows (up to
+  256 MB) when evicted effect textures are immediately rendered again, and
+  shrinks back to 64 MB once the scene is calm or the window idles
+  (`GpuCounters::offscreen_budget_growths`).
 
 - **Breaking (`incular-rendering`):** flattened scenes share retained
   pictures instead of copying their commands. `LayerTree::flatten` emits

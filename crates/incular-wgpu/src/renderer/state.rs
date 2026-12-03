@@ -119,7 +119,8 @@ pub struct WgpuRenderer {
     pub(super) offscreen_target_pool: OffscreenTargetPool,
     /// Clip stencils for offscreen passes, shared by pass size.
     pub(super) offscreen_stencils: StencilAttachments,
-    pub(super) offscreen_cache_budget: usize,
+    /// Byte budget of the offscreen and effect caches, grown on thrash.
+    pub(super) offscreen_budget: super::cache_budget::OffscreenBudget,
     pub(super) device_generation: u64,
     pub(super) target_width: u32,
     pub(super) target_height: u32,
@@ -465,7 +466,7 @@ impl WgpuRenderer {
             raw_image_mipper: None,
             offscreen_target_pool: OffscreenTargetPool::default(),
             offscreen_stencils: StencilAttachments::default(),
-            offscreen_cache_budget: 64 * 1024 * 1024,
+            offscreen_budget: Default::default(),
             device_generation,
             target_width,
             target_height,

@@ -3,6 +3,7 @@ use super::*;
 
 mod backdrop;
 mod backdrop_cache;
+mod cache_budget;
 mod capture;
 mod effects;
 mod frame;

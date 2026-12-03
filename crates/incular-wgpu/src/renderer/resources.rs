@@ -366,6 +366,13 @@ impl WgpuRenderer {
 
     pub(super) fn evict_offscreen_cache(&mut self) {
         let frame = self.counters.frames;
+        let (sources, effects) = (&self.offscreen_cache, &self.effect_cache);
+        if self.offscreen_budget.settle(frame, |layer| {
+            sources.contains_key(&layer) || effects.contains_key(&layer)
+        }) {
+            self.counters.offscreen_budget_growths += 1;
+        }
+        self.counters.offscreen_cache_budget_bytes = self.offscreen_budget.bytes();
         loop {
             // Oldest timestamp across both caches; the bool only identifies
             // ownership.
@@ -387,8 +394,11 @@ impl WgpuRenderer {
                 break;
             };
             let stale = frame.saturating_sub(last_used) > OFFSCREEN_CACHE_MAX_UNUSED_FRAMES;
-            if self.counters.offscreen_cached_bytes <= self.offscreen_cache_budget && !stale {
+            if self.counters.offscreen_cached_bytes <= self.offscreen_budget.bytes() && !stale {
                 break;
+            }
+            if !stale {
+                self.offscreen_budget.note_budget_eviction(layer, frame);
             }
             if is_source {
                 let Some(entry) = self.offscreen_cache.remove(&layer) else {
