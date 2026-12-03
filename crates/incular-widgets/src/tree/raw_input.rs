@@ -690,7 +690,7 @@ impl WidgetTree {
             .map(|(key, _)| *key)
             .collect::<Vec<_>>();
         for key in streams_with_removed_recognizers {
-            self.cancel_raw_gesture_stream(key, true);
+            self.retire_removed_raw_members(key, element, &next_types);
         }
 
         let mut previous = self
@@ -718,6 +718,58 @@ impl WidgetTree {
             recognizer.dispose();
         }
         self.input.raw_recognizers.insert(element, next);
+    }
+
+    // Updating a factory map disposes only the recognizers that left it.
+    // An existing winner or contender must keep its event route, including
+    // a recognizer on the same element with a different factory type.
+    fn retire_removed_raw_members(
+        &mut self,
+        key: GestureArenaKey,
+        element: ElementId,
+        next_types: &HashSet<std::any::TypeId>,
+    ) {
+        let Some(active) = self.input.raw_gesture_streams.get_mut(&key) else {
+            return;
+        };
+        let mut recognizers = self.input.raw_recognizers.get_mut(&element);
+        let arena = &mut self.input.gesture_arena;
+        let eager = active.eager_down.as_ref().map(|entry| entry.0);
+        let mut retired_eager = false;
+        active.members.retain(|member| {
+            if member.element != element || next_types.contains(&member.type_id) {
+                return true;
+            }
+            retired_eager |= eager == Some(member.member);
+            let was_pending =
+                arena.disposition(key, member.member) == Some(GestureDisposition::Pending);
+            // Reject only a pending entry; disposing a winner does not revive
+            // candidates already rejected by its win.
+            arena.reject(key, member.member);
+            if !member.cancelled
+                && let Some(recognizer) = recognizers
+                    .as_deref_mut()
+                    .and_then(|recognizers| recognizers.get_mut(&member.type_id))
+            {
+                match key.source {
+                    incular_gestures::GestureArenaSource::Pointer { pointer, .. } => {
+                        if was_pending {
+                            recognizer.reject_pointer(pointer);
+                        } else {
+                            recognizer.cancel_pointer(pointer);
+                        }
+                    }
+                    _ => recognizer.cancel(),
+                }
+            }
+            false
+        });
+        if retired_eager {
+            active.eager_down = None;
+        }
+        if active.members.is_empty() {
+            self.remove_raw_gesture_stream(key);
+        }
     }
 
     fn raw_input_kind(&self, element: ElementId) -> Option<&RawInputKind> {

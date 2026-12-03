@@ -755,3 +755,111 @@ fn a_raw_gesture_keeps_tap_and_optional_focus_on_the_label() {
         assert_eq!(taps.get(), 2);
     }
 }
+
+
+#[test]
+fn withdrawing_one_factory_during_a_pending_tap_keeps_the_tap() {
+    assert_surviving_raw_recognizer(true, false);
+}
+
+#[test]
+fn withdrawing_one_factory_during_an_accepted_drag_keeps_the_drag() {
+    assert_surviving_raw_recognizer(false, true);
+}
+
+#[test]
+fn withdrawing_one_factory_does_not_revive_a_loser_after_its_winner_is_removed() {
+    assert_surviving_raw_recognizer(true, true);
+}
+
+fn assert_surviving_raw_recognizer(remove_drag: bool, move_before_rebuild: bool) {
+    use incular_widgets::{HorizontalDragGestureRecognizer, TapGestureRecognizer};
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let view = |tap: bool, drag: bool| -> Widget {
+        let mut raw = RawGestureDetector::new(SizedBox::from_size(Size::new(120., 80.)))
+            .behavior(HitTestBehavior::Opaque);
+        if tap {
+            raw = raw.gesture(GestureRecognizerFactoryWithHandlers::new(
+                TapGestureRecognizer::default,
+                {
+                    let calls = calls.clone();
+                    move |recognizer| {
+                        let calls = calls.clone();
+                        recognizer.set_callbacks(GestureCallbacks {
+                            on_tap: Some(Rc::new(move || calls.borrow_mut().push("tap"))),
+                            ..Default::default()
+                        });
+                    }
+                },
+            ));
+        }
+        if drag {
+            raw = raw.gesture(GestureRecognizerFactoryWithHandlers::new(
+                {
+                    let calls = calls.clone();
+                    move || {
+                        let (start, update, end) =
+                            (calls.clone(), calls.clone(), calls.clone());
+                        HorizontalDragGestureRecognizer::new(GestureCallbacks {
+                            on_horizontal_drag_start: Some(Rc::new(move |_| {
+                                start.borrow_mut().push("start")
+                            })),
+                            on_horizontal_drag_update: Some(Rc::new(move |_| {
+                                update.borrow_mut().push("update")
+                            })),
+                            on_horizontal_drag_end: Some(Rc::new(move |_| {
+                                end.borrow_mut().push("end")
+                            })),
+                            ..Default::default()
+                        })
+                    }
+                },
+                |_| {},
+            ));
+        }
+        raw.into()
+    };
+    let mut runtime = Runtime::new(view(true, true)).unwrap();
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let now = Instant::now();
+    let sample = |runtime: &mut Runtime, phase, x, millis, buttons| {
+        runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Touch,
+            buttons,
+            Offset::new(x, 110.),
+            phase,
+            now + Duration::from_millis(millis),
+        ));
+    };
+    sample(&mut runtime, PointerPhase::Down, 160., 0, 1);
+    if move_before_rebuild {
+        sample(&mut runtime, PointerPhase::Move, 185., 25, 1);
+        assert_eq!(calls.borrow().first(), Some(&"start"));
+        calls.borrow_mut().clear();
+    }
+    runtime
+        .schedule_update(root, view(remove_drag, !remove_drag))
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(runtime.tree().root(), Some(root));
+    assert!(
+        calls.borrow().is_empty(),
+        "updating factories must not finish the surviving gesture"
+    );
+    if move_before_rebuild {
+        sample(&mut runtime, PointerPhase::Move, 197., 45, 1);
+        sample(&mut runtime, PointerPhase::Up, 197., 60, 0);
+        if remove_drag {
+            assert!(calls.borrow().is_empty(), "the earlier arena loss is permanent");
+        } else {
+            assert_eq!(calls.borrow().as_slice(), ["update", "end"]);
+        }
+    } else {
+        sample(&mut runtime, PointerPhase::Up, 160., 45, 0);
+        assert_eq!(calls.borrow().as_slice(), ["tap"]);
+    }
+}

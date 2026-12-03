@@ -19,3 +19,20 @@ remains reference-only.
 ```sh
 cargo test --locked -j1 -p incular-runtime --test flutter350_raw_gesture_semantics --test flutter350_mounted_gesture_detectors -- --test-threads=1
 ```
+
+## Removing a recognizer during an in-flight touch
+
+Three authored pinned Flutter tests rebuild the same RawGestureDetector while
+a pointer is down. Removing horizontal drag before acceptance leaves the
+pending tap intact, which fires once on release. After horizontal drag
+wins, removing the losing tap does not finish the drag; the next real
+pointer samples deliver one update and one end. Removing the winning drag
+leaves the previously rejected tap silent.
+
+Incular previously cancelled the entire pointer arena route when any
+factory type disappeared. Both corresponding mounted Rust checks failed:
+there was no tap and no drag update or end. The retained detector now
+retires just the removed member. Rejected candidates do not come back
+when a winner is removed, and remaining recognizers keep the original
+pointer stream. This does not add Flutter's imperative phase-checked
+replacement API. The authored tests add no original registration credit.
