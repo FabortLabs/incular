@@ -180,24 +180,56 @@ fn wide_shifted_shadows_are_within_one_channel_of_flutter() {
         let reference = incular_image::ImageHandle::embedded(png).unwrap();
         let expected = reference.decoded().pixels();
         assert_eq!(pixels.rgba8.len(), expected.len());
-        let first = pixels
+        let mut exact = 0;
+        let mut maximum_delta = 0;
+        for (index, (actual, expected)) in pixels
             .rgba8
             .chunks_exact(4)
             .zip(expected.chunks_exact(4))
             .enumerate()
-            .find(|(_, (actual, expected))| {
-                actual
-                    .iter()
-                    .zip(*expected)
-                    .any(|(a, b)| a.abs_diff(*b) > 1)
-            });
-        if let Some((index, (actual, expected))) = first {
-            panic!(
+        {
+            let delta = actual
+                .iter()
+                .zip(expected)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(
+                delta <= 1,
                 "{name} at ({}, {}): actual {actual:?}, pinned {expected:?}",
                 index % SIDE,
                 index / SIDE,
             );
+            exact += usize::from(delta == 0);
+            maximum_delta = maximum_delta.max(delta);
         }
+        let pixel = |bytes: &[u8], x, y| {
+            let start = (y * SIDE + x) * 4;
+            <[u8; 4]>::try_from(&bytes[start..start + 4]).unwrap()
+        };
+        let background_rgba = [
+            background.red,
+            background.green,
+            background.blue,
+            background.alpha,
+        ];
+        // Channel quantization is allowed only in the full-frame color
+        // comparison. The untouched corners and solid body anchors
+        // must match exactly, with no added shadow or stray border.
+        for (x, y, rgba) in [
+            (0, 0, background_rgba),
+            (SIDE - 1, 0, background_rgba),
+            (0, SIDE - 1, background_rgba),
+            (SIDE - 1, SIDE - 1, background_rgba),
+            (64, 64, [0, 0, 0, 255]),
+        ] {
+            assert_eq!(pixel(expected, x, y), rgba, "pinned {name} ({x},{y})");
+            assert_eq!(pixel(&pixels.rgba8, x, y), rgba, "wgpu {name} ({x},{y})");
+        }
+        eprintln!(
+            "{name}: {exact}/{} exact, maximum channel delta {maximum_delta}",
+            SIDE * SIDE
+        );
     }
 }
 

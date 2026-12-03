@@ -199,3 +199,19 @@ Flutter pixel when both color terms are added before rounding, and
 every corresponding wgpu pixel when the source and destination
 terms are rounded separately. Do not substitute a framebuffer read
 just to hide this measured colored-composite quantization.
+
+### Direct comparison of the wide originals
+
+The unchanged 128 × 128 originals :303, :343, :384 and :424 were
+regenerated again and compared to fresh WGPU frames. Every channel is
+within one level, with the same exact-pixel counts reported above:
+12,136 normal, 12,563 outer, 11,353 solid and 16,028 inner. The
+strengthened native regression requires all four untouched corners
+and the solid black body to match exactly in every mode. Those
+geometry controls do not use the one-level color tolerance.
+
+The four originals are now recorded as paired differences, not
+byte-exact matches. For example, at (41, 10) the normal original is
+(254,193,8,255), while the native readback is (254,192,8,255).
+The colored composite quantization is unchanged; the tests do not
+permit a visible new border or a channel difference greater than one.

@@ -4295,8 +4295,8 @@ packages/flutter/test/widgets/editable_text_test.dart	3423	returns empty array w
 packages/flutter/test/widgets/editable_text_test.dart	3449	returns only paste button when only paste is selected in toolbarOptions and paste is enabled	paired-match	upstream-editable-scroll-toolbar.md#explicit-toolbar-action-options
 packages/flutter/test/widgets/editable_text_test.dart	3492	returns empty array when only selectAll is selected in toolbarOptions but selectAll is not enabled	paired-match	upstream-editable-scroll-toolbar.md#explicit-toolbar-action-options
 packages/flutter/test/widgets/editable_text_test.dart	3519	returns only selectAll button when only selectAll is selected in toolbarOptions and selectAll is enabled	paired-match	upstream-editable-scroll-toolbar.md#explicit-toolbar-action-options
-packages/flutter/test/painting/box_painter_test.dart	343	BoxShadow BoxStyle.outer.wide_radius	partial-match	upstream-box-shadow-edges.md
-packages/flutter/test/painting/box_painter_test.dart	424	BoxShadow BoxStyle.inner.wide_radius	partial-match	upstream-box-shadow-edges.md
+packages/flutter/test/painting/box_painter_test.dart	343	BoxShadow BoxStyle.outer.wide_radius	paired-mismatch	upstream-box-shadow-edges.md
+packages/flutter/test/painting/box_painter_test.dart	424	BoxShadow BoxStyle.inner.wide_radius	paired-mismatch	upstream-box-shadow-edges.md
 packages/flutter/test/widgets/editable_text_test.dart	12307	can change behavior by overriding text editing shortcuts	paired-match	upstream-editable-directional-shortcuts.md#character-movement-shortcut-and-action-overrides
 packages/flutter/test/widgets/editable_text_test.dart	13053	can change text editing behavior by overriding actions	paired-match	upstream-editable-directional-shortcuts.md#character-movement-shortcut-and-action-overrides
 packages/flutter/test/widgets/editable_text_test.dart	13106	can change tap outside behavior by overriding actions	paired-match	upstream-editable-outside-actions.md#scoped-press-and-release-overrides
@@ -5287,8 +5287,8 @@ packages/flutter/test/widgets/overlay_test.dart	1738	Overlay.wrap	paired-match	u
 packages/flutter/test/widgets/overlay_test.dart	1762	Overlay.wrap is sized by child in an unconstrained environment	paired-match	upstream-overlay-entry-ownership.md#a-mounted-overlay-wrapping-a-child
 packages/flutter/test/widgets/overlay_test.dart	1927	Overlay.wrap with alwaysSizeToContent is sized by child in loose constraint environment	paired-match	upstream-overlay-entry-ownership.md#a-mounted-overlay-wrapping-a-child
 packages/flutter/test/widgets/image_filter_test.dart	121	Image filter - matrix with offset	partial-match	upstream-repeat-focus-restoration-flex-and-image-filter.md#full-original-matrix-captures-and-transparent-edges
-packages/flutter/test/painting/box_painter_test.dart	303	BoxShadow BoxStyle.normal.wide_radius	partial-match	upstream-box-shadow-edges.md#complete-original-wide-radius-captures
-packages/flutter/test/painting/box_painter_test.dart	384	BoxShadow BoxStyle.solid.wide_radius	partial-match	upstream-box-shadow-edges.md#complete-original-wide-radius-captures
+packages/flutter/test/painting/box_painter_test.dart	303	BoxShadow BoxStyle.normal.wide_radius	paired-mismatch	upstream-box-shadow-edges.md#complete-original-wide-radius-captures
+packages/flutter/test/painting/box_painter_test.dart	384	BoxShadow BoxStyle.solid.wide_radius	paired-mismatch	upstream-box-shadow-edges.md#complete-original-wide-radius-captures
 packages/flutter/test/widgets/lookup_boundary_test.dart	14	respects boundary	paired-match	upstream-lookup-boundary.md
 packages/flutter/test/widgets/lookup_boundary_test.dart	42	ignores ancestor boundary	paired-match	upstream-lookup-boundary.md
 packages/flutter/test/widgets/lookup_boundary_test.dart	66	finds widget before boundary	paired-match	upstream-lookup-boundary.md
