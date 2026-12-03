@@ -229,3 +229,42 @@ fn four_zero_insets_fill_a_retained_stack_and_respect_the_trailing_hit_edges() {
         );
     }
 }
+
+#[test]
+fn measured_padding_relayouts_around_a_real_retained_text_baseline() {
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    const FAMILY: &str = "Pinned Actual Baseline Ahem";
+    incular_text::register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    let scene = |inset| {
+        let text = Text::new("X").text_direction(TextDirection::Ltr).style(
+            incular_text::TextStyle::new()
+                .font_family(FAMILY)
+                .font_size(10.)
+                .height(Some(1.)),
+        );
+        let leaf = Widget::from(text).with_key("glyph");
+        let padded = Widget::from(Padding::all(inset, leaf)).with_key("padded");
+        Baseline::new(75., padded).into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(10.)).unwrap();
+    let mut retained = None;
+    for inset in [10., 16.] {
+        tree.update(root, scene(inset)).unwrap();
+        tree.layout(Constraints::at_most(400., 400.)).unwrap();
+        let padded = tree.element_with_key(&"padded".into()).unwrap();
+        let render = tree.render_id(padded).unwrap();
+        assert_eq!(render, *retained.get_or_insert(render));
+        let rect = tree.element_bounds(padded).unwrap();
+        assert_eq!(rect.size, Size::new(10. + 2. * inset, 10. + 2. * inset));
+        assert_eq!(rect.origin, Offset::new(0., 67. - inset));
+        assert_eq!(tree.baseline(render), Some(8. + inset));
+        let glyph = tree.element_with_key(&"glyph".into()).unwrap();
+        assert_eq!(
+            tree.element_bounds(glyph).unwrap().origin,
+            Offset::new(inset, 67.)
+        );
+    }
+}

@@ -10,7 +10,7 @@ compile-fail check passed.
 | `:139`, invalid paint parent-data | Reference only. A mutable Flutter child can be assigned a wrong parent-data subtype. Incular's retained placements don't expose such a setter, so a valid Rust transform wouldn't test the same failure. |
 | `:194`, illicit size mutation/adoption | Reference only. No raw render-object size setter or native equivalent of Dart's debug size provenance. |
 | `:274`, invalid size access during dry layout | Reference only. The retained query and typed layout delegates aren't a Dart RenderBox dry callback with access to a mutable child size. |
-| `:300`, actual-baseline child size | Partial. A native baseline layout legitimately measures a 20×20 padded child and uses its measured height for bottom-edge placement at y=75. The native child has no true alphabetic metric; Flutter uses a custom render class that reports the height as an explicit actual baseline. |
+| `:300`, actual-baseline child size | Paired diagnostic difference. Both render pipelines read measured padding while resolving a baseline. The native control also checks the child size and the retained text baseline through a live padding change. |
 | `:733`, unconstrained box diagnostics | Partial. A childless centered constraints transform exposes its real render configuration and pending layout/paint flags before layout, and resolves to zero size under loose constraints. This is typed mounted information, not Flutter's detached RenderBox text. |
 | `:1199`, invalid hit tests | Partial. The checked native hit test reports the matching never-laid-out summary and hint; a valid zero-size layout and an ordinary miss still return no target. A real 100×100 layout hits at (99, 99) but not at (100, 100). The second Flutter case fakes an impossible missing size after successful layout; Incular does not expose that override. |
 | `:1329`, baseline recovery after error | Paired diagnostic difference. Both recover from a real layout-time failure; see the mounted retry below. The native lifecycle has no Dart `debugDoingBaseline` flag. |
@@ -84,3 +84,23 @@ Native's checked hit test chooses the same render inside and no target
 on either boundary. Both pinned cases and all eight focused native
 diagnostics checks passed. Incular reports the plain measured Size,
 not the private Dart provenance wrapper.
+
+
+## Reading measured padding around a text baseline
+
+The exact :300 original and the authored mounted probe passed. The
+original Flutter render class can read its laid-out Padding child
+while calculating an overridden baseline. In a neutral text control,
+both engines grow an Ahem child's surrounding padding from 10 to
+16 px. The measured height grows from 30 to 42, the same padding
+render moves from y=57 to y=51, and the actual padded baseline grows
+from 18 to 24. The glyph stays at y=67, corresponding to the same
+75 px alphabetic baseline. Flutter's subpixel shaped width is checked
+separately with a 0.0001 px tolerance; the native width is exactly
+30/42 px.
+
+Incular uses the retained text's measured metrics rather than
+calling an overridable Dart RenderBox method. A separate native
+baseline-less padding control still uses bottom-edge placement
+at 75 px without inventing an alphabetic baseline. Both pinned
+tests and 22 focused native checks passed.
