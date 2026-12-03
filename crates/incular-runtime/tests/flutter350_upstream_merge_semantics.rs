@@ -221,3 +221,87 @@ fn merged_disclosure_dispatches_to_the_current_descendant_callback() {
         [(1, "expand"), (2, "expand"), (4, "collapse")]
     );
 }
+
+#[test]
+fn merged_clipboard_uses_only_current_explicit_handlers() {
+    use incular_widgets::SizedBox;
+    use std::cell::RefCell;
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let scene = |version, registered: bool, blocked| {
+        let mut control = Semantics::new(SizedBox::from_size(Size::new(25., 20.)))
+            .label("editable region")
+            .block_user_actions(blocked);
+        if registered {
+            let copy = Rc::clone(&calls);
+            let cut = Rc::clone(&calls);
+            let paste = Rc::clone(&calls);
+            control = control
+                .on_copy(move || copy.borrow_mut().push((version, "copy")))
+                .on_cut(move || cut.borrow_mut().push((version, "cut")))
+                .on_paste(move || paste.borrow_mut().push((version, "paste")));
+        }
+        let label = Semantics::new(SizedBox::from_size(Size::new(25., 20.))).label("selection");
+        directional(MergeSemantics::new(Row::new([
+            Widget::from(label),
+            Widget::from(control),
+        ])))
+    };
+
+    let mut runtime = Runtime::new(scene(1, true, false)).unwrap();
+    frame(&mut runtime);
+    let id = runtime.tree().semantics().root().unwrap();
+    let root = runtime.tree().root().unwrap();
+    let initial_revision = runtime.tree().semantics().revision();
+    for (version, registered, blocked) in [
+        (1, true, false),
+        (2, true, false),
+        (3, true, true),
+        (4, false, false),
+    ] {
+        if version != 1 {
+            runtime
+                .schedule_update(root, scene(version, registered, blocked))
+                .unwrap();
+            frame(&mut runtime);
+        }
+        let tree = runtime.tree().semantics();
+        assert_eq!(tree.roots(), &[id]);
+        if version == 2 {
+            assert_eq!(tree.revision(), initial_revision);
+        }
+        let node = tree.node(id).unwrap();
+        assert_eq!(node.label.as_deref(), Some("selection\neditable region"));
+        for action in [
+            SemanticAction::Copy,
+            SemanticAction::Cut,
+            SemanticAction::Paste,
+        ] {
+            assert_eq!(
+                runtime
+                    .tree()
+                    .semantics()
+                    .node(id)
+                    .unwrap()
+                    .actions
+                    .contains(&action.kind()),
+                registered && !blocked
+            );
+            assert_eq!(
+                runtime.dispatch_semantic_action(id, action),
+                registered && !blocked
+            );
+        }
+    }
+    assert_eq!(
+        *calls.borrow(),
+        [
+            (1, "copy"),
+            (1, "cut"),
+            (1, "paste"),
+            (2, "copy"),
+            (2, "cut"),
+            (2, "paste")
+        ]
+    );
+}

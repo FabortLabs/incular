@@ -49,3 +49,20 @@ a callback-only replacement, the same handlers called in sequence, and
 rejection of blocked and removed action requests. Implicit merges and
 standalone actions are unchanged. The authored fixture adds no original
 registration credit; 34 focused native merge and semantics tests passed.
+
+## Explicit clipboard handlers
+
+A pinned Flutter trace and mounted Rust fixture check independent
+application-provided Copy, Cut, and Paste callbacks on a merged child.
+The original native frame omitted these actions even though the child
+supplied all three. Both frameworks now expose them on the retained
+combined label, execute the right current handler, withdraw the actions
+while blocked, and remove them when the callbacks are removed. The
+native fixture also rejects a stale request and does not change the
+semantic revision when replacing only the handlers. This does not
+transfer an editor's implicit clipboard privileges to a merged parent.
+
+The probes record callbacks without a real system clipboard. The three
+adjacent editor cases still use a memory clipboard and verify read-only,
+obscured text, focus, and passive reads. The authored Flutter probe and
+31 focused native tests passed; no original registration was added.

@@ -109,15 +109,23 @@ const MERGEABLE_SEMANTIC_ACTIONS: [SemanticActionKind; 11] = [
     SemanticActionKind::ScrollDown,
 ];
 
-// Disclosure handlers carry a bound action. Only an explicit MergeSemantics
-// may borrow them; they must not broaden automatic action-fragment merging.
-const MERGED_DISCLOSURE_ACTIONS: [SemanticActionKind; 2] =
-    [SemanticActionKind::Expand, SemanticActionKind::Collapse];
+// Explicit MergeSemantics may borrow these application-supplied handlers.
+// This neither broadens automatic action-fragment merging nor promotes a
+// text editor's implicit clipboard capabilities.
+const MERGED_BOUND_ACTIONS: [SemanticActionKind; 5] = [
+    SemanticActionKind::Expand,
+    SemanticActionKind::Collapse,
+    SemanticActionKind::Copy,
+    SemanticActionKind::Cut,
+    SemanticActionKind::Paste,
+];
+const _: () =
+    assert!(MERGEABLE_SEMANTIC_ACTIONS.len() + MERGED_BOUND_ACTIONS.len() <= u16::BITS as usize);
 
 fn merged_standard_actions(mask: u16) -> impl Iterator<Item = SemanticActionKind> {
     MERGEABLE_SEMANTIC_ACTIONS
         .into_iter()
-        .chain(MERGED_DISCLOSURE_ACTIONS)
+        .chain(MERGED_BOUND_ACTIONS)
         .enumerate()
         .filter_map(move |(bit, kind)| (mask & (1 << bit) != 0).then_some(kind))
 }
@@ -3828,7 +3836,7 @@ impl WidgetTree {
             && !self.pointer_actions_blocked(element)
         {
             merged.add_custom_actions(callbacks);
-            for (bit, kind) in MERGED_DISCLOSURE_ACTIONS.into_iter().enumerate() {
+            for (bit, kind) in MERGED_BOUND_ACTIONS.into_iter().enumerate() {
                 if callbacks.supports(kind) {
                     merged.standard_actions |= 1 << (MERGEABLE_SEMANTIC_ACTIONS.len() + bit);
                 }
@@ -4008,22 +4016,22 @@ impl WidgetTree {
     /// Uses the same visible, independent descendants as the merged summary.
     /// Resolve the handler at dispatch time so callback-only rebuilds do not
     /// need a new semantic node or a platform tree update.
-    pub(super) fn merged_disclosure_callback(
+    pub(super) fn merged_bound_action_callback(
         &self,
         element: ElementId,
         action: SemanticActionKind,
     ) -> Option<crate::semantics::BoundSemanticCallback> {
-        if !MERGED_DISCLOSURE_ACTIONS.contains(&action) {
+        if !MERGED_BOUND_ACTIONS.contains(&action) {
             return None;
         }
         let entry = self.elements.get(element.0)?;
         if !absorbs_descendant_semantics(entry) {
             return None;
         }
-        self.find_disclosure_in_merged_children(element, entry, action)
+        self.find_bound_action_in_merged_children(element, entry, action)
     }
 
-    fn find_disclosure_in_merged_children(
+    fn find_bound_action_in_merged_children(
         &self,
         element: ElementId,
         entry: &Element,
@@ -4048,7 +4056,7 @@ impl WidgetTree {
                 properties
                     .callbacks
                     .bound_callback(action)
-                    .or_else(|| self.find_disclosure_in_merged_children(child, entry, action))
+                    .or_else(|| self.find_bound_action_in_merged_children(child, entry, action))
             })
         })
     }
