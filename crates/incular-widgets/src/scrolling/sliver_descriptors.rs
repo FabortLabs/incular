@@ -4105,7 +4105,7 @@ pub struct SliverResizingHeader {
     #[builder(default, setter(strip_option))]
     stretch_configuration: Option<OverScrollHeaderStretchConfiguration>,
     /// Flutter `SliverPersistentHeaderDelegate.build(context, shrinkOffset,
-    /// overlapsContent)`: builds the child for each layout.
+    /// overlapsContent)`: builds the child during layout when needed.
     #[builder(default, setter(skip))]
     delegate: Option<PersistentHeaderBuilder>,
     #[builder(default, setter(skip))]
@@ -4168,9 +4168,10 @@ impl SliverResizingHeader {
 
     /// Flutter `SliverPersistentHeader(delegate: ...)`: a header between
     /// `min_extent` and `max_extent` whose child `build(shrink_offset,
-    /// overlaps_content)` rebuilds on every layout, with the shrink offset
-    /// Flutter passes (`min(scrollOffset, maxExtent)`, from the effective
-    /// offset for floating headers). Scrolls away by default, as Flutter's
+    /// overlaps_content)` first runs during layout. It rebuilds when its
+    /// layout inputs change or the child needs measurement. Flutter passes
+    /// `min(scrollOffset, maxExtent)`, from the effective offset for
+    /// floating headers. Scrolls away by default, as Flutter's
     /// `pinned: false, floating: false`; choose another behavior with
     /// [`scroll_behavior`](Self::scroll_behavior).
     #[must_use]
@@ -4185,7 +4186,6 @@ impl SliverResizingHeader {
         let delegate: PersistentHeaderBuilder =
             Rc::new(move |shrink, overlaps| build(shrink, overlaps).into());
         Self {
-            child: delegate(0., false),
             scroll_behavior: SliverHeaderScrollBehavior::Scroll,
             delegate: Some(delegate),
             ..Self::new(min_extent, max_extent, SizedBox::shrink())
@@ -4273,7 +4273,7 @@ impl Sliver for SliverResizingHeader {
         axis: Axis,
         reverse: bool,
     ) -> Widget {
-        if self.extent_prototypes.is_some() {
+        if self.delegate.is_some() || self.extent_prototypes.is_some() {
             return single_sliver_viewport(
                 controller.clone(),
                 axis,
@@ -4313,6 +4313,7 @@ impl Sliver for SliverResizingHeader {
         Box::new(ResizingHeaderRenderSliver {
             child: self.child.clone(),
             delegate: self.delegate.clone(),
+            delegate_sample: None,
             min_extent: self.min_extent(),
             max_extent: self.max_extent(),
             prototypes: self.extent_prototypes.as_ref().map(|(min, max)| {

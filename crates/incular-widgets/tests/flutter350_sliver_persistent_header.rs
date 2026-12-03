@@ -937,3 +937,68 @@ fn custom_overlapping_slivers_report_paint_positions_at_the_clamped_end() {
     );
     tree.verify_invariants().unwrap();
 }
+
+fn check_delegate_layout_timing(direct: bool) {
+    use std::{cell::RefCell, rc::Rc};
+
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let header = SliverPersistentHeader::with_delegate(80., 200., {
+        let trace = trace.clone();
+        move |shrink, overlaps| {
+            trace.borrow_mut().push((shrink, overlaps));
+            Widget::from(SizedBox::shrink()).with_key(HEADER_KEY)
+        }
+    })
+    .scroll_behavior(SliverHeaderScrollBehavior::Pinned);
+    if direct {
+        // Isolate the direct viewport path from constructor timing, which
+        // is covered independently in the other case.
+        trace.borrow_mut().clear();
+    } else {
+        assert!(
+            trace.borrow().is_empty(),
+            "descriptor construction has no child build"
+        );
+    }
+    let position = ScrollController::new();
+    let viewport = if direct {
+        header.build(&position)
+    } else {
+        CustomScrollView::new([Box::new(header) as Box<dyn Sliver>])
+            .controller(position.clone())
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, viewport).into())
+        .unwrap();
+    assert!(
+        trace.borrow().is_empty(),
+        "the delegate first builds during layout"
+    );
+
+    let constraints = Constraints::tight(Size::new(400., 100.));
+    tree.layout(constraints).unwrap();
+    assert_eq!(*trace.borrow(), [(0., false)]);
+    assert_eq!(bounds(&tree, &HEADER_KEY).size.height, 200.);
+    let child = tree.element_with_key(&HEADER_KEY).unwrap();
+
+    assert!(position.jump_to(37.));
+    tree.layout(constraints).unwrap();
+    assert_eq!(*trace.borrow(), [(0., false), (37., false)]);
+    assert_eq!(tree.element_with_key(&HEADER_KEY), Some(child));
+    assert_eq!(bounds(&tree, &HEADER_KEY).size.height, 163.);
+    tree.layout(Constraints::tight(Size::new(500., 100.)))
+        .unwrap();
+    assert_eq!(bounds(&tree, &HEADER_KEY).size, Size::new(500., 163.));
+    assert_eq!(*trace.borrow(), [(0., false), (37., false)]);
+}
+
+#[test]
+fn persistent_delegate_builds_only_at_layout_and_on_changed_shrink() {
+    check_delegate_layout_timing(false);
+}
+
+#[test]
+fn persistent_delegate_stays_live_in_its_own_viewport() {
+    check_delegate_layout_timing(true);
+}

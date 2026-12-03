@@ -851,6 +851,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- Persistent sliver headers build from their live shrink and overlap
+  during layout. Standalone header viewports now keep their delegate,
+  and unrelated re-layouts do not repeat it.
+
 - A failing child builder in a direct SliverGrid, SliverFillViewport, or
   fixed, prototype, or varied-extent sliver list paints an error in its
   own slot without blocking later children.

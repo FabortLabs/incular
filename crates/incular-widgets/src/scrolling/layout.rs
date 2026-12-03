@@ -2747,6 +2747,8 @@ impl ResizingHeaderPrototypes {
 pub(super) struct ResizingHeaderRenderSliver {
     pub(super) child: Widget,
     pub(super) delegate: Option<crate::scrolling::PersistentHeaderBuilder>,
+    // The retained child descriptor already holds the result of this sample.
+    pub(super) delegate_sample: Option<(f32, bool)>,
     pub(super) min_extent: f32,
     pub(super) max_extent: f32,
     pub(super) prototypes: Option<Box<ResizingHeaderPrototypes>>,
@@ -3289,6 +3291,9 @@ impl RenderSliver for ResizingHeaderRenderSliver {
     }
 
     fn invalidate_child_measurement(&mut self, child: SliverChildId) {
+        if child == SliverChildId(0) {
+            self.delegate_sample = None;
+        }
         if let Some(model) = self.prototypes.as_mut() {
             match child {
                 ResizingHeaderPrototypes::CHILD => {
@@ -3496,28 +3501,29 @@ impl RenderSliver for ResizingHeaderRenderSliver {
         // Flutter `RenderSliverPersistentHeader.layoutChild`: the delegate
         // builds with `min(scrollOffset, maxExtent)`, and a pinned header
         // overlaps content once something scrolls under it.
-        let widget = match &self.delegate {
-            Some(build) => {
-                let shrink = match self.scroll_behavior {
-                    SliverHeaderScrollBehavior::Floating
-                    | SliverHeaderScrollBehavior::FloatingPinned => effective_offset,
-                    _ => scroll_offset,
-                }
-                .clamp(0., self.max_extent);
-                let overlaps = matches!(
-                    self.scroll_behavior,
-                    SliverHeaderScrollBehavior::Pinned | SliverHeaderScrollBehavior::FloatingPinned
-                ) && constraints.overlap > 0.;
-                build(shrink, overlaps)
+        if let Some(build) = &self.delegate {
+            let shrink = match self.scroll_behavior {
+                SliverHeaderScrollBehavior::Floating
+                | SliverHeaderScrollBehavior::FloatingPinned => effective_offset,
+                _ => scroll_offset,
             }
-            None => self.child.clone(),
-        };
+            .clamp(0., self.max_extent);
+            let overlaps = matches!(
+                self.scroll_behavior,
+                SliverHeaderScrollBehavior::Pinned | SliverHeaderScrollBehavior::FloatingPinned
+            ) && constraints.overlap > 0.;
+            let sample = (shrink, overlaps);
+            if self.delegate_sample != Some(sample) {
+                self.child = build(shrink, overlaps);
+                self.delegate_sample = Some(sample);
+            }
+        }
         // A pinned persistent delegate is always outside the scroll pane.
         // SliverResizingHeader itself is excluded only once pinned paint
         // outlives its scrolling layout extent.
         let excluded = self.scroll_behavior == SliverHeaderScrollBehavior::Pinned
             && (self.delegate.is_some() || geometry.layout_extent < current);
-        let widget = widget.with_sliver_scroll_exclusion(excluded);
+        let widget = self.child.clone().with_sliver_scroll_exclusion(excluded);
         let mut children = vec![SliverChildLayout {
             id: SliverChildId(0),
             widget,

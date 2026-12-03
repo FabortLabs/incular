@@ -90,6 +90,23 @@ The pinned :36, :70, and :105 originals and both supplemental
 Native evidence: 13 persistent-header, 30 resizing-header, 4 floating-header,
 and 23 snap-header tests, all focused.
 
+## Delegate build timing and standalone viewports
+
+The pinned authored probe creates the persistent header descriptor
+without executing its delegate. Layout calls it once with (0, false);
+scrolling to 37 pixels calls it once with (37, false), preserving the
+child and taking its height from 200 to 163 pixels. A cross-axis relayout
+at 500 pixels remeasures the same child without another delegate call.
+
+Incular used to call the app during descriptor construction and call it
+again on layout. In its standalone Sliver viewport, the initial
+descriptor was then rendered as a fixed header instead of retaining the
+delegate. Both mounted Rust paths now use the actual layout callback
+and keep its last descriptor for an unchanged shrink/overlap pair.
+Fresh delegate descriptors and child measurement invalidation can
+rebuild it. The pinned authored probe and all 16 persistent header
+widget cases passed; this is not an additional upstream registration.
+
 ## Open Dart diagnostics comparison
 
 The pinned :484 original passed. It replaces a live delegate getter
