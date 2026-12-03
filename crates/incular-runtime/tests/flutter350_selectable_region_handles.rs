@@ -1274,3 +1274,39 @@ fn an_interactive_toolbar_wins_a_tap_where_it_overlaps_a_selection_handle() {
     assert_eq!(hits.get(), 1);
     assert_eq!(scene.selection(), selected);
 }
+
+#[test]
+fn a_fully_selected_line_keeps_both_handles_on_the_viewport_edges() {
+    const FAMILY: &str = "Pinned full width selection Ahem";
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+    let label = Widget::from(
+        Text::new("abcdefghij").style(TextStyle::new().font_family(FAMILY).font_size(16.)),
+    )
+    .with_key("full width");
+    let mut scene = Scene::mount(
+        TargetPlatform::Android,
+        Align::new(Alignment::CENTER, label).into(),
+        "full width",
+        |region| region,
+    );
+    scene.resize(Size::new(160., 200.));
+    let rect = scene.runtime.tree().element_bounds(scene.label).unwrap();
+    assert_eq!(rect.origin.x, 0.);
+    assert_eq!(rect.size.width, 160.);
+
+    scene.pointer(PointerPhase::Down, 5);
+    scene.frame(500);
+    scene.pointer(PointerPhase::Up, 5);
+    scene.settle();
+    assert_eq!(scene.selection(), TextSelection::new(0, 10));
+    let state = scene.handles();
+    let handles = state.handles().expect("both selection handles are attached");
+    let y = rect.origin.y + rect.size.height;
+    assert_eq!(handles.start.anchor, Offset::new(0., y));
+    assert_eq!(handles.end.unwrap().anchor, Offset::new(160., y));
+    assert!(scene.visible("start") && scene.visible("end"));
+    assert_eq!(state.individual_handle_opacities(), Some((1., Some(1.))));
+}

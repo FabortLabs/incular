@@ -121,3 +121,15 @@ are authored comparisons and add no upstream registration credit.
 
 Both authored Flutter probes passed, as did the unchanged upstream
 backward WidgetSpan drag (:6878) and all 20 focused native checks.
+
+## Selection handles on the physical viewport edges
+
+The pinned authored probe selects all ten glyphs of a real Ahem line
+that is exactly as wide as its 160 px Android-policy viewport.
+A real hold and release leaves both handles attached, exactly at
+x=0 and x=160 on the bottom edge of the line. The native fixture
+checks both mounted controls, the same endpoints and the opacity of
+each independently. The pinned :356 original, the authored probe and
+24 focused native selection-handle tests passed. The original remains
+partial because its arbitrary Flutter Selectable receives two explicit
+layer links, whereas this comparison uses an actual retained paragraph.
