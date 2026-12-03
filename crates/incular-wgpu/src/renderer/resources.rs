@@ -23,17 +23,55 @@ impl WgpuRenderer {
             return;
         }
         let gradient_id = self.ensure_gradient(brush);
-        batches.push(DrawBatch::Path {
+        let instance = path_instance(
+            brush,
+            kind,
+            placement,
+            [self.target_width as f32, self.target_height as f32],
+        );
+        let batch = DrawBatch::Path {
             clip,
             key,
             gradient: gradient_id,
-            instance: path_instance(
-                brush,
-                kind,
-                placement,
-                [self.target_width as f32, self.target_height as f32],
-            ),
-        });
+            instance,
+        };
+        // Rows that pair an icon with a label alternate path and text
+        // batches. An icon that no label before it touches moves ahead of
+        // that label, next to the previous identical icon, so the encoder
+        // draws the icons as one instanced draw. Only plain fills and
+        // strokes under a uniform axis-aligned scale qualify: their
+        // antialiasing fringe reaches at most two device pixels past the
+        // mesh, which the pad covers along with glyph filtering.
+        let [a, b, c, d] = instance.affine;
+        if let [
+            ..,
+            DrawBatch::Path {
+                clip: previous_clip,
+                key: previous_key,
+                gradient: previous_gradient,
+                ..
+            },
+            DrawBatch::Glyphs { bounds, .. },
+        ] = batches.as_slice()
+            && *previous_clip == clip
+            && *previous_key == key
+            && *previous_gradient == gradient_id
+            && instance.options[1] == 0.
+            && b == 0.
+            && c == 0.
+            && a == d
+            && a > 0.
+            && let Some(mesh) = self.gpu_path_cache.get(&key)
+            && !bounds_within(
+                quad_bounds(mesh.bounds, instance.affine, instance.translation),
+                *bounds,
+                4.,
+            )
+        {
+            batches.insert(batches.len() - 1, batch);
+        } else {
+            batches.push(batch);
+        }
     }
     /// The retained path of a rectangle or oval of `size` at the origin.
     pub(super) fn shape_path(&mut self, oval: bool, size: Size) -> std::sync::Arc<Path> {
@@ -135,6 +173,7 @@ impl WgpuRenderer {
                 vertices,
                 indices,
                 index_count: mesh.indices.len() as u32,
+                bounds: mesh_bounds(&mesh.vertices),
                 last_used_frame: self.counters.frames,
             },
         );
@@ -556,4 +595,35 @@ impl crate::ReclaimStaleTextures for WgpuRenderer {
     fn reclaim_stale_textures(&mut self) -> usize {
         WgpuRenderer::reclaim_stale_textures(self)
     }
+}
+
+/// `[x, y, width, height]` of `vertices`; NaN when there are none or any is
+/// not finite, so overlap tests treat the mesh as covering everything.
+fn mesh_bounds(vertices: &[[f32; 2]]) -> [f32; 4] {
+    let mut bounds = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for &[x, y] in vertices {
+        if !x.is_finite() || !y.is_finite() {
+            return [f32::NAN; 4];
+        }
+        bounds = [
+            bounds[0].min(x),
+            bounds[1].min(y),
+            bounds[2].max(x),
+            bounds[3].max(y),
+        ];
+    }
+    if bounds[0] > bounds[2] {
+        return [f32::NAN; 4];
+    }
+    [
+        bounds[0],
+        bounds[1],
+        bounds[2] - bounds[0],
+        bounds[3] - bounds[1],
+    ]
 }

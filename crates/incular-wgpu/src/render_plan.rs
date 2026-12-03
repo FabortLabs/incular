@@ -1727,7 +1727,7 @@ fn rect_touches_bounds(rect: Rect, scale: f32, bounds: [f32; 4]) -> bool {
 
 /// Whether device bounds `a` and `b` come within `pad` pixels of each other.
 /// Any NaN answers `true`, so unknown geometry is never reordered.
-fn bounds_within(a: [f32; 4], b: [f32; 4], pad: f32) -> bool {
+pub(crate) fn bounds_within(a: [f32; 4], b: [f32; 4], pad: f32) -> bool {
     !(a[2] + pad < b[0] || a[0] - pad > b[2] || a[3] + pad < b[1] || a[1] - pad > b[3])
 }
 
