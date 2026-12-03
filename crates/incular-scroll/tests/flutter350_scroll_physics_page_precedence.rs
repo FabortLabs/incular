@@ -146,3 +146,56 @@ fn page_release_from_deep_overscroll_targets_from_the_nearest_bounded_page() {
         assert_eq!(outward.kind(), FlingSimulationKind::Bouncing);
     }
 }
+
+fn custom_edge_release(
+    metrics: ScrollMetrics,
+    _: f32,
+) -> Option<incular_scroll::FlingSimulation> {
+    let delta = if metrics.pixels <= 0. { 20. } else { -20. };
+    Some(incular_scroll::FlingSimulation::curved(
+        metrics.pixels,
+        metrics.pixels + delta,
+        1.,
+        incular_animation::Curves::LINEAR,
+    ))
+}
+
+#[test]
+fn page_uses_the_custom_parent_only_when_the_release_points_outward_at_an_edge() {
+    let parent = ScrollPhysics::CLAMPING.with_ballistic_factory(custom_edge_release);
+    let page = ScrollPhysics::PAGE.apply_to(parent);
+    for policy in [
+        page,
+        ScrollPhysics::ALWAYS_SCROLLABLE.apply_to(page),
+        ScrollPhysics::NEVER_SCROLLABLE.apply_to(page),
+        ScrollPhysics::PAGE.resolve_with_ambient(|| parent),
+    ] {
+        let inside = policy.release_for_metrics(position(35.), 300.).unwrap();
+        assert_eq!(inside.kind(), FlingSimulationKind::Spring);
+        assert_eq!(inside.x(10.), 100.);
+        for (pixels, velocity, quarter) in [
+            (0., -300., 5.),
+            (-35., 0., -30.),
+            (400., 300., 395.),
+            (435., 0., 430.),
+        ] {
+            let release = policy.release_for_metrics(position(pixels), velocity).unwrap();
+            assert_eq!(release.kind(), FlingSimulationKind::Driven);
+            assert_eq!(release.x(0.25), quarter);
+        }
+        for (pixels, velocity, target) in [(-35., 300., 0.), (435., -300., 400.)] {
+            let release = policy.release_for_metrics(position(pixels), velocity).unwrap();
+            assert_eq!(release.kind(), FlingSimulationKind::Spring);
+            assert_eq!(release.x(10.), target);
+        }
+    }
+    let stopping = ScrollPhysics::PAGE.apply_to(ScrollPhysics::CLAMPING.with_ballistic_factory(|_, _| None));
+    assert!(stopping.release_for_metrics(position(-35.), 0.).is_none());
+    assert_eq!(
+        page.with_ballistic_factory(custom_edge_release)
+            .release_for_metrics(position(35.), 300.)
+            .unwrap()
+            .kind(),
+        FlingSimulationKind::Driven,
+    );
+}

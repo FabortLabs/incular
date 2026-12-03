@@ -103,6 +103,16 @@ which was still unset during the static child's first build. Both
 context forms now resolve the owning view's current policy without
 subscribing or waiting for a layout pass.
 
+An additional authored page-policy probe verifies that custom parent
+ballistics run only when a page release at or beyond an edge points
+outward (including zero velocity beyond the edge). At 250 ms the
+four parent samples are 5, −30, 395 and 430 px. In-range and
+inward releases keep the page spring; a parent that returns no
+simulation still settles immediately. Always/Never wrappers preserve
+that routing. This compares resolved policies, not the integration
+of custom ancestor physics into every PageView constructor.
+One authored pinned probe and 36 focused native scroll tests passed.
+
 ## Mixed clamping and bouncing precedence
 
 The exact :67 original ran again, and the authored pinned probes separate

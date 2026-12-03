@@ -269,6 +269,8 @@ pub struct ScrollPhysics {
     inherited_page_edge_block: bool,
     // Implicit reveal does not delegate to an inherited snap policy.
     snap_is_inherited: bool,
+    // A page policy delegates to its parent only at an outward edge.
+    ballistic_factory_at_page_edge_only: bool,
     maintain_range: bool,
     /// Device pixel ratio that scales the tolerances (Flutter reads it from
     /// `ScrollMetrics.devicePixelRatio`).
@@ -277,6 +279,10 @@ pub struct ScrollPhysics {
     implicit_scrolling: Option<bool>,
     ballistic_factory: Option<BallisticFactory>,
     deferred_loading_heuristic: Option<DeferredLoadingHeuristic>,
+}
+
+fn points_outward_at_extent(position: f32, velocity: f32, leading: f32, trailing: f32) -> bool {
+    (velocity <= 0. && position <= leading) || (velocity >= 0. && position >= trailing)
 }
 
 impl Hash for ScrollPhysics {
@@ -289,6 +295,7 @@ impl Hash for ScrollPhysics {
         self.inherited_bounce.hash(state);
         self.inherited_page_edge_block.hash(state);
         self.snap_is_inherited.hash(state);
+        self.ballistic_factory_at_page_edge_only.hash(state);
         self.maintain_range.hash(state);
         hashable_float_bits(self.device_pixel_ratio).hash(state);
         self.page_geometry_fraction
@@ -364,6 +371,7 @@ impl ScrollPhysics {
             inherited_bounce: None,
             inherited_page_edge_block: false,
             snap_is_inherited: false,
+            ballistic_factory_at_page_edge_only: false,
             maintain_range: false,
             device_pixel_ratio: 1.,
             page_geometry_fraction: None,
@@ -908,10 +916,17 @@ impl ScrollPhysics {
     }
 
     fn inherit_custom_hooks(&mut self, parent: Self, inherits_release: bool) {
-        // A wrapper which supplies no release behavior delegates to the
-        // parent. An explicit snap or locally provided factory still wins.
-        if inherits_release && self.snap == SnapPhysics::None {
-            self.ballistic_factory = self.ballistic_factory.or(parent.ballistic_factory);
+        // A transparent wrapper delegates release to its parent. A page
+        // policy delegates only at an outward edge; a local factory still
+        // owns the whole release, including the in-range case.
+        if inherits_release
+            && self.ballistic_factory.is_none()
+            && (self.snap == SnapPhysics::None || self.has_page_snap())
+            && let Some(factory) = parent.ballistic_factory
+        {
+            self.ballistic_factory = Some(factory);
+            self.ballistic_factory_at_page_edge_only =
+                self.has_page_snap() || parent.ballistic_factory_at_page_edge_only;
         }
         // The stock physics families do not override this recommendation.
         self.deferred_loading_heuristic = self
@@ -1065,6 +1080,7 @@ impl ScrollPhysics {
     #[must_use]
     pub const fn with_ballistic_factory(mut self, factory: ScrollBallisticFactory) -> Self {
         self.ballistic_factory = Some(BallisticFactory(factory));
+        self.ballistic_factory_at_page_edge_only = false;
         self
     }
 
@@ -1076,6 +1092,7 @@ impl ScrollPhysics {
 
     pub(crate) fn inherit_ballistic_factory(&mut self, from: Self) {
         self.ballistic_factory = from.ballistic_factory;
+        self.ballistic_factory_at_page_edge_only = from.ballistic_factory_at_page_edge_only;
     }
 
     /// Creates a ballistic from the full position snapshot, including a
@@ -1100,7 +1117,16 @@ impl ScrollPhysics {
     /// the original snapshot unchanged.
     #[must_use]
     pub fn release_for_metrics(&self, metrics: crate::ScrollMetrics, velocity: f32) -> Option<FlingSimulation> {
-        if let Some(factory) = self.ballistic_factory {
+        if let Some(factory) = self.ballistic_factory
+            && (!self.ballistic_factory_at_page_edge_only
+                || !self.has_page_snap()
+                || points_outward_at_extent(
+                    metrics.pixels,
+                    velocity,
+                    metrics.min_scroll_extent.min(metrics.max_scroll_extent),
+                    metrics.max_scroll_extent.max(metrics.min_scroll_extent),
+                ))
+        {
             return (factory.0)(metrics, velocity);
         }
         let mut physics = self.with_device_pixel_ratio(metrics.device_pixel_ratio);
@@ -1210,7 +1236,7 @@ impl ScrollPhysics {
             return self.ballistic_simulation(position, velocity, min, max);
         }
         let (leading, trailing) = (min.min(max), max.max(min));
-        if (velocity <= 0. && position <= leading) || (velocity >= 0. && position >= trailing) {
+        if points_outward_at_extent(position, velocity, leading, trailing) {
             return self.ballistic_simulation(position, velocity, min, max);
         }
         // A live PageView reads its current page from the bounded position,
