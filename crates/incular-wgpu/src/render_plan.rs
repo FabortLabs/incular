@@ -864,6 +864,28 @@ pub(crate) fn append_rrect(
         && *old_gradient == gradient
     {
         instances.push(instance);
+    } else if let [
+        ..,
+        DrawBatch::RoundedRects {
+            clip: old,
+            gradient: old_gradient,
+            instances,
+        },
+        DrawBatch::Glyphs { bounds, .. },
+    ] = batches.as_mut_slice()
+        && *old == clip
+        && *old_gradient == gradient
+        // The analytic quad's fringe reaches two device pixels past its
+        // rectangle; one more stays clear of glyph filtering. As for
+        // `append_rectangle`, a card or button background that no label
+        // before it touches joins the background batch ahead of that label.
+        && !bounds_within(
+            quad_bounds(instance.rect, instance.affine, instance.translation),
+            *bounds,
+            3.,
+        )
+    {
+        instances.push(instance);
     } else {
         batches.push(DrawBatch::RoundedRects {
             clip,
@@ -1664,20 +1686,23 @@ fn union_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
-/// Whether logical `rect`, in device pixels, comes within a pixel of
-/// `bounds`. Any NaN answers `true`, so unknown geometry is never reordered.
+/// Whether logical `rect`, in device pixels, comes within two pixels of
+/// `bounds`. Glyph masks can spill a pixel past their bearing box through
+/// filtering, so the pad keeps reordering strictly on disjoint pixels.
 fn rect_touches_bounds(rect: Rect, scale: f32, bounds: [f32; 4]) -> bool {
-    // Glyph masks can spill a pixel past their quad's bearing box through
-    // filtering; the pad keeps reordering strictly on disjoint pixels.
-    const PAD: f32 = 2.;
-    let left = rect.origin.x * scale;
-    let top = rect.origin.y * scale;
-    let right = (rect.origin.x + rect.size.width) * scale;
-    let bottom = (rect.origin.y + rect.size.height) * scale;
-    !(right + PAD < bounds[0]
-        || left - PAD > bounds[2]
-        || bottom + PAD < bounds[1]
-        || top - PAD > bounds[3])
+    let device = [
+        rect.origin.x * scale,
+        rect.origin.y * scale,
+        (rect.origin.x + rect.size.width) * scale,
+        (rect.origin.y + rect.size.height) * scale,
+    ];
+    bounds_within(device, bounds, 2.)
+}
+
+/// Whether device bounds `a` and `b` come within `pad` pixels of each other.
+/// Any NaN answers `true`, so unknown geometry is never reordered.
+fn bounds_within(a: [f32; 4], b: [f32; 4], pad: f32) -> bool {
+    !(a[2] + pad < b[0] || a[0] - pad > b[2] || a[3] + pad < b[1] || a[1] - pad > b[3])
 }
 
 /// Device bounds of the quad the rounded-rectangle, image and text shaders
