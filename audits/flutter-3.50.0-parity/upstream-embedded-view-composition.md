@@ -19,10 +19,11 @@ controlled framework tests, not an Android emulator or a real device.
 A non-web Flutter app can construct HtmlElementView, but mounting it
 raises Flutter's target-specific unimplemented error.
 
-All 17 original registrations remain reference-only at this boundary.
-The browser host now supports actual built-in tag allocation and
-above-canvas placement; the public HtmlElementView descriptor and custom
-factory registry are not yet covered. AndroidViewSurface's engine
+The Android originals and general registry-backed browser originals
+remain reference-only at this boundary.
+The browser host supports actual built-in tag allocation and above-canvas
+placement. The public tag constructor is compared below; the custom
+factory registry remains open. AndroidViewSurface's engine
 TextureLayer/PlatformViewLayer split remains independent.
 
 ## Hosted tag lifecycle
@@ -39,3 +40,30 @@ renderer is used. It cannot sandwich the node between canvas layers,
 and this fixture does not cover native focus, opaque/transparent input,
 hidden tags, or a public raw-element callback. The authored host probe
 therefore adds no upstream registration credit.
+
+## Public tag constructor
+
+Pinned Flutter's five `HtmlElementView.fromTagName` originals cover
+the default visible tag, invisible tag, raw DOM callback, opaque
+default input, and transparent input. Incular's public browser
+constructor reserves the same constrained space and gives the host
+the tag, visibility and input policy. Its creation callback receives
+the actual element before insertion, and its ID callback runs once.
+
+The live Chromium control retains a centered 200 × 100 DIV while
+resizing to 100 × 50, removes it, then allocates an invisible SCRIPT
+and a visible TABLE with transparent input. The raw callback mutates
+an attribute on each detached element, which is read back from the
+same inserted node. The SCRIPT stays connected with no visible size.
+The TABLE retains its browser-default table display; no forced generic
+block mode is applied. The fixture issues real mouse events over an
+underlying green tap target: default opaque keeps the count at zero,
+while transparent reaches the widget once.
+
+The app-facing callback and these two hit outcomes pair. The tag
+construction rows remain differences because Incular uses its own
+typed browser host request, not Flutter's visible/invisible factory
+registry names or encoded parameter map. Above-canvas placement is
+still not full layer interleaving; registry-backed factories, view IDs
+across arbitrary tree moves, and accessibility are not established by
+this fixture.

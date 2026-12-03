@@ -16,6 +16,8 @@ mod clipboard;
 #[cfg(target_arch = "wasm32")]
 mod dom_views;
 #[cfg(target_arch = "wasm32")]
+mod html_element_view;
+#[cfg(target_arch = "wasm32")]
 mod environment;
 mod fonts;
 mod history;
@@ -30,6 +32,8 @@ mod text_input;
 
 pub use fonts::{FALLBACK_FONT_FILES, FontFallback, fallback_font_file, set_font_fallback};
 pub use history::{BrowserRouteInformationProvider, UrlStrategy};
+#[cfg(target_arch = "wasm32")]
+pub use html_element_view::HtmlElementView;
 
 /// DOM event dispatched on `window` on the animation frame after the
 /// first browser render settles. The name is compatible with Flutter

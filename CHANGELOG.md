@@ -31,6 +31,9 @@ a version and date when publishing.
 - The browser host dispatches Flutter-compatible `flutter-first-frame`
   once, after the first settled primary canvas render.
 
+- The browser exposes `HtmlElementView::from_tag_name`, with detached
+  creation callbacks, invisible tags, and transparent hit testing.
+
 - FileImage can resolve through a scoped custom decoder without populating
   the shared provider cache. Empty files report an error before decoding.
 

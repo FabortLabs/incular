@@ -10,15 +10,26 @@ spec.loader.exec_module(frame)
 
 frame.PAGE = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 <script type="module">
-import init, {start_html_view_fixture, resize_html_view, remove_html_view, creation_callbacks}
+import init, {start_html_view_fixture, set_html_view_mode, creation_callbacks, connected_at_creation, tap_count}
   from "./app.js";
 await init();
 start_html_view_fixture();
-window.fixture = {resize_html_view, remove_html_view, creation_callbacks};
+window.fixture = {set_html_view_mode, creation_callbacks, connected_at_creation, tap_count};
 </script></body></html>"""
 
 SELECTOR = "'[data-incular-platform-view]'"
 GET = f"document.querySelector({SELECTOR})"
+
+
+def click_center(browser, session):
+    x, y = frame.evaluate(browser, session, "[innerWidth / 2, innerHeight / 2]")
+    for kind, buttons in (("mousePressed", 1), ("mouseReleased", 0)):
+        browser.call(
+            "Input.dispatchMouseEvent",
+            {"type": kind, "x": x, "y": y, "buttons": buttons, "button": "left", "clickCount": 1},
+            session=session,
+        )
+    frame.animation_turns(browser, session, 4)
 
 
 def check(browser, url):
@@ -41,13 +52,17 @@ def check(browser, url):
         frame.wait_for(browser, session, f"!!{GET} && window.fixture.creation_callbacks() === 1")
         frame.evaluate(browser, session, f"window.saved = {GET}")
         assert frame.evaluate(browser, session, "window.saved.tagName") == "DIV"
+        assert frame.evaluate(browser, session, "window.saved.dataset.fixtureCreated") == "DIV"
+        assert frame.evaluate(browser, session, "window.fixture.connected_at_creation()") is False
         assert frame.evaluate(browser, session, f"document.querySelectorAll({SELECTOR}).length") == 1
         frame.wait_for(
             browser, session,
             f"{GET}.getBoundingClientRect().width === 200 && {GET}.getBoundingClientRect().height === 100",
         )
 
-        assert frame.evaluate(browser, session, "window.saved.dataset.incularPlatformView !== ''")
+        first_id = int(frame.evaluate(browser, session, "window.saved.dataset.incularPlatformView"))
+        assert first_id >= 0
+        assert frame.evaluate(browser, session, "window.fixture.tap_count()") == 0
         assert frame.evaluate(
             browser, session,
             "window.saved.getBoundingClientRect().x === (innerWidth - 200) / 2 && "
@@ -57,7 +72,10 @@ def check(browser, url):
             browser, session, "document.elementFromPoint(innerWidth / 2, innerHeight / 2) === window.saved"
         )
 
-        frame.evaluate(browser, session, "window.fixture.resize_html_view()")
+        click_center(browser, session)
+        assert frame.evaluate(browser, session, "window.fixture.tap_count()") == 0
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(1)")
         frame.wait_for(
             browser, session,
             f"{GET}.getBoundingClientRect().width === 100 && {GET}.getBoundingClientRect().height === 50",
@@ -65,11 +83,41 @@ def check(browser, url):
         assert frame.evaluate(browser, session, f"{GET} === window.saved")
         assert frame.evaluate(browser, session, "window.fixture.creation_callbacks()") == 1
 
-        frame.evaluate(browser, session, "window.fixture.remove_html_view()")
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(2)")
         frame.wait_for(browser, session, f"!{GET} && !window.saved.isConnected")
         assert frame.evaluate(browser, session, "window.fixture.creation_callbacks()") == 1
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(3)")
+        frame.wait_for(
+            browser, session,
+            f"{GET}?.tagName === 'SCRIPT' && window.fixture.creation_callbacks() === 2",
+        )
+        assert int(frame.evaluate(browser, session, f"{GET}.dataset.incularPlatformView")) == first_id + 1
+        assert frame.evaluate(browser, session, f"{GET}.dataset.fixtureCreated") == "SCRIPT"
+        assert frame.evaluate(browser, session, f"{GET}.getBoundingClientRect().width") == 0
+        frame.evaluate(browser, session, f"window.hiddenNode = {GET}")
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(4)")
+        frame.wait_for(
+            browser, session,
+            f"{GET}?.tagName === 'TABLE' && !window.hiddenNode.isConnected "
+            "&& window.fixture.creation_callbacks() === 3",
+        )
+        assert int(frame.evaluate(browser, session, f"{GET}.dataset.incularPlatformView")) == first_id + 2
+        assert frame.evaluate(browser, session, f"{GET}.dataset.fixtureCreated") == "TABLE"
+        assert frame.evaluate(browser, session, f"getComputedStyle({GET}).display") == "table"
+        assert frame.evaluate(
+            browser, session,
+            "document.elementFromPoint(innerWidth / 2, innerHeight / 2).tagName === 'CANVAS'",
+        )
+        assert frame.evaluate(browser, session, f"document.querySelectorAll({SELECTOR}).length") == 1
+        assert frame.evaluate(browser, session, "window.fixture.connected_at_creation()") is False
+        click_center(browser, session)
+        frame.wait_for(browser, session, "window.fixture.tap_count() === 1")
+
+        frame.evaluate(browser, session, "window.fixture.set_html_view_mode(5)")
+        frame.wait_for(browser, session, f"!{GET}")
         assert frame.evaluate(browser, session, "window.__smoke.errors") == []
-        print("DIV mounted, resized without recreation, and detached; one creation callback.")
+        print("DIV retained on resize, SCRIPT hidden, TABLE transparent, and all callbacks detached.")
     finally:
         browser.call("Target.closeTarget", {"targetId": target})
 
