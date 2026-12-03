@@ -314,3 +314,27 @@ by more than one decreased from 2,857 to 1,497 out of 480,000.
 The rotation count is unchanged at 2,300. Both originals are still
 partial. The authored reference, four mounted Vulkan tests, and four
 focused effect shader controls passed.
+
+### Separating matrix sampling from differences already in the source
+
+The two unchanged originals were replayed again. Flutter's automated
+golden binding removes the debug banner's shadow blur but keeps its
+ink. The native fixture had instead supplied a blurred shadow and
+replaced the banner's complete text style. It now preserves the
+default style except for the test font family and removes only the
+fixture's shadow blur. Production rendering is unchanged.
+
+On the same branch the corrected fixture reduces visible differences
+above one premultiplied 8-bit level from 1,500 to 1,215 for the scale
+and from 2,311 to 1,721 for the rotation. The two exact-pixel totals
+are now 478,278 and 478,201 out of 480,000. These are better fixture
+comparisons, not a change to matrix sampling and not exact matches.
+
+Set `INCULAR_MATRIX_CAPTURE_SOURCE=1` on the replay command to also
+capture the unfiltered widget through each renderer. The script
+still executes the two unchanged original registrations separately.
+The unfiltered source already has 1,354 different samples, including
+the header glyph edge rows, the center glyph edge rows, and circle
+antialiasing. This separates them from any changes introduced by the
+image-filter sampling itself. All four focused wgpu checks passed;
+the original capture rows remain partial.

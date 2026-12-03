@@ -6,7 +6,10 @@ from pathlib import Path
 from PIL import Image
 
 root = Path(sys.argv[1])
-for suffix in ("", "_offset"):
+suffixes = ["", "_offset"]
+if (root / "test" / "image_filter_matrix_source.png").is_file():
+    suffixes.append("_source")
+for suffix in suffixes:
     expected = Image.open(root / "test" / f"image_filter_matrix{suffix}.png").convert("RGBA")
     actual = Image.frombytes(
         "RGBA", expected.size, (root / f"incular_matrix{suffix}.rgba").read_bytes()

@@ -6,7 +6,7 @@ use incular_config::{Alignment, Constraints, TextDirection};
 use incular_core::{Color, Offset, Size, Transform as Affine, time::Instant};
 use incular_rendering::ImageFilter;
 use incular_text::{TextStyle, register_application_font_as};
-use incular_wgpu::WgpuRenderer;
+use incular_wgpu::{CapturedFrame, WgpuRenderer};
 use incular_widgets::{
     Align, Banner, BannerLocation, BoxDecoration, BoxShape, Center, ColoredBox, Column,
     DecoratedBox, Directionality, Expanded, ImageFiltered, Padding, RepaintBoundary, SizedBox,
@@ -45,17 +45,31 @@ fn page(family: &str) -> Widget {
             ),
         )),
     ]);
-    let banner_style = TextStyle::new()
-        .font_family(family)
-        .font_size(12.)
-        .color(Color::WHITE);
+    let banner = Banner::new("DEBUG", BannerLocation::TopEnd);
+    // Flutter's app uses the default checked-mode banner. Only replace
+    // the font family so the native capture uses the same test face.
+    let banner_style = banner.text_style_value().clone().font_family(family);
+    // Automated Flutter tests remove BoxShadow's mask filter, not its ink.
+    // This matches the golden fixture without changing the production banner.
+    let mut shadow = banner.shadow_value();
+    shadow.blur_radius = 0.;
     Directionality::new(
         TextDirection::Ltr,
-        Banner::new("DEBUG", BannerLocation::TopEnd)
-            .text_style(banner_style)
-            .child(column),
+        banner.text_style(banner_style).shadow(shadow).child(column),
     )
     .into()
+}
+
+fn capture_page(renderer: &mut WgpuRenderer, root: Widget) -> CapturedFrame {
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(RepaintBoundary::new(root).into()).unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.))).unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    let _ = tree.paint();
+    let scene = tree.record_repaint_boundary_for_image(boundary, 1.).unwrap();
+    let frame = renderer.capture_layer_image(&scene).unwrap();
+    assert_eq!((frame.width, frame.height), (800, 600));
+    frame
 }
 
 #[test]
@@ -72,6 +86,11 @@ fn capture_original_matrix_filter_scenes_for_pixel_comparison() {
         .unwrap();
     let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
 
+    if std::env::var_os("INCULAR_MATRIX_CAPTURE_SOURCE").is_some() {
+        let frame = capture_page(&mut renderer, page(family));
+        std::fs::write(directory.join("incular_matrix_source.rgba"), &frame.rgba8).unwrap();
+    }
+
     for rotated in [false, true] {
         let matrix = if rotated {
             Affine::rotation(std::f32::consts::PI / 18.)
@@ -87,17 +106,7 @@ fn capture_original_matrix_filter_scenes_for_pixel_comparison() {
             filtered
         };
 
-        let mut tree = WidgetTree::new();
-        let boundary = tree.mount(RepaintBoundary::new(scene).into()).unwrap();
-        tree.layout(Constraints::tight(Size::new(800., 600.)))
-            .unwrap();
-        tree.update_compositor(Instant::now()).unwrap();
-        let _ = tree.paint();
-        let scene = tree
-            .record_repaint_boundary_for_image(boundary, 1.)
-            .unwrap();
-        let frame = renderer.capture_layer_image(&scene).unwrap();
-        assert_eq!((frame.width, frame.height), (800, 600));
+        let frame = capture_page(&mut renderer, scene);
         let suffix = if rotated { "_offset" } else { "" };
         std::fs::write(
             directory.join(format!("incular_matrix{suffix}.rgba")),
