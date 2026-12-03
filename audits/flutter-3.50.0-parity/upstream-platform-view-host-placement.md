@@ -136,3 +136,17 @@ does not reset ID 7's offset cache. Closing ID 7 suppresses subsequent
 moves without affecting ID 8. Hybrid views reject texture offsets and
 dispose with the correct explicit flag. Twelve focused native transport
 tests passed. This compares the boundary, not real Android view painting.
+
+## Acknowledged Android texture size
+
+The unchanged :300 resize original and the authored Android channel
+probe both passed. The probe requests 500 × 500 on view ID 1, but its
+host acknowledges 499.5 × 480.25. Both adapters return the acknowledged
+size without modifying the first view or sharing its texture ID.
+
+The native adapter checks the real StandardMethodCodec request and
+reply, rejects malformed dimensions, and does not resize a hybrid,
+uncreated or disposed view. Fourteen focused native transport tests
+passed. This exposes the size available from the host, not a claim
+about rendering the old texture during an asynchronous resize.
+The authored probe adds no registration credit.

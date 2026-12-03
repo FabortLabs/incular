@@ -24,6 +24,7 @@ struct Messenger {
     allow_texture_layer_mode: bool,
     reply: Option<MessageValue>,
     missing: bool,
+    resize_reply: Option<MessageValue>,
     unregistered: Option<&'static str>,
 }
 
@@ -35,6 +36,7 @@ impl Default for Messenger {
             allow_texture_layer_mode: true,
             reply: None,
             missing: false,
+            resize_reply: None,
             unregistered: None,
         }
     }
@@ -73,6 +75,28 @@ impl FlutterPlatformMessenger for &mut Messenger {
                 "offset before creation or after disposal"
             ),
             "dispose" => assert!(self.installed.remove(id), "disposing an unknown view"),
+            "resize" => {
+                assert!(
+                    self.installed.contains(id),
+                    "resize before creation or after disposal"
+                );
+                let reply = self.resize_reply.clone().unwrap_or_else(|| {
+                    MessageValue::Map(vec![
+                        (
+                            MessageValue::String("width".into()),
+                            get(map, "width").unwrap().clone(),
+                        ),
+                        (
+                            MessageValue::String("height".into()),
+                            get(map, "height").unwrap().clone(),
+                        ),
+                    ])
+                });
+                self.calls.push((channel, call));
+                return Ok(Some(
+                    StandardMethodCodec::encode_success_envelope(&reply).unwrap(),
+                ));
+            }
             "create" => {}
             method => panic!("unexpected method {method}"),
         }
@@ -471,4 +495,91 @@ fn hybrid_view_disposal_uses_hybrid_flag_without_sending_an_offset() {
         Some(&MessageValue::Bool(true))
     );
     assert!(host.installed.is_empty());
+}
+
+#[test]
+fn requested_resize_and_acknowledged_texture_size_can_differ() {
+    use AndroidViewCreationMode::{Hybrid, TextureOrVirtualDisplay};
+    let mut host = Messenger {
+        resize_reply: Some(MessageValue::Map(vec![
+            (
+                MessageValue::String("width".into()),
+                MessageValue::Float(499.5),
+            ),
+            (
+                MessageValue::String("height".into()),
+                MessageValue::Float(480.25),
+            ),
+        ])),
+        ..Messenger::default()
+    };
+    let mut view = FlutterAndroidViewCreation::new(&mut host);
+    let id = PlatformViewId(1);
+    let other = PlatformViewId(0);
+    let requested = Size::new(500., 500.);
+    assert_eq!(run(view.resize(id, requested)).unwrap(), None);
+    run(view.create(
+        TextureOrVirtualDisplay,
+        request(id.0, 200., 300., TextDirection::Rtl),
+    ))
+    .unwrap();
+    run(view.create(Hybrid, request(other.0, 100., 100., TextDirection::Ltr))).unwrap();
+    assert!(matches!(
+        run(view.resize(other, requested)),
+        Err(AndroidViewCreationError::HybridResize)
+    ));
+    assert_eq!(
+        run(view.resize(id, requested)).unwrap(),
+        Some(Size::new(499.5, 480.25))
+    );
+    assert!(run(view.dispose(id)).unwrap());
+    assert_eq!(run(view.resize(id, requested)).unwrap(), None);
+    assert_eq!(host.installed, BTreeSet::from([0]));
+    let (channel, call) = &host.calls[2];
+    assert_eq!(*channel, "flutter/platform_views");
+    assert_eq!(call.method, "resize");
+    assert_eq!(get(&call.arguments, "id"), Some(&MessageValue::Int(1)));
+    assert_eq!(
+        get(&call.arguments, "width"),
+        Some(&MessageValue::Float(500.))
+    );
+    assert_eq!(
+        get(&call.arguments, "height"),
+        Some(&MessageValue::Float(500.))
+    );
+    assert_eq!(host.calls.len(), 4);
+}
+
+#[test]
+fn malformed_resize_reply_cannot_publish_an_invalid_logical_size() {
+    use AndroidViewCreationMode::TextureOrVirtualDisplay;
+    let mut host = Messenger {
+        resize_reply: Some(MessageValue::Map(vec![
+            (
+                MessageValue::String("width".into()),
+                MessageValue::Float(f64::INFINITY),
+            ),
+            (
+                MessageValue::String("height".into()),
+                MessageValue::Float(32.),
+            ),
+        ])),
+        ..Messenger::default()
+    };
+    let mut view = FlutterAndroidViewCreation::new(&mut host);
+    let id = PlatformViewId(1);
+    run(view.create(
+        TextureOrVirtualDisplay,
+        request(id.0, 20., 20., TextDirection::Ltr),
+    ))
+    .unwrap();
+    assert!(matches!(
+        run(view.resize(id, Size::ZERO)),
+        Err(AndroidViewCreationError::InvalidSize)
+    ));
+    assert!(matches!(
+        run(view.resize(id, Size::new(500., 500.))),
+        Err(AndroidViewCreationError::InvalidResizeReply)
+    ));
+    assert_eq!(host.calls.len(), 2);
 }

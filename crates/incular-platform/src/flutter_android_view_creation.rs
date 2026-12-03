@@ -72,7 +72,7 @@ pub enum AndroidViewCreationError<E> {
     #[error("Android view ID {0} does not fit the signed platform channel")]
     IdOutOfRange(u64),
     /// The caller must lay out a texture-capable view before creating it.
-    #[error("Android texture creation needs a positive finite size")]
+    #[error("Android texture geometry needs a positive finite size")]
     InvalidSize,
     /// Window coordinates must be finite.
     #[error("Android view position must be finite")]
@@ -83,6 +83,12 @@ pub enum AndroidViewCreationError<E> {
     /// The host composes this view in its own hierarchy.
     #[error("Android hybrid views do not support texture offsets")]
     HybridOffset,
+    /// A hybrid view does not have a resizable texture.
+    #[error("Android hybrid views do not support texture resizing")]
+    HybridResize,
+    /// The reply did not contain a recognized logical texture size.
+    #[error("Android resize reply must contain finite non-negative width and height")]
+    InvalidResizeReply,
     /// The messenger rejected the call.
     #[error("Android view transport failed: {0}")]
     Transport(E),
@@ -143,12 +149,7 @@ impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
         match mode {
             AndroidViewCreationMode::Hybrid => args.push(("hybrid", MessageValue::Bool(true))),
             _ => {
-                let Some(size) = request.size.filter(|size| {
-                    size.width.is_finite()
-                        && size.width > 0.
-                        && size.height.is_finite()
-                        && size.height > 0.
-                }) else {
+                let Some(size) = request.size.filter(nonempty_size) else {
                     return Err(AndroidViewCreationError::InvalidSize);
                 };
                 args.push(("width", MessageValue::Float(f64::from(size.width))));
@@ -224,6 +225,42 @@ impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
         )
         .await?;
         Ok(true)
+    }
+
+    /// Requests a texture resize and returns the actual logical size from
+    /// the host, which may differ from the requested size. Unknown and
+    /// disposed views return None and do not send a resize request.
+    ///
+    /// # Errors
+    /// Reports invalid dimensions, hybrid composition, a malformed resize
+    /// reply, or a transport failure. This operation never creates a view.
+    pub async fn resize(
+        &mut self,
+        id: PlatformViewId,
+        requested: Size,
+    ) -> Result<Option<Size>, AndroidViewCreationError<M::Error>> {
+        let Some(view) = self.created.get(&id) else {
+            return Ok(None);
+        };
+        if view.composition.requires_view_composition() {
+            return Err(AndroidViewCreationError::HybridResize);
+        }
+        if !nonempty_size(&requested) {
+            return Err(AndroidViewCreationError::InvalidSize);
+        }
+        let reply = self
+            .invoke(
+                "resize",
+                [
+                    ("id", MessageValue::Int(Self::wire_id(id)?)),
+                    ("width", MessageValue::Float(f64::from(requested.width))),
+                    ("height", MessageValue::Float(f64::from(requested.height))),
+                ],
+            )
+            .await?;
+        decode_resize_size(reply)
+            .map(Some)
+            .ok_or(AndroidViewCreationError::InvalidResizeReply)
     }
 
     /// Releases a created view with the correct composition flag. A view
@@ -319,4 +356,37 @@ impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
         .await
         .map(Some)
     }
+}
+
+fn nonempty_size(size: &Size) -> bool {
+    size.width.is_finite() && size.width > 0. && size.height.is_finite() && size.height > 0.
+}
+
+fn decode_resize_size(reply: MessageValue) -> Option<Size> {
+    let MessageValue::Map(fields) = reply else {
+        return None;
+    };
+    let mut width = None;
+    let mut height = None;
+    for (key, value) in fields {
+        let MessageValue::String(key) = key else {
+            continue;
+        };
+        let slot = match key.as_str() {
+            "width" => &mut width,
+            "height" => &mut height,
+            _ => continue,
+        };
+        let MessageValue::Float(dimension) = value else {
+            return None;
+        };
+        if !dimension.is_finite()
+            || dimension < 0.
+            || dimension > f64::from(f32::MAX)
+            || slot.replace(dimension as f32).is_some()
+        {
+            return None;
+        }
+    }
+    Size::maybe_new(width?, height?)
 }
