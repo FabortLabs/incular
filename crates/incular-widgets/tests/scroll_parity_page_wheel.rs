@@ -172,3 +172,35 @@ fn list_wheel_centres_narrow_children_on_the_cross_axis() {
         .expect("the wheel materializes at least one child");
     assert_eq!(child.untransformed_rect.origin.x, 250.0);
 }
+
+#[test]
+fn generic_page_release_reads_the_mounted_position_geometry() {
+    use incular_scroll::{FlingSimulationKind, ScrollPhysics};
+
+    for (fraction, offset, target) in [(0.75, 35., 75.), (1.25, 60., 137.5)] {
+        let page = PageController::new().with_viewport_fraction(fraction);
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            Directionality::new(
+                TextDirection::Ltr,
+                PageView::new(numbered(6))
+                    .controller(page.clone())
+                    .page_snapping(false),
+            )
+            .into(),
+        )
+        .unwrap();
+        let bounds = Constraints::tight(Size::new(100., 100.));
+        tree.layout(bounds).unwrap();
+        assert!(page.jump_to(offset));
+        tree.layout(bounds).unwrap();
+        let metrics = page.metrics();
+        assert_eq!(metrics.pixels, offset);
+        assert_eq!(metrics.viewport_dimension, 100.);
+        assert_eq!(metrics.page_viewport_fraction, Some(fraction));
+        let release = ScrollPhysics::PAGE.release_for_metrics(metrics, 300.).unwrap();
+        assert_eq!(release.kind(), FlingSimulationKind::Spring);
+        assert_eq!(release.final_x(), target);
+        tree.verify_invariants().unwrap();
+    }
+}

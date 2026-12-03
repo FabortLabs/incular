@@ -143,3 +143,20 @@ showing a partially clipped row moves both implementations from
 35 px to 0 with a clamping receiver, but leaves the offset at 35 px
 with a NeverScrollable receiver. These two authored references add
 no upstream registration coverage.
+
+### Page release reads the live viewport fraction and origin
+
+The pinned authored `page_ballistic_live_geometry_test.dart` mounts
+PageViews with fractions 0.75 and 1.25 in a 100 px viewport. A generic
+PageScrollPhysics applied to the live positions snaps from 35 to 75
+and from 60 to 137.5 at velocity 300. The second target includes a
+12.5 px centering origin. A Dart `copyWith()` metrics object is not a
+live page position, and both copies instead target 100.
+
+Native release previously ignored the position fraction and reported
+100 even from a mounted fractional PageView. `release_for_metrics`
+now uses the typed geometry carried by the actual Rust snapshot.
+Explicit fixed-extent page snapping, ordinary snapshots, a fallback
+configured fraction, and custom factories are unchanged. Unlike the
+two Dart runtime types, Rust snapshots explicitly encode whether
+they carry live page geometry. No original registration is added.

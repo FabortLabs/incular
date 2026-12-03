@@ -1077,21 +1077,30 @@ impl ScrollPhysics {
             )
     }
 
-    /// Resolves the release using real viewport dimensions and axis. When
-    /// no custom factory is present this honors the configured snap policy.
+    /// Resolves a release from the position snapshot. Viewport-sized pages
+    /// use the live position fraction when supplied, falling back to the
+    /// configured fraction for ordinary metrics. A custom factory receives
+    /// the original snapshot unchanged.
     #[must_use]
     pub fn release_for_metrics(&self, metrics: crate::ScrollMetrics, velocity: f32) -> Option<FlingSimulation> {
         if let Some(factory) = self.ballistic_factory {
             return (factory.0)(metrics, velocity);
         }
-        self.with_device_pixel_ratio(metrics.device_pixel_ratio)
-            .release_simulation(
-                metrics.pixels,
-                velocity,
-                metrics.min_scroll_extent,
-                metrics.max_scroll_extent,
-                metrics.viewport_dimension,
-            )
+        let mut physics = self.with_device_pixel_ratio(metrics.device_pixel_ratio);
+        if let SnapPhysics::PageViewport = physics.snap
+            && let Some(fraction) = metrics.page_viewport_fraction
+            && fraction.is_finite()
+            && fraction > 0.
+        {
+            physics = physics.with_page_geometry(fraction);
+        }
+        physics.release_simulation(
+            metrics.pixels,
+            velocity,
+            metrics.min_scroll_extent,
+            metrics.max_scroll_extent,
+            metrics.viewport_dimension,
+        )
     }
 
     /// Flutter `ScrollPhysics.createBallisticSimulation` for a scroll at

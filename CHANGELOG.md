@@ -19,6 +19,9 @@ a version and date when publishing.
   on an outer clamping or bouncing policy. `allows_user_scrolling` exposes
   the local switch separately from inherited offset acceptance.
 
+- Viewport-sized page release honors the mounted position's page fraction
+  and centering origin, even if the physics has different fallback geometry.
+
 - **Breaking (`widgets`):** `StateSetter::try_set_state` now returns
   `StateSetterError`. Replace matches for `StateSetterUnmounted` with
   `StateSetterError::Unmounted`. Debug builds report `DuringBuild` when

@@ -83,3 +83,45 @@ fn scrollability_wrappers_inherit_page_release_but_own_implicit_policy() {
         }
     }
 }
+
+#[test]
+fn page_release_uses_live_metrics_fraction_before_the_policy_default() {
+    let generic = ScrollPhysics::PAGE;
+    let stale_geometry = ScrollPhysics::PAGE.with_page_viewport_fraction(0.5);
+    for (fraction, pixels, target) in [(0.75, 35., 75.), (1.25, 60., 137.5)] {
+        let mut live = position(pixels);
+        live.page_viewport_fraction = Some(fraction);
+        for policy in [
+            generic,
+            stale_geometry,
+            ScrollPhysics::ALWAYS_SCROLLABLE.apply_to(generic),
+        ] {
+            let release = policy.release_for_metrics(live, 300.).unwrap();
+            assert_eq!(release.kind(), FlingSimulationKind::Spring);
+            assert_eq!(release.final_x(), target);
+        }
+        let fixed = ScrollPhysics::CLAMPING.page_snapping(65.);
+        assert_eq!(
+            fixed.release_for_metrics(live, 300.).unwrap().final_x(),
+            65.
+        );
+        let ordinary = ScrollPhysics::PAGE
+            .release_for_metrics(position(pixels), 300.)
+            .unwrap();
+        assert_eq!(ordinary.final_x(), 100.);
+    }
+    // Callers without live page geometry keep the configured fraction.
+    let fallback = stale_geometry
+        .release_for_metrics(position(35.), 300.)
+        .unwrap();
+    assert_eq!(fallback.final_x(), 50.);
+    let mut invalid = position(35.);
+    invalid.page_viewport_fraction = Some(f32::NAN);
+    assert_eq!(
+        stale_geometry
+            .release_for_metrics(invalid, 300.)
+            .unwrap()
+            .final_x(),
+        50.
+    );
+}
