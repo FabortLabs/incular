@@ -816,6 +816,32 @@ pub(crate) fn append_image(
         && filter.as_ref().map(|filter| filter.params) == filter_params
     {
         instances.push(instance);
+    } else if let [
+        ..,
+        DrawBatch::Images {
+            image: old_image,
+            sampling: old_sampling,
+            clip: old_clip,
+            instances,
+            filter,
+        },
+        DrawBatch::Glyphs { bounds, .. },
+    ] = batches.as_mut_slice()
+        && *old_image == image
+        && *old_sampling == sampling
+        && *old_clip == clip
+        && filter.as_ref().map(|filter| filter.params) == filter_params
+        // A row's icon (one shared image) followed by its label: as for
+        // `append_rectangle`, an icon no earlier label touches joins the
+        // icon batch ahead of that label. Antialiased image edges reach a
+        // pixel past the quad; the pad clears that and glyph filtering.
+        && !bounds_within(
+            quad_bounds(instance.rect, instance.affine, instance.translation),
+            *bounds,
+            3.,
+        )
+    {
+        instances.push(instance);
     } else {
         let filter = if let Some(params) = filter_params {
             let Some(binding) = make_binding(params) else {
