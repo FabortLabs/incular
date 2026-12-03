@@ -19,3 +19,23 @@ wrapper hierarchy. The painter error case is partial as well. Incular reports
 the actual number of unclosed saves separately from a restore without a save
 and tests that subsequent recordings work, but it does not attach Flutter's
 BoxPainter diagnostics subtree.
+
+## Focus when a shadow moves from foreground to background
+
+The pinned authored `container_decoration_focus_retention_test.dart`
+focuses a real editable child by tap, selects offsets 1–3 in
+`draft`, and moves one shadowed decoration across the text three
+times. Explicit 4 px padding keeps the child layout unchanged.
+Flutter retains the editor element and render object, the selected
+range, and the open keyboard connection. Backspace still edits the
+selection to `dft`.
+
+Before the fix Incular replaced the keyed editor on the first move:
+the full background painter wrapped the child in a different subtree.
+The background now shares the foreground's retained decoratable box
+and keeps the painter in its own slot. The test verifies the same
+editor and geometry, a single fill on the correct side of the glyph
+run, the same text-input client without reconnecting, and a real
+Backspace. Forty-seven focused native checks and five required
+WGPU Vulkan readbacks passed, including pinned shadow and clip
+pixel fixtures. This authored case adds no upstream registration credit.

@@ -382,10 +382,13 @@ impl Container {
                         .as_ref()
                         .is_some_and(|source| source.directional_border.is_some()) =>
             {
-                current = crate::painting_effects::decorated(
+                // Use the same retained content slot as the foreground
+                // painter, so changing paint order cannot replace the child.
+                current = crate::painting_effects::decorated_box(
                     logical_paint.unwrap_or(box_),
                     DecorationPosition::Background,
-                    current,
+                    None,
+                    Some(current),
                 );
             }
             Some(Decoration::Box(box_)) => {
