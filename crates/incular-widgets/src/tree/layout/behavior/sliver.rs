@@ -38,6 +38,7 @@ struct PublishedViewportAttempt {
     size: Size,
     viewport_extent: f32,
     content_extent: f32,
+    open_leading_extent: bool,
     open_trailing_extent: bool,
     layout: crate::scrolling::SliverViewportLayout,
 }
@@ -94,6 +95,7 @@ impl WidgetTree {
         layout: crate::scrolling::SliverViewportLayout,
     ) -> crate::scrolling::SliverViewportLayout {
         let content = layout.geometry.scroll_extent.max(0.);
+        let open_leading_extent = config.delegate.has_open_leading_extent();
         let open_trailing_extent = config.delegate.has_open_trailing_extent();
         self.publish_scroll_extents(
             viewport_element,
@@ -106,6 +108,8 @@ impl WidgetTree {
                 config.physics,
             )
             .with_leading(layout.leading_extent)
+            .with_trailing(content)
+            .with_open_leading_extent(open_leading_extent)
             .with_open_trailing_extent(open_trailing_extent)
             .with_position_handoff(position_handoff),
         );
@@ -114,6 +118,7 @@ impl WidgetTree {
                 size,
                 viewport_extent: viewport,
                 content_extent: content,
+                open_leading_extent,
                 open_trailing_extent,
                 layout: layout.clone(),
             });
@@ -787,6 +792,8 @@ impl WidgetTree {
                             config.physics,
                         )
                         .with_leading(snapshot.layout.leading_extent)
+                        .with_trailing(snapshot.content_extent)
+                        .with_open_leading_extent(snapshot.open_leading_extent)
                         .with_open_trailing_extent(snapshot.open_trailing_extent),
                     );
                     let _ = self.measure_sliver_children(id, config, &snapshot.layout, false)?;

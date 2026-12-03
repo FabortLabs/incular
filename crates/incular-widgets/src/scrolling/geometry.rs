@@ -506,6 +506,8 @@ impl SliverRevealGeometry {
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
+    fn has_open_leading_extent(&self) -> bool { false }
+
     fn has_open_trailing_extent(&self) -> bool { false }
 
     fn sliver_layout_dimensions(&self, _index: usize) -> Option<incular_scroll::SliverLayoutDimensions> {

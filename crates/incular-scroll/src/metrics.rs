@@ -147,7 +147,11 @@ impl ScrollController {
             .unwrap_or((incular_config::Axis::Vertical, false));
         ScrollMetrics {
             pixels: state.offset,
-            min_scroll_extent: state.min_offset,
+            min_scroll_extent: if state.open_leading_extent {
+                f32::NEG_INFINITY
+            } else {
+                state.min_offset
+            },
             max_scroll_extent: if state.open_trailing_extent {
                 f32::INFINITY
             } else {

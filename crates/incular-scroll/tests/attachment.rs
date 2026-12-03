@@ -915,3 +915,36 @@ fn measured_box_handoff_is_silent_and_requires_both_current_nonpage_leases() {
     assert_eq!(next.offset(), 231.);
     assert!(!events.borrow().contains(&ScrollNotificationType::Metrics));
 }
+
+#[test]
+fn an_open_leading_report_preserves_the_measured_forward_range() {
+    let controller = ScrollController::new();
+    let (log, _guard) = notification_log(&controller);
+    let lease = controller.try_attach(owner(1)).unwrap();
+    let estimated_leading = 171_796_070_000.;
+    let open = extents(estimated_leading + 160., 100.)
+        .with_leading(estimated_leading)
+        .with_trailing(160.)
+        .with_open_leading_extent(true);
+
+    lease.update_extents(open).unwrap();
+    assert_eq!(controller.metrics().min_scroll_extent, f32::NEG_INFINITY);
+    assert_eq!(controller.min_offset(), -estimated_leading);
+    assert_eq!(controller.metrics().max_scroll_extent, 60.);
+    log.borrow_mut().clear();
+
+    // The total is unchanged at f32 precision, but the forward edge moved.
+    lease.update_extents(open.with_trailing(180.)).unwrap();
+    assert_eq!(controller.metrics().max_scroll_extent, 80.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+
+    log.borrow_mut().clear();
+    lease.update_extents(open.with_trailing(180.)).unwrap();
+    assert!(log.borrow().is_empty());
+    lease
+        .update_extents(open.with_trailing(180.).with_open_leading_extent(false))
+        .unwrap();
+    assert_eq!(controller.metrics().min_scroll_extent, -estimated_leading);
+    assert_eq!(controller.metrics().max_scroll_extent, 80.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+}

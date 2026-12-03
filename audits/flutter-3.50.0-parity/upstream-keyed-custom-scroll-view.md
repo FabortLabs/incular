@@ -37,3 +37,25 @@ identity. The native counterpart uses a signal instead of Flutter's
 StatefulBuilder setter, without scheduling an explicit widget update.
 Thirty-four focused native tests passed. The authored probe adds no
 registration credit of its own.
+
+## An unknown leading edge before the center
+
+The authored comparison places a nullable fixed-extent list before the
+center of a 100 px viewport. The center box is 160 px tall. Initially
+Flutter reports negative infinity before the scroll origin,
+with a positive maximum of exactly 60 px. At offset −315 the last
+40 px row starts at y=−5 and the now-known minimum is −320 px. The
+positive maximum stays 60 px.
+
+Incular used to report an internal seek estimate of roughly −171.8
+billion px as the minimum. The leading and trailing runs now report
+their unknown ends independently. The forward extent is published
+directly so it isn't lost when the content total is rounded after
+adding a much larger reverse estimate. A native attachment check
+verifies that an independent forward-edge change emits one metrics
+notification even when the floating-point content total doesn't
+change. A scrollbar has no thumb while either edge is unknown, then
+returns when the range is determined. This adds no original
+registration to the ledger.
+
+The pinned probe and 52 focused Rust checks passed.

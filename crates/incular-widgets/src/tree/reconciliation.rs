@@ -4160,6 +4160,7 @@ impl WidgetTree {
             None => {
                 let bare =
                     ViewportMetricsUpdate::new(update.content, update.viewport, update.physics)
+                        .with_open_leading_extent(update.open_leading_extent)
                         .with_open_trailing_extent(update.open_trailing_extent);
                 match controller.try_publish_viewport_metrics(bare) {
                     Ok(()) => {}

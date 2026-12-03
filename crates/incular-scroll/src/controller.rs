@@ -234,6 +234,7 @@ pub(crate) struct ScrollState {
     /// content before its center (Flutter `minScrollExtent`).
     pub(crate) min_offset: f32,
     pub(crate) max_offset: f32,
+    pub(crate) open_leading_extent: bool,
     pub(crate) open_trailing_extent: bool,
     pub(crate) content_extent: f32,
     pub(crate) viewport_extent: f32,

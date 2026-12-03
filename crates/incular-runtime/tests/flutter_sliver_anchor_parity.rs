@@ -99,3 +99,49 @@ fn viewport_center_anchor_fixed_extent_control_has_stable_range() {
         assert_eq!(center.origin.y, 150. - offset);
     }
 }
+
+#[test]
+fn lazy_sliver_before_center_has_its_own_open_leading_range() {
+    use incular_core::{Offset, Rect};
+    use incular_scroll::{ScrollbarStyle, scrollbar_geometry};
+    use incular_widgets::SliverChildBuilderDelegate;
+
+    let scroll = ScrollController::new();
+    let delegate = SliverChildBuilderDelegate::new(|index| {
+        (index < 8).then(|| Widget::from(SizedBox::new()).with_key(index as u64))
+    });
+    let slivers = vec![
+        Box::new(SliverFixedExtentList::delegate(40., delegate)) as Box<dyn Sliver>,
+        Box::new(SliverToBoxAdapter::new(SizedBox::new().height(160.))),
+    ];
+    let view = CustomScrollView::new(slivers)
+        .controller(scroll.clone())
+        .center(1)
+        .cache_extent(20.);
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+    let size = Size::new(200., 100.);
+    let viewport = Constraints::tight(size);
+    let thumb_visible = || scrollbar_geometry(size, &scroll, ScrollbarStyle::default()).visible;
+
+    runtime.run_frame(viewport).unwrap();
+    assert_eq!(scroll.metrics().min_scroll_extent, f32::NEG_INFINITY);
+    assert_eq!(scroll.metrics().max_scroll_extent, 60.);
+    assert_eq!(scroll.offset(), 0.);
+    assert!(!thumb_visible());
+
+    assert!(scroll.jump_to(-315.));
+    runtime.run_frame(viewport).unwrap();
+    assert_eq!(scroll.metrics().min_scroll_extent, -320.);
+    assert_eq!(scroll.metrics().max_scroll_extent, 60.);
+    assert_eq!(scroll.offset(), -315.);
+    assert!(thumb_visible());
+    let tree = runtime.tree();
+    let row = tree.element_with_key(&7_u64.into()).unwrap();
+    assert_eq!(
+        tree.element_bounds(row),
+        Some(Rect::from_origin_size(
+            Offset::new(0., -5.),
+            Size::new(200., 40.)
+        ))
+    );
+}

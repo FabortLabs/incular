@@ -6443,6 +6443,15 @@ impl SliverViewportDelegate for SequenceViewportDelegate {
         }
     }
 
+    fn has_open_leading_extent(&self) -> bool {
+        self.sequence
+            .borrow()
+            .children
+            .iter()
+            .take(self.center.index)
+            .any(|child| child.borrow().has_open_trailing_extent())
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         let sequence = self.sequence.borrow();
         // Every sliver in the forward growth run contributes to the
