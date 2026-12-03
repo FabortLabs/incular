@@ -733,3 +733,89 @@ fn completed_capture_publishes_one_balanced_debug_image_lifetime() {
     assert_eq!(events[0].id, events[1].id);
     assert_eq!(renderer.owned_layer_image_count(), 0);
 }
+
+#[test]
+fn typed_rsuperellipse_updates_elliptical_corners_without_changing_wgpu_coverage() {
+    use incular_rendering::{Annotation, ClipCoverage, FillRule, LayerKind, RSuperellipse};
+    use std::sync::Arc;
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for superellipse readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let area = Rect::from_origin_size(Offset::ZERO, Size::new(40., 30.));
+    let left = RSuperellipse::new(
+        area,
+        [Size::new(16., 12.), Size::ZERO, Size::ZERO, Size::ZERO],
+    );
+    let right = RSuperellipse::new(
+        area,
+        [Size::ZERO, Size::new(16., 12.), Size::ZERO, Size::ZERO],
+    );
+    let coverage = ClipCoverage::AntiAliasWithSaveLayer;
+    let mut actual = LayerTree::new();
+    let mut control = LayerTree::new();
+    let typed_layer = actual.create_clip_rsuperellipse_shape(left, coverage);
+    let path_layer = control.create_clip_path_with_coverage(
+        Arc::new(left.to_path()),
+        FillRule::NonZero,
+        coverage,
+    );
+    let fill = [0, 128, 0, 255];
+    let mut display = DisplayList::new();
+    display.push(PaintCommand::Rect {
+        rect: area,
+        color: Color::rgba(0, 128, 0, 255),
+    });
+    for (tree, clip, annotate) in [(&mut actual, typed_layer, true), (&mut control, path_layer, false)] {
+        let root = tree.create_transform(Transform::IDENTITY);
+        let picture = tree.create_picture(display.clone(), area);
+        let child = if annotate {
+            let annotation = tree.create_annotated_region(Annotation::new("corner"), true, area.size);
+            tree.set_children(annotation, vec![picture]);
+            annotation
+        } else {
+            picture
+        };
+        tree.set_children(clip, vec![child]);
+        tree.set_children(root, vec![clip]);
+        tree.set_root(root);
+    }
+    for (mirror, shape) in [(false, left), (true, right)] {
+        if mirror {
+            assert!(actual.update_clip_rsuperellipse(typed_layer, shape));
+            assert!(control.update_clip_path(
+                path_layer,
+                Arc::new(shape.to_path()),
+                FillRule::NonZero
+            ));
+        }
+        assert!(matches!(actual.layer(typed_layer).unwrap().0,
+            LayerKind::ClipRSuperellipse { shape: current, coverage: ClipCoverage::AntiAliasWithSaveLayer, .. }
+            if *current == shape));
+        let capture = |tree: &mut LayerTree, renderer: &mut WgpuRenderer| {
+            let scene = tree
+                .record_offset_layer_for_image(tree.root().unwrap(), area, 1.)
+                .unwrap();
+            renderer.capture_layer_image(&scene).unwrap()
+        };
+        let typed = capture(&mut actual, &mut renderer);
+        let generic = capture(&mut control, &mut renderer);
+        assert_eq!(
+            typed.rgba8, generic.rgba8,
+            "same wgpu path coverage after typed-layer update"
+        );
+        assert_eq!(pixel(&typed, 1, 1), if mirror { fill } else { [0; 4] });
+        assert_eq!(pixel(&typed, 38, 1), if mirror { [0; 4] } else { fill });
+        assert_eq!(pixel(&typed, 20, 15), fill);
+        let _ = actual.flatten();
+        for x in [1., 38.] {
+            assert_eq!(actual.find_annotation::<&str>(Offset::new(x, 1.)), Some("corner"));
+        }
+        assert_eq!(actual.find_annotation::<&str>(Offset::new(40., 1.)), None);
+    }
+}

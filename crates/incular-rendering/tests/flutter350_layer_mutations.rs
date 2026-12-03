@@ -268,39 +268,39 @@ fn shader_mask_bounds_blend_and_shader_each_reissue_the_scene() {
 
 #[test]
 fn superellipse_clip_shape_and_coverage_each_reissue_the_scene() {
-    use incular_rendering::CornerRadii;
-    let primitive = |rect, radii| {
-        let mut path = Path::builder();
-        path.rounded_superellipse(rect, radii);
-        Arc::new(path.build())
-    };
+    use incular_rendering::{CornerRadii, LayerKind, RSuperellipse};
     let mut scene = Scene::new(|tree| {
-        tree.create_clip_path(
-            primitive(Rect::default(), CornerRadii::ZERO),
-            FillRule::NonZero,
-        )
+        tree.create_clip_rsuperellipse(Rect::default(), CornerRadii::ZERO)
     });
-    let unit_shape = primitive(unit(), CornerRadii::ZERO);
-    let changed = scene
-        .mutate(|tree, stage| tree.update_clip_path(stage, unit_shape.clone(), FillRule::NonZero));
+    let unit_shape = RSuperellipse::circular(unit(), CornerRadii::ZERO);
+    let changed = scene.mutate(|tree, stage| tree.update_clip_rsuperellipse(stage, unit_shape));
+    let retained_path = match scene.tree.layer(scene.layer).unwrap().0 {
+        LayerKind::ClipRSuperellipse { shape, path, .. } if *shape == unit_shape => path.clone(),
+        other => panic!("expected a typed superellipse layer: {other:?}"),
+    };
     assert!(changed.commands().iter().any(|op| matches!(op,
         PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAlias, isolation: None }
-            if path.bounds() == Some(unit()) && path.id() == unit_shape.id()
+            if path.bounds() == Some(unit()) && Arc::ptr_eq(path, &retained_path)
     )));
     let changed = scene.mutate(|tree, stage| {
-        tree.update_clip_path_coverage(stage, ClipCoverage::AntiAliasWithSaveLayer)
+        tree.update_clip_rsuperellipse_coverage(stage, ClipCoverage::AntiAliasWithSaveLayer)
     });
     assert!(changed.commands().iter().any(|op| matches!(op,
         PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer, isolation: Some(pass) }
-            if path.id() == unit_shape.id() && pass.layer == scene.layer
+            if Arc::ptr_eq(path, &retained_path) && pass.layer == scene.layer
     )));
-    let rounded = primitive(unit(), CornerRadii::uniform(0.25));
-    let changed = scene
-        .mutate(|tree, stage| tree.update_clip_path(stage, rounded.clone(), FillRule::NonZero));
+    let rounded = RSuperellipse::new(unit(), [
+        Size::new(0.4, 0.25), Size::new(0.2, 0.1), Size::new(0.1, 0.2), Size::ZERO,
+    ]);
+    let changed = scene.mutate(|tree, stage| tree.update_clip_rsuperellipse(stage, rounded));
     assert!(changed.commands().iter().any(|op| matches!(op,
         PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer, isolation: Some(pass) }
-            if pass.layer == scene.layer && path.id() == rounded.id() && !path.contains(Offset::ZERO, FillRule::NonZero)
+            if pass.layer == scene.layer && !Arc::ptr_eq(path, &retained_path)
+                && !path.contains(Offset::ZERO, FillRule::NonZero)
+                && path.contains(Offset::new(0.5, 0.5), FillRule::NonZero)
     )));
+    assert!(!scene.tree.update_clip_rsuperellipse(scene.layer, rounded));
+
 }
 
 #[test]

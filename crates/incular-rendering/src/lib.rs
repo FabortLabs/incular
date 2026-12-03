@@ -47,7 +47,7 @@ pub use effects::{
     gaussian_kernel_weights, linear_to_srgb, normalize_sigma, premultiplied_shadow_sample,
     srgb_to_linear,
 };
-pub use geometry::{CornerRadii, RRect};
+pub use geometry::{CornerRadii, RRect, RSuperellipse};
 pub use glyphs::{GlyphPosition, GlyphRun};
 pub use gradients::{
     Brush, FilterQuality, GradientId, GradientStop, GradientStops, GradientStopsError,

@@ -323,6 +323,7 @@ impl AnnotationScene {
             LayerKind::ClipRect { .. }
             | LayerKind::ClipRRect { .. }
             | LayerKind::ClipOval { .. }
+            | LayerKind::ClipRSuperellipse { .. }
             | LayerKind::ClipPath { .. } => {
                 let Some(world_to_local) = world_transform.inverse() else {
                     return;
@@ -331,6 +332,10 @@ impl AnnotationScene {
                     LayerKind::ClipRect { rect, .. } => AnnotationClipShape::Rect(*rect),
                     LayerKind::ClipRRect { rrect, .. } => AnnotationClipShape::RRect(*rrect),
                     LayerKind::ClipOval { rect, .. } => AnnotationClipShape::Oval(*rect),
+                    // Flutter searches annotations in the superellipse's
+                    // outer rect, including visually clipped corners.
+                    LayerKind::ClipRSuperellipse { shape, .. } =>
+                        AnnotationClipShape::Rect(shape.rect),
                     LayerKind::ClipPath {
                         path, fill_rule, ..
                     } => AnnotationClipShape::Path(path.clone(), *fill_rule),

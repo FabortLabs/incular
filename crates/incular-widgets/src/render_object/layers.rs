@@ -2,7 +2,7 @@ use incular_config::{Axis, Clip};
 use incular_core::{Color, Offset, Rect, Size, Transform as CoreTransform};
 use incular_rendering::{
     Brush, CornerRadii, DisplayList, DropShadowEffect, FillRule, FollowerLayer, GaussianBlur,
-    LayerClipGeometry, LayerId, LayerTree, Path, RRect,
+    LayerClipGeometry, LayerId, LayerTree, Path, RRect, RSuperellipse,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -2001,6 +2001,7 @@ enum ClipGeometry {
     Rect(Rect),
     RRect(RRect),
     Oval(Rect),
+    RSuperellipse(RSuperellipse),
     Path(Arc<Path>),
 }
 
@@ -2020,6 +2021,7 @@ impl ClipGeometry {
                 let y = (point.y - rect.origin.y - rect.size.height * 0.5) / rect.size.height;
                 (x * x + y * y).partial_cmp(&0.25) != Some(std::cmp::Ordering::Greater)
             }
+            Self::RSuperellipse(shape) => shape.contains(point),
             Self::Path(path) => path.contains(point, FillRule::NonZero),
         }
     }
@@ -2076,6 +2078,7 @@ fn clip_geometry(kind: &RenderKind, size: Size) -> Option<ClipGeometry> {
                 Some(ClipShape::Rect(rect)) => ClipGeometry::Rect(rect),
                 Some(ClipShape::RRect(rrect)) => ClipGeometry::RRect(rrect),
                 Some(ClipShape::Oval(rect)) => ClipGeometry::Oval(rect),
+                Some(ClipShape::RSuperellipse(shape)) => ClipGeometry::RSuperellipse(shape),
                 Some(ClipShape::Path(path)) => ClipGeometry::Path(path),
             }
         }
@@ -2094,6 +2097,9 @@ fn apply_clip_geometry(compositor: &mut LayerTree, clip: LayerId, geometry: &Cli
         }
         ClipGeometry::Oval(rect) => {
             compositor.update_clip_oval(clip, *rect);
+        }
+        ClipGeometry::RSuperellipse(shape) => {
+            compositor.update_clip_rsuperellipse(clip, *shape);
         }
         ClipGeometry::Path(path) => {
             compositor.update_clip_path(clip, path.clone(), FillRule::NonZero);
@@ -2396,6 +2402,7 @@ impl RenderLayers {
                     ClipGeometry::Rect(rect) => LayerClipGeometry::Rect(*rect),
                     ClipGeometry::RRect(rrect) => LayerClipGeometry::RRect(*rrect),
                     ClipGeometry::Oval(rect) => LayerClipGeometry::Oval(*rect),
+                    ClipGeometry::RSuperellipse(shape) => LayerClipGeometry::RSuperellipse(*shape),
                     ClipGeometry::Path(path) => LayerClipGeometry::Path(path.clone()),
                 };
                 compositor.update_clip_geometry(*clip, geometry, shape_clip_coverage(*clip_behavior));

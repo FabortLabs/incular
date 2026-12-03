@@ -2,7 +2,7 @@ use incular_config::Constraints;
 use incular_core::{Color, Offset, Rect, Size, Transform as Affine, time::Instant};
 use incular_rendering::{
     BlendMode, ClipCoverage, ColorFilter, CornerRadii, LayerId, LayerKind, PaintCommand, Path,
-    RRect,
+    RRect, RSuperellipse,
 };
 use incular_widgets::{
     ClipPath, ClipRRect, ClipRSuperellipse, ClipRect, ColorFiltered, Opacity, Transform, Widget,
@@ -123,15 +123,16 @@ fn clip_path_reuses_its_layer_after_the_path_changes() {
 }
 
 #[test]
-fn superellipse_reuses_its_backing_path_layer_and_updates_the_real_contour() {
+fn superellipse_reuses_its_typed_layer_and_updates_the_real_contour() {
     two_real_paints(
         |second| ClipRSuperellipse::new(radius(second), child(second)).into(),
         |kind, second| {
             let mut outline = Path::builder();
             outline.rounded_superellipse(bounds(second), CornerRadii::uniform(radius(second)));
             let outline = outline.build();
-            matches!(kind, LayerKind::ClipPath { path, coverage: ClipCoverage::AntiAlias, .. }
-                if path.bounds() == outline.bounds()
+            matches!(kind, LayerKind::ClipRSuperellipse { shape, path, coverage: ClipCoverage::AntiAlias }
+                if *shape == RSuperellipse::circular(bounds(second), CornerRadii::uniform(radius(second)))
+                && path.bounds() == outline.bounds()
                 && [Offset::new(2., 2.), Offset::new(10., 2.), Offset::new(0., 29.), Offset::new(24., 20.)]
                     .iter().all(|&point| path.contains_filled(point) == outline.contains_filled(point)))
         },

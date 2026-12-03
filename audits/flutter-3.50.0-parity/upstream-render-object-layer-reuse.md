@@ -15,13 +15,25 @@ old layer explicitly; Incular's mounted render object owns that handle.
 | --- | --- | --- |
 | 263 | Hard-edge rect clip, new bounds | Paired match |
 | 280 | Antialiased rounded-rect clip, new size and radii | Paired match |
-| 298 | Antialiased rounded-superellipse contour, changed size and corners, retained path-clip identity | Partial: no separate `ClipRSuperellipseLayer` runtime type |
+| 298 | Independently typed antialiased superellipse clip; updated size and corners; same live layer and fresh child paint | Paired match |
 | 316 | Antialiased path clip, changed path bounds | Paired match |
 | 334 | Color filter, changed blend tint | Paired match |
 | 350 | Affine transform, changed translation | Paired match |
 | 367 | Opacity, changed 8-bit alpha and freshly painted child | Paired match |
 
-All seven focused native tests passed. Six rows count as paired.
+All seven focused native tests passed and count as paired.
+
+The typed superellipse stores its independent corner axes and rebuilds
+its outline only when geometry changes. Altering coverage keeps both
+the layer and outline. Its wgpu output still uses the same path clip
+pipeline. The authored `retained_rsuperellipse_clip_pixels_test.dart`
+flips a 16 × 12 corner between the top edges while retaining the
+same layer. Flutter and wgpu match the transparent and solid
+corner and center samples; on wgpu the entire frames also equal
+a generic path control. Both corners still return the annotation,
+even when visually clipped. Flutter's annotation lookup uses the
+outer rectangle, unlike the raster clip. Only the unchanged :298
+registration adds credit; the other controls document behavior.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh

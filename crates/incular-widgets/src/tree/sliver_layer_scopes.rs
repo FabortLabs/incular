@@ -72,7 +72,7 @@ fn finish(
                     compositor.create_clip_rrect_with_coverage(rrect, placement.coverage)
                 }
             }
-            crate::ClipShape::Path(_) | crate::ClipShape::Oval(_) => unreachable!("sliver clips resolve a rect or rrect"),
+            crate::ClipShape::Path(_) | crate::ClipShape::Oval(_) | crate::ClipShape::RSuperellipse(_) => unreachable!("sliver clips resolve a rect or rrect"),
         },
     };
     compositor.set_children(layer, children);

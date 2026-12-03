@@ -7,7 +7,7 @@ use std::sync::Arc;
 use incular_config::Clip;
 use incular_core::reactivity::ReactiveCell;
 use incular_core::{Offset, Rect, Size};
-use incular_rendering::{Path, RRect};
+use incular_rendering::{Path, RRect, RSuperellipse};
 use typed_builder::TypedBuilder;
 
 use crate::{BorderRadius, Widget, WidgetKind, macros::widget_from_kind};
@@ -22,6 +22,8 @@ pub enum ClipShape {
     RRect(RRect),
     /// An ellipse inscribed in the supplied rectangle.
     Oval(Rect),
+    /// A rounded superellipse with independent per-axis corner radii.
+    RSuperellipse(RSuperellipse),
     /// An arbitrary path, filled with the non-zero rule.
     Path(Arc<Path>),
 }
@@ -33,6 +35,7 @@ impl ClipShape {
         match self {
             Self::Rect(rect) | Self::Oval(rect) => *rect,
             Self::RRect(rrect) => rrect.rect,
+            Self::RSuperellipse(shape) => shape.rect,
             Self::Path(path) => path
                 .bounds()
                 .unwrap_or(Rect::from_origin_size(Offset::ZERO, Size::ZERO)),

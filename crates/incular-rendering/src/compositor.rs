@@ -9,7 +9,7 @@ use crate::effects::{
     BlendMode, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter, Morphology, blur_bounds,
     drop_shadow_bounds,
 };
-use crate::geometry::RRect;
+use crate::geometry::{RRect, RSuperellipse};
 use crate::gradients::Brush;
 use crate::paint::FillRule;
 use crate::paths::{Path, ellipse_as_path, fallback_tolerance, rect_as_path, rrect_as_path};
@@ -211,7 +211,7 @@ fn clip_world_bounds(kind: &LayerKind, world_transform: Transform) -> Option<Rec
         LayerKind::ClipRect { rect, .. } => world_transform.try_transform_rect_bbox(*rect),
         LayerKind::ClipRRect { rrect, .. } => world_transform.try_transform_rect_bbox(rrect.rect),
         LayerKind::ClipOval { rect, .. } => world_transform.try_transform_rect_bbox(*rect),
-        LayerKind::ClipPath { path, .. } => path
+        LayerKind::ClipRSuperellipse { path, .. } | LayerKind::ClipPath { path, .. } => path
             .tight_bounds()
             .and_then(|bounds| world_transform.try_transform_rect_bbox(bounds)),
         _ => None,
@@ -499,6 +499,7 @@ pub enum LayerClipGeometry {
     Rect(Rect),
     RRect(RRect),
     Oval(Rect),
+    RSuperellipse(RSuperellipse),
     Path(Arc<Path>),
 }
 
@@ -537,6 +538,11 @@ pub enum LayerKind {
     },
     ClipOval {
         rect: Rect,
+        coverage: ClipCoverage,
+    },
+    ClipRSuperellipse {
+        shape: RSuperellipse,
+        path: Arc<Path>,
         coverage: ClipCoverage,
     },
     ClipPath {
@@ -881,6 +887,7 @@ impl LayerTree {
                         LayerKind::ClipRect { .. }
                             | LayerKind::ClipRRect { .. }
                             | LayerKind::ClipOval { .. }
+                            | LayerKind::ClipRSuperellipse { .. }
                             | LayerKind::ClipPath { .. }
                     ) {
                         layer.generation = next_generation(&mut self.next_generation);
@@ -1074,6 +1081,7 @@ impl LayerTree {
         match &self.layers.get(id.0)?.kind {
             LayerKind::ClipRect { rect, .. } | LayerKind::ClipOval { rect, .. } => Some(*rect),
             LayerKind::ClipRRect { rrect, .. } => Some(rrect.rect),
+            LayerKind::ClipRSuperellipse { shape, .. } => Some(shape.rect),
             LayerKind::ClipPath { path, .. } => Some(path.bounds().unwrap_or_default()),
             _ => None,
         }
@@ -1339,9 +1347,36 @@ impl LayerTree {
         radii: crate::CornerRadii,
         coverage: ClipCoverage,
     ) -> LayerId {
-        let mut builder = Path::builder();
-        builder.rounded_superellipse(rect, radii);
-        self.create_clip_path_with_coverage(Arc::new(builder.build()), FillRule::NonZero, coverage)
+        self.create_clip_rsuperellipse_shape(RSuperellipse::circular(rect, radii), coverage)
+    }
+
+    /// Creates a rounded-superellipse clip with independent per-axis corners.
+    pub fn create_clip_rsuperellipse_shape(
+        &mut self,
+        shape: RSuperellipse,
+        coverage: ClipCoverage,
+    ) -> LayerId {
+        self.insert(LayerKind::ClipRSuperellipse {
+            shape,
+            path: Arc::new(shape.to_path()),
+            coverage,
+        })
+    }
+
+    /// Replaces the geometry without changing the rounded-superellipse clip's identity.
+    pub fn update_clip_rsuperellipse(&mut self, id: LayerId, shape: RSuperellipse) -> bool {
+        let Some((LayerKind::ClipRSuperellipse { coverage, .. }, _)) = self.layer(id) else {
+            return false;
+        };
+        self.update_clip_geometry(id, LayerClipGeometry::RSuperellipse(shape), *coverage)
+    }
+
+    /// Changes edge coverage without recreating the clip or its contour.
+    pub fn update_clip_rsuperellipse_coverage(&mut self, id: LayerId, coverage: ClipCoverage) -> bool {
+        let Some((LayerKind::ClipRSuperellipse { shape, .. }, _)) = self.layer(id) else {
+            return false;
+        };
+        self.update_clip_geometry(id, LayerClipGeometry::RSuperellipse(*shape), coverage)
     }
 
     /// Creates an isolated compositor group. Alpha is normalized at the
@@ -2027,8 +2062,13 @@ impl LayerTree {
             (LayerKind::ClipOval { rect, coverage: current }, LayerClipGeometry::Oval(next)) =>
                 (*rect == *next).then_some(current),
             (
+                LayerKind::ClipRSuperellipse { shape, coverage: current, .. },
+                LayerClipGeometry::RSuperellipse(next),
+            ) => (*shape == *next).then_some(current),
+            (
                 LayerKind::ClipRect { .. }
                 | LayerKind::ClipRRect { .. }
+                | LayerKind::ClipRSuperellipse { .. }
                 | LayerKind::ClipPath { .. }
                 | LayerKind::ClipOval { .. },
                 _,
@@ -2050,6 +2090,11 @@ impl LayerTree {
                     coverage,
                 },
                 LayerClipGeometry::Oval(rect) => LayerKind::ClipOval { rect, coverage },
+                LayerClipGeometry::RSuperellipse(shape) => LayerKind::ClipRSuperellipse {
+                    shape,
+                    path: Arc::new(shape.to_path()),
+                    coverage,
+                },
             };
             layer.clip_cache = None;
         }
@@ -2913,6 +2958,12 @@ impl LayerTree {
                     }
                 }
             },
+            LayerKind::ClipRSuperellipse { path, coverage, .. } => PaintCommand::PushClipPath {
+                path: self.memoized_clip_path(id, path, world),
+                fill_rule: FillRule::NonZero,
+                coverage: *coverage,
+                isolation: self.clip_isolation(id, *coverage),
+            },
             LayerKind::ClipPath {
                 path,
                 fill_rule,
@@ -3476,6 +3527,7 @@ impl LayerTree {
             LayerKind::ClipRect { .. }
             | LayerKind::ClipRRect { .. }
             | LayerKind::ClipOval { .. }
+            | LayerKind::ClipRSuperellipse { .. }
             | LayerKind::ClipPath { .. } => {
                 if self.debug_disable_clip_layers() {
                     self.visit_children(id, false, |tree, child| {
@@ -4079,6 +4131,7 @@ impl LayerTree {
                 LayerKind::ClipRect { .. }
                 | LayerKind::ClipRRect { .. }
                 | LayerKind::ClipOval { .. }
+                | LayerKind::ClipRSuperellipse { .. }
                 | LayerKind::ClipPath { .. } => {
                     if self.debug_disable_clip_layers() {
                         continue;
@@ -4332,6 +4385,7 @@ impl LayerTree {
             LayerKind::ClipRect { .. }
             | LayerKind::ClipRRect { .. }
             | LayerKind::ClipOval { .. }
+            | LayerKind::ClipRSuperellipse { .. }
             | LayerKind::ClipPath { .. } => {
                 if self.debug_disable_clip_layers() {
                     return children_at(world_transform);
@@ -4395,6 +4449,7 @@ impl LayerTree {
             LayerKind::ClipRect { .. }
             | LayerKind::ClipRRect { .. }
             | LayerKind::ClipOval { .. }
+            | LayerKind::ClipRSuperellipse { .. }
             | LayerKind::ClipPath { .. } => {
                 if self.debug_disable_clip_layers() {
                     return child_bounds(self, world_transform);
@@ -4503,6 +4558,10 @@ impl LayerTree {
                 "ClipOval(local={rect:?}, world={:?})",
                 world_transform.try_transform_rect_bbox(*rect).unwrap_or_default()
             ),
+            LayerKind::ClipRSuperellipse { shape, .. } => format!(
+                "ClipRSuperellipse(local={shape:?}, world={:?})",
+                clip_world_bounds(&layer.kind, world_transform)
+            ),
             LayerKind::ClipPath { path, .. } => format!(
                 "ClipPath(local_bounds={:?}, world={:?})",
                 path.tight_bounds(),
@@ -4604,6 +4663,7 @@ impl LayerTree {
             LayerKind::ClipRect { coverage, .. }
             | LayerKind::ClipRRect { coverage, .. }
             | LayerKind::ClipOval { coverage, .. }
+            | LayerKind::ClipRSuperellipse { coverage, .. }
             | LayerKind::ClipPath { coverage, .. } => Some(*coverage),
             _ => None,
         };
@@ -4633,6 +4693,7 @@ impl LayerTree {
             }
             LayerKind::ClipRRect { .. }
             | LayerKind::ClipOval { .. }
+            | LayerKind::ClipRSuperellipse { .. }
             | LayerKind::ClipPath { .. } => {
                 // An empty path keeps the incoming clip: this dump never
                 // culls, it only narrows what children report.

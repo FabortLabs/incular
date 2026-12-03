@@ -84,6 +84,50 @@ impl From<f32> for CornerRadii {
     }
 }
 
+/// A rounded superellipse with independent x/y radii, clockwise from top left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RSuperellipse {
+    pub rect: Rect,
+    pub radii: [Size; 4],
+}
+
+impl RSuperellipse {
+    #[must_use]
+    pub fn new(rect: Rect, radii: [Size; 4]) -> Self {
+        let radii = if radii.iter().any(|radius| !radius.width.is_finite() || !radius.height.is_finite()) {
+            [Size::ZERO; 4]
+        } else {
+            radii.map(|radius| Size::new(radius.width.max(0.), radius.height.max(0.)))
+        };
+        Self { rect, radii }
+    }
+
+    /// Uses the same radius on each axis of each supplied corner.
+    #[must_use]
+    pub fn circular(rect: Rect, radii: CornerRadii) -> Self {
+        Self::new(
+            rect,
+            [radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left]
+                .map(|radius| Size { width: radius, height: radius }),
+        )
+    }
+
+    /// Flutter's analytical containment; oversized radii are not normalized
+    /// as a single group for this query.
+    #[must_use]
+    pub fn contains(self, position: Offset) -> bool {
+        crate::rounded_superellipse_contains(self.rect, self.radii, position)
+    }
+
+    /// Builds the normalized path used by the wgpu clipping pipeline.
+    #[must_use]
+    pub fn to_path(self) -> crate::Path {
+        let mut builder = crate::Path::builder();
+        builder.rounded_superellipse_elliptical(self.rect, self.radii);
+        builder.build()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RRect {
     pub rect: Rect,

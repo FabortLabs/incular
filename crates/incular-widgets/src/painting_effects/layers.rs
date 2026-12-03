@@ -1,18 +1,18 @@
 //! Retained layer, clipping, physical-model, and grid descriptors.
 
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 
-use incular_config::Clip;
+use incular_config::{Clip, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
-use incular_rendering::{Canvas, CornerRadii, DisplayList, FillRule, PaintCommand, Path, RRect, Stroke};
+use incular_rendering::{Canvas, CornerRadii, DisplayList, FillRule, PaintCommand, Path, RRect, RSuperellipse, Stroke};
 use typed_builder::TypedBuilder;
 
 use super::{
-    BorderRadiusGeometry, OvalBorder, RoundedSuperellipseBorder, ShapeBorder,
+    BorderRadiusGeometry, OvalBorder, ShapeBorder,
     decoration::{BorderSide, BoxShape},
 };
 use crate::{
-    ClipPath, ClipRRect, CustomPaint, CustomPainter, Positioned,
+    ClipPath, ClipRRect, ClipShape, CustomClipper, CustomPaint, CustomPainter, Positioned,
     Stack, StackFit, Widget,
 };
 
@@ -176,21 +176,37 @@ impl ClipRSuperellipse {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct SuperellipseClipper(crate::BorderRadius);
+
+impl CustomClipper for SuperellipseClipper {
+    fn get_clip(&self, size: Size) -> ClipShape {
+        let radius = self.0;
+        let radii = [radius.top_left, radius.top_right, radius.bottom_right, radius.bottom_left]
+            .map(|corner| Size { width: corner.x.max(0.), height: corner.y.max(0.) });
+        ClipShape::RSuperellipse(RSuperellipse::new(Rect::from_origin_size(Offset::ZERO, size), radii))
+    }
+
+    fn should_reclip(&self, old: &Self) -> bool {
+        self != old
+    }
+}
+
 impl From<ClipRSuperellipse> for Widget {
     fn from(value: ClipRSuperellipse) -> Self {
         let radius = value.border_radius
             .unwrap_or_else(|| BorderRadiusGeometry::circular(value.radius));
-        // The clipper is evaluated for the child's actual layout size, not
-        // the maximum incoming constraints. The shared outline also retains
-        // its identity between ordinary rebuilds.
-        // Flutter does not narrow a default superellipse's box hit test
-        // to the painted corner curve.
-        ClipPath::shape_with_hit_policy(
-            Rc::new(RoundedSuperellipseBorder::new(BorderSide::NONE, radius)),
-            value.clip_behavior,
-            Some(value.child),
-            false,
-        )
+        crate::Builder::new(move |context| {
+            let direction = match radius {
+                BorderRadiusGeometry::Physical(_) => TextDirection::Ltr,
+                _ => context.text_direction().unwrap_or(TextDirection::Ltr),
+            };
+            // The default clip changes painted corners, not the box hit area.
+            let clipper = crate::layout::ClipDelegate::new(SuperellipseClipper(radius.resolve(direction)))
+                .with_hit_testing(false);
+            ClipPath::builder().clipper(clipper).clip_behavior(value.clip_behavior)
+                .child(value.child.clone()).build().into()
+        }).into()
     }
 }
 

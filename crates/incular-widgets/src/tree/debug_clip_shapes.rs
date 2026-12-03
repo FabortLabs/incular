@@ -112,7 +112,7 @@ impl WidgetTree {
                 Arc::new(OvalBorder::new(crate::BorderSide::NONE).outer_path(*rect)),
                 LabelPlacement::CenteredAbove(rect.size.width),
             ),
-            LayerKind::ClipPath { path, .. } => {
+            LayerKind::ClipPath { path, .. } | LayerKind::ClipRSuperellipse { path, .. } => {
                 let label = match node.object.kind() {
                     RenderKind::ClipRRect { radius, .. } => LabelPlacement::Left(radius.top_left.x),
                     _ => LabelPlacement::Origin,
