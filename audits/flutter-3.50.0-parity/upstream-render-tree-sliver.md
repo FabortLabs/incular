@@ -31,3 +31,22 @@ The pinned authored controller fixture confirms that nonanimated expansion sched
 `TreeSliver::from_nodes` supplies the Widgets library's stock presentation without depending on a design system. It reserves the same 30-pixel leading slot, 8-pixel gap and 8-pixel padding, inherits the label style, and provides a rotating 14-pixel Unicode disclosure glyph for branches. The existing custom row builder remains available.
 
 The exact :134 case now pairs all default, no-indent, 50-pixel-indent and 100-pixel callback extent layouts. With the pinned Ahem test face and the 48-pixel, weight-900, double-underlined label style, the native label bounds agree with the original. The retained display list records both branch glyphs and the visible labels in order; the fourth root is not painted when it starts at y=600. Native pointer downs and ups toggle the branch from its leading arrow but not from the label. All three focused runtime tests passed with the pinned font loaded. This does not claim that the two complete animated originals have been paired or that GPU raster pixels were compared.
+
+## The first stock disclosure frame starts the ticker
+
+The delayed pinned probe waits 50 ms after expansion before pumping
+the first frame. Flutter still starts at elapsed zero: beta, kappa,
+and Third are at y=0, 40, and 80; a further 50 ms moves Third to y=120.
+The stock native mouse-tap fixture checks Third's corresponding text
+position. The baseline skipped nearly 40 px (y=127.7 rather than 88)
+because it timed the animation from the input handler's wall clock.
+
+Implicit toggles now start on the first animation frame, including
+stock taps, single controller changes, and bulk changes. Explicit
+timestamp APIs still start at the caller's supplied instant. The
+mounted native test verifies the actual 200- and 240-pixel segment
+clips, their removal when settled, and the settled stock text and
+disclosure paint order. Both exact original Flutter tests, three
+authored Flutter controls, and 28 focused native tests passed. The
+full original animations remain partial for unpaired stock paint and
+collapse details.

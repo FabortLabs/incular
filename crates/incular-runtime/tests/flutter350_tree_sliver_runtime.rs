@@ -383,3 +383,132 @@ fn switching_from_disclosure_to_whole_row_toggles_keeps_the_same_state_and_callb
     assert!(controller.is_expanded(expected));
     assert_eq!(&*events.borrow(), &[expected]);
 }
+
+#[test]
+fn stock_tree_expansion_keeps_flutter_paint_order_at_each_sample() {
+    use incular_core::{Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::{
+        DefaultTextStyle, Directionality, RawPointerEvent, TextDirection, TextStyle,
+    };
+
+    const FAMILY: &str = "Pinned TreeSliver row Ahem animation";
+    let font = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
+        });
+    let Ok(bytes) = std::fs::read(font) else {
+        eprintln!("Pinned Flutter Ahem unavailable; stock-row animation comparison not run.");
+        return;
+    };
+    incular_text::register_application_font_as(FAMILY, bytes);
+    let node = TreeSliverNode::new;
+    let alpha = node("alpha").with_children([node("uno"), node("dos"), node("tres")]);
+    let roots = vec![
+        node("First"),
+        node("Second").with_children([alpha, node("beta"), node("kappa")]),
+        node("Third")
+            .with_children([node("gamma"), node("delta"), node("epsilon")])
+            .expanded(true),
+        node("Fourth"),
+    ];
+    let sliver = TreeSliver::from_nodes(roots);
+    let controller = sliver.controller();
+    let second = controller.get_node_for(&"Second").unwrap();
+    let view = CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>])
+        .clip_behavior(incular_config::Clip::None);
+    let style = TextStyle::new()
+        .font_family(FAMILY)
+        .font_size(48.)
+        .font_weight(incular_text::FontWeight::W900)
+        .color(Color::BLACK)
+        .decoration(incular_text::TextDecoration::UNDERLINE)
+        .decoration_style(incular_text::TextDecorationStyle::Double)
+        .decoration_color(Color::rgba(255, 255, 0, 255));
+    let scene = Directionality::new(TextDirection::Ltr, DefaultTextStyle::new(style, view));
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    let _semantics = runtime.ensure_semantics();
+    let time = Instant::now();
+    let host = Constraints::tight(Size::new(800., 600.));
+    let paint_at = |runtime: &mut Runtime, stamp| {
+        let (picture, _) = runtime.run_frame_at(host, stamp).unwrap();
+        let mut glyph_counts = Vec::new();
+        let mut clips = Vec::new();
+        for op in picture.commands() {
+            match op {
+                PaintCommand::GlyphRun { run, .. } => glyph_counts.push(run.glyphs.len()),
+                // Stock text and icons have their own local clips. Only
+                // the sliver's full-width clip starts below the parent row.
+                PaintCommand::PushClip { rect }
+                    if rect.origin == Offset::new(0., 80.) && rect.size.width == 800. =>
+                {
+                    clips.push((rect.origin, rect.size.width, rect.size.height.round()))
+                }
+                _ => {}
+            }
+        }
+        (glyph_counts, clips)
+    };
+    let (initial, closed) = paint_at(&mut runtime, time);
+    assert_eq!(initial, [5, 1, 6, 1, 5, 5, 5, 7, 6]);
+    assert!(closed.is_empty());
+    let tap_time = Instant::now();
+    for (phase, buttons) in [
+        (PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+        (PointerPhase::Up, 0),
+    ] {
+        let event = RawPointerEvent::new(
+            1,
+            91,
+            PointerDeviceKind::Mouse,
+            buttons,
+            Offset::new(23., 60.),
+            phase,
+            tap_time,
+        )
+        .with_button(Some(PRIMARY_POINTER_BUTTON));
+        let _ = runtime.handle_raw_pointer_event(event);
+    }
+    assert!(controller.is_expanded(second));
+    // A frame delivered late must still show the initial ticker sample.
+    let first_ticker_frame = tap_time + Duration::from_millis(50);
+    let label_origin = |runtime: &Runtime, label: &str| {
+        runtime
+            .tree()
+            .semantics()
+            .iter()
+            .find(|(_, node)| node.label.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("no semantic text for {label}"))
+            .1
+            .bounds
+            .origin
+    };
+    let (_, first_clip) = paint_at(&mut runtime, first_ticker_frame);
+    assert_eq!(first_clip, [(Offset::new(0., 80.), 800., 200.)]);
+    assert_eq!(label_origin(&runtime, "Third"), Offset::new(46., 88.));
+    let (_, middle_clip) = paint_at(&mut runtime, first_ticker_frame + Duration::from_millis(50));
+    assert_eq!(middle_clip, [(Offset::new(0., 80.), 800., 240.)]);
+    let third = label_origin(&runtime, "Third");
+    assert_eq!(
+        Offset::new(third.x, third.y.round()),
+        Offset::new(46., 128.)
+    );
+    let (settled, settled_clips) = paint_at(
+        &mut runtime,
+        first_ticker_frame + Duration::from_millis(160),
+    );
+    assert_eq!(settled, [5, 1, 6, 1, 5, 4, 5, 1, 5, 5, 5, 7, 6]);
+    assert!(settled_clips.is_empty());
+    for (label, y) in [("alpha", 88.), ("beta", 128.), ("kappa", 168.)] {
+        let node = runtime
+            .tree()
+            .semantics()
+            .iter()
+            .find(|(_, node)| node.label.as_deref() == Some(label))
+            .unwrap()
+            .1;
+        assert_eq!(node.bounds.origin, Offset::new(56., y));
+    }
+}

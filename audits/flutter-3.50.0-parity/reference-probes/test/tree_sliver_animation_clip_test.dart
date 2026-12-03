@@ -71,6 +71,25 @@ void main() {
     expect(sliver, isNot(paints..clipRect()));
   });
 
+  testWidgets('a delayed first frame starts the segment at zero elapsed time', (tester) async {
+    final (controller, second, _) = await _mountTree(tester);
+    final sliver = find.byType(TreeSliver<String>);
+    double y(String row) => tester.getTopLeft(find.byKey(ValueKey<String>(row))).dy;
+
+    controller.expandNode(second);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect([y('beta'), y('kappa'), y('Third')], [0, 40, 80]);
+    expect(sliver, paints..clipRect(rect: const Rect.fromLTRB(0, 80, 800, 280)));
+
+    await tester.pump(const Duration(milliseconds: 50));
+    expect([y('alpha'), y('beta'), y('kappa'), y('Third')].map((value) => value.round()), [
+      0, 40, 80, 120,
+    ]);
+    expect(sliver, paints..clipRect(rect: const Rect.fromLTRB(0, 80, 800, 320)));
+    await tester.pumpAndSettle();
+    expect(y('Third'), 200);
+  });
+
   testWidgets('concurrent tree segments keep their own moving clip', (tester) async {
     final (controller, second, third) = await _mountTree(tester);
 

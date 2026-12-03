@@ -232,7 +232,7 @@ impl<T> TreeState<T> {
     fn toggle_at(
         &mut self,
         id: TreeSliverNodeId,
-        now: Instant,
+        start: Option<Instant>,
     ) -> (bool, Option<TreeToggleCallback>) {
         let Some(node) = self.find_node(id) else {
             return (false, None);
@@ -275,11 +275,14 @@ impl<T> TreeState<T> {
             if let Some(value) = current_value {
                 animation.controller.set_value(value);
             }
-            if expanded {
-                animation.controller.forward(now);
-            } else {
-                animation.controller.reverse(now);
-            }
+            // Unspecialized widget/controller calls start at the first
+            // animation frame, not at wall-clock time inside the tap.
+            match (expanded, start) {
+                (true, Some(now)) => animation.controller.forward(now),
+                (false, Some(now)) => animation.controller.reverse(now),
+                (true, None) => animation.controller.forward_on_next_tick(),
+                (false, None) => animation.controller.reverse_on_next_tick(),
+            };
         }
         self.rebuild_active();
         self.revision = self.revision.checked_add(1).expect("revision exhausted");
@@ -553,11 +556,15 @@ impl<T> TreeSliverController<T> {
     }
 
     pub fn toggle_node(&self, node: TreeSliverNodeId) -> bool {
-        self.toggle_node_at(node, Instant::now())
+        self.toggle_node_starting(node, None)
     }
 
     pub fn toggle_node_at(&self, node: TreeSliverNodeId, now: Instant) -> bool {
-        let result = self.with_state_mut(|state| state.toggle_at(node, now));
+        self.toggle_node_starting(node, Some(now))
+    }
+
+    fn toggle_node_starting(&self, node: TreeSliverNodeId, start: Option<Instant>) -> bool {
+        let result = self.with_state_mut(|state| state.toggle_at(node, start));
         let Some((changed, callback)) = result else {
             return false;
         };
@@ -568,7 +575,7 @@ impl<T> TreeSliverController<T> {
     }
 
     pub fn expand_node(&self, node: TreeSliverNodeId) -> bool {
-        self.expand_node_at(node, Instant::now())
+        !self.is_expanded(node) && self.toggle_node(node)
     }
 
     pub fn expand_node_at(&self, node: TreeSliverNodeId, now: Instant) -> bool {
@@ -579,7 +586,7 @@ impl<T> TreeSliverController<T> {
     }
 
     pub fn collapse_node(&self, node: TreeSliverNodeId) -> bool {
-        self.collapse_node_at(node, Instant::now())
+        self.is_expanded(node) && self.toggle_node(node)
     }
 
     pub fn collapse_node_at(&self, node: TreeSliverNodeId, now: Instant) -> bool {
@@ -590,29 +597,29 @@ impl<T> TreeSliverController<T> {
     }
 
     pub fn expand_all(&self) {
-        self.expand_all_at(Instant::now());
+        self.toggle_all_starting(true, None);
     }
 
     pub fn expand_all_at(&self, now: Instant) {
-        self.toggle_all_at(true, now);
+        self.toggle_all_starting(true, Some(now));
     }
 
     pub fn collapse_all(&self) {
-        self.collapse_all_at(Instant::now());
+        self.toggle_all_starting(false, None);
     }
 
     pub fn collapse_all_at(&self, now: Instant) {
-        self.toggle_all_at(false, now);
+        self.toggle_all_starting(false, Some(now));
     }
 
-    fn toggle_all_at(&self, expanded: bool, now: Instant) {
+    fn toggle_all_starting(&self, expanded: bool, start: Option<Instant>) {
         let Some(toggles) = self.with_state_mut(|state| state.stage_bulk_toggles(expanded)) else {
             return;
         };
         // Reverse the depth-first collection order. Reuse the individual
         // toggle path so animation and callbacks have the same lifecycle.
         for id in toggles.into_iter().rev() {
-            self.toggle_node_at(id, now);
+            self.toggle_node_starting(id, start);
         }
     }
 
