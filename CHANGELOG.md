@@ -291,6 +291,12 @@ a version and date when publishing.
 
 ### Changed
 
+- Long lists under a clip flatten only the rows the clip can reach. A
+  container with 32 or more children keeps its children's bounds while they
+  stand still, and when they ascend along one axis (a list) the visible run
+  is found by binary search. Scrolling a 5,000-row list now flattens in
+  ~2.6 µs instead of ~306 µs, and the output is unchanged.
+
 - Windows no longer redraw a frame whose scene is identical to the one they
   already show. Scenes flattened by `LayerTree` now carry a
   `SceneRevision` (`DisplayList::revision`) that changes only when the scene

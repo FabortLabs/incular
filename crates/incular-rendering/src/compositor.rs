@@ -642,6 +642,11 @@ struct Layer {
     /// Memoized local bounds of every picture in this subtree, used to cull
     /// whole subtrees during flattening.
     cull: CullBounds,
+    /// The cull bounds of this layer's children in its own content space,
+    /// kept while the children stand still: a container whose transform
+    /// moves (a scrolled list) re-derives its bounds without revisiting
+    /// them. Only lists of [`CHILD_INDEX_MIN`] children or more keep one.
+    content: Option<Box<ContentCull>>,
     /// This subtree's generation and visual bounds as computed during one
     /// flatten walk; see [`LayerTree::memo_pass`].
     memo: Cell<PassMemo>,
@@ -657,6 +662,51 @@ struct Layer {
 struct PassMemo {
     generation: Option<(u64, u64)>,
     bounds: Option<(u64, Transform, Option<Rect>)>,
+}
+
+/// Children at least this many enable [`ContentCull::axis`]: below it, a
+/// linear cull test per child is as cheap as the binary search.
+const CHILD_INDEX_MIN: usize = 32;
+
+/// See [`Layer::content`].
+#[derive(Debug, Default)]
+struct ContentCull {
+    /// Whether the fields below describe the current children.
+    valid: bool,
+    /// Union of every child's cull bounds, in this layer's content space.
+    bounds: Option<Rect>,
+    cullable: bool,
+    /// The axis along which both edges of the children's bounds ascend in
+    /// child order, as in a list: the children a clip can reach are then
+    /// one contiguous run, found by binary search. Only set when every
+    /// child is cullable and has bounds.
+    axis: Option<Axis>,
+    /// Each child's cull bounds, in child order, while `axis` is set.
+    children: Vec<Rect>,
+}
+
+fn axis_extent(rect: Rect, axis: Axis) -> (f32, f32) {
+    match axis {
+        Axis::Horizontal => (rect.origin.x, rect.origin.x + rect.size.width),
+        Axis::Vertical => (rect.origin.y, rect.origin.y + rect.size.height),
+    }
+}
+
+/// Grows `rect` by a few float ulps of its largest coordinate, so bounds
+/// computed in a different order than an exact walk still contain it.
+fn conservative(rect: Rect) -> Option<Rect> {
+    let magnitude = [
+        rect.origin.x,
+        rect.origin.y,
+        rect.origin.x + rect.size.width,
+        rect.origin.y + rect.size.height,
+    ]
+    .into_iter()
+    .fold(1_f32, |largest, value| largest.max(value.abs()));
+    let margin = magnitude * (8. * f32::EPSILON);
+    let size = Size::maybe_new(rect.size.width + 2. * margin, rect.size.height + 2. * margin)?;
+    let origin = Offset::new(rect.origin.x - margin, rect.origin.y - margin);
+    (origin.x.is_finite() && origin.y.is_finite()).then(|| Rect::from_origin_size(origin, size))
 }
 
 /// Local-space bounds of the pictures under one layer. A layer with
@@ -1167,7 +1217,7 @@ impl LayerTree {
         let parent = self.layers.get_mut(container.0).expect("validated container");
         parent.children.push(picture);
         parent.generation = next_generation(&mut self.next_generation);
-        self.reset_cull_bounds(container);
+        self.reset_children_cull_bounds(container);
         picture
     }
 
@@ -1675,6 +1725,7 @@ impl LayerTree {
             color_filter_source_bounded: false,
             parent: None,
             cull: CullBounds::Unknown,
+            content: None,
             memo: Cell::default(),
             #[cfg(debug_assertions)]
             _allocation: incular_core::memory::allocations::ObjectLifetime::new(
@@ -1720,7 +1771,7 @@ impl LayerTree {
                 self.partitions_touched = true;
             }
             if let Some(parent) = layer.parent {
-                self.reset_cull_bounds(parent);
+                self.reset_children_cull_bounds(parent);
             }
             if self.root == Some(id) {
                 self.root = None;
@@ -1792,7 +1843,7 @@ impl LayerTree {
                 parent.children = retained;
                 parent.generation = next_generation(&mut self.next_generation);
             }
-            self.reset_cull_bounds(old);
+            self.reset_children_cull_bounds(old);
         }
         self.reset_cull_bounds(id);
         // Only a real departure from the attached scene notifies. A
@@ -3049,16 +3100,175 @@ impl LayerTree {
         }
         resolved
     }
-    /// Forgets the cull bounds of `id` and of every container above it.
+    /// Forgets the cull bounds of `id` and of every container above it,
+    /// after a change to `id` itself (its transform, bounds or kind).
     fn reset_cull_bounds(&mut self, id: LayerId) {
+        self.forget_cull_bounds(id, false);
+    }
+
+    /// Forgets the cull bounds of `id`, of its content and of every
+    /// container above it, after `id`'s child list changed.
+    fn reset_children_cull_bounds(&mut self, id: LayerId) {
+        self.forget_cull_bounds(id, true);
+    }
+
+    /// Every container above `id` sees one of its children change, so its
+    /// content bounds go too. A layer whose own bounds were already
+    /// unknown stops the walk: its ancestors are unknown as well, and the
+    /// content of each was forgotten when that happened.
+    fn forget_cull_bounds(&mut self, id: LayerId, children_changed: bool) {
         let mut current = Some(id);
+        let mut through_child = children_changed;
         while let Some(layer) = current.and_then(|id| self.layers.get_mut(id.0)) {
+            if through_child && let Some(content) = layer.content.as_deref_mut() {
+                content.valid = false;
+            }
             if matches!(layer.cull, CullBounds::Unknown) {
                 break;
             }
             layer.cull = CullBounds::Unknown;
             current = layer.parent;
+            through_child = true;
         }
+    }
+
+    /// The union of the children's cull bounds in `id`'s content space and
+    /// whether all of them are cullable, reusing [`Layer::content`] while
+    /// the children are unchanged.
+    fn content_cull_bounds(&mut self, id: LayerId) -> (Option<Rect>, bool) {
+        let Some(layer) = self.layers.get_mut(id.0) else {
+            return (None, true);
+        };
+        if let Some(content) = layer.content.as_deref()
+            && content.valid
+        {
+            return (content.bounds, content.cullable);
+        }
+        // Small containers re-derive from their children's memoized bounds
+        // as cheaply as they would read a cache, so only lists keep one.
+        let retained = layer.children.len() >= CHILD_INDEX_MIN;
+        let mut content = if retained {
+            layer.content.take().unwrap_or_default()
+        } else {
+            Box::default()
+        };
+        content.children.clear();
+        let mut bounds = None;
+        let mut cullable = true;
+        let mut every_child_bounded = true;
+        for index in 0.. {
+            let Some(child) = self
+                .layers
+                .get(id.0)
+                .and_then(|layer| layer.children.get(index).copied())
+            else {
+                break;
+            };
+            let (child_bounds, child_cullable) = self.cull_bounds(child);
+            cullable &= child_cullable;
+            let Some(child_bounds) = child_bounds else {
+                every_child_bounded = false;
+                continue;
+            };
+            if retained {
+                content.children.push(child_bounds);
+            }
+            match bounds.map_or(Some(child_bounds), |bounds| try_union_bounds(bounds, child_bounds)) {
+                Some(joined) => bounds = Some(joined),
+                None => cullable = false,
+            }
+        }
+        let ascends = |axis| {
+            content.children.windows(2).all(|pair| {
+                let ((start, end), (next_start, next_end)) =
+                    (axis_extent(pair[0], axis), axis_extent(pair[1], axis));
+                start <= next_start && end <= next_end
+            })
+        };
+        content.axis = (cullable && every_child_bounded && content.children.len() >= CHILD_INDEX_MIN)
+            .then(|| [Axis::Vertical, Axis::Horizontal].into_iter().find(|axis| ascends(*axis)))
+            .flatten();
+        if content.axis.is_none() {
+            content.children.clear();
+        }
+        if retained {
+            content.bounds = bounds;
+            content.cullable = cullable;
+            content.valid = true;
+            if let Some(layer) = self.layers.get_mut(id.0) {
+                layer.content = Some(content);
+            }
+        }
+        (bounds, cullable)
+    }
+
+    /// The children of `id` that can reach `clip` when its content is
+    /// drawn with `world`: a contiguous run of an indexed list (see
+    /// [`ContentCull::axis`]), or `None` to visit every child. The run is
+    /// conservative; each child in it is still culled on its own.
+    fn visible_children(
+        &mut self,
+        id: LayerId,
+        world: Transform,
+        clip: Rect,
+    ) -> Option<std::ops::Range<usize>> {
+        if self
+            .layers
+            .get(id.0)
+            .is_none_or(|layer| layer.children.len() < CHILD_INDEX_MIN)
+        {
+            return None;
+        }
+        // Only an axis-aligned map keeps the clip's preimage a rectangle.
+        let [a, b, c, d, _, _] = world.coefficients();
+        if b != 0. || c != 0. || a == 0. || d == 0. {
+            return None;
+        }
+        self.content_cull_bounds(id);
+        let layer = self.layers.get(id.0)?;
+        let content = layer.content.as_deref().filter(|content| content.valid)?;
+        let axis = content.axis?;
+        if content.children.len() != layer.children.len() {
+            return None;
+        }
+        let local_clip = conservative(world.inverse()?.try_transform_rect_bbox(clip)?)?;
+        let (low, high) = axis_extent(local_clip, axis);
+        let start = content
+            .children
+            .partition_point(|rect| axis_extent(*rect, axis).1 < low);
+        let end = content
+            .children
+            .partition_point(|rect| axis_extent(*rect, axis).0 <= high);
+        Some(start..end.max(start))
+    }
+
+    /// Flattens the children of `id` that can be visible under `clip`,
+    /// counting the indexed ones it skips as culled.
+    fn flatten_children(
+        &mut self,
+        id: LayerId,
+        world: Transform,
+        clip: Option<Rect>,
+        out: &mut DisplayList,
+    ) {
+        let range = clip.and_then(|clip| self.visible_children(id, world, clip));
+        let Some(range) = range else {
+            self.visit_children(id, false, |tree, child| {
+                tree.flatten_layer(child, world, clip, out)
+            });
+            return;
+        };
+        let total = self.layers.get(id.0).map_or(0, |layer| layer.children.len());
+        self.diagnostics.layers_culled += (total - range.len()) as u64;
+        let start = self.child_stack.len();
+        if let Some(layer) = self.layers.get(id.0) {
+            self.child_stack.extend_from_slice(&layer.children[range]);
+        }
+        for index in start..self.child_stack.len() {
+            let child = self.child_stack[index];
+            self.flatten_layer(child, world, clip, out);
+        }
+        self.child_stack.truncate(start);
     }
 
     /// Local bounds of the pictures under `id`, and whether the subtree can
@@ -3103,30 +3313,24 @@ impl LayerTree {
         };
         let mut bounds = own_bounds;
         let mut cullable = own_cullable;
-        for index in 0.. {
-            let Some(child) = self
-                .layers
-                .get(id.0)
-                .and_then(|layer| layer.children.get(index).copied())
-            else {
-                break;
-            };
-            let (child_bounds, child_cullable) = self.cull_bounds(child);
-            cullable &= child_cullable;
-            if let Some(child_bounds) = child_bounds {
-                if let Some(child_bounds) = local.try_transform_rect_bbox(child_bounds) {
-                    if let Some(joined) = bounds.map_or(Some(child_bounds), |bounds| {
-                        try_union_bounds(bounds, child_bounds)
-                    }) {
-                        bounds = Some(joined);
-                    } else {
-                        cullable = false;
-                    }
-                } else {
+        if !layer.children.is_empty() {
+            let (content_bounds, content_cullable) = self.content_cull_bounds(id);
+            cullable &= content_cullable;
+            if let Some(content_bounds) = content_bounds {
+                // The box of the children's union contains every child's
+                // box; the margin covers rounding in the different order.
+                // Larger bounds only cull less, never differently.
+                match local.try_transform_rect_bbox(content_bounds).and_then(conservative) {
+                    Some(placed) => match bounds
+                        .map_or(Some(placed), |bounds| try_union_bounds(bounds, placed))
+                    {
+                        Some(joined) => bounds = Some(joined),
+                        None => cullable = false,
+                    },
                     // This intermediate coordinate space may overflow even
                     // when an enclosing affine brings the final box back
                     // into range. Disable the bounds shortcut in that case.
-                    cullable = false;
+                    None => cullable = false,
                 }
             }
         }
@@ -3467,9 +3671,7 @@ impl LayerTree {
                     self.diagnostics.layers_culled += 1;
                     return;
                 }
-                self.visit_children(id, false, |tree, child| {
-                    tree.flatten_layer(child, next, clip, out)
-                });
+                self.flatten_children(id, next, clip, out);
             }
             LayerKind::ProjectiveTransform { matrix, pieces } => {
                 if let Some(pieces) = pieces.as_deref() {
@@ -3579,9 +3781,7 @@ impl LayerTree {
                     return;
                 }
                 out.push(self.clip_command(id, &kind, world_transform));
-                self.visit_children(id, false, |tree, child| {
-                    tree.flatten_layer(child, world_transform, next_clip, out)
-                });
+                self.flatten_children(id, world_transform, next_clip, out);
                 out.push(PaintCommand::PopClip);
             }
             LayerKind::ImageOpacity { alpha } => {
