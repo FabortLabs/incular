@@ -15,6 +15,10 @@ use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 
 mod route_focus;
 
+#[allow(dead_code)]
+#[path = "../../../../crates/incular-runtime/tests/flutter350_raw_autocomplete_geometry.rs"]
+mod autocomplete_geometry;
+
 fn view_size() -> Constraints {
     Constraints::tight(Size::new(800., 600.))
 }
@@ -89,7 +93,8 @@ pub async fn observation() -> String {
     paragraph_device_ratio();
     selectable_lazy_list_jump();
     route_focus::check();
-    "Outside contact, DOM menu, mobile fallback, touch selection, Fuchsia handles, paragraph DPI, and default web route focus matched".into()
+    autocomplete_geometry::verify_scrolled_autocomplete_focus_policy(true);
+    "Outside contact, DOM menu, mobile fallback, touch selection, Fuchsia handles, paragraph DPI, default web route focus, and offscreen autocomplete matched".into()
 }
 
 fn browser_menu_owner_handoff() {

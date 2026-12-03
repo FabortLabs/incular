@@ -4130,11 +4130,9 @@ impl Runtime {
                 }
                 let text_target_was_focused =
                     text_target.is_some_and(|field| self.focused == Some(field));
-                // `EditableText._defaultOnTapOutside`: on Android and iOS a
-                // finger tapping outside the field leaves it focused, with
-                // the keyboard up; a mouse or stylus unfocuses it. A tap on
-                // another text field is not "outside": that field requests
-                // focus itself.
+                // Mobile editing gestures still apply inside the field
+                // on the web. Only the native mobile outside-touch policy
+                // keeps focus and the text-input connection open.
                 let mobile_touch = kind == PointerDeviceKind::Touch
                     && matches!(
                         self.text_shortcut_platform,
@@ -4159,7 +4157,7 @@ impl Runtime {
                     && self.focused.is_some_and(|focused| {
                         self.tree.is_text_field(focused)
                             && (notified_text_outside
-                                || mobile_touch
+                                || (mobile_touch && !self.browser_text_input)
                                 || self.tree.preserves_editable_group_with_hit(focused, &hit))
                     });
                 // Flutter on desktop: a press focuses the text field it hits, a

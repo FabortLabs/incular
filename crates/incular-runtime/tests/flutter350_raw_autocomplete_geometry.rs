@@ -527,6 +527,15 @@ fn upward_options_track_centered_field_and_overlap_it_in_the_shortest_window() {
 
 #[test]
 fn scrolling_a_focused_field_offscreen_hides_options_and_restores_only_on_mobile() {
+    verify_scrolled_autocomplete_focus_policy(false);
+}
+
+#[test]
+fn scrolling_a_focused_field_offscreen_does_not_reopen_browser_options() {
+    verify_scrolled_autocomplete_focus_policy(true);
+}
+
+pub fn verify_scrolled_autocomplete_focus_policy(browser: bool) {
     use std::time::Duration;
 
     use incular_config::TargetPlatform;
@@ -551,6 +560,7 @@ fn scrolling_a_focused_field_offscreen_hides_options_and_restores_only_on_mobile
         (TargetPlatform::Ios, true),
         (TargetPlatform::Fuchsia, true),
     ] {
+        let should_restore = should_restore && !browser;
         let scroll = ScrollController::new();
         let autocomplete = raw(None, SCREEN_OPTIONS, |options| {
             ListView::builder(options.len(), {
@@ -574,6 +584,10 @@ fn scrolling_a_focused_field_offscreen_hides_options_and_restores_only_on_mobile
         .controller(scroll.clone());
         let mut runtime = Runtime::new(WidgetsApp::new(list).into()).unwrap();
         runtime.set_text_target_platform(platform);
+        // WASM uses the production default; the native suite explicitly
+        // covers both host policies without requiring a browser.
+        #[cfg(not(target_arch = "wasm32"))]
+        runtime.set_browser_text_input(browser);
         runtime.set_environment(RuntimeEnvironment {
             viewport: size,
             ..RuntimeEnvironment::default()
@@ -656,6 +670,11 @@ fn scrolling_a_focused_field_offscreen_hides_options_and_restores_only_on_mobile
         assert!(!onstage(&runtime, "options"), "offscreen on {platform:?}");
         assert!(!draws_options(&hidden), "offscreen options must not paint");
         let mut focus_track = vec![runtime.focused_element()];
+        assert_eq!(
+            focus_track[0],
+            Some(field_before),
+            "scrolling the editor out of view must not itself move focus"
+        );
 
         // Flutter's scrollUntilVisible uses a real touch drag, not a
         // controller-only jump. Its initial down is outside the field.
@@ -688,6 +707,11 @@ fn scrolling_a_focused_field_offscreen_hides_options_and_restores_only_on_mobile
             step(&mut runtime, now);
             focus_track.push(runtime.focused_element());
         }
+        assert_eq!(
+            focus_track[1] == Some(field_before),
+            should_restore,
+            "the outside touch-down focus policy must match the host on {platform:?}"
+        );
         now += Duration::from_millis(500);
         let returned = step(&mut runtime, now);
         assert!(
