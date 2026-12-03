@@ -3,7 +3,7 @@
 use typed_builder::TypedBuilder;
 
 use super::SizedBox;
-use crate::{BuildContext, Widget, WidgetKind};
+use crate::{BuildContext, Widget, WidgetKind, tree::VisibilityRetentionTopology};
 
 /// Conditionally displays a child.
 ///
@@ -141,11 +141,11 @@ impl Visibility {
     }
 }
 
-#[repr(u8)]
-enum RetainedChildTopology {
-    MaintainedSize,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisibilityLowering {
+    Box,
     Offstage,
-    OffstageWithTickerGate,
+    Sliver,
 }
 
 impl Visibility {
@@ -160,11 +160,33 @@ impl Visibility {
     pub(crate) fn into_sliver_widget(self) -> Widget {
         // A SliverVisibility publishes only the optional ticker gate. It is
         // not an ancestor of type Visibility and does not insert ExcludeFocus.
-        let ticker_gate = self.maintain_state && !self.maintain_animation;
-        self.into_widget(false, ticker_gate)
+        self.into_widget(VisibilityLowering::Sliver)
     }
 
-    fn into_widget(self, report_visibility: bool, inherited_ticker: bool) -> Widget {
+    fn retention_topology(&self) -> Option<VisibilityRetentionTopology> {
+        if self.maintain_size {
+            Some(VisibilityRetentionTopology::MaintainedSize)
+        } else if self.maintain_state {
+            Some(if self.maintain_animation {
+                VisibilityRetentionTopology::Offstage
+            } else {
+                VisibilityRetentionTopology::OffstageWithTickerGate
+            })
+        } else {
+            None
+        }
+    }
+
+    fn into_widget(self, lowering: VisibilityLowering) -> Widget {
+        let report_visibility = lowering == VisibilityLowering::Box;
+        let topology = self.retention_topology();
+        let sliver_topology = if lowering == VisibilityLowering::Sliver {
+            topology
+        } else {
+            None
+        };
+        let inherited_ticker =
+            sliver_topology == Some(VisibilityRetentionTopology::OffstageWithTickerGate);
         // Check the completed descriptor rather than prescribing an order
         // for the builder setters. Visibility itself may still be true.
         debug_assert!(
@@ -187,17 +209,7 @@ impl Visibility {
         // Flutter changes the child wrapper type when these structural
         // options change. Visibility alone, semantics and interactivity
         // do not change that identity. A child's own key remains intact.
-        let child = if report_visibility && self.maintain_size {
-            crate::KeyedSubtree::new(
-                crate::tree::Key::VisibilityRetention(RetainedChildTopology::MaintainedSize as u8),
-                child,
-            ).into()
-        } else if report_visibility && self.maintain_state {
-            let topology = if self.maintain_animation {
-                RetainedChildTopology::Offstage
-            } else {
-                RetainedChildTopology::OffstageWithTickerGate
-            };
+        let child = if report_visibility && let Some(topology) = topology {
             crate::KeyedSubtree::new(crate::tree::Key::VisibilityRetention(topology as u8), child)
                 .into()
         } else {
@@ -207,6 +219,7 @@ impl Visibility {
             visible: self.visible || replaces,
             reported_visible: report_visibility.then_some(self.visible),
             inherited_ticker,
+            sliver_topology,
             hidden: crate::tree::HiddenVisibility {
                 layout: if self.maintain_size || self.maintain_interactivity {
                     crate::tree::HiddenLayout::PreserveSpace
@@ -235,6 +248,7 @@ impl Widget {
             visible,
             reported_visible: None,
             inherited_ticker: true,
+            sliver_topology: None,
             hidden: crate::tree::HiddenVisibility {
                 layout: if sizes_overlay {
                     crate::tree::HiddenLayout::PreserveSpace
@@ -253,7 +267,7 @@ impl Widget {
 
 impl From<Visibility> for Widget {
     fn from(value: Visibility) -> Self {
-        value.into_widget(true, false)
+        value.into_widget(VisibilityLowering::Box)
     }
 }
 
@@ -293,6 +307,6 @@ impl From<Offstage> for Widget {
             .maintain_state(true)
             .maintain_animation(true)
             .maintain_focusability(true)
-            .into_widget(false, false)
+            .into_widget(VisibilityLowering::Offstage)
     }
 }

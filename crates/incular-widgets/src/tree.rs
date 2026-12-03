@@ -753,6 +753,15 @@ impl InvalidationCause {
         }
     }
 }
+/// States of Flutter visibility that have different child wrapper identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum VisibilityRetentionTopology {
+    MaintainedSize,
+    Offstage,
+    OffstageWithTickerGate,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HiddenLayout {
     Offstage,

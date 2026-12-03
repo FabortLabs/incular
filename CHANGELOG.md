@@ -848,6 +848,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- SliverVisibility now resets local child state when switching between
+  maintained size, offstage, and ticker-gated offstage. Showing or hiding
+  within one mode still preserves state.
+
 - Merged accessibility nodes now expose and dispatch their descendants’ expand
   and collapse actions, including after the callback changes.
 

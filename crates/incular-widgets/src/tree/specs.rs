@@ -1203,6 +1203,8 @@ pub(crate) enum WidgetKind {
         reported_visible: Option<bool>,
         /// Synthetic sliver wraps can publish a ticker gate without a box scope.
         inherited_ticker: bool,
+        /// Synthetic sliver wrappers can change type without another retained node.
+        sliver_topology: Option<super::VisibilityRetentionTopology>,
         hidden: super::HiddenVisibility,
         child: Widget,
     },

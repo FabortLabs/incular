@@ -537,6 +537,7 @@ impl std::fmt::Debug for WidgetKind {
                 inherited_ticker,
                 hidden,
                 child,
+                ..
             } => f
                 .debug_struct("Visibility")
                 .field("visible", visible)
@@ -2171,6 +2172,7 @@ impl PartialEq for WidgetKind {
                     visible: a,
                     reported_visible: report_a,
                     inherited_ticker: ticker_a,
+                    sliver_topology: topology_a,
                     child: b,
                 },
                 Self::Visibility {
@@ -2178,9 +2180,17 @@ impl PartialEq for WidgetKind {
                     visible: c,
                     reported_visible: report_b,
                     inherited_ticker: ticker_b,
+                    sliver_topology: topology_b,
                     child: d,
                 },
-            ) => a == c && b == d && policy_a == policy_b && report_a == report_b && ticker_a == ticker_b,
+            ) => {
+                a == c
+                    && b == d
+                    && policy_a == policy_b
+                    && report_a == report_b
+                    && ticker_a == ticker_b
+                    && topology_a == topology_b
+            }
             (
                 Self::AspectRatio { ratio: a, child: b },
                 Self::AspectRatio { ratio: c, child: d },
@@ -2384,6 +2394,9 @@ pub(crate) enum WidgetType {
     StatefulBuilder,
     Title,
     Visibility,
+    SliverVisibilitySized,
+    SliverVisibilityOffstage,
+    SliverVisibilityTickerOffstage,
     AspectRatio,
     SizeObserver,
     Scroll,
@@ -2490,7 +2503,10 @@ impl WidgetType {
             Self::LayoutBuilder => "LayoutBuilder",
             Self::StatefulBuilder => "StatefulBuilder",
             Self::Title => "Title",
-            Self::Visibility => "Visibility",
+            Self::Visibility
+            | Self::SliverVisibilitySized
+            | Self::SliverVisibilityOffstage
+            | Self::SliverVisibilityTickerOffstage => "Visibility",
             Self::AspectRatio => "AspectRatio",
             Self::SizeObserver => "SizeObserver",
             Self::Scroll => "ScrollView",
@@ -2974,12 +2990,26 @@ impl WidgetKind {
                 };
                 (kind, Layout, Dynamic, DynamicChildren)
             }
-            WidgetKind::Visibility { child, .. } => (
-                WidgetType::Visibility,
-                Layout,
-                Single,
-                WidgetChildren::Single(child),
-            ),
+            WidgetKind::Visibility {
+                child,
+                sliver_topology,
+                ..
+            } => {
+                use crate::tree::VisibilityRetentionTopology;
+                let kind = match sliver_topology {
+                    Option::None => WidgetType::Visibility,
+                    Some(VisibilityRetentionTopology::MaintainedSize) => {
+                        WidgetType::SliverVisibilitySized
+                    }
+                    Some(VisibilityRetentionTopology::Offstage) => {
+                        WidgetType::SliverVisibilityOffstage
+                    }
+                    Some(VisibilityRetentionTopology::OffstageWithTickerGate) => {
+                        WidgetType::SliverVisibilityTickerOffstage
+                    }
+                };
+                (kind, Layout, Single, WidgetChildren::Single(child))
+            }
             WidgetKind::AspectRatio { child, .. } => (
                 WidgetType::AspectRatio,
                 Layout,
