@@ -1852,6 +1852,15 @@ pub enum PageControllerError {
     MultipleAttachedPageViews,
 }
 
+/// A page read requires exactly one live PageView.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PageReadError {
+    #[error("PageController.page cannot be accessed before a PageView is built with it.")]
+    NoAttachedPageView,
+    #[error("The page property cannot be read when multiple PageViews are attached to the same PageController.")]
+    MultipleAttachedPageViews,
+}
+
 /// Controller for paged views (Flutter `PageController`).
 ///
 /// Multiple views may attach, each with its own retained position. Page
@@ -2076,14 +2085,19 @@ impl PageController {
 
     /// Reads the page while distinguishing missing and ambiguous positions.
     /// A live position without usable dimensions reports `Ok(None)`.
-    pub fn try_page(&self) -> Result<Option<f32>, PageControllerError> {
+    pub fn try_page(&self) -> Result<Option<f32>, PageReadError> {
         let position = match self.try_page_position() {
             Ok(position) => position,
             Err(error) => {
                 // Preserve the initial position's reactive observation,
                 // even if a build reads page before the first attachment.
                 let _ = self.scroll.page_for_controller(self.viewport_fraction());
-                return Err(error);
+                return Err(match error {
+                    PageControllerError::NoAttachedPageView => PageReadError::NoAttachedPageView,
+                    PageControllerError::MultipleAttachedPageViews => {
+                        PageReadError::MultipleAttachedPageViews
+                    }
+                });
             }
         };
         Ok(position.page_for_controller(self.viewport_fraction()))

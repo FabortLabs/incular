@@ -4,8 +4,8 @@ use incular_config::Constraints;
 use incular_core::{Rect, Size, time::Instant};
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Center, Directionality, PageController, PageView, SizedBox, Text, TextDirection, Widget,
-    internal::Key,
+    Center, Directionality, PageController, PageReadError, PageView, SizedBox, Text, TextDirection,
+    Widget, internal::Key,
 };
 use std::time::Duration;
 
@@ -186,16 +186,21 @@ fn expanding_viewport_resizes_with_the_same_media_query_change() {
 }
 
 #[test]
-fn unattached_controller_returns_none_rather_than_throwing() {
-    // The original getter asserts. Incular instead exposes a typed absence,
-    // distinct from a live position whose available viewport is zero.
+fn unattached_controller_rejects_checked_reads_but_accepts_a_live_zero_size_view() {
     let controller = PageController::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| controller.page()));
     assert_eq!(result.unwrap(), None);
+    assert_eq!(
+        controller.try_page(),
+        Err(PageReadError::NoAttachedPageView)
+    );
     let mut host = Host::new(content(Some(&controller), Size::ZERO, true), Size::ZERO);
-    assert_eq!(controller.page(), Some(0.));
+    assert_eq!(controller.try_page(), Ok(Some(0.)));
     host.update(Directionality::new(TextDirection::Ltr, SizedBox::shrink()).into());
-    assert_eq!(controller.page(), None);
+    assert_eq!(
+        controller.try_page(),
+        Err(PageReadError::NoAttachedPageView)
+    );
 }
 #[test]
 fn next_and_previous_page_survive_wide_to_narrow_resize() {

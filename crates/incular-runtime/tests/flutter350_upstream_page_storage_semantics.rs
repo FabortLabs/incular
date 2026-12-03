@@ -3,9 +3,9 @@ use incular_config::Constraints;
 use incular_core::{Size, time::Instant};
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Container, Directionality, PageController, PageMetrics, PageMetricsUpdate, PageStorage,
-    PageStorageBucket, PageStorageKey, PageView, Placeholder, ScrollController, ScrollMetrics,
-    Semantics, Text, TextDirection, Widget,
+    Container, Directionality, PageController, PageMetrics, PageMetricsUpdate, PageReadError,
+    PageStorage, PageStorageBucket, PageStorageKey, PageView, Placeholder, ScrollController,
+    ScrollMetrics, Semantics, Text, TextDirection, Widget,
 };
 use std::time::Duration;
 
@@ -31,7 +31,16 @@ fn replace(r: &mut Runtime, w: Widget) {
 #[test]
 fn page_storage_detaches_and_restores_the_selected_page() {
     let c = PageController::new();
-    assert_eq!(c.page(), None);
+    let assert_detached = |c: &PageController| {
+        assert_eq!(c.page(), None);
+        let error = c.try_page().unwrap_err();
+        assert_eq!(error, PageReadError::NoAttachedPageView);
+        assert_eq!(
+            error.to_string(),
+            "PageController.page cannot be accessed before a PageView is built with it."
+        );
+    };
+    assert_detached(&c);
     let bucket = PageStorageBucket::default();
     let build = |controller: &PageController, key: &str| {
         let pages = (0..3).map(|_| Placeholder::new());
@@ -48,8 +57,17 @@ fn page_storage_detaches_and_restores_the_selected_page() {
     frame(&mut r);
     let initial = c.page();
     assert!(c.jump_to_page(2));
-    settle(&mut r);
+    let mut now = Instant::now();
+    now += Duration::from_secs(60);
+    r.run_frame_at(constraint(), now).unwrap();
+    // The pinned test needs two pumps; the native jump settles in one.
+    assert!(!r.frame_requested());
     let selected = c.page();
+    let mut replace = |r: &mut Runtime, widget: Widget| {
+        r.schedule_update(r.tree().root().unwrap(), widget).unwrap();
+        now += Duration::from_secs(60);
+        r.run_frame_at(constraint(), now).unwrap();
+    };
     replace(
         &mut r,
         Directionality::new(
@@ -58,14 +76,14 @@ fn page_storage_detaches_and_restores_the_selected_page() {
         )
         .into(),
     );
-    let detached = c.page();
+    assert_detached(&c);
     replace(&mut r, build(&c, "page"));
     let restored = c.page();
     let off = PageController::from(ScrollController::new().with_keep_scroll_offset(false));
     replace(&mut r, build(&off, "fresh page"));
     assert_eq!(
-        (initial, selected, detached, restored, off.page()),
-        (Some(0.), Some(2.), None, Some(2.), Some(0.))
+        (initial, selected, restored, off.page()),
+        (Some(0.), Some(2.), Some(2.), Some(0.))
     );
 }
 

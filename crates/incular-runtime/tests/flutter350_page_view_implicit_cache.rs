@@ -140,6 +140,33 @@ fn cache_defaults_follow_the_implicit_scrolling_switch_and_keep_the_live_page() 
 }
 
 #[test]
+fn changing_the_implicit_policy_replaces_the_live_physics_snapshot() {
+    let controller = PageController::new();
+    let mut host = Host::new(build(&controller, false, None));
+    let position = controller.try_page_position().unwrap();
+    let lease = position.attachment_id();
+    assert!(lease.is_some());
+    let initial_physics = position.attached_physics();
+    assert!(!initial_physics.allows_implicit_scrolling());
+    assert_eq!(host.mounted(), [0]);
+
+    host.update(build(&controller, true, None));
+
+    let updated_physics = position.attached_physics();
+    assert_ne!(initial_physics, updated_physics);
+    assert!(!initial_physics.allows_implicit_scrolling());
+    assert!(updated_physics.allows_implicit_scrolling());
+    assert_eq!(
+        controller.try_page_position().unwrap().attachment_id(),
+        lease
+    );
+    assert_eq!(host.mounted(), [0, 1]);
+    assert!(host.reveal(1));
+    host.settle();
+    assert_eq!(controller.try_page(), Ok(Some(1.)));
+}
+
+#[test]
 fn viewport_cache_grows_and_shrinks_without_leaving_a_stale_page() {
     let controller = PageController::new();
     let build_extent = |extent| build(&controller, true, Some(ScrollCacheExtent::viewport(extent)));

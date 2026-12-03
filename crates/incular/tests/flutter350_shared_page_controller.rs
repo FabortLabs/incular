@@ -6,8 +6,8 @@ use incular_config::Constraints;
 use incular_core::{Color, Size};
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Column, Directionality, Expanded, PageController, PageControllerError, PageView, TextDirection,
-    Widget, internal::Key,
+    Column, Directionality, Expanded, PageController, PageControllerError, PageReadError, PageView,
+    TextDirection, Widget, internal::Key,
 };
 
 fn branch(controller: &PageController, slot: u64) -> Widget {
@@ -73,7 +73,11 @@ fn both_page_views_mount_and_ambiguous_page_commands_leave_them_unchanged() {
     );
     assert_eq!(
         controller.try_page(),
-        Err(PageControllerError::MultipleAttachedPageViews)
+        Err(PageReadError::MultipleAttachedPageViews)
+    );
+    assert_eq!(
+        controller.try_page().unwrap_err().to_string(),
+        "The page property cannot be read when multiple PageViews are attached to the same PageController."
     );
     assert!(
         controller

@@ -102,10 +102,13 @@ a one-viewport cache still retains two.
 
 A partly visible fractional page also matches both phases of the pinned
 opt-in comparison: immediate movement to 100px, then a spring back to
-0; the default continues not to move. The effect of the scroll-physics
-switch at `:1884` is covered, but Dart object's pointer identity is not.
-These checks compare portable semantics and do not verify native
-screen-reader focus behavior.
+0; the default continues not to move. At :1884, the unchanged Flutter
+registration reads a distinct physics instance after switching from
+false to true. The native counterpart reads a changed physics value on
+the same live position, its previously captured value stays false,
+and the newly cached neighbor reveals to page 1. Rust uses values
+rather than Dart wrapper allocations. These checks compare portable
+semantics and do not verify native screen-reader focus behavior.
 
 ### Rebuilding with an unchanged implicit policy
 
@@ -118,8 +121,8 @@ supplemental pinned and native comparison rebuilds midway through the
 original drive: the offset stays 100 px on the rebuild, reaches 200 px
 at 500 ms and 400 px at completion, with one Start and one End. This
 covers reuse under unchanged inputs, not pointer identity of a Rust
-physics value. The changed-policy wrapper-identity case at :1884
-remains partial.
+physics value. The changed case at :1884 separately verifies that the
+new physics no longer has the old value or policy.
 
 ### Visibility of a retained semantic page
 

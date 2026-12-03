@@ -515,7 +515,7 @@ pub use scroll_behavior::{
 pub use scrolling::{
     CustomScrollView, DecoratedSliver, EdgeDragScrollError, EdgeDragViewport, EdgeDraggingAutoScroller,
     EnsureVisible, FloatingHeaderSnapMode, GridView, ListBody,
-    ListView, NestedScrollView, NotificationListener, PageController, PageControllerError, PageView,
+    ListView, NestedScrollView, NotificationListener, PageController, PageControllerError, PageReadError, PageView,
     PersistentHeaderBuilder, PinnedHeaderSliver, ReorderableDelayedDragStartListener,
     ReorderableDragStartListener, ReorderableList, ScrollCacheExtent, ScrollNotificationObserver,
     ScrollNotificationObserverState,

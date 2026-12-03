@@ -660,7 +660,7 @@ packages/flutter/test/widgets/page_view_test.dart	32	PageView.builder respects f
 packages/flutter/test/widgets/page_view_test.dart	65	PageView resize from zero-size viewport should not lose state	paired-match	upstream-page-view-resize.md
 packages/flutter/test/widgets/page_view_test.dart	111	Change the page through the controller when zero-size viewport	paired-match	upstream-page-view-resize.md
 packages/flutter/test/widgets/page_view_test.dart	158	_PagePosition.applyViewportDimension should not throw	paired-match	upstream-page-view-resize.md#resizing-the-host-and-changing-mediaquery-together
-packages/flutter/test/widgets/page_view_test.dart	196	PageController cannot return page while unattached	paired-mismatch	upstream-page-view-resize.md#resizing-the-host-and-changing-mediaquery-together
+packages/flutter/test/widgets/page_view_test.dart	196	PageController cannot return page while unattached	paired-match	upstream-page-view-resize.md#resizing-the-host-and-changing-mediaquery-together
 packages/flutter/test/widgets/page_view_test.dart	310	PageController control test	paired-match	upstream-page-view-resize.md
 packages/flutter/test/widgets/page_view_test.dart	456	PageView in zero-size container	paired-match	upstream-page-view-resize.md
 packages/flutter/test/widgets/page_view_test.dart	202	PageView control test	paired-match	upstream-page-view-gestures.md
@@ -678,7 +678,7 @@ packages/flutter/test/widgets/page_view_test.dart	928	PageView does not report p
 packages/flutter/test/widgets/page_view_test.dart	536	Bouncing scroll physics ballistics does not overshoot	paired-match	upstream-page-view-gestures.md
 packages/flutter/test/widgets/page_view_test.dart	634	Page snapping disable and reenable	paired-match	upstream-page-view-gestures.md
 packages/flutter/test/widgets/page_view_test.dart	413	PageController nextPage and previousPage return Futures that resolve	paired-match	upstream-page-view-storage.md#awaiting-a-driven-page-animation
-packages/flutter/test/widgets/page_view_test.dart	953	PageView can restore page	partial-match	upstream-page-view-storage.md
+packages/flutter/test/widgets/page_view_test.dart	953	PageView can restore page	paired-mismatch	upstream-page-view-storage.md
 packages/flutter/test/widgets/page_view_test.dart	1030	PageView exposes semantics of children	paired-match	upstream-page-view-storage.md
 packages/flutter/test/widgets/page_view_test.dart	1069	PageMetrics	paired-match	upstream-page-view-storage.md
 packages/flutter/test/widgets/page_view_test.dart	1084	Page controller can handle rounding issue	paired-match	upstream-page-view-storage.md
@@ -705,7 +705,7 @@ packages/flutter/test/widgets/page_view_test.dart	1763	PageView semantics respec
 packages/flutter/test/widgets/page_view_test.dart	1794	PageView asserts when scrollCacheExtent and allowImplicitScrolling are inconsistent	paired-match	upstream-page-view-boundaries.md#opt-in-cache-and-implicit-reveal
 packages/flutter/test/widgets/page_view_test.dart	1818	PageView showOnScreen scrolls when allowImplicitScrolling is true	paired-match	upstream-page-view-boundaries.md#opt-in-cache-and-implicit-reveal
 packages/flutter/test/widgets/page_view_test.dart	1847	PageView showOnScreen scrolling behavior is consistent with default scrollCacheExtent	paired-match	upstream-page-view-boundaries.md#opt-in-cache-and-implicit-reveal
-packages/flutter/test/widgets/page_view_test.dart	1884	PageView updates _ForceImplicitScrollPhysics when allowImplicitScrolling changes	partial-match	upstream-page-view-boundaries.md#opt-in-cache-and-implicit-reveal
+packages/flutter/test/widgets/page_view_test.dart	1884	PageView updates _ForceImplicitScrollPhysics when allowImplicitScrolling changes	paired-match	upstream-page-view-boundaries.md#opt-in-cache-and-implicit-reveal
 packages/flutter/test/widgets/page_view_test.dart	1914	PageView skips updating _ForceImplicitScrollPhysics when allowImplicitScrolling is unchanged	paired-match	upstream-page-view-boundaries.md#rebuilding-with-an-unchanged-implicit-policy
 packages/flutter/test/services/text_formatter_test.dart	22	test const constructor	partial-match	upstream-text-formatters.md#reusing-a-constant-formatter-in-mounted-editors
 packages/flutter/test/services/text_formatter_test.dart	29	withFunction wraps formatting function	paired-match	upstream-text-formatters.md#literal-and-regex-patterns-in-retained-edits

@@ -3,7 +3,7 @@
 All six associated pinned Flutter originals passed. The focused Rust target now passes eight checks.
 
 - :413 now pairs via the awaitable variants described below.
-- :953 partially matches. Page 2 is restored, an independent keep-offset-disabled controller starts on 0, and a detached controller exposes no page. Flutter asserts where Incular returns None. A fresh controller reads page 2 from the same bucket.
+- :953 is a paired timing difference. Both restore page 2 and start a separate keep-page-disabled controller at page 0. Checked reads reject before the first mount and after detachment with the pinned message. Flutter's jump settles after two pumps; Incular settles after one native frame.
 - :1030 fully matches. At selected pages 0, 1, 2 the genuine framework semantics tree exposes only the corresponding Page # label.
 - :1069 matches. A PageMetrics snapshot yields page 6; copying it with pixels reduced from 150 to 50 yields page 4 after clamping to [100,200]. The original stays unchanged.
 - :1084 matches. Dart jumps to 799.99999999999 and reads page 1. The exact decimal would already be 800 in f32, so the mounted Incular control uses the representable value immediately below 800. The physical offset remains distinct from 800 while the logical page reports exactly 1. At 799 the page remains genuinely fractional.
@@ -14,9 +14,14 @@ Run cargo test --locked -p incular-runtime --test flutter350_upstream_page_stora
 ## Restore pages rather than pixels
 
 The repaired Rust `:953` behavior no longer reports obsolete page
-metrics after detachment. Flutter asserts when detached; Incular uses
-`None`. A remount reads the logical page from PageStorage, and changing
-the typed PageStorage key distinguishes its mounted widget identity.
+metrics after detachment. `try_page()` returns a typed read error with
+Flutter's diagnostic rather than asserting, while the compatibility
+`page()` still returns `None`. A remount reads the logical page from
+PageStorage, and changing the typed PageStorage key distinguishes its
+mounted widget identity. After the programmatic jump to page 2, the
+Rust frame reports no further work on its first pump. The unchanged
+Flutter :953 explicitly requires two pumps. No extra redraw was
+introduced just to reproduce that count.
 
 Both frameworks pass an authored width/fraction comparison: page 2
 saved at 600px under a 400px, 0.75-fraction viewport is restored at
