@@ -55,6 +55,9 @@ pub enum PreviewSourceScaffoldError {
     /// The generated registry file could not be updated.
     #[error(transparent)]
     Registry(#[from] PreviewManifestError),
+    /// The generated host could not refresh its custom web assets.
+    #[error("could not refresh preview web assets: {0}")]
+    WebAssets(#[source] PreviewManifestError),
     /// The declared library directories could not be registered for watching.
     #[error("could not read native preview watch scope: {0}")]
     WatchScope(#[source] io::Error),
@@ -76,7 +79,21 @@ impl PreviewProject {
     ) -> Result<PreviewSourcePreparation, PreviewSourceScaffoldError> {
         let inputs = self.source_inputs(sdk_version)?;
         let registry = inputs.registry()?;
-        inputs.prepare(host_cargo_template, &registry)
+        inputs.prepare(host_cargo_template, &registry, false)
+    }
+
+    /// Prepares the selected project's source-based preview for a web host.
+    /// Copies the current custom web files before publishing the registry.
+    /// Native preparation does not perform that copy; if the project has no
+    /// custom web directory, the host's generated defaults remain intact.
+    pub fn prepare_web_source_scaffold(
+        &self,
+        sdk_version: impl Into<String>,
+        host_cargo_template: &str,
+    ) -> Result<PreviewSourcePreparation, PreviewSourceScaffoldError> {
+        let inputs = self.source_inputs(sdk_version)?;
+        let registry = inputs.registry()?;
+        inputs.prepare(host_cargo_template, &registry, true)
     }
 
     fn source_inputs(
@@ -210,7 +227,7 @@ impl PreviewSourceReloadHost {
         let inputs = project.source_inputs(&sdk_version)?;
         let router = inputs.change_router()?;
         let registry = inputs.registry()?;
-        let prepared = inputs.prepare(&host_cargo_template, &registry)?;
+        let prepared = inputs.prepare(&host_cargo_template, &registry, false)?;
         Ok((
             Self {
                 project,
@@ -266,7 +283,7 @@ impl PreviewReloadHost for PreviewSourceReloadHost {
             Ok::<_, PreviewSourceScaffoldError>((inputs, router, registry))
         })
         .await??;
-        inputs.prepare(&self.host_cargo_template, &registry)?;
+        inputs.prepare(&self.host_cargo_template, &registry, false)?;
         self.inputs = inputs;
         self.router.publish_scope(router);
         Ok(())
@@ -333,8 +350,14 @@ impl SourceInputs {
         &self,
         host_cargo_template: &str,
         registry: &PreviewRegistrySnapshot,
+        refresh_web_assets: bool,
     ) -> Result<PreviewSourcePreparation, PreviewSourceScaffoldError> {
         let cargo = self.manifest.prepare_cargo_scaffold(host_cargo_template)?;
+        if refresh_web_assets {
+            self.manifest
+                .sync_host_web_assets()
+                .map_err(PreviewSourceScaffoldError::WebAssets)?;
+        }
         let registry_changed = self.manifest.write_preview_registry(registry.source())?;
         Ok(PreviewSourcePreparation {
             cargo,

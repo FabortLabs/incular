@@ -810,3 +810,62 @@ async fn adding_a_package_to_a_workspace_glob_refreshes_live_previews() {
     .await;
     assert_eq!(fs::read_to_string(&manifest).unwrap(), original_manifest);
 }
+
+#[test]
+fn web_startup_replaces_stale_custom_files_but_native_startup_does_not_copy_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    project(root, "browser_example", "preview");
+    put(root, "web/index.html", "<html>custom index</html>");
+    put(root, "web/stale.js", "console.log(\"stale\");");
+    let project = PreviewProject::locate(root, &[]).unwrap();
+    let output = project.scaffold_path().join("web");
+
+    project.prepare_source_scaffold("sdk", HOST).unwrap();
+    assert!(!output.exists());
+
+    let first = project.prepare_web_source_scaffold("sdk", HOST).unwrap();
+    assert_eq!(first.preview_count, 1);
+    assert_eq!(fs::read(output.join("index.html")).unwrap(), b"<html>custom index</html>");
+    assert_eq!(fs::read(output.join("stale.js")).unwrap(), b"console.log(\"stale\");");
+    let registry = fs::read(&first.registry_path).unwrap();
+
+    fs::remove_file(root.join("web/stale.js")).unwrap();
+    put(root, "web/new.js", "console.log(\"new\");");
+    let second = project.prepare_web_source_scaffold("sdk", HOST).unwrap();
+    assert_eq!(second.preview_count, 1);
+    assert!(!second.registry_changed);
+    assert_eq!(fs::read(second.registry_path).unwrap(), registry);
+    assert!(!output.join("stale.js").exists());
+    assert_eq!(fs::read(output.join("new.js")).unwrap(), b"console.log(\"new\");");
+    assert_eq!(fs::read(output.join("index.html")).unwrap(), b"<html>custom index</html>");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_web_asset_refresh_leaves_the_previous_registry_and_web_files() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    project(root, "browser_example", "initial");
+    put(root, "web/index.html", "<html>initial</html>");
+    let project = PreviewProject::locate(root, &[]).unwrap();
+    let first = project.prepare_web_source_scaffold("sdk", HOST).unwrap();
+    let registry = fs::read(&first.registry_path).unwrap();
+    let output = project.scaffold_path().join("web");
+
+    put(
+        root,
+        "src/lib.rs",
+        "incular::widget_preview! { pub fn replacement() { todo!() } }",
+    );
+    symlink(root.join("Cargo.toml"), root.join("web/outside")).unwrap();
+    assert!(matches!(
+        project.prepare_web_source_scaffold("sdk", HOST),
+        Err(PreviewSourceScaffoldError::WebAssets(_))
+    ));
+    assert_eq!(fs::read(first.registry_path).unwrap(), registry);
+    assert_eq!(fs::read(output.join("index.html")).unwrap(), b"<html>initial</html>");
+    assert!(!output.join("outside").exists());
+}

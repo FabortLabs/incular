@@ -2,26 +2,23 @@
 
 ## Refreshing the host's custom web files
 
-The original at
-`packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart:602`
-starts the previewer twice. The first run copies the project's custom
-`index.html` and `stale.js`. After editing the project, the second keeps
-the custom index, removes the old script and copies `new.js`. The pinned
-runner reached the case and completed dependency setup, but the full
-preview start did not finish within 100 seconds.
+The unchanged `widget_preview_test.dart:602` passed on pinned
+Flutter 3.50.0. It starts the previewer twice. The first startup copies
+the custom index and `stale.js`; the second retains the exact index,
+copies `new.js`, and removes the old file. It records two launch timing
+events through Flutter's stubbed host.
 
-Incular's scaffold preparation exposes the matching file operation
-through `PreviewManifest::sync_host_web_assets`. The paired native file
-scenario verifies both snapshots, including exact script bytes and
-the retained index. Additional controls check the default scaffold
-when there is no host directory, nested binary assets and stale
-directories, overlap with the project, symlinks, and unmarked output.
-Copies are staged before replacing the existing generated directory.
-A failed copy leaves the previous output and the project intact.
+Incular's explicit web startup preparation now performs that copy
+while assembling the source registry. The mounted project fixture
+prepares twice and checks the same file bytes and deletion. Native
+preparation alone does not copy web assets. A linked source entry
+returns a typed asset error and leaves the old script tree and registry
+intact, rather than publishing the new registry with old web files.
 
-Six native asset tests and five adjacent manifest tests passed.
-This is partial coverage: it verifies the actual file operation,
-not a complete Incular preview start or Flutter launch timing.
+All 20 focused native project, registry, and asset tests passed.
+This pairs the complete preparation comparison as a difference:
+Incular does not run Flutter's browser launcher or emit its timing
+events for the two preparations.
 
 ## Validating and resolving the project directory
 
