@@ -262,6 +262,10 @@ pub struct ScrollPhysics {
     // Clamping supplies bounds and ballistics, but can inherit the input
     // response of a bouncing ancestor.
     inherited_bounce: Option<ScrollDecelerationRate>,
+    // Selection scrolling delegates even when this policy owns release.
+    inherited_page_edge_block: bool,
+    // Implicit reveal does not delegate to an inherited snap policy.
+    snap_is_inherited: bool,
     maintain_range: bool,
     /// Device pixel ratio that scales the tolerances (Flutter reads it from
     /// `ScrollMetrics.devicePixelRatio`).
@@ -279,6 +283,8 @@ impl Hash for ScrollPhysics {
         self.snap.hash(state);
         self.inherit_boundary.hash(state);
         self.inherited_bounce.hash(state);
+        self.inherited_page_edge_block.hash(state);
+        self.snap_is_inherited.hash(state);
         self.maintain_range.hash(state);
         hashable_float_bits(self.device_pixel_ratio).hash(state);
         self.page_geometry_fraction
@@ -299,6 +305,7 @@ impl std::fmt::Display for ScrollPhysics {
         for (policy, name) in [
             (Self::CLAMPING, "ClampingScrollPhysics"),
             (Self::BOUNCING, "BouncingScrollPhysics"),
+            (Self::PAGE, "PageScrollPhysics"),
             (Self::ALWAYS_SCROLLABLE, "AlwaysScrollableScrollPhysics"),
             (Self::NEVER_SCROLLABLE, "NeverScrollableScrollPhysics"),
         ] {
@@ -325,6 +332,11 @@ impl ScrollPhysics {
     pub const CLAMPING: Self = Self::clamping();
     /// Flutter's `BouncingScrollPhysics()`.
     pub const BOUNCING: Self = Self::clamping().bouncing();
+    /// Flutter's `PageScrollPhysics()`: page release with inherited bounds.
+    pub const PAGE: Self = Self {
+        inherit_boundary: true,
+        ..Self::clamping().page()
+    };
     /// Flutter's `NeverScrollableScrollPhysics()`: no user scrolling.
     pub const NEVER_SCROLLABLE: Self = Self {
         inherit_boundary: true,
@@ -345,6 +357,8 @@ impl ScrollPhysics {
             snap: SnapPhysics::None,
             inherit_boundary: false,
             inherited_bounce: None,
+            inherited_page_edge_block: false,
+            snap_is_inherited: false,
             maintain_range: false,
             device_pixel_ratio: 1.,
             page_geometry_fraction: None,
@@ -394,6 +408,7 @@ impl ScrollPhysics {
     pub fn resolve_with_ambient(mut self, ambient: impl FnOnce() -> Self) -> Self {
         if self.inherit_boundary {
             let ambient = ambient();
+            self.inherit_page_policy(ambient, self.boundary == BoundaryPhysics::Clamping);
             // Directly replacing the public boundary with bouncing is
             // also an explicit override.
             if self.boundary == BoundaryPhysics::Clamping {
@@ -475,6 +490,7 @@ impl ScrollPhysics {
     #[must_use]
     pub const fn page_snapping(mut self, extent: f32) -> Self {
         self.snap = SnapPhysics::Page { extent };
+        self.snap_is_inherited = false;
         self
     }
 
@@ -484,14 +500,14 @@ impl ScrollPhysics {
     #[must_use]
     pub const fn page(mut self) -> Self {
         self.snap = SnapPhysics::PageViewport;
+        self.snap_is_inherited = false;
         self
     }
 
     /// Enables PageView snapping for pages occupying a fraction of the viewport.
     #[must_use]
-    pub const fn with_page_viewport_fraction(mut self, fraction: f32) -> Self {
-        self.snap = SnapPhysics::PageViewport;
-        self.with_page_geometry(fraction)
+    pub const fn with_page_viewport_fraction(self, fraction: f32) -> Self {
+        self.page().with_page_geometry(fraction)
     }
 
     /// Geometry of a PageView position, independent of whether it snaps.
@@ -539,7 +555,24 @@ impl ScrollPhysics {
     /// Callers also need to check whether the position accepts user offsets.
     #[must_use]
     pub const fn allows_selection_edge_scrolling(self) -> bool {
-        !matches!(self.snap, SnapPhysics::PageViewport | SnapPhysics::Page { .. })
+        !self.inherited_page_edge_block && !self.has_page_snap()
+    }
+
+    const fn has_page_snap(self) -> bool {
+        matches!(self.snap, SnapPhysics::PageViewport | SnapPhysics::Page { .. })
+    }
+
+    fn inherit_page_policy(&mut self, parent: Self, defers_release: bool) {
+        if self.has_page_snap() {
+            // The local snap already supplies the edge restriction.
+            return;
+        }
+        if defers_release && self.snap == SnapPhysics::None && parent.has_page_snap() {
+            self.snap = parent.snap;
+            self.snap_is_inherited = true;
+        } else {
+            self.inherited_page_edge_block |= !parent.allows_selection_edge_scrolling();
+        }
     }
 
     /// Whether a reveal request from a descendant may move this viewport.
@@ -550,10 +583,7 @@ impl ScrollPhysics {
             return allow;
         }
         self.page_geometry_fraction.is_none()
-            && !matches!(
-                self.snap,
-                SnapPhysics::PageViewport | SnapPhysics::Page { .. }
-            )
+            && (self.snap_is_inherited || !self.has_page_snap())
             && !matches!(self.scrollability, Scrollability::Never)
     }
 
@@ -567,6 +597,7 @@ impl ScrollPhysics {
     #[must_use]
     pub const fn fixed_extent_snapping(mut self, extent: f32) -> Self {
         self.snap = SnapPhysics::FixedExtent { extent };
+        self.snap_is_inherited = false;
         self
     }
 
@@ -853,13 +884,17 @@ impl ScrollPhysics {
 
     /// Composes this policy with an ancestor. Explicit clamping still owns
     /// boundaries and ballistics, but inherits input behavior from a
-    /// bouncing ancestor. Scrollability-only wrappers inherit both.
+    /// bouncing ancestor. An explicit boundary policy also owns release
+    /// over a page ancestor, but still inherits its selection-edge gate.
+    /// Scrollability-only wrappers inherit the ancestor's release.
     #[must_use]
     pub fn apply_to(mut self, parent: Self) -> Self {
         if self.scrollability == Scrollability::WhenScrollable {
             self.scrollability = parent.scrollability;
         }
-        if self.inherit_boundary && self.boundary == BoundaryPhysics::Clamping {
+        let inherits_release = self.inherit_boundary && self.boundary == BoundaryPhysics::Clamping;
+        self.inherit_page_policy(parent, inherits_release);
+        if inherits_release {
             self.boundary = parent.boundary;
         }
         if self.boundary == BoundaryPhysics::Clamping {
@@ -871,7 +906,7 @@ impl ScrollPhysics {
         self.inherit_boundary = self.inherit_boundary
             && parent.inherit_boundary
             && self.boundary == BoundaryPhysics::Clamping;
-        if self.snap == SnapPhysics::None {
+        if self.snap == SnapPhysics::None && matches!(parent.snap, SnapPhysics::FixedExtent { .. }) {
             self.snap = parent.snap;
         }
         self.maintain_range |= parent.maintain_range;

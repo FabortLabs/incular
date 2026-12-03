@@ -4,7 +4,7 @@ use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Offset, PointerDeviceKind, PointerPhase, Size};
 use incular_gestures::PointerEvent;
 use incular_scroll::{
-    FlingSimulation, ScrollController, ScrollDecelerationRate, ScrollMetrics, ScrollPhysics,
+    FlingSimulation, FlingSimulationKind, ScrollController, ScrollDecelerationRate, ScrollMetrics, ScrollPhysics,
 };
 use incular_widgets::{
     Directionality, ListView, NestedScrollView, Sliver, SliverToBoxAdapter, Widget,
@@ -224,4 +224,36 @@ fn layered_clamping_stops_a_real_touch_drag_without_bounce() {
     layout(&mut tree);
     assert_eq!(controller.offset(), edge);
     tree.verify_invariants().unwrap();
+}
+
+#[test]
+fn mounted_list_blocks_selection_edge_scroll_without_taking_page_release() {
+    for (policy, blocks_selection) in [
+        (ScrollPhysics::CLAMPING, false),
+        (ScrollPhysics::CLAMPING.apply_to(ScrollPhysics::PAGE), true),
+    ] {
+        let controller = ScrollController::new();
+        let rows: Vec<_> = (0..10_u64)
+            .map(|index| Widget::box_(Size::new(800., 140.), Color::WHITE).with_key(index + 1))
+            .collect();
+        let (mut tree, _) = mount(ListView::new(rows).controller(controller.clone()).physics(policy));
+        assert!(controller.jump_to(35.));
+        layout(&mut tree);
+        let anchor = tree.element_with_key(&1_u64.into()).unwrap();
+        let down = Offset::new(400., 50.);
+        let selection = tree.selection_edge_scroll_owner(anchor, down);
+        assert_eq!(selection.is_none(), blocks_selection);
+        if let Some((owner, scroll)) = selection {
+            let (delta, _) = tree
+                .selection_edge_scroll_geometry(owner, &scroll, Offset::new(400., 609.))
+                .unwrap();
+            assert_eq!(delta, 9.);
+        }
+        let release = controller
+            .attached_physics()
+            .release_for_metrics(controller.metrics(), 300.)
+            .unwrap();
+        assert_eq!(release.kind(), FlingSimulationKind::Clamping);
+        tree.verify_invariants().unwrap();
+    }
 }

@@ -10,7 +10,10 @@ a version and date when publishing.
 - **Breaking (`scroll`):** Explicit `ScrollPhysics::clamping().parent(...)`
   and `apply_to(...)` keep clamping bounds and release. Use a bouncing
   receiver for bouncing bounds; a bouncing ancestor only supplies drag
-  resistance and fling input defaults to explicit clamping.
+  resistance and fling input defaults to explicit clamping. With a page
+  ancestor, explicit clamping and bouncing no longer snap on release, but
+  still block selection-edge auto-scroll. For paging with inherited
+  boundaries, use the new `ScrollPhysics::PAGE` preset as the receiver.
 
 - **Breaking (`widgets`):** `StateSetter::try_set_state` now returns
   `StateSetterError`. Replace matches for `StateSetterUnmounted` with

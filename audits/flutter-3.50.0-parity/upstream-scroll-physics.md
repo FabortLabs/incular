@@ -108,8 +108,19 @@ Clamping over page uses a clamping simulation and allows implicit
 scrolling. Page over clamping uses a spring and lands at 100, without
 implicit scrolling. Both orders prohibit selection-edge scrolling.
 
-The native baseline attempts to page-snap even when clamping is the
-receiver: it produced Spring where Flutter produced Clamping. Native
-currently uses its same snap value both for the release and for
-preventing selection-edge scrolling. Simply discarding the inherited
-snap would also discard the independently inherited edge gate.
+The native baseline produced Spring with an outer clamp, where Flutter
+produced Clamping. Incular now resolves the page-release choice and the
+inherited selection-edge restriction independently. Explicit bouncing
+also owns release over a page ancestor, and a second wrapper retains
+the ancestor's edge restriction. The new `ScrollPhysics::PAGE` preset
+snaps in-range and defers edge ballistics and bounds to its parent;
+over bouncing it springs to 100 from 35, then a separate outward
+release at 400 uses bouncing and accepts the proposed 410 boundary
+sample. Always/NeverScrollable delegate page release but keep their
+own implicit-reveal choices.
+
+The mounted ListView checks the actual selection-scroll owner and
+overshoot geometry with bare clamping as the positive control. With
+the layered policy it has no selection-scroll owner, but its attached
+release still uses clamping. These authored controls do not change
+upstream registration coverage.
