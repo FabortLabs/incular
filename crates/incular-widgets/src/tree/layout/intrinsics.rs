@@ -594,7 +594,7 @@ impl WidgetTree {
                 text_baseline,
                 ..
             } => self
-                .dry_flex_metrics(&node.children, flex, *text_baseline, constraints, false)
+                .dry_flex_metrics(&node.children, flex, *text_baseline, constraints, None)
                 .map(|(size, _)| size),
             RenderKind::AspectRatio { ratio } => incular_layout::aspect_ratio_size(
                 constraints,

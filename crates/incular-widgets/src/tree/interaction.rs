@@ -4332,10 +4332,15 @@ impl WidgetTree {
     pub fn render_size(&self, id: RenderObjectId) -> Option<Size> {
         self.renders.get(id.0).map(|r| r.size)
     }
-    /// Baseline in this render object's local logical coordinate system.
+    /// Alphabetic baseline in this render object's local logical coordinate system.
     #[must_use]
     pub fn baseline(&self, id: RenderObjectId) -> Option<f32> {
         self.renders.get(id.0).and_then(|render| render.baseline)
+    }
+    /// A laid-out baseline for the requested policy, in local logical coordinates.
+    #[must_use]
+    pub fn baseline_for(&self, id: RenderObjectId, policy: incular_text::TextBaseline) -> Option<f32> {
+        self.renders.get(id.0)?.selected_baseline(policy)
     }
     #[must_use]
     pub fn text_diagnostics(&self) -> TextDiagnostics {

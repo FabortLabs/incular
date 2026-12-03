@@ -74,6 +74,20 @@ pub trait SingleChildLayoutDelegate: 'static {
         constraints.biggest()
     }
 
+    /// Optional measurement without running `get_size` or laying out the
+    /// child. The result is constrained by the caller. Leave it unavailable
+    /// when measuring requires live layout state or a side effect.
+    fn get_dry_size(&self, _constraints: Constraints) -> Option<Size> {
+        None
+    }
+
+    /// A baseline in this box's local coordinates, for the measured size.
+    /// This must be a pure query and may be called during either dry
+    /// measurement or real layout. `None` means this policy has no baseline.
+    fn baseline_for_size(&self, _size: Size, _policy: incular_text::TextBaseline) -> Option<f32> {
+        None
+    }
+
     /// The constraints the child lays out under. Defaults to the box's.
     fn get_constraints_for_child(&self, constraints: Constraints) -> Constraints {
         constraints

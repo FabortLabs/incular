@@ -247,7 +247,7 @@ impl WidgetTree {
         flex: &Flex,
         text_baseline: Option<incular_text::TextBaseline>,
         constraints: Constraints,
-        report_baseline: bool,
+        requested_baseline: Option<incular_text::TextBaseline>,
     ) -> Option<(Size, Option<f32>)> {
         let metadata = children
             .iter()
@@ -257,23 +257,29 @@ impl WidgetTree {
         if invalid_unbounded_flex(flex, main_max, &metadata).is_some() {
             return None;
         }
-        let measure_baseline = report_baseline
-            || (flex.direction.is_horizontal()
-                && flex.cross_axis_alignment == CrossAxisAlignment::Baseline);
+        // Flutter reports the configured alignment offset for a
+        // baseline-aligned row, regardless of the dry query's policy.
+        let policy = if flex.direction.is_horizontal()
+            && flex.cross_axis_alignment == CrossAxisAlignment::Baseline
+        {
+            Some(text_baseline.unwrap_or_default())
+        } else {
+            requested_baseline
+        };
         let (measured, _) = measure_flex_children(constraints, flex, &metadata, |index, bounds| {
             let child = children[index];
             with_recursive_tree_stack(|| {
                 self.dry_size_and_selected_baseline(
                     child,
                     bounds,
-                    measure_baseline.then_some(text_baseline.unwrap_or_default()),
+                    policy,
                 )
             })
             .ok_or(())
         })
         .ok()?;
         let positioned = incular_layout::layout_flex(constraints, &measured, flex);
-        let baseline = if report_baseline {
+        let baseline = if requested_baseline.is_some() {
             positioned_flex_baseline(flex.direction, &positioned.children)
         } else {
             None

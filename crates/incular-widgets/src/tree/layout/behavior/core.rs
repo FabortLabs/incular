@@ -577,14 +577,18 @@ impl WidgetTree {
                     );
                     let offset = result.children[0].offset;
                     // The bottom-edge fallback positions a child without
-                    // inventing an actual baseline for its ancestors.
-                    let actual_baseline = selected.map(|local| local + offset.y);
+                    // inventing a baseline. Both real child metrics move
+                    // by the same offset, even if one was not used to place it.
+                    let alphabetic = child.selected_baseline(incular_text::TextBaseline::Alphabetic)
+                        .map(|value| value + offset.y);
+                    let ideographic = child.selected_baseline(incular_text::TextBaseline::Ideographic)
+                        .map(|value| value + offset.y);
                     self.render_live_mut(id, "baseline render must remain live")
-                        .baseline = actual_baseline;
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (result.size, ChildOffsets::One(offset))
                 } else {
                     self.render_live_mut(id, "baseline render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }
             }

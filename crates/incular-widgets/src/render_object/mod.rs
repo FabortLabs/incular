@@ -484,6 +484,9 @@ pub(crate) enum RenderFeatureState {
     TableBorder(Box<RenderTableBorderState>),
     Flow(Vec<RenderObjectId>),
     Slotted(Vec<RenderObjectId>),
+    /// The alphabetic metric is in `RenderNode::baseline`; `None` here
+    /// means the ideographic metric is absent, not an alphabetic fallback.
+    BaselineMetrics(Option<f32>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -501,6 +504,7 @@ enum FeatureClass {
     TableBorder,
     Flow,
     Slotted,
+    BaselineMetrics,
 }
 
 impl RenderFeatureState {
@@ -522,6 +526,10 @@ impl RenderFeatureState {
             RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
             } => FeatureClass::Slotted,
+            RenderKind::Baseline { .. } | RenderKind::Flex { .. }
+            | RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
+            } => FeatureClass::BaselineMetrics,
             RenderKind::Table {
                 border: Some(border),
                 ..
@@ -547,6 +555,7 @@ impl RenderFeatureState {
             Self::TableBorder(_) => FeatureClass::TableBorder,
             Self::Flow(_) => FeatureClass::Flow,
             Self::Slotted(_) => FeatureClass::Slotted,
+            Self::BaselineMetrics(_) => FeatureClass::BaselineMetrics,
         }
     }
 
@@ -586,6 +595,7 @@ impl RenderFeatureState {
                 FeatureClass::TableBorder => Self::TableBorder(Box::default()),
                 FeatureClass::Flow => Self::Flow(Vec::new()),
                 FeatureClass::Slotted => Self::Slotted(Vec::new()),
+                FeatureClass::BaselineMetrics => Self::BaselineMetrics(None),
             },
         }
     }
@@ -640,6 +650,7 @@ impl FeatureClass {
             Self::TableBorder => "table-border",
             Self::Flow => "flow",
             Self::Slotted => "slotted",
+            Self::BaselineMetrics => "baseline-metrics",
         }
     }
 }
@@ -893,15 +904,24 @@ impl RenderNode {
         }
     }
 
-    /// Current built-in boxes expose a common baseline for both text
-    /// policies, like Flutter's RenderParagraph. Wrappers carry their
-    /// child's measured metric, without inventing one when it is absent.
+    /// Ordinary paragraphs expose the same baseline for either policy.
+    /// A render with distinct metrics never substitutes its alphabetic
+    /// value for an unavailable ideographic one.
     pub(crate) fn selected_baseline(&self, policy: incular_text::TextBaseline) -> Option<f32> {
-        match policy {
-            incular_text::TextBaseline::Alphabetic | incular_text::TextBaseline::Ideographic => {
-                self.baseline
-            }
+        if policy == incular_text::TextBaseline::Ideographic
+            && let RenderFeatureState::BaselineMetrics(value) = &self.object.feature
+        {
+            return *value;
         }
+        self.baseline
+    }
+
+    pub(crate) fn set_baseline_metrics(&mut self, alphabetic: Option<f32>, ideographic: Option<f32>) {
+        self.baseline = alphabetic;
+        let RenderFeatureState::BaselineMetrics(value) = &mut self.object.feature else {
+            unreachable!("separate baseline values need the baseline-metrics feature");
+        };
+        *value = ideographic;
     }
 
     pub(crate) fn text_layout(&self) -> Option<&Arc<TextLayout>> {

@@ -82,7 +82,7 @@ impl WidgetTree {
                 ..
             } => {
                 use super::super::flex_measure::{
-                    flex_axis_limits, invalid_unbounded_flex, measure_flex_children, positioned_flex_baseline,
+                    flex_axis_limits, invalid_unbounded_flex, measure_flex_children,
                 };
                 let (main_max, _) = flex_axis_limits(flex.direction, constraints);
                 let flex_meta = children
@@ -120,9 +120,24 @@ impl WidgetTree {
                         Ok::<_, TreeError>((render.size, baseline))
                     })?;
                 let result = incular_layout::layout_flex(constraints, &measured, flex);
-                let baseline = positioned_flex_baseline(flex.direction, &result.children);
+                let mut actual: [Option<f32>; 2] = [None, None];
+                for (&child, placed) in children.iter().zip(&result.children) {
+                    use incular_text::TextBaseline::{Alphabetic, Ideographic};
+                    let child = self.render_live(child, "flex child must remain live");
+                    for (saved, policy) in actual.iter_mut().zip([Alphabetic, Ideographic]) {
+                        if let Some(baseline) = child.selected_baseline(policy) {
+                            let baseline = baseline + placed.offset.y;
+                            if flex.direction.is_horizontal() {
+                                *saved = Some(saved.map_or(baseline, |old| old.min(baseline)));
+                            } else if saved.is_none() {
+                                *saved = Some(baseline);
+                            }
+                        }
+                    }
+                }
                 let offsets = result.children.into_iter().map(|child| child.offset).collect();
-                self.render_live_mut(id, "flex render must remain live").baseline = baseline;
+                self.render_live_mut(id, "flex render must remain live")
+                    .set_baseline_metrics(actual[0], actual[1]);
                 // Only unbounded non-flex children and spacing can exceed the
                 // budget. Re-summing independently rounded flexible shares
                 // can otherwise report overflow for children that fit.
@@ -959,18 +974,29 @@ impl WidgetTree {
                 let delegate = delegate.get();
                 let size = constraints
                     .constrain(self.call_preview_layout(|| delegate.get_size(constraints))?);
-                let Some(&child) = children.first() else {
-                    return Ok((size, ChildOffsets::default()));
+                let (alphabetic, ideographic) = self.call_preview_layout(|| {
+                    use incular_text::TextBaseline::{Alphabetic, Ideographic};
+                    (
+                        delegate.baseline_for_size(size, Alphabetic),
+                        delegate.baseline_for_size(size, Ideographic),
+                    )
+                })?;
+                let offsets = if let Some(&child) = children.first() {
+                    let child_constraints = self.call_preview_layout(|| {
+                        delegate.get_constraints_for_child(constraints)
+                    })?;
+                    self.layout_render(child, child_constraints)?;
+                    let child_size = self.render_live(child, "retained render must remain live").size;
+                    let offset = self.call_preview_layout(|| {
+                        delegate.get_position_for_child(size, child_size)
+                    })?;
+                    ChildOffsets::One(offset)
+                } else {
+                    ChildOffsets::default()
                 };
-                let child_constraints =
-                    self.call_preview_layout(|| delegate.get_constraints_for_child(constraints))?;
-                self.layout_render(child, child_constraints)?;
-                let child_size = self
-                    .render_live(child, "retained render must remain live")
-                    .size;
-                let offset =
-                    self.call_preview_layout(|| delegate.get_position_for_child(size, child_size))?;
-                Ok((size, ChildOffsets::One(offset)))
+                self.render_live_mut(id, "custom layout remains live")
+                    .set_baseline_metrics(alphabetic, ideographic);
+                Ok((size, offsets))
             }
             CustomLayoutDelegate::ChildSized(layout) => {
                 let Some(&child) = children.first() else {

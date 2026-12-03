@@ -1,0 +1,184 @@
+//! The distinct alphabetic and ideographic child metrics from baseline_test.dart:56.
+
+use std::{cell::Cell, rc::Rc};
+
+use incular_config::Constraints;
+use incular_core::Size;
+use incular_text::TextBaseline::{self, Alphabetic, Ideographic};
+use incular_widgets::{
+    Baseline, CustomSingleChildLayout, LayoutRelayout, SingleChildLayoutDelegate, Widget,
+    internal::WidgetTree,
+};
+
+struct MeasuredChild {
+    baselines: Rc<Cell<[Option<f32>; 2]>>,
+    relayout: LayoutRelayout,
+    wet_calls: Rc<Cell<usize>>,
+    dry_calls: Rc<Cell<usize>>,
+}
+
+impl SingleChildLayoutDelegate for MeasuredChild {
+    fn should_relayout(&self, old: &Self) -> bool {
+        !Rc::ptr_eq(&self.baselines, &old.baselines)
+    }
+
+    fn relayout(&self) -> Option<LayoutRelayout> {
+        Some(self.relayout.clone())
+    }
+
+    fn get_size(&self, _: Constraints) -> Size {
+        self.wet_calls.set(self.wet_calls.get() + 1);
+        Size::new(100., 100.)
+    }
+
+    fn get_dry_size(&self, _: Constraints) -> Option<Size> {
+        self.dry_calls.set(self.dry_calls.get() + 1);
+        Some(Size::new(100., 100.))
+    }
+
+    fn baseline_for_size(&self, size: Size, policy: TextBaseline) -> Option<f32> {
+        assert_eq!(size, Size::new(100., 100.));
+        self.baselines.get()[match policy {
+            Alphabetic => 0,
+            Ideographic => 1,
+        }]
+    }
+}
+
+#[test]
+fn baseline_queries_keep_the_requested_policy_separate_without_running_live_layout() {
+    let key = "custom measured baseline";
+    let wet_calls = Rc::new(Cell::new(0));
+    let dry_calls = Rc::new(Cell::new(0));
+    let baselines = Rc::new(Cell::new([Some(50.), Some(60.)]));
+    let relayout = LayoutRelayout::default();
+    let scene = |policy| -> Widget {
+        let child = CustomSingleChildLayout::without_child(MeasuredChild {
+            baselines: baselines.clone(),
+            relayout: relayout.clone(),
+            wet_calls: wet_calls.clone(),
+            dry_calls: dry_calls.clone(),
+        });
+        Baseline::new(1., Widget::from(child).with_key(key))
+            .baseline_type(policy)
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(Alphabetic)).unwrap();
+    let bounds = Constraints::at_most(300., 300.);
+    tree.layout(bounds).unwrap();
+    let original_child = tree.element_with_key(&key.into()).unwrap();
+    let render = tree.render_id(root).unwrap();
+    let unlimited = Constraints::unbounded();
+    let mut previous_policy = Alphabetic;
+    for (metrics, policy, top, expected_alpha, expected_ideo) in [
+        (
+            [Some(50.), Some(60.)],
+            Alphabetic,
+            -49.,
+            Some(1.),
+            Some(11.),
+        ),
+        (
+            [Some(50.), Some(60.)],
+            Ideographic,
+            -59.,
+            Some(-9.),
+            Some(1.),
+        ),
+        ([Some(50.), None], Alphabetic, -49., Some(1.), None),
+        ([None, Some(60.)], Alphabetic, -99., None, None),
+        ([None, None], Alphabetic, -99., None, None),
+    ] {
+        if metrics != baselines.get() {
+            baselines.set(metrics);
+            relayout.notify();
+        }
+        if policy != previous_policy {
+            tree.update(root, scene(policy)).unwrap();
+            previous_policy = policy;
+        }
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.element_with_key(&key.into()), Some(original_child));
+        assert_eq!(tree.render_id(root), Some(render));
+        let before = tree.element_bounds(original_child).unwrap();
+        assert_eq!(before.origin.y, top);
+        assert_eq!(
+            tree.baseline_for(render, Alphabetic),
+            metrics[0].map(|value| value + top)
+        );
+        assert_eq!(
+            tree.baseline_for(render, Ideographic),
+            metrics[1].map(|value| value + top)
+        );
+        let wet = wet_calls.get();
+
+        // Query the other baseline first. Cached values must not replace each other.
+        assert_eq!(
+            tree.try_dry_baseline(render, unlimited, Ideographic)
+                .unwrap(),
+            expected_ideo
+        );
+        assert_eq!(
+            tree.dry_alphabetic_baseline(render, unlimited),
+            expected_alpha
+        );
+        let dry = dry_calls.get();
+        assert_eq!(
+            tree.dry_baseline(render, unlimited, Ideographic),
+            expected_ideo
+        );
+        assert_eq!(
+            tree.dry_baseline(render, unlimited, Alphabetic),
+            expected_alpha
+        );
+        assert_eq!(dry_calls.get(), dry);
+        assert_eq!(wet_calls.get(), wet);
+        assert_eq!(tree.element_bounds(original_child), Some(before));
+        assert_eq!(
+            tree.baseline_for(render, Ideographic),
+            metrics[1].map(|value| value + top)
+        );
+    }
+    assert!(dry_calls.get() >= 2);
+}
+
+#[test]
+fn flex_dry_baseline_uses_the_requested_policy_unless_layout_is_baseline_aligned() {
+    use incular_config::{CrossAxisAlignment, TextDirection};
+    use incular_widgets::{Directionality, Row};
+
+    let bounds = Constraints::at_most(300., 300.);
+    for (alignment, configured, alpha, ideo) in [
+        (CrossAxisAlignment::Center, Alphabetic, 50., 60.),
+        (CrossAxisAlignment::Baseline, Ideographic, 60., 60.),
+    ] {
+        let wet = Rc::new(Cell::new(0));
+        let child = CustomSingleChildLayout::without_child(MeasuredChild {
+            baselines: Rc::new(Cell::new([Some(50.), Some(60.)])),
+            relayout: LayoutRelayout::default(),
+            wet_calls: wet.clone(),
+            dry_calls: Rc::new(Cell::new(0)),
+        });
+        let key = "flex with distinct dry metrics";
+        let row = Widget::from(
+            Row::new([child])
+                .cross_axis_alignment(alignment)
+                .text_baseline(configured),
+        )
+        .with_key(key);
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, row).into())
+            .unwrap();
+        tree.layout(bounds).unwrap();
+        let render = tree
+            .render_id(tree.element_with_key(&key.into()).unwrap())
+            .unwrap();
+        let calls = wet.get();
+        assert_eq!(tree.dry_baseline(render, bounds, Ideographic), Some(ideo));
+        assert_eq!(tree.dry_baseline(render, bounds, Alphabetic), Some(alpha));
+        assert_eq!(tree.baseline_for(render, Ideographic), Some(60.));
+        assert_eq!(tree.baseline_for(render, Alphabetic), Some(50.));
+        assert_eq!(wet.get(), calls);
+    }
+}

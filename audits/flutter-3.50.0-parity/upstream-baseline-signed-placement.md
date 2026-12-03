@@ -15,9 +15,22 @@ retains the wrapper while replacing the text with a plain 100px
 box. The plain box moves to -105px, the wrapper height becomes
 zero, and no real baseline remains. The Rust fixture checks the
 same retained geometry, plus the directly reported actual
-alphabetic metric. `:56` remains partial: this checks clearing
-the alphabetic metric, not Flutter's distinct ideographic metric
-or the direct dry-baseline interface.
+alphabetic metric.
+
+The `:56` retained equivalent uses an opt-in custom layout delegate
+with distinct local baselines at 50px and 60px, as in the pinned RenderBox
+fixture. An alphabetic target of 1px produces 1px alphabetic and 11px
+ideographic dry metrics, and switching the positioning policy yields -9px
+and 1px. Querying one policy cannot overwrite the other or run live layout.
+The same mounted render object clears both metrics after relayout, without
+substituting one for a missing policy. Ordinary paragraph metrics are unchanged.
+
+A separate authored pinned probe checks a one-child Row: a centered Row
+measures 50px/60px dry; an ideographic baseline-aligned Row uses 60px
+for both dry queries, while wet placement continues to honor each requested
+type. The native regressions check both wet and dry results; this authored
+probe does not add an upstream registration. The six focused native
+binaries passed 32 tests in total.
 
 The existing LayoutBuilder boundary cases now use a real text
 baseline instead of relying on a synthetic baseline from a

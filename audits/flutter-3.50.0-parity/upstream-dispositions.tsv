@@ -1046,7 +1046,7 @@ packages/flutter/test/rendering/flex_test.dart	16	Overconstrained flex	paired-ma
 packages/flutter/test/rendering/flex_test.dart	33	Inconsequential overflow is ignored	partial-match	upstream-flex-retained-placement.md#constrained-overflow-and-rounding
 packages/flutter/test/rendering/flex_test.dart	937	Vertical Flex Baseline	paired-match	upstream-flex-retained-placement.md#baseline-of-a-nested-flex
 packages/flutter/test/rendering/baseline_test.dart	13	RenderBaseline	paired-match	upstream-baseline-signed-placement.md
-packages/flutter/test/rendering/baseline_test.dart	56	RenderBaseline different baseline types	partial-match	upstream-baseline-signed-placement.md
+packages/flutter/test/rendering/baseline_test.dart	56	RenderBaseline different baseline types	paired-match	upstream-baseline-signed-placement.md
 packages/flutter/test/widgets/overflow_box_test.dart	37	'contentSuperLong=$contentSuperLong'	paired-match	upstream-overflow-box-fit.md
 packages/flutter/test/widgets/overflow_box_test.dart	68	no child	paired-match	upstream-overflow-box-fit.md
 packages/flutter/test/widgets/overflow_box_test.dart	93	OverflowBox implements debugFillProperties	paired-mismatch	upstream-limited-box-and-decoration-contracts.md#retained-constraint-diagnostics

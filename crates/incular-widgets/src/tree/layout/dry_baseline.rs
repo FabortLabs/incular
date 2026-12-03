@@ -77,15 +77,22 @@ impl WidgetTree {
         constraints: Constraints,
         baseline: Option<incular_text::TextBaseline>,
     ) -> Option<DryMetrics> {
-        // The currently supported boxes use the same metric for each
-        // text policy (Flutter RenderParagraph uses alphabetic explicitly).
-        let measure = match baseline {
-            Some(
-                incular_text::TextBaseline::Alphabetic | incular_text::TextBaseline::Ideographic,
-            ) => true,
-            None => false,
+        let Some(policy) = baseline else {
+            return self.compute_dry_size_and_baseline(id, constraints, None);
         };
-        self.dry_size_and_baseline(id, constraints, measure)
+        if self.has_pending_application_fonts() {
+            return self.compute_dry_size_and_baseline(id, constraints, baseline);
+        }
+        let key = (constraint_measurement_key(constraints), policy);
+        if let Some(metrics) = self.render_measurements.borrow()
+            .get(&id).and_then(|memo| memo.baseline_metrics.get(&key)).copied()
+        {
+            return Some(metrics);
+        }
+        let metrics = self.compute_dry_size_and_baseline(id, constraints, baseline)?;
+        self.render_measurements.borrow_mut()
+            .entry(id).or_default().baseline_metrics.insert(key, metrics);
+        Some(metrics)
     }
 
     pub(super) fn dry_size_and_baseline(
@@ -94,34 +101,27 @@ impl WidgetTree {
         constraints: Constraints,
         measure_baseline: bool,
     ) -> Option<DryMetrics> {
-        if !measure_baseline || self.has_pending_application_fonts() {
-            return self.compute_dry_size_and_baseline(id, constraints, measure_baseline);
-        }
-        let key = constraint_measurement_key(constraints);
-        if let Some(metrics) = self.render_measurements.borrow()
-            .get(&id).and_then(|memo| memo.baseline_metrics.get(&key)).copied()
-        {
-            return Some(metrics);
-        }
-        let metrics = self.compute_dry_size_and_baseline(id, constraints, true)?;
-        self.render_measurements.borrow_mut()
-            .entry(id).or_default().baseline_metrics.insert(key, metrics);
-        Some(metrics)
+        self.dry_size_and_selected_baseline(
+            id,
+            constraints,
+            measure_baseline.then_some(incular_text::TextBaseline::Alphabetic),
+        )
     }
 
     fn compute_dry_size_and_baseline(
         &self,
         id: RenderObjectId,
         constraints: Constraints,
-        measure_baseline: bool,
+        requested_baseline: Option<incular_text::TextBaseline>,
     ) -> Option<DryMetrics> {
+        let measure_baseline = requested_baseline.is_some();
         let node = self.renders.get(id.0)?;
         let child = |bounds: Constraints| {
             node.children
                 .first()
                 .map_or(Some((bounds.smallest(), None)), |&child| {
                     with_recursive_tree_stack(|| {
-                        self.dry_size_and_baseline(child, bounds, measure_baseline)
+                        self.dry_size_and_selected_baseline(child, bounds, requested_baseline)
                     })
                 })
         };
@@ -134,6 +134,13 @@ impl WidgetTree {
                 ))
             }
             RenderKind::Text { .. } => self.dry_paragraph_metrics(id, constraints),
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Single(delegate),
+            } => {
+                let delegate = delegate.get();
+                let size = constraints.constrain(delegate.get_dry_size(constraints)?);
+                Some((size, requested_baseline.and_then(|policy| delegate.baseline_for_size(size, policy))))
+            }
             RenderKind::Constrained {
                 constraints: bounds,
                 fill_axes,
@@ -151,7 +158,7 @@ impl WidgetTree {
                 flex,
                 *text_baseline,
                 constraints,
-                measure_baseline,
+                requested_baseline,
             ),
             RenderKind::Wrap { wrap, .. } if measure_baseline => {
                 use super::intrinsics::{strict_wrap_size, wrap_child_constraints};
@@ -163,7 +170,7 @@ impl WidgetTree {
                     .map(|&child| {
                         with_recursive_tree_stack(|| {
                             let (size, baseline) =
-                                self.dry_size_and_baseline(child, child_bounds, true)?;
+                                self.dry_size_and_selected_baseline(child, child_bounds, requested_baseline)?;
                             Some(incular_layout::WrapChild { size, baseline })
                         })
                     })
@@ -248,7 +255,20 @@ impl WidgetTree {
                     },
                     *baseline,
                 );
-                Some((layout.size, child_baseline.map(|_| *baseline)))
+                let result = match (node.children.first(), requested_baseline, child_baseline) {
+                    (Some(&child), Some(policy), Some(selected)) => {
+                        let requested = if policy == *baseline_type {
+                            Some(selected)
+                        } else {
+                            with_recursive_tree_stack(|| {
+                                self.dry_size_and_selected_baseline(child, constraints.loosen(), Some(policy))
+                            })?.1
+                        };
+                        requested.map(|value| *baseline + value - selected)
+                    }
+                    _ => None,
+                };
+                Some((layout.size, result))
             }
             RenderKind::Unconstrained { constrained_axis, alignment, transform, .. } => {
                 if node.children.is_empty() {

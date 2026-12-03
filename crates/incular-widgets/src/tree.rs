@@ -2045,7 +2045,7 @@ type BoxConstraintKey = [u32; 4];
 #[derive(Default)]
 struct RenderMeasurementMemo {
     intrinsics: FastHashMap<IntrinsicExtentKey, f32>,
-    baseline_metrics: FastHashMap<BoxConstraintKey, (Size, Option<f32>)>,
+    baseline_metrics: FastHashMap<(BoxConstraintKey, incular_text::TextBaseline), (Size, Option<f32>)>,
     dry_mapped_bounds: FastHashMap<BoxConstraintKey, Constraints>,
     last_layout_mapping: Option<(BoxConstraintKey, Constraints)>,
 }
