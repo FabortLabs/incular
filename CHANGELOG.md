@@ -832,7 +832,8 @@ a version and date when publishing.
 
 - Thick LinearBorder edges no longer panic when the box is shorter than
   the combined top and bottom insets. Oversized inside StarBorder
-  strokes also preserve Flutter's signed paint geometry without panicking.
+  strokes also preserve Flutter's signed paint geometry without panicking. A star
+  inside a thick outer border now retains its signed position as well.
 
 - Shared source can construct an HtmlElementView on native targets.
   Mounting it reports a browser-only widget error without sending a

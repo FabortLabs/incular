@@ -370,15 +370,22 @@ impl ShapeBorder for CompoundBorder {
         self.inner_path_with_direction(rect, None)
     }
 
-    fn inner_path_with_direction(&self, mut rect: Rect, direction: Option<TextDirection>) -> Path {
+    fn inner_path_with_direction(&self, rect: Rect, direction: Option<TextDirection>) -> Path {
         let (inside, outside) = self
             .borders
             .split_last()
             .expect("a compound border has layers");
+        let mut bounds = PaintRect::from_rect(rect);
         for border in outside {
-            rect = deflate_border(rect, border.dimensions(direction));
+            bounds = bounds.deflate(border.dimensions(direction));
         }
-        inside.inner_path_with_direction(rect, direction)
+        if bounds.is_inverted()
+            && let Some(ShapeBorderValue::Star(star)) = inside.equality_value()
+        {
+            star.generate(bounds.inflate(-star.side.stroke_inset()))
+        } else {
+            inside.inner_path_with_direction(bounds.clamped(), direction)
+        }
     }
 
     fn prefer_paint_interior(&self) -> bool {
@@ -404,12 +411,19 @@ impl ShapeBorder for CompoundBorder {
     fn paint_with_direction(
         &self,
         canvas: &mut Canvas,
-        mut rect: Rect,
+        rect: Rect,
         direction: Option<TextDirection>,
     ) {
+        let mut bounds = PaintRect::from_rect(rect);
         for border in &self.borders {
-            border.paint_with_direction(canvas, rect, direction);
-            rect = deflate_border(rect, border.dimensions(direction));
+            if bounds.is_inverted()
+                && let Some(ShapeBorderValue::Star(star)) = border.equality_value()
+            {
+                star.paint_in_bounds(canvas, bounds);
+            } else {
+                border.paint_with_direction(canvas, bounds.clamped(), direction);
+            }
+            bounds = bounds.deflate(border.dimensions(direction));
         }
     }
 }
@@ -635,6 +649,49 @@ pub(super) fn deflate_border(rect: Rect, insets: EdgeInsets) -> Rect {
             (rect.size.height - insets.top - insets.bottom).max(0.),
         ),
     )
+}
+
+/// A signed paint rectangle is not a layout size. Flutter can produce
+/// inverted bounds after deflating a box with a thick outer border.
+#[derive(Clone, Copy)]
+struct PaintRect {
+    origin: Offset,
+    width: f32,
+    height: f32,
+}
+
+impl PaintRect {
+    fn from_rect(rect: Rect) -> Self {
+        Self {
+            origin: rect.origin,
+            width: rect.size.width,
+            height: rect.size.height,
+        }
+    }
+
+    fn deflate(self, insets: EdgeInsets) -> Self {
+        Self {
+            origin: self.origin + Offset::new(insets.left, insets.top),
+            width: self.width - insets.left - insets.right,
+            height: self.height - insets.top - insets.bottom,
+        }
+    }
+
+    fn inflate(self, delta: f32) -> Self {
+        Self {
+            origin: self.origin - Offset::new(delta, delta),
+            width: self.width + 2. * delta,
+            height: self.height + 2. * delta,
+        }
+    }
+
+    fn is_inverted(self) -> bool {
+        self.width < 0. || self.height < 0.
+    }
+
+    fn clamped(self) -> Rect {
+        Rect::from_origin_size(self.origin, Size::new(self.width.max(0.), self.height.max(0.)))
+    }
 }
 
 /// Signed edge coordinates preserve inverted inner bounds. Flutter's
@@ -1836,7 +1893,7 @@ impl StarBorder {
         }
     }
 
-    fn generate(&self, rect: Rect, inset_delta: f32) -> Path {
+    fn generate(&self, bounds: PaintRect) -> Path {
         StarGenerator {
             points: f64::from(self.points),
             inner_radius_ratio: f64::from(self.inner_ratio()),
@@ -1845,7 +1902,15 @@ impl StarBorder {
             rotation: f64::from(self.rotation_radians),
             squash: f64::from(self.squash),
         }
-        .generate(rect, inset_delta)
+        .generate(bounds)
+    }
+
+    fn paint_in_bounds(&self, canvas: &mut Canvas, bounds: PaintRect) {
+        if self.side.style == BorderStyle::None {
+            return;
+        }
+        let path = self.generate(bounds.inflate(self.side.stroke_offset() / 2.0));
+        stroke(canvas, &self.side, path);
     }
 }
 
@@ -1986,19 +2051,15 @@ impl ShapeBorder for StarBorder {
     }
 
     fn outer_path(&self, rect: Rect) -> Path {
-        self.generate(rect, 0.)
+        self.generate(PaintRect::from_rect(rect))
     }
 
     fn inner_path(&self, rect: Rect) -> Path {
-        self.generate(rect, -self.side.stroke_inset())
+        self.generate(PaintRect::from_rect(rect).inflate(-self.side.stroke_inset()))
     }
 
     fn paint(&self, canvas: &mut Canvas, rect: Rect) {
-        if self.side.style == BorderStyle::None {
-            return;
-        }
-        let path = self.generate(rect, self.side.stroke_offset() / 2.0);
-        stroke(canvas, &self.side, path);
+        self.paint_in_bounds(canvas, PaintRect::from_rect(rect));
     }
 }
 
@@ -2078,20 +2139,17 @@ impl StarGenerator {
         clippy::cast_possible_truncation,
         reason = "path coordinates are f32; f64 math is narrowed on output"
     )]
-    fn generate(&self, rect: Rect, inset_delta: f32) -> Path {
-        // Flutter's deflated paint rectangle can have signed extents when
-        // the stroke is thicker than the box. Do not create a layout Size
-        // from it; the signed radius and transform determine the path.
-        let width = f64::from(rect.size.width + 2.0 * inset_delta);
-        let height = f64::from(rect.size.height + 2.0 * inset_delta);
+    fn generate(&self, bounds: PaintRect) -> Path {
+        let width = f64::from(bounds.width);
+        let height = f64::from(bounds.height);
         if !width.is_finite() || !height.is_finite() || width == 0.0 || height == 0.0 {
             return Path::builder().build();
         }
         let shortest = width.min(height);
         let radius = shortest / 2.0;
         let center = Point::new(
-            f64::from(rect.origin.x - inset_delta) + width / 2.0,
-            f64::from(rect.origin.y - inset_delta) + height / 2.0,
+            f64::from(bounds.origin.x) + width / 2.0,
+            f64::from(bounds.origin.y) + height / 2.0,
         );
         const MIN_INNER_RADIUS_RATIO: f64 = 0.002;
         let mapped_inner_radius_ratio =

@@ -121,3 +121,20 @@ StarBorder paints the sampled stroke and leaves the two outer
 controls transparent. These are exact sampled pixels, not a
 byte-for-byte frame claim. The four existing StarBorder raster and
 mesh checks also passed with the Vulkan renderer required.
+
+### An oversized outer layer around a star
+
+The authored pinned compound uses a 12 px outer rounded rectangle and
+a 4 px inner star. In a 30 × 10 box, the red stroke center path spans
+(14, -4) to (16, 14), and the inner path spans (14, -6) to (16, 16).
+Native previously clamped the intermediate height to zero, shifting
+the red stroke center path to y=10…14. It now retains the signed
+paint bounds for the inner StarBorder. Both engines also agree
+on a 30 × 40 control where the outer deflation is nonnegative.
+
+Public layout sizes remain nonnegative. Untested custom inner
+borders still receive an ordinary nonnegative Rect. This follows
+Flutter's signed path positions for the built-in star; it is not
+an assertion that every compound shape handles inverted paint
+bounds the same. The authored Flutter case and 14 focused native
+tests passed. No upstream registration was added.

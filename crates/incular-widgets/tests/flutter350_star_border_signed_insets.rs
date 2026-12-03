@@ -60,3 +60,44 @@ fn star_outline_preserves_signed_inner_and_stroke_paths_at_tight_bounds() {
         check_bounds(path, stroke);
     }
 }
+
+#[test]
+fn a_thick_outer_border_keeps_the_inner_stars_signed_position() {
+    use incular_widgets::{CompoundBorder, RoundedRectangleBorder};
+
+    let red = Color::rgba(255, 0, 0, 255);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let outer = RoundedRectangleBorder::new(
+        BorderSide::solid(blue, 12.),
+        incular_widgets::BorderRadius::ZERO,
+    );
+    let inner = StarBorder::new()
+        .points(4.)
+        .squash(1.)
+        .side(BorderSide::solid(red, 4.));
+    let border = CompoundBorder::new(outer, inner);
+    for (height, stroke, inner) in [
+        (10., rect(14., -4., 2., 18.), rect(14., -6., 2., 22.)),
+        (40., rect(14., 14., 2., 12.), rect(14., 16., 2., 8.)),
+    ] {
+        let bounds = rect(0., 0., 30., height);
+        let mut canvas = Canvas::default();
+        border.paint(&mut canvas, bounds);
+        let paint = canvas.finish();
+        let strokes = paint
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::StrokePath {
+                    path,
+                    brush: incular_rendering::Brush::Solid(color),
+                    ..
+                } if *color == red => Some(path),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(strokes.len(), 1);
+        check_bounds(strokes[0], stroke);
+        check_bounds(&border.inner_path(bounds), inner);
+    }
+}
