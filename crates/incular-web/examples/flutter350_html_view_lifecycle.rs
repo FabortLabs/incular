@@ -159,7 +159,19 @@ mod browser {
             .into()
         })
         .unwrap();
-        incular_web::run_application(app).unwrap();
+        let embedded = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.get_element_by_id("embedded-canvas"))
+            .is_some();
+        if embedded {
+            incular_web::run_application_in(
+                app,
+                incular_web::CanvasTarget::Element("embedded-canvas".into()),
+            )
+            .unwrap();
+        } else {
+            incular_web::run_application(app).unwrap();
+        }
     }
 
     #[wasm_bindgen]

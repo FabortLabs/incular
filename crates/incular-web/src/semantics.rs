@@ -279,6 +279,16 @@ fn create_host(document: &web_sys::Document) -> Option<web_sys::HtmlElement> {
     Some(host)
 }
 
+pub(crate) fn refresh_canvas_placement(window: WindowId) {
+    let placement = PAGE.with_borrow(|page| {
+        let semantics = page.windows.get(&window)?;
+        Some((semantics.host.as_ref()?.clone(), semantics.canvas.clone()))
+    });
+    if let Some((host, canvas)) = placement {
+        place_host(&host, &canvas);
+    }
+}
+
 fn place_host(host: &web_sys::HtmlElement, canvas: &web_sys::HtmlCanvasElement) {
     let rect = canvas.get_bounding_client_rect();
     let style = host.style();

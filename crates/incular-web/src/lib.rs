@@ -16,6 +16,8 @@ mod clipboard;
 #[cfg(target_arch = "wasm32")]
 mod dom_views;
 #[cfg(target_arch = "wasm32")]
+mod dom_view_placement;
+#[cfg(target_arch = "wasm32")]
 mod html_element_view;
 #[cfg(target_arch = "wasm32")]
 mod environment;

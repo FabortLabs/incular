@@ -121,3 +121,22 @@ actual DOM element at zero size; widening attaches that same object at
 100 × 100 without another callback, and unmount disconnects it. Other
 portable platform-view controllers keep their existing default of
 waiting for useful layout. This authored case adds no upstream count.
+
+## A scrolling page can move the embedded canvas
+
+The live [embedded-scroll check](check-web-html-embed-scroll.py) hosts
+the app in a page-owned 600 × 400 canvas inside a scrolling div,
+with a real 200 × 100 HTML view. The browser moves the canvas without
+changing the app's window-local layout. In the old host a scroll
+moved the canvas to y=20 but left its HTML slot at the prior page
+position. The HTML overlay is not part of the canvas itself.
+
+The host now remeasures each affected canvas once on external scroll
+or resize, keeps the existing DOM node, and intersects the runtime's
+visible rectangle with the viewport and browser scroll clips. When
+the visible part is exactly y=30 through 60, the host exposes a
+30-pixel slot: mouse hits reach the DOM only inside it. Scrolling
+farther hides the same connected node, and returning restores it
+without another creation callback. The semantic overlay follows the
+canvas's same page-space movement. The scene still uses wgpu WebGPU.
+This authored host check adds no original registration credit.

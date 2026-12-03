@@ -1,13 +1,19 @@
 //! Browser elements positioned above the WGPU canvas by the platform-view host.
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::{Rc, Weak},
+};
 
 use incular_core::Rect;
 use incular_platform::{
     PlatformOperationError, PlatformOperationErrorKind, PlatformViewCommand,
     PlatformViewCreationError, PlatformViewHostEvent, PlatformViewId,
 };
-use wasm_bindgen::{JsCast as _, JsValue};
-use web_sys::{CssStyleDeclaration, HtmlElement};
+use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
+use web_sys::{CssStyleDeclaration, HtmlCanvasElement, HtmlElement};
+
+use crate::dom_view_placement::{CanvasGeometry, SlotLayout};
 use winit::{
     platform::web::WindowExtWebSys as _,
     window::{Window, WindowId},
@@ -42,14 +48,99 @@ pub(crate) fn semantic_slot_id(id: u64) -> String {
     format!("incular-platform-slot-{id}")
 }
 
-#[derive(Default)]
+type ViewMap = RefCell<HashMap<(WindowId, PlatformViewId), Rc<DomView>>>;
+
 pub(crate) struct DomViews {
-    views: RefCell<HashMap<(WindowId, PlatformViewId), Rc<DomView>>>,
+    views: Rc<ViewMap>,
+    _watch: Option<ViewportWatch>,
+}
+
+impl Default for DomViews {
+    fn default() -> Self {
+        let views = Rc::new(ViewMap::default());
+        let watch = ViewportWatch::install(Rc::downgrade(&views));
+        Self {
+            views,
+            _watch: watch,
+        }
+    }
+}
+
+struct ViewportWatch {
+    window: web_sys::Window,
+    callback: Closure<dyn FnMut(web_sys::Event)>,
+}
+
+impl ViewportWatch {
+    fn install(views: Weak<ViewMap>) -> Option<Self> {
+        let window = web_sys::window()?;
+        let callback = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            let Some(views) = views.upgrade() else { return };
+            let scroller = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok());
+            let placements: Vec<_> = views
+                .borrow()
+                .iter()
+                .filter_map(|((window, _), view)| {
+                    let placement = view.placement.borrow().clone()?;
+                    if scroller.as_ref().is_some_and(|scroller| {
+                        !scroller.contains(Some(placement.canvas.unchecked_ref()))
+                    }) {
+                        return None;
+                    }
+                    Some((*window, view.clone(), placement))
+                })
+                .collect();
+            // Read each canvas once before writing any of its hosted slots.
+            let mut geometry = HashMap::new();
+            for (window, _, placement) in &placements {
+                geometry
+                    .entry(*window)
+                    .or_insert_with(|| CanvasGeometry::measure(&placement.canvas));
+            }
+            for (window, view, placement) in placements {
+                let _ = view.reposition(&placement, &geometry[&window]);
+            }
+            for window in geometry.into_keys() {
+                crate::semantics::refresh_canvas_placement(window);
+            }
+        });
+        let function = callback.as_ref().unchecked_ref();
+        // Capture nested scroll containers as well as document scrolling.
+        window
+            .add_event_listener_with_callback_and_bool("scroll", function, true)
+            .ok()?;
+        let _ = window.add_event_listener_with_callback("resize", function);
+        Some(Self { window, callback })
+    }
+}
+
+impl Drop for ViewportWatch {
+    fn drop(&mut self) {
+        let function = self.callback.as_ref().unchecked_ref();
+        let _ = self
+            .window
+            .remove_event_listener_with_callback_and_bool("scroll", function, true);
+        let _ = self
+            .window
+            .remove_event_listener_with_callback("resize", function);
+    }
+}
+
+#[derive(Clone)]
+struct ViewPlacement {
+    canvas: HtmlCanvasElement,
+    bounds: Rect,
+    visible: Rect,
+    show: bool,
 }
 
 struct DomView {
     id: PlatformViewId,
     visible: bool,
+    placement: RefCell<Option<ViewPlacement>>,
+    last_layout: Cell<Option<SlotLayout>>,
     clip: HtmlElement,
     slot: HtmlElement,
     element: LiveElement,
@@ -256,6 +347,8 @@ impl DomView {
         Ok(Self {
             id,
             visible,
+            placement: RefCell::new(None),
+            last_layout: Cell::new(None),
             clip,
             slot,
             element,
@@ -269,31 +362,41 @@ impl DomView {
         visible: Rect,
         show: bool,
     ) -> Result<(), JsValue> {
-        let clip_style = self.clip.style();
-        if !show || !self.visible {
-            clip_style.set_property("display", "none")?;
-            return self.attach();
-        }
         let canvas = window
             .canvas()
             .ok_or_else(|| JsValue::from_str("window canvas unavailable"))?;
-        let css = canvas.get_bounding_client_rect();
-        let slot_style = self.slot.style();
-        set_box(
-            &clip_style,
-            css.x() + f64::from(visible.origin.x),
-            css.y() + f64::from(visible.origin.y),
-            f64::from(visible.size.width),
-            f64::from(visible.size.height),
-        )?;
-        set_box(
-            &slot_style,
-            f64::from(bounds.origin.x - visible.origin.x),
-            f64::from(bounds.origin.y - visible.origin.y),
-            f64::from(bounds.size.width),
-            f64::from(bounds.size.height),
-        )?;
-        clip_style.set_property("display", "block")?;
+        let placement = ViewPlacement {
+            canvas,
+            bounds,
+            visible,
+            show,
+        };
+        self.placement.replace(Some(placement.clone()));
+        self.reposition(&placement, &CanvasGeometry::measure(&placement.canvas))
+    }
+
+    fn reposition(
+        &self,
+        placement: &ViewPlacement,
+        geometry: &CanvasGeometry,
+    ) -> Result<(), JsValue> {
+        let next_layout = (self.visible && placement.show)
+            .then(|| geometry.project(placement.bounds, placement.visible))
+            .flatten();
+        let previous = self.last_layout.get();
+        if next_layout != previous {
+            let clip_style = self.clip.style();
+            if let Some(layout) = next_layout {
+                set_box(&clip_style, layout.clip)?;
+                set_box(&self.slot.style(), layout.slot)?;
+                if previous.is_none() {
+                    clip_style.set_property("display", "block")?;
+                }
+            } else {
+                clip_style.set_property("display", "none")?;
+            }
+            self.last_layout.set(next_layout);
+        }
         self.attach()
     }
 
@@ -326,18 +429,12 @@ fn creation_error(error: JsValue) -> PlatformOperationError {
     )
 }
 
-fn set_box(
-    style: &CssStyleDeclaration,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-) -> Result<(), JsValue> {
+fn set_box(style: &CssStyleDeclaration, bounds: Rect) -> Result<(), JsValue> {
     for (name, value) in [
-        ("left", x),
-        ("top", y),
-        ("width", width),
-        ("height", height),
+        ("left", bounds.origin.x),
+        ("top", bounds.origin.y),
+        ("width", bounds.size.width),
+        ("height", bounds.size.height),
     ] {
         style.set_property(name, &format!("{value}px"))?;
     }
