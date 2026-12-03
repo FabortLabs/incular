@@ -642,12 +642,14 @@ impl WidgetTree {
                 .is_some_and(|(id, parent)| {
                     !parent.subtree_needs_paint
                         && !self.parks_hidden_child_paint(id, parent.object.kind())
+                        && !parent.sliver_scope_hides_paint()
                 });
             // Parked and cache-only sliver children deliberately keep
             // their pending paint outside the parent's paint traversal.
             // Nonpainting proxy branches likewise park pending paint
             // until reveal, without passing it to their visible ancestors.
             if !self.parks_hidden_child_paint(id, render.object.kind())
+                && !render.sliver_scope_hides_paint()
                 && ((render.dirty.contains(DirtyFlags::PAINT) && !render.subtree_needs_paint)
                     || (render.participates_in_paint()
                         && render.subtree_needs_paint

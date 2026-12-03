@@ -837,6 +837,12 @@ impl RenderNode {
         !self.parked && !self.sliver_cache_only
     }
 
+    pub(crate) fn sliver_scope_hides_paint(&self) -> bool {
+        self.parent_sliver_layers
+            .as_ref()
+            .is_some_and(|scopes| scopes.iter().any(|scope| scope.hides_paint()))
+    }
+
     pub(crate) fn feature_matches_kind(&self) -> bool {
         self.object.feature.class() == RenderFeatureState::class_for(self.object.kind())
     }

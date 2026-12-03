@@ -2475,9 +2475,13 @@ impl WidgetTree {
                     .filter_map(|scope| scope.hit_clip())
                     .ne(placement.iter().flat_map(|scopes| scopes.iter())
                         .filter_map(|scope| scope.hit_clip()));
-            if layer_changed {
+            let reveals_sliver_paint = if layer_changed {
+                let was_hidden = node.sliver_scope_hides_paint();
                 node.parent_sliver_layers = placement;
-            }
+                was_hidden && !node.sliver_scope_hides_paint()
+            } else {
+                false
+            };
             let parked = layout.placement.is_hidden();
             let visibility_changed = node.parked != parked;
             let cache_only = layout.placement == crate::scrolling::SliverChildPlacement::CacheOnly;
@@ -2489,6 +2493,9 @@ impl WidgetTree {
             }
             if layer_changed || visibility_changed {
                 self.mark_render_semantics(render, SemanticsDirty::Subtree);
+            }
+            if reveals_sliver_paint {
+                self.resume_parked_paint(render);
             }
         }
 

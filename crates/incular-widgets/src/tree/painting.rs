@@ -824,6 +824,7 @@ impl WidgetTree {
             || node.geometry.constraints.is_none()
             || node.dirty.contains(DirtyFlags::LAYOUT)
             || node.subtree_needs_paint
+            || (node.sliver_scope_hides_paint() && self.has_parked_paint(render))
         {
             return None;
         }
@@ -1888,20 +1889,28 @@ impl WidgetTree {
             // schedules the branch and reconnects its pictures.
             return;
         }
-        let node = self.render_live(id, "transform render remains live");
-        if !node.subtree_needs_paint
+        if self.has_parked_paint(id) && !self.parks_hidden_child_paint(id, kind) {
+            // A compositor-only change can make deferred child paint
+            // visible without ever dirtying layout or replacing its painter.
+            self.propagate_subtree_paint(id);
+        }
+    }
+
+    pub(super) fn resume_parked_paint(&mut self, id: RenderObjectId) {
+        if self.has_parked_paint(id) {
+            self.propagate_subtree_paint(id);
+        }
+    }
+
+    fn has_parked_paint(&self, id: RenderObjectId) -> bool {
+        let node = self.render_live(id, "deferred paint render remains live");
+        !node.subtree_needs_paint
             && (node.dirty.contains(DirtyFlags::PAINT)
                 || visible_paint_children(node).iter().any(|child| {
                     self.renders.get(child.0).is_some_and(|child| {
                         child.participates_in_paint() && child.subtree_needs_paint
                     })
                 }))
-            && !self.parks_hidden_child_paint(id, kind)
-        {
-            // A compositor-only change can make deferred child paint
-            // visible without ever dirtying layout or replacing its painter.
-            self.propagate_subtree_paint(id);
-        }
     }
 
     pub(super) fn update_render_opacity(&mut self, id: RenderObjectId, alpha: f32) -> bool {
@@ -1993,15 +2002,10 @@ impl WidgetTree {
         let _node_guard = self.guard_render(FramePhase::Paint, id, constraints);
         self.diagnostics.paint_visits += 1;
         let node = self.render_live(id, "retained render must remain live");
-        let parks_paint = self.parks_hidden_child_paint(id, node.object.kind());
-        if parks_paint
-            || node.parent_sliver_layers.as_ref().is_some_and(|scopes| scopes.iter().any(|scope| scope.hides_paint()))
-        {
-            if parks_paint {
-                // Keep the branch's dirty flags for reveal, but do not
-                // leave visible ancestor boundaries waiting on it.
-                self.render_live_mut(id, "hidden render must remain live").subtree_needs_paint = false;
-            }
+        if self.parks_hidden_child_paint(id, node.object.kind()) || node.sliver_scope_hides_paint() {
+            // Keep the branch's dirty flags for reveal, but do not
+            // leave visible ancestor boundaries waiting on it.
+            self.render_live_mut(id, "hidden render must remain live").subtree_needs_paint = false;
             return;
         }
         let needs_snapshot = matches!(node.object.kind(), RenderKind::RepaintBoundary)

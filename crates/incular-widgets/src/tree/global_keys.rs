@@ -241,6 +241,7 @@ impl WidgetTree {
             .element_live(id, "global key element must remain live")
             .render;
         let node = self.render_live_mut(render, "global key render must remain live");
+        let left_hidden_scope = node.sliver_scope_hides_paint();
         node.parent = None;
         node.parked = false;
         node.sliver_cache_only = false;
@@ -254,6 +255,10 @@ impl WidgetTree {
             let layer = node.object.layers.root;
             self.compositor
                 .update_transform(layer, CoreTransform::IDENTITY);
+        }
+        if left_hidden_scope {
+            // The new parent must inherit this child's deferred paint.
+            self.resume_parked_paint(render);
         }
     }
 

@@ -85,6 +85,20 @@ layout or a drawable transform resumes that paint. A finite singular
 transform with a matrix image filter still records its child. This
 verification is authored and adds no original registration credit.
 
+## Transparent sliver scopes
+
+Pinned authored `sliver_opacity_boundary_capture_test.dart` repeats
+the hidden-edit and reveal sequence with SliverOpacity and
+SliverFadeTransition. Required Vulkan wgpu readback matches every
+pixel of the six 800 × 600 frames in each trace. A dirty inner
+boundary cannot be captured by itself while its paint is deferred,
+but it no longer blocks a clean visible ancestor's capture. Both
+sliver variants retain the same child through the sequence. A third
+comparison moves a never-painted globally keyed boundary out of a
+transparent sliver into a box parent: the same element resumes
+paint and its exact 20-pixel strip becomes visible. These authored
+checks do not add original registration credit.
+
 ### Interior layer capture
 
 Pinned rendering/layers_test.dart :526 and :544 passed unchanged. The
