@@ -43,12 +43,29 @@ fn automatic_notch_subtracts_the_rectangular_guest_in_negative_coordinates() {
         .line_to(Offset::new(-150., 0.))
         .line_to(Offset::new(-200., 0.))
         .close();
-    samples(
-        &actual,
-        &expected.build(),
-        rect(-300., -300., 600., 600.),
-        6.,
-    );
+    let expected = expected.build();
+    samples(&actual, &expected, rect(-300., -300., 600., 600.), 6.);
+
+    // Reproduce the blind spot of Flutter's original area matcher: with
+    // the negative origin dropped, the original (wrong) lower-right cut
+    // appears equal to the real upper-right notch. This is a control only.
+    let mut literal_original = Path::builder();
+    literal_original
+        .move_to(Offset::new(-200., -100.))
+        .line_to(Offset::new(-150., -100.))
+        .line_to(Offset::new(-150., -10.))
+        .line_to(Offset::new(-175., -10.))
+        .line_to(Offset::new(-175., 0.))
+        .line_to(Offset::new(-200., 0.))
+        .close();
+    let literal_original = literal_original.build();
+    samples(&actual, &literal_original, rect(0., 0., 600., 600.), 6.);
+    let upper_right = Offset::new(-171., -99.);
+    let lower_right = Offset::new(-171., -5.);
+    assert!(!actual.contains(upper_right, FillRule::NonZero));
+    assert!(actual.contains(lower_right, FillRule::NonZero));
+    assert!(literal_original.contains(upper_right, FillRule::NonZero));
+    assert!(!literal_original.contains(lower_right, FillRule::NonZero));
 }
 
 #[test]

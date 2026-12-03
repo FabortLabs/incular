@@ -32,6 +32,23 @@ void main() {
         );
       }
     }
+    final literalOriginal = Path()
+      ..moveTo(-200, -100)
+      ..lineTo(-150, -100)
+      ..lineTo(-150, -10)
+      ..lineTo(-175, -10)
+      ..lineTo(-175, 0)
+      ..lineTo(-200, 0)
+      ..close();
+    for (var i = 0; i < 100; ++i) {
+      for (var j = 0; j < 100; ++j) {
+        final point = Offset(i * 6.0, j * 6.0);
+        // The unchanged original ignores its negative comparison origin.
+        expect(actual.contains(point), literalOriginal.contains(point));
+      }
+    }
+    expect(literalOriginal.contains(const Offset(-171, -99)), isTrue);
+    expect(literalOriginal.contains(const Offset(-171, -5)), isFalse);
     expect(actual.contains(const Offset(-171, -99)), isFalse);
     expect(actual.contains(const Offset(-171, -5)), isTrue);
     expect(

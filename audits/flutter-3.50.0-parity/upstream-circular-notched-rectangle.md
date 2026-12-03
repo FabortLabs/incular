@@ -35,9 +35,12 @@ Its matcher misses the disputed area in both paths. Initialized at the
 actual negative origin, a stronger pinned probe confirms that
 (-171, -99) is removed and (-171, -5) is retained, and that withholding
 the guest preserves the whole rectangle. Incular matches those real
-shapes. The literal with-guest registration remains partial rather
-than crediting its incorrect polygon; the no-guest registration is
-paired on the stronger absolute-coordinate sample.
+shapes. Both controls now also check the literal original polygon:
+it incorrectly includes the first point and removes the second, but
+the originless 10,000-point sample sees no difference. Both unchanged
+originals passed again. The with-guest registration is paired on the
+actual Flutter and Incular geometry under the corrected absolute
+sample, not on the incorrect expected polygon.
 
 Additional pinned and native samples agree for two rounded-host
 cases: a circular notch crossing the boundary and an interior hole.

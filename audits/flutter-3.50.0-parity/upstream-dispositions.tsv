@@ -6461,7 +6461,7 @@ packages/flutter/test/widgets/scroll_view_test.dart	1552	ListView.builder assert
 packages/flutter/test/widgets/scroll_view_test.dart	1567	ListView.builder asserts on nonsensical childCount/semanticChildCount	paired-match	upstream-list-builder-cache.md#constructor-validation
 packages/flutter/test/widgets/scroll_view_test.dart	1582	ListView.builder asserts on both non-null itemExtent and prototypeItem	paired-match	upstream-list-builder-cache.md#constructor-validation
 packages/flutter/test/widgets/scroll_view_test.dart	1597	ListView.custom asserts on both non-null itemExtent and prototypeItem	paired-match	upstream-list-builder-cache.md#constructor-validation
-packages/flutter/test/painting/notched_shapes_test.dart	78	AutomaticNotchedShape - with guest	partial-match	upstream-circular-notched-rectangle.md#automatic-notches-and-negative-coordinates
+packages/flutter/test/painting/notched_shapes_test.dart	78	AutomaticNotchedShape - with guest	paired-match	upstream-circular-notched-rectangle.md#automatic-notches-and-negative-coordinates
 packages/flutter/test/painting/notched_shapes_test.dart	102	AutomaticNotchedShape - no guest	paired-match	upstream-circular-notched-rectangle.md#automatic-notches-and-negative-coordinates
 packages/flutter/test/widgets/binding_test.dart	479	handleViewFocusChanged callback	paired-match	upstream-view-focus-observers.md
 packages/flutter/test/widgets/binding_test.dart	1123	didChangeViewFocus	paired-match	upstream-view-focus-observers.md
