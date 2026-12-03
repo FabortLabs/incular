@@ -213,6 +213,7 @@ impl WgpuRenderer {
                 clip,
                 clear,
                 instances,
+                ..
             } if visible(*clip) => {
                 let mut header = Header::new(1, *clip);
                 for instance in instances {
@@ -456,34 +457,6 @@ pub(crate) fn bounds_touch(bounds: [f32; 4], region: PixelRect) -> bool {
         || top - BOUNDS_PAD > region.bottom() as f32)
 }
 
-/// Device bounds of the quad the rounded-rectangle, image and text shaders
-/// place: local `rect` through the physical `affine` and `translation`.
-pub(crate) fn quad_bounds(rect: [f32; 4], affine: [f32; 4], translation: [f32; 4]) -> [f32; 4] {
-    let [x, y, width, height] = rect;
-    let [a, b, c, d] = affine;
-    let mut bounds = [
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    ];
-    let mut unordered = false;
-    for (local_x, local_y) in [
-        (x, y),
-        (x + width, y),
-        (x, y + height),
-        (x + width, y + height),
-    ] {
-        let device_x = a * local_x + c * local_y + translation[0];
-        let device_y = b * local_x + d * local_y + translation[1];
-        unordered |= device_x.is_nan() || device_y.is_nan();
-        bounds[0] = bounds[0].min(device_x);
-        bounds[1] = bounds[1].min(device_y);
-        bounds[2] = bounds[2].max(device_x);
-        bounds[3] = bounds[3].max(device_y);
-    }
-    if unordered { [f32::NAN; 4] } else { bounds }
-}
 
 /// Whether a composite's quad, placed in clip space, reaches the region.
 fn composite_touches(instance: &GpuCompositeInstance, source: &BackdropSource<'_>) -> bool {

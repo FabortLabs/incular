@@ -320,6 +320,9 @@ a version and date when publishing.
   mobile GPUs. Clip stencils use the stencil-only `Stencil8` format, a
   quarter of the memory of `Depth24PlusStencil8` on Vulkan, Metal and GL
   (D3D11 and D3D12 keep a combined depth-stencil texture).
+  Text and pixel-aligned rectangles that don't overlap no longer split
+  each other's batches, so a list of rows with backgrounds and labels
+  draws in two calls instead of two per row.
 
 - **Breaking (`incular-rendering`):** flattened scenes share retained
   pictures instead of copying their commands. `LayerTree::flatten` emits

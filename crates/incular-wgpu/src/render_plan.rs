@@ -77,6 +77,9 @@ pub(crate) enum DrawBatch {
         page: u16,
         clip: ClipState,
         instances: Vec<GpuGlyphInstance>,
+        /// Device bounds of every quad in `instances` (left, top, right,
+        /// bottom), so later rectangles can test overlap without a walk.
+        bounds: [f32; 4],
     },
     Images {
         image: ImageId,
@@ -721,16 +724,37 @@ pub(crate) fn device_pixel_aligned(rect: Rect, scale: f32) -> bool {
         && aligned(rect.origin.y + rect.size.height)
 }
 
+/// Appends a pixel-aligned rectangle (logical `instance.rect`, `scale`
+/// physical pixels per logical pixel).
+///
+/// Rows of a list paint background, text, background, text. A rectangle
+/// that no glyph of the text batch just before it touches is drawn before
+/// that text instead, in the rectangle batch preceding it: the pixels are
+/// identical because the two never overlap, and the row's draws collapse
+/// from two per row to two in total.
 pub(crate) fn append_rectangle(
     batches: &mut Vec<DrawBatch>,
     clip: ClipState,
     instance: RectangleInstance,
+    scale: f32,
 ) {
     if let Some(DrawBatch::Rectangles {
         clip: old,
         instances,
     }) = batches.last_mut()
         && *old == clip
+    {
+        instances.push(instance);
+    } else if let [
+        ..,
+        DrawBatch::Rectangles {
+            clip: old,
+            instances,
+        },
+        DrawBatch::Glyphs { bounds, .. },
+    ] = batches.as_mut_slice()
+        && *old == clip
+        && !rect_touches_bounds(instance.rect, scale, *bounds)
     {
         instances.push(instance);
     } else {
@@ -752,17 +776,20 @@ pub(crate) fn append_glyph(
         page: old_page,
         clip: old_clip,
         instances,
+        bounds,
     }) = batches.last_mut()
         && *old_page == page
         && *old_clip == clip
         && *old_clear == clear
     {
+        *bounds = union_bounds(*bounds, glyph_bounds(&instance));
         instances.push(instance);
     } else {
         batches.push(DrawBatch::Glyphs {
             clear,
             page,
             clip,
+            bounds: glyph_bounds(&instance),
             instances: vec![instance],
         });
     }
@@ -1622,3 +1649,62 @@ mod hairline_tests {
 #[cfg(all(test, not(incular_d3d11)))]
 #[path = "hairline_readback_test.rs"]
 mod hairline_readback_test;
+
+/// Device bounds of one glyph quad; NaN geometry covers everything.
+fn glyph_bounds(instance: &GpuGlyphInstance) -> [f32; 4] {
+    let bounds = quad_bounds(instance.rect, instance.affine, instance.translation);
+    if bounds.iter().any(|edge| edge.is_nan()) {
+        [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY]
+    } else {
+        bounds
+    }
+}
+
+fn union_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+/// Whether logical `rect`, in device pixels, comes within a pixel of
+/// `bounds`. Any NaN answers `true`, so unknown geometry is never reordered.
+fn rect_touches_bounds(rect: Rect, scale: f32, bounds: [f32; 4]) -> bool {
+    // Glyph masks can spill a pixel past their quad's bearing box through
+    // filtering; the pad keeps reordering strictly on disjoint pixels.
+    const PAD: f32 = 2.;
+    let left = rect.origin.x * scale;
+    let top = rect.origin.y * scale;
+    let right = (rect.origin.x + rect.size.width) * scale;
+    let bottom = (rect.origin.y + rect.size.height) * scale;
+    !(right + PAD < bounds[0]
+        || left - PAD > bounds[2]
+        || bottom + PAD < bounds[1]
+        || top - PAD > bounds[3])
+}
+
+/// Device bounds of the quad the rounded-rectangle, image and text shaders
+/// place: local `rect` through the physical `affine` and `translation`.
+pub(crate) fn quad_bounds(rect: [f32; 4], affine: [f32; 4], translation: [f32; 4]) -> [f32; 4] {
+    let [x, y, width, height] = rect;
+    let [a, b, c, d] = affine;
+    let mut bounds = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    let mut unordered = false;
+    for (local_x, local_y) in [
+        (x, y),
+        (x + width, y),
+        (x, y + height),
+        (x + width, y + height),
+    ] {
+        let device_x = a * local_x + c * local_y + translation[0];
+        let device_y = b * local_x + d * local_y + translation[1];
+        unordered |= device_x.is_nan() || device_y.is_nan();
+        bounds[0] = bounds[0].min(device_x);
+        bounds[1] = bounds[1].min(device_y);
+        bounds[2] = bounds[2].max(device_x);
+        bounds[3] = bounds[3].max(device_y);
+    }
+    if unordered { [f32::NAN; 4] } else { bounds }
+}

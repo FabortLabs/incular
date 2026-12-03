@@ -355,6 +355,7 @@ impl WgpuRenderer {
                                 rect: translated_rect(*rect, translation),
                                 color: *color,
                             },
+                            scale,
                         );
                     } else if rect.size.width > 0.
                         && rect.size.height > 0.
@@ -408,6 +409,7 @@ impl WgpuRenderer {
                                 rect: translated_rect(*rect, translation),
                                 color: *color,
                             },
+                            scale,
                         );
                     } else {
                         let path = self.shape_path(false, rect.size);
