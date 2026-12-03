@@ -46,16 +46,16 @@ tests and six adjacent asset tests also passed.
 Pinned :404 and :654 describe a failed workspace preview lookup and
 waiting for analysis before launch. The exact runner reached :404 and
 finished dependency setup, but timed out before completing the preview
-start; it did not reach the second test. The earlier pinned :499 run
-also timed out, but the focused rerun passed after SDK cache preparation.
+start. The focused rerun passed :654 after SDK cache preparation.
 
 The native startup gate waits for analysis, then requests a workspace
 snapshot, then runs the host callback once. A controlled barrier
 confirms neither snapshot lookup nor the host runs early. A failed
 snapshot query produces a recoverable error that names the analyzer
 and never runs the host callback. Twelve focused IDE tests passed.
-These are partial checks of the startup stages, not a complete
-previewer launch or launch-timing comparison.
+The analysis barrier is a paired difference for :654: both startup paths
+wait, but Incular waits on its supplied transport, not Flutter's analysis
+server. The failure path at :404 remains partial.
 
 ## Preparing source factories at startup
 
@@ -114,10 +114,11 @@ lock permits reseeding, and linked locks are not followed.
 
 The selected native project and source-scaffold tests and the compiled
 smoke passed. The unchanged pinned cold start without `.dart_tool`
-(:554) and first scaffold creation (:579) passed too. These are paired
-differences: the Incular host creates its scaffold, starts without a
-previous project build and handles an empty registry, but its preparer
-does not run Flutter's CLI or emit its launch-timing event.
+(:554), first scaffold creation (:579), and implicit current-directory
+start (:683) passed too. These are paired differences: the Incular host
+creates its scaffold, starts without a previous project build and
+handles an empty registry, but its preparer does not run Flutter's CLI
+or emit its launch-timing event.
 
 The unchanged pinned :793 and :853 both passed after restoring the
 SDK packages and the previewer's Pub dependencies. They verify
