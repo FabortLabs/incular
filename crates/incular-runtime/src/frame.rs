@@ -446,6 +446,7 @@ pub struct Runtime {
     text_history_time: Option<Instant>,
     text_history_epoch: Option<(u64, u64)>,
     pub(crate) text_input_commands: VecDeque<TextInputCommand>,
+    mounted_system_context_menu: Option<Box<text_gestures::MountedSystemContextMenu>>,
     android_stylus_handwriting: Option<AndroidStylusHandwritingHost>,
     pub(crate) text_selection_actions: Vec<incular_platform::TextSelectionActionRequest>,
     live_text_start: Option<Rc<LiveTextStart>>,
@@ -868,6 +869,7 @@ impl Runtime {
             text_history_time: None,
             text_history_epoch: None,
             text_input_commands: VecDeque::new(),
+            mounted_system_context_menu: None,
             android_stylus_handwriting: None,
             text_selection_actions: Vec::new(),
             live_text_start: None,
@@ -2954,6 +2956,10 @@ impl Runtime {
                 || incular_animation::scheduler::has_forced_frame_request();
         }
         self.frame_requested
+            || self
+                .mounted_system_context_menu
+                .as_ref()
+                .is_some_and(|menu| menu.needs_frame())
             || (self.window_id.is_none() && !self.pending_platform_menu_intents.borrow().is_empty())
             || self.first_frame.has_warm_up_request()
             || self.semantics_enabled() != self.tree.semantics_enabled()
@@ -7532,6 +7538,7 @@ impl Runtime {
             self.deliver_stationary_hover_hits(hits);
         }
         self.sync_text_input_client();
+        self.sync_mounted_system_context_menu();
         self.sync_mounted_text_histories();
         self.sync_undo_manager_state();
         let platform_view_semantics_dirty = self.sync_platform_views();

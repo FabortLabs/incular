@@ -160,12 +160,11 @@ reference runner because the Linux host is not a browser.
   rectangles and custom actions. The platform's separate dismiss
   message clears the active owner and invalidates its callbacks;
   IDs from the first field cannot dispatch into the second.
-- **:113/:227/:375/:478** remain partial because the Flutter widget
-  inserts or removes its own toolbar and automatically republishes
-  changed selection geometry. Incular verifies explicit show/hide,
-  an empty request leaving no visible native menu, a zero-width
-  caret changing to a nonempty anchored rectangle, and transfer of
-  menu ownership after dismissal, not an automatic menu widget.
+- **:113/:227/:478** remain partial. The separate Flutter widget
+  can mount with a supplied item list, including an empty one, and
+  coordinates the identities of multiple widget instances. Incular
+  has a runtime-owned toolbar for the focused editor and lower-level
+  explicit commands, not that standalone widget lifecycle.
 - **:295** remains partial for the separate mounted toolbar widget.
   The original iOS variant passed unchanged. The checked native editor
   now resolves a requested default title for explicitly chosen Look Up,
@@ -181,6 +180,25 @@ reference runner because the Linux host is not a browser.
 The protocols were replayed on Linux; these are not actual UIKit
 rendering or gesture tests.
 
+
+## Automatic selection anchor updates
+
+The exact pinned original `:375` passed in iOS mode. Incular's mounted
+runtime now opens its focused editor toolbar once and observes the
+current editing controller while it is open. A controller change
+requests a frame and updates the platform command from the laid-out
+selection, not from the original caret. The native regression
+reproduced both a missing second command and a missing frame request.
+
+The matching native fixture mounts and taps a real editable field. It
+decodes one show with width zero, changes the selection to offsets 4–7
+without asking to show again, then decodes one updated show with
+positive width. The field retains its focus and text input connection.
+An unchanged frame sends nothing. Inbound system dismissal does not
+echo a hide or allow the next selection to reopen the menu. Hiding the
+toolbar or removing the editor sends one hide. Both pinned originals
+(`:375` and neighboring `:439`) and 38 focused native tests passed.
+This checks Linux runtime and platform bytes, not UIKit presentation.
 
 ## Native editor capability guard
 

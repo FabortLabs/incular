@@ -904,3 +904,98 @@ fn explicit_system_menu_items_resolve_only_the_missing_framework_titles() {
         );
     }
 }
+
+#[test]
+fn mounted_editor_toolbar_republishes_live_anchor_without_another_show_request() {
+    use incular_config::TargetPlatform;
+    use incular_widgets::Widget;
+
+    let value = TextEditingController::with_text("one two three");
+    let editor: Widget = with_ios_capability(Align::new(
+        Alignment::TOP_LEFT,
+        ios_editor(&value, false, false),
+    ))
+    .into();
+    let mut runtime = Runtime::new(editor).unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Ios);
+    frame(&mut runtime);
+    focus_by_press(&mut runtime);
+    frame(&mut runtime);
+    let field = runtime.focused_element().unwrap();
+    assert!(
+        runtime
+            .take_text_input_commands()
+            .iter()
+            .any(|command| { matches!(command, TextInputCommand::SetClient { .. }) })
+    );
+    assert!(runtime.take_system_context_menu_commands().is_empty());
+
+    runtime.show_mounted_system_context_menu().unwrap();
+    frame(&mut runtime);
+    let mut wire = Wire::default();
+    let mut send = |runtime: &mut Runtime, expected_calls: usize| {
+        wire.0.clear();
+        for command in runtime.take_system_context_menu_commands() {
+            wire.send(command);
+        }
+        assert_eq!(wire.0.len(), expected_calls, "{:?}", wire.0);
+        std::mem::take(&mut wire.0)
+    };
+    let calls = send(&mut runtime, 1);
+    assert_eq!(calls[0].method, "ContextMenu.showSystemContextMenu");
+    assert_eq!(
+        calls[0].arguments["targetRect"]["width"].as_f64(),
+        Some(0.0)
+    );
+
+    value.set_selection(TextSelection::new(4, 7));
+    assert!(runtime.frame_requested());
+    frame(&mut runtime);
+    let calls = send(&mut runtime, 1);
+    assert_eq!(calls[0].method, "ContextMenu.showSystemContextMenu");
+    assert!(calls[0].arguments["targetRect"]["width"].as_f64().unwrap() > 0.0);
+    assert_eq!(runtime.focused_element(), Some(field));
+    assert!(runtime.take_text_input_commands().iter().all(|command| {
+        !matches!(
+            command,
+            TextInputCommand::SetClient { .. } | TextInputCommand::Clear { .. }
+        )
+    }));
+
+    frame(&mut runtime);
+    send(&mut runtime, 0);
+    assert!(
+        runtime
+            .handle_mounted_system_context_menu_message(
+                br#"{"method":"ContextMenu.onDismissSystemContextMenu"}"#,
+            )
+            .unwrap()
+    );
+    value.set_selection(TextSelection::new(8, 13));
+    frame(&mut runtime);
+    send(&mut runtime, 0);
+    runtime.show_mounted_system_context_menu().unwrap();
+    frame(&mut runtime);
+    send(&mut runtime, 1);
+    runtime.hide_editable_text_toolbar(field, false);
+    runtime.hide_mounted_system_context_menu();
+    let calls = send(&mut runtime, 1);
+    assert_eq!(calls[0].method, "ContextMenu.hideSystemContextMenu");
+    assert!(calls[0].arguments.is_null());
+    assert_eq!(runtime.focused_element(), Some(field));
+    assert_eq!(value.selection(), TextSelection::new(8, 13));
+
+    runtime.show_mounted_system_context_menu().unwrap();
+    frame(&mut runtime);
+    send(&mut runtime, 1);
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, with_ios_capability(SizedBox::shrink()).into())
+        .unwrap();
+    frame(&mut runtime);
+    let calls = send(&mut runtime, 1);
+    assert_eq!(calls[0].method, "ContextMenu.hideSystemContextMenu");
+    assert_ne!(runtime.focused_element(), Some(field));
+    frame(&mut runtime);
+    send(&mut runtime, 0);
+}

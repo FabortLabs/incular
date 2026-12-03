@@ -7905,7 +7905,7 @@ packages/flutter/test/widgets/system_context_menu_test.dart	113	can be shown and
 packages/flutter/test/widgets/system_context_menu_test.dart	148	can customize the menu items	paired-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	227	passing empty items builds the widget but doesn't show the system context menu	partial-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	295	items receive a default title	partial-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
-packages/flutter/test/widgets/system_context_menu_test.dart	375	can be updated.	partial-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
+packages/flutter/test/widgets/system_context_menu_test.dart	375	can be updated.	paired-match	upstream-system-context-menu.md#automatic-selection-anchor-updates
 packages/flutter/test/widgets/system_context_menu_test.dart	439	can be rebuilt	paired-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	478	can handle multiple instances	partial-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	750	when supportsShowingSystemContextMenu is false, SystemContextMenu throws	paired-mismatch	upstream-system-context-menu.md#native-editor-capability-guard

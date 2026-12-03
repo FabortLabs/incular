@@ -7,7 +7,10 @@ use super::*;
 use crate::text_shortcuts::{TextIntent, TextShortcutPlatform};
 use incular_config::Axis;
 use incular_core::{DragStartBehavior, SECONDARY_POINTER_BUTTON};
-use incular_platform::{TextSelectionAction, TextSelectionActionRequest};
+use incular_platform::{
+    CheckedSystemContextMenuError, SystemContextMenuCommand, SystemContextMenuController,
+    SystemContextMenuError, SystemContextMenus, TextSelectionAction, TextSelectionActionRequest,
+};
 use incular_text::{
     FlutterTextSelection, SelectionChangedCause, TextAffinity, is_layout_whitespace,
     word_boundary_at,
@@ -44,6 +47,58 @@ pub(crate) struct SecondaryTextPress {
     /// Whether the field's menu was open before this press dismissed it,
     /// so `toggleToolbar` closes it instead of reopening it.
     menu_was_showing: bool,
+}
+
+#[derive(Default)]
+pub(super) struct MountedSystemContextMenu {
+    menus: SystemContextMenus,
+    owner: Option<(MountedTextInputConnection, SystemContextMenuController)>,
+    commands: Vec<SystemContextMenuCommand>,
+    watch: Option<SystemContextMenuWatch>,
+}
+
+struct SystemContextMenuWatch {
+    controller: incular_text::TextEditingController,
+    changed: Rc<Cell<bool>>,
+    _subscription: incular_text::TextEditingSubscription,
+}
+
+impl MountedSystemContextMenu {
+    pub(super) fn needs_frame(&self) -> bool {
+        self.watch.as_ref().is_some_and(|watch| watch.changed.get())
+    }
+
+    fn watch(
+        &mut self,
+        controller: incular_text::TextEditingController,
+        notify: impl Fn() + 'static,
+    ) {
+        if let Some(watch) = self.watch.as_ref()
+            && watch.controller == controller
+        {
+            watch.changed.set(false);
+            return;
+        }
+        let changed = Rc::new(Cell::new(false));
+        let request = changed.clone();
+        let subscription = controller.observe(move |_| {
+            if !request.replace(true) {
+                notify();
+            }
+        });
+        self.watch = Some(SystemContextMenuWatch {
+            controller,
+            changed,
+            _subscription: subscription,
+        });
+    }
+
+    fn close(&mut self) {
+        self.watch = None;
+        if let Some((_, owner)) = self.owner.take() {
+            self.commands.extend(self.menus.dispose_controller(&owner));
+        }
+    }
 }
 
 impl Runtime {
@@ -814,6 +869,122 @@ impl Runtime {
             return Err(incular_platform::CheckedSystemContextMenuError::Unsupported);
         }
         Ok(target)
+    }
+
+    /// Opens the focused editor's native toolbar and follows the same input
+    /// connection on subsequent frames. Hosts deliver the queued platform
+    /// commands after laying out the view.
+    pub fn show_mounted_system_context_menu(
+        &mut self,
+    ) -> Result<(), CheckedSystemContextMenuError> {
+        let (target, client, rect) = self.checked_system_context_menu_target()?;
+        let controller = self
+            .tree
+            .text_controller(target)
+            .ok_or(SystemContextMenuError::NoTextInput)?;
+        let items = self.default_system_context_menu_items(target);
+        let state = self
+            .mounted_system_context_menu
+            .get_or_insert_with(Default::default);
+        if state
+            .owner
+            .as_ref()
+            .is_some_and(|(old, _)| old.client != client || old.target != target)
+        {
+            state.close();
+        }
+        let (_, owner) = state.owner.get_or_insert_with(|| {
+            (
+                MountedTextInputConnection { client, target },
+                SystemContextMenuController::new(),
+            )
+        });
+        if !items.is_empty() {
+            state.commands.extend(
+                state
+                    .menus
+                    .show_with_items(owner, Some(client), rect, items)?,
+            );
+        }
+        state.watch(controller, self.scheduler.borrow().visual_update_notifier());
+        self.frame_requested = true;
+        Ok(())
+    }
+
+    pub(super) fn sync_mounted_system_context_menu(&mut self) {
+        let Some(connection) = self
+            .mounted_system_context_menu
+            .as_ref()
+            .and_then(|state| state.owner.as_ref().map(|(connection, _)| *connection))
+        else {
+            return;
+        };
+        if self.focused != Some(connection.target)
+            || !self.text_input_client.is_some_and(|current| {
+                current.client == connection.client && current.target == connection.target
+            })
+            || !self.supports_system_context_menu_for_field(connection.target)
+        {
+            self.hide_mounted_system_context_menu();
+            return;
+        }
+        let Some(controller) = self.tree.text_controller(connection.target) else {
+            self.hide_mounted_system_context_menu();
+            return;
+        };
+        let rect = self.tree.editable_selection_menu_rect(connection.target);
+        let items = rect.map(|_| self.default_system_context_menu_items(connection.target));
+        let state = self.mounted_system_context_menu.as_mut().unwrap();
+        state.watch(controller, self.scheduler.borrow().visual_update_notifier());
+        if let (Some(rect), Some(items)) = (rect, items)
+            && !items.is_empty()
+        {
+            let (_, owner) = state.owner.as_ref().unwrap();
+            match state
+                .menus
+                .show_with_items(owner, Some(connection.client), rect, items)
+            {
+                Ok(command) => state.commands.extend(command),
+                Err(error) => {
+                    tracing::debug!(%error, "could not update mounted system context menu")
+                }
+            }
+        }
+    }
+
+    /// Closes the runtime-owned toolbar without modifying the editor selection.
+    pub fn hide_mounted_system_context_menu(&mut self) {
+        if let Some(state) = self.mounted_system_context_menu.as_mut() {
+            state.close();
+        }
+    }
+
+    /// Returns only the commands for the runtime-owned toolbar, in wire order.
+    pub fn take_system_context_menu_commands(&mut self) -> Vec<SystemContextMenuCommand> {
+        self.mounted_system_context_menu
+            .as_mut()
+            .map_or_else(Vec::new, |state| std::mem::take(&mut state.commands))
+    }
+
+    /// Handles inbound platform messages routed to this toolbar. Other platform
+    /// methods return false. System dismissal does not echo a hide command.
+    pub fn handle_mounted_system_context_menu_message(
+        &mut self,
+        payload: &[u8],
+    ) -> Result<bool, SystemContextMenuError> {
+        let Some(state) = self.mounted_system_context_menu.as_mut() else {
+            return SystemContextMenus::default().handle_platform_message(payload);
+        };
+        let handled = state.menus.handle_platform_message(payload)?;
+        if handled
+            && state
+                .owner
+                .as_ref()
+                .is_some_and(|(_, owner)| !state.menus.is_visible(owner))
+        {
+            state.close();
+        }
+        Ok(handled)
     }
 
     /// Queries the focused text editor's default system menu and builds its
@@ -2302,6 +2473,14 @@ impl Runtime {
     }
 
     pub(super) fn hide_text_field_toolbar_only(&mut self, field: ElementId) {
+        if let Some(state) = self.mounted_system_context_menu.as_mut()
+            && state
+                .owner
+                .as_ref()
+                .is_some_and(|(connection, _)| connection.target == field)
+        {
+            state.close();
+        }
         if self.editable_toolbar_scroll.is_some_and(|scroll| scroll.field == field) {
             self.editable_toolbar_scroll = None;
         }
