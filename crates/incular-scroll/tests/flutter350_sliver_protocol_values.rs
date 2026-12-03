@@ -28,52 +28,103 @@ fn all_four_physical_directions_flip_only_when_growth_reverses() {
     }
 }
 
-#[test]
-fn constraints_copies_hash_and_describe_equally_and_normalize_growth() {
-    fn hash(c: &SliverConstraints) -> u64 {
-        let mut s = DefaultHasher::new();
-        c.hash(&mut s);
-        s.finish()
-    }
-    use SliverGrowthDirection::*;
-    let a = constraints();
-    let copy = a;
-    assert_eq!(a, copy);
-    assert_eq!(hash(&a), hash(&copy));
-    assert_eq!(format!("{a:?}"), format!("{copy:?}"));
-    assert!(!format!("{a:?}").contains('\n'));
-    assert_eq!(a.normalized_growth_direction(), Forward);
+fn constraint_hash(c: &SliverConstraints) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    c.hash(&mut hasher);
+    hasher.finish()
+}
 
+#[test]
+fn constraints_copies_hash_and_describe_equally() {
+    use incular_scroll::SliverUserScrollDirection;
+    let original = constraints();
+    let copy = original;
+    assert_eq!(original, copy);
+    assert_eq!(constraint_hash(&original), constraint_hash(&copy));
+    assert_eq!(original.to_string(), copy.to_string());
+    assert!(!original.to_string().contains('\n'));
+    assert_eq!(original.cross_axis_direction, AxisDirection::Right);
+    assert_eq!(
+        original.user_scroll_direction,
+        SliverUserScrollDirection::Idle
+    );
+    assert_eq!(
+        original.normalized_growth_direction(),
+        SliverGrowthDirection::Forward
+    );
+    assert_eq!(
+        constraint_hash(&original),
+        constraint_hash(&SliverConstraints {
+            overlap: -0.,
+            ..original
+        }),
+    );
+}
+
+#[test]
+fn constraints_retain_independent_directions_when_inferring_normalized_growth() {
+    use SliverGrowthDirection::*;
+    use incular_scroll::SliverUserScrollDirection;
     let changed = SliverConstraints {
         growth_direction: Reverse,
+        user_scroll_direction: SliverUserScrollDirection::Forward,
         scroll_offset: 10.,
         overlap: 20.,
         remaining_paint_extent: 30.,
         cross_axis_extent: 40.,
         viewport_main_axis_extent: 30.,
-        ..a.with_axis_direction(AxisDirection::Up)
+        ..constraints().with_axis_direction(AxisDirection::Up)
     };
-    let d = SliverConstraints {
+    let direct = SliverConstraints {
         growth_direction: Reverse,
+        cross_axis_direction: AxisDirection::Right,
+        user_scroll_direction: SliverUserScrollDirection::Forward,
         ..SliverConstraints::new(Axis::Vertical, true, 10., 0., 20., 30., 40., 30., 0., 0.)
     };
-    assert_eq!(changed, d);
+    assert_eq!(changed, direct);
     for (c, expected) in [
         (changed, Forward),
-        (d, Forward),
-        (d.with_axis_direction(AxisDirection::Right), Reverse),
-        (d.with_axis_direction(AxisDirection::Left), Forward),
+        (direct, Forward),
+        (direct.with_axis_direction(AxisDirection::Right), Reverse),
+        (direct.with_axis_direction(AxisDirection::Left), Forward),
         (
             SliverConstraints {
                 growth_direction: Forward,
-                ..d
+                ..direct
             },
             Reverse,
         ),
     ] {
         assert_eq!(c.normalized_growth_direction(), expected);
+        assert_eq!(c.cross_axis_direction, AxisDirection::Right);
+        assert_eq!(c.user_scroll_direction, SliverUserScrollDirection::Forward);
     }
-    assert_eq!(hash(&a), hash(&SliverConstraints { overlap: -0., ..a }));
+
+    let other_axis = SliverConstraints {
+        cross_axis_direction: AxisDirection::Left,
+        ..direct
+    };
+    let other_user = SliverConstraints {
+        user_scroll_direction: SliverUserScrollDirection::Reverse,
+        ..direct
+    };
+    assert_ne!(other_axis, direct);
+    assert_ne!(other_user, direct);
+    assert!(
+        other_axis
+            .to_string()
+            .contains("crossAxisDirection: AxisDirection.left")
+    );
+    assert!(other_user.to_string().contains("ScrollDirection.reverse"));
+    let invalid = direct
+        .with_axis_direction(AxisDirection::Right)
+        .validate()
+        .unwrap_err();
+    assert!(
+        invalid
+            .to_string()
+            .contains("axisDirection\" and the \"crossAxisDirection\" are along the same axis")
+    );
 }
 
 #[test]

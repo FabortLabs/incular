@@ -392,7 +392,7 @@ pub use incular_scroll::{
     ScrollDragDetails, ScrollMetrics, ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext,
     ScrollNotificationSubscription, ScrollNotificationType, ScrollPhysics,
     ScrollViewKeyboardDismissBehavior, SliverConstraints, SliverGrowthDirection,
-    SliverLayoutDimensions, TrackingScrollController,
+    SliverLayoutDimensions, SliverUserScrollDirection, TrackingScrollController,
 };
 pub use incular_semantics::{
     AccessibilityFocusBlockType, SemanticValidationResult, SemanticsInputType,

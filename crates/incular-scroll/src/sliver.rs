@@ -71,14 +71,25 @@ impl Hash for SliverLayoutDimensions {
     }
 }
 
-/// The user's scroll direction reported in a sliver diagnostic. It is
-/// distinct from the viewport's physical axis and growth direction.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// The user's logical scroll direction, independent of the physical axis.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub enum SliverUserScrollDirection {
     #[default]
     Idle,
     Forward,
     Reverse,
+}
+
+impl SliverUserScrollDirection {
+    /// Flips the direction for a sliver on the reverse side of a viewport.
+    #[must_use]
+    pub const fn reversed(self) -> Self {
+        match self {
+            Self::Idle => Self::Idle,
+            Self::Forward => Self::Reverse,
+            Self::Reverse => Self::Forward,
+        }
+    }
 }
 
 /// A snapshot of all violations in raw sliver constraints.
@@ -94,6 +105,10 @@ pub struct SliverConstraints {
     pub axis: Axis,
     pub reverse: bool,
     pub growth_direction: SliverGrowthDirection,
+    /// Physical direction in which the sliver lays out across its main axis.
+    pub cross_axis_direction: AxisDirection,
+    /// Active user direction relative to this sliver's growth direction.
+    pub user_scroll_direction: SliverUserScrollDirection,
     /// Ambient direction for slivers with logical edges, independent of the physical axis.
     pub text_direction: Option<TextDirection>,
     /// Ambient safe padding after consumption by ancestor safe-area slivers.
@@ -113,6 +128,8 @@ impl Hash for SliverConstraints {
         self.axis.hash(state);
         self.reverse.hash(state);
         self.growth_direction.hash(state);
+        self.cross_axis_direction.hash(state);
+        self.user_scroll_direction.hash(state);
         self.text_direction.hash(state);
         self.safe_insets.hash(state);
         for value in [
@@ -150,6 +167,12 @@ impl SliverConstraints {
             axis,
             reverse,
             growth_direction: SliverGrowthDirection::Forward,
+            cross_axis_direction: if axis.is_vertical() {
+                AxisDirection::Right
+            } else {
+                AxisDirection::Down
+            },
+            user_scroll_direction: SliverUserScrollDirection::Idle,
             text_direction: None,
             safe_insets: EdgeInsets::ZERO,
             scroll_offset: finite_non_negative(scroll_offset),
@@ -207,10 +230,9 @@ impl SliverConstraints {
         }
     }
 
-    /// Checks raw values without normalizing them first. This uses the
-    /// viewport's conventional perpendicular axis and idle user direction.
+    /// Checks raw values without normalizing them first.
     pub fn validate(self) -> Result<(), SliverConstraintsValidationError> {
-        self.validate_with_directions(self.default_cross_axis(), SliverUserScrollDirection::Idle)
+        self.validate_with_directions(self.cross_axis_direction, self.user_scroll_direction)
     }
 
     /// Validates a viewport's raw constraints with its independently
@@ -257,14 +279,6 @@ impl SliverConstraints {
                     "SliverConstraints is not valid:\n{errors}The offending constraints were:\n  {display}"
                 ),
             })
-        }
-    }
-
-    fn default_cross_axis(self) -> AxisDirection {
-        match (self.axis, self.text_direction) {
-            (Axis::Vertical, Some(TextDirection::Rtl)) => AxisDirection::Left,
-            (Axis::Vertical, _) => AxisDirection::Right,
-            (Axis::Horizontal, _) => AxisDirection::Down,
         }
     }
 
@@ -367,8 +381,8 @@ impl fmt::Display for SliverConstraints {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(&SliverConstraintsDiagnostic {
             constraints: *self,
-            cross_axis: self.default_cross_axis(),
-            user_direction: SliverUserScrollDirection::Idle,
+            cross_axis: self.cross_axis_direction,
+            user_direction: self.user_scroll_direction,
         }, f)
     }
 }

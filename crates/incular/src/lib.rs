@@ -462,7 +462,7 @@ pub mod prelude {
         SliverOverlapHandle, SliverOverlapInjector, SliverPadding, SliverPersistentHeader,
         SliverPrototypeExtentList, SliverReorderController, SliverReorderableList,
         SliverResizingHeader, SliverSafeArea, SliverSemantics, SliverToBoxAdapter,
-        SliverVariedExtentList, SliverVisibility, SnapshotController,
+        SliverUserScrollDirection, SliverVariedExtentList, SliverVisibility, SnapshotController,
         SnapshotMode, SnapshotPainter, SnapshotPainterHandle, SnapshotWidget,
         Spacer, Stack, StadiumBorder,
         StarBorder, StarBorderError, StarBorderUpdate, StreamAlreadyListened, StreamBuilder, StreamBuilderBase, StreamEvent, StretchEffect,

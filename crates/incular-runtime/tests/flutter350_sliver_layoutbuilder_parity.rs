@@ -910,3 +910,89 @@ fn a_scroll_correction_does_not_discard_a_released_global_sliver_before_its_new_
     assert_eq!(controller.offset(), 1.);
     host.runtime.tree().verify_invariants().unwrap();
 }
+
+#[test]
+fn centered_slivers_observe_physical_cross_axis_and_growth_relative_user_direction() {
+    use SliverUserScrollDirection::{Forward, Idle, Reverse};
+    use incular_config::AxisDirection;
+    use incular_core::DragStartBehavior;
+    use incular_scroll::{SliverGrowthDirection, SliverUserScrollDirection};
+
+    let scroll = ScrollController::new();
+    let seen = Rc::new(RefCell::new([None; 2]));
+    let build = |index| {
+        let seen = seen.clone();
+        SliverLayoutBuilder::new(move |c| {
+            seen.borrow_mut()[index] = Some(c);
+            fixed(980 + index as u64, 1000.)
+        })
+    };
+    let slivers: [Box<dyn Sliver>; 2] = [
+        Box::new(SliverPadding::new(
+            EdgeInsets::only(11., 0., 0., 0.),
+            build(0),
+        )),
+        Box::new(build(1)),
+    ];
+    let scene = Directionality::new(
+        TextDirection::Rtl,
+        CustomScrollView::new(slivers)
+            .controller(scroll.clone())
+            .center(1)
+            .anchor(0.5)
+            .drag_start_behavior(DragStartBehavior::Down),
+    );
+    let mut host = Host::new(scene.into());
+    let check = |before, after| {
+        let [before_center, after_center] = seen.borrow().map(Option::unwrap);
+        assert_eq!(before_center.axis_direction(), AxisDirection::Down);
+        assert_eq!(before_center.cross_axis_direction, AxisDirection::Left);
+        assert_eq!(after_center.cross_axis_direction, AxisDirection::Left);
+        assert_eq!(
+            before_center.growth_direction,
+            SliverGrowthDirection::Reverse
+        );
+        assert_eq!(
+            after_center.growth_direction,
+            SliverGrowthDirection::Forward
+        );
+        assert_eq!(before_center.cross_axis_extent, 789.);
+        assert_eq!(after_center.cross_axis_extent, 800.);
+        assert_eq!(before_center.user_scroll_direction, before);
+        assert_eq!(after_center.user_scroll_direction, after);
+    };
+    check(Idle, Idle);
+    let send_touch = |host: &mut Host, phase, y| {
+        host.runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer: 17,
+                device: 0,
+                kind: PointerDeviceKind::Touch,
+                buttons: if phase == PointerPhase::Cancel {
+                    0
+                } else {
+                    PRIMARY_POINTER_BUTTON
+                },
+                button: Some(PRIMARY_POINTER_BUTTON),
+                sample: PointerSampleMetadata::EMPTY,
+                phase,
+                position: Offset::new(400., y),
+            },
+            host.now,
+        );
+        host.frame();
+    };
+    send_touch(&mut host, PointerPhase::Down, 450.);
+    send_touch(&mut host, PointerPhase::Move, 400.);
+    assert_eq!(scroll.offset(), 50.);
+    check(Forward, Reverse);
+
+    send_touch(&mut host, PointerPhase::Move, 435.);
+    assert_eq!(scroll.offset(), 15.);
+    check(Reverse, Forward);
+
+    send_touch(&mut host, PointerPhase::Cancel, 435.);
+    assert!(scroll.jump_to(20.));
+    host.frame();
+    check(Idle, Idle);
+}

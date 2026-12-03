@@ -1,5 +1,6 @@
 use super::super::*;
-use incular_scroll::ViewportPositionHandoff;
+use incular_config::{AxisDirection, TextDirection};
+use incular_scroll::{SliverUserScrollDirection, ViewportPositionHandoff};
 
 /// Computes the constrained shrink-wrap size and viewport main-axis extent
 /// from content in one place. Initial sizing and convergence corrections
@@ -319,6 +320,14 @@ impl WidgetTree {
                         -cache_extent,
                     );
                     sliver.text_direction = config.text_direction;
+                    if config.axis.is_vertical() && config.text_direction == Some(TextDirection::Rtl) {
+                        sliver.cross_axis_direction = AxisDirection::Left;
+                    }
+                    sliver.user_scroll_direction = match config.controller.user_scroll_direction_sign() {
+                        -1 => SliverUserScrollDirection::Forward,
+                        1 => SliverUserScrollDirection::Reverse,
+                        _ => SliverUserScrollDirection::Idle,
+                    };
                     sliver.safe_insets = config.safe_insets;
                     sliver
                 };

@@ -3947,6 +3947,8 @@ impl RenderSliver for PaddingRenderSliver {
             (constraints.cache_origin + before).min(0.),
         );
         inner_constraints.text_direction = constraints.text_direction;
+        inner_constraints.cross_axis_direction = constraints.cross_axis_direction;
+        inner_constraints.user_scroll_direction = constraints.user_scroll_direction;
         inner_constraints.growth_direction = constraints.growth_direction;
         let safe = constraints.safe_insets;
         inner_constraints.safe_insets = match self.safe_padding {
@@ -4987,6 +4989,8 @@ impl SequenceRenderSliver {
                 corrected_cache_origin,
             );
             sliver_constraints.text_direction = constraints.text_direction;
+            sliver_constraints.cross_axis_direction = constraints.cross_axis_direction;
+            sliver_constraints.user_scroll_direction = constraints.user_scroll_direction;
             sliver_constraints.growth_direction = constraints.growth_direction;
             sliver_constraints.safe_insets = constraints.safe_insets;
             let layout = {
@@ -6163,6 +6167,8 @@ impl SequenceViewportDelegate {
                 (-scroll).clamp(-cache, 0.),
             );
             side.text_direction = constraints.text_direction;
+            side.cross_axis_direction = constraints.cross_axis_direction;
+            side.user_scroll_direction = constraints.user_scroll_direction;
             side.safe_insets = constraints.safe_insets;
             side
         };
@@ -6174,6 +6180,7 @@ impl SequenceViewportDelegate {
         if has_reverse {
             let mut reverse_constraints = side(center_offset - extent, 0.);
             reverse_constraints.growth_direction = SliverGrowthDirection::Reverse;
+            reverse_constraints.user_scroll_direction = constraints.user_scroll_direction.reversed();
             let reverse = sequence.layout_run(
                 reverse_constraints,
                 (0..self.center.index).rev(),
