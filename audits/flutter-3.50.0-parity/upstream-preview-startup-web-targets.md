@@ -3,10 +3,18 @@
 Pinned `widget_preview_test.dart:466` passed with the Flutter SDK's
 test feature flag disabled, using a writable isolated HOME and pub cache.
 It emits the specific instruction to enable Flutter Web and does not
-record preview launch timing. Incular has preview project, source and
-host components, but has no corresponding Flutter-style browser
-launcher or web enablement flag. This registration is reference-only,
-not a comparison with the native preview UI.
+record preview launch timing. Incular has no equivalent SDK web flag,
+but now checks its required WebAssembly binding generator before
+starting Cargo metadata or generating a web preview scaffold. A real
+machine-mode CLI test with a missing `--wasm-bindgen` executable
+verifies that only read-only project location is allowed, no scaffold
+is created, no started event is emitted, and the error identifies the
+missing tool and recommends installing `wasm-bindgen-cli`. Unlike
+Flutter's launch timing, Incular's initializing event can still be
+emitted. This is a paired difference, not a match of feature flags
+or event schemas. On the successful path the tool's version is queried
+only once and still checked against the actual compiled Cargo lockfile
+before generating bindings.
 
 The first browser-target run stopped during Dart package resolution.
 The shallow checkout was at the right source commit, but Flutter

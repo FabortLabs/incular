@@ -827,3 +827,58 @@ fn command_without_a_browser_exits_before_generating_a_scaffold() {
     );
     assert!(!root.path().join(".widget_preview").exists());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn command_without_the_web_binding_tool_does_not_generate_or_build_a_scaffold() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    put(
+        root.path(),
+        "Cargo.toml",
+        "[package]\nname='no-binding-generator'\nversion='0.1.0'\nedition='2024'\n",
+    );
+    put(root.path(), "src/lib.rs", "pub fn demo() {}");
+    let cargo = std::env::var_os("CARGO").expect("Cargo supplies its path to the test");
+    let wrapper = root.path().join("cargo-probe");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+if [ "$1" = locate-project ]; then
+    exec "$PREVIEW_REAL_CARGO" "$@"
+fi
+printf '%s\n' "$*" > "$PREVIEW_UNEXPECTED_CARGO_CALL"
+exit 23
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let recorded = root.path().join("unexpected-cargo");
+    let missing = root.path().join("missing-wasm-bindgen");
+    let output = Command::new(env!("CARGO_BIN_EXE_incular-preview"))
+        .current_dir(root.path())
+        .args(["start", "--web-server", "--machine", "--wasm-bindgen"])
+        .arg(&missing)
+        .env("CARGO", &wrapper)
+        .env("PREVIEW_REAL_CARGO", cargo)
+        .env("PREVIEW_UNEXPECTED_CARGO_CALL", &recorded)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        !recorded.exists(),
+        "no metadata or build may run before web preflight: {:?}",
+        fs::read_to_string(&recorded)
+    );
+    assert!(!root.path().join(".widget_preview").exists());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("could not run wasm-bindgen"), "{stderr}");
+    assert!(stderr.contains("wasm-bindgen-cli"), "{stderr}");
+    assert!(stderr.contains("missing-wasm-bindgen"), "{stderr}");
+    assert!(
+        !String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("widget_preview.started")
+    );
+}

@@ -7,7 +7,7 @@ use crate::{
     preview_project::PreviewProject,
     preview_source_scaffold::PreviewSourceScaffoldError,
     preview_web_build::{CompiledPreviewWebHost, PreviewLockPolicy, PreviewWebBuildError},
-    preview_web_bundle::{PreviewWebBundle, PreviewWebBundleError},
+    preview_web_bundle::{PreviewWebBundle, PreviewWebBundleError, ProbedBindingGenerator},
     preview_web_server::PreviewWebServer,
 };
 
@@ -86,6 +86,10 @@ impl PreparedPreviewWebHost {
         project: &PreviewProject,
         options: &PreviewWebHostOptions<'_>,
     ) -> Result<Self, PreviewWebHostError> {
+        // A missing web tool cannot be fixed by generating or compiling a
+        // scaffold. Probe once here and compare against the resolved lock
+        // version after Cargo returns.
+        let generator = ProbedBindingGenerator::probe(options.wasm_bindgen)?;
         let source =
             project.prepare_web_source_scaffold(options.sdk_version, options.host_manifest)?;
         let scaffold = project.scaffold_path();
@@ -113,11 +117,11 @@ impl PreparedPreviewWebHost {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
-        let bundle = PreviewWebBundle::prepare(
+        let bundle = PreviewWebBundle::prepare_with_probed_generator(
             host.wasm_path(),
             host.lock_path(),
             custom.as_deref(),
-            options.wasm_bindgen,
+            &generator,
         )?;
         Ok(Self {
             bundle,

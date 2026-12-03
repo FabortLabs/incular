@@ -48,6 +48,17 @@ pub enum PreviewWebBundleError {
         /// Text reported by the executable.
         reported: String,
     },
+    /// The configured generator could not be started.
+    #[error(
+        "could not run wasm-bindgen executable {executable:?}: {source}; install the locked wasm-bindgen-cli version or supply its path with --wasm-bindgen"
+    )]
+    BindingToolUnavailable {
+        /// Configured executable, which may be a PATH lookup name.
+        executable: std::ffi::OsString,
+        /// Error from attempting to start the executable.
+        #[source]
+        source: io::Error,
+    },
     /// The generator returned a failure status.
     #[error("wasm-bindgen {operation} failed ({status}): {stderr}")]
     ToolFailed {
@@ -76,6 +87,29 @@ pub struct PreviewWebBundle {
     web: PathBuf,
 }
 
+/// Remembers a successful executable probe across the offline Cargo build.
+pub(crate) struct ProbedBindingGenerator<'a> {
+    command: &'a OsStr,
+    version: String,
+}
+
+impl<'a> ProbedBindingGenerator<'a> {
+    pub(crate) fn probe(command: &'a OsStr) -> Result<Self, PreviewWebBundleError> {
+        let version = Command::new(command)
+            .arg("--version")
+            .output()
+            .map_err(|source| PreviewWebBundleError::BindingToolUnavailable {
+                executable: command.to_os_string(),
+                source,
+            })?;
+        let version = tool_result("version check", version)?;
+        Ok(Self {
+            command,
+            version: String::from_utf8_lossy(&version.stdout).trim().to_owned(),
+        })
+    }
+}
+
 impl PreviewWebBundle {
     /// Copies optional custom assets, supplies a neutral index when none is
     /// present, and generates the browser JavaScript and WASM with the
@@ -94,13 +128,30 @@ impl PreviewWebBundle {
         wasm_bindgen: &OsStr,
     ) -> Result<Self, PreviewWebBundleError> {
         let wanted = locked_binding_version(&fs::read_to_string(cargo_lock)?)?;
-        let version = Command::new(wasm_bindgen).arg("--version").output()?;
-        let version = tool_result("version check", version)?;
-        let reported = String::from_utf8_lossy(&version.stdout);
-        if reported.trim() != format!("wasm-bindgen {wanted}") {
+        let generator = ProbedBindingGenerator::probe(wasm_bindgen)?;
+        Self::prepare_with_version(compiled_wasm, custom_web, &generator, wanted)
+    }
+
+    pub(crate) fn prepare_with_probed_generator(
+        compiled_wasm: &Path,
+        cargo_lock: &Path,
+        custom_web: Option<&Path>,
+        generator: &ProbedBindingGenerator<'_>,
+    ) -> Result<Self, PreviewWebBundleError> {
+        let wanted = locked_binding_version(&fs::read_to_string(cargo_lock)?)?;
+        Self::prepare_with_version(compiled_wasm, custom_web, generator, wanted)
+    }
+
+    fn prepare_with_version(
+        compiled_wasm: &Path,
+        custom_web: Option<&Path>,
+        generator: &ProbedBindingGenerator<'_>,
+        wanted: String,
+    ) -> Result<Self, PreviewWebBundleError> {
+        if generator.version != format!("wasm-bindgen {wanted}") {
             return Err(PreviewWebBundleError::BindingVersion {
                 expected: wanted,
-                reported: reported.trim().to_owned(),
+                reported: generator.version.clone(),
             });
         }
 
@@ -124,7 +175,7 @@ impl PreviewWebBundle {
 
         let generated = stage.path().join("generated");
         fs::create_dir(&generated)?;
-        let output = Command::new(wasm_bindgen)
+        let output = Command::new(generator.command)
             .args(["--target", "web", "--no-typescript", "--out-dir"])
             .arg(&generated)
             .args(["--out-name", "app"])
@@ -228,5 +279,65 @@ mod tests {
         fs::write(&index, "custom index").unwrap();
         ensure_entrypoint(web.path()).unwrap();
         assert_eq!(fs::read_to_string(index).unwrap(), "custom index");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probed_binding_version_is_reused_for_both_lock_validation_and_generation() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("fake-wasm-bindgen");
+        fs::write(
+            &executable,
+            r#"#!/bin/sh
+log="${0%/*}/calls"
+if [ "$1" = --version ]; then
+    printf 'probe\n' >> "$log"
+    printf 'wasm-bindgen 0.2.5\n'
+    exit 0
+fi
+printf 'generate\n' >> "$log"
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = --out-dir ]; then
+        printf 'mock js' > "$2/app.js"
+        printf 'mock wasm' > "$2/app_bg.wasm"
+        exit 0
+    fi
+    shift
+done
+exit 3
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        let lock = root.path().join("Cargo.lock");
+        let wasm = root.path().join("compiled.wasm");
+        fs::write(&wasm, "mock input").unwrap();
+        let generator = ProbedBindingGenerator::probe(executable.as_os_str()).unwrap();
+        let write_lock = |version| {
+            fs::write(
+                &lock,
+                format!("[[package]]\nname='wasm-bindgen'\nversion='{version}'\n"),
+            )
+            .unwrap();
+        };
+        write_lock("0.2.6");
+        assert!(matches!(
+            PreviewWebBundle::prepare_with_probed_generator(&wasm, &lock, None, &generator),
+            Err(PreviewWebBundleError::BindingVersion { expected, .. }) if expected == "0.2.6"
+        ));
+        write_lock("0.2.5");
+        let bundle =
+            PreviewWebBundle::prepare_with_probed_generator(&wasm, &lock, None, &generator)
+                .unwrap();
+        assert_eq!(
+            fs::read_to_string(bundle.path().join("app.js")).unwrap(),
+            "mock js"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("calls")).unwrap(),
+            "probe\ngenerate\n"
+        );
     }
 }
