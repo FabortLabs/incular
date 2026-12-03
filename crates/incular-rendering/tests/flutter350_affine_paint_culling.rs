@@ -18,6 +18,7 @@ fn invalid_geometry_has_no_visual_bounds_and_never_submits_cached_paint() {
     let visible = layers.flatten();
     assert!(
         visible
+            .expanded()
             .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::Rect { .. }))
@@ -40,6 +41,7 @@ fn invalid_geometry_has_no_visual_bounds_and_never_submits_cached_paint() {
         assert!(
             !layers
                 .flatten()
+                .expanded()
                 .commands()
                 .iter()
                 .any(|op| matches!(op, PaintCommand::Rect { .. }))
@@ -75,6 +77,7 @@ fn oversized_intermediate_space_does_not_cull_a_representable_composed_transform
     let display = layers.flatten();
     assert!(
         display
+            .expanded()
             .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::Rect { .. }))

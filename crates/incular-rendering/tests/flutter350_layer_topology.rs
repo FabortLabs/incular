@@ -33,6 +33,7 @@ fn reparenting_a_layer_moves_its_paint_instead_of_leaving_a_ghost() {
     );
     assert_eq!(
         before
+            .expanded()
             .commands()
             .iter()
             .filter(|op| matches!(
@@ -59,6 +60,7 @@ fn reparenting_a_layer_moves_its_paint_instead_of_leaving_a_ghost() {
     assert!(tree.layer(old).unwrap().1.is_empty());
     assert_eq!(
         after
+            .expanded()
             .commands()
             .iter()
             .filter(|op| matches!(
@@ -261,7 +263,7 @@ fn a_retained_leader_still_projects_its_offset_after_its_parent_repaints() {
     });
     tree.update_picture(outer_picture, rebuilt, unit());
     let display = tree.flatten();
-    assert!(display.commands().iter().any(|op| matches!(
+    assert!(display.expanded().commands().iter().any(|op| matches!(
         op,
         PaintCommand::Rect {
             color: Color::BLACK,
@@ -527,7 +529,7 @@ fn neutral_placement_chain_bypasses_paint_but_keeps_ids_live_for_movement() {
     assert!(tree.update_transform_sampling(anchor, Some(ImageSampling::Nearest)));
     let filtered = tree.flatten();
     assert_eq!(tree.diagnostics().identity_placements_elided, 7);
-    assert!(filtered.commands().iter().any(|op| matches!(op,
+    assert!(filtered.expanded().commands().iter().any(|op| matches!(op,
         PaintCommand::PushMatrixFilter { layer, .. } if *layer == anchor)));
 
     assert!(tree.update_transform_sampling(anchor, None));

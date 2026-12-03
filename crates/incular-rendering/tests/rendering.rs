@@ -2173,6 +2173,7 @@ fn transparent_opacity_culls_retained_draws_and_visual_bounds_at_the_rounding_th
         assert_eq!(tree.scene_bounds(), visible.then_some(bounds));
         assert_eq!(
             flattened
+                .expanded()
                 .commands()
                 .iter()
                 .any(|cmd| matches!(cmd, PaintCommand::Rect { .. })),
@@ -2226,7 +2227,8 @@ fn offset_layer_image_recording_keeps_its_local_bounds_and_nested_effects() {
         .unwrap();
     assert_eq!(scene.physical_size(), (60, 60));
     assert_eq!(scene.pixel_ratio(), 2.);
-    let commands = scene.display_list().commands();
+    let expanded = scene.display_list().expanded();
+    let commands = expanded.commands();
     assert!(commands.iter().any(|command| matches!(command,
         PaintCommand::PushOpacity { layer, alpha, .. }
             if *layer == opacity && *alpha > 0.49 && *alpha < 0.51

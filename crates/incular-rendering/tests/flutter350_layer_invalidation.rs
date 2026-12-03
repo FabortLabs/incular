@@ -19,6 +19,7 @@ fn picture(tree: &mut LayerTree, bounds: Rect, color: Color) -> LayerId {
 
 fn source(scene: &DisplayList, id: LayerId) -> (u64, Rect) {
     scene
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
@@ -65,7 +66,7 @@ fn changing_a_retained_leaf_refreshes_only_its_enclosing_source_and_then_settles
         for sibling in clean {
             assert_eq!(source(&changed, sibling), source(&prior, sibling));
         }
-        assert!(changed.commands().iter().any(|command| matches!(
+        assert!(changed.expanded().commands().iter().any(|command| matches!(
             command, PaintCommand::Rect { rect, color: actual } if *rect == tile && *actual == color
         )));
         assert!(!tree.update_picture_if_changed(leaf, &replacement, tile));

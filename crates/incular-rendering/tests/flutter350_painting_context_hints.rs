@@ -82,6 +82,7 @@ fn hints_share_the_active_canvas_but_do_not_leak_into_the_next_picture() {
     let flattened = tree.flatten();
     assert_eq!(
         flattened
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

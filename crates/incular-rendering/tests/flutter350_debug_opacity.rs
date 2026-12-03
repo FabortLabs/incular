@@ -27,7 +27,7 @@ fn opacity_override_rekeys_an_enclosing_effect_without_revealing_zero_alpha() {
     scene.set_children(root, vec![blur]);
     scene.set_root(root);
     let frame = |scene: &mut LayerTree| {
-        let draw = scene.flatten();
+        let draw = scene.flatten().expanded();
         let generation = draw
             .commands()
             .iter()

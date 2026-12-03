@@ -113,7 +113,7 @@ fn a_callback_registered_during_recording_only_observes_the_composed_root() {
 
     let scene = tree.flatten();
     assert_eq!(&*delivered.borrow(), &[root]);
-    assert!(scene.commands().iter().any(|command| {
+    assert!(scene.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { rect, color: Color::WHITE } if *rect == bounds)
     }));
 }

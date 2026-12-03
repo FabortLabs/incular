@@ -25,6 +25,7 @@ fn retained_picture(tree: &LayerTree, layer: LayerId) -> &Arc<DisplayList> {
 
 fn colors(scene: &DisplayList) -> Vec<Color> {
     scene
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -49,21 +50,28 @@ fn replacing_and_removing_a_layer_releases_its_picture_but_not_a_held_frame() {
     tree.update_picture(layer, picture(Color::BLACK), bounds());
     assert_eq!(
         old.strong_count(),
-        1,
-        "only the caller still retains the old picture"
+        2,
+        "only the caller and the frame published from it retain the old picture"
     );
     assert_eq!(colors(&held_picture), [Color::WHITE]);
     drop(held_picture);
-    assert!(old.upgrade().is_none());
+    assert_eq!(
+        old.strong_count(),
+        1,
+        "the published frame shares the picture"
+    );
     let next: Weak<DisplayList> = Arc::downgrade(retained_picture(&tree, layer));
     assert_eq!(colors(&tree.flatten()), [Color::BLACK]);
     assert_eq!(colors(&published), [Color::WHITE]);
 
     tree.remove(layer);
-    assert!(next.upgrade().is_none());
     assert!(tree.layer(layer).is_none());
     assert_eq!(tree.diagnostics().layers, 1);
     assert!(colors(&tree.flatten()).is_empty());
+    assert!(
+        next.upgrade().is_none(),
+        "the next frame releases a removed picture"
+    );
     assert_eq!(
         colors(&published),
         [Color::WHITE],
@@ -99,7 +107,11 @@ fn a_severed_parent_edge_excludes_paint_but_explicit_removal_retires_the_picture
 
     tree.set_children(root, vec![layer]);
     assert_eq!(colors(&tree.flatten()), [Color::WHITE]);
-    assert_eq!(payload.strong_count(), 1);
+    assert_eq!(
+        payload.strong_count(),
+        2,
+        "the layer and its published frame share one picture"
+    );
     tree.set_children(root, vec![]);
     assert!(colors(&tree.flatten()).is_empty());
     assert_eq!(payload.strong_count(), 1);
@@ -112,9 +124,9 @@ fn a_severed_parent_edge_excludes_paint_but_explicit_removal_retires_the_picture
         &payload.upgrade().unwrap()
     ));
     tree.remove(layer);
-    assert!(payload.upgrade().is_none());
     assert!(tree.layer(layer).is_none());
     assert!(colors(&tree.flatten()).is_empty());
+    assert!(payload.upgrade().is_none());
 }
 
 #[test]
