@@ -54,7 +54,7 @@ fn main() {
     )
     .semantic_label("Workbench dialog");
 
-    let menu_controller = MenuController::new();
+    let menu_controller = incular_material::MenuController::new();
     let seed = Color::rgba(12, 113, 104, 255);
     let light_theme = ThemeData::from_seed_shared(seed);
     let dark_theme = ThemeData::from_color_scheme_shared(ColorScheme::from_seed_with_brightness(
