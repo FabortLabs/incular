@@ -211,7 +211,30 @@ pub fn lerp_shape_border(
     }
     let from = a.map(Rc::as_ref);
     let to = b.map(Rc::as_ref);
+    let from_layers = compound_layers(a);
+    let to_layers = compound_layers(b);
+    if from_layers.is_some() || to_layers.is_some() {
+        // A non-compound target may provide the first, forward hook before
+        // the source compound handles the pair.
+        if to_layers.is_none()
+            && let Some(result) = to.and_then(|shape| shape.lerp_from(from, t))
+        {
+            return Some(result);
+        }
+        return Some(CompoundBorder::interpolate(
+            from_layers.unwrap_or_else(|| a.map_or(&[], std::slice::from_ref)),
+            to_layers.unwrap_or_else(|| b.map_or(&[], std::slice::from_ref)),
+            t,
+        ));
+    }
     lerp_border_hooks(from, to, t).or_else(|| if t < 0.5 { a.cloned() } else { b.cloned() })
+}
+
+fn compound_layers(border: Option<&Rc<dyn ShapeBorder>>) -> Option<&[Rc<dyn ShapeBorder>]> {
+    match border?.equality_value()? {
+        ShapeBorderValue::Compound(layers) => Some(layers),
+        _ => None,
+    }
 }
 
 fn lerp_border_hooks(
@@ -314,6 +337,35 @@ impl CompoundBorder {
         Self {
             borders: vec![Rc::new(outside), Rc::new(inside)],
         }
+    }
+
+    fn interpolate(
+        a: &[Rc<dyn ShapeBorder>],
+        b: &[Rc<dyn ShapeBorder>],
+        t: f32,
+    ) -> Rc<dyn ShapeBorder> {
+        let count = a.len().max(b.len());
+        let mut borders = Vec::with_capacity(count);
+        for index in 0..count {
+            let (from, to) = (a.get(index), b.get(index));
+            if let (Some(from), Some(to)) = (from, to)
+                && let Some(layer) = from
+                    .lerp_to(Some(to.as_ref()), t)
+                    .or_else(|| to.lerp_from(Some(from.as_ref()), t))
+            {
+                borders.push(layer);
+                continue;
+            }
+            // Put the incoming shape on the outside so its outline also
+            // controls ShapeDecoration fills during an incompatible morph.
+            if let Some(to) = to {
+                borders.push(to.scaled(t).unwrap_or_else(|| to.clone()));
+            }
+            if let Some(from) = from {
+                borders.push(from.scaled(1. - t).unwrap_or_else(|| from.clone()));
+            }
+        }
+        Rc::new(Self { borders })
     }
 }
 

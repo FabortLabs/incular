@@ -96,3 +96,20 @@ by-value calls are unchanged. An outlined shape preserves its shared
 handle through Incular's general ShapeBorder dispatcher. Tests also
 verify scaling from absence and unresolving a mixed radius until LTR or
 RTL is supplied. All eight focused native tests passed.
+
+## Compound border layer interpolation
+
+Pinned authored `compound_border_interpolation_test.dart` compares
+paint commands and insets, not just the interpolated type. Between a
+4→12 px outer rounded border and a 2→6 px inner star, the total inset
+is 9 and 15 at 25% and 75% progress, while the painted red stroke is
+3 and 5 px. Before the fix the first native sample retained the 6 px
+starting inset. Compatible layers now interpolate individually.
+
+When a rectangular bevel and an outer star are incompatible, the
+incoming shape supplies the outer contour even before halfway.
+At equal contributions in reverse directions the inset remains 10 px
+and the red stroke 1 px, but the corner is outside the incoming star
+and inside the incoming bevel. The unpaired inner rounded border
+also scales instead of disappearing. Two authored Flutter and 14
+focused native tests passed; no upstream registration credit.
