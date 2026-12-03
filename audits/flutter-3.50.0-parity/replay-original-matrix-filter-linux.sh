@@ -38,6 +38,8 @@ PYCODE
 )
 cd "$root"
 export INCULAR_MATRIX_CAPTURE_DIR="$scratch" INCULAR_WGPU_REQUIRE_GPU=1 WGPU_BACKEND=vulkan
+export INCULAR_MATRIX_REFERENCE_FONT="$scratch/FlutterTest.ttf"
+python3 "$audit/extract-flutter-test-font.py" "$ref" "$INCULAR_MATRIX_REFERENCE_FONT"
 nice -n 12 cargo rustc --locked --offline -j1 -p incular --no-default-features --features incular-wgpu/vulkan --test flutter350_matrix_filter_original_pixels --message-format=json -- --cfg 'feature="vulkan"' > "$scratch/native-build.jsonl"
 binary=$(python3 - "$scratch/native-build.jsonl" <<'PY'
 import json, sys

@@ -338,3 +338,16 @@ the header glyph edge rows, the center glyph edge rows, and circle
 antialiasing. This separates them from any changes introduced by the
 image-filter sampling itself. All four focused wgpu checks passed;
 the original capture rows remain partial.
+
+The replay now uses the exact embedded FlutterTest face rather than
+the tooling copy of Ahem. The pinned engine's `GetTestFontData`
+registers FlutterTest first, and `TestFontManager::onMatchFamily`
+selects the first face for an unspecified or unrecognized family.
+The unchanged originals do not set a font family. With that input,
+477,858 scale pixels and 478,189 rotation pixels match exactly out of
+480,000; respectively 1,620 and 1,745 differ by more than one
+premultiplied 8-bit level. In the unfiltered capture, 478,585 match
+exactly and 1,383 differ by more than one level. The filtered edges
+also extend one extra native row at the bottom in each scene. Both
+unchanged Flutter registrations and all four focused Vulkan checks
+pass; neither full-scene comparison is exact.

@@ -77,9 +77,10 @@ fn capture_original_matrix_filter_scenes_for_pixel_comparison() {
     let Some(directory) = std::env::var_os("INCULAR_MATRIX_CAPTURE_DIR").map(PathBuf::from) else {
         return;
     };
-    let font = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf");
-    let family = "Pinned matrix filter Ahem";
+    let font = std::env::var_os("INCULAR_MATRIX_REFERENCE_FONT")
+        .map(PathBuf::from)
+        .expect("the matrix replay supplies the pinned flutter_tester font");
+    let family = "Pinned matrix filter FlutterTest";
     register_application_font_as(family, std::fs::read(font).unwrap());
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
