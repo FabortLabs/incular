@@ -3674,7 +3674,7 @@ packages/flutter/test/widgets/context_menu_button_item_test.dart	39	items create
 packages/flutter/test/widgets/context_menu_button_item_test.dart	46	copyWith accepts type or kind	paired-match	upstream-context-menu-button-kind.md
 packages/flutter/test/widgets/context_menu_button_item_test.dart	53	switches on kind work with constant patterns	paired-match	upstream-context-menu-button-kind.md
 packages/flutter/test/widgets/selectable_region_test.dart	5698	Selection behavior when clicking the `Share` button on Android	paired-match	upstream-selectable-region-share.md
-packages/flutter/test/widgets/selectable_region_test.dart	5761	builds the correct button items	partial-match	upstream-selectable-region-share.md
+packages/flutter/test/widgets/selectable_region_test.dart	5761	builds the correct button items	paired-match	upstream-selectable-region-share.md
 packages/flutter/test/widgets/automatic_keep_alive_test.dart	219	AutomaticKeepAlive double	paired-match	upstream-automatic-keep-alive.md
 packages/flutter/test/widgets/automatic_keep_alive_test.dart	63	AutomaticKeepAlive with ListView with itemExtent	paired-match	upstream-automatic-keep-alive.md#default-listview-and-gridview-delegates
 packages/flutter/test/widgets/automatic_keep_alive_test.dart	111	AutomaticKeepAlive with ListView without itemExtent	paired-match	upstream-automatic-keep-alive.md#default-listview-and-gridview-delegates

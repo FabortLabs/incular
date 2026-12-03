@@ -544,16 +544,18 @@ fn flutter_text_selection_actions_send_the_unmodified_string_on_platform() {
 #[test]
 fn selectable_region_share_matches_android_long_press_and_clears_selection() {
     use ContextMenuButtonType::{Copy, SelectAll, Share};
+    use incular_config::TargetPlatform;
     use incular_core::PRIMARY_POINTER_BUTTON;
     use incular_platform::{TextSelectionAction, TextSelectionActionRequest};
     use std::time::{Duration, Instant};
 
     for platform in [
-        TextShortcutPlatform::Android,
-        TextShortcutPlatform::Ios,
-        TextShortcutPlatform::Linux,
-        TextShortcutPlatform::MacOs,
-        TextShortcutPlatform::Windows,
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
     ] {
         use incular_widgets::{Directionality, SelectableRegion, Text};
         let shown: Shown = Rc::default();
@@ -566,8 +568,9 @@ fn selectable_region_share_matches_android_long_press_and_clears_selection() {
         });
         let mut runtime =
             Runtime::new(Directionality::new(TextDirection::Ltr, region).into()).unwrap();
-        runtime.set_text_shortcut_platform(platform);
+        runtime.set_text_target_platform(platform);
         runtime.run_frame(bounds()).unwrap();
+        assert!(shown.borrow().is_empty(), "{platform:?}");
         let label = runtime
             .tree()
             .selectable_text_at(Offset::new(4., 8.))
@@ -583,6 +586,17 @@ fn selectable_region_share_matches_android_long_press_and_clears_selection() {
             (PointerPhase::Up, 0, released),
         ] {
             runtime.run_frame_at(bounds(), time).unwrap();
+            if phase == PointerPhase::Up {
+                assert_eq!(
+                    runtime
+                        .tree()
+                        .selectable_text_editing_value(label)
+                        .unwrap()
+                        .1,
+                    TextSelection::new(4, 7),
+                    "{platform:?}"
+                );
+            }
             let _ = runtime.handle_input_at(
                 InputEvent::PointerWithMetadata {
                     pointer: 1,
@@ -608,7 +622,7 @@ fn selectable_region_share_matches_android_long_press_and_clears_selection() {
             "{platform:?}"
         );
         let menu = last(&shown);
-        if platform == TextShortcutPlatform::Android {
+        if platform == TargetPlatform::Android {
             assert_eq!(types(&menu), vec![Copy, Share, SelectAll]);
             menu.button_items[1].press();
             let mut runtime = process(runtime);
