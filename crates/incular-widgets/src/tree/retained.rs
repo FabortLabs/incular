@@ -2050,8 +2050,13 @@ impl WidgetTree {
         self.semantic_ids
             .iter()
             .find_map(|(element, current)| {
-                (*current == node && !self.viewport_semantic_panes.contains_key(element))
-                    .then_some(*element)
+                (*current == node
+                    && (!self.viewport_semantic_panes.contains_key(element)
+                        || self
+                            .semantics
+                            .node(node)
+                            .is_some_and(|node| node.role == SemanticRole::ScrollView)))
+                .then_some(*element)
             })
             .or_else(|| {
                 self.viewport_semantic_panes

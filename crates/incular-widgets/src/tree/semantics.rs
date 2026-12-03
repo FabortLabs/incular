@@ -1163,6 +1163,14 @@ impl WidgetTree {
                         .filter(|child| Some(*child) != pane && !is_attached(attached, **child)),
                 );
             }
+            if matches!(
+                self.element_live(element, "semantic grid remains live")
+                    .widget
+                    .kind(),
+                WidgetKind::TwoDimensionalScrollView { .. }
+            ) {
+                self.assemble_grid_semantic_pane(element, id, &build, child_ids, detached);
+            }
             let is_table = match &build {
                 Collected::Full(build) => build.role == SemanticRole::Table,
                 Collected::Bounds { .. } => self.semantics.node(id).is_some_and(|node| node.role == SemanticRole::Table),
@@ -1965,6 +1973,15 @@ impl WidgetTree {
             }
             WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. } => {
                 let (state, actions) = semantic_scroll_state_and_actions(render.object.kind());
+                (Some(SemanticRole::ScrollView), None, None, state, actions)
+            }
+            WidgetKind::TwoDimensionalScrollView { .. }
+                if let RenderKind::TwoDimensionalScrollView { config } = render.object.kind()
+                    && !config.exclude_from_semantics =>
+            {
+                let [_, (controller, axis, reverse, physics)] = config.scroll_interactions();
+                let (state, actions) =
+                    semantic_scroll_position(controller, axis, reverse, None, physics);
                 (Some(SemanticRole::ScrollView), None, None, state, actions)
             }
             WidgetKind::IndexedSemantics { .. }
@@ -2799,7 +2816,9 @@ impl WidgetTree {
             };
             if matches!(
                 entry.widget.kind(),
-                WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
+                WidgetKind::Scroll { .. }
+                    | WidgetKind::SliverViewport { .. }
+                    | WidgetKind::TwoDimensionalScrollView { .. }
             ) {
                 return true;
             }
@@ -4339,7 +4358,6 @@ fn actions_with_room(actions: &[SemanticActionKind]) -> Vec<SemanticActionKind> 
 fn semantic_scroll_state_and_actions(
     kind: &RenderKind,
 ) -> (SemanticState, Vec<SemanticActionKind>) {
-    use incular_semantics::{SemanticScrollAxis, SemanticScrollMetrics};
     let (controller, axis, reverse, child_count, physics) = match kind {
         RenderKind::Scroll {
             controller,
@@ -4357,6 +4375,17 @@ fn semantic_scroll_state_and_actions(
         ),
         _ => return (SemanticState::default(), Vec::new()),
     };
+    semantic_scroll_position(controller, axis, reverse, child_count, physics)
+}
+
+fn semantic_scroll_position(
+    controller: &ScrollController,
+    axis: Axis,
+    reverse: bool,
+    child_count: Option<usize>,
+    physics: ScrollPhysics,
+) -> (SemanticState, Vec<SemanticActionKind>) {
+    use incular_semantics::{SemanticScrollAxis, SemanticScrollMetrics};
     // The layout driver keeps a finite operational bound for addressing
     // lazy slots. The public metrics preserve an unknown trailing extent.
     let metrics = controller.metrics();
@@ -5280,7 +5309,8 @@ pub(super) fn semantic_action_is_executable(
             matches!(
                 kind,
                 WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
-            ) || gesture_can_execute(kind, callbacks.gesture_policy, action)
+            ) || matches!(kind, WidgetKind::TwoDimensionalScrollView { config } if !config.exclude_from_semantics)
+                || gesture_can_execute(kind, callbacks.gesture_policy, action)
         }
         SemanticActionKind::SetText
         | SemanticActionKind::SetSelection
@@ -5299,7 +5329,7 @@ pub(super) fn semantic_action_is_executable(
             matches!(
                 kind,
                 WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
-            )
+            ) || matches!(kind, WidgetKind::TwoDimensionalScrollView { config } if !config.exclude_from_semantics)
         }
         SemanticActionKind::Increment | SemanticActionKind::Decrement => {
             // A keyboard listener services increment/decrement through key

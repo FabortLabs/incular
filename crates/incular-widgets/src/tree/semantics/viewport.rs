@@ -106,6 +106,80 @@ impl WidgetTree {
         order.extend(physical.into_iter().map(|(_, sequence, id)| (sequence, id)));
     }
 
+    /// A mounted grid publishes a vertical boundary around an independent
+    /// horizontal boundary. Both positions are backed by the same render
+    /// element; cells belong to the inner node, not to both.
+    pub(super) fn assemble_grid_semantic_pane(
+        &mut self,
+        element: ElementId,
+        outer: SemanticNodeId,
+        build: &Collected,
+        children: &mut Vec<SemanticNodeId>,
+        detached: &mut Vec<SemanticNodeId>,
+    ) {
+        let render = self
+            .render_id(element)
+            .and_then(|id| self.renders.get(id.0));
+        let Some(RenderKind::TwoDimensionalScrollView { config }) =
+            render.map(|render| render.object.kind())
+        else {
+            return;
+        };
+        let (role, bounds, hidden) = match build {
+            Collected::Full(build) => (build.role, build.bounds, build.state.hidden),
+            Collected::Bounds { bounds, hidden, .. } => {
+                let Some(old) = self.semantics.node(outer) else {
+                    return;
+                };
+                (old.role, *bounds, hidden.unwrap_or(old.state.hidden))
+            }
+        };
+        if role != SemanticRole::ScrollView || config.exclude_from_semantics {
+            if let Some(inner) = self.viewport_semantic_panes.remove(&element) {
+                detached.push(inner);
+            }
+            return;
+        }
+        let previous = self.viewport_semantic_panes.get(&element).copied();
+        if let (Some(inner), Collected::Bounds { hidden, .. }) = (previous, build) {
+            self.semantics
+                .update_geometry_and_visibility(inner, bounds, children, *hidden);
+            children.clear();
+            children.push(inner);
+            return;
+        }
+        let [(controller, axis, reverse, physics), _] = config.scroll_interactions();
+        let (mut state, mut actions) =
+            semantic_scroll_position(controller, axis, reverse, None, physics);
+        state.hidden = hidden;
+        if self.pointer_actions_blocked(element) {
+            for action in actions.drain(..) {
+                state.blocked_user_actions.add(action);
+            }
+        }
+        let node = SemanticNode {
+            id: previous.unwrap_or(outer),
+            role: SemanticRole::ScrollView,
+            label: None,
+            value: None,
+            description: None,
+            bounds,
+            state,
+            actions,
+            children: children.clone(),
+        };
+        let inner = if let Some(id) = previous {
+            self.semantics.update(id, node);
+            id
+        } else {
+            let id = self.semantics.insert(node);
+            self.viewport_semantic_panes.insert(element, id);
+            id
+        };
+        children.clear();
+        children.push(inner);
+    }
+
     /// Assemble the viewport boundary separately from its scrolling pane.
     /// The outer ID stays attached to the parent; the inner ID serves
     /// scroll actions and survives changes to the visible child list.

@@ -281,6 +281,9 @@ A mounted `TwoDimensionalScrollView` inherits scroll physics independently
 for each position. Use `scrollable_mut().set_axis_physics(axis, Some(physics))`
 to override only one axis, or pass `None` to inherit it again. An explicit
 low-level viewport override takes precedence only on the same axis.
+The mounted view exposes both scroll positions to assistive technology.
+Use `scrollable_mut().set_exclude_from_semantics(true)` to suppress those
+scroll actions without hiding cells or locking the scroll positions.
 
 ## Lazy sliver viewports
 

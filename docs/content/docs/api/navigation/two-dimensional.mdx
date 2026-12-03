@@ -36,3 +36,8 @@ In a mounted `TwoDimensionalScrollView`, use
 while the other follows its surrounding scroll configuration. Pass `None`
 to restore inheritance. An override set directly on the viewport takes
 precedence on that axis only.
+
+
+Mounted grids expose distinct horizontal and vertical accessibility actions.
+Set `scrollable_mut().set_exclude_from_semantics(true)` to hide those actions
+while keeping cell descriptions and other input available.

@@ -5974,6 +5974,81 @@ impl WidgetTree {
         changed
     }
 
+    /// Routes a grid accessibility action to the position represented by the
+    /// published node, not the main axis or whichever controller last moved.
+    #[doc(hidden)]
+    pub fn semantic_grid_scroll(
+        &mut self,
+        element: ElementId,
+        node: incular_semantics::SemanticNodeId,
+        action: &incular_semantics::SemanticAction,
+    ) -> Option<bool> {
+        use incular_semantics::SemanticAction as Action;
+        if !matches!(
+            action,
+            Action::ScrollToOffset { .. }
+                | Action::ScrollLeft
+                | Action::ScrollRight
+                | Action::ScrollUp
+                | Action::ScrollDown
+                | Action::ScrollForward
+                | Action::ScrollBackward
+        ) {
+            return None;
+        }
+        let render = self.renders.get(self.render_id(element)?.0)?;
+        let RenderKind::TwoDimensionalScrollView { config } = render.object.kind() else {
+            return None;
+        };
+        let position = if self.viewport_semantic_panes.get(&element) == Some(&node) {
+            0
+        } else if self.semantic_ids.get(&element) == Some(&node) {
+            1
+        } else {
+            return Some(false);
+        };
+        let (controller, axis, reverse, physics) = config.scroll_interactions()[position];
+        if config.exclude_from_semantics
+            || !self.viewport_lease_live(element, controller)
+            || !self
+                .semantics
+                .node(node)
+                .is_some_and(|node| node.actions.contains(&action.kind()))
+        {
+            return Some(false);
+        }
+        let changed = match action {
+            Action::ScrollToOffset { x, y } if x.is_finite() && y.is_finite() => controller
+                .jump_to(match axis {
+                    Axis::Horizontal => *x as f32,
+                    Axis::Vertical => *y as f32,
+                }),
+            Action::ScrollToOffset { .. } => false,
+            _ => {
+                let (forward, _) = super::semantics::semantic_scroll_directions(axis, reverse);
+                let offset = controller.offset();
+                let (min, max) = (controller.min_offset(), controller.max_offset());
+                let logical_forward =
+                    matches!(action, Action::ScrollForward) || action.kind() == forward;
+                if !physics.should_accept_user_offset(offset, min, max)
+                    || (logical_forward && offset >= max)
+                    || (!logical_forward && offset <= min)
+                {
+                    return Some(false);
+                }
+                let step = 0.8 * controller.viewport_extent();
+                controller
+                    .apply_physics(physics, if logical_forward { step } else { -step })
+                    .consumed
+                    != 0.
+            }
+        };
+        if changed {
+            self.diagnostics.scroll_events += 1;
+        }
+        Some(changed)
+    }
+
     pub fn semantic_scroll(&mut self, id: ElementId, forward: bool) -> bool {
         let Some(render) = self.render_id(id) else {
             return false;

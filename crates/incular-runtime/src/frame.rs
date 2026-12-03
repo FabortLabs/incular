@@ -2498,9 +2498,10 @@ impl Runtime {
                     true
                 })
                 .unwrap_or(false),
-            SemanticAction::ScrollToOffset { x, y } => {
-                self.tree.semantic_scroll_to_offset(element, x, y)
-            }
+            SemanticAction::ScrollToOffset { x, y } => self
+                .tree
+                .semantic_grid_scroll(element, node, &SemanticAction::ScrollToOffset { x, y })
+                .unwrap_or_else(|| self.tree.semantic_scroll_to_offset(element, x, y)),
             SemanticAction::ScrollForward => self
                 .tree
                 .semantic_action_callback(
@@ -2511,7 +2512,11 @@ impl Runtime {
                     callback();
                     true
                 })
-                .unwrap_or_else(|| self.tree.semantic_scroll(element, true)),
+                .unwrap_or_else(|| {
+                    self.tree
+                        .semantic_grid_scroll(element, node, &SemanticAction::ScrollForward)
+                        .unwrap_or_else(|| self.tree.semantic_scroll(element, true))
+                }),
             SemanticAction::ScrollBackward => self
                 .tree
                 .semantic_action_callback(
@@ -2522,7 +2527,11 @@ impl Runtime {
                     callback();
                     true
                 })
-                .unwrap_or_else(|| self.tree.semantic_scroll(element, false)),
+                .unwrap_or_else(|| {
+                    self.tree
+                        .semantic_grid_scroll(element, node, &SemanticAction::ScrollBackward)
+                        .unwrap_or_else(|| self.tree.semantic_scroll(element, false))
+                }),
             direction @ (SemanticAction::ScrollLeft
             | SemanticAction::ScrollRight
             | SemanticAction::ScrollUp
@@ -2540,7 +2549,11 @@ impl Runtime {
                         .is_some_and(|semantic| semantic.actions.contains(&direction.kind()))
                         && self
                             .tree
-                            .semantic_scroll_direction(element, direction.kind())
+                            .semantic_grid_scroll(element, node, &direction)
+                            .unwrap_or_else(|| {
+                                self.tree
+                                    .semantic_scroll_direction(element, direction.kind())
+                            })
                 }),
             SemanticAction::Increment => self
                 .tree

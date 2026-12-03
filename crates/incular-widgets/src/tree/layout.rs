@@ -2822,6 +2822,9 @@ impl WidgetTree {
                 indicator.set_viewport(size);
             }
         }
+        if matches!(kind.as_ref(), RenderKind::TwoDimensionalScrollView { .. }) {
+            self.mark_render_semantics(id, SemanticsDirty::Node);
+        }
         let placement = self.precise_sliver_placement(
             id,
             self.render_live(id, "retained render must remain live"),

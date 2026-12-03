@@ -384,6 +384,7 @@ pub struct TwoDimensionalScrollable {
     diagonal_drag_behavior: DiagonalDragBehavior,
     drag_start_behavior: DragStartBehavior,
     hit_test_behavior: crate::HitTestBehavior,
+    exclude_from_semantics: bool,
     main_axis: Axis,
     drag_lock: std::cell::Cell<DragLock>,
 }
@@ -515,6 +516,7 @@ impl TwoDimensionalScrollable {
             diagonal_drag_behavior: DiagonalDragBehavior::None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
+            exclude_from_semantics: false,
             main_axis: Axis::Vertical,
             drag_lock: std::cell::Cell::new(DragLock::default()),
         }
@@ -536,6 +538,12 @@ impl TwoDimensionalScrollable {
     #[must_use]
     pub fn vertical_controller(&self) -> ScrollController {
         self.vertical_controller.clone()
+    }
+
+    /// Suppresses both positions' accessibility scroll actions without hiding
+    /// content or disabling touch, keyboard, and programmatic scrolling.
+    pub fn set_exclude_from_semantics(&mut self, exclude: bool) {
+        self.exclude_from_semantics = exclude;
     }
 
     /// Configures physics independently for each axis.
@@ -986,6 +994,7 @@ pub struct TwoDimensionalViewportConfig<T> {
     pub(crate) diagonal_drag_behavior: DiagonalDragBehavior,
     pub(crate) drag_start_behavior: DragStartBehavior,
     pub(crate) hit_test_behavior: crate::HitTestBehavior,
+    pub(crate) exclude_from_semantics: bool,
     pub(crate) keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
     pub(crate) increment_calculator: Option<crate::ScrollIncrementCalculator>,
     pub(crate) restoration_id: Option<RestorationKey>,
@@ -1043,6 +1052,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.diagonal_drag_behavior == other.diagonal_drag_behavior
             && self.drag_start_behavior == other.drag_start_behavior
             && self.hit_test_behavior == other.hit_test_behavior
+            && self.exclude_from_semantics == other.exclude_from_semantics
             && self.keyboard_dismiss == other.keyboard_dismiss
             && self.increment_calculator == other.increment_calculator
             && self.primary_selection == other.primary_selection
@@ -1153,6 +1163,7 @@ impl<T> TwoDimensionalViewport<T> {
             diagonal_drag_behavior: DiagonalDragBehavior::None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
+            exclude_from_semantics: false,
             keyboard_dismiss: None,
             increment_calculator: None,
             restoration_id: None,
@@ -2064,6 +2075,7 @@ impl<T> TwoDimensionalScrollView<T> {
         config.diagonal_drag_behavior = self.scrollable.diagonal_drag_behavior;
         config.drag_start_behavior = self.scrollable.drag_start_behavior;
         config.hit_test_behavior = self.scrollable.hit_test_behavior;
+        config.exclude_from_semantics = self.scrollable.exclude_from_semantics;
         config.restoration_id = self.restoration_id;
         config.keyboard_dismiss = self.keyboard_dismiss;
         config.increment_calculator = self.increment_calculator;

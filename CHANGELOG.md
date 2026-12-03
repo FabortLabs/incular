@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Two-dimensional scroll views expose independent horizontal and vertical
+  accessibility actions. Apps can opt out without hiding cell content.
+
 - Two-dimensional scroll views can override scroll physics on either axis
   without changing the other axis’s inherited scroll behavior.
 

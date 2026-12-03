@@ -8,7 +8,7 @@ passed unchanged in 49 expansions.
 | 186 | A throwing mounted cell reports one framework error and paints a fallback without aborting the frame. See the follow-up below. |
 | 212 | The direct lazy rebuild hook returns true even for itself. Republishing the identical retained descriptor still reuses cells; publishing a different builder actually invokes it. |
 | 567 | The eager rebuild hook returns false for the same immutable row list and true for a different list. A new descriptor over the shared rows keeps the mounted cell and its builder count; replacing the rows with an empty list removes the cell. |
-| 1047 | Partial. Both mounted positions are independently attached. Axis validation, default clip, wheel direction, restoration IDs, shared keyboard increment configuration, and independent physics overrides have live tests. Native does not construct Flutter's two nested Scrollable widgets or provide the same per-axis decoration clip and shared semantic-exclusion configuration. |
+| 1047 | Partial. Both mounted positions are independently attached. Axis validation, default clip, wheel direction, restoration IDs, shared keyboard increment configuration, and independent physics overrides have live tests. The focused accessibility probe covers both scroll actions and the shared opt-out. Native does not construct Flutter's two nested Scrollable widgets or provide the same per-axis decoration clip. |
 | 1583 | Paired mismatch. Default native data leaves vicinity, offsets and visibility unassigned rather than using a signed invalid sentinel. Assigning offsets produces the same diagnostic line as Flutter. Mounted snapshots take real paint/layout offsets and visibility from each child; a cache-only cell stays not visible even with clipping disabled. |
 | 2254 | Paired mismatch. Flutter allows the signed invalid sentinel and asserts at the render builder boundary. Incular rejects a negative coordinate on either axis through checked ChildVicinity conversion, before any delegate callback. A huge nonnegative bounded index yields no child and a valid cell invokes the builder exactly once. There is no native subclass hook that bypasses this guard. |
 | 2286 | Reference only. Native owns both metric publications; there is no custom layout subclass callback with discretion to omit them. |
@@ -45,3 +45,28 @@ default-feature-free facade build passed for the typed snapshot.
 
 The updated axis and signed-input probes passed all seven selected pinned
 expansions and all ten focused native guard and bounds tests.
+
+## Two-dimensional scroll accessibility
+
+The mounted Flutter reference publishes a vertical scroll node around a
+separate horizontal node with distinct metrics and actions. Horizontal
+`scrollLeft` moves to (400, 0); vertical `scrollUp` moves to (400, 480).
+Absolute targets [20, 100] on the horizontal node and [150, 30] on the
+vertical node read only the corresponding coordinate. The shared
+`excludeFromSemantics` setting hides both axes' actions, not cell descriptions.
+The authored fixture is `two_dimensional_axis_semantics_test.dart`.
+
+Incular previously published neither position as a scroll node. The mounted
+view now exposes both controller-backed positions; the inner horizontal
+node owns the cell subtree. Absolute, directional and logical scroll
+actions resolve the addressed position. Native checks cover geometry,
+retained IDs through ordinary motion, suppression and stale IDs after opting
+out, restoring the saved positions, and the non-interactive bare viewport.
+A Dart debug assertion after a direct controller move while semantics are
+excluded on the same mounted scroller was not reproduced as a native
+requirement. The authored probe does not change the upstream coverage count.
+
+The pinned Flutter probe and 32 focused Rust grid, contact, reveal and
+ordinary scroll/sliver accessibility tests passed. Docs lint and type
+checks could not start because Biome and TypeScript are not installed
+in the cloud checkout.
