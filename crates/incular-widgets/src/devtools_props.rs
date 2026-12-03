@@ -238,6 +238,41 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             ));
             out.push(prop("childCount", DebugValue::Uint(children.len() as u64)));
         }
+        WidgetKind::Table {
+            columns,
+            children,
+            row_decoration_slots,
+            default_column_width,
+            ..
+        } => {
+            use incular_layout::TableColumnWidth;
+            // The leading decoration slots are visual siblings, never cells.
+            let count = children.len().saturating_sub(
+                row_decoration_slots.as_deref().map_or(0, Vec::len),
+            );
+            let configured = (*columns).max(1);
+            let layout_columns = if count == 0 { 0 } else { configured };
+            for (name, count) in [
+                ("configuredColumns", configured),
+                ("columnCount", layout_columns),
+                ("rowCount", count.div_ceil(configured)),
+                ("cellCount", count),
+            ] {
+                out.push(prop(name, DebugValue::Uint(count as u64)));
+            }
+            let (policy, value) = match default_column_width {
+                TableColumnWidth::Fixed(px) => ("Fixed", Some(*px)),
+                TableColumnWidth::Fraction(factor) => ("Fraction", Some(*factor)),
+                TableColumnWidth::Intrinsic => ("Intrinsic", None),
+                TableColumnWidth::Flex(weight) => ("Flex", Some(*weight)),
+                TableColumnWidth::Min(_) => ("Min", None),
+                TableColumnWidth::Max(_) => ("Max", None),
+            };
+            out.push(prop("defaultColumnWidth", DebugValue::Enum(policy.into())));
+            if let Some(value) = value.filter(|value| value.is_finite()) {
+                out.push(prop("defaultColumnWidthValue", DebugValue::Float(f64::from(value))));
+            }
+        }
         WidgetKind::Stack {
             alignment,
             children,

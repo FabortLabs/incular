@@ -5191,7 +5191,7 @@ packages/flutter/test/widgets/editable_text_cursor_test.dart	890	Floating cursor
 packages/flutter/test/widgets/editable_text_scribble_test.dart	327	single line Scribble fields can show a horizontal placeholder	paired-match	upstream-scribble-selection-geometry.md#mounted-handwriting-placeholders
 packages/flutter/test/widgets/editable_text_scribble_test.dart	410	multiline Scribble fields can show a vertical placeholder	paired-match	upstream-scribble-selection-geometry.md#mounted-handwriting-placeholders
 packages/flutter/test/rendering/table_test.dart	405	Empty table intrinsic dimensions should not crash	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#empty-table-intrinsic-dimensions
-packages/flutter/test/rendering/table_test.dart	17	Table control test; tight	partial-match	upstream-table-retention-and-layoutbuilder-baseline.md#empty-table-intrinsic-dimensions
+packages/flutter/test/rendering/table_test.dart	17	Table control test; tight	paired-mismatch	upstream-table-retention-and-layoutbuilder-baseline.md#tight-empty-table-diagnostics
 packages/flutter/test/rendering/table_test.dart	345	MaxColumnWidth.flex returns the correct result	paired-match	upstream-table-direction-rows-and-intrinsics.md#composite-column-width-policies
 packages/flutter/test/rendering/table_test.dart	362	MinColumnWidth.flex returns the correct result	paired-match	upstream-table-direction-rows-and-intrinsics.md#composite-column-width-policies
 packages/flutter/test/widgets/table_test.dart	753	Does not crash if a child RenderObject is replaced by another RenderObject of a different type	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#render-object-replacement-before-and-after-layout

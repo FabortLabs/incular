@@ -157,3 +157,20 @@ plain and decorated semantic table and sends a real tap to the cell.
 Nine runtime and 25 adjacent retained row, semantics and border tests
 passed. The exact fixture checks solid fills, not every BoxDecoration
 option or the separate ShapeDecoration type.
+
+## Tight empty-table diagnostics
+
+The unchanged `rendering/table_test.dart:17` passed again. Incular
+reports the same 800 × 600 tight allocation, zero layout columns,
+rows and cells, and default flex column policy of 1. It also exposes
+the descriptor's default configured column separately so it is not
+mistaken for a visible cell. No border, placeholder cell or paint
+command is emitted.
+
+The control mounts two real rows and adds a decorative painter to
+the first one. The inspector still reports two columns, two rows
+and four cells with the retained 200 × 70 layout. The extra child
+is not counted as table content. Native diagnostics are typed
+properties, not Dart's textual dump, semantic boundary flag or
+unknown/empty offset formatting. The original is a paired
+diagnostic difference; all 23 focused native cases passed.
