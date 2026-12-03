@@ -1457,7 +1457,7 @@ impl DesktopHost {
                 let Some(state) = self.windows.get_mut(&native_id) else {
                     return;
                 };
-                presentation::present_window(
+                let render_settled = presentation::present_window(
                     &mut self.application,
                     state,
                     &parent_list,
@@ -1466,6 +1466,12 @@ impl DesktopHost {
                     #[cfg(feature = "devtools")]
                     &mut self.devtools_state,
                 );
+                #[cfg(target_arch = "wasm32")]
+                if render_settled {
+                    self.platform_services.window_render_settled(&state.window);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                let _ = render_settled;
                 // Flashes fade over time, so keep the window redrawing until
                 // they finish even when the application itself went idle.
                 #[cfg(feature = "devtools")]

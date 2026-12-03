@@ -62,6 +62,10 @@ natively and in a page.
 - Later windows keep their logical size and float over the page in a
   cascade from the bottom-right corner, one canvas each. Users cannot move or
   close them; the application does, and a closed window's canvas is removed.
+- Loading screens can listen for `flutter-first-frame` on `window` before
+  launch. The browser host emits it once on an animation frame after the
+  first primary-canvas render settles. Deferred initial renders and retriable
+  surface skips do not trigger it.
 - The first window's title is the document title, and it takes keyboard
   focus at launch. Canvases set `touch-action: none` so touches reach gesture
   recognizers instead of panning or zooming the page, and file drops on them

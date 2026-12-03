@@ -28,6 +28,9 @@ a version and date when publishing.
   `StateSetterError::Unmounted`. Debug builds report `DuringBuild` when
   a closure ran but its ancestor or sibling could not be invalidated.
 
+- The browser host dispatches Flutter-compatible `flutter-first-frame`
+  once, after the first settled primary canvas render.
+
 - FileImage can resolve through a scoped custom decoder without populating
   the shared provider cache. Empty files report an error before decoding.
 

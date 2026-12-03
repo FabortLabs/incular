@@ -178,6 +178,11 @@ pub trait DesktopPlatformServices {
     /// some backends (browsers) cannot report back through Winit.
     fn window_created(&self, _window: &Window, _title: &str) {}
 
+    /// A web surface's render attempt presented or failed terminally.
+    /// Deferred scenes and retriable surface skips have not settled yet.
+    #[cfg(target_arch = "wasm32")]
+    fn window_render_settled(&self, _window: &Window) {}
+
     /// The application changed a window's title.
     fn window_title_changed(&self, _window: &Window, _title: &str) {}
 

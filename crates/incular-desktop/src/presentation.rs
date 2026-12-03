@@ -12,15 +12,16 @@ pub(crate) fn present_window(
     list: &DisplayList,
     #[cfg(feature = "devtools")] frame: &incular_runtime::FrameStats,
     #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
-) {
+) -> bool {
     match state.surface.present(application, list) {
         PresentOutcome::Presented(stats) => {
             #[cfg(feature = "devtools")]
             record_devtools_frame(application, state, &stats, frame, devtools);
             #[cfg(not(feature = "devtools"))]
             let _ = stats;
+            true
         }
-        PresentOutcome::Skipped => {}
+        PresentOutcome::Skipped => false,
         PresentOutcome::Failed(error) => {
             let message = match error {
                 RendererError::OutOfMemory => "renderer stopped: out of GPU memory".to_owned(),
@@ -33,6 +34,9 @@ pub(crate) fn present_window(
                 target: "incular::renderer".into(),
                 message,
             });
+            // A terminal render error is settled too: readiness listeners
+            // must not wait forever for an attempt that will not retry.
+            true
         }
     }
 }

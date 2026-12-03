@@ -11,9 +11,9 @@ test passed in real headless Chrome using the pinned Flutter checkout.
 | `:261` | Paired difference. The checked fixture below refuses stale geometry; Incular does not expose a RenderBox dry-baseline override that can imperatively access a stale raw size. |
 | `:278` | Paired difference. Unavailable dry geometry is stable and does not prevent a later real frame or erase its actual baseline. The native path does not have Dart's debug flag or its mismatch-reporting callback. |
 | `aligning_shifted_box_baseline_test.dart:13` | Scope-excluded. The original composes Material DropdownButtonFormField and AlertDialog. The generic shifted-box and Wrap behavior is tested separately without Material. |
-| `first_frame_test.dart:16` | Reference only. The pinned Chrome harness received Flutter's `first-frame` method on `flutter/service_worker`. Incular has no such Flutter service-worker wire channel; its native frame gate is a different interface. |
+| `first_frame_test.dart:16` | Paired difference. The pinned Chrome harness received Flutter's `first-frame` method on `flutter/service_worker`. Real browser Incular now emits the corresponding window event after the first settled WebGPU render, without emulating the private service-worker wire. |
 
-The browser wire case remains unpaired; the four dry baseline cases are documented differences.
+The browser wire and four dry baseline cases are documented differences.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh
@@ -45,3 +45,41 @@ inconsistent results, and optionally suppresses the consistency check
 during a known-unavailable probe. Incular exposes a checked built-in query
 without invoking that category of callback. The five exact Flutter dry
 test registrations and sixteen focused native measurement tests passed.
+
+## Browser first-frame readiness after WebGPU submission
+
+The pinned framework registration at :16 passed again in Chrome. This
+observes the private framework message; the pinned web engine handles it
+by waiting for the first frame's render work, then dispatching
+`flutter-first-frame` from a requestAnimationFrame callback on `window`.
+The engine source also releases a first frame with no requested scene;
+it waits for pending renders and counts terminal render failures as
+settled.
+
+Incular emits the same DOM event from its browser adapter after the
+primary canvas host reports a settled submission or terminal error.
+A deferred initial scene or retryable surface skip does not trigger it,
+and later rendered frames do not emit it again. Native hosts never
+dispatch the browser event. Incular does not synthesize the private
+framework message or implement the engine's no-scene completion rule.
+
+The [browser probe](check-web-first-frame.py) runs the real hosted widget
+on Chromium's wgpu WebGPU backend. It intercepts the actual GPU command
+buffer submitted to a texture from the canvas, not a string declaration
+or simple texture acquisition. While the runtime gate is held, neither
+the canvas submission nor the event occurs. Once released, the first
+submission comes before the event on a later animation callback. A
+second real repaint submits again and produces no second event. The
+same browser fixture without the change submits to the canvas but never
+dispatches readiness. This is a submission/event comparison, not a pixel
+golden or a native fault-injection test.
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -j1 \
+  --target wasm32-unknown-unknown -p incular-web -p incular-wgpu \
+  --no-default-features --features incular-wgpu/webgpu \
+  --example flutter350_first_frame
+python3 audits/flutter-3.50.0-parity/check-web-first-frame.py \
+  target/wasm32-unknown-unknown/debug/examples/flutter350_first_frame.wasm \
+  --browser /path/to/chrome
+```

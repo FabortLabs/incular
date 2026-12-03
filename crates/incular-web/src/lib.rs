@@ -29,6 +29,11 @@ mod text_input;
 pub use fonts::{FALLBACK_FONT_FILES, FontFallback, fallback_font_file, set_font_fallback};
 pub use history::{BrowserRouteInformationProvider, UrlStrategy};
 
+/// DOM event dispatched on `window` on the animation frame after the
+/// first browser render settles. The name is compatible with Flutter
+/// web loading-screen listeners; native hosts do not dispatch it.
+pub const FIRST_FRAME_EVENT: &str = "flutter-first-frame";
+
 /// Where the first application window draws. Its `initial_logical_size`
 /// and size limits do not apply: the page decides how large it is, and the
 /// window follows the canvas's CSS size.
@@ -183,6 +188,7 @@ struct WebPlatformServices {
     page_canvas: Option<web_sys::HtmlCanvasElement>,
     /// Application windows created so far; the first one is page-sized.
     windows: std::cell::Cell<u32>,
+    first_frame_event_queued: std::cell::Cell<bool>,
     environment: environment::WebEnvironment,
 }
 
@@ -203,6 +209,7 @@ impl WebPlatformServices {
             page_canvas: canvas.clone().filter(|_| page_owned),
             canvas: std::cell::Cell::new(canvas),
             windows: std::cell::Cell::new(0),
+            first_frame_event_queued: std::cell::Cell::new(false),
             environment: environment::WebEnvironment::default(),
         }
     }
@@ -293,6 +300,29 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
             set_document_title(title);
             // Keyboard input reaches the application without a first click.
             window.focus_window();
+        }
+    }
+
+    fn window_render_settled(&self, window: &winit::window::Window) {
+        use wasm_bindgen::{JsCast as _, closure::Closure};
+
+        if self.first_frame_event_queued.get()
+            || (self.primary_canvas.is_some() && !self.is_primary(window))
+        {
+            return;
+        }
+        let Some(browser) = web_sys::window() else {
+            return;
+        };
+        let event_target = browser.clone();
+        let ready = Closure::once(move || {
+            if let Ok(event) = web_sys::Event::new(FIRST_FRAME_EVENT) {
+                let _ = event_target.dispatch_event(&event);
+            }
+        });
+        if browser.request_animation_frame(ready.as_ref().unchecked_ref()).is_ok() {
+            self.first_frame_event_queued.set(true);
+            ready.forget();
         }
     }
 
