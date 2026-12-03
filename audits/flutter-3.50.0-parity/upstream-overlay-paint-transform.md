@@ -54,3 +54,19 @@ actual first-frame paint at the new rect, and old/new hit positions.
 Four pinned authored and 30 focused native tests passed, including the
 tight-ancestor and transformHitTests controls. No original registration
 credit is added by this authored case.
+
+## An overlay can have local layout while its view transform is singular
+
+The same pinned probe scales the entire overlay host to zero and then
+restores its translation. The popup remains laid out at 12×10 and the
+public child-to-overlay geometry never changes. The collapsed host
+cannot receive pointer hits; input returns when its scale is restored.
+
+Native used to replace the anchor rectangle with empty geometry when
+the host-to-view inverse was unavailable, calling the builder again.
+For public layout info, a direct child-to-overlay matrix now supplies
+the local affine projection without requiring a view-space inverse.
+The test retains the original popup element and layout through scale
+zero, rejects the hit while collapsed, and verifies the restored bounds
+and hit. Four pinned authored tests and the same 30 focused native
+tests passed. No original registration was added.

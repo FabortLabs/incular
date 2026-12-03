@@ -732,9 +732,20 @@ impl WidgetTree {
                     };
                     let size = node.size;
                     let world = self.render_world_transform(render);
-                    let relative = overlay_inverse.map_or(CoreTransform::scale(0.), |inverse| {
-                        inverse.then(world)
-                    });
+                    let local_paint_matrix = if slot.public_layout_info_only {
+                        measured_host.and_then(|(host, _, _)| {
+                            self.render_paint_matrix_relative_to_ancestor(render, host)
+                        })
+                    } else {
+                        None
+                    };
+                    // The direct child-to-host chain needs no inverse in
+                    // view space. A zero-scale host still has local layout.
+                    let relative = local_paint_matrix
+                        .and_then(incular_core::Matrix4::affine_xy_plane)
+                        .unwrap_or_else(|| {
+                            overlay_inverse.map_or(CoreTransform::scale(0.), |inverse| inverse.then(world))
+                        });
                     let determinant = relative.to_kurbo().determinant();
                     let anchor = Rect::from_origin_size(Offset::ZERO, size);
                     (
@@ -743,10 +754,10 @@ impl WidgetTree {
                         size,
                         relative,
                         slot.public_layout_info_only.then(|| {
-                            let Some((host, _, _)) = measured_host else {
+                            if measured_host.is_none() {
                                 return self.render_world_paint_matrix(render);
-                            };
-                            self.render_paint_matrix_relative_to_ancestor(render, host).unwrap_or_else(|| {
+                            }
+                            local_paint_matrix.unwrap_or_else(|| {
                                 incular_core::Matrix4::from_affine(
                                     overlay_inverse.unwrap_or(CoreTransform::IDENTITY),
                                 ).multiply(self.render_world_paint_matrix(render))

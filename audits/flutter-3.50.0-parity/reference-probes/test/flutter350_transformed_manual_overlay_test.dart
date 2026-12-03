@@ -109,7 +109,7 @@ void main() {
     'moving a manual overlay moves its popup without rebuilding local layout',
     (tester) async {
       final controller = OverlayPortalController()..show();
-      final translation = ValueNotifier(const Offset(10, 20));
+      final transform = ValueNotifier(Matrix4.translationValues(10, 20, 0));
       final observed = <OverlayChildLayoutInfo>[];
       var taps = 0;
       const key = ValueKey<String>('moving popup');
@@ -138,7 +138,7 @@ void main() {
           ),
         ),
       );
-      addTearDown(translation.dispose);
+      addTearDown(transform.dispose);
       addTearDown(() {
         entry.remove();
         entry.dispose();
@@ -148,14 +148,14 @@ void main() {
           textDirection: TextDirection.ltr,
           child: Align(
             alignment: Alignment.topLeft,
-            child: ValueListenableBuilder<Offset>(
-              valueListenable: translation,
+            child: ValueListenableBuilder<Matrix4>(
+              valueListenable: transform,
               child: SizedBox.square(
                 dimension: 100,
                 child: Overlay(initialEntries: [entry]),
               ),
-              builder: (_, offset, child) =>
-                  Transform.translate(offset: offset, child: child),
+              builder: (_, matrix, child) =>
+                  Transform(transform: matrix, child: child),
             ),
           ),
         ),
@@ -167,7 +167,7 @@ void main() {
         Matrix4.translationValues(45, 45, 0),
       );
       final calls = observed.length;
-      translation.value = const Offset(70, 90);
+      transform.value = Matrix4.translationValues(70, 90, 0);
       await tester.pump();
       expect(tester.getTopLeft(popup), const Offset(100, 130));
       expect(observed.length, calls);
@@ -175,6 +175,21 @@ void main() {
       expect(taps, 0);
       await tester.tapAt(const Offset(102, 132));
       expect(taps, 1);
+
+      transform.value = Matrix4.diagonal3Values(0, 0, 1)
+        ..setTranslationRaw(70, 90, 0);
+      await tester.pump();
+      expect(observed.length, calls);
+      expect(tester.getSize(popup), const Size(12, 10));
+      await tester.tapAt(const Offset(102, 132));
+      expect(taps, 1);
+
+      transform.value = Matrix4.translationValues(70, 90, 0);
+      await tester.pump();
+      expect(observed.length, calls);
+      expect(tester.getTopLeft(popup), const Offset(100, 130));
+      await tester.tapAt(const Offset(102, 132));
+      expect(taps, 2);
     },
   );
 }

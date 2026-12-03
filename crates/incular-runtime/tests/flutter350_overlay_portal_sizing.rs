@@ -539,11 +539,11 @@ fn moving_a_manual_overlay_moves_its_popup_without_rebuilding_local_layout() {
         });
     let host = Overlay::wrap(Center::new(portal));
     let stamp = Rc::new(Cell::new(0));
-    let translation = Rc::new(Cell::new(Offset::new(10., 20.)));
+    let host_transform = Rc::new(Cell::new(Affine::translation(Offset::new(10., 20.))));
     let child = Widget::stateful_builder(stamp.clone(), {
-        let translation = translation.clone();
+        let host_transform = host_transform.clone();
         let host = Widget::from(SizedBox::square(100.).child(host));
-        move |_| Transform::new(Affine::translation(translation.get()), host.clone()).into()
+        move |_| Transform::new(host_transform.get(), host.clone()).into()
     });
     let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, child).into()).unwrap();
     frame(&mut runtime);
@@ -562,7 +562,8 @@ fn moving_a_manual_overlay_moves_its_popup_without_rebuilding_local_layout() {
         .element_with_key(&"moving popup".into())
         .unwrap();
 
-    translation.set(Offset::new(70., 90.));
+    let translated = Affine::translation(Offset::new(70., 90.));
+    host_transform.set(translated);
     stamp.set(1);
     let (paint, _) = runtime
         .run_frame(Constraints::tight(Size::new(800., 600.)))
@@ -615,4 +616,31 @@ fn moving_a_manual_overlay_moves_its_popup_without_rebuilding_local_layout() {
             runtime.tree().hit_test(at)
         );
     }
+
+    // A zero-scale host has no inverse in view space. The layout
+    // callback still observes the same direct child-to-overlay matrix.
+    host_transform.set(Affine::from_coefficients([0., 0., 0., 0., 70., 90.]));
+    stamp.set(2);
+    frame(&mut runtime);
+    assert_eq!(calls.get(), initial_count);
+    assert_eq!(info.get(), Some(initial));
+    assert_eq!(
+        runtime.tree().element_layout_size(popup),
+        Some(Size::new(12., 10.))
+    );
+    assert!(runtime.tree().hit_test(Offset::new(102., 132.)).is_none());
+
+    host_transform.set(translated);
+    stamp.set(3);
+    frame(&mut runtime);
+    assert_eq!(calls.get(), initial_count);
+    assert_eq!(
+        runtime.tree().element_with_key(&"moving popup".into()),
+        Some(popup)
+    );
+    assert_eq!(
+        bounds(&runtime, "moving popup").unwrap().origin,
+        Offset::new(100., 130.)
+    );
+    assert!(runtime.tree().hit_test(Offset::new(102., 132.)).is_some());
 }
