@@ -140,3 +140,89 @@ fn jumping_the_editor_scroll_past_selection_unmounts_only_the_mobile_toolbar() {
         verify_controller_scroll(platform);
     }
 }
+
+fn verify_visible_selection_while_scrolling(angle: f32, platform: TextShortcutPlatform) {
+    use incular_widgets::{Center, Transform};
+
+    const FAMILY: &str = "Pinned rotated editor Ahem";
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+    let editor = TextEditingController::with_text("line\nabcdefghijklmnop\nmore\nlines");
+    let focus = FocusNode::new();
+    let scroll = ScrollController::new();
+    let lifecycle = Rc::new(RefCell::new(Vec::new()));
+    let field = EditableText::new(editor.clone())
+        .focus_node(focus.clone())
+        .text_direction(TextDirection::Ltr)
+        .max_lines(Some(3))
+        .style(
+            TextStyle::new()
+                .font_family(FAMILY)
+                .font_size(16.)
+                .height(Some(1.)),
+        )
+        .scroll_controller(scroll.clone())
+        .context_menu_builder({
+            let lifecycle = lifecycle.clone();
+            move |_, _| menu(&lifecycle)
+        });
+    let mut runtime = Runtime::new(
+        Center::new(Transform::rotation(
+            angle,
+            SizedBox::new()
+                .width(180.)
+                .height(50.)
+                .child(Widget::from(field).with_key(FIELD_KEY)),
+        ))
+        .into(),
+    )
+    .unwrap();
+    runtime.set_text_shortcut_platform(platform);
+    let start = Instant::now();
+    frame(&mut runtime, start, 0);
+    focus.request_focus();
+    frame(&mut runtime, start, 16);
+    let field = runtime.focused_element().unwrap();
+    editor.set_selection(TextSelection::new(12, 15));
+    frame(&mut runtime, start, 32);
+    assert!(runtime.show_editable_text_toolbar(field));
+    frame(&mut runtime, start, 48);
+    assert!(paints_toolbar(&frame(&mut runtime, start, 248)));
+
+    assert!(scroll.jump_to(4.));
+    let after = frame(&mut runtime, start, 264);
+    assert_eq!(scroll.offset(), 4.);
+    let endpoints = runtime
+        .tree()
+        .text_field_selection_handle_viewport(field, false)
+        .unwrap();
+    assert!(endpoints.start_in_viewport && endpoints.end_in_viewport);
+    assert!(focus.has_primary_focus());
+    assert_eq!(editor.selection(), TextSelection::new(12, 15));
+    let mobile = matches!(
+        platform,
+        TextShortcutPlatform::Android | TextShortcutPlatform::Ios
+    );
+    assert_eq!(
+        paints_toolbar(&after),
+        !mobile,
+        "{platform:?}, angle {angle}"
+    );
+    let expected: &[bool] = if mobile { &[true, false] } else { &[true] };
+    assert_eq!(*lifecycle.borrow(), expected);
+}
+
+#[test]
+fn a_controller_jump_closes_the_mobile_toolbar_even_when_both_endpoints_stay_visible() {
+    for angle in [0., std::f32::consts::FRAC_PI_2] {
+        for platform in [
+            TextShortcutPlatform::Android,
+            TextShortcutPlatform::Ios,
+            TextShortcutPlatform::Linux,
+        ] {
+            verify_visible_selection_while_scrolling(angle, platform);
+        }
+    }
+}

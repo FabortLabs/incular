@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -83,4 +85,83 @@ void main() {
       TargetPlatform.linux,
     }),
   );
+
+  for (final angle in [0.0, math.pi / 2]) {
+    testWidgets(
+      'a controller jump applies the toolbar policy for a visible selection at angle $angle',
+      (WidgetTester tester) async {
+        final controller = TextEditingController(
+          text: 'line\nabcdefghijklmnop\nmore\nlines',
+        );
+        final scroll = ScrollController();
+        final focus = FocusNode();
+        final key = GlobalKey<EditableTextState>();
+        const toolbar = ValueKey<String>('rotated toolbar');
+        addTearDown(controller.dispose);
+        addTearDown(scroll.dispose);
+        addTearDown(focus.dispose);
+        await tester.pumpWidget(
+          TestWidgetsApp(
+            home: Center(
+              child: Transform.rotate(
+                angle: angle,
+                child: SizedBox(
+                  width: 180,
+                  height: 50,
+                  child: EditableText(
+                    key: key,
+                    controller: controller,
+                    focusNode: focus,
+                    style: const TextStyle(
+                      fontFamily: 'Ahem',
+                      fontSize: 16,
+                      height: 1,
+                    ),
+                    cursorColor: const Color(0xffeeeeee),
+                    backgroundCursorColor: const Color(0xff333333),
+                    maxLines: 3,
+                    scrollController: scroll,
+                    selectionControls: _Handles(),
+                    contextMenuBuilder: (_, _) =>
+                        const SizedBox(key: toolbar, width: 48, height: 22),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        focus.requestFocus();
+        await tester.pumpAndSettle();
+        controller.selection = const TextSelection(
+          baseOffset: 12,
+          extentOffset: 15,
+        );
+        await tester.pumpAndSettle();
+        final state = key.currentState!;
+        expect(state.showToolbar(), isTrue);
+        await tester.pumpAndSettle();
+        expect(find.byKey(toolbar), findsOneWidget);
+
+        scroll.jumpTo(4);
+        await tester.pumpAndSettle();
+        expect(scroll.offset, 4);
+        expect(state.renderEditable.selectionStartInViewport.value, isTrue);
+        expect(state.renderEditable.selectionEndInViewport.value, isTrue);
+        expect(focus.hasPrimaryFocus, isTrue);
+        expect(
+          controller.selection,
+          const TextSelection(baseOffset: 12, extentOffset: 15),
+        );
+        final mobile =
+            defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS;
+        expect(find.byKey(toolbar), mobile ? findsNothing : findsOneWidget);
+      },
+      variant: const TargetPlatformVariant(<TargetPlatform>{
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+        TargetPlatform.linux,
+      }),
+    );
+  }
 }

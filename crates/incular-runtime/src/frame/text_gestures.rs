@@ -3205,13 +3205,12 @@ impl Runtime {
                     )
             });
         self.editable_toolbar_scroll = current.map(|offset| EditableToolbarScroll { field, offset });
-        if current.is_none_or(|current| current == previous.offset)
-            || self.tree.editable_toolbar_selection_is_visible(field)
-        {
+        if current.is_none_or(|current| current == previous.offset) {
             return false;
         }
-        // A later controller jump back does not reopen this menu; the
-        // touch-drag restoration path owns its separate gesture lease.
+        // A controller jump closes the mobile toolbar even when both
+        // selection endpoints are still visible. Unlike a touch scroll,
+        // it does not acquire the gesture lease that can restore the menu.
         self.hide_text_field_toolbar_only(field);
         true
     }
