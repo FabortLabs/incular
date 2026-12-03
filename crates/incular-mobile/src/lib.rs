@@ -382,6 +382,14 @@ impl MobileEngine {
         }
     }
 
+    /// Delivers a successful result for a text-processing request on this surface.
+    pub fn complete_process_text_result(&mut self, token: u64, text: Option<String>) {
+        if let Some(window) = self.window.as_ref() {
+            self.application
+                .complete_window_process_text_result(window.id, token, text);
+        }
+    }
+
     /// Takes the system bar style the app or its annotations asked for since the
     /// last call, to apply on the platform. iOS ignores it for now: its status
     /// bar style needs a view controller override, tracked separately.

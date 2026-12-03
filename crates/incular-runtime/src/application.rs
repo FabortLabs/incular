@@ -2159,6 +2159,18 @@ impl Application {
         });
     }
 
+    /// Delivers a successful text-processing result to its originating window.
+    pub fn complete_window_process_text_result(
+        &mut self,
+        window_id: WindowId,
+        token: u64,
+        text: Option<String>,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.complete_process_text_result(token, text);
+        });
+    }
+
     /// Sets the status and navigation bar style of one native window, as Flutter's
     /// `SystemChrome.setSystemUIOverlayStyle`. Hosts without system bars drop it.
     pub fn set_window_system_ui_overlay_style(

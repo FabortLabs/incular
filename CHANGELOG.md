@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Editable text menus can forward host-provided Android text-processing
+  actions and apply a returned replacement to the original selection.
+
 - `SelectableRegion::get_selectable_button_items` exposes the default
   unstyled actions for custom selection toolbars.
 

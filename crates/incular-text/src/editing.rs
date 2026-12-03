@@ -1556,6 +1556,13 @@ impl TextEditingController {
         (state.content_revision, state.visual_revision)
     }
 
+    /// Identity of the editing state shared by this controller and its clones.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn editing_identity(&self) -> u64 {
+        self.changes.id()
+    }
+
     /// Committed editing and selection changes, independent of cursor blink.
     #[doc(hidden)]
     #[must_use]

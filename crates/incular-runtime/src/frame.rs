@@ -61,6 +61,17 @@ use std::{
     time::Duration,
 };
 
+enum PendingProcessText {
+    Region(ElementId),
+    Editor {
+        field: ElementId,
+        controller_id: u64,
+        revision: u64,
+        presentation: u64,
+        read_only: bool,
+    },
+}
+
 mod hover_devices;
 pub use hover_devices::MouseCursorUpdate;
 mod system_chrome;
@@ -453,7 +464,7 @@ pub struct Runtime {
     live_text_start: Option<Rc<LiveTextStart>>,
     process_text_actions: Vec<incular_platform::ProcessTextAction>,
     process_text_requests: Vec<incular_platform::ProcessTextRequest>,
-    pending_process_text: HashMap<u64, ElementId>,
+    pending_process_text: HashMap<u64, PendingProcessText>,
     /// The style the app or an annotation asked for; `None` until one does.
     pub(crate) system_ui_overlay_style: Option<SystemUiOverlayStyle>,
     /// The style the host last received, so an unchanged style is not sent again.
@@ -1467,10 +1478,53 @@ impl Runtime {
     /// Completes one native request. Successful read-only processing closes
     /// the owning region's toolbar without changing its selected text.
     pub fn complete_process_text_request(&mut self, token: u64, succeeded: bool) {
-        if let Some(region) = self.pending_process_text.remove(&token)
-            && succeeded
-        {
-            self.hide_selectable_region_toolbar(region);
+        if succeeded {
+            self.complete_process_text_result(token, None);
+        } else {
+            self.pending_process_text.remove(&token);
+        }
+    }
+
+    /// Completes a successful native text-processing action. A returned
+    /// string replaces the original editable selection if it still owns the
+    /// request; read-only requests ignore replacement text.
+    pub fn complete_process_text_result(&mut self, token: u64, text: Option<String>) {
+        match self.pending_process_text.remove(&token) {
+            Some(PendingProcessText::Region(region)) => {
+                self.hide_selectable_region_toolbar(region);
+            }
+            Some(PendingProcessText::Editor {
+                field,
+                controller_id,
+                revision,
+                presentation,
+                read_only,
+            }) => {
+                self.adopt_external_focus_change();
+                if self.focused != Some(field)
+                    || self.tree.text_controller(field).is_none_or(|controller| {
+                        controller.editing_identity() != controller_id
+                            || controller.editing_revision() != revision
+                    })
+                    || self.text_field_obscured(field)
+                    || self
+                        .tree
+                        .text_field_context_menu(field)
+                        .and_then(|menu| menu.editable_presentation())
+                        != Some(presentation)
+                {
+                    return;
+                }
+                if !read_only
+                    && self.tree.text_field_is_editable(field)
+                    && let Some(text) = text
+                {
+                    self.replace_editor_toolbar_selection(field, &text);
+                } else {
+                    self.hide_editable_text_toolbar(field, true);
+                }
+            }
+            None => {}
         }
     }
 

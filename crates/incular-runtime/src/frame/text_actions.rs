@@ -340,17 +340,7 @@ impl Runtime {
         }
         match result {
             Ok(Some(text)) => {
-                self.edit_selection_with_clipboard(
-                    field,
-                    SelectionChangedCause::Toolbar,
-                    |_, _, controller| {
-                        if controller.selection_if_set().is_none() {
-                            return false;
-                        }
-                        controller.insert(&text);
-                        true
-                    },
-                );
+                self.replace_editor_toolbar_selection(field, &text);
             }
             Ok(None)
             | Err(
@@ -363,6 +353,24 @@ impl Runtime {
                 error,
             }),
         }
+    }
+
+    pub(super) fn replace_editor_toolbar_selection(
+        &mut self,
+        field: ElementId,
+        text: &str,
+    ) -> bool {
+        self.edit_selection_with_clipboard(
+            field,
+            SelectionChangedCause::Toolbar,
+            |_, _, controller| {
+                if controller.selection_if_set().is_none() {
+                    return false;
+                }
+                controller.insert(text);
+                true
+            },
+        )
     }
 
     fn paste_from_editor_clipboard(

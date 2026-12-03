@@ -764,3 +764,99 @@ fn right_click_mounts_the_supplied_context_menu_widget() {
     );
     assert_eq!(runtime.focused_element(), Some(field));
 }
+
+#[test]
+fn editable_process_text_replaces_only_the_originating_writable_selection() {
+    use incular_config::TargetPlatform;
+    use incular_platform::ProcessTextAction;
+    use incular_widgets::ContextMenuButtonKind::ProcessText;
+
+    for (platform, read_only, obscure, collapsed, change_before_reply) in [
+        (TargetPlatform::Android, false, false, false, false),
+        (TargetPlatform::Android, true, false, false, false),
+        (TargetPlatform::Android, false, false, false, true),
+        (TargetPlatform::Android, false, true, false, false),
+        (TargetPlatform::Android, false, false, true, false),
+        (TargetPlatform::Fuchsia, false, false, false, false),
+        (TargetPlatform::Ios, false, false, false, false),
+        (TargetPlatform::Linux, false, false, false, false),
+        (TargetPlatform::MacOs, false, false, false, false),
+        (TargetPlatform::Windows, false, false, false, false),
+    ] {
+        let (mut runtime, editor, shown) =
+            mount_with("A 🦀 word!", TextShortcutPlatform::Android, |field| {
+                field.read_only(read_only).obscure_text(obscure)
+            });
+        runtime.set_text_target_platform(platform);
+        runtime.set_process_text_actions(vec![ProcessTextAction {
+            id: "example/.Transform".into(),
+            label: "Transform".into(),
+        }]);
+        let selection = TextSelection::new(if collapsed { 2 } else { 6 }, 2);
+        secondary_click(&mut runtime, Offset::new(12., 10.));
+        let field = runtime.focused_element().expect("focused editor");
+        let retained_menu = runtime.tree().text_field_context_menu(field).unwrap();
+        retained_menu.hide();
+        editor.set_selection(selection);
+        assert!(runtime.show_editable_text_toolbar(field), "{platform:?}");
+        runtime.run_frame(bounds()).unwrap();
+        let menu = last(&shown);
+        if platform == TargetPlatform::Fuchsia {
+            assert!(!types(&menu).contains(&ContextMenuButtonType::Share));
+        }
+
+        let action = menu
+            .button_items
+            .iter()
+            .find(|item| item.kind() == ProcessText);
+        if platform != TargetPlatform::Android || obscure || collapsed {
+            assert!(
+                action.is_none(),
+                "{platform:?}, obscure={obscure}, collapsed={collapsed}"
+            );
+            assert!(runtime.take_process_text_requests().is_empty());
+            continue;
+        }
+        let action = action.expect("Android editable processing action");
+        assert_eq!(menu.button_items.last().unwrap().kind(), ProcessText);
+        assert_eq!(action.label.as_deref(), Some("Transform"));
+        action.press();
+        let mut runtime = process(runtime);
+        let [failed] = runtime.take_process_text_requests().try_into().unwrap();
+        runtime.complete_process_text_request(failed.token, false);
+        assert!(retained_menu.is_showing());
+        assert_eq!(editor.selection(), selection);
+        action.press();
+        runtime = process(runtime);
+        let [request] = runtime.take_process_text_requests().try_into().unwrap();
+        assert_ne!(failed.token, request.token);
+        assert_eq!(request.action_id, "example/.Transform");
+        assert_eq!(request.text, "🦀");
+        assert_eq!(request.read_only, read_only);
+        if change_before_reply {
+            editor.set_selection(TextSelection::collapsed(6));
+        }
+        runtime.complete_process_text_result(request.token, Some("星".into()));
+        runtime.run_frame(bounds()).unwrap();
+        assert_eq!(
+            editor.text(),
+            if read_only || change_before_reply {
+                "A 🦀 word!"
+            } else {
+                "A 星 word!"
+            }
+        );
+        if !read_only && !change_before_reply {
+            assert_eq!(editor.selection(), TextSelection::collapsed("A 星".len()));
+        }
+        if !change_before_reply {
+            assert!(
+                !runtime
+                    .tree()
+                    .text_field_context_menu(runtime.focused_element().unwrap())
+                    .unwrap()
+                    .is_showing()
+            );
+        }
+    }
+}

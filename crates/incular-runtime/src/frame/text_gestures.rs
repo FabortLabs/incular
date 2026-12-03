@@ -456,10 +456,15 @@ impl Runtime {
             return;
         };
         let token = NEXT_PROCESS_TEXT_TOKEN.next();
-        self.pending_process_text.insert(token, region);
-        self.process_text_requests.push(incular_platform::ProcessTextRequest {
-            token, action_id, text, read_only: true,
-        });
+        self.pending_process_text
+            .insert(token, PendingProcessText::Region(region));
+        self.process_text_requests
+            .push(incular_platform::ProcessTextRequest {
+                token,
+                action_id,
+                text,
+                read_only: true,
+            });
         self.frame_requested = true;
     }
 
@@ -629,16 +634,16 @@ impl Runtime {
                     options.select_all && can_select_all && select_all,
                 )
             };
-        let target = self.text_shortcut_platform;
+        let target = self.text_target_platform;
         let adaptive = !legacy_controls
             && options.is_none_or(|options| options == ToolbarOptions::EMPTY)
-            && matches!(target, TextShortcutPlatform::Ios | TextShortcutPlatform::Android)
+            && matches!(target, TargetPlatform::Ios | TargetPlatform::Android)
             && !obscured
             && controller.with_value(|value| {
                 adaptive_selected_text(&value.text, value.selection.range().as_range()).is_some()
             });
-        let android = adaptive && target == TextShortcutPlatform::Android;
-        let ios = adaptive && target == TextShortcutPlatform::Ios;
+        let android = adaptive && target == TargetPlatform::Android;
+        let ios = adaptive && target == TargetPlatform::Ios;
         let live_text = !legacy_controls && self.can_start_live_text_input(field);
         [
             (Cut, cut),
@@ -732,7 +737,8 @@ impl Runtime {
         pasteable: Option<bool>,
     ) -> Vec<ContextMenuButtonItem> {
         let dispatcher = self.dispatcher();
-        self.text_field_context_menu_button_types(field, pasteable)
+        let mut items: Vec<_> = self
+            .text_field_context_menu_button_types(field, pasteable)
             .into_iter()
             .filter_map(|button_type| {
                 let dispatcher = dispatcher.clone();
@@ -777,7 +783,115 @@ impl Runtime {
                     });
                 }))
             })
-            .collect()
+            .collect();
+        if !self.process_text_actions.is_empty()
+            && !cfg!(target_arch = "wasm32")
+            && self.text_target_platform == TargetPlatform::Android
+            && self
+                .tree
+                .text_field_toolbar_policy(field)
+                .is_some_and(|(legacy, _)| !legacy)
+            && let Some(snapshot) = self.tree.text_field_input_geometry(field)
+            && snapshot.enabled
+            && !snapshot.obscure_text
+            && !snapshot.selection.is_collapsed()
+            && let Some(controller) = self.tree.text_controller(field)
+            && controller.selection_if_set().is_some()
+            && let Some(menu) = self.tree.text_field_context_menu(field)
+        {
+            let revision = controller.editing_revision();
+            let controller_id = controller.editing_identity();
+            for action in &self.process_text_actions {
+                let dispatcher = dispatcher.clone();
+                let action_id: Rc<str> = action.id.as_str().into();
+                let menu = Rc::downgrade(&menu);
+                items.push(
+                    ContextMenuButtonItem::new(
+                        incular_widgets::ContextMenuButtonKind::ProcessText,
+                        move || {
+                            let Some(presentation) =
+                                menu.upgrade().and_then(|menu| menu.editable_presentation())
+                            else {
+                                return;
+                            };
+                            let action_id = action_id.to_string();
+                            dispatcher.dispatch(move |runtime: &mut Runtime| {
+                                runtime.request_editable_process_text(
+                                    field,
+                                    controller_id,
+                                    revision,
+                                    presentation,
+                                    action_id,
+                                );
+                            });
+                        },
+                    )
+                    .label(action.label.clone()),
+                );
+            }
+        }
+        items
+    }
+
+    fn request_editable_process_text(
+        &mut self,
+        field: ElementId,
+        controller_id: u64,
+        revision: u64,
+        presentation: u64,
+        action_id: String,
+    ) {
+        let Some(controller) = self.tree.text_controller(field) else {
+            return;
+        };
+        if self.focused != Some(field)
+            || controller.editing_identity() != controller_id
+            || controller.editing_revision() != revision
+            || self
+                .tree
+                .text_field_input_geometry(field)
+                .is_none_or(|snapshot| !snapshot.enabled || snapshot.obscure_text)
+            || !self
+                .process_text_actions
+                .iter()
+                .any(|action| action.id == action_id)
+            || self
+                .tree
+                .text_field_context_menu(field)
+                .and_then(|menu| menu.editable_presentation())
+                != Some(presentation)
+        {
+            return;
+        }
+        let Some(text) = controller.with_value(|value| {
+            value
+                .text
+                .get(value.selection.range().as_range())
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        }) else {
+            return;
+        };
+        let read_only = !self.tree.text_field_is_editable(field);
+        let token = NEXT_PROCESS_TEXT_TOKEN.next();
+        self.pending_process_text.insert(
+            token,
+            PendingProcessText::Editor {
+                field,
+                controller_id,
+                revision,
+                presentation,
+                read_only,
+            },
+        );
+        self.process_text_requests
+            .push(incular_platform::ProcessTextRequest {
+                token,
+                action_id,
+                text,
+                read_only,
+            });
+        self.frame_requested = true;
     }
 
     fn run_adaptive_text_menu_action(
