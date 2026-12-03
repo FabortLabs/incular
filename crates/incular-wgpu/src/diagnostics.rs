@@ -123,7 +123,7 @@ pub struct GpuCounters {
     pub surface_present_cached_bytes: usize,
     /// Frames that required a final premultiplied->straight presentation pass.
     pub surface_present_conversion_passes: u64,
-    /// Window `Depth24PlusStencil8` attachments, allocated by the first frame
+    /// Window clip stencil attachments, allocated by the first frame
     /// that draws a stencil clip. Recreations count attachments released by a
     /// physical surface resize.
     pub stencil_texture_creations: u64,

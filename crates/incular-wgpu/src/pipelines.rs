@@ -1257,9 +1257,18 @@ pub(crate) async fn create_shared_pipeline_resources(
     })
 }
 
+/// Clip stencils use only the stencil aspect. `Stencil8` is one byte per texel
+/// where the backend has it (Vulkan, Metal, GL); wgpu substitutes a combined
+/// depth-stencil format where it does not (D3D12). D3D11 has no stencil-only
+/// format.
+#[cfg(not(incular_d3d11))]
+pub(crate) const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
+#[cfg(incular_d3d11)]
+pub(crate) const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+
 pub(crate) fn stencil_state(operation: wgpu::StencilOperation) -> wgpu::DepthStencilState {
     wgpu::DepthStencilState {
-        format: wgpu::TextureFormat::Depth24PlusStencil8,
+        format: STENCIL_FORMAT,
         depth_write_enabled: Some(false),
         depth_compare: Some(wgpu::CompareFunction::Always),
         stencil: wgpu::StencilState {
@@ -1299,7 +1308,7 @@ pub(crate) fn create_stencil_attachment(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth24PlusStencil8,
+        format: STENCIL_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });

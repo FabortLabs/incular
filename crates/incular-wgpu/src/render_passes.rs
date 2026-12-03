@@ -246,7 +246,7 @@ pub(crate) struct CachedEffect {
 /// attachment per pass size therefore serves every target of that size, and
 /// targets whose content has no clip masks get none at all. Without this,
 /// each retained group, effect temp and pooled target carried its own
-/// full-size `Depth24PlusStencil8` texture, doubling its memory.
+/// full-size stencil texture.
 #[derive(Default)]
 pub(crate) struct StencilAttachments {
     entries: HashMap<(u32, u32), StencilAttachment>,

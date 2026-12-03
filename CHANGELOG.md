@@ -317,7 +317,9 @@ a version and date when publishing.
   instance stream that the GPU buffer already holds
   (`GpuCounters::instance_uploads_reused`), and discards clip stencil
   contents at the end of each pass, which saves memory bandwidth on tiled
-  mobile GPUs.
+  mobile GPUs. Clip stencils use the stencil-only `Stencil8` format, a
+  quarter of the memory of `Depth24PlusStencil8` on Vulkan, Metal and GL
+  (D3D11 and D3D12 keep a combined depth-stencil texture).
 
 - **Breaking (`incular-wgpu`):** `FrameOutcome` has a new `Unchanged`
   variant, and `WindowGpuPresentation` a new `unchanged_frames` counter.

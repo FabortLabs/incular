@@ -5,8 +5,12 @@ use super::*;
 use crate::d3d11 as wgpu;
 use crate::memory_report::{GpuMemoryEntry, sort_largest_first};
 
-/// Bytes of one `Depth24PlusStencil8` attachment texel.
-const STENCIL_TEXEL_BYTES: u64 = 4;
+/// Nominal bytes of one clip stencil texel: 1 for `Stencil8`, 4 for the
+/// combined depth-stencil format D3D11 uses (D3D12 also pads `Stencil8` to it).
+const STENCIL_TEXEL_BYTES: u64 = match crate::pipelines::STENCIL_FORMAT {
+    wgpu::TextureFormat::Stencil8 => 1,
+    _ => 4,
+};
 
 impl WgpuRenderer {
     /// What this window's renderer retains, largest first. Texture bytes are
