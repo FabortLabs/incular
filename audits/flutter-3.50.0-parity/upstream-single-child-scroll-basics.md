@@ -159,3 +159,15 @@ Custom simulations, nested or recomputed geometry, and programmatic
 overscroll changes remain separate. Both authored pinned registrations
 (in-range fling and both edge controls) and 38 focused native tests
 passed. This adds no upstream registration.
+
+### Older native handoff fixtures now check the retained activity
+
+Two older `scroll_viewport_lists` tests expected the old controller to
+end a held drag or a released fling and the replacement to start at
+zero. The current pinned replays confirm the opposite: the handle
+changes while the mounted drag or released animation continues with
+its original notification bracket. The updated native tests still
+verify that a separately reattached old handle is unaffected. The
+replacement receives the later updates and one End with no synthetic
+Start. These corrections update tests for the established handoff
+behavior; they do not change production or add upstream registrations.

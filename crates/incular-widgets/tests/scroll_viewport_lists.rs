@@ -1744,8 +1744,8 @@ fn touch_drag_cancel_closes_bracket() {
 }
 
 #[test]
-fn touch_drag_replacement_cancels_captured_tenure() {
-    use incular_core::PointerPhase::{Down, Move, Up};
+fn touch_drag_replacement_keeps_the_original_contact_on_the_mounted_position() {
+    use incular_core::PointerPhase::{Cancel, Down, Move};
     use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let controller = ScrollController::new();
     let replacement = ScrollController::new();
@@ -1765,6 +1765,7 @@ fn touch_drag_replacement_cancels_captured_tenure() {
             false
         }
     });
+    let (replacement_events, _replacement_subscription) = listen(&replacement);
     touch(&mut tree, 1, Offset::new(50., 30.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 52.), Move, 10);
     tree.update(
@@ -1775,34 +1776,35 @@ fn touch_drag_replacement_cancels_captured_tenure() {
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
     let old_offset = controller.offset();
+    assert_eq!(old_offset, 78.);
+    assert_eq!(replacement.offset(), old_offset);
+    assert!(replacement.is_scrolling());
+    assert!(replacement_events.borrow().is_empty());
     let new_lease = controller
         .try_attach(incular_scroll::MetricOwner::of_tree(999))
         .unwrap();
     let new_activity = controller.start_owned_activity(incular_scroll::ActivityOrigin::Wheel);
     touch(&mut tree, 1, Offset::new(50., 74.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 74.), Up, 30);
-    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
-    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag) and the move to
-    // y=52 updates. The replacement ends the captured tenure, and the stale stream's later
-    // moves and release stay silent.
+    assert_eq!(replacement.offset(), 56.);
+    touch(&mut tree, 1, Offset::new(50., 74.), Cancel, 120);
+
+    // Flutter keeps the same mounted drag position: the old observer stops
+    // at its last update (plus the unrelated Start we explicitly opened),
+    // and the replacement receives no new Start for the original finger.
     assert_eq!(
         events.borrow().as_slice(),
-        &[
-            Start,
-            UserScroll,
-            incular_scroll::ScrollNotificationType::Update,
-            End,
-            UserScroll,
-            Start
-        ]
+        &[Start, UserScroll, incular_scroll::ScrollNotificationType::Update, Start]
+    );
+    assert_eq!(
+        replacement_events.borrow().as_slice(),
+        &[incular_scroll::ScrollNotificationType::Update, End, UserScroll]
     );
     assert_eq!(controller.offset(), old_offset);
     assert!(new_activity.is_current());
     new_activity.finish();
     drop(new_lease);
-    assert_eq!(replacement.offset(), 0.);
-    assert!(replacement.begin_activity());
-    assert!(replacement.end_activity());
+    assert_eq!(replacement.offset(), 56.);
+    assert!(!replacement.is_scrolling());
 }
 
 #[test]
@@ -2459,13 +2461,11 @@ fn fling_interrupted_by_bounds_change_between_ticks() {
 }
 
 #[test]
-fn fling_interrupted_by_controller_replacement() {
-    // Swapping the viewport's controller mid-fling ends the old
-    // tenure through the replacement path; the orphaned driver finds
-    // a stale token at the next pump and drops silently — no second
-    // End, nothing written anywhere.
+fn released_fling_continues_on_the_mounted_position_after_controller_replacement() {
+    // Flutter's compatible controller swap changes the observing handle,
+    // not its mounted ballistic position or notification bracket.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::End;
+    use incular_scroll::ScrollNotificationType::{End, Start};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let replacement = ScrollController::new();
@@ -2484,12 +2484,14 @@ fn fling_interrupted_by_controller_replacement() {
             false
         }
     });
+    let (replacement_events, _replacement_subscription) = listen(&replacement);
     let base = Instant::now();
     fling_touch(&mut tree, base, 7, Offset::new(50., 70.), Down, 0);
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
     assert!(tree.pump_scroll_flings(base + Duration::from_millis(46), false));
+    let swapped_at = controller.offset();
     tree.update(
         root,
         Column::new(vec![sized_viewport(replacement.clone(), 200., 100., 300.)]).into(),
@@ -2497,15 +2499,21 @@ fn fling_interrupted_by_controller_replacement() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
-    assert!(
-        !tree.pump_scroll_flings(base + Duration::from_millis(62), false),
-        "orphaned driver retains nothing"
-    );
-    let kinds = events.borrow();
-    assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 1);
-    assert_eq!(replacement.offset(), 0.);
-    assert!(replacement.begin_activity());
-    assert!(replacement.end_activity());
+    assert_eq!(replacement.offset(), swapped_at);
+    assert!(replacement.is_scrolling());
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(62), false));
+    assert!(replacement.offset() > swapped_at);
+    assert_eq!(controller.offset(), swapped_at);
+    for millis in [250, 500, 1000, 5000] {
+        tree.pump_scroll_flings(base + Duration::from_millis(millis), false);
+    }
+    assert!(!replacement.is_scrolling());
+    assert_eq!(events.borrow().iter().filter(|kind| **kind == End).count(), 0);
+    let replacement_events = replacement_events.borrow();
+    assert_eq!(replacement_events.iter().filter(|kind| **kind == Start).count(), 0);
+    assert_eq!(replacement_events.iter().filter(|kind| **kind == End).count(), 1);
+    assert_eq!(controller.offset(), swapped_at);
+    assert_eq!(replacement.offset(), 200.);
 }
 
 #[test]
