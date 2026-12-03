@@ -154,23 +154,34 @@ fn render_opacity_visits_the_child_only_while_effectively_visible() {
 #[test]
 fn mounted_animation_opacity_semantics_track_crossings_on_the_same_child() {
     use incular_animation::AnimationController;
-    use incular_widgets::FadeTransition;
+    use incular_widgets::{FadeTransition, SizedBox, Widget};
     use std::time::{Duration, Instant};
 
     let controller = AnimationController::new(Duration::from_millis(100));
-    let fade = FadeTransition::from_animation(
+    let fade = Widget::from(FadeTransition::from_animation(
         controller.clone(),
-        Text::new("opacity child").text_direction(TextDirection::Ltr),
-    );
+        Widget::from(Text::new("opacity child").text_direction(TextDirection::Ltr))
+            .with_key("mounted opacity child"),
+    ));
     let mut tree = WidgetTree::new();
     assert_eq!(controller.value(), 0.);
     controller.set_value(0.2);
     assert_eq!(child_label_count(&mut tree), 0);
     controller.set_value(1.);
     assert_eq!(child_label_count(&mut tree), 0);
-    tree.mount(fade).unwrap();
+    tree.mount(fade.clone()).unwrap();
     let start = Instant::now();
     let bounds = Constraints::tight(Size::new(100., 60.));
+    tree.layout(bounds).unwrap();
+    tree.update_compositor(start).unwrap();
+    assert_eq!(
+        child_label_count(&mut tree),
+        1,
+        "first attach reads the current value"
+    );
+    let original = tree
+        .element_with_key(&"mounted opacity child".into())
+        .unwrap();
     for (index, (alpha, expected)) in [
         (1., 1),
         (0.5, 1),
@@ -189,5 +200,31 @@ fn mounted_animation_opacity_semantics_track_crossings_on_the_same_child() {
         tree.layout(bounds).unwrap();
         tree.update_compositor(at).unwrap();
         assert_eq!(child_label_count(&mut tree), expected, "alpha={alpha}");
+        assert_eq!(
+            tree.element_with_key(&"mounted opacity child".into()),
+            Some(original)
+        );
     }
+
+    tree.mount(SizedBox::shrink().into()).unwrap();
+    assert!(!tree.element_exists(original));
+    controller.set_value(0.125);
+    tree.layout(bounds).unwrap();
+    tree.update_compositor(start + Duration::from_millis(20))
+        .unwrap();
+    assert_eq!(child_label_count(&mut tree), 0);
+
+    tree.mount(fade).unwrap();
+    tree.layout(bounds).unwrap();
+    tree.update_compositor(start + Duration::from_millis(30))
+        .unwrap();
+    assert_eq!(
+        child_label_count(&mut tree),
+        1,
+        "remount observes the detached controller change"
+    );
+    assert_ne!(
+        tree.element_with_key(&"mounted opacity child".into()),
+        Some(original)
+    );
 }

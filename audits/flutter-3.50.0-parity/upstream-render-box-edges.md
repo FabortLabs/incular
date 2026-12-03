@@ -40,9 +40,16 @@ crosses zero. The native control also verifies the effective 8-bit
 threshold at 0.001 and 0.003. At :41, a real animation controller starts
 at zero, changes before mounting, and contributes its current value
 on first layout. Repeated crossings update the same mounted subtree
-without replacing its widget. That second original remains partial:
-the native test checks the empty unmounted tree, not direct visits to
-a detached render object that still owns its child.
+without replacing its widget. A separate pinned raw render probe
+detaches the same opacity object: the detached object still visits
+its child using the last alpha until reattachment refreshes that
+value. Incular's actual unmount retires the render instead. The
+native test verifies the old child is gone, a controller mutation
+does not expose a detached child, and remount creates a new render
+that reads the current value before any further assignment. This is
+a paired attachment-model difference, not a change to the matching
+mounted selection of semantic children. Both original Flutter tests,
+the authored detach probe and eight focused native checks passed.
 
 All 13 targeted box edge, opacity, and proxy widget tests passed.
 

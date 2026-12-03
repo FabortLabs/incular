@@ -3843,7 +3843,7 @@ packages/flutter/test/rendering/view_test.dart	71	ViewConfiguration == and hashC
 packages/flutter/test/rendering/view_constraints_test.dart	11	Properly constraints the physical size	paired-match	upstream-view-configuration.md
 packages/flutter/test/painting/strut_style_test.dart	9	StrutStyle diagnostics test	paired-match	upstream-strut-diagnostics.md
 packages/flutter/test/rendering/semantics_and_children_test.dart	22	RenderOpacity and children and semantics	paired-match	upstream-render-box-edges.md#opacity-child-semantics
-packages/flutter/test/rendering/semantics_and_children_test.dart	41	RenderOpacity and children and semantics	partial-match	upstream-render-box-edges.md#opacity-child-semantics
+packages/flutter/test/rendering/semantics_and_children_test.dart	41	RenderOpacity and children and semantics	paired-mismatch	upstream-render-box-edges.md#opacity-child-semantics
 packages/flutter/test/rendering/simple_semantics_test.dart	13	only send semantics update if semantics have changed	paired-match	upstream-semantic-native-updates.md#unchanged-semantics-are-not-re-published
 packages/flutter/test/widgets/selectable_region_test.dart	6060	onSelectionChanged SelectedContentRange is accurate	paired-match	upstream-selection-rectangle-order.md#listener-offsets-across-labels-and-backward-ranges
 packages/flutter/test/widgets/selectable_region_test.dart	6653	SelectableRegion applies correct mouse cursors in its empty region	paired-match	upstream-selection-rectangle-order.md#empty-region-mouse-cursor-and-final-newline
