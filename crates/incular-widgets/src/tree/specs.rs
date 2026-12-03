@@ -614,6 +614,7 @@ pub struct TextFieldSpec {
     pub(crate) on_app_private_command: Option<AppPrivateCommandCallback>,
     pub(crate) content_insertion: Option<crate::ContentInsertionConfiguration>,
     pub(crate) multiline: bool,
+    pub(crate) center_single_line: bool,
     pub(crate) min_lines: Option<usize>,
     pub(crate) max_lines: Option<usize>,
     pub(crate) expands: bool,

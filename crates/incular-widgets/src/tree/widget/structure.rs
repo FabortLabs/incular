@@ -855,6 +855,7 @@ impl PartialEq for TextFieldSpec {
             && self.scroll_physics == other.scroll_physics
             && self.allow_implicit_caret_scrolling == other.allow_implicit_caret_scrolling
             && self.multiline == other.multiline
+            && self.center_single_line == other.center_single_line
             && self.min_lines == other.min_lines
             && self.max_lines == other.max_lines
             && self.expands == other.expands

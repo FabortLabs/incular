@@ -458,7 +458,7 @@ fn editable_pointer_annotation<'a>(
     let layout = node.text_layout()?;
     let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
     let top = text_field_content_top(
-        field.multiline,
+        field,
         node.size.height,
         layout.metrics.line_height,
         field.content_padding,

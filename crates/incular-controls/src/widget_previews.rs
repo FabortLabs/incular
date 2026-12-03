@@ -230,6 +230,7 @@ impl From<PreviewSearchControls> for Widget {
                 let theme = crate::theme::current_control_theme(context);
                 Widget::from(
                     EditableText::new(editor.clone())
+                        .center_single_line_vertically(true)
                         .placeholder("Search previews")
                         .placeholder_color(theme.colors.foreground_muted)
                         .size(incular_core::Size::new(0., 26.))

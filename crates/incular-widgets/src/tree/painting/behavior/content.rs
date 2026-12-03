@@ -297,7 +297,7 @@ impl WidgetTree {
                         }
                     }
                     let top = text_field_content_top(
-                        multiline,
+                        field,
                         size.height,
                         layout.metrics().line_height,
                         content_padding,

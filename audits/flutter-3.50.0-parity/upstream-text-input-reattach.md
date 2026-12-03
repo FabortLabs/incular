@@ -434,3 +434,23 @@ does not invent a focus request. The next real host request refocuses
 that same editor, restores its text, and creates a fresh connection.
 The authored Flutter observation and all six focused native route tests
 passed. The native guard is kept rather than copying a skipped behavior.
+
+## A plain empty editor has no chrome when focus changes
+
+The authored pinned probe uses an undecorated EditableText in a neutral
+TapRegionSurface. A mouse click attaches one text-input client and paints
+only a 2×12 red caret at (16, 19) in a 96×64 capture. The unfocused and
+outside-click frames are entirely white. There is no border, fill, or
+extra line from the editor in any frame.
+
+The native wgpu capture originally placed the same caret seven pixels
+lower, vertically centering the raw editor inside a 28 px slot. Now the
+raw editor starts at its top padding. The shared content origin also
+drives hit testing, text-input caret rectangles, and selection geometry,
+so those paths follow the paint. Existing styled fields opt into their
+previous single-line centering; the explicit control still paints at
+(16, 26) and reports that same host caret rectangle. Both native modes
+attach on an actual mouse click, detach on an outside mouse click, and
+assert every captured pixel. Toggling the native alignment policy while
+focused moves the caret and host rectangle without replacing the editor
+or reconnecting the input client. No upstream registration was added.

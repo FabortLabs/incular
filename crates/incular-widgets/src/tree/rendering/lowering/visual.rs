@@ -365,6 +365,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 scroll_physics: spec.scroll_physics,
                 allow_implicit_caret_scrolling: spec.allow_implicit_caret_scrolling,
                 multiline: spec.multiline,
+                center_single_line: spec.center_single_line,
                 min_lines: spec.min_lines,
                 max_lines: spec.max_lines,
                 expands: spec.expands,

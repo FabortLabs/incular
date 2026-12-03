@@ -250,7 +250,7 @@ pub(super) fn editable_inline_origin(node: &RenderNode, field: &TextFieldRender)
     let layout = node.text_layout()?;
     let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
     let top = text_field_content_top(
-        field.multiline,
+        field,
         node.size.height,
         layout.metrics.line_height,
         field.content_padding,
@@ -401,7 +401,7 @@ impl WidgetTree {
         };
         let padding = field.content_padding;
         let top = text_field_content_top(
-            field.multiline,
+            field,
             node.size.height,
             metrics.line_height,
             padding,
@@ -4315,7 +4315,7 @@ impl WidgetTree {
         let padding = field.content_padding;
         let preferred_height = layout.metrics().line_height;
         let top =
-            text_field_content_top(field.multiline, node.size.height, preferred_height, padding);
+            text_field_content_top(field, node.size.height, preferred_height, padding);
         let local = Offset::new(padding.left - scroll.x, top - scroll.y);
         if !selection.is_collapsed() && field.controller.preedit().is_none() {
             let mask = field.obscure_text.then_some(field.obscuring_character);
@@ -4395,7 +4395,7 @@ impl WidgetTree {
         let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
         let padding = field.content_padding;
         let top = text_field_content_top(
-            field.multiline,
+            field,
             node.size.height,
             layout.metrics().line_height,
             padding,
@@ -4526,7 +4526,7 @@ impl WidgetTree {
         );
         let padding = field.content_padding;
         let content_top = text_field_content_top(
-            field.multiline,
+            field,
             node.size.height,
             preferred_height,
             padding,
@@ -4690,7 +4690,7 @@ impl WidgetTree {
         let (x, y, height) =
             text_field_caret_geometry(&layout, offset, affinity, text_is_empty, field);
         let top = text_field_content_top(
-            spec.multiline,
+            field,
             node.size.height,
             layout.metrics().line_height,
             field.content_padding,
@@ -4747,7 +4747,7 @@ impl WidgetTree {
         }?;
         let padding = field.content_padding;
         let top = text_field_content_top(
-            field.multiline,
+            field,
             node.size.height,
             layout.metrics().line_height,
             padding,
@@ -4798,7 +4798,7 @@ impl WidgetTree {
         })?;
         let padding = field.content_padding;
         let top = text_field_content_top(
-            field.multiline,
+            field,
             node.size.height,
             layout.metrics().line_height,
             padding,
@@ -4952,7 +4952,7 @@ impl WidgetTree {
         }
         let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
         let top = text_field_content_top(
-            field.multiline,
+            field,
             node.size.height,
             layout.metrics().line_height,
             field.content_padding,
@@ -5985,19 +5985,18 @@ fn static_selection_text(
     }).collect()
 }
 
-/// The y of a text field's first line inside the field: the top content
-/// padding for a multiline field, and centred between the vertical content
-/// padding for a single-line one.
+/// The editor's first-line origin; styled single-line controls can center it.
+/// Raw EditableText and multiline controls start at the top padding.
 pub(super) fn text_field_content_top(
-    multiline: bool,
+    field: &TextFieldRender,
     height: f32,
     line_height: f32,
     padding: incular_config::EdgeInsets,
 ) -> f32 {
-    if multiline {
-        padding.top
-    } else {
+    if !field.multiline && field.center_single_line {
         padding.top + ((height - padding.vertical() - line_height) / 2.).max(0.)
+    } else {
+        padding.top
     }
 }
 

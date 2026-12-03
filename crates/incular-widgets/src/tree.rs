@@ -818,6 +818,7 @@ pub struct TextFieldRender {
     pub(crate) scroll_physics: Option<incular_scroll::ScrollPhysics>,
     pub(crate) allow_implicit_caret_scrolling: bool,
     pub(crate) multiline: bool,
+    pub(crate) center_single_line: bool,
     pub(crate) min_lines: Option<usize>,
     pub(crate) max_lines: Option<usize>,
     pub(crate) expands: bool,

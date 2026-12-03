@@ -75,7 +75,9 @@ pub(crate) fn editable_query_surface(
 ) -> Widget {
     let controller = TextEditingController::with_text(query);
     let mut editor =
-        EditableText::new(controller).selection_color(crate::EDITOR_SELECTION_COLOR);
+        EditableText::new(controller)
+            .center_single_line_vertically(true)
+            .selection_color(crate::EDITOR_SELECTION_COLOR);
     if let Some(callback) = on_query_change {
         editor = editor.on_changed(move |text: &str| callback(text.to_owned()));
     }
