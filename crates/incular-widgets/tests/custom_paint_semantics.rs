@@ -240,6 +240,7 @@ struct IndependentPolicy {
     label: &'static str,
     repaint: bool,
     rebuild_semantics: bool,
+    has_regions: bool,
     paints: Rc<std::cell::RefCell<Vec<&'static str>>>,
     regions: Rc<std::cell::RefCell<Vec<Size>>>,
 }
@@ -259,6 +260,9 @@ impl CustomPainter for IndependentPolicy {
     }
 
     fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+        if !self.has_regions {
+            return None;
+        }
         let regions = self.regions.clone();
         let label = self.label;
         Some(Rc::new(move |size| {
@@ -285,6 +289,7 @@ fn painter_semantic_rebuilds_are_independent_of_repainting_and_preserve_keys() {
                 label,
                 repaint,
                 rebuild_semantics,
+                has_regions: true,
                 paints: paints.clone(),
                 regions: regions.clone(),
             },
@@ -993,6 +998,82 @@ fn ordinary_text_stays_between_independent_painted_regions() {
         .collect();
     assert_eq!(
         direct,
-        [Some("background"), Some("ordinary child"), Some("foreground")]
+        [
+            Some("background"),
+            Some("ordinary child"),
+            Some("foreground")
+        ]
     );
+}
+
+#[test]
+fn foreground_refresh_rebuilds_the_latest_background_semantics_at_the_same_size() {
+    let paints = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let regions = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let p = |label, rebuild_semantics, has_regions| IndependentPolicy {
+        label,
+        repaint: false,
+        rebuild_semantics,
+        has_regions,
+        paints: paints.clone(),
+        regions: regions.clone(),
+    };
+    let scene = |background, foreground| {
+        Widget::from(
+            CustomPaint::from_painter(Size::new(100., 40.), background)
+                .foreground_painter(foreground),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let stable = p("foreground", false, true);
+    let root = tree
+        .mount(scene(p("background", false, true), stable.clone()))
+        .unwrap();
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::loose(Size::new(600., 400.)))
+            .unwrap();
+        let _ = tree.paint();
+        tree.update_semantics();
+    };
+    frame(&mut tree);
+    let background = labelled(&tree, "background").unwrap().id;
+    let foreground = labelled(&tree, "foreground").unwrap().id;
+    assert_ne!(background, foreground);
+    assert_eq!(regions.borrow().len(), 2);
+    regions.borrow_mut().clear();
+
+    let pending = p("pending", false, true);
+    tree.update(root, scene(pending.clone(), stable)).unwrap();
+    frame(&mut tree);
+    assert_eq!(labelled(&tree, "background").unwrap().id, background);
+    assert!(regions.borrow().is_empty());
+
+    tree.update(root, scene(pending, p("new foreground", true, true)))
+        .unwrap();
+    frame(&mut tree);
+    assert_eq!(
+        labelled(&tree, "pending").expect("shared refresh").id,
+        background
+    );
+    assert_eq!(labelled(&tree, "new foreground").unwrap().id, foreground);
+    assert_eq!(*regions.borrow(), [Size::new(100., 40.); 2]);
+
+    regions.borrow_mut().clear();
+    let removed = p("removed", false, false);
+    tree.update(
+        root,
+        scene(removed.clone(), p("new foreground", false, true)),
+    )
+    .unwrap();
+    frame(&mut tree);
+    assert_eq!(labelled(&tree, "pending").unwrap().id, background);
+    assert!(regions.borrow().is_empty());
+
+    tree.update(root, scene(removed, p("last foreground", true, true)))
+        .unwrap();
+    frame(&mut tree);
+    assert!(labelled(&tree, "pending").is_none());
+    assert_eq!(labelled(&tree, "last foreground").unwrap().id, foreground);
+    assert_eq!(*regions.borrow(), [Size::new(100., 40.)]);
+    assert_eq!(*paints.borrow(), ["background", "foreground"]);
 }

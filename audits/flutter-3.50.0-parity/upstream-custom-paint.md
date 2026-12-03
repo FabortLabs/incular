@@ -186,3 +186,26 @@ to a 1600 × 1200 physical view at DPR 2 and return to zero. It stays
 zero-sized, centered at (400, 300) logical pixels when the view has
 area. This is view-metrics and frame evidence, not an OS window resize.
 The original and all 10 focused native zero-area cases passed.
+
+## Shared background and foreground semantics refresh
+
+Two authored pinned cases test changing the actual callback output, not
+merely the presence of a getter. Resizing a previously vetoed replacement
+from 100×100 to 120×120 invokes the latest callback and retains the same
+semantic node. At unchanged size, a foreground update that requests a
+semantic rebuild refreshes the shared boundary: the latest background
+also contributes, even though its own replacement asked not to rebuild.
+A subsequent vetoed background with no builder leaves its previous
+region present until the next foreground refresh.
+
+Incular previously left the background label stale on a foreground
+refresh. The two positioned regions now share a per-mount cache when
+both painters are assigned and at least one supplies a builder. The
+mounted test verifies both initial callbacks, no callbacks on a veto,
+the two new labels and unchanged IDs after a shared refresh, and
+retirement of only the background node once its absence is accepted.
+The two painters record only their initial pictures. All 39 focused
+native checks passed, including the no-repaint assertion. The single
+painter path is unchanged. This comparison does not cover simultaneous
+loss of both builders or change the partial status of the two originals'
+Flutter-specific getter-count assertions.
