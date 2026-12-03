@@ -60,3 +60,20 @@ a potentially lost future. A separate successful transfer keeps the
 donor timestamp and original future, moves the 32 ms callback to the
 recipient, and resolves the future when that recipient stops.
 These are supplemental checks and do not add original registrations.
+
+## Named-route ticker admission timing
+
+The unchanged :29 original and the authored idle-route probe passed
+again. The native replay now resolves "/test" through its real
+registered route factory. Push requests presentation before the new
+element exists; reverse playback wakes an idle outlet before the
+popped element is retired. Both transitions retain the original home
+element. Its ticker stays muted after the named route covers it and
+resumes after that route finishes popping.
+
+The six callback counts after push, first presented frame, settled
+push, pop, first reverse frame and settled pop are Flutter
+[2, 2, 0, 1, 2, 1] versus Incular [1, 2, 0, 0, 2, 1]. This is a
+paired scheduling difference: native queues presentation immediately
+but does not start the transition ticker before admitting the frame.
+No synthetic callback was added. Twenty focused native tests passed.

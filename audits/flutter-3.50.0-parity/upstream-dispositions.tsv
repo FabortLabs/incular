@@ -6042,7 +6042,7 @@ packages/flutter/test/widgets/scrollable_selection_test.dart	961	select to scrol
 packages/flutter/test/widgets/scrollable_selection_test.dart	1023	select to scroll by dragging end selection handle stops scroll when released	paired-match	upstream-scrollable-selection-handles.md
 packages/flutter/test/widgets/scrollable_selection_test.dart	1730	nested scrollables keep selection alive	paired-match	upstream-scrollable-selection-handles.md
 packages/flutter/test/widgets/ticker_provider_test.dart	12	TickerMode	paired-match	upstream-widget-ticker-provider.md
-packages/flutter/test/widgets/ticker_provider_test.dart	29	Navigation with TickerMode	partial-mismatch	upstream-widget-ticker-provider.md
+packages/flutter/test/widgets/ticker_provider_test.dart	29	Navigation with TickerMode	paired-mismatch	upstream-widget-ticker-provider.md#named-route-ticker-admission-timing
 packages/flutter/test/widgets/ticker_provider_test.dart	51	SingleTickerProviderStateMixin can handle not being used	paired-match	upstream-widget-ticker-provider.md
 packages/flutter/test/widgets/ticker_provider_test.dart	63	SingleTickerProviderStateMixin create multiple tickers	paired-match	upstream-widget-ticker-provider.md
 packages/flutter/test/widgets/ticker_provider_test.dart	102	SingleTickerProviderStateMixin dispose while active	paired-match	upstream-widget-ticker-provider.md

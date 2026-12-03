@@ -62,11 +62,25 @@ fn ticker_mode_changes_the_actual_pending_widget_ticker_count_from_zero_to_one_t
 
 #[test]
 fn route_navigation_mutes_a_covered_ticker_and_restarts_it_after_pop() {
+    use incular_navigation::{PageRouteBuilder, RouteRegistry};
+
     let bounds = Constraints::tight(SIZE);
     let time = Instant::now();
     let controller = AnimationController::new(Duration::from_secs(1)).with_vsync();
     let nav = Navigator::new();
-    nav.push_page(Page::new("/", ticking(&controller)));
+    nav.push_page(Page::new("/", ticking(&controller).with_key("ticker-home")));
+    let routes = RouteRegistry::new();
+    routes.set_on_generate_route(|settings| {
+        (settings.name_option() == Some("/test")).then(|| {
+            let duration = Duration::from_millis(300);
+            PageRouteBuilder::new("/test", Widget::from(Text::new("hello")).with_key("named-leaf"))
+                .settings(settings.clone())
+                .transition_duration(duration)
+                .reverse_transition_duration(duration)
+                .transitions_builder(|_, _, child| child)
+                .build()
+        })
+    });
     let bounded = |child: Option<Widget>| {
         SizedBox::from_dimensions(Some(SIZE.width), Some(SIZE.height), child)
     };
@@ -101,26 +115,48 @@ fn route_navigation_mutes_a_covered_ticker_and_restarts_it_after_pop() {
     assert_eq!(pump(&mut runtime, 1), 0);
     let _run = controller.repeat(time + Duration::from_millis(1), false);
     assert_eq!(pump(&mut runtime, 17), 1);
+    let home = runtime
+        .tree()
+        .element_with_key(&"ticker-home".into())
+        .unwrap();
 
-    let duration = Duration::from_millis(300);
-    let transition = RouteAnimation::new(duration, duration, |_, _, child| child);
-    nav.push_page(
-        Page::new("/test", Text::new("hello"))
-            .transition(RouteTransition::Animated(transition.clone())),
+    routes.navigate(&nav, "/test").unwrap();
+    assert!(outlet.borrow().needs_frame());
+    assert!(runtime.frame_requested());
+    assert!(
+        runtime.tree().element_with_key(&"named-leaf".into()).is_none()
     );
     let push_after_request = transient_callback_count();
     let pushed = pump(&mut runtime, 32);
+    let named = runtime.tree().element_with_key(&"named-leaf".into()).unwrap();
     let covered = pump(&mut runtime, 5032);
     let covered_value = controller.value();
     assert_eq!(pump(&mut runtime, 5048), 0);
     assert_eq!(controller.value(), covered_value);
+    assert_eq!(
+        runtime.tree().element_with_key(&"ticker-home".into()),
+        Some(home)
+    );
+    assert!(!runtime.frame_requested());
 
     nav.pop().unwrap();
+    assert!(runtime.frame_requested());
+    assert_eq!(
+        runtime.tree().element_with_key(&"named-leaf".into()),
+        Some(named)
+    );
     let pop_after_request = transient_callback_count();
     let popping = pump(&mut runtime, 5064);
     let uncovered = pump(&mut runtime, 10_064);
     assert_eq!(pump(&mut runtime, 10_080), 1);
     assert_ne!(controller.value(), covered_value);
+    assert_eq!(
+        runtime.tree().element_with_key(&"ticker-home".into()),
+        Some(home)
+    );
+    assert!(
+        runtime.tree().element_with_key(&"named-leaf".into()).is_none()
+    );
     let counts = [
         push_after_request,
         pushed,
