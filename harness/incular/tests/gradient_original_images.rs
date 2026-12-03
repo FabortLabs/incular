@@ -153,6 +153,20 @@ fn mounted_gradient_transform_originals_use_the_wgpu_color_and_geometry_pipeline
                 .save(output.join(format!("native-{filename}")))
                 .unwrap();
             compare_golden(&filename, &reference, &actual);
+            for (x, y) in [(0, 0), (299, 0), (0, 399), (299, 399)] {
+                // A one-byte color tolerance must not hide an accidentally
+                // clipped corner or an unpainted edge in the mounted view.
+                assert_eq!(reference.get_pixel(x, y)[3], 255, "pinned {filename}");
+                assert_eq!(actual.get_pixel(x, y)[3], 255, "native {filename}");
+            }
+            if degrees == 90 && name == "sweep" {
+                // At 90 degrees the ray lies between two physical columns.
+                // Compare the original and live shader on both sides.
+                for image in [&reference, &actual] {
+                    assert!(image.get_pixel(149, 300)[0] > 247, "90° start side");
+                    assert!(image.get_pixel(150, 300)[0] < 8, "90° end side");
+                }
+            }
             if degrees == 45 && name == "sweep" {
                 for geometry in [Geometry::Square, Geometry::Rounded, Geometry::Path] {
                     let image = if geometry == Geometry::Square {
@@ -166,6 +180,7 @@ fn mounted_gradient_transform_originals_use_the_wgpu_color_and_geometry_pipeline
                     // the point-sampling helper.
                     for step in [0, 30, 99] {
                         let (x, y) = (150 + step, 200 + step);
+                        assert_eq!(reference.get_pixel(x, y).0, [255; 4], "pinned ({x}, {y})");
                         assert_eq!(image.get_pixel(x, y).0, [255; 4], "{geometry:?} ({x}, {y})");
                         if step > 0 {
                             assert!(image.get_pixel(x + 1, y)[0] < 8, "{geometry:?}: end side");

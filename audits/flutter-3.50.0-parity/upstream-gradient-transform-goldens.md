@@ -42,3 +42,17 @@ and exact byte equivalence are not inferred from this check.
 ```sh
 bash audits/flutter-3.50.0-parity/replay-original-gradient-goldens-linux.sh
 ```
+
+## Rotated ray and opaque edge regression
+
+All six unchanged Flutter goldens were regenerated again. The
+strengthened WGPU comparison checks fully opaque corners in every
+image. The 45° start-ray samples are exactly white in both engines;
+at 90° the ray falls between pixels and the neighboring columns
+stay on opposite color sides. Actual WGPU alpha is identical on
+every pixel. On this SwiftShader/Vulkan run the differing RGB
+pixel counts, in table order, are 39,815, 11,114, 47,507, 35,469,
+8,105, and 47,093; the maximum channel difference is one in each.
+The two original registrations are now paired differences, not
+byte-exact matches. The unchanged test file still produces six
+goldens from the two original registration sites.
