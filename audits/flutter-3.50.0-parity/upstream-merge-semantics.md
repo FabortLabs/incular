@@ -102,3 +102,10 @@ callbacks through the same visible descendant route. This does not
 grant tap, clipboard, or other blocked user actions. The reference
 probe and 24 focused native dispatch, merge, and focus checks passed.
 The authored case adds no upstream registrations.
+
+The follow-up keeps an outer Semantics scope mounted while switching its
+whole-group user action block. In the blocked frame the same merged node
+dispatches both focus notifications but rejects activation. Before
+blocking and after release the actual tap callback runs again; no stale
+focus callback survives its removal. The expanded pinned probe and
+14 focused runtime merge checks passed without another production change.

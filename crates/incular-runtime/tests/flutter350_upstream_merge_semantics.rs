@@ -396,7 +396,8 @@ fn merged_screen_reader_focus_notifies_the_current_descendant() {
     use std::cell::RefCell;
 
     let calls = Rc::new(RefCell::new(Vec::new()));
-    let scene = |version, registered, blocked| {
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let scene = |version, registered, blocked, outer_blocked| {
         let mut control = Semantics::new(SizedBox::from_size(Size::new(25., 20.)))
             .label("control")
             .block_user_actions(blocked);
@@ -407,31 +408,38 @@ fn merged_screen_reader_focus_notifies_the_current_descendant() {
                 .on_did_gain_accessibility_focus(move || gain.borrow_mut().push((version, "gain")))
                 .on_did_lose_accessibility_focus(move || lose.borrow_mut().push((version, "lose")));
         }
-        let label = Semantics::new(SizedBox::from_size(Size::new(25., 20.))).label("group");
-        directional(MergeSemantics::new(Row::new([
-            Widget::from(label),
-            Widget::from(control),
-        ])))
+        let tapped = taps.clone();
+        let label = Semantics::new(SizedBox::from_size(Size::new(25., 20.)))
+            .label("group")
+            .on_tap(move || tapped.borrow_mut().push(version));
+        let merged = MergeSemantics::new(Row::new([Widget::from(label), Widget::from(control)]));
+        directional(Semantics::new(merged).block_user_actions(outer_blocked))
     };
-    let mut runtime = Runtime::new(scene(1, true, false)).unwrap();
+    let mut runtime = Runtime::new(scene(1, true, false, false)).unwrap();
     frame(&mut runtime);
-    let id = runtime.tree().semantics().root().unwrap();
+    let id = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.label.as_deref() == Some("group\ncontrol"))
+        .unwrap()
+        .0;
     let root = runtime.tree().root().unwrap();
     let revision = runtime.tree().semantics().revision();
-    for (version, registered, blocked) in [
-        (1, true, false),
-        (2, true, false),
-        (3, true, true),
-        (4, false, false),
+    for (version, registered, blocked, outer_blocked) in [
+        (1, true, false, false),
+        (2, true, false, false),
+        (3, true, true, false),
+        (4, true, false, true),
+        (5, false, false, false),
     ] {
         if version > 1 {
             runtime
-                .schedule_update(root, scene(version, registered, blocked))
+                .schedule_update(root, scene(version, registered, blocked, outer_blocked))
                 .unwrap();
             frame(&mut runtime);
         }
         let tree = runtime.tree().semantics();
-        assert_eq!(tree.roots(), &[id]);
         if version == 2 {
             assert_eq!(tree.revision(), revision);
         }
@@ -455,7 +463,12 @@ fn merged_screen_reader_focus_notifies_the_current_descendant() {
             assert_eq!(runtime.dispatch_semantic_action(id, action), registered);
             assert!(!runtime.tree().semantics().node(id).unwrap().state.focused);
         }
+        assert_eq!(
+            runtime.dispatch_semantic_action(id, SemanticAction::Activate),
+            !outer_blocked
+        );
     }
+    assert_eq!(*taps.borrow(), [1, 2, 3, 5]);
     assert_eq!(
         *calls.borrow(),
         [
@@ -464,7 +477,9 @@ fn merged_screen_reader_focus_notifies_the_current_descendant() {
             (2, "gain"),
             (2, "lose"),
             (3, "gain"),
-            (3, "lose")
+            (3, "lose"),
+            (4, "gain"),
+            (4, "lose")
         ]
     );
 }
