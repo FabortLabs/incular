@@ -116,3 +116,20 @@ The Apple Rust target and dependencies were available for a
 cross-check, but it stopped before the iOS crate: a dependency's C
 build requires Apple's `xcrun` and SDK, which are absent from the
 Linux host. UIKit wiring remains source-checked, not device-verified.
+
+## The exact trailing thumb edge belongs to the track
+
+Pinned Flutter leaves the vertical offset at 0 for a touch at
+y=89.99, then pages to 480 for touches at y=90 and y=90.01. The
+horizontal counterpart leaves the offset at 0 at x=159.99 and
+pages to 640 at x=160 and x=160.01. Native originally accepted
+the trailing thumb coordinate as thumb capture, and its separate
+page-direction check made equality a no-op even after classification.
+
+Native scrollbar hit rectangles now include the leading edge and
+exclude the bottom/right edge for mouse, touch and trackpad. The
+boundary goes to the surrounding track and the later paging direction
+recognizes equality. Six pinned and 121 focused native tests passed.
+The automatic overlay also distinguishes the same edge. Its older
+full-viewport paging action differs from RawScrollbar's 80% animated
+page and is a separate follow-up, not part of this comparison.

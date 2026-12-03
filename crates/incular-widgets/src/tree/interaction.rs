@@ -4,7 +4,7 @@ use super::rendering::{
     fitted_transform, resolve_transform, transform_around, transform_around_alignment,
 };
 use super::*;
-use crate::advanced_scrolling::ScrollbarFadeCommand;
+use crate::advanced_scrolling::{ScrollbarFadeCommand, scrollbar_rect_contains};
 
 /// Flutter `ScrollDragController.momentumRetainStationaryDurationThreshold`.
 const MOMENTUM_RETAIN_STATIONARY_DURATION: std::time::Duration =
@@ -6061,14 +6061,11 @@ impl WidgetTree {
                     .scrollbar_local_point(render, point)
                     .expect("invertible scrollbar");
                 let on_thumb = match kind {
-                    PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => {
-                        super::painting::scrollbar_min_interactive_rect(
-                            geometry.thumb,
-                            geometry.thumb,
-                        )
-                        .contains(point)
-                    }
-                    _ => geometry.thumb.contains(point),
+                    PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => scrollbar_rect_contains(
+                        super::painting::scrollbar_min_interactive_rect(geometry.thumb, geometry.thumb),
+                        point,
+                    ),
+                    _ => scrollbar_rect_contains(geometry.thumb, point),
                 };
                 let (thumb_start, thumb_extent, along) = geometry.main_axis(point);
                 if on_thumb {

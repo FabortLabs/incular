@@ -195,6 +195,61 @@ fn a_track_page_moves_by_eighty_percent_of_the_viewport_and_rejects_canceled_tap
 }
 
 #[test]
+fn a_touch_at_the_trailing_thumb_edge_pages_the_track() {
+    use incular_config::Axis;
+    for (axis, edge, page, expected_thumb) in [
+        (Axis::Vertical, 90., 480., rect(0., 90.)),
+        (
+            Axis::Horizontal, 160., 640.,
+            Rect::from_origin_size(Offset::new(0., 594.), Size::new(160., 6.)),
+        ),
+    ] {
+        for (distance, expected) in [(edge - 0.01, 0.), (edge, page), (edge + 0.01, page)] {
+            let controller = ScrollController::new();
+            let view = SingleChildScrollView::new(Widget::box_(Size::new(4000., 4000.), Color::WHITE))
+                .controller(controller.clone())
+                .scroll_direction(axis);
+            let root = ScrollConfiguration::new(
+                RawScrollbar::new(controller.clone()).thumb_visibility(true).with_child(view),
+            ).behavior(ScrollBehavior::new().scrollbars(false));
+            let runtime = Runtime::new(Directionality::new(TextDirection::Ltr, root).into()).unwrap();
+            let mut scene = Scene { runtime, controller, at: Instant::now() };
+            scene.frame(0);
+            assert_eq!(thumb(&scene.frame(300)), Some(expected_thumb));
+            let (x, y) = match axis {
+                Axis::Vertical => (797., distance),
+                Axis::Horizontal => (distance, 597.),
+            };
+            scene.pointer(310, PointerPhase::Down, PointerDeviceKind::Touch, x, y);
+            scene.pointer(330, PointerPhase::Up, PointerDeviceKind::Touch, x, y);
+            scene.frame(330);
+            scene.frame(450);
+            assert_eq!(scene.controller.offset(), expected, "{axis:?} at {distance}");
+        }
+    }
+}
+
+#[test]
+fn an_automatic_thumb_uses_the_same_trailing_edge_hit_rule() {
+    // Automatic paging still uses a full viewport; this test only
+    // distinguishes thumb capture from the track's existing page action.
+    for (y, expected) in [(89.99, 0.), (90., 600.), (90.01, 600.)] {
+        let mut scene = Scene::new_automatic();
+        scene.controller.set_scrollbar_thumb_visibility(true);
+        scene.frame(10);
+        scene.frame(310);
+        let track = scene.runtime.tree().scrollbar_diagnostics()[0];
+        assert!(track.visible);
+        assert_eq!(track.thumb.origin.y + track.thumb.size.height, 90.);
+        let x = track.thumb.origin.x + track.thumb.size.width / 2.;
+        scene.pointer(320, PointerPhase::Down, PointerDeviceKind::Touch, x, y);
+        scene.pointer(340, PointerPhase::Up, PointerDeviceKind::Touch, x, y);
+        scene.frame(460);
+        assert_eq!(scene.controller.offset(), expected, "automatic bar at y={y}");
+    }
+}
+
+#[test]
 fn a_held_track_press_pages_once_before_release() {
     let mut scene = Scene::new(4000., true);
     scene.frame(300);

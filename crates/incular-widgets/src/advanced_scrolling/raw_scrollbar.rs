@@ -378,13 +378,13 @@ impl RawScrollbarGeometry {
     /// Returns whether a point is inside the painted thumb.
     #[must_use]
     pub fn thumb_contains(self, point: Offset) -> bool {
-        self.visible && self.thumb.contains(point)
+        self.visible && scrollbar_rect_contains(self.thumb, point)
     }
 
     /// Returns whether a point is inside the painted track.
     #[must_use]
     pub fn track_contains(self, point: Offset) -> bool {
-        self.visible && self.track.contains(point)
+        self.visible && scrollbar_rect_contains(self.track, point)
     }
 }
 
@@ -939,11 +939,15 @@ impl RawScrollbar {
         };
         let padded = padded_interactive_rect(geometry.track, geometry.thumb);
         if self.fade.opacity() == 0.0 {
-            return for_hover && kind == PointerDeviceKind::Mouse && padded.contains(point);
+            return for_hover
+                && kind == PointerDeviceKind::Mouse
+                && scrollbar_rect_contains(padded, point);
         }
         match kind {
-            PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => padded.contains(point),
-            _ => geometry.track.contains(point),
+            PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => {
+                scrollbar_rect_contains(padded, point)
+            }
+            _ => scrollbar_rect_contains(geometry.track, point),
         }
     }
 
@@ -1086,9 +1090,9 @@ impl RawScrollbar {
             ),
             _ => (geometry.thumb, geometry.track),
         };
-        if thumb.contains(point) {
+        if scrollbar_rect_contains(thumb, point) {
             Some(RawScrollbarPart::Thumb)
-        } else if track.contains(point) {
+        } else if scrollbar_rect_contains(track, point) {
             Some(RawScrollbarPart::Track)
         } else {
             None
@@ -1142,7 +1146,7 @@ impl RawScrollbar {
         let start = axis.main_extent_of(geometry.thumb.origin);
         let direction = if along < start {
             -1.0
-        } else if along > start + axis.main_extent(geometry.thumb.size) {
+        } else if along >= start + axis.main_extent(geometry.thumb.size) {
             1.0
         } else {
             return None;
@@ -1366,6 +1370,15 @@ impl AxisGeometryExt for Axis {
 
 /// `ScrollbarPainter.hitTestInteractive`'s padded rectangle: the track
 /// expanded to include a `_kMinInteractiveSize` square around the thumb.
+/// Flutter Rect.contains does not include the right or bottom boundary.
+/// At the trailing thumb edge only the surrounding track can own the tap.
+pub(crate) fn scrollbar_rect_contains(rect: Rect, point: Offset) -> bool {
+    point.x >= rect.origin.x
+        && point.x < rect.origin.x + rect.size.width
+        && point.y >= rect.origin.y
+        && point.y < rect.origin.y + rect.size.height
+}
+
 fn padded_interactive_rect(track: Rect, thumb: Rect) -> Rect {
     let center = Offset::new(
         thumb.origin.x + thumb.size.width / 2.0,

@@ -1,6 +1,7 @@
 //! Display-list painting, compositing, hit testing, and scrollbar geometry.
 
 use incular_semantics::SemanticAction;
+use crate::advanced_scrolling::scrollbar_rect_contains;
 use super::*;
 
 mod behavior;
@@ -3526,11 +3527,15 @@ impl WidgetTree {
             {
                 let padded = scrollbar_min_interactive_rect(geometry.track, geometry.thumb);
                 let over = if self.scroll_state_live(render).fade.opacity() == 0.0 {
-                    for_hover && kind == PointerDeviceKind::Mouse && padded.contains(local)
+                    for_hover
+                        && kind == PointerDeviceKind::Mouse
+                        && scrollbar_rect_contains(padded, local)
                 } else {
                     match kind {
-                        PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => padded.contains(local),
-                        _ => geometry.track.contains(local),
+                        PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => {
+                            scrollbar_rect_contains(padded, local)
+                        }
+                        _ => scrollbar_rect_contains(geometry.track, local),
                     }
                 };
                 if over {
