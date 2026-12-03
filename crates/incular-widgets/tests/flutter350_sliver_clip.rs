@@ -1214,3 +1214,53 @@ fn sliver_clip_rrect_reconfigures_coverage_radius_and_overlap_in_place() {
     assert_clip(&mut tree, ClipCoverage::HardEdge, 50., 100., 20.);
     assert_eq!(tree.element_with_key(&key.into()), Some(child));
 }
+
+#[test]
+fn uncounted_list_custom_clipper_uses_live_cache_and_excludes_hits() {
+    use incular_widgets::SliverList;
+    use std::{cell::RefCell, rc::Rc};
+
+    struct CacheClipper(Rc<RefCell<Vec<Size>>>);
+    impl CustomClipper for CacheClipper {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            self.0.borrow_mut().push(size);
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::ZERO,
+                Size::new(size.width, (size.height - 300.).max(0.)),
+            ))
+        }
+    }
+
+    let size = Size::new(300., 100.);
+    let keys: [GlobalKey; 3] = std::array::from_fn(|_| GlobalKey::new());
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    let scroll = ScrollController::new();
+    let sliver = SliverClipRect::new(SliverList::builder_unbounded(move |index| {
+        let row = Widget::box_(Size::new(300., 100.), FILL);
+        match keys.get(index) {
+            Some(&key) => row.with_key(key),
+            None => row,
+        }
+    }))
+    .clip_overlap(ClipOverlapBehavior::None)
+    .clipper(CacheClipper(sizes.clone()));
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>])
+            .clip_behavior(Clip::None)
+            .controller(scroll.clone()),
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(scene.into()).unwrap();
+    for (offset, expected_height, expected_row) in [(0., 350., 0), (200., 550., 2)] {
+        if offset != 0. {
+            assert!(scroll.jump_to(offset));
+        }
+        tree.layout(Constraints::tight(size)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        assert_eq!(sizes.borrow().last(), Some(&Size::new(300., expected_height)));
+        assert!(hit(&tree, keys[expected_row], Offset::new(150., 25.)));
+        assert!(!hit(&tree, keys[expected_row], Offset::new(150., 75.)));
+    }
+}

@@ -18,8 +18,11 @@ impl SliverPaintBounds {
         constraints: SliverConstraints,
         geometry: SliverGeometry,
         reported_cross_extent: Option<f32>,
+        open_trailing_extent: bool,
     ) -> Option<Self> {
-        let main = if geometry.max_paint_extent.is_infinite() {
+        // An open list may retain a finite seek estimate in its geometry,
+        // but that estimate is not a paint boundary.
+        let main = if open_trailing_extent || geometry.max_paint_extent.is_infinite() {
             constraints.scroll_offset + geometry.cache_extent + constraints.cache_origin
         } else {
             geometry.max_paint_extent
@@ -75,7 +78,7 @@ mod tests {
         let mut constraints =
             SliverConstraints::new(axis, reverse, 385., 0., 50., 600., 800., 600., 850., -50.);
         constraints.growth_direction = growth;
-        SliverPaintBounds::new(constraints, geometry, cross).unwrap()
+        SliverPaintBounds::new(constraints, geometry, cross, false).unwrap()
     }
 
     #[test]
@@ -183,7 +186,7 @@ mod tests {
                 max_paint_extent: 100.,
                 ..SliverGeometry::ZERO
             };
-            let actual = SliverPaintBounds::new(constraints, geometry, None)
+            let actual = SliverPaintBounds::new(constraints, geometry, None, false)
                 .unwrap()
                 .rect;
             assert_eq!(
@@ -249,7 +252,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                SliverPaintBounds::new(constraints, geometry, cross)
+                SliverPaintBounds::new(constraints, geometry, cross, false)
                     .unwrap()
                     .rect,
                 expected

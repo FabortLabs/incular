@@ -125,18 +125,14 @@ impl RenderSliver for DecoratedRenderSliver {
         }
         let inner = self.inner.get_mut();
         let mut layout = inner.perform_layout(constraints);
-        let mut geometry = layout.geometry;
-        if inner.has_open_trailing_extent() {
-            // The finite seek estimate is not a paint boundary. Match
-            // Flutter's open sliver by drawing only through the cache until
-            // the delegate reports its actual end.
-            geometry.max_paint_extent = f32::INFINITY;
-        }
+        let geometry = layout.geometry;
+        let open_trailing_extent = inner.has_open_trailing_extent();
         for child in &mut layout.children {
             child.id = SliverChildId::scoped(0, child.id);
         }
-        self.scroll_dependent =
-            !geometry.max_paint_extent.is_finite() || geometry.max_scroll_obstruction_extent > 0.;
+        self.scroll_dependent = open_trailing_extent
+            || !geometry.max_paint_extent.is_finite()
+            || geometry.max_scroll_obstruction_extent > 0.;
         // A cached sliver can enter the clipped viewport by compositor
         // translation alone; keep its one decoration in that same cache.
         if (!geometry.visible && geometry.cache_extent <= 0.)
@@ -144,9 +140,12 @@ impl RenderSliver for DecoratedRenderSliver {
         {
             return layout;
         }
-        let Some(bounds) =
-            SliverPaintBounds::new(constraints, geometry, self.reported_cross_axis_extent())
-        else {
+        let Some(bounds) = SliverPaintBounds::new(
+            constraints,
+            geometry,
+            self.reported_cross_axis_extent(),
+            open_trailing_extent,
+        ) else {
             return layout;
         };
         let size = bounds.size();

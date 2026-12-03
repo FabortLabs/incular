@@ -561,9 +561,12 @@ impl RenderSliver for ClipRenderSliver {
             return layout;
         }
         let geometry = layout.geometry;
-        let Some(bounds) =
-            SliverPaintBounds::new(constraints, geometry, inner.reported_cross_axis_extent())
-        else {
+        let Some(bounds) = SliverPaintBounds::new(
+            constraints,
+            geometry,
+            inner.reported_cross_axis_extent(),
+            inner.has_open_trailing_extent(),
+        ) else {
             return layout;
         };
         let resolver = ClipShapeResolver {
