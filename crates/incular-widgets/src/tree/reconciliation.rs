@@ -15,7 +15,7 @@ use crate::scrolling::SliverKeepAliveSource;
 pub(super) enum ScrollActivityHandoff {
     None,
     Driven,
-    DrivenAndTouch,
+    SingleChildPosition { released_fling: bool },
 }
 
 pub(super) fn editable_overlay_child_layer(
@@ -3837,8 +3837,16 @@ impl WidgetTree {
             let new_revision = replacement.controller().revision();
             detached.announce_detach();
             if replacement.controller().revision() == new_revision {
-                Self::retarget_scroll_drive(&mut self.input, detached, replacement);
-                if matches!(activity_handoff, ScrollActivityHandoff::DrivenAndTouch) {
+                Self::retarget_scroll_drive(
+                    &mut self.input,
+                    detached,
+                    replacement,
+                    matches!(
+                        activity_handoff,
+                        ScrollActivityHandoff::SingleChildPosition { released_fling: true }
+                    ),
+                );
+                if matches!(activity_handoff, ScrollActivityHandoff::SingleChildPosition { .. }) {
                     Self::retarget_scroll_contact(&mut self.input, detached, replacement);
                     inherited_measurement = replacement.inherit_measured_box_position(detached);
                 }

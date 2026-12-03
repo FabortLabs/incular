@@ -52,6 +52,13 @@ impl WidgetTree {
                                         self.environment.scale_factor as f32,
                                     )
                         });
+                        let preserve_released_fling = preserve_drive && previous.is_some_and(|old| {
+                            let metrics = old.metrics();
+                            matches!(physics.boundary, incular_scroll::BoundaryPhysics::Clamping)
+                                && !metrics.out_of_range()
+                                && old.content_extent() == axis.main_extent(content)
+                                && metrics.viewport_dimension == scroll_viewport_extent(axis, size)
+                        });
                         handoff = previous.map(|old| {
                             incular_scroll::ViewportPositionHandoff::Pixels(old.offset())
                         });
@@ -61,7 +68,9 @@ impl WidgetTree {
                             None,
                             owns_scroll_position,
                             if preserve_drive {
-                                ScrollActivityHandoff::DrivenAndTouch
+                                ScrollActivityHandoff::SingleChildPosition {
+                                    released_fling: preserve_released_fling,
+                                }
                             } else {
                                 ScrollActivityHandoff::None
                             },

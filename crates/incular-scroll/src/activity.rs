@@ -782,8 +782,31 @@ impl OwnedActivity {
         next: &crate::MetricAttachment,
         expected: OwnedDrive,
     ) -> Option<OwnedDrive> {
+        self.try_retarget_kinetic(previous, next, expected, ActivityOrigin::Animation)
+    }
+
+    /// Moves an owned drag's already released fling to a compatible handle
+    /// without starting a new simulation or opening a new bracket.
+    #[doc(hidden)]
+    pub fn try_retarget_released_fling(
+        &mut self,
+        previous: &crate::MetricAttachment,
+        next: &crate::MetricAttachment,
+        expected: OwnedDrive,
+    ) -> Option<OwnedDrive> {
+        self.try_retarget_kinetic(previous, next, expected, ActivityOrigin::Drag)
+    }
+
+    fn try_retarget_kinetic(
+        &mut self,
+        previous: &crate::MetricAttachment,
+        next: &crate::MetricAttachment,
+        expected: OwnedDrive,
+        origin: ActivityOrigin,
+    ) -> Option<OwnedDrive> {
         let replacement = next.controller();
-        if self.origin != ActivityOrigin::Animation
+        let driven = origin == ActivityOrigin::Animation;
+        if self.origin != origin
             || &self.controller != previous.controller()
             || &self.controller == replacement
         {
@@ -795,7 +818,8 @@ impl OwnedActivity {
             let mut old = self.controller.state.borrow_mut();
             let mut new = replacement.state.borrow_mut();
             if !old.activity_active
-                || !old.activity_is_driven
+                || old.activity_is_driven != driven
+                || (!driven && (old.pending_settle || old.pending_ballistic.is_some()))
                 || old.activity_generation != self.generation
                 || old.metric_attachment.is_none_or(|live| live.id != previous.id())
                 || old.offset != expected.offset
@@ -819,7 +843,7 @@ impl OwnedActivity {
             old.activity_active = false;
             old.activity_is_driven = false;
             new.activity_active = true;
-            new.activity_is_driven = true;
+            new.activity_is_driven = driven;
             new.activity_has_drag_contact = false;
             new.activity_drag_blocks_children = false;
             new.activity_user_direction = std::mem::take(&mut old.activity_user_direction);

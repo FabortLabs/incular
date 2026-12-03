@@ -120,3 +120,23 @@ are rejected; the supported handoff creates no synthetic Metrics
 notification. This is the same-axis/physics, no-restoration case.
 The authored Flutter probe and 65 focused native checks passed.
 This adds no upstream registration.
+
+### A released in-range fling survives the controller swap
+
+The pinned probe releases a real touch fling under clamping physics,
+samples movement after pointer-up, swaps controllers, and then compares
+the remaining trajectory against an untouched control in the same
+engine. The same position is still scrolling after the swap. The next
+two samples, final offset and single Start/End bracket are identical
+to that engine's own control.
+
+Incular previously kept the offset at the instant of the swap but
+discarded the live ticker. The compatible single-child view now keeps
+the original released driver and transfers its activity token with
+the lease. Both live leases and the driver's last committed sample
+must still agree; a held contact or superseded sample cannot take this
+path. This check covers an in-range clamping fling with unchanged
+geometry, axis and physics. It does not assert equal Flutter and native
+simulation coefficients, or cover overscroll springs and nested
+drivers. The authored Flutter probe and 45 focused native tests passed.
+This adds no upstream registration.

@@ -2639,22 +2639,31 @@ impl WidgetTree {
         input: &mut InputState,
         previous: &incular_scroll::MetricAttachment,
         next: &incular_scroll::MetricAttachment,
+        preserve_released_fling: bool,
     ) {
-        let Some(driver) = input
-            .scroll_flings
-            .iter_mut()
-            .find(|driver| &driver.controller == previous.controller() && !driver.overscroll)
-        else {
-            return;
-        };
-        let expected = incular_scroll::OwnedDrive {
-            offset: driver.expected_offset,
-            revision: driver.expected_revision,
-        };
-        if let Some(committed) = driver.activity.try_retarget_drive(previous, next, expected) {
-            driver.controller = next.controller().clone();
-            driver.expected_offset = committed.offset;
-            driver.expected_revision = committed.revision;
+        for driver in &mut input.scroll_flings {
+            if &driver.controller != previous.controller() || driver.overscroll {
+                continue;
+            }
+            let expected = incular_scroll::OwnedDrive {
+                offset: driver.expected_offset,
+                revision: driver.expected_revision,
+            };
+            let transferred = driver.activity.try_retarget_drive(previous, next, expected)
+                .or_else(|| {
+                    // A plain in-range fling uses the same simulation as long
+                    // as viewport dimensions and physics have not changed.
+                    if !preserve_released_fling || driver.geometry.is_some() {
+                        return None;
+                    }
+                    driver.activity.try_retarget_released_fling(previous, next, expected)
+                });
+            if let Some(committed) = transferred {
+                driver.controller = next.controller().clone();
+                driver.expected_offset = committed.offset;
+                driver.expected_revision = committed.revision;
+                return;
+            }
         }
     }
 

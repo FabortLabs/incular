@@ -330,3 +330,71 @@ fn a_driven_transfer_rejects_stale_leases_and_keeps_one_notification_bracket() {
     assert!(activity.finish());
     assert_eq!(*new_events.borrow(), [ScrollNotificationType::End]);
 }
+
+#[test]
+fn a_released_fling_transfer_refuses_a_held_contact_or_stale_driver_sample() {
+    use incular_core::{Offset, PointerDeviceKind};
+    use incular_scroll::{MetricOwner, ScrollDragDetails, ScrollPhysics, ViewportMetricsUpdate};
+
+    let previous = ScrollController::new();
+    let next = ScrollController::new();
+    let old_lease = previous.try_attach(MetricOwner::of_tree(10)).unwrap();
+    let new_lease = next.try_attach(MetricOwner::of_tree(10)).unwrap();
+    for lease in [&old_lease, &new_lease] {
+        lease
+            .update_extents(ViewportMetricsUpdate::new(
+                500.,
+                100.,
+                ScrollPhysics::clamping(),
+            ))
+            .unwrap();
+    }
+    let (old_events, _old_listener) = event_log(&previous);
+    let (new_events, _new_listener) = event_log(&next);
+    let mut activity = previous.start_owned_drag_activity(ScrollDragDetails::Start {
+        source_time: None,
+        global_position: Offset::ZERO,
+        local_position: Offset::ZERO,
+        kind: Some(PointerDeviceKind::Touch),
+    });
+    let held = OwnedDrive {
+        offset: previous.offset(),
+        revision: previous.revision(),
+    };
+    assert!(
+        activity
+            .try_retarget_released_fling(&old_lease, &new_lease, held)
+            .is_none()
+    );
+    assert!(!next.is_scrolling());
+    activity.release_drag_contact();
+    let latest = activity.drive(30.).expect("the live released driver moved");
+    assert!(
+        activity
+            .try_retarget_released_fling(&old_lease, &new_lease, held)
+            .is_none()
+    );
+    assert!(activity.is_current());
+    assert!(!next.is_scrolling());
+
+    let transferred = activity
+        .try_retarget_released_fling(&old_lease, &new_lease, latest)
+        .unwrap();
+    assert_eq!(transferred.offset, 30.);
+    assert!(old_lease.release());
+    assert!(!previous.is_scrolling());
+    assert!(next.is_scrolling());
+    assert_eq!(activity.drive(35.).unwrap().offset, 65.);
+    assert!(activity.finish());
+    assert_eq!(
+        *old_events.borrow(),
+        [
+            ScrollNotificationType::Start,
+            ScrollNotificationType::Update
+        ]
+    );
+    assert_eq!(
+        *new_events.borrow(),
+        [ScrollNotificationType::Update, ScrollNotificationType::End]
+    );
+}
