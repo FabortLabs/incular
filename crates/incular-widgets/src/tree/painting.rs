@@ -502,7 +502,7 @@ impl WidgetTree {
     /// unresolved duplicate leader links in debug builds. Independent
     /// siblings still use the compositor's order-independent publication.
     pub fn try_paint(&mut self) -> Result<DisplayList, TreeError> {
-        let list = self.paint();
+        let (list, overlay_semantics) = self.paint_frame();
         if self.has_snapshot_platform_error() {
             return Err(TreeError::InvalidWidgetConfiguration {
                 widget: "SnapshotWidget",
@@ -515,6 +515,7 @@ impl WidgetTree {
         if self.compositor.has_duplicate_leader_link() {
             return Err(TreeError::DuplicateLeaderLink);
         }
+        overlay_semantics?;
         Ok(list)
     }
 
@@ -937,6 +938,10 @@ impl WidgetTree {
 
     #[must_use]
     pub fn paint(&mut self) -> DisplayList {
+        self.paint_frame().0
+    }
+
+    fn paint_frame(&mut self) -> (DisplayList, Result<(), TreeError>) {
         let phase_guard = self.guard_phase_root(FramePhase::Paint);
         self.flush_sliver_reclips();
         self.flush_custom_painter_repaints();
@@ -978,7 +983,16 @@ impl WidgetTree {
             self.lifted_scene = Some((scene, lifted.clone(), show_order));
             lifted
         };
-        self.paint_semantics_debugger_overlay(&mut output);
+        let overlay_semantics = if self.has_semantics_debugger() && self.has_pending_semantics_update() {
+            // Paint-time positioning must agree with the graph that the
+            // debugger will use to route the next pointer action.
+            self.try_update_semantics()
+        } else {
+            Ok(())
+        };
+        if overlay_semantics.is_ok() {
+            self.paint_semantics_debugger_overlay(&mut output);
+        }
         if !self.view_transitions.is_empty() {
             let size = self
                 .root
@@ -1005,7 +1019,7 @@ impl WidgetTree {
             }
         }
         self.pending_editable_scroll_reveals = reveals;
-        output
+        (output, overlay_semantics)
     }
     /// Repaints the shared paint region containing a non-painting proxy.
     /// Deduplicated at the boundary so two updates in one frame replay it

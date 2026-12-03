@@ -56,3 +56,15 @@ other five platforms retain both copies separated by a newline.
 A supplementary native control verifies the missing-direction warning
 and the annotation order for a mixed checkable node supporting long
 press, scroll, and decrease. The formatter is shared with the painter.
+
+## Outline and action target after a paint-only move
+
+An authored native control moves a 20 × 20 semantic Flow child from
+(10, 20) to (50, 20) in one frame. Previously the border stayed at the
+old location while the accessibility graph routed taps to the new one.
+The debugger now drains pending semantics after its child's paint and
+before drawing its outline. The returned display list uses the new
+bounds, the old center no longer fires, and the new center dispatches
+exactly one semantic Tap. No extra frame is needed. This extends the
+same-frame native accessibility behavior without claiming an additional
+Flutter registration.
