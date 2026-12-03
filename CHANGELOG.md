@@ -830,6 +830,9 @@ a version and date when publishing.
 - A LinearBorder now reserves a Container's logical start or end space
   on the same side it paints, including during a live RTL change.
 
+- Thick LinearBorder edges no longer panic when the box is shorter than
+  the combined top and bottom insets.
+
 - Shared source can construct an HtmlElementView on native targets.
   Mounting it reports a browser-only widget error without sending a
   platform view creation request.

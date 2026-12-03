@@ -51,3 +51,19 @@ side, never cover the opposite side, and keep the top edge at the
 same position. Child geometry and identity match the pin. The
 authored reference and 21 focused native tests passed; no new
 upstream registration is counted.
+
+## Very short boxes keep signed edge coordinates
+
+The authored pinned painter records each path before the next edge
+reuses its Path. A 30 px box with 8 px top and bottom edges has a
+signed remaining vertical span. At heights 10, 16 and 18, the
+start edge respectively fills y=-6…0, draws a zero-width hairline
+at y=0, and fills y=0…2. Its x bounds switch from 0…8 to 22…30
+in RTL. Top and bottom paths remain at their own exact coordinates.
+
+Native previously panicked at height 10 by putting a negative paint
+span into a layout Size. The painter now keeps signed vertices
+without relaxing layout constraints or clamping the Flutter path.
+The authored reference and 20 focused native paint, clip and morph
+checks passed. This is a path/command comparison, not raster output
+or additional upstream registration credit.

@@ -2847,21 +2847,23 @@ impl ShapeBorder for LinearBorder {
             bottom,
         } = self.dimensions(direction);
         let color = self.side.color;
-        let mut draw_edge = |edge: Rect| {
+        // Flutter keeps signed paint coordinates when the two horizontal
+        // insets exceed the box height. These are edge vertices, not layout
+        // sizes; a negative height reverses the filled contour.
+        let mut draw_edge = |[x, y, width, height]: [f32; 4]| {
             let mut builder = Path::builder();
-            let (x, y) = (edge.origin.x, edge.origin.y);
             builder.move_to(Offset::new(x, y));
-            if edge.size.width == 0.0 {
-                builder.line_to(Offset::new(x, y + edge.size.height));
+            if width == 0.0 {
+                builder.line_to(Offset::new(x, y + height));
                 canvas.stroke_path(Arc::new(builder.build()), color, hairline());
-            } else if edge.size.height == 0.0 {
-                builder.line_to(Offset::new(x + edge.size.width, y));
+            } else if height == 0.0 {
+                builder.line_to(Offset::new(x + width, y));
                 canvas.stroke_path(Arc::new(builder.build()), color, hairline());
             } else {
                 builder
-                    .line_to(Offset::new(x + edge.size.width, y))
-                    .line_to(Offset::new(x + edge.size.width, y + edge.size.height))
-                    .line_to(Offset::new(x, y + edge.size.height))
+                    .line_to(Offset::new(x + width, y))
+                    .line_to(Offset::new(x + width, y + height))
+                    .line_to(Offset::new(x, y + height))
                     .close();
                 canvas.fill_path(
                     Arc::new(builder.build()),
@@ -2874,7 +2876,7 @@ impl ShapeBorder for LinearBorder {
         let vertical = |edge: LinearBorderEdge, x: f32, width: f32| {
             let height = inset_height * edge.size;
             let y = (inset_height - height) * ((edge.alignment + 1.0) / 2.0);
-            Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+            [x, y, width, height]
         };
         let horizontal = |edge: LinearBorderEdge, y: f32, height: f32| {
             let width = rect.size.width * edge.size;
@@ -2884,7 +2886,7 @@ impl ShapeBorder for LinearBorder {
             } else {
                 start_x
             };
-            Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+            [x, y, width, height]
         };
         let left_edge = (rect.origin.x, left);
         let right_edge = (rect.origin.x + rect.size.width - right, right);
