@@ -546,3 +546,49 @@ fn a_source_color_filter_preserves_rotated_image_geometric_coverage() {
         assert!((f32::from(faded[3]) - expected).abs() <= 1., "pixel {index}");
     }
 }
+
+#[test]
+fn repeated_transparent_source_replaces_only_inside_its_clipped_footprint() {
+    use incular_core::Color;
+    use incular_image::ImageHandle;
+    use incular_rendering::BlendMode;
+    use incular_widgets::{
+        Center, ColoredBox, Directionality, ImageRepeat, RawImage, SizedBox, Stack, StackFit,
+        TextDirection,
+    };
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let source = ImageHandle::from_rgba8(10, 10, vec![0; 400]).unwrap();
+    for flip in [false, true] {
+        let raw = RawImage::new()
+            .image(source.clone())
+            .width(40.)
+            .height(20.)
+            .match_text_direction(flip)
+            .repeat(ImageRepeat::RepeatX)
+            .blend_mode(BlendMode::Src);
+        let scene = RepaintBoundary::new(Directionality::new(
+            TextDirection::Rtl,
+            Stack::new([
+                Widget::from(ColoredBox::new(
+                    Color::rgba(255, 0, 0, 255),
+                    SizedBox::expand(),
+                )),
+                Widget::from(Center::new(raw)),
+            ])
+            .fit(StackFit::Expand),
+        ));
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(scene.into()).unwrap();
+        let frame = capture(&mut renderer, &mut tree, boundary);
+        for y in 0..600 {
+            for x in 0..800 {
+                let inside = (380..420).contains(&x) && (295..305).contains(&y);
+                let at = (y * 800 + x) * 4;
+                let expect = if inside { [0; 4] } else { [255, 0, 0, 255] };
+                assert_eq!(&frame[at..at + 4], &expect, "({x},{y}), flip={flip}");
+            }
+        }
+    }
+}

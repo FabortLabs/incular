@@ -227,3 +227,11 @@ replacement effects from receiving the extra 5px on either side.
 The RawImage paint-options suite verifies the exact bounds for
 RepeatX, RepeatY, both, and no repeat. All 55 focused paint and layout
 checks passed.
+
+The authored replacement probe then checked actual raster output on
+both engines. On a red background, an all-transparent repeated source
+with destination mode Src must clear exactly the 40×10 fitted strip,
+not the rest of its 40×20 box or the surrounding red pixels. Pinned
+Flutter and Vulkan/wgpu match this footprint in both normal and
+mirrored directions. The comparison checks every pixel of each frame;
+it does not add an upstream registration.
