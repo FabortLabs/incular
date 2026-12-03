@@ -112,9 +112,15 @@ a loopback HTTP port before orderly exit. This checks actual serving,
 not a mock device-selection line, and does not claim the browser
 debug extension was connected.
 
-The native browser fixture separately confirms HTTP 200 for both the
-custom entrypoint and the generated WASM before opening Chromium. This
-is partial: Incular has no corresponding server-only startup option.
+Incular's production server starts programmatically from a prepared
+preview bundle and verifies actual entrypoint, module, and WASM
+responses without launching a browser. The compiled-host test also
+checks the exact custom HTML and WASM bytes before opening Chromium.
+The unchanged pinned server-only original was rerun and exited with
+code 0. The registration is a paired difference: Flutter builds and
+starts its HTTP server through `--web-server`; Incular serves already
+prepared output and has no equivalent automatic build command or log.
+Neither path claims a connected debugger in server-only mode.
 
 The pinned machine-mode Web Server integration (:131 in
 `widget_preview_machine_test.dart`) also passed. It received the
