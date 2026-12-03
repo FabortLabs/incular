@@ -124,3 +124,17 @@ Incular previously omitted the merged explicit Focus action. It now
 uses the existing live bound-handler path without promoting implicit
 focus from unrelated widgets. The pinned case and 25 focused native
 focus/merge checks passed; this adds no upstream registration credit.
+
+## Explicit reveal requests without a viewport
+
+The pinned authored fixture installs a real render object's explicit
+show-on-screen handler and sends the reveal action to the merged ancestor.
+Replacing that handler changes which callback runs without replacing
+the semantic node. Blocking it or removing the registration stops
+the callback. Neither case depends on a scrollable viewport.
+
+Native previously omitted the explicitly contributed reveal action
+when merging. The same visible, live bound-handler route now handles
+it. This does not create an implicit scroll target where none exists.
+The pinned case and 26 focused native merge, action and focus cases
+passed. This authored probe does not change upstream coverage.

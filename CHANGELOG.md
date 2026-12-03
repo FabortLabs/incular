@@ -851,8 +851,8 @@ a version and date when publishing.
 
 ### Fixed
 
-- MergeSemantics forwards explicit keyboard focus requests and keeps
-  screen-reader focus gain and loss separate from keyboard focus.
+- MergeSemantics forwards explicit keyboard focus and reveal requests,
+  while keeping screen-reader focus notifications separate.
 
 - `Text.rich` and raw `RichText` keep distinct widget identity. Swapping
   them replaces local inline child state but preserves global keys.

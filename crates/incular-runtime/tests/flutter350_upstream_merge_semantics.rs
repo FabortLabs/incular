@@ -548,3 +548,53 @@ fn merged_explicit_input_focus_reaches_the_live_callback_unless_blocked() {
     }
     assert_eq!(*calls.borrow(), [1, 2]);
 }
+
+#[test]
+fn merged_explicit_show_on_screen_does_not_require_a_viewport() {
+    use incular_widgets::SizedBox;
+    use std::cell::RefCell;
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let scene = |version, blocked, present| {
+        let mut control = Semantics::new(SizedBox::from_size(Size::new(25., 20.)))
+            .label("custom reveal")
+            .block_user_actions(blocked);
+        if present {
+            let called = calls.clone();
+            control = control.on_show_on_screen(move || called.borrow_mut().push(version));
+        }
+        let label = Semantics::new(SizedBox::from_size(Size::new(25., 20.))).label("group");
+        directional(MergeSemantics::new(Row::new([
+            Widget::from(label),
+            Widget::from(control),
+        ])))
+    };
+    let mut runtime = Runtime::new(scene(1, false, true)).unwrap();
+    frame(&mut runtime);
+    let id = runtime.tree().semantics().root().unwrap();
+    let root = runtime.tree().root().unwrap();
+    for (version, blocked, present) in [
+        (1, false, true),
+        (2, false, true),
+        (3, true, true),
+        (4, false, false),
+    ] {
+        if version > 1 {
+            runtime
+                .schedule_update(root, scene(version, blocked, present))
+                .unwrap();
+            frame(&mut runtime);
+        }
+        let node = runtime.tree().semantics().node(id).unwrap();
+        assert_eq!(node.label.as_deref(), Some("group\ncustom reveal"));
+        assert_eq!(
+            node.actions.contains(&SemanticAction::ShowOnScreen.kind()),
+            present && !blocked,
+        );
+        assert_eq!(
+            runtime.dispatch_semantic_action(id, SemanticAction::ShowOnScreen),
+            present && !blocked
+        );
+    }
+    assert_eq!(*calls.borrow(), [1, 2]);
+}
