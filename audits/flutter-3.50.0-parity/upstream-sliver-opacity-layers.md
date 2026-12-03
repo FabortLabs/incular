@@ -71,3 +71,14 @@ at 150 and left a 50-pixel gap. The wrapper now forwards the measured
 extent without modifying group flex or alpha. Both pinned orientations
 and 27 focused native checks passed. This authored comparison adds
 no original registration credit.
+
+## A fade preserves the list collection size in accessibility
+
+The pinned static- and animated-opacity probes both publish one
+12-item scroll collection and preserve the first rendered row's
+index 0. Native kept the row's index but lost its known collection
+size with the implicit fade. The wrapper now forwards its delegate's
+count; the same mounted row reports index 0 and size 12 through either
+opacity path. Both pinned controls and 17 focused native checks
+passed. This verifies the semantic graph, not a physical screen
+reader's spoken wording, and adds no original registration credit.

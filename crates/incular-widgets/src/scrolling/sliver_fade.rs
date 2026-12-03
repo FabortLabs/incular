@@ -286,6 +286,10 @@ impl RenderSliver for AnimatedOpacityRenderSliver {
         self.inner.borrow_mut().set_child_extent(child, extent)
     }
 
+    fn child_count(&self) -> Option<usize> {
+        self.inner.borrow().child_count()
+    }
+
     fn reported_cross_axis_extent(&self) -> Option<f32> {
         self.inner.borrow().reported_cross_axis_extent()
     }

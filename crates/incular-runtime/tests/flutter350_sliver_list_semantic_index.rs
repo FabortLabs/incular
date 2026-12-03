@@ -56,3 +56,38 @@ fn builder_semantic_index_offset_applies_to_all_three_mounted_tiles() {
         assert_eq!(tree.element_bounds(child).unwrap().origin.y, y);
     }
 }
+
+#[test]
+fn an_animated_sliver_fade_keeps_the_list_item_count_in_accessibility() {
+    use std::time::Duration;
+
+    use incular_widgets::{SliverAnimatedOpacity, SliverFixedExtentList, SliverOpacity};
+
+    for animated in [false, true] {
+        let list = SliverFixedExtentList::new(12, 40., |index| Text::new(format!("Entry {index}")));
+        let sliver: Box<dyn Sliver> = if animated {
+            Box::new(SliverAnimatedOpacity::new(
+                0.5,
+                Duration::from_millis(120),
+                list,
+            ))
+        } else {
+            Box::new(SliverOpacity::new(0.5, list))
+        };
+        let viewport = CustomScrollView::new([sliver]).semantic_child_count(12);
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, viewport).into()).unwrap();
+        runtime
+            .run_frame(Constraints::tight(Size::new(300., 120.)))
+            .unwrap();
+        let tree = runtime.tree();
+        let first = tree
+            .semantics()
+            .iter()
+            .find(|(_, node)| node.label.as_deref() == Some("Entry 0"))
+            .unwrap()
+            .1;
+        assert_eq!(first.state.item_index, Some(0), "animated={animated}");
+        assert_eq!(first.state.set_size, Some(12), "animated={animated}");
+    }
+}
