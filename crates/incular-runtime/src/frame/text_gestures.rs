@@ -360,65 +360,71 @@ impl Runtime {
             .selectable_text_editing_value(label)
             .is_some_and(|(text, _, _)| !text.is_empty())
             || self.tree.selectable_keyboard_region(label) == Some(label);
+        let platform = self.text_target_platform;
+        let geometry = incular_widgets::SelectionGeometry {
+            status: if can_copy {
+                incular_widgets::SelectionStatus::Uncollapsed
+            } else {
+                incular_widgets::SelectionStatus::None
+            },
+            has_content: can_select_all,
+            ..Default::default()
+        };
         let dispatcher = self.dispatcher();
-        let android_share = can_copy
-            && !cfg!(target_arch = "wasm32")
-            && self.text_target_platform == TargetPlatform::Android;
-        let mut items = Vec::with_capacity(if android_share { 3 } else { 2 });
-        if can_copy {
+        let copy = {
             let dispatcher = dispatcher.clone();
-            items.push(ContextMenuButtonItem::new(
-                ContextMenuButtonType::Copy,
-                move || {
-                    dispatcher.dispatch(move |runtime: &mut Runtime| {
-                        if let Some(text) = runtime.tree.selectable_text_selected_text(label)
-                            && !text.is_empty()
+            move || {
+                dispatcher.dispatch(move |runtime: &mut Runtime| {
+                    if let Some(text) = runtime.tree.selectable_text_selected_text(label)
+                        && !text.is_empty()
+                    {
+                        runtime.clipboard.set_text(text);
+                        // Flutter's Android and Fuchsia toolbar Copy
+                        // clears the region; the keyboard Copy does not.
+                        if runtime.text_shortcut_platform == TextShortcutPlatform::Android
+                            && let Some(region) = runtime.tree.selectable_text_region(label)
                         {
-                            runtime.clipboard.set_text(text);
-                            // Flutter's Android and Fuchsia toolbar Copy
-                            // clears the region; the keyboard Copy does not.
-                            if runtime.text_shortcut_platform == TextShortcutPlatform::Android
-                                && let Some(region) = runtime.tree.selectable_text_region(label)
-                            {
-                                runtime.clear_selectable_region_selection(region);
-                                runtime.notify_selectable_region_completed(label);
-                            }
+                            runtime.clear_selectable_region_selection(region);
+                            runtime.notify_selectable_region_completed(label);
                         }
-                        runtime.frame_requested = true;
-                    });
-                },
-            ));
-        }
-        if android_share {
+                    }
+                    runtime.frame_requested = true;
+                });
+            }
+        };
+        let share = {
             let dispatcher = dispatcher.clone();
-            let kind = ContextMenuButtonType::Share;
-            items.push(
-                ContextMenuButtonItem::new(kind, move || {
-                    dispatcher.dispatch(move |runtime: &mut Runtime| {
-                        runtime.share_selectable_region(label);
-                    });
-                })
-                .label(self.adaptive_text_menu_label(label, kind)),
-            );
-        }
-        if can_select_all {
-            items.push(ContextMenuButtonItem::new(
-                ContextMenuButtonType::SelectAll,
-                move || {
-                    dispatcher.dispatch(move |runtime: &mut Runtime| {
-                        if runtime.select_all_in_selectable_region(label)
-                            && !runtime.is_desktop_text_platform()
-                        {
-                            // Mobile retains the toolbar after Select All;
-                            // the desktop action leaves it dismissed.
-                            runtime.set_focus(Some(label));
-                            runtime.show_selectable_region_handles(label);
-                            runtime.show_selectable_touch_menu(label, position);
-                        }
-                        runtime.frame_requested = true;
-                    });
-                },
-            ));
+            move || {
+                dispatcher.dispatch(move |runtime: &mut Runtime| {
+                    runtime.share_selectable_region(label);
+                });
+            }
+        };
+        let mut items = incular_widgets::SelectableRegion::get_selectable_button_items(
+            &geometry,
+            platform,
+            copy,
+            move || {
+                dispatcher.dispatch(move |runtime: &mut Runtime| {
+                    if runtime.select_all_in_selectable_region(label)
+                        && !runtime.is_desktop_text_platform()
+                    {
+                        // Mobile retains the toolbar after Select All;
+                        // the desktop action leaves it dismissed.
+                        runtime.set_focus(Some(label));
+                        runtime.show_selectable_region_handles(label);
+                        runtime.show_selectable_touch_menu(label, position);
+                    }
+                    runtime.frame_requested = true;
+                });
+            },
+            Some(share),
+        );
+        if let Some(share) = items
+            .iter_mut()
+            .find(|item| item.button_type() == ContextMenuButtonType::Share)
+        {
+            share.label = Some(self.adaptive_text_menu_label(label, ContextMenuButtonType::Share));
         }
         if !self.process_text_actions.is_empty()
             && !cfg!(target_arch = "wasm32")

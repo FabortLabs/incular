@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `SelectableRegion::get_selectable_button_items` exposes the default
+  unstyled actions for custom selection toolbars.
+
 - Two-dimensional scroll views expose independent horizontal and vertical
   accessibility actions. Apps can opt out without hiding cell content.
 

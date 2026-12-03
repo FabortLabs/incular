@@ -23,3 +23,18 @@ selecting Android by shortcut family: sharing remains Android-only.
 All six Flutter variants and 39 focused Rust context-menu and mounted
 selection/handle tests passed. These are framework target-policy checks,
 not physical-device or native share-sheet execution.
+
+## Reusing the default actions in an unstyled toolbar
+
+The authored `selectable_toolbar_items_test.dart` exercises Flutter's
+public helper with no content, content without a selection, a caret,
+and a selected range, with and without a Share callback. No action
+runs while the model is built; pressing the resulting buttons runs
+only the listed callbacks, in their listed order. Six pinned variants
+passed.
+
+Incular exposes the same helper, with an explicit target-platform
+argument. The real mounted toolbar uses it too, not a second ordering
+implementation, and retains its native callback behavior. All 40
+focused Rust helper, menu and selection checks passed. This authored
+probe does not add upstream registration credit.

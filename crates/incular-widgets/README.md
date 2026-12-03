@@ -240,6 +240,9 @@ including wrapped, mixed-font, and bidirectional text; selection changes only
 repaint the highlight and never reshape or rerasterize glyphs. Keep the
 optional `SelectionAreaController` when application code needs the copied
 selection.
+Custom toolbars can call `SelectableRegion::get_selectable_button_items`
+with their selection geometry, target platform, and callbacks to reuse
+the mounted toolbar's action order. Pass `None::<fn()>` to omit Share.
 
 Low-level paragraph selection commands can target one inline text fragment.
 `SelectionEvent::SelectParagraph` selects the logical paragraph at the

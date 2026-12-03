@@ -596,6 +596,43 @@ impl SelectableRegion {
         }
     }
 
+    /// Creates the default, unstyled selection buttons for a target platform.
+    /// A range offers Copy; content offers Select All even without a range.
+    /// Native Android inserts Share between them when a callback is supplied.
+    #[must_use]
+    pub fn get_selectable_button_items(
+        selection: &crate::SelectionGeometry,
+        platform: incular_config::TargetPlatform,
+        on_copy: impl Fn() + 'static,
+        on_select_all: impl Fn() + 'static,
+        on_share: Option<impl Fn() + 'static>,
+    ) -> Vec<crate::ContextMenuButtonItem> {
+        use crate::{ContextMenuButtonItem, ContextMenuButtonKind as Kind, SelectionStatus};
+        let has_range = selection.status == SelectionStatus::Uncollapsed;
+        let share = if has_range
+            && !cfg!(target_arch = "wasm32")
+            && platform == incular_config::TargetPlatform::Android
+        {
+            on_share
+        } else {
+            None
+        };
+        let count = usize::from(has_range)
+            + usize::from(selection.has_content)
+            + usize::from(share.is_some());
+        let mut items = Vec::with_capacity(count);
+        if has_range {
+            items.push(ContextMenuButtonItem::new(Kind::Copy, on_copy));
+        }
+        if let Some(on_share) = share {
+            items.push(ContextMenuButtonItem::new(Kind::Share, on_share));
+        }
+        if selection.has_content {
+            items.push(ContextMenuButtonItem::new(Kind::SelectAll, on_select_all));
+        }
+        items
+    }
+
     /// Associates a focus node with the region itself, so keyboard selection
     /// works without first clicking an individual paragraph.
     #[must_use]
