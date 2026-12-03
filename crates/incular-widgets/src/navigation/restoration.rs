@@ -329,6 +329,7 @@ impl From<RootRestorationScope> for Widget {
                         state.first_frame.take();
                         root.zip(key.as_ref())
                             .map(|(root, key)| root.child(key.clone()))
+                            .inspect(CoreRestorationScope::remember_scope)
                     }
                 };
                 state.has_presented_child.set(true);

@@ -452,3 +452,90 @@ fn child_values_return_removed_data_and_serialize_null_without_affecting_the_roo
         Some(json!(true))
     );
 }
+
+#[test]
+fn a_mounted_root_persists_its_empty_scope_only_after_choosing_a_backend() {
+    use incular_core::ValueNotifier;
+    use incular_widgets::{
+        Builder, Directionality, RootRestorationScope, RootRestorationState, Text, TextDirection,
+        UnmanagedRestorationScope, current_restoration_scope,
+    };
+
+    for (inside_parent, pending) in [(true, false), (false, false), (false, true)] {
+        let mut parent = Fixture::new();
+        let mut fallback = Fixture::new();
+        let source = ValueNotifier::new(if pending {
+            RootRestorationState::Pending
+        } else {
+            RootRestorationState::Ready(Some(fallback.root.clone()))
+        });
+        let locations = Rc::new(RefCell::new(Vec::new()));
+        let mut view = Application::new({
+            let ambient = parent.root.child(key("enclosing"));
+            let source = source.clone();
+            let locations = locations.clone();
+            move |_| {
+                let observed = locations.clone();
+                let child = Builder::new(move |context| {
+                    observed.borrow_mut().push(
+                        current_restoration_scope(context)
+                            .unwrap()
+                            .path()
+                            .iter()
+                            .map(|key| key.as_str().to_owned())
+                            .collect::<Vec<_>>(),
+                    );
+                    Text::new("Hello").into()
+                });
+                let root = RootRestorationScope::new("root-child", child)
+                    .root_state(source.clone());
+                let root: Widget = if inside_parent {
+                    UnmanagedRestorationScope::with_scope(ambient.clone(), root).into()
+                } else {
+                    root.into()
+                };
+                Directionality::new(TextDirection::Ltr, root).into()
+            }
+        })
+        .unwrap();
+        let constraints = Constraints::tight(Size::new(100., 100.));
+        let window = view.primary_window();
+        let initial = view.run_window_frame_at(window, constraints, Instant::now()).unwrap();
+        assert_eq!(initial.is_none(), pending);
+        assert_eq!(source.has_listeners(), !inside_parent);
+        if pending {
+            assert!(locations.borrow().is_empty());
+            assert!(!fallback.saved_scope("application/root-child"));
+            assert!(source.set_value(RootRestorationState::Ready(Some(fallback.root.clone()))));
+            assert!(
+                view.run_window_frame_at(window, constraints, Instant::now())
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert_eq!(
+            locations.borrow().first().map(|path| path.join("/")).as_deref(),
+            Some(if inside_parent {
+                "application/enclosing/root-child"
+            } else {
+                "application/root-child"
+            })
+        );
+
+        for fixture in [&mut parent, &mut fallback] {
+            fixture.handle.flush();
+            fixture.drain_save();
+        }
+        assert_eq!(parent.saved_scope("application/enclosing/root-child"), inside_parent);
+        assert_eq!(fallback.saved_scope("application/root-child"), !inside_parent);
+        let store = if inside_parent { &parent } else { &fallback };
+        assert_eq!(store.document()["state"], json!({"application/child1/foo": 22}));
+        let saves = store.handle.diagnostics().save_requests;
+        assert!(
+            view.run_window_frame_at(window, constraints, Instant::now())
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(store.handle.diagnostics().save_requests, saves);
+    }
+}

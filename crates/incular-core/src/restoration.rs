@@ -112,6 +112,10 @@ pub trait RestorationBackend {
     /// Removes a value at the fully-qualified path.
     fn remove_value(&self, path: &[RestorationKey]);
 
+    /// Records the namespace of a mounted scope even when it stores no
+    /// values. A value-only backend may leave this unimplemented.
+    fn remember_scope(&self, _path: &[RestorationKey]) {}
+
     /// Removes stored descendant values under this fully-qualified scope.
     /// Backends without subtree support may leave this unimplemented.
     fn remove_scope(&self, _path: &[RestorationKey]) -> usize {
@@ -251,6 +255,13 @@ impl RestorationScope {
     /// persistence policy determines when an asynchronous disk save occurs.
     pub fn set_json(&self, key: &RestorationKey, value: Value) {
         self.backend.write_value(&self.value_path(key), value);
+    }
+
+    /// Ensures a mounted namespace can survive serialization without a
+    /// placeholder value. This does not acquire exclusive ownership.
+    #[doc(hidden)]
+    pub fn remember_scope(&self) {
+        self.backend.remember_scope(&self.path);
     }
 
     /// Clears all stored values rooted in this scope and leaves siblings intact.

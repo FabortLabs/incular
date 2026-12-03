@@ -565,7 +565,7 @@ impl RestorationHandle {
     /// guard releases ownership, not the persisted bucket.
     pub fn claim_scope(&self, scope: &RestorationScope) -> Result<ClaimedRestorationScope, String> {
         let lease = self.manager.acquire_scope(scope.path())?;
-        self.manager.remember_claimed_scope(&lease.path);
+        self.manager.remember_encoded_scope(&lease.path);
         Ok(ClaimedRestorationScope { _lease: lease })
     }
 
@@ -856,7 +856,7 @@ impl RestorationManager {
         })
     }
 
-    fn remember_claimed_scope(&self, path: &str) {
+    fn remember_encoded_scope(&self, path: &str) {
         if path.is_empty() {
             return;
         }
@@ -1854,6 +1854,10 @@ impl RestorationBackend for RestorationManager {
 
     fn remove_value(&self, path: &[RestorationKey]) {
         let _ = self.take(path);
+    }
+
+    fn remember_scope(&self, path: &[RestorationKey]) {
+        self.remember_encoded_scope(&encode_path(path));
     }
 
     fn remove_scope(&self, path: &[RestorationKey]) -> usize {
