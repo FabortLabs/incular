@@ -275,7 +275,7 @@ floating header's separate reveal-to-expand lifecycle.
 ## Shrink-wrap overscroll clips the translated content
 
 Both pinned Flutter cases at `rendering/viewport_test.dart:2423,2452`
-passed, including their visual checks. Incular's mounted
+passed. Incular's mounted
 `overscrolled_shrink_wrapping_viewport_never_clips_its_siblings` verifies
 the same input and geometry. A 100 px drag holds offset −100 through
 layout, the first tile moves from y=100 to y=200, and the retained scene
@@ -297,9 +297,8 @@ viewport geometry. Both compare all 2,880,000 pixels across six 800 ×
 both viewport heights. The two half-opacity blue siblings keep exact
 RGBA `(0, 88, 128, 255)` throughout. The bounced tiles stop on the last
 pixel before each clip boundary, with no extra border, clear strip or
-leak into the translucent sibling. Both focused probes passed. The two
-original registrations remain partial pending comparison of their text
-goldens; the additional solid-color captures add no registration credit.
+leak into the translucent sibling. Both focused probes passed. The
+additional solid-color captures add no registration credit.
 
 ## Floating persistent header expansion on reveal
 
@@ -397,8 +396,9 @@ glyph edge samples (all x < 84): 770 before and after the drag for each
 layout, 210 during the unbounded drag, and 280 during the constrained drag.
 The sibling rows and clip geometry are exact throughout.
 
-The opt-in native text comparison remains deliberately strict and currently
-fails with the unmodified font. It is not counted as two paired originals.
+The opt-in 1× comparison remains deliberately strict and currently fails
+with the unmodified font. The original registrations are paired using the
+separate 3× replay below, not from the authored 1× capture.
 See [the existing FlutterTest hinting diagnosis](upstream-editable-selection-paint.md#why-the-last-glyph-rows-differ).
 The reference dump, production glyph path, and fonts are not modified to
 make the test pass.
@@ -411,6 +411,27 @@ INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular-parity-h
   --test shrinkwrap_clip_pixels -- --test-threads=1 \
   --exact clipped_overscrolled_text_matches_the_pinned_flutter_frame
 ```
+
+### Compare the original 3× goldens
+
+The two unchanged `viewport_test.dart` tests emitted their original
+2400 × 1800 images using Flutter's local golden writer. The native test
+mounts the same natural-height text rows with the exact embedded
+FlutterTest face, verifies positions and rebound, and checks every pixel
+against the bands in those images. Of 8,640,000 pixels, 8,638,530 are
+exact. The 630 natural-layout and 840 constrained-layout differences
+are only the top device row of each glyph, and none affect the red panel,
+blue siblings, or exact clip edge. Both originals are **paired-mismatch**
+for the font hinting difference. No font or renderer workaround was applied.
+
+The focused native test passes only with the exact reference pixels or
+the recorded glyph-edge values at those coordinates. Set
+`INCULAR_TEST_REQUIRE_FLUTTER_FONT_HINTS=1` to make those known differences
+fail the test. Generate the reference images by copying the pinned
+`rendering/viewport_test.dart` unchanged into an isolated package with the
+audit probe `pubspec.yaml` and using the pinned `flutter test
+--update-goldens` on just the two named overscroll tests. This captures
+output; it does not update any files in the pinned checkout.
 
 ## Reversed, shrink-wrapped and centered ensureVisible
 
