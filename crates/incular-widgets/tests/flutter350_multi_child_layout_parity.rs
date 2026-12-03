@@ -564,3 +564,111 @@ fn invalid_slot_and_constraint_requests_leave_the_real_child_unmodified() {
         tree.verify_invariants().unwrap();
     }
 }
+
+struct RelayoutAfterError {
+    stage: Rc<std::cell::Cell<u8>>,
+    relayout: LayoutRelayout,
+}
+
+impl MultiChildLayoutDelegate for RelayoutAfterError {
+    fn relayout(&self) -> Option<LayoutRelayout> {
+        Some(self.relayout.clone())
+    }
+
+    fn get_size(&self, _: Constraints) -> Size {
+        PARENT
+    }
+
+    fn should_relayout(&self, _: &Self) -> bool {
+        false
+    }
+
+    fn perform_layout(&self, _: Size, ctx: &mut MultiChildLayoutContext<'_>) {
+        use incular_core::Offset;
+
+        match self.stage.get() {
+            0 => {
+                ctx.layout_child(0usize, Constraints::tight(Size::new(100., 40.)));
+                ctx.position_child(0usize, Offset::new(5., 7.));
+            }
+            1 => {
+                ctx.layout_child(0usize, Constraints::tight(Size::new(135., 55.)));
+                ctx.position_child(1usize, Offset::new(77., 93.));
+            }
+            2 => {
+                ctx.layout_child(0usize, Constraints::tight(Size::new(73., 42.)));
+                ctx.position_child(0usize, Offset::new(13., 19.));
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn a_corrected_relayout_recovers_the_same_child_after_a_real_layout_failure() {
+    use incular_core::{Color, Offset, Rect};
+    use incular_rendering::PaintCommand;
+
+    let stage = Rc::new(std::cell::Cell::new(0));
+    let signal = LayoutRelayout::default();
+    let child = Widget::from(LayoutId::new(
+        0usize,
+        Widget::box_(Size::new(1., 1.), Color::WHITE),
+    ))
+    .with_key("recovering child");
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Center::new(CustomMultiChildLayout::new(
+            RelayoutAfterError {
+                stage: stage.clone(),
+                relayout: signal.clone(),
+            },
+            [child],
+        ))
+        .into(),
+    )
+    .unwrap();
+    let constraints = Constraints::tight(VIEW);
+    tree.layout(constraints).unwrap();
+    let _ = tree.paint();
+    let child = tree.element_with_key(&"recovering child".into()).unwrap();
+    let render = tree.render_id(child).unwrap();
+    assert_eq!(
+        tree.element_bounds(child),
+        Some(Rect::from_origin_size(
+            Offset::new(305., 157.),
+            Size::new(100., 40.)
+        ))
+    );
+
+    stage.set(1);
+    signal.notify();
+    let error = std::panic::catch_unwind(AssertUnwindSafe(|| tree.layout(constraints)))
+        .expect_err("invalid position request must abort the layout pass");
+    assert!(
+        error
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains("MissingLayoutChild")
+    );
+
+    stage.set(2);
+    signal.notify();
+    tree.layout(constraints).unwrap();
+    assert_eq!(
+        tree.element_with_key(&"recovering child".into()),
+        Some(child)
+    );
+    assert_eq!(tree.render_id(child), Some(render));
+    assert_eq!(
+        tree.element_bounds(child),
+        Some(Rect::from_origin_size(
+            Offset::new(313., 169.),
+            Size::new(73., 42.)
+        ))
+    );
+    assert!(tree.paint().commands().iter().any(|command| matches!(
+        command, PaintCommand::Rect { rect, color } if rect.size == Size::new(73., 42.) && *color == Color::WHITE
+    )));
+    tree.verify_invariants().unwrap();
+}

@@ -105,3 +105,14 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/custom
 cargo test --locked --offline -j1 -p incular-widgets \
   --test flutter350_multi_child_layout_parity -- --test-threads=1
 ```
+
+## The frame after a failed layout
+
+An authored pinned probe measures and places a valid child, then aborts a
+real layout frame by trying to position missing ID 1. Notifying the same
+delegate after correcting its state resumes layout. Both backends keep
+the original child and render identity, then place the corrected 73 × 42
+box at (313, 169). The native child also records its actual white
+rectangle at the corrected size and retained-tree invariants pass.
+The error presentation differs; the authored check adds no upstream
+registration. The pinned case and 22 focused native tests passed.
