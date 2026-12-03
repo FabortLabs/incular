@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     future::Future,
     pin::pin,
     task::{Context, Poll, Waker},
@@ -19,6 +20,7 @@ type WireCall = (&'static str, MethodCall<MessageValue>);
 
 struct Messenger {
     calls: Vec<WireCall>,
+    installed: BTreeSet<i64>,
     allow_texture_layer_mode: bool,
     reply: Option<MessageValue>,
     missing: bool,
@@ -29,6 +31,7 @@ impl Default for Messenger {
     fn default() -> Self {
         Self {
             calls: Vec::new(),
+            installed: BTreeSet::new(),
             allow_texture_layer_mode: true,
             reply: None,
             missing: false,
@@ -60,8 +63,25 @@ impl FlutterPlatformMessenger for &mut Messenger {
     ) -> Result<Option<Vec<u8>>, Self::Error> {
         let call =
             StandardMethodCodec::decode_method_call(&payload.expect("create request")).unwrap();
-        assert_eq!(call.method, "create");
         let map = &call.arguments;
+        let Some(MessageValue::Int(id)) = get(map, "id") else {
+            panic!("missing ID")
+        };
+        match call.method.as_str() {
+            "offset" => assert!(
+                self.installed.contains(id),
+                "offset before creation or after disposal"
+            ),
+            "dispose" => assert!(self.installed.remove(id), "disposing an unknown view"),
+            "create" => {}
+            method => panic!("unexpected method {method}"),
+        }
+        if call.method != "create" {
+            self.calls.push((channel, call));
+            return Ok(Some(
+                StandardMethodCodec::encode_success_envelope(&MessageValue::Null).unwrap(),
+            ));
+        }
         if self.unregistered.is_some_and(|expected| {
             matches!(get(map, "viewType"), Some(MessageValue::String(view_type)) if view_type == expected)
         }) {
@@ -73,9 +93,6 @@ impl FlutterPlatformMessenger for &mut Messenger {
                 stacktrace: None,
             }).unwrap()));
         }
-        let Some(MessageValue::Int(id)) = get(map, "id") else {
-            panic!("missing ID")
-        };
         let hybrid = get(map, "hybrid") == Some(&MessageValue::Bool(true))
             || (!self.allow_texture_layer_mode
                 && get(map, "hybridFallback") == Some(&MessageValue::Bool(true)));
@@ -86,6 +103,9 @@ impl FlutterPlatformMessenger for &mut Messenger {
                 MessageValue::Int(1000 + id)
             }
         });
+        if !self.missing {
+            self.installed.insert(*id);
+        }
         self.calls.push((channel, call));
         Ok((!self.missing)
             .then(|| StandardMethodCodec::encode_success_envelope(&response).unwrap()))
@@ -369,4 +389,86 @@ fn rejected_factory_does_not_prevent_reusing_the_id_after_registration() {
         AndroidViewCreation::Texture(1001)
     );
     assert_eq!(host.calls.len(), 3);
+}
+
+#[test]
+fn offset_is_sent_only_after_successful_creation_and_for_actual_moves() {
+    use AndroidViewCreationMode::TextureOrVirtualDisplay;
+    let mut host = Messenger::default();
+    let id = PlatformViewId(7);
+    let other = PlatformViewId(8);
+    let mut view = FlutterAndroidViewCreation::new(&mut host);
+    let offset = Offset::new(10., 20.);
+    assert!(!run(view.set_offset(id, offset)).unwrap());
+    assert!(!run(view.dispose(id)).unwrap());
+    run(view.create(
+        TextureOrVirtualDisplay,
+        request(id.0, 100., 100., TextDirection::Ltr),
+    ))
+    .unwrap();
+    run(view.create(
+        TextureOrVirtualDisplay,
+        request(other.0, 100., 100., TextDirection::Ltr),
+    ))
+    .unwrap();
+    assert!(!run(view.set_offset(id, Offset::ZERO)).unwrap());
+    assert!(run(view.set_offset(id, offset)).unwrap());
+    assert!(!run(view.set_offset(id, offset)).unwrap());
+    assert!(run(view.set_offset(other, offset)).unwrap());
+    assert!(run(view.dispose(id)).unwrap());
+    assert!(!run(view.set_offset(id, Offset::new(9., 8.))).unwrap());
+    assert!(!run(view.dispose(id)).unwrap());
+    assert!(run(view.set_offset(other, Offset::ZERO)).unwrap());
+
+    assert_eq!(
+        host.calls
+            .iter()
+            .map(|(_, call)| call.method.as_str())
+            .collect::<Vec<_>>(),
+        ["create", "create", "offset", "offset", "dispose", "offset"]
+    );
+    for (index, id, left, top) in [(2, 7, 10., 20.), (3, 8, 10., 20.), (5, 8, 0., 0.)] {
+        let (channel, call) = &host.calls[index];
+        assert_eq!(*channel, "flutter/platform_views");
+        assert_eq!(
+            &call.arguments,
+            &MessageValue::Map(vec![
+                (MessageValue::String("id".into()), MessageValue::Int(id)),
+                (MessageValue::String("top".into()), MessageValue::Float(top)),
+                (
+                    MessageValue::String("left".into()),
+                    MessageValue::Float(left)
+                ),
+            ])
+        );
+    }
+    assert_eq!(
+        get(&host.calls[4].1.arguments, "hybrid"),
+        Some(&MessageValue::Bool(false))
+    );
+    assert_eq!(host.installed, BTreeSet::from([8]));
+}
+
+#[test]
+fn hybrid_view_disposal_uses_hybrid_flag_without_sending_an_offset() {
+    let mut host = Messenger::default();
+    let id = PlatformViewId(7);
+    let mut view = FlutterAndroidViewCreation::new(&mut host);
+    run(view.create(
+        AndroidViewCreationMode::Hybrid,
+        request(id.0, 100., 100., TextDirection::Ltr),
+    ))
+    .unwrap();
+    assert!(matches!(
+        run(view.set_offset(id, Offset::new(10., 20.))),
+        Err(AndroidViewCreationError::HybridOffset)
+    ));
+    assert!(run(view.dispose(id)).unwrap());
+    assert!(!run(view.dispose(id)).unwrap());
+    assert_eq!(host.calls.len(), 2);
+    assert_eq!(
+        get(&host.calls[1].1.arguments, "hybrid"),
+        Some(&MessageValue::Bool(true))
+    );
+    assert!(host.installed.is_empty());
 }

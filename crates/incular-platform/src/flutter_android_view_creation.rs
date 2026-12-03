@@ -3,6 +3,8 @@
 //! This adapter exchanges creation messages and records the host's result.
 //! It does not install an Android view or change Incular's WGPU renderer.
 
+use std::collections::BTreeMap;
+
 use incular_config::TextDirection;
 use incular_core::{Offset, Size};
 
@@ -57,7 +59,7 @@ pub struct AndroidViewCreateRequest<'a> {
     pub params: Option<&'a [u8]>,
 }
 
-/// A legacy Android platform view creation request could not complete.
+/// A legacy Android platform view request could not complete.
 #[derive(Debug, thiserror::Error)]
 pub enum AndroidViewCreationError<E> {
     /// A malformed wire message or a host platform exception.
@@ -78,14 +80,25 @@ pub enum AndroidViewCreationError<E> {
     /// The host offered a composition path outside the requested options.
     #[error("Android host did not return a supported creation result")]
     UnsupportedReply,
+    /// The host composes this view in its own hierarchy.
+    #[error("Android hybrid views do not support texture offsets")]
+    HybridOffset,
     /// The messenger rejected the call.
-    #[error("Android view creation transport failed: {0}")]
+    #[error("Android view transport failed: {0}")]
     Transport(E),
 }
 
-/// Creates Android views through a compatible embedder's legacy channel.
+#[derive(Clone, Copy)]
+struct ViewState {
+    composition: AndroidViewCreation,
+    last_offset: Offset,
+}
+
+/// Creates and manages Android view IDs through a compatible embedder's
+/// legacy channel. The caller must explicitly dispose any created view.
 pub struct FlutterAndroidViewCreation<M> {
     messenger: M,
+    created: BTreeMap<PlatformViewId, ViewState>,
 }
 
 impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
@@ -96,7 +109,10 @@ impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
     /// Android embedder implementing the Flutter-compatible channel.
     #[must_use]
     pub const fn new(messenger: M) -> Self {
-        Self { messenger }
+        Self {
+            messenger,
+            created: BTreeMap::new(),
+        }
     }
 
     /// Sends the creation packet and returns the composition decision from
@@ -111,8 +127,7 @@ impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
         mode: AndroidViewCreationMode,
         request: AndroidViewCreateRequest<'_>,
     ) -> Result<AndroidViewCreation, AndroidViewCreationError<M::Error>> {
-        let id = i64::try_from(request.id.0)
-            .map_err(|_| AndroidViewCreationError::IdOutOfRange(request.id.0))?;
+        let id = Self::wire_id(request.id)?;
         let direction = match request.direction {
             TextDirection::Ltr => 0,
             TextDirection::Rtl => 1,
@@ -153,10 +168,105 @@ impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
         if let Some(params) = request.params {
             args.push(("params", MessageValue::Bytes(params.to_vec())));
         }
+        let choice = self.invoke("create", args).await?;
+        let composition = match (mode, choice) {
+            (AndroidViewCreationMode::Hybrid, _)
+            | (AndroidViewCreationMode::TextureOrHybrid, MessageValue::Null) => {
+                AndroidViewCreation::Hybrid
+            }
+            (_, MessageValue::Int(id)) => AndroidViewCreation::Texture(id),
+            _ => return Err(AndroidViewCreationError::UnsupportedReply),
+        };
+        self.created.insert(
+            request.id,
+            ViewState {
+                composition,
+                last_offset: Offset::ZERO,
+            },
+        );
+        Ok(composition)
+    }
+
+    /// Moves a created texture view. Before creation, after disposal, or
+    /// when the offset is unchanged, returns false without sending a message.
+    /// Creation's optional position does not populate the post-creation
+    /// offset cache.
+    ///
+    /// # Errors
+    /// Reports hybrid composition, invalid coordinates, or transport failure.
+    pub async fn set_offset(
+        &mut self,
+        id: PlatformViewId,
+        offset: Offset,
+    ) -> Result<bool, AndroidViewCreationError<M::Error>> {
+        let Some(view) = self.created.get_mut(&id) else {
+            return Ok(false);
+        };
+        if view.composition.requires_view_composition() {
+            return Err(AndroidViewCreationError::HybridOffset);
+        }
+        if view.last_offset == offset {
+            return Ok(false);
+        }
+        if !offset.x.is_finite() || !offset.y.is_finite() {
+            return Err(AndroidViewCreationError::InvalidPosition);
+        }
+        // As in the original controller, record what was sent, not what
+        // the host might have rendered by the time its reply arrives.
+        view.last_offset = offset;
+        self.invoke(
+            "offset",
+            [
+                ("id", MessageValue::Int(Self::wire_id(id)?)),
+                ("top", MessageValue::Float(f64::from(offset.y))),
+                ("left", MessageValue::Float(f64::from(offset.x))),
+            ],
+        )
+        .await?;
+        Ok(true)
+    }
+
+    /// Releases a created view with the correct composition flag. A view
+    /// never installed through this adapter, or already disposed, sends no
+    /// message. A disposed ID no longer accepts offset updates.
+    ///
+    /// # Errors
+    /// Reports a transport or host failure while disposing a live view.
+    pub async fn dispose(
+        &mut self,
+        id: PlatformViewId,
+    ) -> Result<bool, AndroidViewCreationError<M::Error>> {
+        let Some(view) = self.created.remove(&id) else {
+            return Ok(false);
+        };
+        self.invoke(
+            "dispose",
+            [
+                ("id", MessageValue::Int(Self::wire_id(id)?)),
+                (
+                    "hybrid",
+                    MessageValue::Bool(view.composition.requires_view_composition()),
+                ),
+            ],
+        )
+        .await?;
+        Ok(true)
+    }
+
+    fn wire_id(id: PlatformViewId) -> Result<i64, AndroidViewCreationError<M::Error>> {
+        i64::try_from(id.0).map_err(|_| AndroidViewCreationError::IdOutOfRange(id.0))
+    }
+
+    async fn invoke(
+        &mut self,
+        method: &'static str,
+        fields: impl IntoIterator<Item = (&'static str, MessageValue)>,
+    ) -> Result<MessageValue, AndroidViewCreationError<M::Error>> {
         let message = StandardMethodCodec::encode_method_call(&MethodCall {
-            method: "create".into(),
+            method: method.into(),
             arguments: MessageValue::Map(
-                args.into_iter()
+                fields
+                    .into_iter()
                     .map(|(key, value)| (MessageValue::String(key.into()), value))
                     .collect(),
             ),
@@ -168,19 +278,11 @@ impl<M: FlutterPlatformMessenger> FlutterAndroidViewCreation<M> {
             .map_err(AndroidViewCreationError::Transport)?
             .ok_or_else(|| MissingPluginException {
                 message: Some(format!(
-                    "No implementation found for method create on channel {}",
-                    Self::CHANNEL
+                    "No implementation found for method {method} on channel {}",
+                    Self::CHANNEL,
                 )),
             })?;
-        let choice = StandardMethodCodec::decode_envelope(&reply)?;
-        match (mode, choice) {
-            (AndroidViewCreationMode::Hybrid, _)
-            | (AndroidViewCreationMode::TextureOrHybrid, MessageValue::Null) => {
-                Ok(AndroidViewCreation::Hybrid)
-            }
-            (_, MessageValue::Int(id)) => Ok(AndroidViewCreation::Texture(id)),
-            _ => Err(AndroidViewCreationError::UnsupportedReply),
-        }
+        Ok(StandardMethodCodec::decode_envelope(&reply)?)
     }
 
     /// Adapts a runtime-created request. A host selects its allowed mode;

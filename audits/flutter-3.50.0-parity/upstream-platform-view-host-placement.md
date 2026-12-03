@@ -13,10 +13,10 @@ host-command consumer, not a real mobile view compositor.
   instances acknowledge creation independently, even at zero size.
   Disposing the second leaves only the first installed and issues no
   redundant follow-up disposal. This does not test actual UIKit drawing.
-- :433 is partial. A layout-required native instance does not publish
-  a position when its zero-sized slot moves before creation. Its eventual
-  create includes the first real placement. The portable API has no
-  standalone imperative Android `setOffset` method.
+- :433 also pairs. A layout-required native instance does not publish
+  a position when its zero-sized slot moves before creation. The
+  separate legacy adapter now checks the exact imperative offset
+  transport for :421 and :433, described below.
 - The mounted commands for :52, :83 and :116 preserve geometry and
   direction, but the stock runtime host still does not provide Android
   texture or hybrid compositing. The opt-in Flutter-compatible binary
@@ -123,3 +123,16 @@ change the runtime's renderer.
 The motion-event diagnostic (:681) now pairs through the
 [Android motion packet formatter](upstream-android-view-motion-packets.md#pointer-and-motion-event-diagnostic-strings).
 This is separate from native view composition negotiation.
+
+
+## Imperative Android texture placement
+
+Pinned :421 and :433 both passed unchanged. A persistent native legacy
+adapter sends no offset before creation, then sends exactly
+`offset` for ID 7 at top 20 and left 10 after successful creation.
+An identical update does not send again. The test host rejects offset
+messages to an uninstalled ID and checks that creating and moving ID 8
+does not reset ID 7's offset cache. Closing ID 7 suppresses subsequent
+moves without affecting ID 8. Hybrid views reject texture offsets and
+dispose with the correct explicit flag. Twelve focused native transport
+tests passed. This compares the boundary, not real Android view painting.

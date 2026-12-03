@@ -6081,7 +6081,7 @@ packages/flutter/test/services/platform_views_test.dart	149	default view does no
 packages/flutter/test/services/platform_views_test.dart	160	default view does not use view composition in fallback mode	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	300	resize Android view	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	421	set Android view's offset if view is created	paired-match	upstream-platform-view-host-placement.md
-packages/flutter/test/services/platform_views_test.dart	433	doesn't set Android view's offset if view isn't created	partial-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	433	doesn't set Android view's offset if view isn't created	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	604	create iOS views	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	642	dispose iOS view	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/rendering/platform_view_test.dart	52	send semantics update if id is changed	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
