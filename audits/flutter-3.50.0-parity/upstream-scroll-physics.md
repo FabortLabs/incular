@@ -66,10 +66,10 @@ bouncing child; Incular optimizes out that replacement because the
 effective policy does not change.
 
 The native policies are flattened configuration values, so :43's
-custom subtype chain remains reference-only. :67 is partial: native
-composition keeps the fast bounce rate but doesn't expose ordered
-subtype chains. The old value composer treated bare clamping as a
-fallback; the [mixed precedence follow-up](#mixed-clamping-and-bouncing-precedence)
+custom subtype chain remains reference-only. The [five stock orders at
+:67](#stock-order-precedence) are paired as a typed interface difference.
+The old value composer treated bare clamping as a fallback; the
+[mixed precedence follow-up](#mixed-clamping-and-bouncing-precedence)
 compares and repairs that behavior.
 
 ## Custom hooks through policy wrappers
@@ -284,3 +284,33 @@ of teleporting; an outward sample reports the rejected movement.
 Both mounted outward traces now remain at 90 and report one End with
 no Update. The direct jump-style drive and the separate custom
 absolute-sample path retain their existing contracts.
+
+
+## Stock order precedence
+
+The unchanged :67 original and a companion behavior probe both passed.
+For its five stock `applyTo` orders, Flutter and native agree on the
+measurable result, not only on which policies were supplied:
+
+| Outermost policy | Accepts user input | Rejected part of crossing 200 px from 195 to 205 | Zero-speed release at 40 px | Implicit reveal |
+| --- | --- | --- | --- | --- |
+| Bouncing | no | 0 px | idle | yes |
+| Clamping | no | 5 px | idle | yes |
+| NeverScrollable | no | 0 px | settles to page zero | no |
+| AlwaysScrollable | yes | 0 px | settles to page zero | yes |
+| Page | no | 0 px | settles to page zero | no |
+
+All five block selection-edge scrolling. A composed fast bounce retains
+its 0.26 initial friction and 0.3 spring mass. Native compares the resolved
+value and supplies no ordered Dart subtype chain, so this is a paired
+interface difference.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/scroll_physics_test.dart 'ScrollPhysics subclasses applyTo()'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe \
+  scroll_physics_stock_order_test.dart
+cargo test --locked --offline -j1 -p incular-scroll \
+  --test flutter350_scroll_physics_composition --test flutter350_scroll_physics_page_precedence \
+  --test flutter350_scroll_physics_boundaries -- --test-threads=1
+```

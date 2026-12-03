@@ -301,3 +301,99 @@ fn changing_extents_does_not_correct_pixels_during_a_nonzero_activity_velocity()
         assert!(activity.finish());
     }
 }
+
+#[test]
+fn stock_parent_order_preserves_observable_gates_bounds_and_release() {
+    let bounce = ScrollPhysics::BOUNCING;
+    let clamp = ScrollPhysics::CLAMPING;
+    let never = ScrollPhysics::NEVER_SCROLLABLE;
+    let always = ScrollPhysics::ALWAYS_SCROLLABLE;
+    let page = ScrollPhysics::PAGE;
+    let inner = ScrollMetrics {
+        pixels: 40.,
+        max_scroll_extent: 200.,
+        ..position()
+    };
+    let edge = ScrollMetrics {
+        pixels: 195.,
+        ..inner
+    };
+    for (index, (physics, accepts, rejection, snaps, implicit)) in [
+        (
+            bounce.apply_to(clamp.apply_to(never.apply_to(always.apply_to(page)))),
+            false,
+            0.,
+            false,
+            true,
+        ),
+        (
+            clamp.apply_to(never.apply_to(always.apply_to(page.apply_to(bounce)))),
+            false,
+            5.,
+            false,
+            true,
+        ),
+        (
+            never.apply_to(always.apply_to(page.apply_to(bounce.apply_to(clamp)))),
+            false,
+            0.,
+            true,
+            false,
+        ),
+        (
+            always.apply_to(page.apply_to(bounce.apply_to(clamp.apply_to(never)))),
+            true,
+            0.,
+            true,
+            true,
+        ),
+        (
+            page.apply_to(bounce.apply_to(clamp.apply_to(never.apply_to(always)))),
+            false,
+            0.,
+            true,
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            physics.should_accept_user_offset(
+                inner.pixels,
+                inner.min_scroll_extent,
+                inner.max_scroll_extent
+            ),
+            accepts,
+            "acceptance in case {index}"
+        );
+        assert_eq!(
+            physics.apply_boundary_conditions(edge, 205.),
+            Ok(rejection),
+            "boundary in case {index}"
+        );
+        assert_eq!(
+            physics.allows_implicit_scrolling(),
+            implicit,
+            "implicit scrolling in case {index}"
+        );
+        assert!(
+            !physics.allows_selection_edge_scrolling(),
+            "selection scrolling in case {index}"
+        );
+        let settle = physics.release_for_metrics(inner, 0.);
+        if snaps {
+            let settle = settle.unwrap_or_else(|| panic!("missing page release in case {index}"));
+            assert_eq!(settle.x(0.), 40., "release starts at the current position");
+            assert!(settle.x(3.).abs() < 1e-5, "release settles on page zero");
+        } else {
+            assert!(settle.is_none(), "unexpected page release in case {index}");
+        }
+    }
+
+    let fast = ScrollPhysics::clamping()
+        .bouncing_with(ScrollDecelerationRate::Fast)
+        .apply_to(always);
+    assert_eq!(fast.friction_factor(0.), 0.26);
+    assert_eq!(fast.spring().mass, 0.3);
+}
