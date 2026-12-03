@@ -524,3 +524,25 @@ passed. The probe asserts sibling membership, not traversal
 order: in this fixture Flutter enumerated "after" first, while
 the native graph enumerated it last. No upstream registration
 credit was added for these authored comparisons.
+
+## Physical drags and the tagged header parent
+
+Both unchanged originals passed: `widgets/pinned_header_sliver_test.dart:250`
+and `widgets/sliver_resizing_header_test.dart:401`. An authored pinned
+Flutter trace and mounted Rust tests now also use actual touch input,
+not programmatic controller jumps. The 100px first child starts at
+y=0 and the header at y=100. Both headers reach y=0 after the first
+100px drag without being excluded from scrolling semantics. The
+second drag reaches offset 120 for the pinned header and 400 for
+the resizing header; both are then excluded. The resizing header
+keeps the exact 800×300 rectangle throughout, and the labeled node
+retains its identity on both implementations.
+
+The authored Flutter trace confirms that the two framework tags
+are on a separate semantic parent of the visible label. Incular
+attaches both tags directly to the projected header and moves it
+from the scrolling pane to the fixed outer pane only past the
+threshold. In either case the header stays visible and stops being
+part of scrolling content. The unchanged originals now have paired
+comparisons with that explicit structural difference. Both authored
+Flutter tests and all 23 selected native header and tag tests passed.
