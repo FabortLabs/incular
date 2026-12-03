@@ -27,7 +27,13 @@ fn paint(tree: &mut WidgetTree, size: Size) -> (Rect, Color, Option<Offset>) {
             }
             PaintCommand::Rect { rect, color } => {
                 assert!(
-                    background.replace((*rect, *color)).is_none(),
+                    background
+                        .replace((
+                            *rect,
+                            *color,
+                            transforms.last().unwrap().transform_point(Offset::ZERO)
+                        ))
+                        .is_none(),
                     "only one background"
                 );
             }
@@ -37,8 +43,12 @@ fn paint(tree: &mut WidgetTree, size: Size) -> (Rect, Color, Option<Offset>) {
             _ => {}
         }
     }
-    let (rect, color) = background.expect("painted error backdrop");
-    (rect, color, first_glyph)
+    let (rect, color, backdrop_origin) = background.expect("painted error backdrop");
+    (
+        rect,
+        color,
+        first_glyph.map(|origin| origin - backdrop_origin),
+    )
 }
 
 #[test]
@@ -90,4 +100,72 @@ fn changing_a_mounted_error_style_repaints_and_empty_messages_only_fill() {
     tree.layout(Constraints::at_most(f32::INFINITY, f32::INFINITY))
         .unwrap();
     assert_eq!(tree.root_layout_size(), Some(Size::new(100_000., 100_000.)));
+}
+
+#[cfg(panic = "unwind")]
+#[test]
+fn automatic_build_fallback_relayouts_in_place_and_reports_only_real_builds() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use incular_core::FlutterError;
+    use incular_widgets::{Builder, Center, SizedBox};
+
+    let message = "pillow";
+    let broken = Widget::from(Builder::new(move |_| panic!("{message}")));
+    let scene = |width, height, key| {
+        let box_widget = Widget::from(SizedBox::from_dimensions(
+            width,
+            height,
+            Some(broken.clone()),
+        ));
+        let sized = if key {
+            box_widget.with_key("replace error subtree")
+        } else {
+            box_widget
+        };
+        Center::new(sized).into()
+    };
+    let mut calibration = WidgetTree::new();
+    calibration
+        .mount(ErrorWidget::with_message(message).into())
+        .unwrap();
+    let glyph_origin = paint(&mut calibration, Size::new(100., 100.)).2.unwrap();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            let mut tree = WidgetTree::new();
+            let root = tree.mount(scene(Some(100.), None, false)).unwrap();
+            let outer = Size::new(800., 600.);
+            let (rect, color, glyph) = paint(&mut tree, outer);
+            assert_eq!(
+                rect,
+                Rect::from_origin_size(Offset::ZERO, Size::new(100., 600.))
+            );
+            assert_eq!(color, default_background());
+            assert_eq!(glyph, Some(glyph_origin + Offset::new(0., 96.)));
+            assert_eq!(reports.borrow().as_slice(), ["pillow"]);
+
+            for key in [false, true] {
+                tree.update(root, scene(None, Some(100.), key)).unwrap();
+                let (rect, color, glyph) = paint(&mut tree, outer);
+                assert_eq!(
+                    rect,
+                    Rect::from_origin_size(Offset::ZERO, Size::new(800., 100.))
+                );
+                assert_eq!(color, default_background());
+                assert_eq!(glyph, Some(glyph_origin + Offset::new(64., 0.)));
+                assert_eq!(reports.borrow().len(), if key { 2 } else { 1 });
+            }
+            let _ = paint(&mut tree, outer);
+            assert_eq!(reports.borrow().as_slice(), ["pillow", "pillow"]);
+        },
+    );
 }

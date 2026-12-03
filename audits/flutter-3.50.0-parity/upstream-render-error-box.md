@@ -13,10 +13,8 @@ flush; 329 applies the inset. A mounted per-widget override changes
 minimum width and background on the next paint. An empty message paints
 only the backdrop, and an unbounded layout has a finite 100,000 px limit.
 
-This is partial. It covers the error widget's actual paint and options,
-not Flutter's automatic replacement after a Builder throws, nor the
-process-wide mutable settings on an existing RenderErrorBox. The two
-native rendering tests and one application-shell control passed.
+The initial pass covered the error widget's actual paint and options.
+The two native rendering tests and one application-shell control passed.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream rendering/error_test.dart \
@@ -26,3 +24,23 @@ cargo test --locked --offline -j1 -p incular-widgets \
 cargo test --locked --offline -j1 -p incular-widgets --test app_shell \
   view_controller_and_anchor_own_metrics_lifecycle_and_auxiliary_disposal -- --exact --test-threads=1
 ```
+
+
+## Automatic fallback after a real build failure
+
+The unchanged Flutter original passed again. An actual mounted Incular
+Builder panics with the same message; the automatic fallback paints
+a 100 × 600 background with glyph inset (0, 96). The same failed
+subtree is then given an 800 × 100 box. Its actual fallback paints
+the new size at inset (64, 0) without reporting the error again,
+even though the centered position of the box changes. Keying the
+parent replaces the failed subtree and reports the message exactly
+once more. A settled repaint reports nothing. The native runtime
+control also confirms that the visible fallback does not steal the
+neighboring editor's focus or selection.
+
+This is paired with a style API difference. The native mounted
+control changes minimum width and background through per-widget
+settings; it does not emulate Flutter's process-wide mutable
+RenderErrorBox settings. The exact pinned case and four focused
+native checks passed.
