@@ -150,6 +150,56 @@ fn a_fast_jump_defers_new_content_loads_without_building_skipped_rows() {
 }
 
 #[test]
+fn an_unbounded_variable_extent_list_defers_only_the_fast_jump_at_three_times_scale() {
+    let scroll = ScrollController::new();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let factories = Rc::new(RefCell::new(Vec::new()));
+    let list = ListView::builder_unbounded({
+        let seen = Rc::clone(&seen);
+        let factories = Rc::clone(&factories);
+        move |index| {
+            factories.borrow_mut().push(index);
+            let seen = Rc::clone(&seen);
+            Builder::new(move |context: &BuildContext<'_>| {
+                seen.borrow_mut().push((
+                    index,
+                    Scrollable::recommend_deferred_loading_for_context(context),
+                ));
+                SizedBox::new().height(500.).into()
+            })
+        }
+    })
+    .controller(scroll.clone());
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, list).into()).unwrap();
+    runtime.update_window_metrics(WindowMetrics::new(PhysicalSize::new(2400, 1800), 3.));
+    let bounds = Constraints::tight(VIEW);
+    runtime.run_frame(bounds).unwrap();
+    let first = seen.take();
+    let first_factories = factories.take();
+    assert_eq!(first, [(0, false), (1, false)]);
+    assert_eq!(first_factories, [0, 1]);
+
+    assert!(scroll.jump_to(50_000.));
+    runtime.run_frame(bounds).unwrap();
+    let fast = seen.take();
+    let fast_factories = factories.take();
+    assert_eq!(scroll.offset(), 50_000.);
+    assert_eq!(fast, [(99, true), (100, true), (101, true)]);
+    assert_eq!(fast_factories, [99, 100, 101]);
+
+    assert!(scroll.jump_to(51_000.));
+    runtime.run_frame(bounds).unwrap();
+    let slow = seen.take();
+    let slow_factories = factories.take();
+    assert_eq!(scroll.offset(), 51_000.);
+    assert_eq!(slow, [(102, false), (103, false)]);
+    assert_eq!(slow_factories, [102, 103]);
+    runtime.run_frame(bounds).unwrap();
+    assert!(seen.borrow().is_empty());
+    assert!(factories.borrow().is_empty());
+}
+
+#[test]
 fn a_position_listener_can_start_a_replacement_activity_during_a_wheel_update() {
     let scroll = ScrollController::new();
     let _runtime = mount(ListView::new([SizedBox::new().height(2000.)]).controller(scroll.clone()));

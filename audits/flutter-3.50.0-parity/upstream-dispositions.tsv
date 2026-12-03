@@ -4027,7 +4027,7 @@ packages/flutter/test/widgets/grid_view_test.dart	961	SliverGridDelegate mainAxi
 packages/flutter/test/widgets/grid_view_test.dart	346	SliverGridRegularTileLayout - can handle close to zero mainAxisStride	paired-match	upstream-grid-extents.md#regular-tile-geometry-and-scroll-boundaries
 packages/flutter/test/widgets/scroll_position_test.dart	142	ScrollPosition jumpTo() doesn't call notifyListeners twice	paired-match	upstream-scroll-position-observers.md
 packages/flutter/test/widgets/scroll_position_test.dart	173	scroll alignment is honored by ensureVisible	paired-match	upstream-scroll-position-observers.md
-packages/flutter/test/widgets/scroll_position_test.dart	249	jumpTo recommends deferred loading	partial-match	upstream-scroll-position-observers.md
+packages/flutter/test/widgets/scroll_position_test.dart	249	jumpTo recommends deferred loading	paired-mismatch	upstream-scroll-position-observers.md#unbounded-variable-height-list-at-3-device-scale
 packages/flutter/test/rendering/view_test.dart	28	accounts for device pixel ratio in paintBounds	paired-match	upstream-view-configuration.md#root-paint-bounds-and-debug-overlay
 packages/flutter/test/rendering/view_test.dart	82	invokes DebugPaintCallback	paired-match	upstream-view-configuration.md#root-paint-bounds-and-debug-overlay
 packages/flutter/test/rendering/view_test.dart	41	does not replace the root layer unnecessarily	paired-mismatch	upstream-view-configuration.md#ratio-only-layer-ownership-and-cold-constraints
