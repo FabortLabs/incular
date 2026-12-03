@@ -2956,10 +2956,10 @@ impl RenderSliver for CrossAxisGroupRenderSliver {
                 child.id = SliverChildId::scoped(lane, child.id);
                 child.cross_offset += cross;
                 if child.placement == SliverChildPlacement::Pinned {
-                    child.offset = child.offset.max(constraints.scroll_offset);
+                    child.offset = child.offset.max(f64::from(constraints.scroll_offset));
                     child.placement = SliverChildPlacement::Floating;
                 }
-                child.offset += main_adjustment;
+                child.offset += f64::from(main_adjustment);
                 children.push(child);
             }
         }

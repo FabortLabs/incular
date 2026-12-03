@@ -457,7 +457,12 @@ impl RenderSliver for FixedExtentRenderSliver {
             let range = if self.prototype.as_ref().is_some_and(|p| !p.is_measured()) {
                 0..0
             } else {
-                metrics.cache_range_f32(cache_start, cache_end)
+                metrics.cache_range_with_exact_edges(cache_start, cache_end, || {
+                    let start = (f64::from(constraints.scroll_offset)
+                        + f64::from(constraints.cache_origin)).max(0.);
+                    let end = (start + f64::from(constraints.remaining_cache_extent)).max(start);
+                    (start, end)
+                })
             };
             if let Some(correction) = self.leading_gap_correction(&range, metrics) {
                 return SliverLayout::empty(SliverGeometry {
@@ -508,7 +513,7 @@ impl RenderSliver for FixedExtentRenderSliver {
                     id: SliverChildId::list_item(index),
                     widget,
                     semantic_index: Some(index),
-                    offset: metrics.index_to_layout_offset(index) as f32,
+                    offset: metrics.index_to_layout_offset(index),
                     cross_offset: 0.,
                     constraints: sliver_child_constraints(
                         constraints.axis,
@@ -697,7 +702,7 @@ impl RenderSliver for LayoutExtentRenderSliver {
                     id: SliverChildId::list_item(index),
                     widget,
                     semantic_index: Some(index),
-                    offset: leading.min(f64::from(f32::MAX)) as f32,
+                    offset: leading.min(f64::from(f32::MAX)),
                     cross_offset: 0.,
                     constraints: sliver_child_constraints(
                         constraints.axis,
@@ -868,7 +873,7 @@ impl RenderSliver for GridRenderSliver {
                         id: SliverChildId::list_item(index),
                         semantic_index: widget.semantic_index().or(Some(index)),
                         widget,
-                        offset: tile.scroll_offset,
+                        offset: f64::from(tile.scroll_offset),
                         cross_offset: tile.cross_axis_offset,
                         constraints: Constraints::tight(constraints.axis.size(
                             tile.main_axis_extent,
@@ -947,7 +952,7 @@ impl RenderSliver for GridRenderSliver {
                     id: SliverChildId::list_item(row),
                     widget,
                     semantic_index: Some(row),
-                    offset: layout.geometry_for_child_index(start).scroll_offset,
+                    offset: f64::from(layout.geometry_for_child_index(start).scroll_offset),
                     cross_offset: 0.,
                     constraints: sliver_child_constraints(
                         constraints.axis,
@@ -1017,7 +1022,7 @@ impl RenderSliver for CustomGridRenderSliver {
                     id: SliverChildId::list_item(index),
                     semantic_index: widget.semantic_index().or(Some(index)),
                     widget,
-                    offset: if tile.scroll_offset.is_finite() { tile.scroll_offset } else { 0. },
+                    offset: if tile.scroll_offset.is_finite() { f64::from(tile.scroll_offset) } else { 0. },
                     cross_offset: if tile.cross_axis_offset.is_finite() { tile.cross_axis_offset } else { 0. },
                     constraints: Constraints::tight(constraints.axis.size(extent, cross)),
                     extent,
@@ -1221,7 +1226,7 @@ impl VariableExtentRenderSliver {
                 Some(index)
             }
             .and_then(|logical| logical.checked_add(self.semantic_index_offset)),
-            offset: start,
+            offset: f64::from(start),
             cross_offset: 0.,
             // Varied-extent rows take their indexed extent on the main axis;
             // plain list rows keep their intrinsic size.
@@ -2528,7 +2533,7 @@ impl RenderSliver for FloatingHeaderRenderSliver {
                 id: SliverChildId(0),
                 widget: self.child.clone(),
                 semantic_index: None,
-                offset: scroll_offset - effective_offset,
+                offset: f64::from(scroll_offset) - f64::from(effective_offset),
                 cross_offset: 0.,
                 constraints: sliver_child_constraints(
                     constraints.axis,
@@ -3179,7 +3184,13 @@ impl RenderSliver for ViewportExtentRenderSliver {
             .max(cache_start);
         let (metrics, range) = loop {
             let metrics = FixedExtentSliverMetrics::new(self.item_count, f64::from(extent));
-            let range = metrics.cache_range_f32(cache_start, cache_end);
+            let range = metrics.cache_range_with_exact_edges(cache_start, cache_end, || {
+                let raw_start = f64::from(constraints.scroll_offset)
+                    + f64::from(constraints.cache_origin) - f64::from(pad);
+                let start = raw_start.max(0.);
+                let end = (raw_start + f64::from(constraints.remaining_cache_extent)).max(start);
+                (start, end)
+            });
             if let Some(builder) = self.builder.as_ref()
                 && let Some(end) = builder.materialize_until_end(range.clone(), &mut self.widgets)
             {
@@ -3201,10 +3212,11 @@ impl RenderSliver for ViewportExtentRenderSliver {
         let parked = retain_fixed_cache(&mut self.widgets, &range, self.item_count);
         let children = fixed_cache_slots(range, &parked)
             .map(|(index, placement)| {
-                let start = metrics.index_to_layout_offset(index) as f32;
+                let start = metrics.index_to_layout_offset(index);
                 let mut widget = self.child_widget(index);
                 if !self.allow_implicit_scrolling
-                    && (start >= visible_end || start + extent <= visible_start)
+                    && (start >= f64::from(visible_end)
+                        || start + f64::from(extent) <= f64::from(visible_start))
                 {
                     // Do not park or replace the page: its identity, paint,
                     // focus and retained cache membership stay unchanged.
@@ -3214,7 +3226,7 @@ impl RenderSliver for ViewportExtentRenderSliver {
                     id: SliverChildId::list_item(index),
                     widget,
                     semantic_index: Some(index),
-                    offset: pad + start,
+                    offset: f64::from(pad) + start,
                     cross_offset: 0.,
                     constraints: sliver_child_constraints(
                         constraints.axis,
@@ -3594,7 +3606,7 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             id: SliverChildId(0),
             widget,
             semantic_index: None,
-            offset,
+            offset: f64::from(offset),
             cross_offset: 0.,
             constraints: child_constraints,
             extent: current,
@@ -3774,7 +3786,7 @@ impl RenderSliver for NaturalHeaderRenderSliver {
                 id: SliverChildId(0),
                 widget: self.child.clone(),
                 semantic_index: None,
-                offset,
+                offset: f64::from(offset),
                 cross_offset: 0.,
                 constraints: child_constraints,
                 extent: current,
@@ -4082,7 +4094,7 @@ impl RenderSliver for PaddingRenderSliver {
             return SliverLayout::empty(geometry);
         }
         for child in &mut layout.children {
-            child.offset += before;
+            child.offset += f64::from(before);
             child.cross_offset += cross_before(constraints.axis, padding);
             if let Some(SliverSafePadding {
                 edges,
@@ -5285,7 +5297,7 @@ impl SequenceRenderSliver {
                     sliver_scroll_offset
                 };
                 child.offset =
-                    sliver_paint_offset + child.offset - local_scroll + constraints.scroll_offset;
+                    f64::from(sliver_paint_offset) + child.offset - f64::from(local_scroll) + f64::from(constraints.scroll_offset);
                 children.push(child);
             }
 
@@ -5320,12 +5332,12 @@ impl SequenceRenderSliver {
                     child.placement,
                     SliverChildPlacement::Pinned | SliverChildPlacement::Floating
                 ) {
-                    let end = child.offset - constraints.scroll_offset + child.extent;
+                    let end = child.offset - f64::from(constraints.scroll_offset) + f64::from(child.extent);
                     if correction > 0.
-                        && (end > remaining
+                        && (end > f64::from(remaining)
                             || (pinned_overflow && child.placement == SliverChildPlacement::Pinned))
                     {
-                        child.offset -= correction;
+                        child.offset -= f64::from(correction);
                     }
                     // Pinning was resolved in this group's space. The
                     // parent retains overlay order, but transforms the
@@ -6385,7 +6397,7 @@ impl SequenceViewportDelegate {
             // Mirror about the center line; the viewport keeps the
             // trailing edge when the measured extent differs.
             for child in &mut children {
-                child.offset = zero - child.offset - child.extent;
+                child.offset = f64::from(zero) - child.offset - f64::from(child.extent);
             }
             // Keep each sliver's children together in sliver order, as the
             // paint and semantics walks expect.
@@ -6404,7 +6416,7 @@ impl SequenceViewportDelegate {
         );
         children.reserve(forward.children.len());
         children.extend(forward.children.into_iter().map(|mut child| {
-            child.offset += zero;
+            child.offset += f64::from(zero);
             child
         }));
         // Flutter `applyContentDimensions(min(0, min + extent * anchor),
@@ -7066,11 +7078,11 @@ fn apply_pinned_offsets(children: &mut [SliverChildLayout], scroll: f32, viewpor
     {
         let normal = child.offset;
         let extent = child.extent.max(0.).min(viewport);
-        let current = normal - scroll;
-        if current <= stack {
+        let current = normal - f64::from(scroll);
+        if current <= f64::from(stack) {
             // This is scroll + stack: computing it through normal loses
             // low bits when the estimated child origin is far away.
-            child.offset = scroll + stack;
+            child.offset = f64::from(scroll) + f64::from(stack);
             stack += extent;
         }
     }

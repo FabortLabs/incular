@@ -170,6 +170,12 @@ impl WidgetTree {
         // mirrors against too.
         let content_extent =
             sliver_layout.geometry.scroll_extent.max(0.) + sliver_layout.leading_extent;
+        let viewport = config.controller.viewport_extent();
+        let origin = sliver_precision_origin(
+            config.controller.offset(),
+            viewport + config.cache_extent.resolve(viewport),
+        );
+        config.retained_scroll_origin.set(origin);
         for index in 0..child_count {
             let child = self
                 .render_live(id, "sliver viewport render must remain live")
@@ -216,16 +222,17 @@ impl WidgetTree {
             // A child growing in reverse from a center keeps its trailing
             // edge, the edge nearer the center, at its estimated place.
             let position = if sliver_layout.grows_in_reverse(layout) {
-                layout.offset + layout.extent - measured
+                layout.offset + f64::from(layout.extent) - f64::from(measured)
             } else {
                 layout.offset
             };
+            let local = position - f64::from(origin);
             let main = if config.reverse {
-                sliver_mirror_origin(content_extent) - position - measured
+                f64::from(sliver_mirror_origin(content_extent)) - local - f64::from(measured)
             } else {
-                position
+                local
             };
-            let offset = config.axis.offset(main, layout.cross_offset);
+            let offset = config.axis.offset(main as f32, layout.cross_offset);
             let precise = if config.reverse
                 && layout.placement == crate::scrolling::SliverChildPlacement::Pinned
             {
@@ -235,8 +242,9 @@ impl WidgetTree {
                 let controller = &config.controller;
                 let scroll = f64::from(controller.offset());
                 let actual = f64::from(controller.viewport_extent())
-                    - (f64::from(position) - scroll) - f64::from(measured);
-                let main = actual - f64::from(scroll_delta_for_axis(config.axis, sliver_scroll_translation(config)));
+                    - (position - scroll) - f64::from(measured);
+                let translation = sliver_scroll_translation(config);
+                let main = actual - f64::from(scroll_delta_for_axis(config.axis, translation));
                 let cross = f64::from(layout.cross_offset);
                 let (x, y) = if config.axis.is_horizontal() { (main, cross) } else { (cross, main) };
                 Some(CoreTransform::from_coefficients([1., 0., 0., 1., x, y]))
@@ -719,11 +727,11 @@ impl WidgetTree {
                             .find(|child| child.id == anchor_id)
                     {
                         // Compare visual positions, not raw content offsets.
-                        let delta = (updated.offset - offset_after_extent)
-                            - (anchor_offset - offset_before);
-                        if delta.is_finite() && delta.abs() > f32::EPSILON {
-                            let corrected =
-                                (offset_after_extent + delta).max(config.controller.min_offset());
+                        let delta = (updated.offset - f64::from(offset_after_extent))
+                            - (anchor_offset - f64::from(offset_before));
+                        if delta.is_finite() && delta.abs() > f64::from(f32::EPSILON) {
+                            let corrected = ((f64::from(offset_after_extent) + delta) as f32)
+                                .max(config.controller.min_offset());
                             if config.controller.correct_to(corrected) {
                                 next_layout = self.publish_sliver_attempt(
                                     viewport_element,

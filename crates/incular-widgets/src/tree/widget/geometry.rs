@@ -32,6 +32,19 @@ pub(in crate::tree) fn scroll_translation(
     axis.offset(-offset, 0.)
 }
 
+const FIRST_NONCONSECUTIVE_INTEGER: f32 = (1_u32 << f32::MANTISSA_DIGITS) as f32;
+
+/// Biases the retained cache so visible coordinates stay representable even
+/// if its trailing edge is the first one past the exact integer range.
+#[inline]
+pub(in crate::tree) fn sliver_precision_origin(position: f32, farthest_extent: f32) -> f32 {
+    if position.abs() + farthest_extent >= FIRST_NONCONSECUTIVE_INTEGER {
+        position
+    } else {
+        0.
+    }
+}
+
 /// A reversed sliver only needs a common coordinate origin for its
 /// retained children and scroll transform. Keep the normal origin until
 /// one logical pixel is no longer representable at the content extent;
@@ -39,7 +52,6 @@ pub(in crate::tree) fn scroll_translation(
 /// enormous f32 translations to obtain a small viewport coordinate.
 #[inline]
 pub(in crate::tree) fn sliver_mirror_origin(content: f32) -> f32 {
-    const FIRST_NONCONSECUTIVE_INTEGER: f32 = (1_u32 << f32::MANTISSA_DIGITS) as f32;
     if content >= FIRST_NONCONSECUTIVE_INTEGER { 0. } else { content }
 }
 
@@ -48,7 +60,7 @@ pub(in crate::tree) fn sliver_scroll_translation(
     config: &crate::scrolling::SliverViewportConfig,
 ) -> Offset {
     let controller = &config.controller;
-    let offset = controller.offset();
+    let offset = controller.offset() - config.retained_scroll_origin.get();
     let main = if config.reverse {
         -(sliver_mirror_origin(controller.content_extent()) - controller.viewport_extent() - offset)
     } else {
@@ -124,7 +136,8 @@ pub(in crate::tree) fn sliver_viewport_size(
 pub(in crate::tree) fn sliver_anchor(
     layout: &SliverViewportLayout,
     physical_offset: f32,
-) -> Option<(SliverChildId, f32)> {
+) -> Option<(SliverChildId, f64)> {
+    let physical_offset = f64::from(physical_offset);
     layout
         .children
         .iter()
@@ -132,7 +145,7 @@ pub(in crate::tree) fn sliver_anchor(
         // refine, as in Flutter, so only forward children anchor.
         .filter(|child| !layout.grows_in_reverse(child) && !child.placement.is_hidden())
         .find(|child| {
-            child.offset + child.extent > physical_offset
+            child.offset + f64::from(child.extent) > physical_offset
                 || (child.extent <= 0. && child.offset >= physical_offset)
         })
         .map(|child| (child.id, child.offset))

@@ -1272,7 +1272,7 @@ impl RenderSliver for ReorderableRenderSliver {
                     id: SliverChildId::list_item(item),
                     widget: self.presented_child(position, item, count, animation),
                     semantic_index: Some(position),
-                    offset,
+                    offset: f64::from(offset),
                     cross_offset: 0.,
                     constraints: sliver_child_constraints(
                         constraints.axis,
@@ -1290,7 +1290,7 @@ impl RenderSliver for ReorderableRenderSliver {
                     id: SliverChildId::list_item(item),
                     widget: self.presented_child(position, item, count, animation.as_ref()),
                     semantic_index: Some(position),
-                    offset,
+                    offset: f64::from(offset),
                     cross_offset: 0.,
                     constraints: sliver_child_constraints(
                         constraints.axis,
@@ -2117,7 +2117,7 @@ impl RenderSliver for AnimatedExtentRenderSliver {
                     id: SliverChildId::list_item(entry.id as usize),
                     widget: self.child_widget(entry),
                     semantic_index: Some(position),
-                    offset,
+                    offset: f64::from(offset),
                     cross_offset: 0.,
                     constraints: sliver_child_constraints(
                         constraints.axis,

@@ -1199,7 +1199,7 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
                 id: SliverChildId(row.id.0),
                 widget,
                 semantic_index,
-                offset,
+                offset: f64::from(offset),
                 cross_offset,
                 constraints: box_constraints(
                     constraints.axis,

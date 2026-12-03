@@ -90,7 +90,10 @@ fn fixed_extent_layout_excludes_the_exact_cache_endpoint() {
         );
         for child in layout.children {
             assert_eq!(child.extent, extent);
-            assert_eq!(child.offset, child.semantic_index.unwrap() as f32 * extent);
+            assert_eq!(
+                child.offset,
+                child.semantic_index.unwrap() as f64 * f64::from(extent)
+            );
         }
     }
 }
@@ -165,7 +168,10 @@ fn layout_uses_configured_fixed_or_viewport_extent_for_offsets_and_content() {
             ));
         assert_eq!(layout.geometry.scroll_extent, total);
         assert_eq!(layout.children[0].semantic_index, Some(first));
-        assert_eq!(layout.children[0].offset, first as f32 * item_extent);
+        assert_eq!(
+            layout.children[0].offset,
+            first as f64 * f64::from(item_extent)
+        );
         assert_eq!(layout.children[0].extent, item_extent);
     }
 }
@@ -302,4 +308,69 @@ fn a_mounted_fixed_extent_sliver_accepts_rounding_in_a_double_scroll_range() {
     assert_eq!(controller.viewport_extent(), 120.);
     assert_eq!(controller.max_offset(), 80.);
     assert_eq!(controller.offset(), 0.);
+}
+
+#[test]
+fn fixed_rows_keep_exact_edges_after_a_deep_seek() {
+    use incular_core::{Offset, Rect};
+    use std::{cell::RefCell, rc::Rc};
+
+    let scroll = ScrollController::new();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let observed = calls.clone();
+    let sliver = SliverFixedExtentList::new(4_000_000, 9., move |index| {
+        observed.borrow_mut().push(index);
+        Widget::box_(Size::new(80., 9.), Color::rgba(0, 0, 255, 255)).with_key(index as u64)
+    });
+    let view = CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>])
+        .cache_extent(0.)
+        .controller(scroll.clone());
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+    let viewport = Constraints::tight(Size::new(80., 96.));
+
+    runtime.run_frame(viewport).unwrap();
+    assert_eq!(*calls.borrow(), (0..11).collect::<Vec<_>>());
+    calls.borrow_mut().clear();
+
+    assert!(scroll.jump_to(30_000_012.));
+    runtime.run_frame(viewport).unwrap();
+    assert_eq!(scroll.offset(), 30_000_012.);
+    assert_eq!(*calls.borrow(), (3_333_334..3_333_346).collect::<Vec<_>>());
+    let layouts = runtime.tree().diagnostics().layouts;
+    for (offset, first_y) in [(30_000_012., -6.), (30_000_014., -8.)] {
+        if offset != scroll.offset() {
+            calls.borrow_mut().clear();
+            assert!(scroll.jump_to(offset));
+            runtime.run_frame(viewport).unwrap();
+            assert!(
+                calls.borrow().is_empty(),
+                "still inside the materialized rows"
+            );
+            assert_eq!(
+                runtime.tree().diagnostics().layouts,
+                layouts,
+                "small movement stays compositor-only"
+            );
+        }
+        let tree = runtime.tree();
+        for i in 0..12 {
+            let item = tree.element_with_key(&(3_333_334_u64 + i).into()).unwrap();
+            assert_eq!(
+                tree.element_bounds(item),
+                Some(Rect::from_origin_size(
+                    Offset::new(0., i as f32 * 9. + first_y),
+                    Size::new(80., 9.)
+                )),
+                "row {i} after seek to {offset}"
+            );
+        }
+        let second = tree.element_with_key(&3_333_335_u64.into()).unwrap();
+        let hit = tree
+            .hit_test(Offset::new(40., first_y + 9.5))
+            .and_then(|render| tree.element_for_render(render));
+        assert!(
+            std::iter::successors(hit, |&id| tree.parent(id)).any(|id| id == second),
+            "the first half-pixel of the second row belongs to that row"
+        );
+    }
 }

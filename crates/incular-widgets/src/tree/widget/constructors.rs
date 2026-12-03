@@ -1967,6 +1967,7 @@ impl Widget {
             kind: WidgetKind::SliverViewport {
                 config: Rc::new(SliverViewportConfig {
                     controller,
+                    retained_scroll_origin: Default::default(),
                     primary_selection: Default::default(),
                     uses_primary_scope: false,
                     primary_delegate: None,

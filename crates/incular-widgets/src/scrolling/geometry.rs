@@ -157,7 +157,8 @@ pub struct SliverChildLayout {
     /// retained identity than their collection position.
     pub semantic_index: Option<usize>,
     /// Main-axis content offset before the viewport scroll transform.
-    pub offset: f32,
+    /// Keep precision through translation back into the visible window.
+    pub offset: f64,
     /// Cross-axis content offset.
     pub cross_offset: f32,
     /// Box constraints used when the retained child is laid out.
@@ -200,7 +201,7 @@ impl SliverChildLayout {
     pub fn parent_data(&self) -> SliverMultiBoxAdaptorParentData {
         SliverMultiBoxAdaptorParentData {
             index: self.id.item_index().and_then(|index| isize::try_from(index).ok()),
-            layout_offset: Some(self.offset),
+            layout_offset: Some(self.offset as f32),
             keep_alive: self.widget.keep_alive_request(),
         }
     }
@@ -669,6 +670,9 @@ pub(crate) enum SliverAxisResolution {
 #[derive(Clone)]
 pub struct SliverViewportConfig {
     pub(crate) controller: ScrollController,
+    /// Origin of the current laid-out rows; translating within the retained
+    /// cache uses the same origin without touching child layout.
+    pub(crate) retained_scroll_origin: std::cell::Cell<f32>,
     pub(crate) primary_selection: PrimaryScrollSelection,
     pub(crate) uses_primary_scope: bool,
     pub(crate) primary_delegate: Option<Rc<ControllerSliverDelegate>>,

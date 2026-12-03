@@ -3180,9 +3180,11 @@ impl WidgetTree {
         {
             return false;
         }
-        let wanted_start = (physical - cache).max(0.);
+        let retained_origin = config.retained_scroll_origin.get();
+        let physical = physical - retained_origin;
+        let wanted_start = (physical - cache).max(-retained_origin);
         let wanted_end = (physical + viewport + cache)
-            .min(content_end)
+            .min(content_end - retained_origin)
             .max(wanted_start);
         let mut materialized_start = f32::INFINITY;
         let mut materialized_end = f32::NEG_INFINITY;

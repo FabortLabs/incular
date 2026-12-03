@@ -176,8 +176,10 @@ fn sliver_geometry_reports_invalid_paint_bounds_without_altering_them() {
 
 #[test]
 fn sliver_geometry_display_matches_flutter_for_visible_hidden_and_default_values() {
-    assert_eq!(SliverGeometry::ZERO.to_string(),
-        "SliverGeometry(scrollExtent: 0.0, hidden, maxPaintExtent: 0.0)");
+    assert_eq!(
+        SliverGeometry::ZERO.to_string(),
+        "SliverGeometry(scrollExtent: 0.0, hidden, maxPaintExtent: 0.0)"
+    );
     let visible = SliverGeometry {
         scroll_extent: 100.,
         paint_extent: 50.,
@@ -187,58 +189,92 @@ fn sliver_geometry_display_matches_flutter_for_visible_hidden_and_default_values
         visible: true,
         ..SliverGeometry::ZERO
     };
-    assert_eq!(visible.to_string(), concat!(
-        "SliverGeometry(scrollExtent: 100.0, paintExtent: 50.0, ",
-        "layoutExtent: 20.0, maxPaintExtent: 0.0, cacheExtent: 20.0)",
-    ));
+    assert_eq!(
+        visible.to_string(),
+        concat!(
+            "SliverGeometry(scrollExtent: 100.0, paintExtent: 50.0, ",
+            "layoutExtent: 20.0, maxPaintExtent: 0.0, cacheExtent: 20.0)",
+        )
+    );
     let hidden = SliverGeometry {
         scroll_extent: 100.,
         layout_extent: 20.,
         cache_extent: 20.,
         ..SliverGeometry::ZERO
     };
-    assert_eq!(hidden.to_string(), concat!(
-        "SliverGeometry(scrollExtent: 100.0, hidden, layoutExtent: 20.0, ",
-        "maxPaintExtent: 0.0, cacheExtent: 20.0)",
-    ));
+    assert_eq!(
+        hidden.to_string(),
+        concat!(
+            "SliverGeometry(scrollExtent: 100.0, hidden, layoutExtent: 20.0, ",
+            "maxPaintExtent: 0.0, cacheExtent: 20.0)",
+        )
+    );
 }
 
 #[test]
 fn sliver_diagnostics_keep_invalid_extents_explicit_visibility_and_fractional_details() {
     let invalid = SliverGeometry {
-        paint_extent: -2., layout_extent: -2., hit_test_extent: -2., cache_extent: -2.,
+        paint_extent: -2.,
+        layout_extent: -2.,
+        hit_test_extent: -2.,
+        cache_extent: -2.,
         ..SliverGeometry::ZERO
     };
-    assert_eq!(invalid.to_string(), concat!(
-        "SliverGeometry(scrollExtent: 0.0, paintExtent: -2.0 (!), maxPaintExtent: 0.0, ",
-        "cacheExtent: -2.0)",
-    ));
-    assert_eq!(SliverGeometry { visible: true, ..SliverGeometry::ZERO }.to_string(),
-        "SliverGeometry(scrollExtent: 0.0, paintExtent: 0.0, maxPaintExtent: 0.0)");
+    assert_eq!(
+        invalid.to_string(),
+        concat!(
+            "SliverGeometry(scrollExtent: 0.0, paintExtent: -2.0 (!), maxPaintExtent: 0.0, ",
+            "cacheExtent: -2.0)",
+        )
+    );
+    assert_eq!(
+        SliverGeometry {
+            visible: true,
+            ..SliverGeometry::ZERO
+        }
+        .to_string(),
+        "SliverGeometry(scrollExtent: 0.0, paintExtent: 0.0, maxPaintExtent: 0.0)"
+    );
     let detailed = SliverGeometry {
-        scroll_extent: 13.25, paint_extent: 5., paint_origin: -1., layout_extent: 3.,
-        max_paint_extent: f32::INFINITY, hit_test_extent: 2., has_visual_overflow: true,
-        scroll_offset_correction: Some(-4.), cache_extent: 4.5, ..SliverGeometry::ZERO
+        scroll_extent: 13.25,
+        paint_extent: 5.,
+        paint_origin: -1.,
+        layout_extent: 3.,
+        max_paint_extent: f32::INFINITY,
+        hit_test_extent: 2.,
+        has_visual_overflow: true,
+        scroll_offset_correction: Some(-4.),
+        cache_extent: 4.5,
+        ..SliverGeometry::ZERO
     };
-    assert_eq!(detailed.to_string(), concat!(
-        "SliverGeometry(scrollExtent: 13.3, paintExtent: 5.0 but not painting, paintOrigin: -1.0, ",
-        "layoutExtent: 3.0, maxPaintExtent: Infinity, hitTestExtent: 2.0, hasVisualOverflow: true, ",
-        "scrollOffsetCorrection: -4.0, cacheExtent: 4.5)",
-    ));
+    assert_eq!(
+        detailed.to_string(),
+        concat!(
+            "SliverGeometry(scrollExtent: 13.3, paintExtent: 5.0 but not painting, paintOrigin: -1.0, ",
+            "layoutExtent: 3.0, maxPaintExtent: Infinity, hitTestExtent: 2.0, hasVisualOverflow: true, ",
+            "scrollOffsetCorrection: -4.0, cacheExtent: 4.5)",
+        )
+    );
 }
 
 #[test]
 fn sliver_constraints_report_all_nan_properties_in_flutter_order() {
     use incular_scroll::SliverUserScrollDirection;
     let c = SliverConstraints {
-        cache_origin: f32::NAN, cross_axis_extent: f32::NAN, overlap: f32::NAN,
-        preceding_scroll_extent: f32::NAN, remaining_cache_extent: f32::NAN,
-        remaining_paint_extent: f32::NAN, scroll_offset: f32::NAN, viewport_main_axis_extent: f32::NAN,
+        cache_origin: f32::NAN,
+        cross_axis_extent: f32::NAN,
+        overlap: f32::NAN,
+        preceding_scroll_extent: f32::NAN,
+        remaining_cache_extent: f32::NAN,
+        remaining_paint_extent: f32::NAN,
+        scroll_offset: f32::NAN,
+        viewport_main_axis_extent: f32::NAN,
         ..constraints()
     };
     assert_eq!(
         c.validate_with_directions(AxisDirection::Left, SliverUserScrollDirection::Idle)
-            .unwrap_err().to_string(),
+            .unwrap_err()
+            .to_string(),
         concat!(
             "SliverConstraints is not valid:\n",
             "  The \"scrollOffset\" is NaN.\n",
@@ -264,12 +300,17 @@ fn sliver_constraints_report_all_nan_properties_in_flutter_order() {
 fn sliver_constraints_sign_diagnostics_keep_the_actual_offending_values() {
     use incular_scroll::SliverUserScrollDirection;
     let c = SliverConstraints {
-        cache_origin: 1., preceding_scroll_extent: -1., remaining_cache_extent: -1.,
-        remaining_paint_extent: -1., scroll_offset: -1., ..constraints()
+        cache_origin: 1.,
+        preceding_scroll_extent: -1.,
+        remaining_cache_extent: -1.,
+        remaining_paint_extent: -1.,
+        scroll_offset: -1.,
+        ..constraints()
     };
     assert_eq!(
         c.validate_with_directions(AxisDirection::Left, SliverUserScrollDirection::Idle)
-            .unwrap_err().to_string(),
+            .unwrap_err()
+            .to_string(),
         concat!(
             "SliverConstraints is not valid:\n",
             "  The \"scrollOffset\" is negative.\n",
@@ -290,14 +331,20 @@ fn sliver_constraints_sign_diagnostics_keep_the_actual_offending_values() {
 #[test]
 fn a_valid_sliver_allows_negative_overlap_and_an_explicit_perpendicular_axis() {
     use incular_scroll::SliverUserScrollDirection;
-    let c = SliverConstraints { overlap: -5., cache_origin: -10., ..constraints() };
+    let c = SliverConstraints {
+        overlap: -5.,
+        cache_origin: -10.,
+        ..constraints()
+    };
     assert_eq!(c.validate(), Ok(()));
     assert_eq!(
         c.validate_with_directions(AxisDirection::Left, SliverUserScrollDirection::Forward),
         Ok(()),
     );
-    let wrong_axis = c.validate_with_directions(AxisDirection::Up, SliverUserScrollDirection::Reverse)
-        .unwrap_err().to_string();
+    let wrong_axis = c
+        .validate_with_directions(AxisDirection::Up, SliverUserScrollDirection::Reverse)
+        .unwrap_err()
+        .to_string();
     assert!(wrong_axis.contains("are along the same axis."));
     assert!(wrong_axis.contains("ScrollDirection.reverse"));
     assert!(wrong_axis.contains("overlap: -5.0"));
@@ -310,20 +357,30 @@ fn sliver_layout_dimensions_hash_all_four_fields_in_flutter_order() {
     #[derive(Default)]
     struct Trace(Vec<u8>);
     impl Hasher for Trace {
-        fn finish(&self) -> u64 { 0 }
+        fn finish(&self) -> u64 {
+            0
+        }
         fn write(&mut self, bytes: &[u8]) {
             self.0.extend_from_slice(bytes);
         }
     }
     let inputs = SliverConstraints {
-        scroll_offset: 1., preceding_scroll_extent: 2., viewport_main_axis_extent: 3.,
-        cross_axis_extent: 4., ..constraints()
+        scroll_offset: 1.,
+        preceding_scroll_extent: 2.,
+        viewport_main_axis_extent: 3.,
+        cross_axis_extent: 4.,
+        ..constraints()
     };
     let dimensions = inputs.layout_dimensions();
-    assert_eq!(dimensions, SliverLayoutDimensions {
-        scroll_offset: 1., preceding_scroll_extent: 2., viewport_main_axis_extent: 3.,
-        cross_axis_extent: 4.,
-    });
+    assert_eq!(
+        dimensions,
+        SliverLayoutDimensions {
+            scroll_offset: 1.,
+            preceding_scroll_extent: 2.,
+            viewport_main_axis_extent: 3.,
+            cross_axis_extent: 4.,
+        }
+    );
     let mut actual = Trace::default();
     dimensions.hash(&mut actual);
     let mut expected = Trace::default();
@@ -332,12 +389,41 @@ fn sliver_layout_dimensions_hash_all_four_fields_in_flutter_order() {
     }
     assert_eq!(actual.0, expected.0);
 
-    let positive = SliverLayoutDimensions { scroll_offset: 0., ..dimensions };
-    let negative = SliverLayoutDimensions { scroll_offset: -0., ..dimensions };
+    let positive = SliverLayoutDimensions {
+        scroll_offset: 0.,
+        ..dimensions
+    };
+    let negative = SliverLayoutDimensions {
+        scroll_offset: -0.,
+        ..dimensions
+    };
     assert_eq!(positive, negative);
     let mut a = Trace::default();
     let mut b = Trace::default();
     positive.hash(&mut a);
     negative.hash(&mut b);
     assert_eq!(a.0, b.0);
+}
+
+#[test]
+fn full_pixel_ulp_does_not_erase_the_first_or_last_visible_fixed_row() {
+    let metrics = incular_scroll::FixedExtentSliverMetrics::new(4_000_000, 9.);
+    let position = 16_777_214_f32;
+    assert_eq!(
+        metrics
+            .cache_range_with_exact_edges(position, position + 96., || {
+                (f64::from(position), f64::from(position) + 96.)
+            })
+            .start,
+        1_864_134
+    );
+    let position = 30_000_004_f32;
+    let end = position + 93.;
+    assert_eq!(end, 30_000_096.);
+    assert_eq!(
+        metrics.cache_range_with_exact_edges(position, end, || {
+            (f64::from(position), f64::from(position) + 93.)
+        }),
+        3_333_333..3_333_345
+    );
 }

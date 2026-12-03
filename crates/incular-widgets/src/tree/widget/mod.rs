@@ -11,7 +11,7 @@ mod structure;
 pub(in crate::tree) use geometry::{
     aligned_child_offset, enforced_constraints, fractional_constraints, physical_scroll_offset,
     scroll_constraints, scroll_delta_for_axis, scroll_size, scroll_translation,
-    scroll_viewport_extent, sliver_anchor, sliver_mirror_origin, sliver_scroll_translation,
+    scroll_viewport_extent, sliver_anchor, sliver_mirror_origin, sliver_precision_origin, sliver_scroll_translation,
     sliver_viewport_size, unconstrained_constraints,
 };
 pub(crate) use structure::{LoweringFamily, WidgetChildren, WidgetType};

@@ -168,7 +168,7 @@ impl RenderSliver for DecoratedRenderSliver {
             id: SliverChildId::scoped(1, SliverChildId(0)),
             widget,
             semantic_index: None,
-            offset: bounds.content_offset(constraints),
+            offset: f64::from(bounds.content_offset(constraints)),
             cross_offset: 0.,
             constraints: Constraints::tight(size),
             extent: constraints.axis.main_extent(size),

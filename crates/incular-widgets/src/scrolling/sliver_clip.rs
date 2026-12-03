@@ -615,14 +615,14 @@ impl RenderSliver for ClipRenderSliver {
             Clip::AntiAliasWithSaveLayer => ClipCoverage::AntiAliasWithSaveLayer,
         };
         for child in &mut layout.children {
-            let mut main = child.offset - constraints.scroll_offset;
+            let mut main = child.offset - f64::from(constraints.scroll_offset);
             if child.placement == super::SliverChildPlacement::Pinned {
                 main = main.max(0.);
             }
             if is_reversed(constraints) {
-                main = geometry.paint_extent - main - child.extent;
+                main = f64::from(geometry.paint_extent) - main - f64::from(child.extent);
             }
-            let origin = constraints.axis.offset(main, child.cross_offset);
+            let origin = constraints.axis.offset(main as f32, child.cross_offset);
             let translation = Offset::ZERO - origin;
             let placement = SliverClipPlacement {
                 key: self.key,

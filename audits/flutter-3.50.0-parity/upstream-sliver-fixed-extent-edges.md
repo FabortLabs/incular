@@ -44,3 +44,37 @@ compares materialization, retained paint, and the real layout protocol.
 The old viewport-sized layout used plain division for its cache
 boundaries, unlike the fixed-size list. Both now share the same
 constant-time, ULP-aware interval calculation.
+
+## Exact row edges after a deep seek
+
+A four-million-row list uses fixed 9 px extents and a 96 px viewport.
+At the representable offset 30,000,012, the twelve visible rows start
+at −6, 3, 12, and successive 9 px intervals. Pinned Flutter materializes
+only those twelve rows. Incular chose the same range, but converted
+each absolute row position to f32 before subtracting the scroll offset.
+The second row incorrectly started at y=4.
+
+Sliver placements now retain their main-axis position in f64 until the
+viewport resolves it. A deep viewport places its retained rows relative
+to a nearby origin before storing the drawable f32 coordinates. Its
+scroll transform and cache coverage use that same origin. Moving by
+another two pixels within the retained rows needs neither a new builder
+call nor a new layout, and the earliest half-pixel of the second row
+still hits the second row. This does not change the precision of the
+public controller's input offset. The comparison is authored.
+
+The paint check also exercises two lost-edge cases. At 16,777,214,
+the first visible pixel belongs to a row that begins before the
+viewport. The ordinary f32 boundary snap could mistake the seek
+position for the next row's start. In a 93 px viewport at 30,000,004,
+the last row starts at y=92; summing the viewport end in f32 rounded
+that one visible pixel out of the cache. Fixed and viewport-sized
+extents now select those high-position windows with their exact
+edges. Ordinary short windows retain their established rounding
+policy. The pinned Flutter and wgpu Vulkan captures check the actual
+bands, including the first and last pixels, without scrollbar or
+overscroll ink. The native GPU control also runs the RTL axis.
+
+All 107,040 native GPU pixels across both axes passed the band check,
+including return to the origin. The pinned paint and hit-test probe
+passed, as did 114 selected Rust metric, runtime, widget, and GPU tests.

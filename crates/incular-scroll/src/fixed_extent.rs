@@ -102,6 +102,27 @@ impl FixedExtentSliverMetrics {
         first..past_last.min(self.child_count).max(first)
     }
 
+    /// Use the exact window when a native f32 step could hide an entire
+    /// visible pixel. Small windows keep the established boundary snap.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn cache_range_with_exact_edges(
+        self,
+        start: f32,
+        end: f32,
+        exact_edges: impl FnOnce() -> (f64, f64),
+    ) -> Range<usize> {
+        const FIRST_WHOLE_PIXEL_ULP: f32 = (1_u32 << (f32::MANTISSA_DIGITS - 1)) as f32;
+        if end < FIRST_WHOLE_PIXEL_ULP || self.item_extent == 0. {
+            return self.cache_range_f32(start, end);
+        }
+        let (start, end) = exact_edges();
+        let first = self.min_child_index(start).min(self.child_count);
+        let past_last = snap_double_index(end / self.item_extent, self.item_extent)
+            .ceil() as usize;
+        first..past_last.min(self.child_count).max(first)
+    }
+
     fn layout_ratio(self, offset: f32) -> f64 {
         let coordinate = f64::from(offset);
         let ratio = coordinate / self.item_extent;
