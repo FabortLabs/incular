@@ -96,3 +96,9 @@ reopening estimated bounds.
 
 The pinned probe and 32 focused Rust checks passed for geometry, hit
 targets, anchor behavior, cache geometry, and obstruction reveal.
+
+The paired paint run alternates opaque colors in each direction.
+All 100,000 pixels across the five 100 × 200 frames agree with the
+center-relative bands on the pinned tester and required Vulkan/wgpu.
+The check sees the viewport edges and every band, with no tolerance
+or unverified compositor substitution.
