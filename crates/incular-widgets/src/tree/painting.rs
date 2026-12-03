@@ -1860,7 +1860,7 @@ impl WidgetTree {
     }
 
     fn hides_render_paint(&self, id: RenderObjectId, kind: &RenderKind) -> bool {
-        self.parks_hidden_child_paint(id, kind) || flow_child_hidden(kind)
+        self.parks_hidden_child_paint(id, kind)
     }
 
     pub(super) fn parks_hidden_child_paint(&self, id: RenderObjectId, kind: &RenderKind) -> bool {
@@ -1870,8 +1870,8 @@ impl WidgetTree {
                 effective_opacity(kind).is_some_and(incular_rendering::opacity_is_transparent)
             }
             RenderKind::FittedBox { .. } => !self.fitted_content_is_visible(id),
-            RenderKind::Transform { .. }
-            | RenderKind::Affine { .. }
+            RenderKind::Transform { .. } => flow_child_hidden(kind) || self.hides_transform_paint(id),
+            RenderKind::Affine { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Rotation { .. } => self.hides_transform_paint(id),
             _ => false,
@@ -1896,7 +1896,7 @@ impl WidgetTree {
                         child.participates_in_paint() && child.subtree_needs_paint
                     })
                 }))
-            && !self.hides_transform_paint(id)
+            && !self.parks_hidden_child_paint(id, kind)
         {
             // A compositor-only change can make deferred child paint
             // visible without ever dirtying layout or replacing its painter.
@@ -1994,7 +1994,7 @@ impl WidgetTree {
         self.diagnostics.paint_visits += 1;
         let node = self.render_live(id, "retained render must remain live");
         let parks_paint = self.parks_hidden_child_paint(id, node.object.kind());
-        if parks_paint || flow_child_hidden(node.object.kind())
+        if parks_paint
             || node.parent_sliver_layers.as_ref().is_some_and(|scopes| scopes.iter().any(|scope| scope.hides_paint()))
         {
             if parks_paint {

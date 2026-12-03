@@ -84,3 +84,17 @@ OpacityLayer above its TransformLayer. This is a paired layer-order
 difference, even though the opacity value agrees. No renderer change
 or pixel-equivalence claim is involved. All 12 focused native tests
 passed.
+
+### Same-frame reveal after zero opacity
+
+The authored pinned `flow_opacity_boundary_capture_test.dart` and
+required-backend wgpu trace compare five whole 800 × 600 frames on the
+same mounted delegate. An omitted child takes no taps; a submitted
+child at zero opacity remains tappable, with no opacity effect in the
+published frame. Both reveals draw an exact 20 × 20 green patch in the
+same frame, without another layout or build. Previously the first
+restore left the patch red because the delegate tried to update a layer
+that had just been retired at zero. The paint-time update now uses the
+owned layer lifecycle, and an omitted dirty slot no longer triggers a
+false invariant failure. This is authored coverage; the original
+layer-order difference above remains.

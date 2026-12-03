@@ -1184,18 +1184,16 @@ impl WidgetTree {
             let node = self.render_live(child, "retained render must remain live");
             (node.object.layers.content(), node.children.first().copied())
         };
-        if let (Some(content), Some(transform)) = (content, self.content_transform(child)) {
-            self.compositor.update_transform(content, transform);
-        }
-        if let Some(opacity_child) = opacity_child
-            && let Some(layer) = self
-                .render_live(opacity_child, "retained render must remain live")
-                .object
-                .layers
-                .opacity()
+        if let (Some(content), Some(transform)) = (content, self.content_transform(child))
+            && self.compositor.update_transform(content, transform)
         {
-            self.compositor
-                .update_opacity(layer, slot.opacity().opacity());
+            let kind = self.render_live(child, "flow slot remains live").object.shared_kind();
+            self.resume_geometry_paint(child, &kind);
+        }
+        if let Some(opacity_child) = opacity_child {
+            // The delegate provides its alpha during paint. A visible
+            // layer must be restored in this pass, not the next tick.
+            self.update_render_opacity(opacity_child, slot.opacity().opacity());
         }
         self.mark_render_semantics(child, SemanticsDirty::Bounds);
         if was_painted != slot.painted() {

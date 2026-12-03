@@ -204,3 +204,137 @@ fn compare_collapsed_geometry(mode: Collapse) {
         tree.verify_invariants().unwrap();
     }
 }
+
+#[test]
+fn flow_reveals_child_in_the_same_frame_without_layout() {
+    use incular_animation::AnimationController;
+    use incular_core::{PointerPhase, time::Instant};
+    use incular_gestures::PointerEvent;
+    use incular_widgets::{
+        Center, ColoredBox, Directionality, Flow, FlowDelegate, FlowPaintingContext,
+        GestureDetector, HitTestBehavior, SizedBox, StackFit, TextDirection,
+    };
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    struct LiveAlpha(AnimationController);
+    impl FlowDelegate for LiveAlpha {
+        fn paint_children(&self, context: &mut FlowPaintingContext<'_>) {
+            let value = self.0.value();
+            if value >= 0. {
+                context.paint_child(0, Transform::IDENTITY, value);
+            }
+        }
+        fn should_repaint(&self, old: &Self) -> bool {
+            self.0 != old.0
+        }
+    }
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut gpu = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for Flow opacity readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let alpha = AnimationController::unbounded();
+    alpha.set_value(-1.);
+    let taps = Rc::new(Cell::new(0));
+    let foreground = GestureDetector::new(Widget::box_(
+        Size::new(20., 20.),
+        Color::rgba(0, 255, 0, 255),
+    ))
+    .behavior(HitTestBehavior::Opaque)
+    .on_tap({
+        let taps = Rc::clone(&taps);
+        move || taps.set(taps.get() + 1)
+    });
+    let flow =
+        Flow::new(LiveAlpha(alpha.clone()), [Widget::from(foreground)]).repaint(alpha.clone());
+    let mut tree = WidgetTree::new();
+    let boundary = tree
+        .mount(
+            RepaintBoundary::new(Directionality::new(
+                TextDirection::Ltr,
+                Stack::new([
+                    Widget::from(ColoredBox::new(
+                        Color::rgba(255, 0, 0, 255),
+                        SizedBox::expand(),
+                    )),
+                    Widget::from(Center::new(SizedBox::square(20.).child(flow))),
+                ])
+                .fit(StackFit::Expand),
+            ))
+            .into(),
+        )
+        .unwrap();
+    let now = Instant::now();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let (layouts, rebuilds) = (tree.diagnostics().layouts, tree.diagnostics().rebuilds);
+    let mut invariant_failures = Vec::new();
+    let mut zero_markers = Vec::new();
+    for (index, (value, expected_taps)) in [(-1., 0), (0., 1), (1., 2), (0., 3), (1., 4)]
+        .into_iter()
+        .enumerate()
+    {
+        alpha.set_value(value);
+        let at = now + Duration::from_millis(40 * index as u64);
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        tree.update_compositor(at).unwrap();
+        let display = tree.paint();
+        assert_eq!(
+            (tree.diagnostics().layouts, tree.diagnostics().rebuilds),
+            (layouts, rebuilds)
+        );
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap_or_else(|| panic!("capture with delegate opacity {value}"));
+        let image = gpu.capture_layer_image(&scene).unwrap();
+        assert_eq!((image.width, image.height), (800, 600));
+        for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+            let (x, y) = (i % 800, i / 800);
+            let expected = if value == 1. && (390..410).contains(&x) && (290..310).contains(&y) {
+                [0, 255, 0, 255]
+            } else {
+                [255, 0, 0, 255]
+            };
+            assert_eq!(
+                pixel, expected,
+                "delegate alpha={value}, step {index}, ({x}, {y})"
+            );
+        }
+        for (phase, delay) in [(PointerPhase::Down, 0), (PointerPhase::Up, 8)] {
+            tree.dispatch_gesture(PointerEvent {
+                pointer: 1,
+                position: Offset::new(400., 300.),
+                phase,
+                time: at + Duration::from_millis(delay),
+            });
+        }
+        assert_eq!(
+            taps.get(),
+            expected_taps,
+            "delegate alpha={value}, step {index}"
+        );
+        if value == 0.
+            && display.commands().iter().any(|command| {
+                matches!(command, incular_rendering::PaintCommand::PushOpacity { .. })
+            })
+        {
+            zero_markers.push(index);
+        }
+        if let Err(error) = tree.verify_invariants() {
+            invariant_failures.push((value, error));
+        }
+    }
+    assert!(
+        zero_markers.is_empty(),
+        "active opacity at zero in {zero_markers:?}"
+    );
+    assert!(invariant_failures.is_empty(), "{invariant_failures:?}");
+}
