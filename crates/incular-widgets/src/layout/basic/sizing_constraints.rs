@@ -159,6 +159,7 @@ impl From<SizedBox> for Widget {
                 value.width == Some(f32::INFINITY),
                 value.height == Some(f32::INFINITY),
             ),
+            is_sized_box: true,
             child: value.child,
         })
     }
@@ -250,6 +251,7 @@ impl From<ConstrainedBox> for Widget {
         Widget::from_kind(WidgetKind::Constrained {
             constraints: value.constraints,
             fill_axes: value.fill_axes,
+            is_sized_box: false,
             child: value.child,
         })
     }

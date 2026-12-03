@@ -851,6 +851,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Swapping `SizedBox` and `ConstrainedBox` with equal constraints now
+  resets local child state, while a global key still retains it.
+
 - `Expanded` stays distinct from a tight `Flexible` for child lifetime
   and parent-data diagnostics. The inspector no longer makes Expanded's
   fixed fit editable.

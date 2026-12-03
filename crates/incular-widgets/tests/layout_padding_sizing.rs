@@ -142,16 +142,34 @@ fn align_factors_and_negative_floor() {
 }
 
 #[test]
-fn center_delegates_to_align() {
+fn center_and_align_share_layout_not_descriptor_identity() {
     let child = || white_box(10., 10.);
-    assert_eq!(
-        Widget::from(Center::new(child())),
-        Widget::from(Align::new(Alignment::CENTER, child()))
-    );
-    assert_eq!(
-        Widget::from(Center::new(child()).width_factor(2.)),
-        Widget::from(Align::new(Alignment::CENTER, child()).width_factor(2.))
-    );
+    let geometry = |widget, constraints| {
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(widget).unwrap();
+        tree.layout(constraints).unwrap();
+        (bounds_of(&tree, root), bounds_of(&tree, only_child(&tree, root)))
+    };
+    for factor in [None, Some(2.)] {
+        let mut center = Center::new(child());
+        let mut align = Align::new(Alignment::CENTER, child());
+        if let Some(factor) = factor {
+            center = center.width_factor(factor);
+            align = align.width_factor(factor);
+        }
+        let center = Widget::from(center);
+        let align = Widget::from(align);
+        assert_ne!(center, align);
+        for constraints in [
+            Constraints::tight(Size::new(200., 100.)),
+            Constraints::loose(Size::new(200., 100.)),
+        ] {
+            assert_eq!(
+                geometry(center.clone(), constraints),
+                geometry(align.clone(), constraints),
+            );
+        }
+    }
     let built = Center::builder().child(child()).build();
     assert_eq!(Widget::from(Center::new(child())), Widget::from(built));
 }

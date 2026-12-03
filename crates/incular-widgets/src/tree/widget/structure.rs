@@ -161,8 +161,10 @@ impl std::fmt::Debug for WidgetKind {
                 .field("padding", padding)
                 .field("child", child)
                 .finish(),
-            Self::Constrained { constraints, fill_axes, child } => f
-                .debug_struct("ConstrainedBox")
+            Self::Constrained {
+                constraints, fill_axes, is_sized_box, child,
+            } => f
+                .debug_struct(if *is_sized_box { "SizedBox" } else { "ConstrainedBox" })
                 .field("constraints", constraints)
                 .field("fill_axes", fill_axes)
                 .field("child", child)
@@ -1533,14 +1535,16 @@ impl PartialEq for WidgetKind {
                 Self::Constrained {
                     constraints: a,
                     fill_axes: a_fill,
+                    is_sized_box: sized_a,
                     child: b,
                 },
                 Self::Constrained {
                     constraints: c,
                     fill_axes: b_fill,
+                    is_sized_box: sized_b,
                     child: d,
                 },
-            ) => a == c && a_fill == b_fill && b == d,
+            ) => a == c && a_fill == b_fill && b == d && sized_a == sized_b,
             (
                 Self::Unconstrained {
                     constrained_axis: a,
@@ -2359,6 +2363,7 @@ pub(crate) enum WidgetType {
     TextField,
     Padding,
     Constrained,
+    SizedBox,
     Limited,
     Placeholder,
     Overflow,
@@ -2468,6 +2473,7 @@ impl WidgetType {
             Self::TextField => "TextField",
             Self::Padding => "Padding",
             Self::Constrained => "ConstrainedBox",
+            Self::SizedBox => "SizedBox",
             Self::Limited => "LimitedBox",
             Self::Placeholder => "Placeholder",
             Self::Overflow => "OverflowBox",
@@ -2789,8 +2795,8 @@ impl WidgetKind {
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),
             ),
-            WidgetKind::Constrained { child, .. } => (
-                WidgetType::Constrained,
+            WidgetKind::Constrained { child, is_sized_box, .. } => (
+                if *is_sized_box { WidgetType::SizedBox } else { WidgetType::Constrained },
                 Layout,
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),

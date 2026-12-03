@@ -36,3 +36,20 @@ and that removing the child keeps the proxy with no children.
 
 The five unchanged SizedBox originals and 71 focused native runtime,
 geometry, provider, transition, and reconciliation tests passed.
+
+## SizedBox and ConstrainedBox identity
+
+The pinned authored tests resize a real centered child from 40 × 20
+to 60 × 20, switch its constraint wrapper to ConstrainedBox at the
+same geometry, resize it again, and switch back. A local key survives
+width changes but not descriptor replacement. A global key retains the
+same element throughout all five frames. Both engines report the same
+sizes and centered positions, including (370, 290) and (380, 290).
+
+Incular's old shared descriptor failed to remount the local child.
+The same render layout now keeps the two widget identities distinct.
+The previously stale Center/Align equality assertion was also replaced
+by a mounted geometry comparison with tight and loose constraints,
+with and without a width factor. Two authored Flutter variants and 70
+focused native sizing, inspector, and retained-memory checks passed.
+There is no additional upstream registration credit.

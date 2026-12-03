@@ -6802,6 +6802,7 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
             constraints,
             fill_axes,
             child,
+            ..
         } => {
             // An expanding axis needs its actual viewport maximum; a
             // descendant's natural extent is not a valid prelayout hint.
