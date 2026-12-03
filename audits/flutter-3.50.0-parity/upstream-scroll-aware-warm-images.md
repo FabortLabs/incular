@@ -15,11 +15,9 @@ that becomes warm can attach on the next scheduled frame without
 interrupting scrolling. An already-pending cache entry joins the
 original bytes request instead of starting another one.
 
-Pinned :496 remains partial. The LRU and single-load behavior is
-represented, but a manually supplied Dart stream completer is not the
-same surface as Incular's shared decoded handle and callback-backed
-stream. See [cache warm-up before the deferred frame](#cache-warm-up-before-the-deferred-frame)
-for the separate :435 comparison. A non-caching asset bundle also cannot shortcut a resolution
+The manually supplied result at :496 is compared separately below.
+See [cache warm-up before the deferred frame](#cache-warm-up-before-the-deferred-frame)
+for :435. A non-caching asset bundle cannot shortcut a resolution
 that would need to read an unretained manifest.
 
 ```sh
@@ -54,3 +52,22 @@ does not load or complete the image again.
 This is paired with a representation difference: the native pending
 stream exposes its loading state, not Flutter's nullable completer.
 All 13 focused scroll-aware and bundled image tests passed.
+
+## Manually supplied frame enters the LRU on the next frame
+
+Unchanged Flutter registration `widgets/scroll_aware_image_provider_test.dart:496`
+passed. Both fixtures start a deferred request at high speed and fill
+the only cache slot with a second image. An independent, manually
+assigned decoder publishes the first asset. Before the next frame the
+old asset is still the sole retained entry. After that frame, the first
+asset is the sole entry even though scrolling is still fast. The
+original asset was read only once, and there is one published frame.
+
+The native regression initially left the old slot occupied even after
+the frame. Any explicitly assigned stream now stops the deferred loader
+from starting a second decode. For a supplied completed frame, the
+wrapped exact-asset provider admits the frame under its own key without
+overwriting competing work. A separate native control assigns a pending
+decoder and confirms that stopping scroll does not start a duplicate.
+It does not claim early pending-cache admission for all provider types.
+Seventy focused native checks passed.

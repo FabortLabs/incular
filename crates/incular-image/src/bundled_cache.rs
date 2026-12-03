@@ -556,6 +556,20 @@ impl BundleImageCache {
         Ok(image)
     }
 
+    /// Keeps decoded pixels someone else supplied for this exact asset.
+    /// Existing resolved or pending work remains authoritative.
+    pub(crate) fn retain_resolved_asset(&self, asset: AssetBundleImageKey, image: &ImageHandle) {
+        let key = BundleDecodeKey::plain(asset);
+        let mut removed = Vec::new();
+        {
+            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if !state.pending.contains_key(&key) && !state.blocking.contains_key(&key) {
+                let _ = state.admit(key, image, &mut removed);
+            }
+        }
+        drop(removed);
+    }
+
     /// Reuses retained pixels or joins the already-started load for a
     /// selected key. This never starts I/O on a cache miss.
     pub(crate) fn resolve_cached(

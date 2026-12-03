@@ -445,6 +445,20 @@ impl ImageStream {
         mapped
     }
 
+    /// Attaches an existing decoder or completed result to this stream.
+    /// The first source wins; another completer or a cyclic source is rejected.
+    pub fn set_completer(&self, completer: &ImageStreamCompleter) -> bool {
+        ImageStreamCompleter { stream: self.clone() }.follow(&completer.stream)
+    }
+
+    /// Whether an explicit source has been assigned, including one that
+    /// has not delivered a frame yet.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_assigned_source(&self) -> bool {
+        self.cell.source.borrow().is_some()
+    }
+
     /// The current state. Reading it inside a build makes the build depend
     /// on this stream.
     #[must_use]
@@ -1107,6 +1121,7 @@ pub struct AnyImageProvider {
         Option<ImageResizeOptions>,
     ) -> Result<ImageHandle, ImageError>,
     cached: fn(&dyn Any, &ImageConfiguration, Option<ImageResizeOptions>) -> Option<ImageStream>,
+    retain_resolved: fn(&dyn Any, &ImageConfiguration, &ImageHandle),
     debug: fn(&dyn Any, &mut fmt::Formatter<'_>) -> fmt::Result,
 }
 
@@ -1171,6 +1186,16 @@ fn cached_erased<P: ImageProvider + 'static>(
         .resolve_cached(configuration, resize)
 }
 
+fn retain_resolved_erased<P: ImageProvider + 'static>(
+    provider: &dyn Any,
+    configuration: &ImageConfiguration,
+    image: &ImageHandle,
+) {
+    if let Some(provider) = provider.downcast_ref::<P>() {
+        provider.retain_resolved_frame(configuration, image);
+    }
+}
+
 fn debug_erased<P: ImageProvider + 'static>(
     provider: &dyn Any,
     formatter: &mut fmt::Formatter<'_>,
@@ -1193,6 +1218,7 @@ impl AnyImageProvider {
             resolve: resolve_erased::<P>,
             load: load_erased::<P>,
             cached: cached_erased::<P>,
+            retain_resolved: retain_resolved_erased::<P>,
             debug: debug_erased::<P>,
         }
     }
@@ -1246,6 +1272,12 @@ impl AnyImageProvider {
     #[must_use]
     pub fn resolve_cached(&self, configuration: &ImageConfiguration) -> Option<ImageStream> {
         self.resolve_cached_with_bounds(configuration, None)
+    }
+
+    /// Retains a frame already resolved by the caller without starting a
+    /// new load. A provider without a cache may ignore this request.
+    pub fn retain_resolved_frame(&self, configuration: &ImageConfiguration, image: &ImageHandle) {
+        (self.retain_resolved)(&*self.provider, configuration, image);
     }
 
     pub(crate) fn resolve_cached_with_bounds(

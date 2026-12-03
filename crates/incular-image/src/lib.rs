@@ -329,6 +329,11 @@ pub trait ImageProvider: Clone + fmt::Debug + PartialEq + Eq {
         None
     }
 
+    /// Refreshes the cache for a frame already decoded for this provider
+    /// and configuration. This must not perform I/O or replace other work
+    /// already serving the same key. Providers without a cache do nothing.
+    fn retain_resolved_frame(&self, _configuration: &ImageConfiguration, _image: &ImageHandle) {}
+
     /// Loads a resized frame immediately. Built-in asset providers use
     /// the selected asset and effective resize parameters as a cache key.
     fn load_resized(

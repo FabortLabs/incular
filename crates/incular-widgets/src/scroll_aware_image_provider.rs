@@ -380,6 +380,14 @@ impl ScrollAwareImageProvider {
                 completer.follow(&cached);
                 return;
             }
+            let stream = completer.stream();
+            if stream.has_assigned_source() {
+                if let incular_image::ImageLoadState::Ready(image) = stream.frame_state() {
+                    self.image_provider.retain_resolved_frame(&configuration, &image);
+                }
+                // An explicitly supplied stream already owns the read.
+                return;
+            }
             if self.context.is_disposed() {
                 return;
             }

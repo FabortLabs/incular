@@ -600,3 +600,116 @@ fn unscrolled_idle_and_slow_contexts_start_io_before_the_first_frame() {
         assert_eq!(cache.retained(), (1, 256));
     }
 }
+
+#[test]
+fn a_manually_completed_deferred_stream_promotes_its_key_on_the_next_frame() {
+    use incular_assets::{AssetBundle, AssetError};
+    use incular_image::{
+        BundleImageCache, ExactAssetImage, ImageCacheLimits, shared_bundle_image_cache,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[derive(Default)]
+    struct Counts {
+        original: AtomicUsize,
+        other: AtomicUsize,
+    }
+    impl AssetBundle for Counts {
+        fn load(&self, key: &str) -> Result<Arc<[u8]>, AssetError> {
+            let read = match key {
+                "manual.png" => &self.original,
+                "other.png" => &self.other,
+                _ => panic!("unexpected asset {key}"),
+            };
+            read.fetch_add(1, Ordering::Relaxed);
+            Ok(Arc::from(PNG))
+        }
+    }
+    struct CacheLimitGuard(BundleImageCache, ImageCacheLimits);
+    impl Drop for CacheLimitGuard {
+        fn drop(&mut self) {
+            self.0.clear();
+            self.0.set_limits(self.1);
+        }
+    }
+
+    let counts = Arc::new(Counts::default());
+    let provider = ExactAssetImage::new("manual.png").bundle(counts.clone());
+    let other = ExactAssetImage::new("other.png").bundle(counts.clone());
+    let cfg = ImageConfiguration::empty();
+    let key = provider.obtain_key(&cfg);
+    let other_key = other.obtain_key(&cfg);
+    let cache = shared_bundle_image_cache();
+    let _restore = CacheLimitGuard(cache.clone(), cache.limits());
+    cache.clear();
+    cache.set_limits(ImageCacheLimits::new(1, 1024));
+    let scroll = Captured::fast();
+    assert!(scroll.context.recommend_deferred_loading());
+    let stream =
+        ScrollAwareImageProvider::new(scroll.context.clone(), AnyImageProvider::new(provider))
+            .resolve(&cfg);
+    assert_eq!(stream.state(), ImageLoadState::Loading(None));
+    assert_eq!(counts.original.load(Ordering::Relaxed), 0);
+    assert!(!cache.contains_key(&key));
+    assert_eq!(cache.retained().0, 0);
+
+    other.load().unwrap();
+    assert!(cache.contains_key(&other_key));
+    assert_eq!(cache.retained().0, 1);
+    let (_, completer) = ImageStream::loading();
+    let bytes = counts.load("manual.png").unwrap();
+    let manually_loaded = ImageHandle::from_bytes(bytes.as_ref()).unwrap();
+    assert!(completer.complete(manually_loaded.clone()));
+    assert!(stream.set_completer(&completer));
+    assert!(!stream.set_completer(&completer));
+    assert_eq!(
+        stream.state(),
+        ImageLoadState::Ready(manually_loaded.clone())
+    );
+    assert!(!cache.contains_key(&key));
+    assert!(cache.contains_key(&other_key));
+    assert_eq!(cache.retained().0, 1);
+
+    let frame = scroll.base + Duration::from_millis(32);
+    scheduler::begin_frame(frame);
+    scheduler::end_frame(frame);
+    assert!(
+        cache.contains_key(&key),
+        "the already resolved key takes the LRU slot"
+    );
+    assert!(!cache.contains_key(&other_key));
+    assert_eq!(cache.retained().0, 1);
+    assert_eq!(stream.state(), ImageLoadState::Ready(manually_loaded));
+    assert_eq!(stream.frames_published(), 1);
+    assert_eq!(counts.original.load(Ordering::Relaxed), 1);
+    assert_eq!(counts.other.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn an_already_assigned_pending_decoder_is_not_restarted_after_scrolling_stops() {
+    let original = counted(773);
+    let reads = original.resolutions.clone();
+    let image = original.image.clone();
+    let cfg = ImageConfiguration::empty();
+    let mut scroll = Captured::fast();
+    let stream =
+        ScrollAwareImageProvider::new(scroll.context.clone(), AnyImageProvider::new(original))
+            .resolve(&cfg);
+    let (_, manual) = ImageStream::loading();
+    assert!(stream.set_completer(&manual));
+
+    let time = scroll.base + Duration::from_secs(1);
+    scroll._tree.pump_scroll_flings(time, false);
+    assert!(!scroll.context.recommend_deferred_loading());
+    scheduler::begin_frame(time);
+    scheduler::end_frame(time);
+    assert_eq!(reads.get(), 0);
+    assert_eq!(stream.state(), ImageLoadState::Loading(None));
+
+    assert!(manual.complete(image.clone()));
+    assert_eq!(stream.state(), ImageLoadState::Ready(image));
+    assert_eq!(stream.frames_published(), 1);
+}

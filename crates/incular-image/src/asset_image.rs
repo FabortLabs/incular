@@ -592,6 +592,10 @@ impl ImageProvider for ExactAssetImage {
             .map(|stream| stream.with_debug_label(self.key_name().into_owned()))
     }
 
+    fn retain_resolved_frame(&self, configuration: &ImageConfiguration, image: &ImageHandle) {
+        shared_bundle_image_cache().retain_resolved_asset(self.obtain_key(configuration), image);
+    }
+
     fn load_resized(
         &self,
         config: &ImageConfiguration,
