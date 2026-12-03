@@ -615,9 +615,8 @@ impl WidgetTree {
             }
         }
 
-        let parks_visibility_paint = |render: &RenderNode| {
-            matches!(render.object.kind(), RenderKind::Visibility { visible: false, .. })
-        };
+        let parks_hidden_paint =
+            |render: &RenderNode| super::painting::parks_hidden_child_paint(render.object.kind());
         for (raw, render) in self.renders.iter() {
             let id = RenderObjectId(raw);
             if !render_owners.contains_key(&id) {
@@ -643,13 +642,13 @@ impl WidgetTree {
                 .parent
                 .and_then(|parent| self.renders.get(parent.0))
                 .is_some_and(|parent| {
-                    !parent.subtree_needs_paint && !parks_visibility_paint(parent)
+                    !parent.subtree_needs_paint && !parks_hidden_paint(parent)
                 });
             // Parked and cache-only sliver children deliberately keep
             // their pending paint outside the parent's paint traversal.
-            // Hidden visibility boundaries likewise park pending paint
+            // Hidden visibility and opacity proxies likewise park pending paint
             // until reveal, without passing it to their visible ancestors.
-            if !parks_visibility_paint(render)
+            if !parks_hidden_paint(render)
                 && ((render.dirty.contains(DirtyFlags::PAINT) && !render.subtree_needs_paint)
                     || (render.participates_in_paint()
                         && render.subtree_needs_paint

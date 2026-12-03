@@ -1277,6 +1277,9 @@ impl WidgetTree {
         );
         let content_transform = self.content_transform(render);
         layers.update_from_kind(&mut self.compositor, &kind, size, content_transform);
+        if let Some(alpha) = super::painting::effective_opacity(&kind) {
+            self.update_render_opacity(render, alpha);
+        }
         #[cfg(debug_assertions)]
         if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(&kind) {
             self.invalidate_debug_clip_shape(render);
@@ -1775,6 +1778,9 @@ impl WidgetTree {
             };
             let content_transform = self.content_transform(render);
             layers.update_from_kind(&mut self.compositor, &new_kind, size, content_transform);
+            if let Some(alpha) = super::painting::effective_opacity(&new_kind) {
+                self.update_render_opacity(render, alpha);
+            }
             if matches!(new_kind, RenderKind::FittedBox { .. }) {
                 self.sync_fitted_clip(render);
             }

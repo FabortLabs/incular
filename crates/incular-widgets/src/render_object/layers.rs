@@ -712,8 +712,9 @@ impl RenderLayers {
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Transform { layer }
             }
-            WidgetKind::Opacity { alpha, .. } => {
-                let layer = compositor.create_opacity(incular_rendering::flutter_layer_opacity(*alpha));
+            WidgetKind::Opacity { alpha, controller, .. } => {
+                let alpha = controller.as_ref().map_or(*alpha, |controller| controller.opacity());
+                let layer = compositor.create_opacity(incular_rendering::flutter_layer_opacity(alpha));
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Opacity { layer }
             }
@@ -1462,9 +1463,6 @@ impl RenderLayers {
             return;
         }
         match (&self.attachment, kind) {
-            (LayerAttachment::Opacity { layer }, RenderKind::Opacity { alpha, .. }) => {
-                compositor.update_opacity(*layer, *alpha);
-            }
             (
                 LayerAttachment::Blur { layer },
                 RenderKind::Blur {

@@ -3373,7 +3373,7 @@ impl WidgetTree {
             element.dev.composite_reason = Some("DevTools opacity override".into());
             element.render
         };
-        let opacity_layer = {
+        {
             let Some(render_node) = self.renders.get_mut(render.0) else {
                 return false;
             };
@@ -3385,11 +3385,8 @@ impl WidgetTree {
                 return false;
             };
             *alpha = value;
-            render_node.object.layers.opacity()
-        };
-        if let Some(layer) = opacity_layer {
-            let _ = self.compositor.update_opacity(layer, incular_rendering::flutter_layer_opacity(value));
         }
+        self.update_render_opacity(render, value);
         self.diagnostics.compositor_only_updates =
             self.diagnostics.compositor_only_updates.wrapping_add(1);
         true

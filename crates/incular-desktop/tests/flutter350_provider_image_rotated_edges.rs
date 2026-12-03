@@ -698,3 +698,105 @@ fn raw_image_tint_and_image_opacity_do_not_change_geometric_coverage() {
         assert!(frame.rgba8.chunks_exact(4).all(|pixel| pixel == [255, 0, 0, 255]));
     }
 }
+
+#[test]
+fn zero_opacity_child_does_not_block_snapshot_or_lose_its_reveal_paint() {
+    use incular_core::{Color, time::Instant};
+    use incular_image::ImageHandle;
+    use incular_rendering::BlendMode;
+    use incular_widgets::{
+        Center, ColoredBox, Directionality, FadeTransition, Opacity, OpacityController, RawImage,
+        SizedBox, Stack, StackFit, TextDirection,
+    };
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let white = ImageHandle::from_rgba8(20, 20, vec![255; 1600]).unwrap();
+    let blue = Color::rgba(0, 0, 255, 255);
+    let green = Color::rgba(0, 255, 0, 255);
+    let red = [255, 0, 0, 255];
+    for animated in [false, true] {
+        let controller = OpacityController::new();
+        controller.set_opacity(0.);
+        let build = |opacity, tint| {
+            let image = RawImage::new()
+                .image(white.clone())
+                .width(20.)
+                .height(20.)
+                .color(tint)
+                .color_blend_mode(BlendMode::Src);
+            let foreground: Widget = if animated {
+                FadeTransition::new(controller.clone(), image).into()
+            } else {
+                Opacity::new(opacity, image).into()
+            };
+            RepaintBoundary::new(Directionality::new(
+                TextDirection::Ltr,
+                Stack::new([
+                    Widget::from(ColoredBox::new(
+                        Color::rgba(255, 0, 0, 255),
+                        SizedBox::expand(),
+                    )),
+                    Widget::from(Center::new(foreground)),
+                ])
+                .fit(StackFit::Expand),
+            ))
+            .into()
+        };
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(build(0., blue)).unwrap();
+        let now = Instant::now();
+        let mut previous_tint = blue;
+        for (phase, (alpha, tint, visible)) in [
+            (0., blue, false),
+            (0.001, green, false),
+            (1., green, true),
+            (0., green, false),
+            (0., blue, false),
+            (1., blue, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            controller.set_opacity(alpha);
+            if phase > 0 && (!animated || tint != previous_tint) {
+                tree.update(boundary, build(alpha, tint)).unwrap();
+            }
+            tree.layout(Constraints::tight(Size::new(800., 600.)))
+                .unwrap();
+            tree.update_compositor(now).unwrap();
+            if phase == 2 {
+                assert!(
+                    tree.record_repaint_boundary_for_image(boundary, 1.)
+                        .is_none(),
+                    "animated={animated}: the cold image must finish its first paint before capture"
+                );
+            }
+            let _ = tree.paint();
+            tree.verify_invariants().unwrap();
+            let record = tree
+                .record_repaint_boundary_for_image(boundary, 1.)
+                .unwrap_or_else(|| panic!("animated={animated}, snapshot after phase {phase}"));
+            let image = renderer.capture_layer_image(&record).unwrap();
+            let ink = if tint == green {
+                [0, 255, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            };
+            assert_eq!((image.width, image.height), (800, 600));
+            for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+                let (x, y) = (i % 800, i / 800);
+                let expected = if visible && (390..410).contains(&x) && (290..310).contains(&y) {
+                    ink
+                } else {
+                    red
+                };
+                assert_eq!(
+                    pixel, expected,
+                    "animated={animated}, phase {phase}, ({x}, {y})"
+                );
+            }
+            previous_tint = tint;
+        }
+    }
+}

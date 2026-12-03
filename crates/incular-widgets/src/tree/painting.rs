@@ -454,6 +454,18 @@ pub(super) fn repaint_boundary_layer(node: &RenderNode) -> Option<incular_render
     }
 }
 
+pub(super) fn parks_hidden_child_paint(kind: &RenderKind) -> bool {
+    matches!(kind, RenderKind::Visibility { visible: false, .. })
+        || effective_opacity(kind).is_some_and(incular_rendering::opacity_is_transparent)
+}
+
+pub(super) fn effective_opacity(kind: &RenderKind) -> Option<f32> {
+    let RenderKind::Opacity { alpha, controller } = kind else {
+        return None;
+    };
+    Some(controller.as_ref().map_or(*alpha, OpacityController::opacity))
+}
+
 impl WidgetTree {
     /// Invalidates a composited layer without recording a new picture.
     /// A render without an active repaint boundary instead dirties its
@@ -1853,18 +1865,43 @@ impl WidgetTree {
     }
 
     fn hides_render_paint(&self, id: RenderObjectId, kind: &RenderKind) -> bool {
-        matches!(kind, RenderKind::Visibility { visible: false, .. })
+        parks_hidden_child_paint(kind)
             || flow_child_hidden(kind)
-            || matches!(kind, RenderKind::Opacity { alpha, controller }
-                if incular_rendering::opacity_is_transparent(
-                    controller.as_ref().map_or(*alpha, OpacityController::opacity)
-                ))
             || (matches!(kind, RenderKind::FittedBox { .. }) && !self.fitted_content_is_visible(id))
             || (matches!(
                 kind,
                 RenderKind::Transform { .. } | RenderKind::Affine { .. }
                     | RenderKind::Scale { .. } | RenderKind::Rotation { .. }
             ) && self.hides_transform_paint(id))
+    }
+
+    pub(super) fn update_render_opacity(&mut self, id: RenderObjectId, alpha: f32) -> bool {
+        use incular_rendering::{LayerKind, flutter_layer_opacity, opacity_is_transparent};
+        let alpha = flutter_layer_opacity(alpha);
+        let node = self.render_live(id, "opacity render remains live");
+        let Some(layer) = node.object.layers.opacity() else {
+            return false;
+        };
+        let Some((LayerKind::Opacity { alpha: previous }, _)) = self.compositor.layer(layer) else {
+            return false;
+        };
+        if *previous == alpha {
+            return false;
+        }
+        let reveals = opacity_is_transparent(*previous) && !opacity_is_transparent(alpha);
+        if reveals
+            && (node.dirty.contains(DirtyFlags::PAINT)
+                || visible_paint_children(node).iter().any(|child| {
+                    self.renders.get(child.0).is_some_and(|child| {
+                        child.participates_in_paint() && child.subtree_needs_paint
+                    })
+                }))
+        {
+            // A paint skipped at zero alpha leaves the child's work intact,
+            // but its path to the root must be scheduled again on reveal.
+            self.propagate_subtree_paint(id);
+        }
+        self.compositor.update_opacity(layer, alpha)
     }
 
     fn hides_transform_paint(&self, id: RenderObjectId) -> bool {
@@ -1924,7 +1961,7 @@ impl WidgetTree {
         if self.hides_render_paint(id, node.object.kind())
             || node.parent_sliver_layers.as_ref().is_some_and(|scopes| scopes.iter().any(|scope| scope.hides_paint()))
         {
-            if matches!(node.object.kind(), RenderKind::Visibility { visible: false, .. }) {
+            if parks_hidden_child_paint(node.object.kind()) {
                 // Keep the branch's dirty flags for reveal, but do not
                 // leave visible ancestor boundaries waiting on it.
                 self.render_live_mut(id, "hidden render must remain live").subtree_needs_paint = false;

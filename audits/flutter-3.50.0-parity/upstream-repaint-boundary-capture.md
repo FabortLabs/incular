@@ -55,6 +55,22 @@ next window frame reuses its existing command buffer and notifies
 its own complete tree. These are authored lifecycle controls,
 not additional original registration credit.
 
+## Transparent descendants
+
+The authored pinned `repaint_boundary_zero_opacity_child_test.dart`
+and required-backend wgpu regression exercise ordinary Opacity and
+controller-driven FadeTransition. They capture the entire 800 × 600
+boundary on first layout, after a hidden child changes tint at
+effectively zero alpha, on reveal, and through another hide, edit and
+reveal. All hidden frames are red; visible frames have exactly a
+20 × 20 green or blue patch with no changes outside it. The animated
+reveals change only the controller, without replacing the child.
+Incular previously refused the first boundary capture because the
+hidden branch still reported pending paint. It now keeps that work
+out of the visible frame, and reschedules it on reveal before the
+boundary can be captured. These are authored controls, not original
+registration credit.
+
 ### Interior layer capture
 
 Pinned rendering/layers_test.dart :526 and :544 passed unchanged. The
