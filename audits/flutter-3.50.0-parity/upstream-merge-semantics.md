@@ -109,3 +109,18 @@ dispatches both focus notifications but rejects activation. Before
 blocking and after release the actual tap callback runs again; no stale
 focus callback survives its removal. The expanded pinned probe and
 14 focused runtime merge checks passed without another production change.
+
+## Explicit input focus requests
+
+The separate pinned authored probe places the real keyboard FocusNode
+outside the merged subtree. The merged node borrows an explicit
+Semantics.onFocus request from its descendant; it dispatches to the
+current callback, which gives the external target real primary focus.
+A blocked descendant and a removed callback both retire the action
+without disturbing the current focus. These are user actions, unlike
+the independently retained accessibility focus lifecycle notifications.
+
+Incular previously omitted the merged explicit Focus action. It now
+uses the existing live bound-handler path without promoting implicit
+focus from unrelated widgets. The pinned case and 25 focused native
+focus/merge checks passed; this adds no upstream registration credit.

@@ -483,3 +483,68 @@ fn merged_screen_reader_focus_notifies_the_current_descendant() {
         ]
     );
 }
+
+#[test]
+fn merged_explicit_input_focus_reaches_the_live_callback_unless_blocked() {
+    use incular_widgets::{Column, Focus, FocusNode, SizedBox};
+    use std::cell::RefCell;
+
+    let focus = FocusNode::new();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let scene = |version, registered, blocked| {
+        let mut control = Semantics::new(SizedBox::from_size(Size::new(25., 20.)))
+            .label("control")
+            .focusable(true)
+            .block_user_actions(blocked);
+        if registered {
+            let focus = focus.clone();
+            let calls = calls.clone();
+            control = control.on_focus(move || {
+                calls.borrow_mut().push(version);
+                focus.request_focus();
+            });
+        }
+        let label = Semantics::new(SizedBox::from_size(Size::new(25., 20.))).label("group");
+        let group = MergeSemantics::new(Row::new([Widget::from(label), Widget::from(control)]));
+        let target = Focus::new(SizedBox::from_size(Size::new(25., 20.))).node(focus.clone());
+        directional(Column::new([Widget::from(group), Widget::from(target)]))
+    };
+
+    let mut runtime = Runtime::new(scene(1, true, false)).unwrap();
+    frame(&mut runtime);
+    let id = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.label.as_deref() == Some("group\ncontrol"))
+        .unwrap()
+        .0;
+    let root = runtime.tree().root().unwrap();
+    assert!(!focus.has_primary_focus());
+    for (version, registered, blocked) in [
+        (1, true, false),
+        (2, true, false),
+        (3, true, true),
+        (4, false, false),
+    ] {
+        if version > 1 {
+            runtime
+                .schedule_update(root, scene(version, registered, blocked))
+                .unwrap();
+            frame(&mut runtime);
+        }
+        let node = runtime.tree().semantics().node(id).unwrap();
+        assert_eq!(node.label.as_deref(), Some("group\ncontrol"));
+        assert_eq!(
+            node.actions.contains(&SemanticAction::Focus.kind()),
+            registered && !blocked
+        );
+        assert_eq!(
+            runtime.dispatch_semantic_action(id, SemanticAction::Focus),
+            registered && !blocked
+        );
+        frame(&mut runtime);
+        assert!(focus.has_primary_focus());
+    }
+    assert_eq!(*calls.borrow(), [1, 2]);
+}
