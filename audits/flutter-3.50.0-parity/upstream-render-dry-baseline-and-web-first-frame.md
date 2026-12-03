@@ -71,8 +71,20 @@ the canvas submission nor the event occurs. Once released, the first
 submission comes before the event on a later animation callback. A
 second real repaint submits again and produces no second event. The
 same browser fixture without the change submits to the canvas but never
-dispatches readiness. This is a submission/event comparison, not a pixel
-golden or a native fault-injection test.
+dispatches readiness. The probe also awaits the queue's work and samples
+the browser image: the first and second draws show exact RGB values
+(230, 0, 20) and (0, 30, 220). This verifies the Incular fixture's
+presentation, not a Flutter/native full pixel golden or fault injection.
+
+The default headless software flags initially acquired a canvas texture
+and submitted a buffer, but Chrome destroyed the device before work
+completed. An independent WebGPU page without Rust reproduced the same
+device failure and a white canvas. Using the Chrome for Testing
+SwiftShader ICD with Vulkan compositing resolved the control and the
+Incular browser fixture. The Linux flags follow the [Chrome headless
+WebGPU guidance](https://developer.chrome.com/blog/supercharge-web-ai-testing);
+the fixture still uses Incular's wgpu WebGPU backend, with SwiftShader
+as the WebGPU adapter.
 
 ```sh
 CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -j1 \
@@ -81,5 +93,6 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -j1 \
   --example flutter350_first_frame
 python3 audits/flutter-3.50.0-parity/check-web-first-frame.py \
   target/wasm32-unknown-unknown/debug/examples/flutter350_first_frame.wasm \
-  --browser /path/to/chrome
+  --browser /path/to/chrome-headless-shell \
+  --swiftshader-icd /path/to/vk_swiftshader_icd.json
 ```

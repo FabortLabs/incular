@@ -194,7 +194,7 @@ def find_browser():
 class Chrome:
     """A browser driven over the Chrome DevTools Protocol."""
 
-    def __init__(self, path, headed, software):
+    def __init__(self, path, headed, software, *, extra_flags=()):
         self.profile = tempfile.mkdtemp(prefix="incular-web-smoke-")
         flags = [f"--user-data-dir={self.profile}", "--remote-debugging-port=0", "--no-first-run",
                  "--no-default-browser-check", "--window-size=1024,768", "--enable-unsafe-webgpu"]
@@ -205,7 +205,7 @@ class Chrome:
         if os.environ.get("CI"):
             # CI runners restrict the user namespaces Chrome's sandbox needs.
             flags.append("--no-sandbox")
-        self.process = subprocess.Popen([path, *flags, "about:blank"],
+        self.process = subprocess.Popen([path, *flags, *extra_flags, "about:blank"],
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         port_file = Path(self.profile) / "DevToolsActivePort"
         deadline = time.time() + 30

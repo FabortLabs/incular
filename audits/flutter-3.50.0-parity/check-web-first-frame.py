@@ -1,5 +1,6 @@
 """Verify the first-frame DOM event against the actual WGPU/Chromium host."""
 import argparse
+import base64
 import importlib.util
 import json
 import os
@@ -74,6 +75,7 @@ if (window.GPUCanvasContext) {
     submit.call(this, submitted);
     if (submitted.some(buffer => surfaceBuffers.has(buffer))) {
       window.canvasSubmissions.push(animationTurn);
+      window.lastCanvasQueue = this;
     }
   };
 }
@@ -123,6 +125,20 @@ def animation_turns(browser, session, count):
     )
 
 
+def presented_pixel(browser, session):
+    # Queue.submit alone can succeed before Chromium discovers an
+    # unusable canvas device. Require its work and a real browser crop.
+    evaluate(browser, session, "window.lastCanvasQueue.onSubmittedWorkDone()", promise=True)
+    animation_turns(browser, session, 5)
+    screenshot = browser.call(
+        "Page.captureScreenshot",
+        {"format": "png", "clip": {"x": 20, "y": 20, "width": 1, "height": 1, "scale": 1}},
+        session=session,
+    )
+    _, _, rows, _ = smoke.decode_png(base64.b64decode(screenshot["data"]))
+    return list(rows[0][:3])
+
+
 def check(browser, url):
     target = browser.call("Target.createTarget", {"url": "about:blank"})["targetId"]
     session = browser.call(
@@ -145,11 +161,15 @@ def check(browser, url):
         assert evaluate(browser, session, "window.canvasSubmissions.length") == 0
         evaluate(browser, session, "window.fixture.release_first_frame()")
         wait_for(browser, session, "window.canvasSubmissions.length > 0")
+        first_pixel = presented_pixel(browser, session)
+        assert first_pixel == [230, 0, 20], first_pixel
         try:
             wait_for(browser, session, "window.readinessEvents.length > 0")
         except AssertionError as error:
             turns = evaluate(browser, session, "window.canvasSubmissions")
-            raise AssertionError(f"WebGPU canvas submissions {turns}; no readiness event: {error}") from error
+            raise AssertionError(
+                f"WebGPU canvas submissions {turns} drew {first_pixel}; no readiness event: {error}"
+            ) from error
         ready = evaluate(browser, session, "window.readinessEvents")
         assert len(ready) == 1 and ready[0]["frames"] > 0 and ready[0]["submitted"] > 0, ready
         assert ready[0]["tag"] == "flutter-first-frame" and ready[0]["targetWasWindow"], ready
@@ -160,10 +180,14 @@ def check(browser, url):
         previous = evaluate(browser, session, "window.canvasSubmissions.length")
         evaluate(browser, session, "window.fixture.repaint_fixture()")
         wait_for(browser, session, f"window.canvasSubmissions.length > {previous}")
-        animation_turns(browser, session, 5)
+        second_pixel = presented_pixel(browser, session)
+        assert second_pixel == [0, 30, 220], second_pixel
         assert evaluate(browser, session, "window.readinessEvents") == ready
         assert evaluate(browser, session, "window.__smoke.errors") == []
-        print(json.dumps({"renderer": "wgpu/WebGPU", "event": ready[0], "deduplicated": True}))
+        print(json.dumps({
+            "renderer": "wgpu/WebGPU", "event": ready[0], "deduplicated": True,
+            "first_pixel": first_pixel, "second_pixel": second_pixel,
+        }))
     finally:
         browser.call("Target.closeTarget", {"targetId": target})
 
@@ -173,7 +197,23 @@ def main():
     parser.add_argument("wasm", type=Path)
     parser.add_argument("--browser", default=os.environ.get("CHROME_EXECUTABLE"))
     parser.add_argument("--wasm-bindgen", default="wasm-bindgen")
+    parser.add_argument(
+        "--swiftshader-icd", type=Path,
+        help="Linux SwiftShader Vulkan ICD from the Chrome for Testing bundle",
+    )
     args = parser.parse_args()
+    flags = []
+    if args.swiftshader_icd is not None:
+        icd = args.swiftshader_icd.resolve(strict=True)
+        os.environ["VK_ICD_FILENAMES"] = os.environ["VK_DRIVER_FILES"] = str(icd)
+        library_path = os.environ.get("LD_LIBRARY_PATH")
+        os.environ["LD_LIBRARY_PATH"] = str(icd.parent) + (
+            os.pathsep + library_path if library_path else ""
+        )
+        flags = [
+            "--use-angle=vulkan", "--enable-features=Vulkan",
+            "--disable-vulkan-surface", "--disable-gpu-sandbox",
+        ]
     with tempfile.TemporaryDirectory(prefix="incular-web-first-frame-") as directory:
         subprocess.run(
             [args.wasm_bindgen, "--target", "web", "--no-typescript", "--out-dir",
@@ -183,7 +223,9 @@ def main():
         (Path(directory) / "index.html").write_text(PAGE, encoding="utf-8")
         server, port = smoke.serve(directory)
         try:
-            with smoke.Chrome(args.browser or smoke.find_browser(), headed=False, software=True) as browser:
+            with smoke.Chrome(
+                args.browser or smoke.find_browser(), headed=False, software=True, extra_flags=flags
+            ) as browser:
                 check(browser, f"http://127.0.0.1:{port}/")
         finally:
             server.shutdown()
