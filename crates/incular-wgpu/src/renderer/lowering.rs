@@ -67,6 +67,18 @@ fn affine_rect_has_finite_inverse(transform: Transform) -> bool {
         && f.is_finite()
 }
 
+/// Whether any command of the scene, including shared pictures, reads the
+/// destination. Anti-aliased clips stay hard-edged in such scenes.
+#[cfg(not(incular_d3d11))]
+fn reads_destination(scene: &[PaintCommand]) -> bool {
+    incular_rendering::expand_pictures(scene).any(|command| {
+        matches!(
+            command,
+            PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. }
+        )
+    })
+}
+
 pub(super) fn shader_mask_needs_stencil(bounds: Rect, placement: Transform, scale: f32) -> bool {
     let [_, b, c, _, _, _] = placement.to_kurbo().as_coeffs();
     b != 0. || c != 0. || !device_pixel_aligned(bounds, scale)
@@ -293,6 +305,8 @@ impl WgpuRenderer {
         let mut clip_masks: Vec<Option<ClipMask>> = vec![None];
         #[cfg(not(incular_d3d11))]
         let mut has_destination_effect = None;
+        #[cfg(not(incular_d3d11))]
+        let scene = commands;
         // A shared picture ([`PaintCommand::Picture`]) is walked in place:
         // the loop steps into its commands and resumes after it, sharing
         // the transform and clip stacks, exactly as if the commands were
@@ -965,7 +979,7 @@ impl WgpuRenderer {
                         // image over transparency, not the outer background.
                         let needs_isolation =
                             crate::compositor::commands_have_destination_blend(group.commands)
-                                || group.commands.iter().any(|command| {
+                                || incular_rendering::expand_pictures(group.commands).any(|command| {
                                     matches!(command, PaintCommand::PushBlend { mode, .. } if *mode != BlendMode::SrcOver)
                                 });
                         if needs_isolation {
@@ -1228,9 +1242,7 @@ impl WgpuRenderer {
                         // pass rather than a source color/alpha blend.
                         // Keep hard containment until they can mix their
                         // filtered destination with fractional coverage.
-                        && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
-                            |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
-                        ))
+                        && !*has_destination_effect.get_or_insert_with(|| reads_destination(scene))
                     {
                         let parent = *clips.last().expect("clip stack");
                         let state = if rrect.rect.size.width <= 0. || rrect.rect.size.height <= 0. {
@@ -1336,15 +1348,8 @@ impl WgpuRenderer {
                     #[cfg(not(incular_d3d11))]
                     {
                         if *coverage == incular_painting::ClipCoverage::AntiAlias
-                            && !*has_destination_effect.get_or_insert_with(|| {
-                                commands.iter().any(|command| {
-                                    matches!(
-                                        command,
-                                        PaintCommand::PushBlend { .. }
-                                            | PaintCommand::PushBackdropFilter { .. }
-                                    )
-                                })
-                            })
+                            && !*has_destination_effect
+                                .get_or_insert_with(|| reads_destination(scene))
                         {
                             let geometry = if rect.size.width <= 0. || rect.size.height <= 0. {
                                 None
@@ -1440,9 +1445,7 @@ impl WgpuRenderer {
                     }
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAlias
-                        && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
-                            |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
-                        ))
+                        && !*has_destination_effect.get_or_insert_with(|| reads_destination(scene))
                         && let Some(state) = path.elliptical_rrect_clip()
                             .and_then(|shape| self.push_elliptical_rrect_clip(parent, shape, transform, scale))
                             .or_else(|| ConvexClip::new(path, transform, scale)
@@ -1771,7 +1774,7 @@ impl WgpuRenderer {
         let mut transform = Transform::translation(translation + origin);
         let mut transforms = Vec::new();
         let mut path = None;
-        for command in commands {
+        for command in incular_rendering::expand_pictures(commands) {
             match command {
                 PaintCommand::PushTransform { transform: local } => {
                     transforms.push(transform);
