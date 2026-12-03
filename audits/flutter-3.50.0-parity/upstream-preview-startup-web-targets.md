@@ -113,22 +113,24 @@ a loopback HTTP port before orderly exit. This checks actual serving,
 not a mock device-selection line, and does not claim the browser
 debug extension was connected.
 
-Incular's production server starts programmatically from a prepared
-preview bundle and verifies actual entrypoint, module, and WASM
-responses without launching a browser. The compiled-host test also
-checks the exact custom HTML and WASM bytes before opening Chromium.
-The unchanged pinned server-only original was rerun and exited with
-code 0. The registration is a paired difference: Flutter builds and
-starts its HTTP server through `--web-server`; Incular serves already
-prepared output and has no equivalent automatic build command or log.
-Neither path claims a connected debugger in server-only mode.
+Incular now builds the selected Cargo project and starts a real
+server through `incular-preview start --web-server`. The registration
+remains a paired difference: Flutter asserts its Dart scaffolding
+and web-build progress messages; Incular reports an offline Cargo
+build and its loopback URL. Neither path claims a connected debugger
+in server-only mode.
 
-The pinned machine-mode Web Server integration (:131 in
-`widget_preview_machine_test.dart`) also passed. It received the
-structured initialization event with a PID and the started event with
-a serving URL, then verified an actual HTTP 200 response at that URL.
-This is reference-only because Incular has no matching machine-mode
-preview startup command.
+The exact pinned machine-mode Web Server original (:131 in
+`widget_preview_machine_test.dart`) passed again unchanged (2m16s).
+The native integration spawns the real `incular-preview` process with
+`--web-server --machine`, checks the first JSON event has that child's
+PID and that the second announces the loopback URL, then fetches the
+exact selected project's HTML and validates the WASM response. It also
+checks that the child is still running, no scaffold was created in the
+invocation directory, and the source lockfile is unchanged. The native
+test passed in about 19 seconds. The PID, ordered events and HTTP 200
+contract asserted by :131 now match; browser launch and debugger
+attachment are separate registrations.
 
 The browser-mode machine fixture (:127 in the same file) passed in
 headless Chrome. Like the Web Server variant, it validated the
@@ -166,8 +168,8 @@ served. `PreparedPreviewWebHost` now composes discovery, generation,
 compilation and packaging with a production gallery entrypoint; the
 test serves the resulting bundle and checks both cards. It also verifies
 that removing a custom index restores the default rather than serving
-the old copy from the cached scaffold. The preview command is still
-separate work; no new upstream registration is counted.
+the old copy from the cached scaffold. The HTTP-only command now uses
+this production path; authored browser probes add no registration credit.
 
 ## Legacy hot reload after adding a preview file
 

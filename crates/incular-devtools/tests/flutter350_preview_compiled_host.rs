@@ -76,6 +76,29 @@ fn toml_path(path: &Path) -> String {
     serde_json::to_string(path.to_str().unwrap()).unwrap()
 }
 
+fn web_manifest(repository: &Path, framework: &Path) -> String {
+    let lock = fs::read_to_string(repository.join("Cargo.lock")).unwrap();
+    let bindgen_version = lock
+        .split_once("name = \"wasm-bindgen\"\nversion = \"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    format!(
+        "[package]\nname='preview-host'\nversion='0.1.0'\nedition='2024'\n\
+         [workspace]\nresolver='3'\n\
+         [lib]\nname='custom_preview_module'\ncrate-type=['cdylib']\n\
+         [dependencies]\nwasm-bindgen='={bindgen_version}'\n\
+         [dependencies.incular]\npath={}\ndefault-features=false\nfeatures=['webgpu']\n\
+         [patch.crates-io]\nparley_engine={{path={}}}\nwgpu={{path={}}}\nwgpu-core={{path={}}}\n",
+        toml_path(framework),
+        toml_path(&repository.join("vendor/parley_engine")),
+        toml_path(&repository.join("vendor/wgpu")),
+        toml_path(&repository.join("vendor/wgpu-core")),
+    )
+}
+
 fn make_project(root: &Path, framework: &Path, name: &str, title: &str, red: u8) {
     put(
         root,
@@ -266,26 +289,7 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
     fs::write(card_file, selected_cards).unwrap();
     put(&selected, "web/index.html", WEB_INDEX);
     fs::copy(repository.join("Cargo.lock"), selected.join("Cargo.lock")).unwrap();
-    let lock = fs::read_to_string(repository.join("Cargo.lock")).unwrap();
-    let bindgen_version = lock
-        .split_once("name = \"wasm-bindgen\"\nversion = \"")
-        .unwrap()
-        .1
-        .split_once('"')
-        .unwrap()
-        .0;
-    let manifest = format!(
-        "[package]\nname='preview-host'\nversion='0.1.0'\nedition='2024'\n\
-         [workspace]\nresolver='3'\n\
-         [lib]\nname='custom_preview_module'\ncrate-type=['cdylib']\n\
-         [dependencies]\nwasm-bindgen='={bindgen_version}'\n\
-         [dependencies.incular]\npath={}\ndefault-features=false\nfeatures=['webgpu']\n\
-         [patch.crates-io]\nparley_engine={{path={}}}\nwgpu={{path={}}}\nwgpu-core={{path={}}}\n",
-        toml_path(&framework),
-        toml_path(&repository.join("vendor/parley_engine")),
-        toml_path(&repository.join("vendor/wgpu")),
-        toml_path(&repository.join("vendor/wgpu-core")),
-    );
+    let manifest = web_manifest(&repository, &framework);
     let project = PreviewProject::locate(&cwd, &[selected.clone()]).unwrap();
     let scaffold = project.scaffold_path();
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -410,4 +414,128 @@ fn web_build_rejects_stale_lock_without_rewriting_it() {
         fs::read_to_string(scratch.path().join("Cargo.lock")).unwrap(),
         original
     );
+}
+
+#[test]
+#[ignore = "compiles and starts a real server-only widget preview process"]
+fn web_server_machine_start_reports_its_pid_and_a_serving_url() {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::{Ipv4Addr, TcpStream},
+        process::{Child, Stdio},
+        sync::mpsc,
+        time::Duration,
+    };
+
+    struct Process(Child);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let framework = repo.join("crates/incular");
+    let invocation = temp.path().join("unselected");
+    fs::create_dir(&invocation).unwrap();
+    let selected = temp.path().join("selected project");
+    make_project(
+        &selected,
+        &framework,
+        "selected-preview",
+        "CLI selected",
+        113,
+    );
+    put(&selected, "web/index.html", WEB_INDEX);
+    fs::copy(repo.join("Cargo.lock"), selected.join("Cargo.lock")).unwrap();
+    let source_lock = fs::read(selected.join("Cargo.lock")).unwrap();
+    let template = temp.path().join("host-template.toml");
+    fs::write(&template, web_manifest(&repo, &framework)).unwrap();
+    let cache = std::env::var_os("INCULAR_PREVIEW_WASM_TARGET")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| temp.path().join("cache"));
+    let diagnostics = temp.path().join("stderr");
+    let mut child = Process(
+        Command::new(env!("CARGO_BIN_EXE_incular-preview"))
+            .current_dir(&invocation)
+            .args([
+                "start",
+                "--machine",
+                "--web-server",
+                "../selected project",
+                "--host-manifest",
+            ])
+            .arg(template)
+            .arg("--target-dir")
+            .arg(cache)
+            .stdout(Stdio::piped())
+            .stderr(fs::File::create(&diagnostics).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = child.0.stdout.take().unwrap();
+    let (send, lines) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if send.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let next = || {
+        let line = lines
+            .recv_timeout(Duration::from_secs(180))
+            .unwrap_or_else(|error| {
+                panic!("{error}: {}", fs::read_to_string(&diagnostics).unwrap());
+            })
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value.as_array().unwrap().len(), 1);
+        value[0].clone()
+    };
+    let initializing = next();
+    assert_eq!(initializing["event"], "widget_preview.initializing");
+    assert_eq!(initializing["params"]["pid"], child.0.id());
+    let started = next();
+    assert_eq!(started["event"], "widget_preview.started");
+    let url = url::Url::parse(started["params"]["url"].as_str().unwrap()).unwrap();
+    assert_eq!(url.host_str(), Some("127.0.0.1"));
+    assert_eq!(url.scheme(), "http");
+
+    let port = url.port().unwrap();
+    let get = |route| {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        write!(
+            stream,
+            "GET {route} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let separator = response
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .unwrap();
+        assert!(
+            response.starts_with(b"HTTP/1.1 200 OK\r\n"),
+            "{route}: {}",
+            String::from_utf8_lossy(&response[..separator])
+        );
+        response.split_off(separator + 4)
+    };
+    assert_eq!(get("/"), WEB_INDEX.as_bytes());
+    assert!(get("/app_bg.wasm").starts_with(b"\0asm"));
+    assert!(child.0.try_wait().unwrap().is_none());
+    assert!(!invocation.join(".widget_preview").exists());
+    assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
+    drop(child);
+    reader.join().unwrap();
 }

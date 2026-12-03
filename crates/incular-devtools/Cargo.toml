@@ -21,6 +21,11 @@ workspace = true
 [lib]
 path = "src/lib.rs"
 
+[[bin]]
+name = "incular-preview"
+path = "src/bin/incular-preview.rs"
+required-features = ["preview-discovery"]
+
 [dependencies]
 incular-devtools-protocol = { workspace = true }
 getrandom = { workspace = true }

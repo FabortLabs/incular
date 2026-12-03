@@ -26,3 +26,22 @@ cargo run -p incular-devtools-ui
 The agent is intended for local development and diagnostics, not production
 remote control. See the repository README and `examples/` for application
 integration examples.
+
+## Widget previews in a browser
+
+Build the preview command with the `preview-discovery` feature. From a Cargo
+project, `incular-preview start --web-server` builds the project's preview gallery
+for WebGPU and prints its loopback URL. Pass one project directory to select a
+different project. Press Ctrl-C to stop the server.
+
+The command requires the Rust `wasm32-unknown-unknown` target, cached Cargo
+dependencies, and a `wasm-bindgen` executable matching the generated Cargo.lock.
+It builds offline with one job without modifying the project's lockfile.
+Use `--target-dir` to reuse a cache, `--locked` to forbid changes to the
+generated lockfile, or `--host-manifest` to point the host at a local
+framework checkout or local dependency patches.
+
+With `--machine`, stdout emits newline-delimited JSON arrays with one event
+per line: `widget_preview.initializing` contains `params.pid`, and
+`widget_preview.started` contains `params.url` once the server is reachable.
+The server does not launch a browser or wait for a GPU frame.
