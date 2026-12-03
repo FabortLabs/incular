@@ -17,12 +17,10 @@ host-command consumer, not a real mobile view compositor.
   a position when its zero-sized slot moves before creation. Its eventual
   create includes the first real placement. The portable API has no
   standalone imperative Android `setOffset` method.
-- :52, :83, and :116 are partial. Create payloads preserve factory,
-  identity, dimensions or layoutless creation, and both directions.
-  They do not select Flutter's virtual-display or hybrid-composition
-  modes. :149 and :160 remain reference-only: the supported Incular host
-  capability is either no embedding or a view above the WGPU surface.
-  Neither choice implements Android's texture-layer fallback policy.
+- The mounted commands for :52, :83 and :116 preserve geometry and
+  direction, but the stock runtime host still does not provide Android
+  texture or hybrid compositing. The opt-in Flutter-compatible binary
+  adapter exercises the exact creation and fallback contracts below.
 
 All 52 focused native cases passed, including three new mounted-host
 checks. No Android or iOS device or emulator is required for this
@@ -87,11 +85,28 @@ cargo test --locked --offline -j1 -p incular-runtime \
 
 ## Remaining Android-specific service transport
 
-The remaining eight pinned service registrations were executed
-and passed. The three composition queries (:173, :184, :197)
-distinguish default surface, surface falling back to hybrid, and
-hybrid-only creation. The portable Incular host bridge has no
-equivalent negotiation or native compositor, so none are paired.
+The nine selected legacy creation and capability originals
+(:20, :52, :83, :116, :149, :160, :173, :184, :197) passed unchanged.
+The native adapter encodes actual StandardMethodCodec `create` messages
+on `flutter/platform_views`, preserving IDs, factory, direction, optional
+position and encoded parameters. It now verifies:
+
+- Texture creation including Virtual Display fallback returns a texture ID
+  without requiring native view composition. It supplies dimensions but no
+  hybrid setting.
+- The surface request sets `hybridFallback`. It requires view composition
+  only after the host's null fallback reply. A later capability change
+  does not reinterpret an already returned result.
+- Hybrid-only creation sets `hybrid`, omits dimensions, and requires a
+  native view. A texture-only request never treats a null reply as success.
+- An unregistered factory's platform error is preserved. Registering that
+  factory then allows the original explicit ID and another ID to succeed.
+
+Seven focused native creation tests and three neighboring gesture
+transport tests passed. This is service transport parity against a
+controllable host, as in the original fixtures. It is not evidence of
+stock Android views, Android IME support or hybrid raster compositing.
+Incular keeps the WGPU renderer and does not negotiate an alternate one.
 
 The four service reject cases (:747, :779, :806, :832) now pair
 through the actual StandardMethodCodec transport. A hybrid view sends

@@ -5670,7 +5670,7 @@ packages/flutter/test/services/raw_keyboard_test.dart	2670	data.toString	paired-
 packages/flutter/test/services/raw_keyboard_test.dart	2859	Code points with more than three Unicode scalar values are not allowed	paired-match	upstream-raw-key-diagnostics.md
 packages/flutter/test/services/raw_keyboard_test.dart	2922	data.toString	paired-match	upstream-raw-key-diagnostics.md
 packages/flutter/test/services/raw_keyboard_test.dart	859	RawKeyboard asserts if no keys are in keysPressed after receiving a key down event	paired-match	upstream-raw-key-reconciliation-error.md
-packages/flutter/test/services/platform_views_test.dart	20	create Android view of unregistered type	partial-match	upstream-platform-view-creation-failure.md#pinned-original-cases
+packages/flutter/test/services/platform_views_test.dart	20	create Android view of unregistered type	paired-match	upstream-platform-view-creation-failure.md#pinned-original-cases
 packages/flutter/test/services/platform_views_test.dart	208	reuse Android view id	paired-mismatch	upstream-platform-view-creation-failure.md#pinned-original-cases
 packages/flutter/test/services/platform_views_test.dart	594	create iOS view of unregistered type	paired-match	upstream-platform-view-creation-failure.md#pinned-original-cases
 packages/flutter/test/services/platform_views_test.dart	625	reuse iOS view id	paired-mismatch	upstream-platform-view-creation-failure.md#pinned-original-cases
@@ -6074,11 +6074,11 @@ packages/flutter/test/widgets/editable_text_test.dart	6897	text selection toolba
 packages/flutter/test/widgets/editable_text_test.dart	13238	the toolbar is disposed when selection changes and there is no selectionControls	paired-match	upstream-editor-toolbar-controls-cleanup.md
 packages/flutter/test/widgets/editable_text_test.dart	9485	text selection handle visibility	paired-match	upstream-selection-handle-viewport.md#apple-platform-variants
 packages/flutter/test/widgets/editable_text_test.dart	9728	default text selection height style	partial-match	upstream-editable-selection-paint.md#original-linux-selection-height-at-triple-device-scale
-packages/flutter/test/services/platform_views_test.dart	52	create VD-fallback Android views	partial-match	upstream-platform-view-host-placement.md
-packages/flutter/test/services/platform_views_test.dart	83	create HC-fallback Android views	partial-match	upstream-platform-view-host-placement.md
-packages/flutter/test/services/platform_views_test.dart	116	create HC-only Android views	partial-match	upstream-platform-view-host-placement.md
-packages/flutter/test/services/platform_views_test.dart	149	default view does not use view composition by default	reference-ran-incular-open	upstream-platform-view-host-placement.md
-packages/flutter/test/services/platform_views_test.dart	160	default view does not use view composition in fallback mode	reference-ran-incular-open	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	52	create VD-fallback Android views	paired-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	83	create HC-fallback Android views	paired-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	116	create HC-only Android views	paired-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	149	default view does not use view composition by default	paired-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	160	default view does not use view composition in fallback mode	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	300	resize Android view	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	421	set Android view's offset if view is created	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	433	doesn't set Android view's offset if view isn't created	partial-match	upstream-platform-view-host-placement.md
@@ -6094,9 +6094,9 @@ packages/flutter/test/rendering/platform_view_test.dart	619	PlatformViewRenderBo
 packages/flutter/test/rendering/platform_view_test.dart	635	rejectGesture invokes rejectGesture on the controller	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
 packages/flutter/test/rendering/platform_view_test.dart	666	rejectGesture passes pointer embedderId to rejectGesture	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
 packages/flutter/test/rendering/platform_view_test.dart	707	rejectGesture does not invoke controller when embedderId is 0	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
-packages/flutter/test/services/platform_views_test.dart	173	surface view does not use view composition by default	reference-ran-incular-open	upstream-platform-view-host-placement.md#remaining-android-specific-service-transport
-packages/flutter/test/services/platform_views_test.dart	184	surface view does uses view composition in fallback mode	reference-ran-incular-open	upstream-platform-view-host-placement.md#remaining-android-specific-service-transport
-packages/flutter/test/services/platform_views_test.dart	197	expensive view uses view composition	reference-ran-incular-open	upstream-platform-view-host-placement.md#remaining-android-specific-service-transport
+packages/flutter/test/services/platform_views_test.dart	173	surface view does not use view composition by default	paired-match	upstream-platform-view-host-placement.md#remaining-android-specific-service-transport
+packages/flutter/test/services/platform_views_test.dart	184	surface view does uses view composition in fallback mode	paired-match	upstream-platform-view-host-placement.md#remaining-android-specific-service-transport
+packages/flutter/test/services/platform_views_test.dart	197	expensive view uses view composition	paired-match	upstream-platform-view-host-placement.md#remaining-android-specific-service-transport
 packages/flutter/test/services/platform_views_test.dart	681	toString works as intended	paired-match	upstream-android-view-motion-packets.md#pointer-and-motion-event-diagnostic-strings
 packages/flutter/test/services/platform_views_test.dart	747	HybridAndroidViewController.rejectGesture invokes rejectGesture on platform_views_2	paired-match	upstream-platform-view-host-placement.md#remaining-android-specific-service-transport
 packages/flutter/test/services/platform_views_test.dart	779	ExpensiveAndroidViewController.rejectGesture invokes rejectGesture on platform_views	paired-match	upstream-platform-view-host-placement.md#remaining-android-specific-service-transport

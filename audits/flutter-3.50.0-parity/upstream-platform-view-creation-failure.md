@@ -28,9 +28,10 @@ All five selected originals in `services/platform_views_test.dart` passed.
 The iOS unknown-type case (:594) pairs at the host boundary: a creation
 request that names an unregistered factory returns a platform error and
 does not create a view. The Android case (:20) also verifies a valid
-creation with the **same explicit ID** after registering the factory;
-Incular's process-unique controller IDs do not expose that retry, so it
-is partial. The Android and iOS duplicate-ID originals (:208, :625)
+creation with the **same explicit ID** after registering the factory.
+The opt-in Android creation transport now tests that sequence (failed
+ID 0, then successful IDs 0 and 1). Process-unique mounted controller
+allocation is unchanged. The Android and iOS duplicate-ID originals (:208, :625)
 are compared using one actually reserved link ID below. The iOS
 double-dispose case (:662) has a separate paired host-boundary control.
 

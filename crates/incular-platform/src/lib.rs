@@ -196,6 +196,11 @@ pub use android_view_motion::{
     AndroidMotionPointer, AndroidPointerCoords, AndroidPointerProperties, AndroidViewMotionEvent,
     AndroidViewMotionEventConverter, AndroidViewPointerSample,
 };
+mod flutter_android_view_creation;
+pub use flutter_android_view_creation::{
+    AndroidViewCreateRequest, AndroidViewCreation, AndroidViewCreationError,
+    AndroidViewCreationMode, FlutterAndroidViewCreation,
+};
 mod flutter_android_view_gestures;
 pub use flutter_android_view_gestures::{
     AndroidGestureRejectionError, AndroidGestureRejectionProtocol, FlutterAndroidViewGestures,
