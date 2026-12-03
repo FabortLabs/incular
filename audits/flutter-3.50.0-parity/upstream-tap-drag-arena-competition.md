@@ -137,3 +137,18 @@ before the deadline and completes normally on release. The native raw
 adapter now forwards acceptance and the existing tap press timer to the same
 state machine. A tap without a down or cancel callback does not need a new
 timer. No upstream registration was added for these authored tests.
+
+### Raw mouse taps keep button groups separate
+
+The authored mounted Flutter test uses one detector through secondary,
+primary, tertiary and primary clicks. Only the matching group receives
+down/up or down/cancel. A simultaneous primary-plus-secondary press emits
+nothing. The previous native adapter routed the first secondary down to
+the primary callback, despite the installed secondary handlers.
+
+The retained Rust adapter now admits only a single configured button
+group and keeps that group's projection through release or cancellation.
+Its accessibility callback source remains the primary configuration,
+regardless of the last raw mouse button. The ordinary primary-only
+configuration allocates no additional callback storage. The authored
+test is separate from original test registration counts.

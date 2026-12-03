@@ -863,3 +863,52 @@ fn assert_surviving_raw_recognizer(remove_drag: bool, move_before_rebuild: bool)
         assert_eq!(calls.borrow().as_slice(), ["tap"]);
     }
 }
+
+#[test]
+fn a_secondary_mouse_tap_does_not_change_the_primary_semantic_activation() {
+    use incular_widgets::TapGestureRecognizer;
+
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let tap = GestureRecognizerFactoryWithHandlers::new(
+        {
+            let trace = trace.clone();
+            move || {
+                let (primary, secondary) = (trace.clone(), trace.clone());
+                let mut callbacks = GestureCallbacks {
+                    on_tap: Some(Rc::new(move || primary.borrow_mut().push("primary"))),
+                    ..Default::default()
+                };
+                callbacks.secondary.on_tap =
+                    Some(Rc::new(move || secondary.borrow_mut().push("secondary")));
+                TapGestureRecognizer::new(callbacks)
+            }
+        },
+        |_| {},
+    );
+    let mut runtime = Runtime::new(
+        RawGestureDetector::new(SizedBox::expand())
+            .gesture(tap)
+            .behavior(HitTestBehavior::Opaque)
+            .into(),
+    )
+    .unwrap();
+    frame(&mut runtime);
+    let node = action_id(&runtime, SemanticActionKind::Activate);
+    let now = Instant::now();
+    for (phase, delay, buttons) in [(PointerPhase::Down, 0, 2), (PointerPhase::Up, 25, 0)] {
+        runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Mouse,
+            buttons,
+            Offset::new(160., 110.),
+            phase,
+            now + Duration::from_millis(delay),
+        ));
+    }
+    assert_eq!(trace.borrow().as_slice(), ["secondary"]);
+    frame(&mut runtime);
+    assert_eq!(action_id(&runtime, SemanticActionKind::Activate), node);
+    assert!(runtime.dispatch_semantic_action(node, SemanticAction::Activate));
+    assert_eq!(trace.borrow().as_slice(), ["secondary", "primary"]);
+}

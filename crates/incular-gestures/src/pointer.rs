@@ -14,8 +14,8 @@ use incular_core::{
 use crate::details::{
     DragCallbacks, DragDownDetails, DragEndDetails, DragStartDetails, DragUpdateDetails,
     GestureAction, GestureCallbacks, GestureDecision, LongPressDownDetails, LongPressEndDetails,
-    LongPressMoveUpdateDetails, LongPressStartDetails, PointerDeviceKind, PointerEvent,
-    TapDownDetails, TapMoveDetails, TapUpDetails, Velocity,
+    LongPressMoveUpdateDetails, LongPressStartDetails, PointerButtonClass, PointerDeviceKind,
+    PointerEvent, TapDownDetails, TapMoveDetails, TapUpDetails, Velocity,
 };
 use crate::details::project_motion;
 use crate::raw::GestureRecognizer;
@@ -1842,7 +1842,12 @@ impl GestureRecognizer for PointerGestureRecognizer {
 /// A dedicated tap recognizer for a RawGestureDetector factory.
 /// It shares the ordinary pointer tap state machine and declares its
 /// accessibility role even before the factory initializer adds callbacks.
-pub struct TapGestureRecognizer(PointerGestureRecognizer);
+pub struct TapGestureRecognizer(PointerGestureRecognizer, Option<Box<RawTapButtons>>);
+
+struct RawTapButtons {
+    source: GestureCallbacks,
+    selected: PointerButtonClass,
+}
 
 impl Default for TapGestureRecognizer {
     fn default() -> Self {
@@ -1853,13 +1858,68 @@ impl Default for TapGestureRecognizer {
 impl TapGestureRecognizer {
     #[must_use]
     pub fn new(callbacks: GestureCallbacks) -> Self {
-        Self(PointerGestureRecognizer::new(Self::tap_callbacks(
-            callbacks,
-        )))
+        let callbacks = Self::tap_callbacks(callbacks);
+        let buttons = Self::has_alternate_buttons(&callbacks).then(|| {
+            Box::new(RawTapButtons {
+                source: callbacks.clone(),
+                selected: PointerButtonClass::Primary,
+            })
+        });
+        Self(PointerGestureRecognizer::new(callbacks), buttons)
     }
 
     pub fn set_callbacks(&mut self, callbacks: GestureCallbacks) {
-        self.0.set_callbacks(Self::tap_callbacks(callbacks));
+        let callbacks = Self::tap_callbacks(callbacks);
+        let selected = self
+            .1
+            .as_ref()
+            .filter(|_| self.0.down.is_some())
+            .map_or(PointerButtonClass::Primary, |buttons| buttons.selected);
+        if Self::has_alternate_buttons(&callbacks) || selected != PointerButtonClass::Primary {
+            self.0.set_callbacks(callbacks.for_button_class(selected));
+            if let Some(buttons) = &mut self.1 {
+                **buttons = RawTapButtons {
+                    source: callbacks,
+                    selected,
+                };
+            } else {
+                self.1 = Some(Box::new(RawTapButtons {
+                    source: callbacks,
+                    selected,
+                }));
+            }
+        } else {
+            self.0.set_callbacks(callbacks);
+            self.1 = None;
+        }
+    }
+
+    fn has_alternate_buttons(callbacks: &GestureCallbacks) -> bool {
+        !callbacks.secondary.is_empty() || !callbacks.tertiary.is_empty()
+    }
+
+    fn source_callbacks(&self) -> &GestureCallbacks {
+        self.1
+            .as_ref()
+            .map_or(&self.0.callbacks, |buttons| &buttons.source)
+    }
+
+    fn select_button(&mut self, button: PointerButtonClass) -> bool {
+        let callbacks = self.source_callbacks();
+        let available = match button {
+            PointerButtonClass::Primary => callbacks.has_tap_callbacks(),
+            PointerButtonClass::Secondary => !callbacks.secondary.is_empty(),
+            PointerButtonClass::Tertiary => !callbacks.tertiary.is_empty(),
+        };
+        if available
+            && let Some(buttons) = &mut self.1
+            && buttons.selected != button
+        {
+            self.0
+                .set_callbacks(buttons.source.for_button_class(button));
+            buttons.selected = button;
+        }
+        available
     }
 
     fn tap_callbacks(callbacks: GestureCallbacks) -> GestureCallbacks {
@@ -1887,10 +1947,39 @@ impl TapGestureRecognizer {
 
 impl GestureRecognizer for TapGestureRecognizer {
     fn observe(&mut self, event: PointerEvent) -> GestureDecision {
+        if event.phase == PointerPhase::Down
+            && (self
+                .0
+                .down
+                .is_some_and(|down| down.pointer != event.pointer)
+                || !self.select_button(PointerButtonClass::Primary))
+        {
+            return GestureDecision::Reject;
+        }
         self.0.observe(event)
     }
 
     fn observe_raw(&mut self, event: crate::RawPointerEvent) -> GestureDecision {
+        if event.phase == PointerPhase::Down {
+            if self
+                .0
+                .down
+                .is_some_and(|down| down.pointer != event.pointer)
+            {
+                return GestureDecision::Reject;
+            }
+            // Flutter admits exactly one button with registered handlers.
+            // Zero is the legacy primary input from a host without a mask.
+            let button = match event.buttons {
+                0 | PRIMARY_POINTER_BUTTON => PointerButtonClass::Primary,
+                SECONDARY_POINTER_BUTTON => PointerButtonClass::Secondary,
+                TERTIARY_POINTER_BUTTON => PointerButtonClass::Tertiary,
+                _ => return GestureDecision::Reject,
+            };
+            if !self.select_button(button) {
+                return GestureDecision::Reject;
+            }
+        }
         self.0.observe_raw(event)
     }
 
@@ -1930,6 +2019,15 @@ impl GestureRecognizer for TapGestureRecognizer {
     }
 
     fn enable_platform_view_claims(&mut self) {
+        if let Some(buttons) = &mut self.1 {
+            buttons
+                .source
+                .on_tap_down
+                .get_or_insert_with(|| Rc::new(|_| {}));
+            if buttons.selected != PointerButtonClass::Primary {
+                return;
+            }
+        }
         self.0
             .callbacks
             .on_tap_down
@@ -1937,7 +2035,9 @@ impl GestureRecognizer for TapGestureRecognizer {
     }
 
     fn gesture_semantics(&self) -> Option<crate::GestureRecognizerSemantics<'_>> {
-        Some(crate::GestureRecognizerSemantics::Tap(&self.0.callbacks))
+        Some(crate::GestureRecognizerSemantics::Tap(
+            self.source_callbacks(),
+        ))
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
