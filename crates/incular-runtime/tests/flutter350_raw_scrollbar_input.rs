@@ -395,6 +395,55 @@ fn an_automatic_scrollbar_honors_a_hover_queued_after_release_in_one_frame() {
 }
 
 #[test]
+fn the_top_overlapping_automatic_thumb_owns_the_drag() {
+    use incular_widgets::{Stack, StackFit};
+
+    let below = ScrollController::new();
+    let above = ScrollController::new();
+    let view = |controller: &ScrollController, color| {
+        Widget::from(
+            SingleChildScrollView::new(Widget::box_(Size::new(4000., 4000.), color))
+                .controller(controller.clone()),
+        )
+    };
+    let scene = ScrollConfiguration::new(
+        Stack::new([view(&below, Color::BLACK), view(&above, Color::WHITE)]).fit(StackFit::Expand),
+    )
+    .behavior(ScrollBehavior::new().platform(incular_config::TargetPlatform::Linux));
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, scene).into()).unwrap();
+    let start = Instant::now();
+    let bounds = Constraints::tight(SIZE);
+    let stamp = |ms| start + Duration::from_millis(ms);
+    runtime.run_frame_at(bounds, stamp(0)).unwrap();
+    below.jump_to(20.);
+    above.jump_to(20.);
+    runtime.run_frame_at(bounds, stamp(40)).unwrap();
+    runtime.run_frame_at(bounds, stamp(340)).unwrap();
+    for (ms, phase, y) in [
+        (350, PointerPhase::Down, 45.),
+        (380, PointerPhase::Move, 69.),
+        (420, PointerPhase::Up, 69.),
+    ] {
+        let _ = runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer: 1,
+                device: 1,
+                phase,
+                position: Offset::new(797., y),
+                kind: PointerDeviceKind::Mouse,
+                buttons: u32::from(phase != PointerPhase::Up),
+                button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                sample: PointerSampleMetadata::default(),
+            },
+            stamp(ms),
+        );
+        runtime.run_frame_at(bounds, stamp(ms)).unwrap();
+    }
+    assert_eq!(below.offset(), 20., "background viewport stole the drag");
+    assert!((above.offset() - 180.).abs() < 0.01, "{}", above.offset());
+}
+
+#[test]
 fn hovering_or_removing_the_scrollbar_retires_its_wake_deadline() {
     let mut scene = Scene::new(4000., false);
     drag_the_viewport(&mut scene);

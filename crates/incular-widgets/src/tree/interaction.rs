@@ -5998,23 +5998,25 @@ impl WidgetTree {
         kind: crate::raw_input::PointerDeviceKind,
     ) -> bool {
         use incular_core::PointerPhase;
+        let hit = if matches!(phase, PointerPhase::Down | PointerPhase::Move)
+            && (!self.tracked.raw_scrollbars.is_empty() || !self.tracked.scroll_views.is_empty())
+        {
+            self.pointer_hit_test(point)
+        } else {
+            PointerHitTest::default()
+        };
         let explicit = if self.tracked.raw_scrollbars.is_empty()
             && self.input.explicit_scrollbar_press.is_none()
             && self.input.explicit_scrollbar_hover.is_none()
         {
             false
         } else {
-            let hit = if matches!(phase, PointerPhase::Down | PointerPhase::Move) {
-                self.pointer_hit_test(point)
-            } else {
-                PointerHitTest::default()
-            };
             self.explicit_scrollbar_pointer_with_hit(phase, point, kind, &hit, true, Instant::now())
         };
         if explicit && phase != PointerPhase::Exit {
             return true;
         }
-        self.automatic_scrollbar_pointer_with_kind(phase, point, kind) || explicit
+        self.automatic_scrollbar_pointer_with_hit(phase, point, kind, &hit) || explicit
     }
 
     /// Handles automatic scroll-view scrollbars after ordinary gesture routing.
@@ -6025,11 +6027,31 @@ impl WidgetTree {
         point: Offset,
         kind: crate::raw_input::PointerDeviceKind,
     ) -> bool {
+        use incular_core::PointerPhase;
+        let hit = if matches!(phase, PointerPhase::Down | PointerPhase::Move)
+            && !self.tracked.scroll_views.is_empty()
+        {
+            self.pointer_hit_test(point)
+        } else {
+            PointerHitTest::default()
+        };
+        self.automatic_scrollbar_pointer_with_hit(phase, point, kind, &hit)
+    }
+
+    /// Handles an automatic scrollbar using the pointer's live paint-order hit.
+    #[doc(hidden)]
+    pub fn automatic_scrollbar_pointer_with_hit(
+        &mut self,
+        phase: incular_core::PointerPhase,
+        point: Offset,
+        kind: crate::raw_input::PointerDeviceKind,
+        hit: &PointerHitTest,
+    ) -> bool {
         use crate::raw_input::PointerDeviceKind;
         match phase {
             incular_core::PointerPhase::Enter => false,
             incular_core::PointerPhase::Down => {
-                let Some(render) = self.scrollbar_at(point, kind, false) else {
+                let Some(render) = self.scrollbar_at(point, kind, false, hit) else {
                     return false;
                 };
                 let (controller, geometry) = self
@@ -6105,7 +6127,7 @@ impl WidgetTree {
                     self.mark_render_paint(render);
                     return true;
                 }
-                let hovered = self.scrollbar_at(point, kind, true);
+                let hovered = self.scrollbar_at(point, kind, true, hit);
                 let mut changed = false;
                 for render in self.scroll_view_renders() {
                     let is_hovered = hovered == Some(render);

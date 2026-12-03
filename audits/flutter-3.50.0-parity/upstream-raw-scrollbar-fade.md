@@ -80,3 +80,18 @@ just entry. The mounted native tests verify both stale deadlines are
 gone and that the settled hovered scrollbar does not request more
 frames. Both pinned authored cases and 112 focused native checks
 passed. No new original registration is credited.
+
+## Overlapping automatic scrollbars use paint-order input
+
+A pinned Linux ScrollBehavior installs two automatic scrollbars in
+overlapping sibling views. With both offsets at 20, a real mouse
+drag moves the front view to 180 and leaves the rear view at 20.
+The native baseline did the reverse because it chose the first
+allocated scroll viewport.
+
+Automatic thumb hits now follow the existing pointer hit ancestry
+so a covered sibling cannot capture the drag. A scrollbar painted
+as an ancestor foreground still takes precedence over its
+descendants. The runtime reuses its pointer hit rather than walking
+the view tree again. The pinned probe and 113 focused native checks
+passed; the authored case adds no original-registration credit.

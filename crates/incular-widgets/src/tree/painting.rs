@@ -3504,27 +3504,42 @@ impl WidgetTree {
         point: Offset,
         kind: crate::raw_input::PointerDeviceKind,
         for_hover: bool,
+        hit: &PointerHitTest,
     ) -> Option<RenderObjectId> {
         use crate::raw_input::PointerDeviceKind;
-        self.scroll_view_renders().into_iter().find(|&render| {
-            let Some((_, geometry)) = self.scrollbar_local_geometry(render) else {
-                return false;
+        if self.tracked.scroll_views.is_empty() {
+            return None;
+        }
+        // Start on the real frontmost path, not at the first allocated
+        // scroll viewport. An ancestor's foreground still paints over its
+        // descendants and takes precedence when their tracks overlap.
+        let mut found = None;
+        let mut current = hit.target();
+        while let Some(render) = current {
+            let Some(node) = self.renders.get(render.0) else {
+                break;
             };
-            if !geometry.visible {
-                return false;
+            if !node.parked
+                && let Some((_, geometry)) = self.scrollbar_local_geometry(render)
+                && geometry.visible
+                && let Some(local) = self.scrollbar_local_point(render, point)
+            {
+                let padded = scrollbar_min_interactive_rect(geometry.track, geometry.thumb);
+                let over = if self.scroll_state_live(render).fade.opacity() == 0.0 {
+                    for_hover && kind == PointerDeviceKind::Mouse && padded.contains(local)
+                } else {
+                    match kind {
+                        PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => padded.contains(local),
+                        _ => geometry.track.contains(local),
+                    }
+                };
+                if over {
+                    found = Some(render);
+                }
             }
-            let Some(local) = self.scrollbar_local_point(render, point) else {
-                return false;
-            };
-            let padded = scrollbar_min_interactive_rect(geometry.track, geometry.thumb);
-            if self.scroll_state_live(render).fade.opacity() == 0.0 {
-                return for_hover && kind == PointerDeviceKind::Mouse && padded.contains(local);
-            }
-            match kind {
-                PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => padded.contains(local),
-                _ => geometry.track.contains(local),
-            }
-        })
+            current = node.parent;
+        }
+        found
     }
 }
 

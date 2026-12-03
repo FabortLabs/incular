@@ -3971,7 +3971,7 @@ impl Runtime {
         if !legacy_pointer {
             return None;
         }
-        if self.tree.automatic_scrollbar_pointer_with_kind(phase, position, kind) {
+        if self.tree.automatic_scrollbar_pointer_with_hit(phase, position, kind, &hit) {
             self.cancel_pending_mobile_text_touch();
             self.frame_requested = true;
             self.release_legacy_pointer(device, pointer, phase, primary_changed);
