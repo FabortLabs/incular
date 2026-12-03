@@ -2104,7 +2104,18 @@ impl WidgetTree {
             // the same mounted children.
             self.sync_render_children(id);
         }
-        self.sync_raw_input_state(id);
+        let only_semantic_filter_changed = matches!(
+            (old.kind(), widget.kind()),
+            (WidgetKind::RawInput { kind: before, .. }, WidgetKind::RawInput { kind: after, .. })
+                if old.semantic_properties().callbacks.gesture_policy
+                    != widget.semantic_properties().callbacks.gesture_policy
+                    && before == after
+        );
+        // Updating an accessibility allow-list must not re-initialize a
+        // factory that may be handling an active pointer.
+        if !only_semantic_filter_changed {
+            self.sync_raw_input_state(id);
+        }
         #[cfg(feature = "devtools")]
         self.devtools_trace_end(trace);
         Ok(true)

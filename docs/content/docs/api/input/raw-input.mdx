@@ -65,6 +65,13 @@ pointer. For example, an eager pan can claim a move before the scroll starts;
 with ordinary pan slop, the scrollable can claim that same move while the
 raw pan is still waiting.
 
+By default, a raw detector exposes all actions provided by its semantic
+delegate or built-in recognizers. Use
+`.semantics_actions([SemanticActionKind::ScrollRight])` to expose only the allowed
+actions, or `.semantics_actions([])` to hide all of this detector's gestures
+from accessibility. Updating the allow-list does not affect existing touches
+or a descendant's independent accessibility actions.
+
 ## MouseRegion
 
 ```rust

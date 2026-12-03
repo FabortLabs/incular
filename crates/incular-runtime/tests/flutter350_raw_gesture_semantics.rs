@@ -912,3 +912,161 @@ fn a_secondary_mouse_tap_does_not_change_the_primary_semantic_activation() {
     assert!(runtime.dispatch_semantic_action(node, SemanticAction::Activate));
     assert_eq!(trace.borrow().as_slice(), ["secondary", "primary"]);
 }
+
+#[test]
+fn filtering_a_mounted_raw_detector_updates_actions_but_preserves_pending_touch() {
+    use incular_widgets::{
+        Directionality, HorizontalDragGestureRecognizer, TapGestureRecognizer, Text, TextDirection,
+    };
+    use std::cell::Cell;
+
+    for custom_delegate in [false, true] {
+        let taps = Rc::new(Cell::new(0));
+        let initializations = Rc::new(Cell::new(0));
+        let deltas = Rc::new(RefCell::new(Vec::new()));
+        let on_tap = {
+            let taps = taps.clone();
+            move || taps.set(taps.get() + 1)
+        };
+        let on_drag = {
+            let deltas = deltas.clone();
+            move |details: incular_widgets::DragUpdateDetails| {
+                deltas.borrow_mut().push(details.primary_delta.unwrap());
+            }
+        };
+        let mut raw = RawGestureDetector::new(
+            SizedBox::new()
+                .width(100.)
+                .height(80.)
+                .child(Center::new(Text::new("Retained control"))),
+        )
+        .behavior(HitTestBehavior::Opaque)
+        .gesture(GestureRecognizerFactoryWithHandlers::new(
+            {
+                let on_tap = on_tap.clone();
+                move || {
+                    TapGestureRecognizer::new(GestureCallbacks {
+                        on_tap: Some(Rc::new(on_tap.clone())),
+                        ..Default::default()
+                    })
+                }
+            },
+            {
+                let initializations = initializations.clone();
+                move |_| initializations.set(initializations.get() + 1)
+            },
+        ))
+        .gesture(GestureRecognizerFactoryWithHandlers::new(
+            {
+                let on_drag = on_drag.clone();
+                move || {
+                    HorizontalDragGestureRecognizer::new(GestureCallbacks {
+                        on_horizontal_drag_update: Some(Rc::new(on_drag.clone())),
+                        ..Default::default()
+                    })
+                }
+            },
+            |_| {},
+        ));
+        if custom_delegate {
+            raw = raw.semantics(
+                SemanticsGestureDelegate::new()
+                    .on_tap(on_tap)
+                    .on_horizontal_drag_update(on_drag),
+            );
+        }
+
+        let build = |detector| -> Widget {
+            Directionality::new(TextDirection::Ltr, Center::new(detector)).into()
+        };
+        let mut runtime = Runtime::new(build(raw.clone())).unwrap();
+        frame(&mut runtime);
+        let root = runtime.tree().root().unwrap();
+        let find_label = |runtime: &Runtime| {
+            runtime
+                .tree()
+                .semantics()
+                .iter()
+                .find_map(|(id, node)| {
+                    (node.label.as_deref() == Some("Retained control")).then_some(id)
+                })
+                .expect("the label survives filtering")
+        };
+        let has = |runtime: &Runtime, id, action| {
+            runtime
+                .tree()
+                .semantics()
+                .node(id)
+                .unwrap()
+                .actions
+                .contains(&action)
+        };
+
+        let initial = find_label(&runtime);
+        assert!(has(&runtime, initial, SemanticActionKind::Activate));
+        assert!(has(&runtime, initial, SemanticActionKind::ScrollLeft));
+        assert!(has(&runtime, initial, SemanticActionKind::ScrollRight));
+        let now = Instant::now();
+        let event = |phase, buttons, time| {
+            RawPointerEvent::new(
+                1,
+                0,
+                PointerDeviceKind::Touch,
+                buttons,
+                Offset::new(160., 110.),
+                phase,
+                time,
+            )
+        };
+        runtime.handle_raw_pointer_event(event(PointerPhase::Down, 1, now));
+        runtime
+            .schedule_update(
+                root,
+                build(
+                    raw.clone()
+                        .semantics_actions([SemanticActionKind::ScrollRight]),
+                ),
+            )
+            .unwrap();
+        frame(&mut runtime);
+        assert_eq!(find_label(&runtime), initial);
+        assert_eq!(initializations.get(), 1);
+        assert!(!has(&runtime, initial, SemanticActionKind::Activate));
+        assert!(!has(&runtime, initial, SemanticActionKind::ScrollLeft));
+        assert!(has(&runtime, initial, SemanticActionKind::ScrollRight));
+        assert!(!runtime.dispatch_semantic_action(initial, SemanticAction::Activate));
+        assert!(!runtime.dispatch_semantic_action(initial, SemanticAction::ScrollLeft));
+        assert_eq!(taps.get(), 0);
+        assert!(deltas.borrow().is_empty());
+        assert!(runtime.dispatch_semantic_action(initial, SemanticAction::ScrollRight));
+        assert_eq!(deltas.borrow().as_slice(), [80.]);
+        runtime.handle_raw_pointer_event(event(
+            PointerPhase::Up,
+            0,
+            now + Duration::from_millis(25),
+        ));
+        assert_eq!(taps.get(), 1);
+
+        runtime
+            .schedule_update(root, build(raw.clone().semantics_actions([])))
+            .unwrap();
+        frame(&mut runtime);
+        assert!(!has(
+            &runtime,
+            find_label(&runtime),
+            SemanticActionKind::ScrollRight
+        ));
+
+        runtime
+            .schedule_update(
+                root,
+                build(raw.semantics_actions([SemanticActionKind::Activate])),
+            )
+            .unwrap();
+        frame(&mut runtime);
+        let restored = find_label(&runtime);
+        assert!(has(&runtime, restored, SemanticActionKind::Activate));
+        assert!(runtime.dispatch_semantic_action(restored, SemanticAction::Activate));
+        assert_eq!(taps.get(), 2);
+    }
+}

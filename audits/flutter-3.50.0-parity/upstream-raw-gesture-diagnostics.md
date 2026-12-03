@@ -36,3 +36,21 @@ retires just the removed member. Rejected candidates do not come back
 when a winner is removed, and remaining recognizers keep the original
 pointer stream. This does not add Flutter's imperative phase-checked
 replacement API. The authored tests add no original registration credit.
+
+## Live accessibility action filtering
+
+The authored pinned `raw_gesture_action_filter_test.dart` exercised
+`RawGestureDetectorState.replaceSemanticsActions` while a real pointer
+was down. The same labeled node retained only its right-scroll action;
+attempting either removed action did nothing, the retained action
+reported exactly +80 pixels for a 100-pixel detector, and the pending
+physical tap still completed exactly once. An empty set removed the
+remaining action without hiding the label; restoring tap worked again.
+
+Incular's retained `RawGestureDetector::semantics_actions` passed the
+same checks for both built-in recognizers and an explicit semantic
+delegate. Updating only the filter does not reinitialize the pointer
+factories. This is a descriptor-based action filter, not Flutter's
+imperative layout-only recognizer replacement API. The pinned probe and
+23 focused native cases passed; there is no new original registration
+credit.

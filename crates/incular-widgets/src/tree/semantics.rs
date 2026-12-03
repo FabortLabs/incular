@@ -1976,7 +1976,7 @@ impl WidgetTree {
                         gesture_semantic_callbacks(kind)
                             .is_some_and(|cb| gesture_supports(cb, policy, action))
                             || self
-                                .raw_default_gesture_callbacks(element, entry.widget.kind(), action)
+                                .raw_default_gesture_callbacks(element, entry, action)
                                 .is_some()
                     })
                     .collect();
@@ -2397,7 +2397,7 @@ impl WidgetTree {
                     action,
                     &entry.widget.semantic_properties().callbacks,
                 ) || self
-                    .raw_default_gesture_callbacks(element, entry.widget.kind(), action)
+                    .raw_default_gesture_callbacks(element, entry, action)
                     .is_some()
                 {
                     state.blocked_user_actions.add(action);
@@ -2440,7 +2440,7 @@ impl WidgetTree {
                     *action,
                     &entry.widget.semantic_properties().callbacks,
                 ) || self
-                    .raw_default_gesture_callbacks(element, entry.widget.kind(), *action)
+                    .raw_default_gesture_callbacks(element, entry, *action)
                     .is_some()
             });
             if absorbs_descendant_semantics(entry)
@@ -2938,8 +2938,7 @@ impl WidgetTree {
         if !is_label_gesture_detector(entry.widget.kind()) {
             return None;
         }
-        let properties = entry.widget.semantic_properties();
-        if properties != &Default::default() {
+        if !has_only_gesture_label_metadata(&entry.widget) {
             return None;
         }
         let mut gesture = if super::focus::annotated_focus_node(entry.widget.kind()).is_some() {
@@ -2956,8 +2955,9 @@ impl WidgetTree {
             let child = *child;
             element = child;
             entry = self.elements.get(child.0)?;
-            let properties = entry.widget.semantic_properties();
-            if !self.can_contribute_merged_semantics(entry) || properties != &Default::default() {
+            if !self.can_contribute_merged_semantics(entry)
+                || !has_only_gesture_label_metadata(&entry.widget)
+            {
                 return None;
             }
             let kind = entry.widget.kind();
@@ -2987,7 +2987,7 @@ impl WidgetTree {
             .filter(|&action| {
                 callbacks.is_some_and(|callbacks| gesture_supports(callbacks, policy, action))
                     || self
-                        .raw_default_gesture_callbacks(element, kind, action)
+                        .raw_default_gesture_callbacks(element, entry, action)
                         .is_some()
             })
         {
@@ -3038,7 +3038,7 @@ impl WidgetTree {
                         })
                     })
                     || GestureSemanticPolicy::ACTIONS.into_iter().any(|action| {
-                        self.raw_default_gesture_callbacks(element, entry.widget.kind(), action)
+                        self.raw_default_gesture_callbacks(element, entry, action)
                             .is_some()
                     })
             }
@@ -4114,11 +4114,7 @@ impl WidgetTree {
             SemanticActionKind::Activate,
             &entry.widget.semantic_properties().callbacks,
         ) || self
-            .raw_default_gesture_callbacks(
-                element,
-                entry.widget.kind(),
-                SemanticActionKind::Activate,
-            )
+            .raw_default_gesture_callbacks(element, entry, SemanticActionKind::Activate)
             .is_some()
         {
             return Some(element);
@@ -4867,6 +4863,21 @@ fn gesture_supports(
         }
 }
 
+fn has_only_gesture_label_metadata(widget: &Widget) -> bool {
+    let properties = widget.semantic_properties();
+    let mut baseline = SemanticProperties::default();
+    // A raw recognizer filter changes the available actions, not the
+    // ownership of the implicit label attached to those actions.
+    if matches!(
+        widget.kind(),
+        WidgetKind::RawInput { kind, .. }
+            if matches!(kind.as_ref(), crate::raw_input::RawInputKind::RawGestureDetector { .. })
+    ) {
+        baseline.callbacks.gesture_policy = properties.callbacks.gesture_policy;
+    }
+    properties == &baseline
+}
+
 fn is_label_gesture_detector(kind: &WidgetKind) -> bool {
     match kind {
         WidgetKind::Gesture { .. } => true,
@@ -4919,7 +4930,7 @@ impl WidgetTree {
     fn raw_default_gesture_callbacks(
         &self,
         element: ElementId,
-        kind: &WidgetKind,
+        entry: &Element,
         action: SemanticActionKind,
     ) -> Option<RawGestureAction<'_>> {
         use incular_gestures::{DragAxis, GestureRecognizerSemantics};
@@ -4932,10 +4943,19 @@ impl WidgetTree {
         {
             return None;
         }
-        let WidgetKind::RawInput { kind, .. } = kind else { return None };
+        let WidgetKind::RawInput { kind, .. } = entry.widget.kind() else { return None };
         let crate::raw_input::RawInputKind::RawGestureDetector {
             factories, semantics: None, exclude_from_semantics: false, ..
         } = kind.as_ref() else { return None };
+        if entry
+            .widget
+            .semantic_properties()
+            .callbacks
+            .gesture_policy
+            .is_some_and(|policy| !policy.allows(action))
+        {
+            return None;
+        }
         let recognizers = self.input.raw_recognizers.get(&element)?;
         let mut bindings = RawGestureAction::default();
         for factory in factories {
@@ -4973,7 +4993,7 @@ impl WidgetTree {
             LongPressDownDetails, LongPressEndDetails, LongPressStartDetails, TapDownDetails,
             TapUpDetails, Velocity,
         };
-        let bindings = self.raw_default_gesture_callbacks(id, entry.widget.kind(), action)?;
+        let bindings = self.raw_default_gesture_callbacks(id, entry, action)?;
         if semantic_drag_axis(action).is_some() {
             return self.semantic_gesture_scroll_handler(entry, action, None, bindings.directional, bindings.pan);
         }
