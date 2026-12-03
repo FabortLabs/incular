@@ -2155,6 +2155,10 @@ pub struct WidgetTree {
     #[cfg(debug_assertions)]
     semantic_role_issues: Vec<incular_semantics::SemanticRoleIssue>,
     semantic_ids: FastHashMap<ElementId, SemanticNodeId>,
+    /// Reserved identities for unplaced, still-mounted inline widgets.
+    parked_inline_semantic_ids: FastHashMap<ElementId, SemanticNodeId>,
+    /// Nodes lost to inline placement since the last semantic publication.
+    inline_semantic_parking_candidates: FastHashMap<SemanticNodeId, ElementId>,
     /// Geometry before the scrolling viewport's visibility clip. Only
     /// partially visible nodes need a separate show-on-screen rectangle.
     semantic_reveal_bounds: FastHashMap<ElementId, Rect>,

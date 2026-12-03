@@ -84,6 +84,6 @@ The native counterpart queues the pending layer refresh before both
 moves, checks the same render, layer and origins, and reads the actual
 paint commands. Only black under alpha 128 appears at the padded
 position, and only white without opacity appears after the return.
-Both probes and all six focused native repaint cases passed. Case :32
+Both probes and all seven focused native repaint cases passed. Case :32
 remains partial because the two invalidation APIs are distinct; the
 authored probes do not add original registration credit.

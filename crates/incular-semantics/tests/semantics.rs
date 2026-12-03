@@ -553,3 +553,48 @@ fn an_explicit_index_is_visible_even_when_the_node_has_no_parent() {
     assert!(tree.debug_dump().contains("indexInParent: 0"));
     assert!(!tree.debug_dump().contains("indexInParent: 10"));
 }
+
+#[test]
+fn a_parked_owner_is_absent_from_accessibility_until_its_id_is_restored() {
+    let mut tree = SemanticsTree::new();
+    let mut focused = node(placeholder());
+    focused.state.focused = true;
+    let original = tree.insert(focused);
+    tree.set_root(Some(original));
+
+    let before = tree.revision();
+    let removed = tree.diagnostics().nodes_removed;
+    assert_eq!(tree.park(original).unwrap().id, original);
+    assert_eq!(tree.diagnostics().nodes_removed, removed + 1);
+    assert!(tree.revision() > before);
+    assert!(tree.root().is_none());
+    assert!(tree.focused_node().is_none());
+    assert!(tree.node(original).is_none());
+    assert!(tree.is_empty());
+    assert_eq!(tree.iter().count(), 0);
+    assert_eq!(tree.changed_since(before).count(), 0);
+    assert!(!tree.update(original, node(placeholder())));
+
+    let other = tree.insert(node(placeholder()));
+    assert_ne!(other.0.index(), original.0.index());
+    let before_restore = tree.revision();
+    assert!(tree.restore_parked(
+        original,
+        SemanticNode { label: Some("current label".into()), ..node(placeholder()) },
+    ));
+    assert_eq!(
+        tree.changed_since(before_restore)
+            .map(|(id, state)| (id, state.label.as_deref()))
+            .collect::<Vec<_>>(),
+        [(original, Some("current label"))]
+    );
+    assert_eq!(tree.len(), 2);
+    assert!(tree.focused_node().is_none());
+
+    assert!(tree.park(original).is_some());
+    assert!(tree.remove(original).is_none());
+    let replacement = tree.insert(node(placeholder()));
+    assert_eq!(replacement.0.index(), original.0.index());
+    assert_ne!(replacement, original);
+    assert!(!tree.restore_parked(original, node(placeholder())));
+}

@@ -261,6 +261,22 @@ impl WidgetTree {
         let overlay = crate::tree::reconciliation::editable_overlay_child_layer(&self.renders, node);
         let surface = node.object.layers.clone();
         let kind = node.object.shared_kind();
+        if visibility_changed && let Some(current) = &visible {
+            let previously_visible = node.inline_visible_children().unwrap_or(children);
+            let mut omitted: Vec<_> = previously_visible
+                .iter()
+                .filter(|child| !current.contains(child))
+                .filter_map(|child| self.render_elements.get(child).copied())
+                .collect();
+            while let Some(element) = omitted.pop() {
+                if let Some(&id) = self.semantic_ids.get(&element) {
+                    self.inline_semantic_parking_candidates.insert(id, element);
+                }
+                if let Some(entry) = self.elements.get(element.0) {
+                    omitted.extend_from_slice(&entry.children);
+                }
+            }
+        }
         self.render_live_mut(id, "inline paragraph remains live")
             .set_inline_visible_children(visible);
         surface.set_render_children(&mut self.compositor, &kind, layers, overlay);

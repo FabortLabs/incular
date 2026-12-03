@@ -991,7 +991,7 @@ pub struct SemanticsDiagnostics {
 
 /// A retained node and the graph revision that last inserted or changed it.
 struct RetainedNode {
-    node: SemanticNode,
+    node: Option<SemanticNode>,
     changed_at: u64,
 }
 
@@ -999,6 +999,7 @@ struct RetainedNode {
 /// cannot address a node that later reuses the same storage slot.
 pub struct SemanticsTree {
     nodes: Arena<RetainedNode>,
+    parked: usize,
     // Latest content revision per contiguous block of 64 arena slots.
     block_revisions: Vec<u64>,
     focused: std::collections::BTreeSet<ArenaId>,
@@ -1015,6 +1016,7 @@ impl Default for SemanticsTree {
     fn default() -> Self {
         Self {
             nodes: Arena::new(),
+            parked: 0,
             block_revisions: Vec::new(),
             focused: Default::default(),
             roots: Vec::new(),
@@ -1078,15 +1080,15 @@ impl SemanticsTree {
     }
     #[must_use]
     pub fn node(&self, id: SemanticNodeId) -> Option<&SemanticNode> {
-        self.nodes.get(id.0).map(|retained| &retained.node)
+        self.nodes.get(id.0)?.node.as_ref()
     }
     #[must_use]
     pub fn len(&self) -> usize {
-        self.nodes.len()
+        self.nodes.len() - self.parked
     }
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.len() == 0
     }
     #[must_use]
     pub const fn diagnostics(&self) -> SemanticsDiagnostics {
@@ -1106,10 +1108,14 @@ impl SemanticsTree {
     pub fn insert(&mut self, node: SemanticNode) -> SemanticNodeId {
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         let id = SemanticNodeId(self.nodes.insert(RetainedNode {
-            node,
+            node: Some(node),
             changed_at: self.diagnostics.revisions,
         }));
-        self.nodes.get_mut(id.0).expect("new semantic node").node.id = id;
+        self.nodes
+            .get_mut(id.0)
+            .and_then(|slot| slot.node.as_mut())
+            .expect("new semantic node")
+            .id = id;
         if self.node(id).expect("new semantic node").state.focused {
             self.focused.insert(id.0);
         }
@@ -1126,7 +1132,9 @@ impl SemanticsTree {
         let Some(retained) = self.nodes.get_mut(id.0) else {
             return false;
         };
-        let old = &mut retained.node;
+        let Some(old) = &mut retained.node else {
+            return false;
+        };
         let properties_changed = old.role != node.role
             || old.label != node.label
             || old.value != node.value
@@ -1185,7 +1193,9 @@ impl SemanticsTree {
         let Some(retained) = self.nodes.get_mut(id.0) else {
             return false;
         };
-        let old = &mut retained.node;
+        let Some(old) = &mut retained.node else {
+            return false;
+        };
         let children_changed = old.children != children;
         let geometry_changed = old.bounds != bounds;
         let visibility_changed = hidden.is_some_and(|hidden| old.state.hidden != hidden);
@@ -1214,14 +1224,53 @@ impl SemanticsTree {
     }
 
     pub fn remove(&mut self, id: SemanticNodeId) -> Option<SemanticNode> {
-        let node = self.nodes.remove(id.0)?.node;
+        let removed = self.nodes.remove(id.0)?;
+        let Some(node) = removed.node else {
+            self.parked -= 1;
+            return None;
+        };
+        self.note_detached_node(id, &node);
+        Some(node)
+    }
+
+    /// Temporarily unpublishes a node while reserving its live owner's ID.
+    /// The caller must remove links to the returned node and its children.
+    #[doc(hidden)]
+    pub fn park(&mut self, id: SemanticNodeId) -> Option<SemanticNode> {
+        let node = self.nodes.get_mut(id.0)?.node.take()?;
+        self.parked += 1;
+        self.note_detached_node(id, &node);
+        Some(node)
+    }
+
+    /// Republishes a parked identity with freshly assembled properties.
+    #[doc(hidden)]
+    pub fn restore_parked(&mut self, id: SemanticNodeId, node: SemanticNode) -> bool {
+        let Some(slot) = self.nodes.get_mut(id.0) else {
+            return false;
+        };
+        if slot.node.is_some() {
+            return false;
+        }
+        if node.state.focused {
+            self.focused.insert(id.0);
+        }
+        self.parked -= 1;
+        self.diagnostics.nodes_created += 1;
+        self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
+        slot.changed_at = self.diagnostics.revisions;
+        self.block_revisions[id.0.index() as usize / 64] = slot.changed_at;
+        slot.node = Some(SemanticNode { id, ..node });
+        true
+    }
+
+    fn note_detached_node(&mut self, id: SemanticNodeId, node: &SemanticNode) {
         if node.state.focused {
             self.focused.remove(&id.0);
         }
         self.diagnostics.nodes_removed += 1;
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         self.roots.retain(|root| *root != id);
-        Some(node)
     }
 
     pub fn note_action(&mut self) {
@@ -1233,7 +1282,7 @@ impl SemanticsTree {
     pub fn iter(&self) -> impl Iterator<Item = (SemanticNodeId, &SemanticNode)> {
         self.nodes
             .iter()
-            .map(|(id, retained)| (SemanticNodeId(id), &retained.node))
+            .filter_map(|(id, retained)| Some((SemanticNodeId(id), retained.node.as_ref()?)))
     }
 
     /// The first focused live node in arena order.
@@ -1259,7 +1308,7 @@ impl SemanticsTree {
                     .iter_slots(block * 64..(block * 64).saturating_add(64))
             })
             .filter(move |(_, retained)| retained.changed_at > revision)
-            .map(|(id, retained)| (SemanticNodeId(id), &retained.node))
+            .filter_map(|(id, retained)| Some((SemanticNodeId(id), retained.node.as_ref()?)))
     }
 
     #[must_use]

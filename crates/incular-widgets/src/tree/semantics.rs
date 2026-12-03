@@ -412,6 +412,10 @@ impl WidgetTree {
             // Removing nodes one by one keeps the revision monotonic, so a
             // re-enabled projection never mistakes a rebuilt graph for an
             // unchanged one.
+            self.inline_semantic_parking_candidates.clear();
+            for (_, node) in self.parked_inline_semantic_ids.drain() {
+                let _ = self.semantics.remove(node);
+            }
             for (_, node) in self.semantic_ids.drain() {
                 let _ = self.semantics.remove(node);
             }
@@ -1089,7 +1093,7 @@ impl WidgetTree {
                 continue;
             }
             let Collected::Full(build) = build else { continue };
-            let id = self.semantics.insert(SemanticNode {
+            let node = SemanticNode {
                 id: SemanticNodeId(ArenaId::from_parts(0, 0)),
                 role: build.role,
                 label: build.label.clone(),
@@ -1099,7 +1103,13 @@ impl WidgetTree {
                 state: build.state.clone(),
                 actions: build.actions.clone(),
                 children: Vec::new(),
-            });
+            };
+            let id = if let Some(id) = self.parked_inline_semantic_ids.remove(&build.element) {
+                assert!(self.semantics.restore_parked(id, node));
+                id
+            } else {
+                self.semantics.insert(node)
+            };
             self.semantic_ids.insert(build.element, id);
             #[cfg(feature = "devtools")]
             inserted.insert(build.element);
@@ -1284,19 +1294,30 @@ impl WidgetTree {
         }
         self.remember_semantic_point_order(None, top_level);
         // A detached node takes its semantic subtree with it, except for any
-        // node this pass attached somewhere else.
+        // node this pass attached somewhere else. Unplaced inline widgets
+        // keep only the identities of their own live semantic elements.
         let mut removed_any = false;
         while let Some(id) = detached.pop() {
             if is_attached(attached, id) {
                 continue;
             }
-            if let Some(node) = self.semantics.remove(id) {
+            let node = if let Some(&element) = self.inline_semantic_parking_candidates.get(&id) {
+                let parked = self.semantics.park(id);
+                if parked.is_some() {
+                    self.parked_inline_semantic_ids.insert(element, id);
+                }
+                parked
+            } else {
+                self.semantics.remove(id)
+            };
+            if let Some(node) = node {
                 self.semantic_point_order.remove(&Some(id));
                 self.paragraph_semantic_targets.remove(&id);
                 removed_any = true;
                 detached.extend(node.children);
             }
         }
+        self.inline_semantic_parking_candidates.clear();
         if removed_any {
             let semantics = &self.semantics;
             self.semantic_ids

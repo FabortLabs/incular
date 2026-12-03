@@ -154,10 +154,11 @@ fn an_ellipsized_inline_widget_does_not_paint_hit_or_expose_semantics_at_the_ori
                 | PaintCommand::HardEdgeRect { color, .. } if *color == tint)
         })
     };
-    let semantics_has_child = |tree: &WidgetTree| {
+    let published_child = |tree: &WidgetTree| {
         tree.semantics()
             .iter()
-            .any(|(_, node)| node.label.as_deref() == Some("truncated"))
+            .find(|(_, node)| node.label.as_deref() == Some("truncated"))
+            .map(|(id, _)| id)
     };
 
     assert!(painted_child(&frame(&mut tree, 800.)));
@@ -165,7 +166,7 @@ fn an_ellipsized_inline_widget_does_not_paint_hit_or_expose_semantics_at_the_ori
     let render = tree.render_id(child).unwrap();
     let location = tree.element_bounds(child).unwrap().origin + Offset::new(1., 1.);
     assert_eq!(tree.hit_test(location), Some(render));
-    assert!(semantics_has_child(&tree));
+    let semantic_id = published_child(&tree).expect("the inline label is published");
 
     let display_list = frame(&mut tree, 100.);
     let paragraph = tree.children(tree.root().unwrap()).unwrap()[0];
@@ -186,7 +187,9 @@ fn an_ellipsized_inline_widget_does_not_paint_hit_or_expose_semantics_at_the_ori
         "an elided inline widget must not leave a stale picture"
     );
     assert_ne!(tree.hit_test(Offset::new(1., 1.)), Some(render));
-    assert!(!semantics_has_child(&tree));
+    assert_ne!(tree.hit_test(location), Some(render));
+    assert_eq!(published_child(&tree), None);
+    assert!(tree.semantics().node(semantic_id).is_none());
     assert_eq!(
         tree.semantics()
             .iter()
@@ -197,7 +200,19 @@ fn an_ellipsized_inline_widget_does_not_paint_hit_or_expose_semantics_at_the_ori
 
     assert!(painted_child(&frame(&mut tree, 800.)));
     assert_eq!(tree.hit_test(location), Some(render));
-    assert!(semantics_has_child(&tree));
+    assert_eq!(tree.element_with_key(&key.into()), Some(child));
+    assert_eq!(tree.render_id(child), Some(render));
+    assert_eq!(published_child(&tree), Some(semantic_id));
+
+    // Turning off accessibility while the widget is unplaced releases its
+    // reservation as well as the published graph.
+    let _ = frame(&mut tree, 100.);
+    tree.set_semantics_enabled(false);
+    assert!(tree.semantics().is_empty());
+    tree.set_semantics_enabled(true);
+    let _ = frame(&mut tree, 800.);
+    let after_reenable = published_child(&tree).expect("the inline label returns");
+    assert_ne!(after_reenable, semantic_id);
 }
 
 #[test]
