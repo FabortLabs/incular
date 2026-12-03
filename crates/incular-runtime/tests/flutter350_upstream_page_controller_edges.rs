@@ -255,16 +255,8 @@ fn reject_page_commands_when_two_live_views_share_a_controller() {
         let mut r =
             Runtime::new(Directionality::new(TextDirection::Ltr, Column::new(branches)).into())
                 .unwrap();
-        let initial = r.run_frame(Constraints::tight(Size::new(800., 600.)));
-        if matches!(
-            &initial,
-            Err(incular_widgets::internal::TreeError::DuplicateScrollAttachment { .. })
-        ) {
-            // Incular rejects a duplicate owner at attachment; Flutter
-            // accepts both attachments and rejects the later command.
-            return false;
-        }
-        initial.unwrap();
+        r.run_frame(Constraints::tight(Size::new(800., 600.))).unwrap();
+        assert_eq!(c.positions().len(), 2);
         assert_eq!(bounds(&r, 10).unwrap().size, Size::new(800., 300.));
         assert_eq!(bounds(&r, 20).unwrap().size, Size::new(800., 300.));
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| issue(&c, animated)))

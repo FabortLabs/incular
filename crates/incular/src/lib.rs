@@ -420,7 +420,7 @@ pub mod prelude {
         NotificationListener,
         Offstage, Opacity, OptionsViewOpenDirection, OrderedTraversalPolicy, Orientation,
         OrientationBuilder, OverflowBar, OverflowBox, OverlayHost, OverlayPortal, OverlayPortalController,
-        Padding, PageController, PageMetrics,
+        Padding, PageController, PageControllerError, PageMetrics,
         PageMetricsUpdate, PageStorage, PageStorageBucket, PageStorageIdentifier, PageStorageKey,
         PageView, PanAxis, PathView, PerformanceOverlay, PerformanceOverlayOption, PersistentHeaderShowOnScreenConfiguration,
         PhysicalModel, PhysicalShape, PinnedHeaderSliver, Placeholder, PointerSignalResolver,

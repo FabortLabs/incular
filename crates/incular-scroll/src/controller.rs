@@ -833,6 +833,23 @@ impl ScrollController {
         self
     }
 
+    /// Starts another PageView position with the same static configuration.
+    /// It does not share metrics, pending motions, or restoration state.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn fork_page_position(&self) -> Self {
+        let source = self.state.borrow();
+        let mut position = Self::new();
+        position.lifecycle = self.lifecycle.clone();
+        {
+            let mut state = position.state.borrow_mut();
+            state.keep_scroll_offset = source.keep_scroll_offset;
+            state.scrollbar_style = source.scrollbar_style.clone();
+            state.scrollbar_thumb_visibility = source.scrollbar_thumb_visibility;
+        }
+        position
+    }
+
     /// Whether a live viewport currently uses this controller.
     #[must_use]
     pub fn has_clients(&self) -> bool {

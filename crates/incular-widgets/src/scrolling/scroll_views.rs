@@ -1,5 +1,6 @@
 use super::*;
 use incular_core::finite_non_negative;
+use std::rc::Weak;
 
 /// A first-class scrollable box that scrolls a single child.
 #[derive(Clone, TypedBuilder)]
@@ -1842,15 +1843,25 @@ fn grid_view_widget(value: GridView) -> Widget {
     .with_sliver_semantic_child_count(semantic_child_count)
 }
 
+/// Failure to address a single PageView through its controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PageControllerError {
+    #[error("PageController is not attached to a PageView.")]
+    NoAttachedPageView,
+    #[error("Multiple PageViews are attached to the same PageController.")]
+    MultipleAttachedPageViews,
+}
+
 /// Controller for paged views (Flutter `PageController`).
 ///
-/// It derefs to the [`ScrollController`] that drives the view, so offset
-/// operations keep working, and adds the page-based API: `initialPage`,
-/// `viewportFraction`, the `page` getter, `jumpToPage`, `animateToPage`,
-/// `nextPage` and `previousPage`.
+/// Multiple views may attach, each with its own retained position. Page
+/// reads and commands require exactly one live position. The legacy
+/// deref remains the original position handle; use [`Self::positions`]
+/// to address multiple positions independently.
 #[derive(Clone)]
 pub struct PageController {
     scroll: ScrollController,
+    positions: Rc<RefCell<Vec<Weak<ScrollController>>>>,
     initial_page: usize,
     /// `None` leaves the view's own `viewport_fraction` in effect.
     viewport_fraction: Option<f32>,
@@ -1914,16 +1925,83 @@ impl PageController {
     fn from_scroll(scroll: ScrollController) -> Self {
         Self {
             scroll,
+            positions: Rc::new(RefCell::new(Vec::new())),
             initial_page: 0,
             viewport_fraction: None,
             last_reported_page: Rc::new(std::cell::Cell::new(0)),
         }
     }
 
-    /// The scroll controller that drives the view.
+    /// Returns the sole attached scroll position when there is one,
+    /// or the original position handle otherwise.
     #[must_use]
     pub fn scroll_controller(&self) -> ScrollController {
-        self.scroll.clone()
+        self.try_page_position().unwrap_or_else(|_| self.scroll.clone())
+    }
+
+    fn mount_position(&self) -> Rc<ScrollController> {
+        let mut positions = self.positions.borrow_mut();
+        positions.retain(|position| position.strong_count() > 0);
+        let primary_reserved = self.scroll.has_page_client()
+            || positions.iter().filter_map(Weak::upgrade).any(|position| *position == self.scroll);
+        let scroll = if primary_reserved {
+            self.scroll.fork_page_position()
+        } else {
+            self.scroll.clone()
+        };
+        let position = Rc::new(scroll);
+        positions.push(Rc::downgrade(&position));
+        position
+    }
+
+    fn for_each_page_position(&self, mut visit: impl FnMut(&ScrollController)) {
+        let mut primary_registered = false;
+        for position in self.positions.borrow().iter().filter_map(Weak::upgrade) {
+            if position.has_page_client() {
+                primary_registered |= *position == self.scroll;
+                visit(&position);
+            }
+        }
+        // A low-level PageView may have received the legacy raw position
+        // through a separately constructed PageController adapter.
+        if !primary_registered && self.scroll.has_page_client() {
+            visit(&self.scroll);
+        }
+    }
+
+    /// Returns each live PageView position, independent of the others.
+    #[must_use]
+    pub fn positions(&self) -> Vec<ScrollController> {
+        let mut positions = Vec::new();
+        self.for_each_page_position(|position| positions.push(position.clone()));
+        positions
+    }
+
+    /// Whether any PageView is currently attached to this controller.
+    #[must_use]
+    pub fn has_clients(&self) -> bool {
+        let mut seen = false;
+        self.for_each_page_position(|_| seen = true);
+        seen
+    }
+
+    /// Returns the one live PageView position, rejecting empty and
+    /// ambiguous groups without changing any position.
+    pub fn try_page_position(&self) -> Result<ScrollController, PageControllerError> {
+        let mut position = None;
+        let mut multiple = false;
+        self.for_each_page_position(|current| {
+            if position.is_none() {
+                position = Some(current.clone());
+            } else {
+                multiple = true;
+            }
+        });
+        if multiple {
+            Err(PageControllerError::MultipleAttachedPageViews)
+        } else {
+            position.ok_or(PageControllerError::NoAttachedPageView)
+        }
     }
 
     /// Invokes the callback when this controller first attaches to a
@@ -1989,11 +2067,26 @@ impl PageController {
         }
     }
 
-    /// Flutter `PageController.page`: the fractional page of the live
-    /// position. A detached or not-yet-laid-out view returns `None`.
+    /// Flutter `PageController.page`: the fractional page of the one live
+    /// position. Ambiguous, detached and unmeasured positions return `None`.
     #[must_use]
     pub fn page(&self) -> Option<f32> {
-        self.scroll.page_for_controller(self.viewport_fraction())
+        self.try_page().ok().flatten()
+    }
+
+    /// Reads the page while distinguishing missing and ambiguous positions.
+    /// A live position without usable dimensions reports `Ok(None)`.
+    pub fn try_page(&self) -> Result<Option<f32>, PageControllerError> {
+        let position = match self.try_page_position() {
+            Ok(position) => position,
+            Err(error) => {
+                // Preserve the initial position's reactive observation,
+                // even if a build reads page before the first attachment.
+                let _ = self.scroll.page_for_controller(self.viewport_fraction());
+                return Err(error);
+            }
+        };
+        Ok(position.page_for_controller(self.viewport_fraction()))
     }
 
     /// Explicitly queues the initial selection for a future PageView.
@@ -2005,25 +2098,30 @@ impl PageController {
     }
 
     /// Flutter `jumpToPage`: moves to `page` without animation. Returns
-    /// false without changing state if no PageView is attached. An
+    /// false without changing state unless one PageView is attached. An
     /// attached position with no viewport dimensions defers the request.
     pub fn jump_to_page(&self, page: usize) -> bool {
-        if !self.scroll.has_page_client() {
-            return false;
-        }
-        if let Some(viewport) = self.scroll.live_page_viewport_extent() {
-            self.scroll.jump_to(incular_scroll::pixels_for_page(
+        self.try_jump_to_page(page).unwrap_or(false)
+    }
+
+    /// Checked jump to a page on exactly one attached view.
+    pub fn try_jump_to_page(&self, page: usize) -> Result<bool, PageControllerError> {
+        let position = self.try_page_position()?;
+        let fraction = self.position_fraction(&position);
+        Ok(if let Some(viewport) = position.live_page_viewport_extent() {
+            position.jump_to(incular_scroll::pixels_for_page(
                 page as f32,
                 viewport,
-                self.viewport_fraction(),
+                fraction,
             ))
         } else {
-            self.queue_initial_page(page)
-        }
+            position.defer_page(page as f32, fraction)
+        })
     }
 
     /// Flutter `animateToPage`: animates to `page` on a live PageView.
-    /// Returns false without changing state when detached. An attached
+    /// Returns false without changing state when the position is ambiguous
+    /// or detached. An attached
     /// position can defer the target until it has viewport dimensions.
     pub fn animate_to_page(
         &self,
@@ -2031,18 +2129,31 @@ impl PageController {
         duration: std::time::Duration,
         curve: incular_animation::Curve,
     ) -> bool {
-        if !self.scroll.has_page_client() {
-            return false;
-        }
-        if let Some(viewport) = self.scroll.live_page_viewport_extent() {
-            self.scroll.animate_to(
-                incular_scroll::pixels_for_page(page as f32, viewport, self.viewport_fraction()),
+        self.try_animate_to_page(page, duration, curve).unwrap_or(false)
+    }
+
+    /// Checked animation to a page on exactly one attached view.
+    pub fn try_animate_to_page(
+        &self,
+        page: usize,
+        duration: std::time::Duration,
+        curve: incular_animation::Curve,
+    ) -> Result<bool, PageControllerError> {
+        let position = self.try_page_position()?;
+        let fraction = self.position_fraction(&position);
+        Ok(if let Some(viewport) = position.live_page_viewport_extent() {
+            position.animate_to(
+                incular_scroll::pixels_for_page(page as f32, viewport, fraction),
                 duration,
                 curve,
             )
         } else {
-            self.queue_initial_page(page)
-        }
+            position.defer_page(page as f32, fraction)
+        })
+    }
+
+    fn position_fraction(&self, position: &ScrollController) -> f32 {
+        position.attached_physics().page_geometry_fraction().unwrap_or(self.viewport_fraction())
     }
 
     /// Flutter `nextPage`: animates to the page after the rounded current page.
@@ -2068,7 +2179,7 @@ impl PageController {
 
     /// Starts a page animation and returns its completion. The future
     /// resolves when the motion stops, even if it was interrupted. A
-    /// detached controller returns `None`; a target deferred for missing
+    /// detached or ambiguous controller returns `None`; a target deferred for missing
     /// dimensions completes immediately, as in Flutter.
     pub fn animate_to_page_async(
         &self,
@@ -2076,17 +2187,16 @@ impl PageController {
         duration: std::time::Duration,
         curve: incular_animation::Curve,
     ) -> Option<incular_scroll::ScrollAnimationCompletion> {
-        if !self.scroll.has_page_client() {
-            return None;
-        }
-        Some(if let Some(viewport) = self.scroll.live_page_viewport_extent() {
-            self.scroll.animate_to_completion(
-                incular_scroll::pixels_for_page(page as f32, viewport, self.viewport_fraction()),
+        let position = self.try_page_position().ok()?;
+        let fraction = self.position_fraction(&position);
+        Some(if let Some(viewport) = position.live_page_viewport_extent() {
+            position.animate_to_completion(
+                incular_scroll::pixels_for_page(page as f32, viewport, fraction),
                 duration,
                 curve,
             )
         } else {
-            self.queue_initial_page(page);
+            position.defer_page(page as f32, fraction);
             incular_scroll::ScrollAnimationCompletion::ready()
         })
     }
@@ -2480,6 +2590,7 @@ impl PageView {
 /// descriptor (including toggling page-snapping physics) is not a remount.
 struct MountedPageView {
     implicit_controller: RefCell<Option<PageController>>,
+    position: RefCell<Option<(PageController, Rc<ScrollController>)>>,
     last_reported_page: Cell<usize>,
     storage: RefCell<Option<PageStorageBinding>>,
 }
@@ -2492,14 +2603,26 @@ struct PageStorageBinding {
 }
 
 impl MountedPageView {
+    fn position_for(&self, controller: &PageController) -> ScrollController {
+        let mut slot = self.position.borrow_mut();
+        if let Some((owner, position)) = slot.as_ref()
+            && *owner == *controller
+        {
+            return (**position).clone();
+        }
+        let position = controller.mount_position();
+        *slot = Some((controller.clone(), Rc::clone(&position)));
+        (*position).clone()
+    }
+
     fn sync_storage(
         &self,
         context: &crate::BuildContext<'_>,
         key: Option<crate::PageStorageKey>,
         controller: &PageController,
+        scroll: &ScrollController,
         fraction: f32,
     ) {
-        let scroll = controller.scroll_controller();
         let new_position = scroll.metric_owner().is_none();
         if new_position {
             scroll.configure_initial_page(controller.initial_page() as f32, fraction);
@@ -2512,7 +2635,7 @@ impl MountedPageView {
             return;
         };
         if previous.as_ref().is_some_and(|binding| {
-            binding.bucket == bucket && binding.key == key && binding.controller == scroll
+            binding.bucket == bucket && binding.key == key && binding.controller == *scroll
         }) {
             *self.storage.borrow_mut() = previous;
             return;
@@ -2542,7 +2665,7 @@ impl MountedPageView {
         *self.storage.borrow_mut() = Some(PageStorageBinding {
             bucket,
             key,
-            controller: scroll,
+            controller: scroll.clone(),
             _listener: listener,
         });
     }
@@ -2568,6 +2691,7 @@ impl From<PageView> for Widget {
         let widget = Widget::mount_scoped_builder(
             move |_| MountedPageView {
                 implicit_controller: RefCell::new(None),
+                position: RefCell::new(None),
                 last_reported_page: Cell::new(initial_page),
                 storage: RefCell::new(None),
             },
@@ -2606,16 +2730,15 @@ fn build_mounted_page_view(
     } else {
         InheritedPhysics::Scroll
     });
-    state.sync_storage(context, key, &controller, fraction);
-    let scroll = controller.scroll_controller();
+    let scroll = state.position_for(&controller);
+    state.sync_storage(context, key, &controller, &scroll, fraction);
     let behavior = value
         .scroll_behavior
         .take()
         .unwrap_or_else(|| crate::ScrollConfiguration::of(context).scrollbars(false));
-    value.controller = Some(controller);
     let restoration_id = value.restoration_id.take();
     let view = inherit_physics(
-        page_view_widget(value).with_sliver_restoration_id(restoration_id),
+        page_view_widget(value, scroll.clone()).with_sliver_restoration_id(restoration_id),
         inherit,
     );
     // Apply it only to this controller. Nested or sibling scrollables
@@ -2653,10 +2776,8 @@ fn build_mounted_page_view(
     Widget::notification_listener(listener, view)
 }
 
-fn page_view_widget(value: PageView) -> Widget {
+fn page_view_widget(value: PageView, controller: ScrollController) -> Widget {
     let cache_extent = value.effective_scroll_cache_extent();
-    let page = value.controller.unwrap_or_default();
-    let controller = page.scroll_controller();
     let fraction = value.viewport_fraction.max(0.01);
     // Flutter composes page snapping on the resolved physics (user
     // physics or the default), it never replaces them.

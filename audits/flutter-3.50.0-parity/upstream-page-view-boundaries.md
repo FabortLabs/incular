@@ -33,6 +33,27 @@ All thirteen selected originals passed on the pinned reference. The extended con
 - :1678, :1730 and :1794 are reference-only. Explicit, changing, and inconsistent ScrollCacheExtent/allowImplicitScrolling combinations are not exposed in the Rust descriptor.
 - :1818, :1847, :1884 and :1914 are reference-only. The Flutter cases check reveal from a mounted implicit-cache neighbor or physics-wrapper updates. Incular's ordinary Scrollable ensureVisible path and default zero-cache PageView do not exercise these contracts.
 
+## Independent shared-controller positions
+
+Pinned :1463 and :1490 now pair. Both live PageViews lay out at
+800 × 300 with independent scroll positions. Jump and animate
+reject the ambiguous group with “Multiple PageViews are attached to
+the same PageController.” They leave both offsets and displayed
+pages unchanged. The checked Rust methods return a typed error;
+the existing bool and completion helpers report an unsuccessful
+command without changing either position.
+
+The authored pinned `shared_page_controller_position_lifetime_test.dart`
+checks a direct move of the lower view, removal of the upper view,
+a shared-controller jump after only the lower view remains, and
+re-adding the upper view at page zero. The retained lower view keeps
+its same position and mounted page. Each new viewport claims its
+own metric lease; ordinary scroll controllers still enforce one
+metric writer per position. The legacy raw handle remains available
+for compatibility, while `positions()` exposes all live PageView
+positions. Twenty-six targeted native cases passed; only the two
+unchanged registrations earn credit.
+
 ## Precision-width raster control (separate from the Flutter text golden)
 
 The pinned Flutter source test at :1253 uses a pre-recorded text golden that is not present in the local SDK checkout. The original remains open. An independently authored Flutter probe uses the original logical viewport width of 411.42857142857144 and same 300ms ease animation to page 2, replacing the font-dependent text with a 60×22 solid marker on a black 512×192 frame. Its native Windows wgpu counterpart uses the nearest representable f32 width. Both pass; interior, inclusive near-inside edge, and immediately outside samples match at device ratio 1. This confirms representative geometry/paint at that width, not text or golden equivalence.
