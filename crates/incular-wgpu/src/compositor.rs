@@ -52,7 +52,7 @@ pub(crate) fn find_clip_end(
 pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
     let mut sources = 0_usize;
     let mut backdrop_open = false;
-    for command in commands {
+    for command in incular_rendering::expand_pictures(commands) {
         match command {
             PaintCommand::Image { .. } => sources += 1,
             PaintCommand::PushBackdropFilter {
@@ -113,7 +113,7 @@ pub(crate) fn find_effect_end(
     Err(RendererError::UnbalancedClipStack)
 }
 pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
-    commands.iter().any(|command| {
+    incular_rendering::expand_pictures(commands).any(|command| {
         matches!(
             command,
             PaintCommand::PushOpacity { .. }
@@ -134,7 +134,7 @@ pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
 /// Whether painting `commands` reads what is already painted: a blend
 /// mode that samples the destination, or an active backdrop filter.
 pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool {
-    commands.iter().any(|command| match command {
+    incular_rendering::expand_pictures(commands).any(|command| match command {
         PaintCommand::PushBlend { mode, .. } => mode.requires_destination_read(),
         PaintCommand::PushBackdropFilter {
             blur,
@@ -251,9 +251,11 @@ pub(crate) fn display_list_composition_bounds(
 ) -> Option<Rect> {
     let mut transforms = vec![Transform::IDENTITY];
     let mut bounds = None;
-    for command in commands {
+    for command in incular_rendering::expand_pictures(commands) {
         let transform = *transforms.last().expect("root transform");
         match command {
+            // `expand_pictures` yields each shared picture's commands.
+            PaintCommand::Picture { .. } => {}
             PaintCommand::Rect { rect, .. } => {
                 let world = transform.transform_rect_bbox(*rect);
                 let candidate = if !transform.is_translation() {

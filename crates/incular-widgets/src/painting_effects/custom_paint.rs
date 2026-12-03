@@ -241,7 +241,9 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             | PaintCommand::Image { .. }
             | PaintCommand::LayerImage { .. }
             | PaintCommand::GlyphRun { .. }
-            | PaintCommand::ClearGlyphRun { .. } => continue,
+            | PaintCommand::ClearGlyphRun { .. }
+            // A shared picture is balanced: it opens no scope it does not close.
+            | PaintCommand::Picture { .. } => continue,
         };
         let depth = &mut depths[scope];
         if opens {

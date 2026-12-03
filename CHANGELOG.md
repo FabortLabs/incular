@@ -321,6 +321,16 @@ a version and date when publishing.
   quarter of the memory of `Depth24PlusStencil8` on Vulkan, Metal and GL
   (D3D11 and D3D12 keep a combined depth-stencil texture).
 
+- **Breaking (`incular-rendering`):** flattened scenes share retained
+  pictures instead of copying their commands. `LayerTree::flatten` emits
+  `PaintCommand::Picture { picture: PictureRef }` between the picture's
+  `PushTransform`/`PopTransform`, so a dirty flatten costs per layer rather
+  than per command: 1,000 pictures of 30 commands flatten 68% faster.
+  Exhaustive matches on `PaintCommand` must handle `Picture`. Code that walks
+  a flattened scene command by command should iterate
+  `expand_pictures(list.commands())` or call `DisplayList::expanded()`,
+  which yield exactly the commands the scene held before.
+
 - **Breaking (`incular-wgpu`):** `FrameOutcome` has a new `Unchanged`
   variant, and `WindowGpuPresentation` a new `unchanged_frames` counter.
   Exhaustive matches must handle `Unchanged`: the window shows the requested

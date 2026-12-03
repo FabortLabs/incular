@@ -293,8 +293,23 @@ impl WgpuRenderer {
         let mut clip_masks: Vec<Option<ClipMask>> = vec![None];
         #[cfg(not(incular_d3d11))]
         let mut has_destination_effect = None;
+        // A shared picture ([`PaintCommand::Picture`]) is walked in place:
+        // the loop steps into its commands and resumes after it, sharing
+        // the transform and clip stacks, exactly as if the commands were
+        // inline. Pictures are balanced and never nest, so one resume
+        // point suffices and nothing is allocated per picture.
+        let mut commands = commands;
+        let mut resume: Option<(&[PaintCommand], usize)> = None;
         let mut command_index = 0_usize;
-        while command_index < commands.len() {
+        loop {
+            if command_index >= commands.len() {
+                let Some((outer, next)) = resume.take() else {
+                    break;
+                };
+                commands = outer;
+                command_index = next;
+                continue;
+            }
             let command = &commands[command_index];
             let transform = *transforms.last().expect("transform stack");
             // Only the push and pop arms change the clip stack, and they read
@@ -302,6 +317,13 @@ impl WgpuRenderer {
             let clip = *clips.last().expect("clip stack");
             let translation = transform.translation_offset();
             match command {
+                PaintCommand::Picture { picture } => {
+                    debug_assert!(resume.is_none(), "picture references do not nest");
+                    resume = Some((commands, command_index + 1));
+                    commands = picture.commands();
+                    command_index = 0;
+                    continue;
+                }
                 PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
                 PaintCommand::Rect { rect, color } => {
                     if transform.is_translation()

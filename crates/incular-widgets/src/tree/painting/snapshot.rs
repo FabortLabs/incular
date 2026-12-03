@@ -348,7 +348,7 @@ impl WidgetTree {
             display
         };
         let result = painter.paint(size, &mut paint_child);
-        let bounds = painted_bounds(result.commands(), size);
+        let bounds = painted_bounds(result.expanded().commands(), size);
         let picture = if let Some(picture) = previous_picture {
             self.compositor
                 .update_picture_if_changed(picture, &result, bounds);
@@ -369,7 +369,7 @@ fn image_picture(
 ) -> (DisplayList, Rect) {
     if let Some(painter) = painter {
         let display = painter.paint_snapshot(size, image);
-        let bounds = painted_bounds(display.commands(), size);
+        let bounds = painted_bounds(display.expanded().commands(), size);
         (display, bounds)
     } else {
         (

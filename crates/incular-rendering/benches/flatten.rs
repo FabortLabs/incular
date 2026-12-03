@@ -80,8 +80,56 @@ fn effect_cards(cards: usize, depth: usize) -> (LayerTree, LayerId) {
     (tree, first.expect("at least one card"))
 }
 
+/// `count` placed pictures of `commands` commands each, as a screen of
+/// text-heavy rows records them. Returns the first picture.
+fn rich_pictures(count: usize, commands: usize) -> (LayerTree, LayerId) {
+    let mut tree = LayerTree::new();
+    let mut first = None;
+    let children = (0..count)
+        .map(|index| {
+            let mut list = DisplayList::new();
+            for command in 0..commands {
+                list.push(PaintCommand::Rect {
+                    rect: Rect::from_origin_size(
+                        Offset::new(command as f32 * 10., 0.),
+                        Size::new(8., 40.),
+                    ),
+                    color: Color::rgba(command as u8, 0, 0, 255),
+                });
+            }
+            let picture = tree.create_picture(list, row_rect());
+            first.get_or_insert(picture);
+            let placed = tree.create_transform(Transform::translation(Offset::new(
+                (index % 4) as f32 * 410.,
+                (index / 4) as f32 * 50.,
+            )));
+            tree.set_children(placed, vec![picture]);
+            placed
+        })
+        .collect();
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, children);
+    tree.set_root(root);
+    (tree, first.expect("at least one picture"))
+}
+
 fn bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("flatten");
+    for (count, commands) in [(1_000_usize, 1_usize), (1_000, 30)] {
+        let (mut tree, first) = rich_pictures(count, commands);
+        let mut shade = 0_u8;
+        group.bench_with_input(
+            BenchmarkId::new("pictures", format!("{count}x{commands}")),
+            &count,
+            |b, _| {
+                b.iter(|| {
+                    shade = shade.wrapping_add(1);
+                    tree.update_picture(first, picture(shade), row_rect());
+                    std::hint::black_box(tree.flatten())
+                });
+            },
+        );
+    }
     for rows in [200_usize, 5_000] {
         let (mut tree, scroll) = scrolled_list(rows);
         let mut offset = 0.;

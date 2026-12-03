@@ -31,8 +31,10 @@ impl BatchPlan {
         let mut batches = Vec::new();
         let mut current = RectangleBatch::default();
         let mut transforms = vec![Transform::IDENTITY];
-        for command in list.commands() {
+        for command in incular_rendering::expand_pictures(list.commands()) {
             match command {
+                // `expand_pictures` yields each shared picture's commands.
+                PaintCommand::Picture { .. } => {}
                 PaintCommand::Rect { rect, color } | PaintCommand::HardEdgeRect { rect, color } => current.instances.push(RectangleInstance {
                     rect: transforms
                         .last()

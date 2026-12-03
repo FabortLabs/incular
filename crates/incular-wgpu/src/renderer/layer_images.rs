@@ -57,7 +57,7 @@ impl WgpuRenderer {
     ) -> Result<(), RendererError> {
         // Prepare before lowering the enclosing pass so the nested capture
         // cannot discard any glyph-page pins of that pass.
-        for command in commands {
+        for command in incular_rendering::expand_pictures(commands) {
             let PaintCommand::LayerImage { image, .. } = command else {
                 continue;
             };

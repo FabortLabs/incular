@@ -573,7 +573,7 @@ impl WgpuRenderer {
     pub fn effect_debug_tree(&self, list: &DisplayList, scale_factor: f64) -> String {
         let scale = normalized_scale(scale_factor);
         let mut out = String::new();
-        for command in list.commands() {
+        for command in incular_rendering::expand_pictures(list.commands()) {
             match command {
                 PaintCommand::PushBlur {
                     layer,

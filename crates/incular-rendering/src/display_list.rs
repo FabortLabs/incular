@@ -110,6 +110,12 @@ pub enum PaintCommand {
     },
     /// Ends the most recent surface partition.
     PopSurfacePartition,
+    /// A retained picture painted in place. Scenes that [`crate::LayerTree`]
+    /// flattens share each picture's commands this way instead of copying
+    /// them; walk a scene with [`expand_pictures`] to see every command.
+    Picture {
+        picture: PictureRef,
+    },
     Rect {
         rect: Rect,
         color: Color,
@@ -366,6 +372,54 @@ impl PictureCacheHints {
     }
 }
 
+/// A shared, immutable picture inside a flattened scene
+/// ([`PaintCommand::Picture`]). Only [`crate::LayerTree`] creates these,
+/// and only for pictures that hold no references themselves, so a scene
+/// nests at most one level: [`expand_pictures`] never recurses further.
+#[derive(Clone, Debug)]
+pub struct PictureRef(Arc<DisplayList>);
+
+impl PictureRef {
+    pub(crate) fn new(picture: Arc<DisplayList>) -> Self {
+        debug_assert!(!picture.has_pictures, "picture references do not nest");
+        Self(picture)
+    }
+
+    /// The referenced recording.
+    #[must_use]
+    pub fn display_list(&self) -> &DisplayList {
+        &self.0
+    }
+
+    /// The referenced recording's commands.
+    #[must_use]
+    pub fn commands(&self) -> &[PaintCommand] {
+        self.0.commands()
+    }
+}
+
+impl PartialEq for PictureRef {
+    /// A retained picture is recognized by identity before its commands are
+    /// compared, so re-flattening an unchanged scene never walks them.
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0.same_commands(&other.0)
+    }
+}
+
+/// Every command `commands` paints, in order, with each
+/// [`PaintCommand::Picture`] replaced by the picture's own commands. A
+/// linear walk over this sees exactly what the scene looked like before
+/// pictures were shared; it allocates nothing.
+pub fn expand_pictures(commands: &[PaintCommand]) -> impl Iterator<Item = &PaintCommand> + Clone {
+    commands.iter().flat_map(|command| {
+        let (single, nested) = match command {
+            PaintCommand::Picture { picture } => (None, picture.commands()),
+            other => (Some(other), &[][..]),
+        };
+        single.into_iter().chain(nested)
+    })
+}
+
 /// Recorded paint commands. Cloning is a reference-count bump; the command
 /// buffer is copied only when a shared list is mutated.
 #[derive(Clone, Default)]
@@ -373,6 +427,8 @@ pub struct DisplayList {
     commands: Option<Arc<Vec<PaintCommand>>>,
     retired_opacity_sources: Option<Arc<Vec<LayerId>>>,
     has_layer_images: bool,
+    /// Whether any command is a [`PaintCommand::Picture`].
+    has_pictures: bool,
     picture_cache_hints: PictureCacheHints,
     /// Identity of a published scene; see [`DisplayList::revision`].
     revision: Option<SceneRevision>,
@@ -469,6 +525,7 @@ impl DisplayList {
             commands: None,
             retired_opacity_sources: None,
             has_layer_images: false,
+            has_pictures: false,
             picture_cache_hints: PictureCacheHints::NONE,
             revision: None,
         }
@@ -545,6 +602,7 @@ impl DisplayList {
             commands: (!commands.is_empty()).then(|| Arc::new(commands.to_vec())),
             retired_opacity_sources: self.retired_opacity_sources.clone(),
             has_layer_images: self.has_layer_images,
+            has_pictures: self.has_pictures,
             picture_cache_hints: self.picture_cache_hints,
             revision: self.revision,
         }
@@ -556,7 +614,14 @@ impl DisplayList {
         commands.reserve_exact(total.saturating_sub(commands.len()));
     }
     pub fn push(&mut self, command: PaintCommand) {
-        self.has_layer_images |= matches!(command, PaintCommand::LayerImage { .. });
+        match &command {
+            PaintCommand::LayerImage { .. } => self.has_layer_images = true,
+            PaintCommand::Picture { picture } => {
+                self.has_pictures = true;
+                self.has_layer_images |= picture.display_list().has_layer_images;
+            }
+            _ => {}
+        }
         let commands = self.commands_mut();
         if commands.len() == commands.capacity() {
             // Retained pictures usually hold one or two commands. Doubling
@@ -570,7 +635,30 @@ impl DisplayList {
             return;
         }
         self.has_layer_images |= other.has_layer_images;
+        self.has_pictures |= other.has_pictures;
         self.commands_mut().extend(other.commands().iter().cloned());
+    }
+
+    /// Whether this list shares any picture ([`PaintCommand::Picture`]).
+    #[must_use]
+    pub fn has_pictures(&self) -> bool {
+        self.has_pictures
+    }
+
+    /// A copy of this list with every [`PaintCommand::Picture`] replaced by
+    /// the picture's commands, for tools and tests that inspect a flattened
+    /// scene command by command.
+    #[must_use]
+    pub fn expanded(&self) -> Self {
+        if !self.has_pictures {
+            return self.clone();
+        }
+        let mut output = Self::new();
+        output.commands_mut().extend(expand_pictures(self.commands()).cloned());
+        output.has_layer_images = self.has_layer_images;
+        output.picture_cache_hints = self.picture_cache_hints;
+        output.retired_opacity_sources.clone_from(&self.retired_opacity_sources);
+        output
     }
 
     /// Whether this recording directly draws retained GPU layer images.
@@ -581,6 +669,7 @@ impl DisplayList {
 
     fn append_commands(&mut self, other: &mut Self) {
         self.has_layer_images |= std::mem::take(&mut other.has_layer_images);
+        self.has_pictures |= std::mem::take(&mut other.has_pictures);
         self.commands_mut().append(other.commands_mut());
     }
 
@@ -849,7 +938,7 @@ impl DisplayList {
             return false;
         }
         let mut transforms = vec![Transform::IDENTITY];
-        for command in self.commands() {
+        for command in expand_pictures(self.commands()) {
             match command {
                 PaintCommand::PushTransform { transform } => {
                     let next = transforms
@@ -908,6 +997,7 @@ impl DisplayList {
         self.revision = None;
         self.retired_opacity_sources = None;
         self.has_layer_images = false;
+        self.has_pictures = false;
         self.picture_cache_hints = PictureCacheHints::NONE;
         if let Some(commands) = self.commands.as_mut() {
             match std::sync::Arc::get_mut(commands) {

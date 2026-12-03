@@ -3624,7 +3624,18 @@ impl LayerTree {
                 out.push(PaintCommand::PushTransform {
                     transform: world_transform,
                 });
-                out.extend_from(&display_list);
+                // Share the retained recording rather than copying its
+                // commands: a dirty flatten then costs per layer, not per
+                // command. A recording that itself shares pictures (a
+                // flattened scene re-recorded as a picture) is copied, so
+                // references never nest.
+                if display_list.has_pictures() {
+                    out.extend_from(&display_list);
+                } else if !display_list.is_empty() {
+                    out.push(PaintCommand::Picture {
+                        picture: crate::PictureRef::new(display_list),
+                    });
+                }
                 out.push(PaintCommand::PopTransform);
             }
             LayerKind::Transform {
