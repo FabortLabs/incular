@@ -39,3 +39,18 @@ cargo test --locked --offline -j1 -p incular-runtime --test flutter350_list_view
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe list_view_cold_short_rows_test.dart
 ```
+
+
+## Underfilled list rows and layer ownership
+
+The unchanged pinned `:319` fixture passed. The mounted native ListView
+also lays out three height-only Containers at offsets 0, 100, and 200,
+with 300 pixels of content in the 600-pixel viewport and no scroll range.
+Its retained diagnostics report exactly live laid-out indices 0–2,
+no parked children, and a 250-pixel extra cache budget (850 pixels
+including the viewport). Each keyed row has the same parent and no
+independent compositing layer. Flutter's default delegate inserts
+a RenderRepaintBoundary with an OffsetLayer for each row and reports
+Dart-specific tree and repaint statistics. That explicit structural
+difference is recorded as paired-mismatch, not a geometry regression.
+Fourteen focused native list and repaint-layer tests passed.
