@@ -3539,6 +3539,11 @@ pub(crate) fn image_picture_bounds(commands: &[PaintCommand]) -> Rect {
     let zero = Rect::from_origin_size(Offset::ZERO, Size::ZERO);
     let (images, clip) = match commands {
         [PaintCommand::PushClip { rect }, images @ .., PaintCommand::PopClip] => (images, Some(*rect)),
+        [PaintCommand::PushClipRRect { rrect, .. }, images @ .., PaintCommand::PopClip]
+            if rrect.radii == incular_rendering::CornerRadii::ZERO =>
+        {
+            (images, Some(rrect.rect))
+        }
         _ => (commands, None),
     };
     let (images, transform) = match images {

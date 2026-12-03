@@ -212,3 +212,18 @@ physical pixel at 2x. Actual half-pixel edges still have alpha 64 for
 a half-alpha source. A nested aligned clip also preserves the parent’s
 fractional edge. The renderer counter confirms which paths were used.
 All 24 focused WGPU and desktop checks passed; no registration is added.
+
+### Repeat clip also bounds destination replacement
+
+The expanded repeat tiles nominally reached from x=-5 to x=45 inside
+a 40px image box. After the switch to an antialiased rectangle, the
+destination-blend bounds collector recognized only the older hard
+clip command. It reported a 50px-wide footprint instead of the
+40px-wide clipped result.
+
+The collector now intersects either rectangular clip with the fitted
+tile geometry, including the transformed mirror path. This keeps
+replacement effects from receiving the extra 5px on either side.
+The RawImage paint-options suite verifies the exact bounds for
+RepeatX, RepeatY, both, and no repeat. All 55 focused paint and layout
+checks passed.
