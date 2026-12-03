@@ -124,6 +124,24 @@ keeps the default Android and multiline controls. This compares drag
 acceptance, not the horizontal release trajectory or every physics
 subclass. It adds no upstream registration credit.
 
+### Surrounding scroll policy
+
+The authored iOS probe
+`editable_inherited_touch_scroll_physics_test.dart` wraps the same
+overflowing editor in a no-scroll configuration. An explicit Clamping
+single-line editor and a multiline editor with no local override
+both stay at zero. Explicit AlwaysScrollable takes precedence and the
+single-line editor moves 80 px without taking focus or changing selection.
+
+The native comparison reproduced an incorrect 80 px drag in the
+Clamping case. Drag acceptance now composes local and inherited
+physics using the same resolver as vertical release. The default iOS
+single-line restriction still applies when no local physics are
+supplied. The test checks touch acceptance with overflowing content,
+not the semantics of programmatic scrolling or a non-overflowing
+AlwaysScrollable editor. All 25 focused native tests passed. There is
+no new upstream registration credit.
+
 ## Upward reverse selections track the actively dragged end
 
 Pinned **4226** (Android) and **4275** passed. In the 100-line native

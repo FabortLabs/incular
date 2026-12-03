@@ -690,6 +690,7 @@ fn run_private_axis_drag(
     platform: TextShortcutPlatform,
     multiline: bool,
     physics: Option<incular_scroll::ScrollPhysics>,
+    ambient: Option<incular_scroll::ScrollPhysics>,
 ) -> (Offset, f32, bool, bool) {
     use incular_config::Alignment;
     use incular_text::TextStyle;
@@ -715,14 +716,17 @@ fn run_private_axis_drag(
         None => field_widget,
     };
     let field_widget = Widget::from(field_widget).with_key("scrolling edit");
-    let mut runtime = Runtime::new(
-        Align::new(
-            Alignment::TOP_LEFT,
-            SizedBox::new().width(100.).child(field_widget),
-        )
-        .into(),
-    )
-    .unwrap();
+    let root = Align::new(
+        Alignment::TOP_LEFT,
+        SizedBox::new().width(100.).child(field_widget),
+    );
+    let root = match ambient {
+        Some(physics) => incular_widgets::ScrollConfiguration::new(root)
+            .behavior(incular_widgets::ScrollBehavior::new().physics(physics))
+            .into(),
+        None => root.into(),
+    };
+    let mut runtime = Runtime::new(root).unwrap();
     runtime.set_text_shortcut_platform(platform);
     let start = Instant::now();
     let time = |ms| start + Duration::from_millis(ms);
@@ -766,7 +770,7 @@ fn run_private_axis_drag(
 
 #[test]
 fn ios_single_line_does_not_consume_horizontal_finger_scroll() {
-    let (offset, max, _, _) = run_private_axis_drag(TextShortcutPlatform::Ios, false, None);
+    let (offset, max, _, _) = run_private_axis_drag(TextShortcutPlatform::Ios, false, None, None);
     assert!(max > 100.);
     assert_eq!(offset, Offset::ZERO);
 }
@@ -779,7 +783,7 @@ fn explicit_physics_can_enable_ios_single_line_finger_scrolling_without_focus() 
         (ScrollPhysics::clamping(), 80.),
     ] {
         let (offset, max, focused, selected) =
-            run_private_axis_drag(TextShortcutPlatform::Ios, false, Some(physics));
+            run_private_axis_drag(TextShortcutPlatform::Ios, false, Some(physics), None);
         assert!(max > 100.);
         assert_eq!(offset, Offset::new(expected, 0.), "{physics:?}");
         if expected > 0. {
@@ -790,15 +794,42 @@ fn explicit_physics_can_enable_ios_single_line_finger_scrolling_without_focus() 
 }
 
 #[test]
+fn editor_touch_drag_uses_local_physics_over_its_inherited_scroll_policy() {
+    use incular_scroll::ScrollPhysics;
+    let ambient = Some(ScrollPhysics::NEVER_SCROLLABLE);
+    let (offset, ..) = run_private_axis_drag(
+        TextShortcutPlatform::Ios,
+        false,
+        Some(ScrollPhysics::clamping()),
+        ambient,
+    );
+    assert_eq!(offset, Offset::ZERO, "clamping delegates drag eligibility");
+    let (offset, ..) = run_private_axis_drag(TextShortcutPlatform::Ios, true, None, ambient);
+    assert_eq!(offset, Offset::ZERO, "multiline inherits drag eligibility");
+    let (offset, _, focused, selected) = run_private_axis_drag(
+        TextShortcutPlatform::Ios,
+        false,
+        Some(ScrollPhysics::ALWAYS_SCROLLABLE),
+        ambient,
+    );
+    assert_eq!(
+        offset,
+        Offset::new(80., 0.),
+        "the local always-scroll policy wins"
+    );
+    assert!(!focused && !selected);
+}
+
+#[test]
 fn ios_two_line_editor_scrolls_its_last_line_into_view_on_finger_drag() {
-    let (offset, max, _, _) = run_private_axis_drag(TextShortcutPlatform::Ios, true, None);
+    let (offset, max, _, _) = run_private_axis_drag(TextShortcutPlatform::Ios, true, None, None);
     assert_eq!(offset, Offset::new(0., max));
 }
 
 #[test]
 fn android_single_line_scrolls_horizontally_without_selecting_or_focusing() {
     let (offset, max, focused, selected) =
-        run_private_axis_drag(TextShortcutPlatform::Android, false, None);
+        run_private_axis_drag(TextShortcutPlatform::Android, false, None, None);
     assert!(max > 100.);
     assert_eq!(offset, Offset::new(80., 0.));
     assert!(!focused);

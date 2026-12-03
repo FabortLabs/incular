@@ -1232,13 +1232,44 @@ impl WidgetTree {
         let RenderKind::TextField(field) = node.object.kind() else {
             return None;
         };
-        (field.fixed_scroll_offset.is_none()
-            && (!ios || field.multiline || field.scroll_physics.is_some())
-            && self.editable_max_scroll_extent(id)? > 0.
-            && field.scroll_physics.is_none_or(|physics| {
-                physics.scrollability != incular_scroll::Scrollability::Never
-            }))
+        if field.fixed_scroll_offset.is_some()
+            || (ios && !field.multiline && field.scroll_physics.is_none())
+        {
+            return None;
+        }
+        let max = self.editable_max_scroll_extent(id)?;
+        let physics = self.editable_scroll_physics(id, field, ios);
+        (max > 0. && physics.should_accept_user_offset(0., 0., max))
             .then_some(if field.multiline { Axis::Vertical } else { Axis::Horizontal })
+    }
+
+    fn editable_scroll_physics(
+        &self,
+        id: ElementId,
+        field: &TextFieldRender,
+        ios: bool,
+    ) -> incular_scroll::ScrollPhysics {
+        let ambient = self
+            .elements
+            .get(id.0)
+            .and_then(|element| {
+                element
+                    .render_context
+                    .read_shared::<crate::ScrollBehavior>()
+            })
+            .map_or_else(
+                || {
+                    let mut fallback = crate::ScrollBehavior::new();
+                    if ios {
+                        fallback = fallback.platform(incular_config::TargetPlatform::Ios);
+                    }
+                    fallback.get_scroll_physics()
+                },
+                |behavior| behavior.get_scroll_physics(),
+            );
+        field
+            .scroll_physics
+            .map_or(ambient, |physics| physics.apply_to(ambient))
     }
 
     /// Applies a pointer drag in the editor's private viewport coordinates.
@@ -1285,7 +1316,7 @@ impl WidgetTree {
         incular_scroll::ScrollPhysics,
         Option<ScrollController>,
     )> {
-        if self.editable_drag_scroll_axis(id)? != Axis::Vertical {
+        if self.editable_touch_scroll_axis(id, true)? != Axis::Vertical {
             return None;
         }
         let element = self.elements.get(id.0)?;
@@ -1297,20 +1328,7 @@ impl WidgetTree {
         if position.is_some_and(|position| !self.viewport_lease_live(id, position)) {
             return None;
         }
-        let inherited = element
-            .render_context
-            .read_shared::<crate::ScrollBehavior>()
-            .map_or_else(
-                || {
-                    incular_scroll::ScrollPhysics::clamping()
-                        .bouncing()
-                        .range_maintaining()
-                },
-                |behavior| behavior.get_scroll_physics(),
-            );
-        let physics = field
-            .scroll_physics
-            .map_or(inherited, |physics| physics.apply_to(inherited));
+        let physics = self.editable_scroll_physics(id, field, true);
         let state = self.text_field_state_live(element.render);
         Some((
             incular_scroll::ScrollMetrics {
