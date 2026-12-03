@@ -521,6 +521,15 @@ fn nested_box_padding_converts_to_scroll_space_for_all_growth_directions() {
                 let edge = if reverse { 34. } else { 22. };
                 let sign = if reverse_growth { -1. } else { 1. };
                 let context = (axis, reverse, reverse_growth);
+                let cross = match axis {
+                    Axis::Vertical => Axis::Horizontal,
+                    Axis::Horizontal => Axis::Vertical,
+                };
+                assert_eq!(
+                    Scrollable::get_offset_to_reveal_with_axis(tree, target, 0., None, cross),
+                    Some(result),
+                    "{context:?}: a one-dimensional viewport ignores a mismatched axis",
+                );
                 assert_eq!(result.offset, sign * 5. * 356. + 2. * edge, "{context:?}");
                 let (start, extent) = match axis {
                     Axis::Vertical => (result.rect.origin.y, result.rect.size.height),

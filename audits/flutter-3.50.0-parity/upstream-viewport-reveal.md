@@ -177,10 +177,13 @@ projected edge lands at 0 or 400 in viewport coordinates, and the query
 leaves the controller at 0. The target is kept mounted by increasing the
 cache extent, not by scrolling to it.
 
-The separate mismatched-axis registration at line 2050 passed in Flutter.
-Flutter ignores the supplied axis for one-dimensional viewports;
-Incular's one-dimensional query takes no axis argument and always uses the
-viewport's axis. The mismatched argument itself has no paired exercise.
+The exact mismatched-axis registration at line 2050 passed again.
+Incular's existing explicit-axis query now has a mounted counterpart in
+the same nested-padded-sliver fixture. Supplying the wrong axis gives the
+exact default-axis offset and projected rectangle in all eight cases,
+including the original vertical, reversed, reverse-growth combination.
+The controller never moves. The reveal and two neighboring grid targets
+passed 26 focused checks.
 
 ## Visible pinned header and an inner viewport with no outer cache
 
