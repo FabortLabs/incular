@@ -2,7 +2,7 @@
 
 use incular_core::{Offset, Rect, Size, Transform};
 use incular_image::ImageHandle;
-use incular_rendering::{Canvas, DisplayList, ImageSampling, LayerTree};
+use incular_rendering::{Canvas, DisplayList, ImageSampling, LayerTree, RRect};
 use incular_wgpu::{CapturedFrame, WgpuRenderer};
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -168,4 +168,75 @@ fn axis_aligned_hard_edges_snap_the_coverage_but_not_the_image_samples() {
             assert_eq!(rows, expected, "vertical={vertical}, dpr={dpr}");
         }
     }
+}
+
+#[test]
+fn only_exact_device_aligned_image_clips_elide_fractional_coverage() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let source = ImageHandle::from_rgba8(1, 1, vec![0, 0, 255, 128]).unwrap();
+    let draw = |renderer: &mut WgpuRenderer, left, dpr, nested| {
+        let mut canvas = Canvas::default();
+        canvas.save_clip_rrect(RRect::uniform(rect(left, 2., 3., 3.), 0.));
+        if nested {
+            canvas.save_clip_rrect(RRect::uniform(rect(3., 2., 3., 3.), 0.));
+        }
+        let dest = rect(0., 0., 8., 8.);
+        canvas.image_with_edge_antialiasing(
+            source.clone(),
+            rect(0., 0., 1., 1.),
+            dest,
+            ImageSampling::Linear,
+            false,
+        );
+        if nested {
+            canvas.restore();
+        }
+        canvas.restore();
+        capture_picture(renderer, canvas.finish(), dest, Transform::IDENTITY, dpr)
+    };
+    let pixel = |frame: &CapturedFrame, x, y| {
+        let at = ((y * frame.width + x) * 4) as usize;
+        <[u8; 4]>::try_from(&frame.rgba8[at..at + 4]).unwrap()
+    };
+    let clear = [0, 0, 0, 0];
+    let fill = [0, 0, 255, 128];
+    let half = [0, 0, 255, 64];
+    let before = renderer.counters().pixel_aligned_clip_elisions;
+
+    let aligned = draw(&mut renderer, 2., 1., false);
+    assert_eq!(renderer.counters().pixel_aligned_clip_elisions, before + 1);
+    assert_eq!(
+        [1, 2, 4, 5].map(|x| pixel(&aligned, x, 3)),
+        [clear, fill, fill, clear]
+    );
+
+    let fractional = draw(&mut renderer, 2.5, 1., false);
+    assert_eq!(renderer.counters().pixel_aligned_clip_elisions, before + 1);
+    assert_eq!(
+        [1, 2, 3, 4, 5, 6].map(|x| pixel(&fractional, x, 3)),
+        [clear, half, fill, fill, half, clear]
+    );
+
+    // Logical fractional coordinates are not necessarily fractional device pixels.
+    let aligned_2x = draw(&mut renderer, 2.5, 2., false);
+    assert_eq!(renderer.counters().pixel_aligned_clip_elisions, before + 2);
+    assert_eq!(
+        [4, 5, 10, 11].map(|x| pixel(&aligned_2x, x, 6)),
+        [clear, fill, fill, clear]
+    );
+    let fractional_2x = draw(&mut renderer, 2.25, 2., false);
+    assert_eq!(renderer.counters().pixel_aligned_clip_elisions, before + 2);
+    assert_eq!(
+        [3, 4, 5, 9, 10, 11].map(|x| pixel(&fractional_2x, x, 6)),
+        [clear, half, fill, fill, half, clear]
+    );
+    // An aligned inner clip may elide its own AA, but not its parent's.
+    let nested = draw(&mut renderer, 2.5, 1., true);
+    assert_eq!(renderer.counters().pixel_aligned_clip_elisions, before + 3);
+    assert_eq!(
+        [2, 3, 4, 5, 6].map(|x| pixel(&nested, x, 3)),
+        [clear, fill, fill, half, clear],
+    );
 }

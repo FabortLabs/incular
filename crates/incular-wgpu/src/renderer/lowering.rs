@@ -39,6 +39,21 @@ impl AnalyticClip {
     }
 }
 
+#[cfg(not(incular_d3d11))]
+fn scissor_matches_analytic_rect(rect: Rect, scale: f32) -> bool {
+    let x = rect.origin.x * scale;
+    let y = rect.origin.y * scale;
+    let right = (rect.origin.x + rect.size.width) * scale;
+    let bottom = (rect.origin.y + rect.size.height) * scale;
+    // The shader scales origin and size separately. Only fold when its
+    // reconstructed edges also match the exact scissor edges.
+    right > x
+        && bottom > y
+        && [x, y, right, bottom].into_iter().all(|n| n.fract() == 0.)
+        && right == x + rect.size.width * scale
+        && bottom == y + rect.size.height * scale
+}
+
 fn affine_rect_has_finite_inverse(transform: Transform) -> bool {
     let [a, b, c, d, e, f] = transform.to_kurbo().as_coeffs();
     let determinant = a * d - b * c;
@@ -1186,12 +1201,13 @@ impl WgpuRenderer {
                                 radii.bottom_left,
                             ]
                             .map(|radius| radius * physical_scale);
-                            self.push_analytic_clip(
-                                parent,
-                                transform.transform_rect_bbox(rrect.rect),
-                                scale,
-                                AnalyticClip::Rounded(radii),
-                            )
+                            let rect = transform.transform_rect_bbox(rrect.rect);
+                            if radii == [0.; 4] && scissor_matches_analytic_rect(rect, scale) {
+                                self.counters.pixel_aligned_clip_elisions += 1;
+                                intersect_clip_with_rect(parent, ClipRect::hard(rect))
+                            } else {
+                                self.push_analytic_clip(parent, rect, scale, AnalyticClip::Rounded(radii))
+                            }
                         };
                         clips.push(state);
                         clip_masks.push(None);

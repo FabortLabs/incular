@@ -196,3 +196,19 @@ match the pinned probe, including its 0/64 clipped hard-edge pair.
 Rotated/sheared geometry and analytic AA are unchanged; their other
 cross-renderer differences remain separate. These are authored raster
 checks, not new upstream registrations.
+
+### Device-aligned repeat clips need only a scissor
+
+An antialiased rectangular clip whose four boundaries exactly match the
+physical grid has no fractional coverage. WGPU now skips the analytic
+soft-clip record in just this case. The decision verifies that the
+scissor and shader reconstruct the same edges, rather than rounding
+nearly aligned bounds into alignment. It does not drop an enclosing
+soft clip.
+
+In a native readback the clip takes the fast path at an integral logical
+origin at 1x, and at a fractional logical origin that maps to an integral
+physical pixel at 2x. Actual half-pixel edges still have alpha 64 for
+a half-alpha source. A nested aligned clip also preserves the parent’s
+fractional edge. The renderer counter confirms which paths were used.
+All 24 focused WGPU and desktop checks passed; no registration is added.

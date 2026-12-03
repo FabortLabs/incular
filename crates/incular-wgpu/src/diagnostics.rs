@@ -128,6 +128,8 @@ pub struct GpuCounters {
     pub stencil_pipeline_creations: u64,
     pub clip_rect_pushes: u64,
     pub clip_rrect_pushes: u64,
+    /// Zero-radius AA clips with exact device-pixel edges that needed only a scissor.
+    pub pixel_aligned_clip_elisions: u64,
     pub clip_path_pushes: u64,
     pub clip_pops: u64,
     pub stencil_mask_draws: u64,
