@@ -851,6 +851,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Paragraph diagnostics show the current locale, overflow, and both
+  logical and resolved alignment, even before the first layout.
+
 - Swapping `SizedBox` and `ConstrainedBox` with equal constraints now
   resets local child state, while a global key still retains it.
 

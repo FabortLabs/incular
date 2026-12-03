@@ -5132,7 +5132,7 @@ packages/flutter/test/widgets/text_test.dart	1491	WidgetSpans with no semantic i
 packages/flutter/test/widgets/text_test.dart	1551	WidgetSpans with no semantic information are elided from semantics - case 4	paired-match	upstream-widget-span-scaling.md#inline-semantics-elision
 packages/flutter/test/painting/text_painter_test.dart	397	TextPainter caret Devanagari test, full strength	reference-skipped	upstream-text-painter.md#registered-but-disabled-originals
 packages/flutter/test/painting/text_painter_test.dart	1007	TextPainter intrinsic dimensions	reference-skipped	upstream-text-painter.md#registered-but-disabled-originals
-packages/flutter/test/rendering/paragraph_test.dart	578	toStringDeep	reference-ran-incular-open	upstream-render-paragraph-debug-hooks.md
+packages/flutter/test/rendering/paragraph_test.dart	578	toStringDeep	paired-mismatch	upstream-render-paragraph-debug-hooks.md
 packages/flutter/test/rendering/paragraph_test.dart	1622	asserts when boxes length exceeds childCount	reference-ran-incular-open	upstream-render-paragraph-debug-hooks.md
 packages/flutter/test/rendering/paragraph_test.dart	1657	does not assert when boxes length is less than or equal to childCount	partial-match	upstream-render-paragraph-debug-hooks.md
 packages/flutter/test/painting/star_border_test.dart	112	StarBorder basic geometry	paired-match	upstream-star-border-raster.md#original-star-and-polygon-parameter-frames-at-3

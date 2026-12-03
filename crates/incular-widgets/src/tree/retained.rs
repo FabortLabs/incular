@@ -2430,7 +2430,28 @@ impl WidgetTree {
                         ]);
                         Some("RenderTable")
                     }
-                    RenderKind::Text { text, width_policy, max_lines, .. } => {
+                    RenderKind::Text {
+                        text, style, align, text_direction, width_policy, max_lines, overflow, ..
+                    } => {
+                        // RenderKind's alignment is physical for shaping.
+                        // Inspect the owning descriptor and retained defaults
+                        // without subscribing or performing layout.
+                        let logical_align = match element.widget.kind() {
+                            WidgetKind::Text {
+                                align: requested, style_source, ..
+                            } => requested
+                                .or_else(|| {
+                                    if *style_source == super::specs::TextStyleSource::Inherited {
+                                        element.render_context
+                                            .read::<crate::DefaultTextParagraph>()
+                                            .and_then(|defaults| defaults.align)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(TextAlign::Start),
+                            _ => *align,
+                        };
                         let wrapping = if width_policy.soft_wrap() {
                             "wrapping at box width"
                         } else {
@@ -2438,13 +2459,20 @@ impl WidgetTree {
                         };
                         properties.extend([
                             describe("text", text.clone(), DiagnosticLevel::Info),
+                            describe("textAlign", format!("{logical_align:?}").to_ascii_lowercase(), DiagnosticLevel::Info),
+                            describe("resolvedTextAlign", format!("{align:?}").to_ascii_lowercase(), DiagnosticLevel::Info),
+                            describe("textDirection", format!("{text_direction:?}").to_ascii_lowercase(), DiagnosticLevel::Info),
                             describe("softWrap", wrapping.into(), DiagnosticLevel::Info),
+                            describe("overflow", format!("{overflow:?}").to_ascii_lowercase(), DiagnosticLevel::Info),
                             describe(
                                 "maxLines",
                                 max_lines.map_or_else(|| "unlimited".into(), |limit| limit.to_string()),
                                 DiagnosticLevel::Info,
                             ),
                         ]);
+                        if let Some(locale) = &style.locale {
+                            properties.push(describe("locale", locale.clone(), DiagnosticLevel::Info));
+                        }
                         Some("RenderParagraph")
                     }
                     RenderKind::Limited {
