@@ -822,6 +822,13 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
 
     if restart_on_stdin {
         let target = launch_browser.then(|| browser_pixels(&entry, "113", None));
+        let scaffold = selected.join(".widget_preview");
+        let generated_files = ["Cargo.toml", "src/lib.rs", "src/generated_previews.rs"]
+            .map(|file| {
+                let path = scaffold.join(file);
+                let clean = fs::read(&path).unwrap();
+                (path, clean)
+            });
         let card_file = selected.join("custom/cards.rs");
         let old_source = fs::read_to_string(&card_file).unwrap();
         let broken = old_source.replace("Color::rgba", "Color::no_such_color_constructor");
@@ -862,6 +869,11 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
         let new_source = old_source.replace("113, 9, 15", "129, 9, 15");
         assert_ne!(new_source, old_source);
         fs::write(&card_file, new_source).unwrap();
+        // Preserve the scaffold's recorded version and input fingerprints.
+        // Existing but locally damaged generator-owned files must be restored.
+        for (path, _) in &generated_files {
+            fs::write(path, "[locally damaged generated file").unwrap();
+        }
         let new_index = WEB_INDEX.replace("custom preview", "rebuilt preview");
         put(&selected, "web/index.html", &new_index);
         child
@@ -877,6 +889,9 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
             "{restarted}"
         );
         assert_eq!(restarted["params"]["url"], url.as_str());
+        for (path, clean) in &generated_files {
+            assert_eq!(&fs::read(path).unwrap(), clean, "{}", path.display());
+        }
         let current = generation();
         assert_ne!(entry, current);
         assert_eq!(get(&current), new_index.as_bytes());
