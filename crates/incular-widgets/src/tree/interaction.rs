@@ -1015,6 +1015,67 @@ impl WidgetTree {
             }
         }
     }
+
+    /// A vanished range retires only the scroll contender. In particular,
+    /// a press that has not yet resolved can still complete as a tap on a
+    /// retained child. Once scrolling won, never revive the losing tap.
+    pub(super) fn retire_scroll_contact_for_extent(&mut self, key: GestureArenaKey) {
+        let Some(member) = self.input.scroll_brackets.get(&key).map(|bracket| bracket.member) else {
+            return;
+        };
+        if self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Accepted) {
+            self.cancel_gesture_stream(key, true);
+            return;
+        }
+        // An orthogonal ancestor was a separate contender at press time.
+        // Keep its pending route, but withdraw the old axis immediately:
+        // motion on the retired axis must not win this combined member.
+        if self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Pending)
+            && let Some(cross) = self.input.scroll_brackets.get(&key).and_then(|bracket| bracket.cross.as_deref())
+            && self.viewport_scroll_attachment_is_live(cross.element, &cross.controller, cross.attachment)
+            && cross.controller.accepts_viewport_drag()
+        {
+            let (element, axis, physics) = (cross.element, cross.axis, cross.physics);
+            let reverse = cross.controller.viewport_axis_context().is_some_and(|(_, reverse)| reverse);
+            let (mut callbacks, release) = Self::scroll_drag_callbacks(
+                cross.drag_driver.clone(),
+                axis,
+                reverse,
+                physics,
+                Rc::new(Cell::new(None)),
+            );
+            callbacks.drag_start_behavior = self.viewport_drag_start_behavior(element);
+            let adopted = self.adopt_cross_scroll(key, member, axis);
+            debug_assert!(adopted);
+            if let Some(bracket) = self.input.scroll_brackets.get_mut(&key) {
+                bracket.release = release;
+            }
+            if let Some(active) = self.input.active_gestures.get_mut(&key) {
+                if let Some(recognizer) = active.members.iter_mut()
+                    .find(|candidate| candidate.member == member)
+                    .and_then(|candidate| candidate.recognizer.as_mut())
+                {
+                    recognizer.set_callbacks(callbacks);
+                    recognizer.set_fling_limits(FlingLimits {
+                        min_velocity: Some(physics.min_fling_velocity()),
+                        max_velocity: Some(physics.max_fling_velocity()),
+                        min_distance: Some(physics.min_fling_distance()),
+                    });
+                }
+                if active.members.len() == 1 {
+                    active.element = element;
+                    self.input.pointer_captures.insert(key, element);
+                }
+            }
+            return;
+        }
+        self.finish_scroll_bracket(key);
+        self.input.gesture_arena.reject(key, member);
+        if let Some(active) = self.input.active_gestures.get_mut(&key) {
+            active.members.retain(|candidate| candidate.member != member);
+        }
+    }
+
     /// Dispatches a pointer event through the retained gesture arena for one
     /// window. Every hit-tested gesture ancestor joins the stream pending;
     /// callbacks run only after its recognizer wins (or is explicitly

@@ -4313,10 +4313,12 @@ impl WidgetTree {
                 let attachment = lease.id();
                 lease.update_extents(update)
                     .expect("viewport lease claimed above is live");
-                if changes_axis || disables_drag {
+                let loses_range = has_scroll_contacts && !controller.accepts_viewport_drag();
+                if changes_axis || disables_drag || loses_range {
                     // A reoriented drag's samples and velocity belong to the
-                    // old axis. An explicitly disabled drag cannot resume
-                    // under an old contact, even if enabled before it moves.
+                    // old axis. A viewport that stops accepting drags disarms
+                    // its press-time route, even if it regains extent before
+                    // the next pointer sample.
                     let mut retired = Vec::new();
                     let mut activities = Vec::new();
                     let mut retire_links = |links: &mut Vec<NestedDrive>| {
@@ -4359,7 +4361,11 @@ impl WidgetTree {
                         activity.finish();
                     }
                     for key in retired {
-                        self.cancel_gesture_stream(key, true);
+                        if changes_axis || disables_drag {
+                            self.cancel_gesture_stream(key, true);
+                        } else {
+                            self.retire_scroll_contact_for_extent(key);
+                        }
                     }
                 }
             }

@@ -21,3 +21,36 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/list_v
   'Cannot scroll a non-overflowing block' 'Can scroll an overflowing block' \
   'ListView reverse' 'ListView controller' 'Resizing a ListView child restores scroll offset'
 ```
+
+## A held touch cannot restart when the range disappears and returns
+
+The authored pinned `scroll_extent_drag_membership_test.dart` resizes
+the actual content from 40 to 320 pixels in a 100-pixel viewport. An
+ordinary clamping list that started short does not accept a held
+touch just because its range grew. A newly pressed touch does scroll
+exactly 32 pixels. If the active list then goes long → short → long
+before the next motion, the old drag no longer moves it. A separate
+explicit AlwaysScrollable list really did enter the arena at press
+time and can consume the same 32-pixel move after expansion.
+
+Native already got the initial short and AlwaysScrollable cases right,
+but the retired drag resumed and scrolled 32 pixels when the long range
+came back. The layout metric publication now retires a press-time drag
+route when its position stops accepting user drags. Withdrawing a
+pending scroll recognizer does not cancel a retained row's legitimate
+tap, and a completed arena win does not resurrect its losing tap when
+the range is withdrawn. The mounted row-tap control uses an explicit
+opaque hit target to avoid mistaking a transparent child's hit test for
+gesture cancellation.
+
+These authored comparisons add no original registration credit.
+
+A separate pinned `scroll_cross_extent_membership_test.dart` starts a
+touch in a vertical list inside an independently scrollable horizontal
+ancestor. The inner range disappears before acceptance. A 30-pixel
+vertical move does nothing, but a horizontal move from that same touch
+then scrolls the already-eligible ancestor by exactly 32 pixels.
+The native route now keeps that pending ancestor, drops the expired
+axis's callbacks and release path, and never enrols a new viewport
+mid-contact. All four pinned authored cases and 81 focused native
+checks passed.
