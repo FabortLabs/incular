@@ -15,6 +15,7 @@ impl WgpuRenderer {
         if clip == ClipState::Empty || !path_visible(path, kind, placement, clip) {
             return;
         }
+        let kind = crate::render_plan::stroke_fringe_for_placement(path, kind, placement);
         if matches!(kind, PathMeshKind::Fill(_)) {
             let surface = [self.target_width as f32, self.target_height as f32];
             let convex_instance = match brush {
@@ -106,6 +107,7 @@ impl WgpuRenderer {
                         join,
                         miter_limit,
                         device_linear,
+                        extend_concave_fringe,
                     } => {
                         self.counters.path_stroke_tessellations += 1;
                         let stroke = Stroke {
@@ -121,7 +123,12 @@ impl WgpuRenderer {
                                 hairline_transform(matrix),
                             )
                         } else {
-                            tessellate_path(path, FillRule::NonZero, Some(stroke))
+                            crate::geometry::tessellate_path_with_fringe(
+                                path,
+                                FillRule::NonZero,
+                                Some(stroke),
+                                extend_concave_fringe,
+                            )
                         }
                     }
                 };

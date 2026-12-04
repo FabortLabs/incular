@@ -207,6 +207,7 @@ pub(crate) enum PathMeshKind {
         // Linear local-to-device transform for one-pixel hairlines.
         // Translation cannot change the stroke mesh.
         device_linear: Option<[u64; 4]>,
+        extend_concave_fringe: bool,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -80,6 +80,15 @@ pub fn tessellate_path(
     fill_rule: incular_painting::FillRule,
     stroke: Option<incular_painting::Stroke>,
 ) -> Option<PathMesh> {
+    tessellate_path_with_fringe(path, fill_rule, stroke, false)
+}
+
+pub(crate) fn tessellate_path_with_fringe(
+    path: &incular_painting::Path,
+    fill_rule: incular_painting::FillRule,
+    stroke: Option<incular_painting::Stroke>,
+    extend_concave_fringe: bool,
+) -> Option<PathMesh> {
     let boundary = if stroke.is_some() {
         AABoundary::CenteredStroke
     } else {
@@ -92,7 +101,7 @@ pub fn tessellate_path(
         ),
         None => (Cow::Borrowed(path.bez_path()), fill_rule),
     };
-    tessellate_outline(&outline, fill_rule, boundary)
+    tessellate_outline(&outline, fill_rule, boundary, extend_concave_fringe)
 }
 
 pub(crate) fn tessellate_hairline(
@@ -110,7 +119,7 @@ pub(crate) fn tessellate_hairline(
             ..stroke
         },
     )?;
-    let mut mesh = tessellate_outline(&outline, FillRule::NonZero, AABoundary::DirectHairline)?;
+    let mut mesh = tessellate_outline(&outline, FillRule::NonZero, AABoundary::DirectHairline, false)?;
     // Compute the antialias fringe in device space too: an average
     // affine scale is not enough for one-pixel coverage under shear.
     // Cache back in path space so gradients and scrolling keep working.
@@ -136,6 +145,7 @@ fn tessellate_outline(
     outline: &BezPath,
     fill_rule: FillRule,
     boundary: AABoundary,
+    extend_concave_fringe: bool,
 ) -> Option<PathMesh> {
     let even_odd = fill_rule == FillRule::EvenOdd;
     let contours = flatten_contours(outline);
@@ -206,6 +216,7 @@ fn tessellate_outline(
         return Some(tessellated_boundary_mesh(
             interior,
             boundary == AABoundary::CenteredStroke,
+            extend_concave_fringe,
         ));
     }
     let fringe: usize = contours.iter().map(Vec::len).sum();
@@ -257,6 +268,7 @@ fn tessellate_outline(
 fn tessellated_boundary_mesh(
     interior: VertexBuffers<([f32; 2], [f32; 2]), u32>,
     center_fringe: bool,
+    extend_concave_fringe: bool,
 ) -> PathMesh {
     let point_at = |i: u32| {
         let [x, y] = interior.vertices[i as usize].0;
@@ -283,17 +295,23 @@ fn tessellated_boundary_mesh(
     edges.sort_unstable();
     #[derive(Clone, Copy, Default)]
     struct Join {
-        incoming: Option<kurbo::Vec2>,
-        outgoing: Option<kurbo::Vec2>,
+        incoming: Option<(kurbo::Vec2, f64)>,
+        outgoing: Option<(kurbo::Vec2, f64)>,
         branched: bool,
     }
     let mut joins = vec![Join::default(); interior.vertices.len()];
     for &(from, to) in &edges {
-        let normal = outward_normal(point_at(to) - point_at(from));
+        let edge = point_at(to) - point_at(from);
+        let length = edge.hypot();
+        let normal = if length > 0. {
+            kurbo::Vec2::new(edge.y, -edge.x) / length
+        } else {
+            kurbo::Vec2::ZERO
+        };
         let begin = &mut joins[from as usize];
-        begin.branched |= begin.outgoing.replace(normal).is_some();
+        begin.branched |= begin.outgoing.replace((normal, length)).is_some();
         let end = &mut joins[to as usize];
-        end.branched |= end.incoming.replace(normal).is_some();
+        end.branched |= end.incoming.replace((normal, length)).is_some();
     }
     let mut mesh = PathMesh::default();
     mesh.vertices.reserve(interior.vertices.len() + edges.len());
@@ -308,8 +326,23 @@ fn tessellated_boundary_mesh(
             [0.; 2]
         } else {
             match (join.incoming, join.outgoing) {
-                (Some(a), Some(b)) => fringe_miter(a, b),
-                (Some(n), None) | (None, Some(n)) => [n.x as f32, n.y as f32],
+                (Some((a, a_length)), Some((b, b_length))) => {
+                    let minimum = f64::from(MAX_FRINGE_MITER);
+                    // A short extrusion at a shallow notch puts the
+                    // wrong coverage on the entire adjoining strip.
+                    // Allow its full miter if both edges are long enough,
+                    // capped so the half-pixel fringe moves the vertex
+                    // by no more than half of either adjoining edge.
+                    // Convex tips and minified/anisotropic paths keep
+                    // the ordinary cap.
+                    let limit = if center_fringe && extend_concave_fringe && a.cross(b) < 0. {
+                        minimum.max(a_length.min(b_length))
+                    } else {
+                        minimum
+                    };
+                    fringe_miter_with_limit(a, b, limit)
+                }
+                (Some((n, _)), None) | (None, Some((n, _))) => [n.x as f32, n.y as f32],
                 _ => [0.; 2],
             }
         };
@@ -352,6 +385,10 @@ fn outward_normal(delta: kurbo::Vec2) -> kurbo::Vec2 {
 }
 
 fn fringe_miter(previous: kurbo::Vec2, next: kurbo::Vec2) -> [f32; 2] {
+    fringe_miter_with_limit(previous, next, f64::from(MAX_FRINGE_MITER))
+}
+
+fn fringe_miter_with_limit(previous: kurbo::Vec2, next: kurbo::Vec2, limit: f64) -> [f32; 2] {
     let sum = previous + next;
     let length = sum.hypot();
     let miter = if length < 1e-6 {
@@ -362,7 +399,7 @@ fn fringe_miter(previous: kurbo::Vec2, next: kurbo::Vec2) -> [f32; 2] {
         }
     } else {
         let bisector = sum / length;
-        let cosine = bisector.dot(previous).max(f64::from(1. / MAX_FRINGE_MITER));
+        let cosine = bisector.dot(previous).max(1. / limit);
         bisector / cosine
     };
     [miter.x as f32, miter.y as f32]

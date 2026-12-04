@@ -259,7 +259,37 @@ pub(crate) fn stroke_mesh_kind(stroke: Stroke, placement: PathPlacement) -> Opti
         join: stroke.join,
         miter_limit: stroke.miter_limit.max(1.01).to_bits(),
         device_linear,
+        extend_concave_fringe: false,
     })
+}
+
+pub(crate) fn stroke_fringe_for_placement(
+    path: &Path,
+    mut kind: PathMeshKind,
+    placement: PathPlacement,
+) -> PathMeshKind {
+    // Ordinary strokes share a tessellation across transforms. The
+    // extended notch fringe needs a separate mesh only for a small
+    // compound polygon whose adjoining lines cannot shrink in place.
+    if let PathMeshKind::Stroke { width, extend_concave_fringe, .. } = &mut kind
+        && f32::from_bits(*width) >= 1.
+    {
+        let [a, b, c, d, ..] = placement.transform.coefficients();
+        let scale = a.abs() * f64::from(placement.scale);
+        let segments = path.bez_path().elements();
+        if b == 0. && c == 0. && a.abs() == d.abs() && scale >= 1. && segments.len() <= 16 {
+            let mut contours = 0;
+            for segment in segments {
+                match segment {
+                    kurbo::PathEl::MoveTo(_) => contours += 1,
+                    kurbo::PathEl::LineTo(_) | kurbo::PathEl::ClosePath => {}
+                    _ => return kind,
+                }
+            }
+            *extend_concave_fringe = contours > 1;
+        }
+    }
+    kind
 }
 
 pub(crate) fn hairline_transform(bits: [u64; 4]) -> Transform {
@@ -338,6 +368,7 @@ pub(crate) fn mesh_bounds_outset(kind: PathMeshKind) -> f32 {
             join,
             miter_limit,
             device_linear,
+            ..
         } => {
             let half = if let Some(matrix) = device_linear {
                 hairline_transform(matrix).inverse().map_or(0., |inverse| {
@@ -1908,6 +1939,39 @@ pub(crate) fn blend_instance(
         ],
         clip_rect: [0.; 4],
         clip_radii: [0.; 4],
+    }
+}
+
+#[cfg(test)]
+mod stroke_fringe_tests {
+    use super::*;
+
+    #[test]
+    fn concave_stroke_miters_extend_only_for_unshrunk_uniform_placement() {
+        let stroke = Stroke { width: 2., ..Stroke::default() };
+        let mut line = Path::builder();
+        line.move_to(Offset::ZERO).line_to(Offset::new(10., 3.));
+        let simple = line.build();
+        let mut path = Path::builder();
+        path.move_to(Offset::ZERO).line_to(Offset::new(10., 3.));
+        path.move_to(Offset::new(0., 3.)).line_to(Offset::new(10., 0.));
+        let compound = path.build();
+        for (transform, scale, expected) in [
+            (Transform::IDENTITY, 1., true),
+            (Transform::scale(2.), 1., true),
+            (Transform::scale(0.5), 2., true),
+            (Transform::scale(0.5), 1., false),
+            (Transform::scale_non_uniform(2., 1.), 1., false),
+            (Transform::skew(0.2, 0.), 1., false),
+        ] {
+            let placement = PathPlacement { transform, scale };
+            let ordinary = stroke_mesh_kind(stroke, placement).unwrap();
+            assert_eq!(stroke_fringe_for_placement(&simple, ordinary, placement), ordinary);
+            let kind = stroke_fringe_for_placement(&compound, ordinary, placement);
+            assert!(matches!(kind, PathMeshKind::Stroke {
+                extend_concave_fringe, ..
+            } if extend_concave_fringe == expected), "{transform:?}, scale {scale}");
+        }
     }
 }
 
