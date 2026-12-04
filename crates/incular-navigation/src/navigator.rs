@@ -95,6 +95,10 @@ pub enum NavigationEvent {
 /// Navigator observer events for the first start and final stop of an
 /// interaction that drives route navigation.
 #[derive(Clone)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "observers receive each event once; boxing would allocate on every gesture start"
+)]
 pub enum UserGestureEvent {
     Started {
         route: Route,
@@ -598,13 +602,11 @@ pub struct NavigatorObserver {
 
 impl NavigatorObserver {
     /// Creates an observer that can be reused across mounted navigators.
-    #[must_use]
     pub fn new(callback: impl Fn(NavigationEvent) + 'static) -> Self {
         Self::with_dispatch(ObserverDispatch::Event(Box::new(callback)))
     }
 
     /// Creates a reusable observer from independently implemented methods.
-    #[must_use]
     pub fn from_callbacks(callbacks: impl NavigatorObserverCallbacks + 'static) -> Self {
         Self::with_dispatch(ObserverDispatch::Methods(Box::new(callbacks)))
     }
@@ -2905,10 +2907,12 @@ impl Navigator {
             (entry.route, entry.lifetime, cleanup, page_removal, page_pop)
         };
         let current = self.current();
-        let mut effects = CommitEffects::default();
-        effects.page_removal = page_removal;
-        effects.reported_pop_scope = pop_scope;
-        effects.reported_page_pop = page_pop;
+        let mut effects = CommitEffects {
+            page_removal,
+            reported_pop_scope: pop_scope,
+            reported_page_pop: page_pop,
+            ..CommitEffects::default()
+        };
         effects.cleanups.extend(cleanup);
         effects.lifetimes.push(RouteRetirement {
             lifetime,
@@ -3131,8 +3135,10 @@ impl Navigator {
                 page_removal,
             )
         };
-        let mut effects = CommitEffects::default();
-        effects.page_removal = page_removal;
+        let mut effects = CommitEffects {
+            page_removal,
+            ..CommitEffects::default()
+        };
         effects.cleanups.extend(cleanup);
         effects.lifetimes.push(RouteRetirement {
             lifetime: previous_lifetime,
