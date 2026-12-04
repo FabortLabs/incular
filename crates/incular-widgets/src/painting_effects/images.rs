@@ -523,15 +523,7 @@ impl From<ImageFiltered> for Widget {
         if let Some(filter) = value.filter {
             let stages = filter.stages();
             if !value.enabled
-                && !stages.iter().all(|stage| {
-                    matches!(
-                        stage,
-                        ImageFilter::Blur(_)
-                            | ImageFilter::SampledBlur(_)
-                            | ImageFilter::Dilate { .. }
-                            | ImageFilter::Erode { .. }
-                    )
-                })
+                && stages.iter().any(|stage| matches!(stage, ImageFilter::Color(_)))
             {
                 return value.child;
             }
@@ -585,7 +577,13 @@ impl From<ImageFiltered> for Widget {
                     matrix @ (ImageFilter::Matrix(_) | ImageFilter::SampledMatrix { .. }) => {
                         let (transform, quality) = matrix.matrix_parts().expect("matrix filter");
                         Widget::from_kind(crate::tree::WidgetKind::Transform {
-                            transform,
+                            // An identity pass-through keeps the same mounted
+                            // child when the matrix effect is disabled.
+                            transform: if value.enabled {
+                                transform
+                            } else {
+                                incular_core::Transform::IDENTITY
+                            },
                             source_matrix: None,
                             origin: Some(incular_core::Offset::ZERO),
                             alignment: None,
@@ -594,7 +592,7 @@ impl From<ImageFiltered> for Widget {
                             slot: None,
                             // A matrix samples an isolated child image,
                             // not the individual transformed draws.
-                            filter_quality: Some(quality),
+                            filter_quality: value.enabled.then_some(quality),
                             child: Some(child),
                         })
                     }

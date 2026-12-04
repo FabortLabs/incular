@@ -107,3 +107,59 @@ fn the_transform_filter_grid_matches_fill_positions_and_reports_raster_edges() {
         assert!(max_alpha[cell] <= alpha, "cell {cell} edge alpha");
     }
 }
+
+#[test]
+fn the_same_matrix_filter_replays_exact_pixels_when_toggled() {
+    use incular_config::Alignment;
+    use incular_core::Transform as Matrix;
+    use incular_rendering::ImageFilter;
+    use incular_widgets::{Align, ImageFiltered};
+
+    const VIEW: Size = Size {
+        width: 60.,
+        height: 40.,
+    };
+    let shift = Matrix::translation(Offset::new(24., 0.));
+    let red = Color::rgba(255, 0, 0, 255);
+    let scene = |enabled| -> Widget {
+        RepaintBoundary::new(Align::new(
+            Alignment::TOP_LEFT,
+            ImageFiltered::new(
+                ImageFilter::matrix(shift),
+                Widget::box_(Size::new(12., 10.), red),
+            )
+            .unwrap()
+            .enabled(enabled),
+        ))
+        .into()
+    };
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for retained matrix filtering: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(true)).unwrap();
+    for enabled in [true, false, true, false] {
+        tree.update(root, scene(enabled)).unwrap();
+        tree.layout(Constraints::tight(VIEW)).unwrap();
+        let _ = tree.paint();
+        let scene = tree.record_repaint_boundary_for_image(root, 1.).unwrap();
+        let capture = renderer.capture_layer_image(&scene).unwrap();
+        let left = if enabled { 24 } else { 0 };
+        assert_eq!((capture.width, capture.height), (60, 40));
+        for (index, pixel) in capture.rgba8.chunks_exact(4).enumerate() {
+            let x = index % 60;
+            let y = index / 60;
+            let expected = if y < 10 && (left..left + 12).contains(&x) {
+                [255, 0, 0, 255]
+            } else {
+                [0; 4]
+            };
+            assert_eq!(pixel, expected, "enabled={enabled}, ({x}, {y})");
+        }
+    }
+}
