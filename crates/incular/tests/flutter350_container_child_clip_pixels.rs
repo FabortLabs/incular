@@ -718,3 +718,64 @@ fn canvas_saved_rounded_clip_matches_the_composited_subtree() {
         );
     }
 }
+
+#[test]
+fn canvas_saved_polygon_clip_matches_one_coverage_application() {
+    use std::sync::Arc;
+
+    use incular_core::Transform;
+    use incular_rendering::{Canvas, ClipCoverage, FillRule, Path};
+    use incular_widgets::CustomPaint;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let mut path = Path::builder();
+    path.add_polygon(
+        &[
+            Offset::new(11.25, 12.),
+            Offset::new(54.5, 14.5),
+            Offset::new(61., 35.25),
+            Offset::new(26.5, 48.),
+        ],
+        true,
+    );
+    let path = Arc::new(path.build());
+    let field = Rect::from_origin_size(Offset::ZERO, Size::new(72., 58.));
+    let target = Size::new(128., 112.);
+    for radians in [0., 0.48] {
+        let transform = Transform::translation(Offset::new(46., 48.))
+            .then(Transform::rotation(radians))
+            .then(Transform::translation(Offset::new(-32., -28.)));
+        let mut frame = |coverage, red| {
+            let mut canvas = Canvas::default();
+            canvas.save_transform(transform);
+            canvas.save_clip_path_with_coverage(path.clone(), FillRule::NonZero, coverage);
+            if red {
+                canvas.rect(field, Color::rgba(255, 0, 0, 255));
+            }
+            canvas.rect(field, Color::WHITE);
+            canvas.restore();
+            canvas.restore();
+            capture(
+                &mut renderer,
+                (128, 112),
+                CustomPaint::new(target, canvas.finish()),
+            )
+        };
+        let each = frame(ClipCoverage::AntiAlias, true);
+        let saved = frame(ClipCoverage::AntiAliasWithSaveLayer, true);
+        let one = frame(ClipCoverage::AntiAlias, false);
+        assert_eq!(pixel(&one, 128, 46, 48), [255; 4]);
+        assert_eq!(pixel(&one, 128, 0, 0), [0; 4]);
+        assert!(each.chunks_exact(4).any(|px| px[0] > px[1] && px[3] < 255));
+        assert_eq!(
+            saved
+                .chunks_exact(4)
+                .zip(one.chunks_exact(4))
+                .position(|(a, b)| a != b),
+            None,
+            "polygon isolation at {radians} radians"
+        );
+    }
+}

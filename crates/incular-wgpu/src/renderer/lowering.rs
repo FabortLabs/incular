@@ -2116,7 +2116,6 @@ impl WgpuRenderer {
                     }
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
-                        && let Some(isolation) = isolation
                         && let Some((shape, fixed_scan)) = self.plan_analytic_path_clip(
                             path, *fill_rule, transform, parent, scale,
                         )
@@ -2126,21 +2125,27 @@ impl WgpuRenderer {
                             self.target_origin,
                             Size::new(self.target_width as f32 / scale, self.target_height as f32 / scale),
                         );
-                        let world_bounds = Rect::from_origin_size(
-                            self.target_origin + shape.bounds().origin,
-                            shape.bounds().size,
-                        );
+                        // The analytic clip keeps an edge guard outside its
+                        // mathematical bounds. Preserve the source there so
+                        // the offscreen quad cannot cut off the last sample.
+                        let guarded = crate::compositor::uniform_outset(shape.bounds(), 1. / scale);
+                        let world_bounds =
+                            Rect::from_origin_size(self.target_origin + guarded.origin, guarded.size);
                         if let Some(bounds) = world_bounds.intersection(visible) {
                             let final_clip = self.push_analytic_path_clip(parent, shape, fixed_scan, scale);
                             // Rasterize the source without the path. The
                             // final compositor samples it exactly once with
                             // the path and its ancestors as the parent clip.
+                            let isolation = self.clip_isolation_or_canvas(*isolation);
+                            let (source, translation) =
+                                placed_clip_children(&commands[command_index + 1..end], transform);
+                            let generation = clip_raster_generation(isolation.generation, [transform]);
                             if let Some(batch) = self.lower_opacity_group(
                                 LayerGroup {
-                                    commands: &commands[command_index + 1..end],
+                                    commands: &source,
                                     scale,
                                     layer: isolation.layer,
-                                    generation: isolation.generation,
+                                    generation,
                                     bounds,
                                     parent_clip: final_clip,
                                     translation,

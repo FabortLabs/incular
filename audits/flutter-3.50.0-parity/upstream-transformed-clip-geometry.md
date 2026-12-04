@@ -831,3 +831,20 @@ same device space as the clip bounds. At both scales it matches its
 one-draw control over every pixel on Vulkan and GL. Rotated or skewed
 rounded rectangles and exact cross-renderer antialiasing alpha are
 outside this comparison. No upstream registration is added.
+
+## Saved polygons drawn on Canvas
+
+The authored `canvas_polygon_saved_coverage_test.dart` probe checks
+an irregular convex polygon under translation and under a 0.48-radian
+rotation. In both pinned Flutter scenes, a clip followed by
+`saveLayer` matches the coverage of one white draw, while separately
+clipping red and white leaves red at antialiased pixels.
+
+Direct Canvas paths now receive a frame-local isolation target when the
+wgpu planner supports their analytic coverage. The saved target retains a
+one-device-pixel source guard around the polygon. Using only its
+mathematical bounds discarded a partial mask sample at (75, 55) even
+after isolation was enabled. Both native backends now match the complete
+one-draw control at both placements. These checks do not imply identical
+cross-renderer AA alpha or cover curves that still use the stencil
+fallback. No upstream registration is added.
