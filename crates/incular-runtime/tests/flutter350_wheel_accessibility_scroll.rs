@@ -149,3 +149,68 @@ fn a_raw_wheel_viewport_keeps_its_children_but_has_no_scroll_actions() {
             || node.state.scroll_metrics.is_some()
     }));
 }
+
+#[test]
+fn looping_wheel_accessibility_crosses_zero_and_reports_wrapped_selection() {
+    use incular_widgets::SignedWheelViewport;
+
+    let selections = Rc::new(RefCell::new(Vec::new()));
+    let mut wheel = SignedWheelViewport::looping(
+        0,
+        40.,
+        (0..5)
+            .map(|i| {
+                Widget::from(
+                    Semantics::new(Widget::box_(Size::new(80., 40.), Color::WHITE))
+                        .label(format!("loop item {i}")),
+                )
+            })
+            .collect(),
+    );
+    let scroll = wheel.controller();
+    let observe = selections.clone();
+    wheel.set_selection_callback(
+        ChangeReportingBehavior::OnScrollUpdate,
+        Some(move |i| observe.borrow_mut().push(i)),
+    );
+    let mut runtime = Runtime::new(wheel.into()).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    runtime.set_environment(RuntimeEnvironment {
+        viewport: Size::new(120., 120.),
+        scale_factor: 3.,
+        ..RuntimeEnvironment::default()
+    });
+    let viewport = Constraints::tight(Size::new(120., 120.));
+    let time = Instant::now();
+    runtime.run_frame_at(viewport, time).unwrap();
+    let (id, node) = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.actions.contains(&SemanticActionKind::ScrollDown))
+        .unwrap();
+    assert!(node.actions.contains(&SemanticActionKind::ScrollUp));
+    let metrics = node.state.scroll_metrics.unwrap();
+    assert_eq!(
+        (metrics.minimum, metrics.maximum),
+        (f64::NEG_INFINITY, f64::INFINITY)
+    );
+    assert_eq!(scroll.offset(), 0.);
+    for (offset, action, selected, expected) in [
+        (0, SemanticAction::ScrollDown, -2, -80.),
+        (1000, SemanticAction::ScrollUp, 0, 0.),
+    ] {
+        assert!(runtime.dispatch_semantic_action(id, action));
+        for frame in 1..=60 {
+            runtime
+                .run_frame_at(viewport, time + Duration::from_millis(offset + frame * 16))
+                .unwrap();
+        }
+        assert_eq!(scroll.signed_fixed_selected_item(), Some(selected));
+        assert!((scroll.offset() - expected).abs() < 1. / 3.);
+        let node = runtime.tree().semantics().node(id).unwrap();
+        assert!(node.actions.contains(&SemanticActionKind::ScrollUp));
+        assert!(node.actions.contains(&SemanticActionKind::ScrollDown));
+    }
+    assert_eq!(selections.borrow().as_slice(), &[3, 0]);
+}

@@ -588,3 +588,20 @@ accepts that direction. An absolute host request with coordinates
 80 px. A separate raw wheel at a fixed offset still publishes row
 labels but advertises neither scroll directions nor a position.
 All three pinned variants and 10 focused native checks passed.
+
+A looping wheel keeps both actions and reports unbounded extents.
+A backward swipe across zero settles at logical item −2 and
+reports wrapped selection 3; the forward swipe returns to logical
+item 0 and reports selection 0. The retained accessibility node
+does not change when the index wraps.
+
+The adjacent [pinned projection probe](reference-probes/test/wheel_loop_projected_origin_test.dart)
+also backfills the geometric check at offsets 0 and ±1000. The
+preceding row's transformed top-left is approximately (210.1374,
+154.3476), while its projected bounding rectangle begins at
+(200.2595, 154.3476). The old native regression expected its flat
+layout coordinate (200, 150). The corrected regression compares
+both public queries to the real projection and verifies that
+the same centered label is still centered after wrapping. The
+pinned accessibility and projection probes and 15 focused native
+tests passed without changing production geometry.

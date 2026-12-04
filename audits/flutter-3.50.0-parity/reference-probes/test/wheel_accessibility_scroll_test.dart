@@ -153,4 +153,77 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'A looping wheel can be scrolled across zero in both directions',
+    (tester) async {
+      tester.view.devicePixelRatio = 3;
+      tester.view.physicalSize = const Size(360, 360);
+      addTearDown(tester.view.reset);
+      final handle = tester.ensureSemantics();
+      try {
+        final controller = FixedExtentScrollController();
+        final selected = <int>[];
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: ListWheelScrollView.useDelegate(
+              controller: controller,
+              physics: const FixedExtentScrollPhysics(),
+              itemExtent: 40,
+              onSelectedItemChanged: selected.add,
+              childDelegate: ListWheelChildLoopingListDelegate(
+                children: List.generate(
+                  5,
+                  (i) => Semantics(
+                    label: 'loop item $i',
+                    child: const SizedBox(width: 80),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final owner = tester.binding.renderViews.single.owner!.semanticsOwner!;
+        SemanticsNode? wheel;
+        bool collect(SemanticsNode node) {
+          if (node.getSemanticsData().hasAction(SemanticsAction.scrollDown)) {
+            expect(wheel, isNull);
+            wheel = node;
+          }
+          node.visitChildren(collect);
+          return true;
+        }
+
+        collect(owner.rootSemanticsNode!);
+        final data = wheel!.getSemanticsData();
+        expect(data.scrollExtentMin, double.negativeInfinity);
+        expect(data.scrollExtentMax, double.infinity);
+        expect(data.hasAction(SemanticsAction.scrollUp), isTrue);
+        expect(controller.offset, 0);
+
+        owner.performAction(wheel!.id, SemanticsAction.scrollDown);
+        await tester.pumpAndSettle();
+        expect(controller.selectedItem, -2);
+        expect(controller.offset, closeTo(-80, 1 / 3));
+        expect(selected, [3]);
+        owner.performAction(wheel!.id, SemanticsAction.scrollUp);
+        await tester.pumpAndSettle();
+        expect(controller.selectedItem, 0);
+        expect(controller.offset, closeTo(0, 1 / 3));
+        expect(selected, [3, 0]);
+        expect(
+          wheel!.getSemanticsData().hasAction(SemanticsAction.scrollUp),
+          isTrue,
+        );
+        expect(
+          wheel!.getSemanticsData().hasAction(SemanticsAction.scrollDown),
+          isTrue,
+        );
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
 }
