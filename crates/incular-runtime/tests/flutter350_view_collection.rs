@@ -9,9 +9,10 @@ use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::{Color, FlutterError, Size, time::Instant};
 use incular_platform::{WindowId, WindowOperation};
 use incular_rendering::{DisplayList, PaintCommand};
-use incular_runtime::{Application, NativeWindowCommand, Signal};
+use incular_runtime::{Application, NativeWindowCommand, Runtime, Signal};
 use incular_widgets::{
-    Focus, FocusNode, View, ViewAnchor, ViewCollection, ViewController, ViewId, ViewMetrics, Widget,
+    Builder, Focus, FocusNode, View, ViewAnchor, ViewCollection, ViewController, ViewId,
+    ViewMetrics, Widget, internal::RenderKind,
 };
 
 const ROOT: Size = Size {
@@ -398,4 +399,60 @@ fn duplicate_view_ids_are_rejected_across_nested_groups_before_attach() {
             .into(),
         "ViewCollection contains view 21 more than once",
     );
+}
+
+#[test]
+fn collection_visits_mounted_member_slots_through_one_native_stack() {
+    let keep_sides = Signal::new(true);
+    let parent = View::primary(Widget::box_(ROOT, PARENT_COLOR));
+    let left = View::new(ViewId::new(11), Widget::box_(LEFT, LEFT_COLOR));
+    let right = View::new(ViewId::new(12), Widget::box_(RIGHT, RIGHT_COLOR));
+    let builds = Rc::new(Cell::new(0));
+    let root = Builder::new({
+        let keep_sides = keep_sides.clone();
+        let builds = builds.clone();
+        move |_| {
+            builds.set(builds.get() + 1);
+            let members = if keep_sides.get() {
+                vec![parent.clone(), left.clone(), right.clone()]
+            } else {
+                vec![parent.clone()]
+            };
+            ViewCollection::new(members).into()
+        }
+    });
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    let inspect = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        let root = tree.root().unwrap();
+        let render = tree
+            .with_element_context(root, |context| context.find_render_object())
+            .unwrap()
+            .expect("Incular's collection uses a retained Stack render boundary");
+        assert!(matches!(
+            tree.render_object_kind(render),
+            Some(RenderKind::Stack { .. })
+        ));
+        let stack = tree.element_for_render(render).unwrap();
+        let mut members = Vec::new();
+        tree.with_element_context(stack, |context| {
+            context.visit_child_elements(|id, _| members.push(id));
+        })
+        .unwrap();
+        (render, members)
+    };
+
+    let (paint, _) = runtime.run_frame(Constraints::tight(ROOT)).unwrap();
+    assert_eq!(colors(&paint), [PARENT_COLOR]);
+    let before = builds.get();
+    let (render, before_slots) = inspect(&runtime);
+    assert_eq!(before_slots.len(), 3);
+    assert_eq!(builds.get(), before, "inspection must not run a builder");
+
+    keep_sides.set(false);
+    let (paint, _) = runtime.run_frame(Constraints::tight(ROOT)).unwrap();
+    assert_eq!(colors(&paint), [PARENT_COLOR]);
+    let (after_render, after_slots) = inspect(&runtime);
+    assert_eq!(render, after_render);
+    assert_eq!(after_slots, [before_slots[0]]);
 }

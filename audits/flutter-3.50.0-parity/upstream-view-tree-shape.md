@@ -273,11 +273,19 @@ object, and preserves the explicit view ID when inspected after
 extracting the same runtime again. Flutter instead attaches a new
 RootWidget to an existing BuildOwner. This is a paired difference.
 
-:58 and :75 remain reference-only. Incular exposes no distinct
-Flutter-style runWidget entry point requiring a View and cannot fire
-it with an empty ViewCollection. A valid single native host root is
-not evidence of either contract. All 23 selected native root and
-multi-window tests passed.
+The unchanged :75 case accepts an empty ViewCollection from
+Flutter's `runWidget`. Incular now also accepts an empty collection
+through its public application entry point. The mounted control runs
+a real primary frame and verifies no visible content or auxiliary
+window creation. Flutter has no implicit view in this entry point;
+Incular still owns its existing primary host. This is a paired
+entry-point difference, separate from merely constructing an empty
+descriptor.
+
+:58 remains reference-only. Incular has no corresponding distinct
+entry point that requires a View and rejects an ordinary rendered
+root. All 23 selected native root and multi-window tests from the
+original entry-point batch passed.
 
 ### Collection traversal and render lookup
 
@@ -285,10 +293,18 @@ The unchanged pinned `widgets/view_test.dart:226` and `:281` passed
 with no implicit parent View. The same collection element visits three
 direct children initially (including view ID 423), then one after it is
 updated; a Builder above two Views returns no effective render object.
-Incular's application owns distinct native window trees and has no
-equivalent renderless collection element. Enumerating application window
-IDs or querying the widgets of a single window cannot establish these
-element contracts. Both original sites stay reference-only.
+The native comparison visits the actual mounted elements for the
+collection's Stack, not a list of declared views or application IDs.
+The same retained Stack visits three member slots, then one; the
+remaining primary slot is the same element and still paints. Its
+neighbors were native auxiliary anchors, not the actual mounted side
+view elements, which live in separate window trees.
+
+Native Builder render lookup deliberately returns that retained
+Stack, rather than null. Neither the read nor child visitation runs
+the builder. Both registrations are paired differences in topology;
+the native test does not imply Flutter's renderless collection
+element has an exact counterpart. All eight collection tests passed.
 
 ### Positioned parent data across an anchor rebuild
 
