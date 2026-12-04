@@ -484,9 +484,88 @@ fn overlapping_device_rectangles_antialias_the_union_or_symmetric_difference() {
                     capture_with_rule(&mut renderer, path.clone(), rule, coverage, &[Color::WHITE]);
                 let xor = rule == FillRule::EvenOdd || reverse;
                 assert_eq!(alpha(&image, 7, 7), if xor { 0 } else { 255 });
-                assert_eq!(alpha(&image, 6, 7), if xor { 64 } else { 255 });
+                assert_eq!(alpha(&image, 6, 7), if xor { 63 } else { 255 });
                 assert_eq!(alpha(&image, 2, 4), 191);
                 assert_eq!(alpha(&image, 15, 15), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn device_rectangle_pairs_match_the_pinned_axis_phase_rasters() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/rect-pair-clip/phases.alpha"
+    );
+    let rectangles = [
+        [2.25, 2.25, 10.25, 10.25, 6.25, 6.25, 14.25, 14.25],
+        [
+            1.1328125,
+            2.18359375,
+            10.28125,
+            11.9375,
+            6.3984375,
+            6.7421875,
+            14.48828125,
+            15.66796875,
+        ],
+        [
+            2.0390625,
+            2.123,
+            10.85546875,
+            11.881,
+            3.0625,
+            6.125,
+            14.25,
+            14.375,
+        ],
+        [
+            5.9453125, 1.5, 13.03125, 10.5, 2.75, 2.9375, 6.33203125, 11.25,
+        ],
+        [1.125, 2.125, 9.5, 8.5625, 6., 8.375, 14.0625, 15.875],
+        [4.125, 4.125, 14.5, 12.75, 4.1875, 3.875, 15.25, 11.875],
+        [0.125, 0.125, 9.5, 9.875, 5.625, 3.875, 14.125, 13.125],
+        [-1.125, -0.125, 9.309, 10.68, 6.337, 6.229, 19.125, 14.128],
+        [2.125, 4.125, 12., 10.0625, 7.75, 10.03125, 13.625, 17.375],
+        [2.125, 5.25, 12.37, 5.375, 7.75, 5.3125, 13.625, 17.375],
+    ];
+    let pixels = 18 * 18;
+    assert_eq!(pinned.len(), rectangles.len() * 2 * pixels);
+    for (i, coordinates) in rectangles.into_iter().enumerate() {
+        let mut builder = Path::builder();
+        for sides in coordinates.chunks_exact(4) {
+            builder.add_rect(Rect::from_origin_size(
+                Offset::new(sides[0], sides[1]),
+                Size::new(sides[2] - sides[0], sides[3] - sides[1]),
+            ));
+        }
+        let path = Arc::new(builder.build());
+        for (offset, rule) in [FillRule::NonZero, FillRule::EvenOdd]
+            .into_iter()
+            .enumerate()
+        {
+            let index = i * 2 + offset;
+            let expected = &pinned[index * pixels..(index + 1) * pixels];
+            for coverage in [
+                ClipCoverage::AntiAlias,
+                ClipCoverage::AntiAliasWithSaveLayer,
+            ] {
+                let image =
+                    capture_with_rule(&mut renderer, path.clone(), rule, coverage, &[Color::WHITE]);
+                for (pixel, (&wanted, actual)) in
+                    expected.iter().zip(image.rgba8.chunks_exact(4)).enumerate()
+                {
+                    assert_eq!(
+                        actual[3],
+                        wanted,
+                        "phase {i} {rule:?} {coverage:?} at ({},{})",
+                        pixel % 18,
+                        pixel / 18
+                    );
+                }
             }
         }
     }

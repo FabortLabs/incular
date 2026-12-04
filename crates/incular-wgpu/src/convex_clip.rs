@@ -421,5 +421,11 @@ fn axis_rectangle(points: &[Point]) -> Option<[f32; 4]> {
         hi.x = hi.x.max(point.x);
         hi.y = hi.y.max(point.y);
     }
-    Some([lo.x as f32, lo.y as f32, hi.x as f32, hi.y as f32])
+    // Axis pairs use the reference's straight-edge scan precision.
+    let x = |value: f64| ((value * 256.).trunc() / 256.) as f32;
+    let y = |value: f64| {
+        let subpixel = (value * 256.).trunc() / 256.;
+        ((subpixel * 4. + 0.5).floor() * 0.25) as f32
+    };
+    Some([x(lo.x), y(lo.y), x(hi.x), y(hi.y)])
 }

@@ -161,12 +161,81 @@ fn rect_pixel_area(origin: vec2<f32>, rect: vec4<f32>) -> f32 {
   return span.x * span.y;
 }
 
+// A partial row is covered in integer quarter-row/half-row steps.
+// The full-width run keeps its row weight; an edge cell multiplies the
+// truncated horizontal byte by each partial-row byte separately.
+fn rect_span_alpha(pixel_x: f32, lo: f32, hi: f32, quarters: u32) -> u32 {
+  let width = min(pixel_x + 1., hi) - max(pixel_x, lo);
+  if (width <= 0.) { return 0u; }
+  if (width >= 1.) {
+    return min(quarters * 64u, 255u);
+  }
+  let byte = min(u32(256. * width), 255u);
+  return switch_rect_weight(byte, quarters);
+}
+
+fn switch_rect_weight(byte: u32, quarters: u32) -> u32 {
+  switch quarters {
+    case 1u: { return byte >> 2u; }
+    case 2u: { return byte >> 1u; }
+    case 3u: { return (byte >> 2u) + (byte >> 1u); }
+    case 4u: { return (byte * 255u) >> 8u; }
+    default: { return 0u; }
+  }
+}
+
+fn paired_rect_row_alpha(pixel_x: f32, limits: vec4<f32>, xor: bool, quarters: u32) -> u32 {
+  let a = limits.xy;
+  let b = limits.zw;
+  let left = select(b, a, a.x <= b.x);
+  let right = select(a, b, a.x <= b.x);
+  if (left.y <= right.x) {
+    return rect_span_alpha(pixel_x, left.x, left.y, quarters)
+        + rect_span_alpha(pixel_x, right.x, right.y, quarters);
+  }
+  let end = max(left.y, right.y);
+  if (xor) {
+    return rect_span_alpha(pixel_x, left.x, right.x, quarters)
+        + rect_span_alpha(pixel_x, min(left.y, right.y), end, quarters);
+  }
+  return rect_span_alpha(pixel_x, left.x, end, quarters);
+}
+
 fn paired_rect_clip_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
   let origin = point - vec2(0.5);
-  let overlap = vec4(max(mask.rect.xy, mask.radii.xy), min(mask.rect.zw, mask.radii.zw));
-  let covered = rect_pixel_area(origin, mask.rect) + rect_pixel_area(origin, mask.radii)
-      - (1. + f32(mask.link.z)) * rect_pixel_area(origin, overlap);
-  return round(clamp(covered, 0., 1.) * 255.) / 255.;
+  let a = mask.rect;
+  let b = mask.radii;
+  let xor = mask.link.z != 0u;
+  // Most pixels are either entirely inside or entirely outside each rect.
+  // Keep the cheap truth-table case before evaluating fractional rows.
+  let cover_a = rect_pixel_area(origin, a);
+  let cover_b = rect_pixel_area(origin, b);
+  if ((cover_a == 0. || cover_a == 1.) && (cover_b == 0. || cover_b == 1.)) {
+    return select(max(cover_a, cover_b), abs(cover_a - cover_b), xor);
+  }
+  var alpha = 0u;
+  var top = origin.y;
+  let finish = top + 1.;
+  for (var i = 0u; i < 5u && top < finish; i += 1u) {
+    let possible = vec4(a.y, a.w, b.y, b.w);
+    let after = select(vec4(finish), possible, possible > vec4(top));
+    let bottom = min(finish, min(min(after.x, after.y), min(after.z, after.w)));
+    let active_a = top >= a.y && top < a.w;
+    let active_b = top >= b.y && top < b.w;
+    let quarters = u32((bottom - top) * 4.);
+    if (active_a && active_b) {
+      alpha += paired_rect_row_alpha(origin.x, vec4(a.xz, b.xz), xor, quarters);
+    } else if (active_a || active_b) {
+      let range = select(b.xz, a.xz, active_a);
+      alpha += rect_span_alpha(origin.x, range.x, range.y, quarters);
+    }
+    top = bottom;
+  }
+  // The reference run mask discards the faintest cells and saturates
+  // near-opaque cells after accumulating the row contributions.
+  if (alpha < 8u) { return 0.; }
+  if (alpha > 247u) { return 1.; }
+  return f32(alpha) / 255.;
 }
 
 fn clip_weight(point: vec2<f32>) -> f32 {
