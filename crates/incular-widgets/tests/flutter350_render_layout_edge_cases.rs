@@ -1,29 +1,31 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use incular_config::Constraints;
 use incular_core::{Color, Size};
 use incular_widgets::{
     ConstraintsTransformBox, LayoutBuilder, PerformanceOverlay, PerformanceOverlayOption, SizedBox,
-    internal::{TreeError, WidgetTree},
+    Widget, internal::{TreeError, WidgetTree},
 };
 
 #[test]
 fn reversed_width_is_rejected_before_a_layout_callback_reaches_the_child() {
-    let calls = Rc::new(Cell::new(0));
-    let child = LayoutBuilder::new({
+    use ConstraintsTransformBox as Transformed;
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let child = Widget::from(LayoutBuilder::new({
         let calls = calls.clone();
-        move |_, _| {
-            calls.set(calls.get() + 1);
+        move |_, constraints| {
+            calls.borrow_mut().push(constraints);
             SizedBox::square(10.).into()
         }
-    });
+    })).with_key("constrained child");
+    let reversed_width = |_| Constraints::try_new(100., 50., 0., 30.);
+    let declared_at = line!() + 1;
+    let invalid = Transformed::try_new(reversed_width, child.clone());
     let mut tree = WidgetTree::new();
-    tree.mount(
-        ConstraintsTransformBox::try_new(|_| Constraints::try_new(100., 50., 0., 30.), child)
-            .into(),
-    )
-    .unwrap();
-    let error = tree.layout(Constraints::at_most(240., 120.)).unwrap_err();
+    let root = tree.mount(invalid.into()).unwrap();
+    let render = tree.render_id(root);
+    let ancestor_bounds = Constraints::at_most(240., 120.);
+    let error = tree.layout(ancestor_bounds).unwrap_err();
     assert!(matches!(
         error,
         TreeError::InvalidWidgetConfiguration {
@@ -31,12 +33,21 @@ fn reversed_width_is_rejected_before_a_layout_callback_reaches_the_child() {
             ..
         }
     ));
-    assert!(
-        error
-            .to_string()
-            .contains("transformed constraints are not normalized")
-    );
-    assert_eq!(calls.get(), 0);
+    let message = error.to_string();
+    assert!(message.contains("transformed constraints are not normalized"));
+    assert!(message.contains(&format!("incoming bounds: {ancestor_bounds:?}")));
+    if cfg!(debug_assertions) {
+        assert!(message.contains(&format!("{}:{declared_at}:", file!())), "{message}");
+    }
+    assert!(calls.borrow().is_empty());
+
+    let valid = Constraints::tight(Size::new(32., 16.));
+    tree.update(root, Transformed::try_new(move |_| Ok(valid), child).into()).unwrap();
+    tree.layout(ancestor_bounds).unwrap();
+    assert_eq!(tree.render_id(root), render);
+    assert_eq!(calls.borrow().as_slice(), [valid]);
+    assert_eq!(tree.root_layout_size(), Some(Size::new(32., 16.)));
+    tree.verify_invariants().unwrap();
 }
 
 #[test]

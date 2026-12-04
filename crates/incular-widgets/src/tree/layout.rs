@@ -182,9 +182,9 @@ fn transformed_unconstrained_bounds(
     parent: Constraints,
     constrained_axis: Option<Axis>,
     transform: Option<&ConstraintMapper>,
-) -> Result<Constraints, incular_config::ConstraintError> {
+) -> Result<Constraints, ConstraintMappingError> {
     match transform {
-        Some(transform) => (transform.0)(parent),
+        Some(transform) => transform.apply(parent),
         None => Ok(unconstrained_constraints(parent, constrained_axis)),
     }
 }
@@ -275,7 +275,7 @@ impl WidgetTree {
         constrained_axis: Option<Axis>,
         transform: Option<&ConstraintMapper>,
         measurement: ConstraintMeasurement,
-    ) -> Result<Constraints, incular_config::ConstraintError> {
+    ) -> Result<Constraints, ConstraintMappingError> {
         let Some(transform) = transform else {
             return Ok(unconstrained_constraints(bounds, constrained_axis));
         };
@@ -316,7 +316,7 @@ fn transformed_unconstrained_intrinsic_probe(
     cross: f32,
     constrained_axis: Option<Axis>,
     transform: Option<&ConstraintMapper>,
-) -> Result<Constraints, incular_config::ConstraintError> {
+) -> Result<Constraints, ConstraintMappingError> {
     let probe = match axis {
         Axis::Horizontal => Constraints::at_most(f32::INFINITY, cross),
         Axis::Vertical => Constraints::at_most(cross, f32::INFINITY),

@@ -933,6 +933,7 @@ pub struct ConstraintsTransformBox {
 
 impl ConstraintsTransformBox {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(
         transform: impl Fn(Constraints) -> Constraints + 'static,
         child: impl Into<Widget>,
@@ -943,6 +944,7 @@ impl ConstraintsTransformBox {
     /// Creates a proxy without a child. It takes the incoming smallest
     /// size and does not invoke the constraint transform until a child mounts.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn empty(transform: impl Fn(Constraints) -> Constraints + 'static) -> Self {
         Self::from_mapper(move |constraints| Ok(transform(constraints)))
     }
@@ -950,6 +952,7 @@ impl ConstraintsTransformBox {
     /// Creates a childless box that uses a named built-in transform. Add a
     /// child with [`Self::child`].
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_preset(preset: ConstraintsTransformPreset) -> Self {
         let mut box_ = Self::empty(move |constraints| preset.transform(constraints));
         box_.preset = Some(preset);
@@ -973,6 +976,7 @@ impl ConstraintsTransformBox {
     /// Transforms constraints through a fallible callback. Invalid output
     /// is reported by the retained layout pass, before laying out the child.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn try_new(
         transform: impl Fn(Constraints) -> Result<Constraints, ConstraintError> + 'static,
         child: impl Into<Widget>,
@@ -980,11 +984,12 @@ impl ConstraintsTransformBox {
         Self::from_mapper(transform).child(child)
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from_mapper(
         transform: impl Fn(Constraints) -> Result<Constraints, ConstraintError> + 'static,
     ) -> Self {
         Self {
-            transform: ConstraintMapper(Rc::new(transform)),
+            transform: ConstraintMapper::new(transform),
             preset: None,
             debug_transform_label: String::new(),
             alignment: crate::AlignmentGeometry::Physical(Alignment::CENTER),

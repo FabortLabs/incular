@@ -5,7 +5,7 @@ Two native layout-edge tests and ten TableBorder tests passed.
 
 | Original | Native comparison |
 | --- | --- |
-| `non_normalized_constraints_test.dart:38` | Partial. Real retained constraints mapping rejects `minWidth=100, maxWidth=50` before the child gets a layout callback. The structured error identifies the transform and reports non-normalized output. Rust does not append the original Dart RenderFoo stack frame and source location. |
+| `non_normalized_constraints_test.dart:38` | Paired diagnostic difference. The retained constraints mapping rejects a reversed width before the child gets a layout callback. In debug builds the error now points to the transform declaration. |
 | `performance_overlay_test.dart:9` | Paired for layout. The four pinned option bits now select zero, one, or two rows on the same retained overlay. Display and visualize for one category share its 80 px row, and min and max intrinsic height agree with the mounted height. Unknown bits add no rows. The legacy dormant placeholder still paints nothing. |
 | `table_border_test.dart:114` | Paired. `TableBorder::lerp_ref` returns the exact borrowed shared endpoint, and two absent endpoints stay absent. A pinned authored control also shows that distinct equal input objects interpolate to square corners while returning the original retains its radius. The native control draws both results: only the shared input emits the rounded ring, and absent strokes create no paint. The exact original, authored probe and eleven focused native cases passed. |
 | `dynamic_intrinsics_test.dart:112` | Reference only. Flutter injects an overridable render class returning negative intrinsic extents and its debug protocol reports the violations. Native retained render kinds do not expose a user-overridable RenderBox callback here, so constructor or input validation is not the same case. |
@@ -39,3 +39,20 @@ bash "$r" upstream rendering/dynamic_intrinsics_test.dart 'Intrinsic checks are 
 cargo test --locked --offline -j1 -p incular-widgets \
   --test flutter350_render_layout_edge_cases --test flutter350_table_border -- --test-threads=1
 ```
+
+## Source location for invalid constraint mapping
+
+The unchanged pinned :38 reports non-normalized width bounds and
+finds the Dart layout implementation in its stack trace. The
+mounted native callback requests the same invalid 100 px minimum
+and 50 px maximum. The typed error identifies the transform and
+its actual incoming constraints, and reports the exact file and
+line where the application declared the callback in debug builds.
+That is a retained source location, not a parsed stack trace or
+a claim that Rust exposes an invalid BoxConstraints object.
+
+The child gets no layout callback during failure. A valid
+replacement sends exactly one 32 × 16 constraint to that child,
+and the original retained parent then lays out to 32 × 16.
+The pinned original and eight focused native layout and
+diagnostic tests passed.

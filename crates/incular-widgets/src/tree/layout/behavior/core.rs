@@ -1,11 +1,17 @@
 use super::super::{intrinsics::{IntrinsicKind, LayoutBuilderMeasure, forwards_intrinsic_child}, *};
 use crate::tree::widget::aligned_child_offset;
 
-fn invalid_constraint_transform(error: incular_config::ConstraintError) -> TreeError {
-    TreeError::InvalidWidgetConfiguration {
-        widget: "ConstraintsTransformBox",
-        reason: format!("transformed constraints are not normalized: {error:?}"),
+fn invalid_constraint_transform(error: ConstraintMappingError) -> TreeError {
+    use std::fmt::Write as _;
+
+    let mut reason = format!(
+        "transformed constraints are not normalized: {:?} (incoming bounds: {:?})",
+        error.cause, error.input,
+    );
+    if let Some(source) = error.declared_at {
+        let _ = write!(reason, "\nconstraint transform declared at {source}");
     }
+    TreeError::InvalidWidgetConfiguration { widget: "ConstraintsTransformBox", reason }
 }
 
 impl WidgetTree {

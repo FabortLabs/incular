@@ -12,9 +12,35 @@ pub struct ElementId(pub(crate) ArenaId);
 /// Shared layout constraint callback used by a retained overflow proxy.
 #[doc(hidden)]
 #[derive(Clone)]
-pub struct ConstraintMapper(
-    pub(crate) Rc<dyn Fn(Constraints) -> Result<Constraints, incular_config::ConstraintError>>,
-);
+pub struct ConstraintMapper(Rc<dyn Fn(Constraints) -> Result<Constraints, ConstraintMappingError>>);
+
+#[derive(Debug)]
+pub(crate) struct ConstraintMappingError {
+    pub(super) cause: incular_config::ConstraintError,
+    pub(super) input: Constraints,
+    pub(super) declared_at: Option<&'static std::panic::Location<'static>>,
+}
+
+impl ConstraintMapper {
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub(crate) fn new(
+        apply: impl Fn(Constraints) -> Result<Constraints, incular_config::ConstraintError> + 'static,
+    ) -> Self {
+        let declared_at = if cfg!(debug_assertions) {
+            Some(std::panic::Location::caller())
+        } else {
+            None
+        };
+        Self(Rc::new(move |input| {
+            apply(input).map_err(|cause| ConstraintMappingError { cause, input, declared_at })
+        }))
+    }
+
+    pub(super) fn apply(&self, input: Constraints) -> Result<Constraints, ConstraintMappingError> {
+        (self.0)(input)
+    }
+}
+
 impl std::fmt::Debug for ConstraintMapper {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConstraintMapper").finish_non_exhaustive()
