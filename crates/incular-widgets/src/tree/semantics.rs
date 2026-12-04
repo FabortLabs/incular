@@ -3481,6 +3481,8 @@ impl WidgetTree {
                         toggled: state.toggled,
                         required: state.required,
                         has_required_state: state.has_required_state,
+                        enabled: state.enabled,
+                        has_enabled_state: state.has_enabled_state,
                         ..SemanticState::default()
                     };
             }
@@ -3712,6 +3714,7 @@ impl WidgetTree {
         }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
             merged.add_choice_state(&explicit.state);
+            merged.enabled = merge_tristate(merged.enabled, explicit.state.enabled_state());
         }
         if let Some(label) = element_own_label(entry) {
             merged.add_label(
@@ -5278,6 +5281,7 @@ fn choice_state_mask(state: &SemanticState) -> u8 {
         | (u8::from(state.expanded.is_some()) << 2)
         | (u8::from(state.toggled.is_some()) << 3)
         | (u8::from(state.required_state().is_some()) << 4)
+        | (u8::from(state.enabled_state().is_some()) << 5)
 }
 
 fn merge_checked_state(

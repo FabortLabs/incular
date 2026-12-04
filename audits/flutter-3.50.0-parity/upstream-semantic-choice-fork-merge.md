@@ -69,3 +69,20 @@ comparisons do not add an original registration.
 Three pinned probe cases and 43 focused native tests passed. The Web
 crate also checked successfully for wasm32; this is build evidence,
 not a browser or screen-reader run.
+
+## Declared enablement on a plain boundary
+
+The pinned supplemental fixture starts with one explicitly disabled
+fragment and an unrelated toggle fragment, and publishes a single
+disabled boundary with both labels. Adding a second declared
+enablement produces two independently announced children. Removing
+that second declaration joins the children again, and changing the
+first declaration to true enables the boundary without replacing it.
+
+The Incular baseline left the disabled fragment outside the otherwise
+merged label. The same limited conflict scan now accepts explicit
+enablement, while continuing to respect action, role and focus
+boundaries. An unspecified flag does not override a declared disabled
+state. This check does not add an original registration.
+
+The pinned probe and all 38 focused native semantics tests passed.

@@ -208,3 +208,62 @@ fn two_declared_toggle_states_remain_separate_children() {
         [(Some("off"), Some(false)), (Some("on"), Some(true))]
     );
 }
+
+#[test]
+fn enablement_merges_without_turning_unspecified_into_enabled() {
+    let scene = |first_enabled: bool, second_enabled: Option<bool>| -> Widget {
+        let first = Semantics::new(SizedBox::from_size(Size::new(120., 20.)))
+            .label("First")
+            .enabled(first_enabled);
+        let mut second = Semantics::new(SizedBox::from_size(Size::new(120., 20.)))
+            .label("Second")
+            .toggled(false);
+        if let Some(enabled) = second_enabled {
+            second = second.enabled(enabled);
+        }
+        Directionality::new(
+            TextDirection::Ltr,
+            Semantics::new(Column::new([first, second])).container(true),
+        )
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(false, None)).unwrap();
+    let mut retained = None;
+    for (first, second, merged) in [
+        (false, None, true),
+        (false, Some(true), false),
+        (true, None, true),
+    ] {
+        tree.update(root, scene(first, second)).unwrap();
+        tree.layout(viewport()).unwrap();
+        tree.update_semantics();
+        let graph = tree.semantics();
+        let [id] = graph.roots() else {
+            panic!("expected one semantics boundary");
+        };
+        assert_eq!(*id, *retained.get_or_insert(*id));
+        let node = graph.node(*id).unwrap();
+        if merged {
+            assert_eq!(node.label.as_deref(), Some("First\nSecond"));
+            assert_eq!(node.state.enabled_state(), Some(first));
+            assert_eq!(node.state.enabled, first);
+            assert_eq!(node.state.toggled, Some(false));
+            assert!(node.children.is_empty());
+        } else {
+            assert_eq!(node.state.enabled_state(), None);
+            let values: Vec<_> = node
+                .children
+                .iter()
+                .map(|id| {
+                    let child = graph.node(*id).unwrap();
+                    (child.label.as_deref(), child.state.enabled_state())
+                })
+                .collect();
+            assert_eq!(
+                values,
+                [(Some("First"), Some(false)), (Some("Second"), Some(true))]
+            );
+        }
+    }
+}
