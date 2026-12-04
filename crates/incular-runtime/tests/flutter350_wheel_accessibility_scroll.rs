@@ -271,3 +271,56 @@ fn disabling_live_wheel_physics_withdraws_and_reenabling_restores_actions() {
     runtime.run_frame(view).unwrap();
     assert_eq!(scroll.offset(), 216.);
 }
+
+#[test]
+fn a_stale_end_of_wheel_action_does_not_wake_or_relayout_an_idle_view() {
+    let fixed = FixedExtentScrollController::new(7);
+    let position = fixed.controller();
+    let wheel = ListWheelScrollView::from_children(
+        position.clone(),
+        40.,
+        (0..8).map(|_| Widget::box_(Size::new(80., 40.), Color::WHITE)),
+    );
+    let mut runtime = Runtime::new(wheel.into()).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    let view = Constraints::tight(Size::new(120., 120.));
+    let start = Instant::now();
+    runtime.run_frame_at(view, start).unwrap();
+    runtime
+        .run_frame_at(view, start + Duration::from_millis(16))
+        .unwrap();
+    let (node, _) = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, entry)| entry.actions.contains(&SemanticActionKind::ScrollDown))
+        .unwrap();
+    assert_eq!(position.offset(), 280.);
+    assert!(!runtime.frame_requested());
+    let diagnostics = runtime.tree().diagnostics();
+    let work = (
+        diagnostics.layouts,
+        diagnostics.paints,
+        runtime.tree().semantics().revision(),
+    );
+    for frame in 2..=5 {
+        assert!(!runtime.dispatch_semantic_action(node, SemanticAction::ScrollUp));
+        assert!(
+            !runtime.frame_requested(),
+            "a rejected request must not schedule a frame"
+        );
+        runtime
+            .run_frame_at(view, start + Duration::from_millis(frame * 16))
+            .unwrap();
+        let diagnostics = runtime.tree().diagnostics();
+        assert_eq!(
+            (
+                diagnostics.layouts,
+                diagnostics.paints,
+                runtime.tree().semantics().revision()
+            ),
+            work
+        );
+        assert_eq!(position.offset(), 280.);
+    }
+}

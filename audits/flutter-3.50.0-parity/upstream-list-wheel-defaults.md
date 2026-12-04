@@ -612,3 +612,10 @@ controller jump. A stale forward request leaves the wheel at 80 px.
 A programmatic jump while disabled reaches 120 px; after re-enabling
 the first accessibility swipe reaches 216 px on the same node.
 Five pinned variants and four focused native checks passed.
+
+An idle wheel at its final item rejects four stale accessibility
+forward requests without scheduling a frame. Even when the test
+delivers a frame after each request, the wheel's layout count,
+paint count, accessibility revision, and 280 px offset never change.
+Five focused wheel checks and the 12 native structural performance
+checks passed.
