@@ -363,8 +363,9 @@ impl ScrollState {
         }
         self.startup_pixel_owner = None;
         if matches!(self.pending_initial_offset, Some(InitialOffset::Pixels(_))) {
-            self.pending_initial_offset =
-                self.configured_initial_scroll_offset.map(InitialOffset::Pixels);
+            self.pending_initial_offset = self
+                .configured_initial_scroll_offset
+                .map(InitialOffset::Pixels);
         }
     }
 
@@ -383,7 +384,6 @@ impl ScrollState {
         }
     }
 }
-
 
 impl ScrollState {
     pub(crate) fn queue_idle_page_snap(&mut self, physics: ScrollPhysics) -> bool {
@@ -531,7 +531,11 @@ impl ScrollController {
     }
 
     fn fixed_initial_item_value(&self) -> Option<i128> {
-        self.state.borrow().fixed_extent_start.as_ref().map(|start| start.item)
+        self.state
+            .borrow()
+            .fixed_extent_start
+            .as_ref()
+            .map(|start| start.item)
     }
 
     /// The item extent published by the current fixed-extent attachment.
@@ -631,7 +635,8 @@ impl ScrollController {
         let stored = scope.get_json(&key);
         let pending_restored_offset = match stored {
             None => None,
-            Some(value) => match restored_scroll_offset(value, viewport && page_fraction.is_none()) {
+            Some(value) => match restored_scroll_offset(value, viewport && page_fraction.is_none())
+            {
                 Some(offset) => Some(offset),
                 None => {
                     scope.note_restoration_outcome(0, 1);
@@ -668,9 +673,11 @@ impl ScrollController {
     #[doc(hidden)]
     pub fn unbind_restoration_if(&self, scope: &RestorationScope, key: &RestorationKey) {
         let mut state = self.state.borrow_mut();
-        if state.restoration.as_ref().is_some_and(|binding| {
-            &binding.key == key && binding.scope.same_location(scope)
-        }) {
+        if state
+            .restoration
+            .as_ref()
+            .is_some_and(|binding| &binding.key == key && binding.scope.same_location(scope))
+        {
             state.restoration = None;
             state.pending_restored_offset = None;
         }
@@ -877,10 +884,11 @@ impl ScrollController {
     #[must_use]
     pub fn has_content_dimensions(&self) -> bool {
         let state = self.state.borrow();
-        let measured = state.metric_attachment.map_or(
-            state.externally_published_metrics,
-            |live| live.viewport_published && !live.pending_page_dimensions,
-        );
+        let measured = state
+            .metric_attachment
+            .map_or(state.externally_published_metrics, |live| {
+                live.viewport_published && !live.pending_page_dimensions
+            });
         if !measured {
             return false;
         }
@@ -999,8 +1007,9 @@ impl ScrollController {
                 state.revision += 1;
             }
             if state.pending_initial_offset.is_none() {
-                state.pending_initial_offset =
-                    state.configured_initial_scroll_offset.map(InitialOffset::Pixels);
+                state.pending_initial_offset = state
+                    .configured_initial_scroll_offset
+                    .map(InitialOffset::Pixels);
             }
         }
         state.mounted_position_before = true;
@@ -1422,7 +1431,9 @@ impl ScrollController {
         duration: std::time::Duration,
         curve: incular_animation::Curve,
     ) -> Result<ScrollAnimationCompletion, ScrollControllerError> {
-        Ok(self.try_position()?.animate_to_completion(offset, duration, curve))
+        Ok(self
+            .try_position()?
+            .animate_to_completion(offset, duration, curve))
     }
 
     /// Runs an absolute position simulation on this mounted scroll position.
@@ -1458,7 +1469,10 @@ impl ScrollController {
         }
         let (completion, signal) = ScrollAnimationCompletion::pending();
         self.replace_pending_drive(
-            ScrollDriveRequest::Simulation { simulation, move_to },
+            ScrollDriveRequest::Simulation {
+                simulation,
+                move_to,
+            },
             Some(signal),
             false,
         );
@@ -1548,10 +1562,9 @@ impl ScrollController {
                 state.pending_settle = false;
                 state.pending_ballistic = None;
             }
-            let replaced = state.pending_animation.replace(PendingScrollAnimation {
-                motion,
-                completion,
-            });
+            let replaced = state
+                .pending_animation
+                .replace(PendingScrollAnimation { motion, completion });
             let publish_start = !exact_target
                 && state.metric_attachment.is_some()
                 && state.last_physics.is_some()
@@ -1587,16 +1600,22 @@ impl ScrollController {
     pub fn take_tracked_animation(
         &self,
     ) -> Option<(ScrollAnimation, Option<ScrollAnimationSignal>)> {
-        let pending = self.state.borrow_mut().pending_animation.take_if(|pending| {
-            matches!(pending.motion, ScrollDriveRequest::Offset(_))
-        })?;
-        let ScrollDriveRequest::Offset(motion) = pending.motion else { unreachable!() };
+        let pending = self
+            .state
+            .borrow_mut()
+            .pending_animation
+            .take_if(|pending| matches!(pending.motion, ScrollDriveRequest::Offset(_)))?;
+        let ScrollDriveRequest::Offset(motion) = pending.motion else {
+            unreachable!()
+        };
         Some((motion, pending.completion))
     }
 
     /// Transfers either animation source to the owning viewport.
     #[doc(hidden)]
-    pub fn take_tracked_drive(&self) -> Option<(ScrollDriveRequest, Option<ScrollAnimationSignal>)> {
+    pub fn take_tracked_drive(
+        &self,
+    ) -> Option<(ScrollDriveRequest, Option<ScrollAnimationSignal>)> {
         let pending = self.state.borrow_mut().pending_animation.take()?;
         Some((pending.motion, pending.completion))
     }

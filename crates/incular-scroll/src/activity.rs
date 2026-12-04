@@ -150,7 +150,10 @@ impl WheelScrolling {
             state.wheel_scrolling_depth += 1;
             notify
         };
-        let scope = Self { controller: controller.clone(), active: true };
+        let scope = Self {
+            controller: controller.clone(),
+            active: true,
+        };
         if notify {
             controller.notify_scrolling_changed(true);
         }
@@ -319,7 +322,8 @@ impl ScrollController {
                 details,
                 Some(ScrollDragDetails::Start { kind, .. })
                     if kind != Some(incular_core::PointerDeviceKind::Trackpad)
-            ) && (state.min_offset..=state.max_offset).contains(&state.offset);
+            ) && (state.min_offset..=state.max_offset)
+                .contains(&state.offset);
             let generation = next_activity_generation(&mut state);
             (started, notify, generation)
         };
@@ -333,7 +337,8 @@ impl ScrollController {
                 let mut drag = ObjectLifetime::new_if_observed("widgets", "ScrollDragController");
                 {
                     let mut state = self.state.borrow_mut();
-                    if state.activity_active && state.activity_generation == generation
+                    if state.activity_active
+                        && state.activity_generation == generation
                         && state.activity_has_drag_contact
                     {
                         state.drag_allocation = drag.take();
@@ -476,12 +481,11 @@ impl ScrollController {
             let viewport = state.viewport_extent;
             let save = state.restoration.as_mut().and_then(|restoration| {
                 let dirty = std::mem::take(&mut restoration.dirty);
-                (restoration.viewport && dirty && in_range)
-                    .then(|| {
-                        let mut snapshot = restoration.clone();
-                        snapshot.viewport_extent = viewport;
-                        (snapshot, pixels, revision)
-                    })
+                (restoration.viewport && dirty && in_range).then(|| {
+                    let mut snapshot = restoration.clone();
+                    snapshot.viewport_extent = viewport;
+                    (snapshot, pixels, revision)
+                })
             });
             (state.activity_generation, had_direction, save)
         };
@@ -490,11 +494,12 @@ impl ScrollController {
         if let Some((restoration, pixels, revision)) = save {
             let still_current = {
                 let state = self.state.borrow();
-                state.revision == revision && state.restoration.as_ref().is_some_and(|current| {
-                    current.viewport
-                        && current.key == restoration.key
-                        && current.scope.same_location(&restoration.scope)
-                })
+                state.revision == revision
+                    && state.restoration.as_ref().is_some_and(|current| {
+                        current.viewport
+                            && current.key == restoration.key
+                            && current.scope.same_location(&restoration.scope)
+                    })
             };
             if still_current {
                 persist_scroll_offset(Some(restoration), pixels);
@@ -527,9 +532,10 @@ impl ScrollController {
             let state = self.state.borrow();
             (
                 state.activity_user_direction,
-                state.nested_outer.clone().or_else(|| {
-                    state.drive_delegate.as_ref()?.nested_coordinator()
-                }),
+                state
+                    .nested_outer
+                    .clone()
+                    .or_else(|| state.drive_delegate.as_ref()?.nested_coordinator()),
             )
         };
         if direction != 0 {
@@ -821,7 +827,9 @@ impl OwnedActivity {
                 || old.activity_is_driven != driven
                 || (!driven && (old.pending_settle || old.pending_ballistic.is_some()))
                 || old.activity_generation != self.generation
-                || old.metric_attachment.is_none_or(|live| live.id != previous.id())
+                || old
+                    .metric_attachment
+                    .is_none_or(|live| live.id != previous.id())
                 || old.offset != expected.offset
                 || old.revision != expected.revision
                 || old.pending_animation.is_some()
@@ -835,7 +843,9 @@ impl OwnedActivity {
                 || new.pending_settle
                 || new.pending_ballistic.is_some()
                 || new.drive_delegate.is_some()
-                || new.metric_attachment.is_none_or(|live| live.id != next.id())
+                || new
+                    .metric_attachment
+                    .is_none_or(|live| live.id != next.id())
             {
                 return None;
             }
@@ -891,7 +901,9 @@ impl OwnedActivity {
                 || !old.activity_has_drag_contact
                 || old.activity_is_driven
                 || old.activity_generation != self.generation
-                || old.metric_attachment.is_none_or(|live| live.id != previous.id())
+                || old
+                    .metric_attachment
+                    .is_none_or(|live| live.id != previous.id())
                 || old.drag_update_details.is_some()
                 || old.activity_end_depth != 0
                 || old.drive_delegate.is_some()
@@ -902,7 +914,9 @@ impl OwnedActivity {
                 || new.pending_settle
                 || new.pending_ballistic.is_some()
                 || new.drive_delegate.is_some()
-                || new.metric_attachment.is_none_or(|live| live.id != next.id())
+                || new
+                    .metric_attachment
+                    .is_none_or(|live| live.id != next.id())
             {
                 return false;
             }
@@ -911,7 +925,8 @@ impl OwnedActivity {
             old.activity_has_drag_contact = false;
             new.activity_active = true;
             new.activity_has_drag_contact = true;
-            new.activity_drag_blocks_children = std::mem::take(&mut old.activity_drag_blocks_children);
+            new.activity_drag_blocks_children =
+                std::mem::take(&mut old.activity_drag_blocks_children);
             new.activity_user_direction = std::mem::take(&mut old.activity_user_direction);
             new.drag_motion = old.drag_motion.take().and_then(|mut motion| {
                 if motion.generation != self.generation {
@@ -921,12 +936,15 @@ impl OwnedActivity {
                 Some(motion)
             });
             new.drag_position = old.drag_position.take();
-            new.activity_velocity = old.activity_velocity.take()
+            new.activity_velocity = old
+                .activity_velocity
+                .take()
                 .filter(|(owner, _)| *owner == self.generation)
                 .map(|(_, velocity)| (generation, velocity));
             #[cfg(debug_assertions)]
             {
-                displaced_drag = std::mem::replace(&mut new.drag_allocation, old.drag_allocation.take());
+                displaced_drag =
+                    std::mem::replace(&mut new.drag_allocation, old.drag_allocation.take());
             }
             if new.offset != old.offset {
                 new.offset = old.offset;
@@ -945,7 +963,11 @@ impl OwnedActivity {
     #[must_use]
     pub fn was_contact_interrupted(&self) -> bool {
         self.origin == ActivityOrigin::Drag
-            && self.controller.state.borrow().interrupted_drag_generation
+            && self
+                .controller
+                .state
+                .borrow()
+                .interrupted_drag_generation
                 .is_some_and(|generation| self.generation <= generation)
     }
 
@@ -1036,7 +1058,11 @@ impl OwnedActivity {
                 return Some(snapshot());
             }
             let absolute = matches!(mode, ClampedDriveMode::AbsoluteSample);
-            let target = if absolute { motion } else { state.offset + motion };
+            let target = if absolute {
+                motion
+            } else {
+                state.offset + motion
+            };
             let min = state.min_offset;
             let max = state.max_offset;
             let was_outside = !(min..=max).contains(&state.offset);
@@ -1075,7 +1101,8 @@ impl OwnedActivity {
         };
         persist_scroll_offset(persistence, committed.offset);
         if applied != 0. {
-            self.controller.dispatch_notification(ScrollNotificationType::Update, applied, 0.);
+            self.controller
+                .dispatch_notification(ScrollNotificationType::Update, applied, 0.);
         }
         if overscroll != 0. {
             self.controller

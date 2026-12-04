@@ -70,7 +70,11 @@ impl ScrollNotificationContext {
     #[doc(hidden)]
     #[must_use]
     pub const fn viewport_in(self, tree: u64) -> Option<ArenaId> {
-        if self.tree == tree { Some(self.viewport) } else { None }
+        if self.tree == tree {
+            Some(self.viewport)
+        } else {
+            None
+        }
     }
 }
 
