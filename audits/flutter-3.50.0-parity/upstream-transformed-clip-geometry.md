@@ -352,3 +352,28 @@ alpha delta fell from 33 to 28. The fixtures still verify unchanged
 dimensions, clip order, expected solid colors, and the clear far corner. The independent mathematical affine test passes with both wgpu
 Vulkan and wgpu GL, including hard-clip admission at 1× and 2× DPR. The
 five original images are still compared mismatches on both backends.
+
+### Current required Vulkan rerun
+
+The five original scene captures reproduce the latest visible mismatch
+and error totals exactly. No new solid-region difference was observed.
+The original physical clip test, however, no longer meets all its
+historical per-mode edge budgets. The test now reports every exceeded
+mode together rather than stopping after the first; neither the
+one-pixel edge check nor any numeric allowance was relaxed.
+
+| Beveled shape mode | Changed pixels | Changed by more than one channel level | Peak channel difference | Total absolute channel error |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 349 | 292 | 27 | 4,745 |
+| Hard edge | 403 | 340 | 120 | 7,595 |
+| Anti-alias | 454 | 374 | 32 | 6,259 |
+| Save layer | 329 | 280 | 64 | 10,343 |
+
+The four rounded physical modes still meet their old bounds. The
+elevated save-layer control independently passes with the backing
+masked once and a nonempty shadow. The beveled differences all remain
+in the pre-existing edge region, but this does not establish exact
+parity. In particular, the default mode has fewer accumulated channel
+differences than the older recorded comparison while differing at more
+pixels. Do not count that as a successful regression test or loosen
+its bounds without isolating the coverage change.
