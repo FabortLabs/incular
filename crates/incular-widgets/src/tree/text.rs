@@ -5989,8 +5989,25 @@ pub(super) fn text_field_caret_geometry_with_origin(
         // caret edge. Choose the run from the requested affinity, not
         // the paragraph direction: the two sides of a bidi boundary
         // can have different writing directions and x coordinates.
-        let painted_edge = if origin == CaretOrigin::Painted && field.cursor_width > 0. {
+        let painted_edge = if origin == CaretOrigin::Painted {
+            let last_line = line + 1 == layout.line_count();
             layout.get_line(line).and_then(|line| {
+                if last_line
+                    && affinity == incular_text::TextAffinity::Downstream
+                    && byte == line.end()
+                {
+                    // At paragraph end Flutter treats a downstream caret as
+                    // if a line break followed the text. Use the visual end
+                    // in the base direction, including any hanging space,
+                    // rather than the endpoint of an opposite-direction run.
+                    return match field.text_direction {
+                        TextDirection::Ltr => line.clusters().next_back().map(|edge| edge.right),
+                        TextDirection::Rtl => line.clusters().next().map(|edge| edge.left - field.cursor_width),
+                    };
+                }
+                if field.cursor_width <= 0. {
+                    return None;
+                }
                 let leading = affinity == incular_text::TextAffinity::Downstream
                     || byte == line.start();
                 line.clusters().find_map(|cluster| {

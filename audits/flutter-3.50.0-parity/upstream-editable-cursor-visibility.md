@@ -112,3 +112,18 @@ The adjacent RTL overflow, Persian input, Scribble, and floating
 caret tests passed (76 native cases overall). The fixture compares
 laid-out geometry and the painted command, not a GPU pixel capture.
 No new upstream registration is counted.
+
+### End of a mixed-direction paragraph
+
+In the same pinned fixture, a downstream caret after `ABCאבג` belongs
+at x=84, the paragraph's visual end, not at x=42 between its two
+writing runs. An upstream caret at that exact byte still attaches to
+the last glyph's trailing edge at x=40. In an RTL paragraph ending
+with Latin text those positions are x=711 and x=755. The reference's
+RTL trailing-space cases account for the hanging glyph too.
+
+The native baseline painted the first downstream case at x=42. It
+now uses the paragraph's visual end only for the physical downstream
+caret, preserving upstream affinity and logical selection geometry.
+Both pinned cases and 77 focused native caret, editor, keyboard and
+handwriting checks passed. This authored case adds no registration.

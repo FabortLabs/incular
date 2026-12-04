@@ -63,4 +63,48 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
+
+  testWidgets('Paragraph-end caret uses the base direction', (tester) async {
+    for (final (
+          TextDirection direction,
+          String text,
+          double after,
+          double before,
+        )
+        in [
+          (TextDirection.ltr, 'ABCאבג', 84, 40),
+          (TextDirection.rtl, 'אבגABC', 711, 755),
+          (TextDirection.rtl, 'אבגABC ', 697, 697),
+          (TextDirection.rtl, 'אבגדה ', 711, 711),
+        ]) {
+      final controller = TextEditingController(text: text);
+      final focus = FocusNode();
+      final key = GlobalKey<EditableTextState>();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: direction,
+          child: EditableText(
+            key: key,
+            focusNode: focus,
+            controller: controller,
+            backgroundCursorColor: const Color(0xff666666),
+            cursorColor: const Color(0xffff00ff),
+            style: const TextStyle(fontSize: 14),
+          ),
+        ),
+      );
+      final RenderEditable editor = key.currentState!.renderEditable;
+      final int end = text.length;
+      final Rect downstream = editor.getLocalRectForCaret(
+        TextPosition(offset: end),
+      );
+      final Rect upstream = editor.getLocalRectForCaret(
+        TextPosition(offset: end, affinity: TextAffinity.upstream),
+      );
+      expect(downstream, Rect.fromLTWH(after, -1, 2, 16));
+      expect(upstream, Rect.fromLTWH(before, -1, 2, 16));
+    }
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 }

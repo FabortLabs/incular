@@ -180,3 +180,50 @@ fn painted_and_ime_carets_follow_the_writing_run_on_each_side_of_a_bidi_boundary
         }
     }
 }
+
+#[test]
+fn downstream_terminal_caret_uses_paragraph_end_but_upstream_uses_the_last_run() {
+    use incular_config::{Alignment, TargetPlatform};
+    use incular_text::register_application_font_as;
+    use incular_widgets::Align;
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
+        return;
+    };
+    const FONT: &str = "FlutterTest terminal bidi editor";
+    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    for (direction, text, downstream, upstream) in [
+        (TextDirection::Ltr, "ABCאבג", 84., 40.),
+        (TextDirection::Rtl, "אבגABC", 711., 755.),
+        (TextDirection::Rtl, "אבגABC ", 697., 697.),
+        (TextDirection::Rtl, "אבגדה ", 711., 711.),
+    ] {
+        let controller = TextEditingController::with_text(text);
+        controller.set_selection(TextSelection::collapsed(text.len()));
+        let field = EditableText::new(controller.clone())
+            .autofocus(true)
+            .text_direction(direction)
+            .style(TextStyle::new().font_family(FONT).font_size(14.))
+            .cursor_color(CURSOR);
+        let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, field).into()).unwrap();
+        runtime.set_text_target_platform(TargetPlatform::Ios);
+        runtime.set_debug_deterministic_cursor(true);
+        let view = Constraints::tight(Size::new(800., 120.));
+        for (affinity, x) in [
+            (TextAffinity::Downstream, downstream),
+            (TextAffinity::Upstream, upstream),
+        ] {
+            controller.set_selection_with_affinity(TextSelection::collapsed(text.len()), affinity);
+            let (frame, _) = runtime.run_frame(view).unwrap();
+            let id = runtime.focused_element().unwrap();
+            let tree = runtime.tree();
+            let expected = Rect::from_origin_size(Offset::new(x, -1.), Size::new(2., 16.));
+            assert_eq!(
+                tree.editable_local_caret_rect(id, text.len(), affinity),
+                Some(expected),
+                "{direction:?} {text:?} {affinity:?}"
+            );
+            assert_eq!(painted_caret(&frame), expected);
+        }
+    }
+}
