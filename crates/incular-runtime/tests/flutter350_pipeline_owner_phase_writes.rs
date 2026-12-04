@@ -332,3 +332,87 @@ fn a_semantics_builder_cannot_dirty_another_views_label_during_collection() {
             .is_none()
     );
 }
+
+#[test]
+fn a_semantics_publication_callback_queues_the_other_views_update_without_reentry() {
+    use incular_accessibility::MobileAccessibilityProjection;
+    use incular_runtime::Runtime;
+    use incular_widgets::{Semantics, SizedBox};
+
+    let label = Signal::new("parent before");
+    let builds = Rc::new(Cell::new(0));
+    let mut parent = Application::new({
+        let label = label.clone();
+        let builds = builds.clone();
+        move |_| {
+            builds.set(builds.get() + 1);
+            Semantics::new(SizedBox::expand()).label(label.get()).into()
+        }
+    })
+    .unwrap();
+    let main = parent.primary_window();
+    parent.set_semantics_enabled(main, true);
+    let bounds = Constraints::tight(Size::new(42., 26.));
+    let stamp = Instant::now();
+    let mut main_projection = MobileAccessibilityProjection::new();
+    parent
+        .run_window_frame_at(main, bounds, stamp)
+        .unwrap()
+        .unwrap();
+    let prior = parent
+        .sync_semantics_projection(main, &mut main_projection)
+        .unwrap();
+    let [node] = prior.nodes.as_slice() else {
+        panic!("one mounted parent label")
+    };
+    let parent_id = node.native_id;
+    assert_eq!(node.semantic.label.as_deref(), Some("parent before"));
+
+    let mut child = Runtime::new(
+        Semantics::new(SizedBox::expand())
+            .label("child label")
+            .into(),
+    )
+    .unwrap();
+    let calls = Rc::new(Cell::new(0));
+    child.set_semantics_update_handler({
+        let calls = calls.clone();
+        move |update| {
+            calls.set(calls.get() + 1);
+            assert!(
+                update
+                    .nodes
+                    .iter()
+                    .any(|node| node.semantic.label.as_deref() == Some("child label"))
+            );
+            assert!(label.set("parent after"));
+        }
+    });
+    let _lease = child.ensure_semantics_publication().unwrap();
+    assert_eq!(calls.get(), 0);
+    child.run_frame_at(bounds, stamp).unwrap();
+    assert_eq!(calls.get(), 1);
+    assert_eq!(builds.get(), 1);
+    assert!(
+        parent
+            .sync_semantics_projection(main, &mut main_projection)
+            .is_none()
+    );
+    assert!(parent.frame_requested(main));
+    assert!(!child.send_semantics_update());
+
+    parent
+        .run_window_frame_at(main, bounds, stamp)
+        .unwrap()
+        .unwrap();
+    assert_eq!(builds.get(), 2);
+    let next = parent
+        .sync_semantics_projection(main, &mut main_projection)
+        .unwrap();
+    let [node] = next.nodes.as_slice() else {
+        panic!("publish only the parent label change")
+    };
+    assert_eq!(node.native_id, parent_id);
+    assert_eq!(node.semantic.label.as_deref(), Some("parent after"));
+    assert_eq!(calls.get(), 1);
+}

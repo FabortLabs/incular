@@ -146,3 +146,13 @@ publication. The native callback runs before paint as a layout
 builder, not during a nested rendering-owner flush. This is a paired
 phase/interface difference, not a claim that both implement the same
 owner API. Both Flutter cases and 15 focused native checks passed.
+
+A second native control uses the runtime's actual semantics update
+handler rather than its painter layout callback. The publication
+handler may set application state shared with an independent
+window. That write requests a later parent frame, but does not
+reenter its build or send an accessibility update in the child's
+frame. The next parent frame publishes the new label with the same
+native-facing ID, and the child publishes no duplicate. This differs
+from trying to dirty Flutter's mutable parent render owner directly.
+All 16 focused native tests passed in this follow-up.
