@@ -505,3 +505,18 @@ premultiplied absolute-error sum drops 2.76% for the magnified
 wheel and 2.94% for the curved wheel. The magnified count above
 one unit falls 32,671→32,607; the curved count rises 68,989→69,440
 despite the lower summed error. No registration credit is added.
+
+## The tap recognizer keeps the contact's original projection
+
+The extended pinned pointer probe now also mounts a GestureDetector in
+each wheel row. The touch goes down on row 1 at (400, 258), receives
+its real tap-down callback, and stays held while the wheel jumps from
+106 to 112 px. Moving only (5, 2) px stays within tap slop. The same
+row taps on release at (405, 260). TapDown and TapUp report
+local (50, 35.81996) and (55.02926, 37.87771), agreeing with the raw
+listener on the same held route rather than with the new camera.
+
+Both pinned probes and eleven focused native gesture and wheel tests
+passed without a production change. This verifies tap coordinates
+specifically, not every gesture adapter or projected semantic bounds.
+There is no additional upstream registration credit.
