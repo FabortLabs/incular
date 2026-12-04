@@ -84,6 +84,39 @@ pub(super) fn custom_intrinsic_bounds(axis: Axis, cross: f32) -> Constraints {
     }
 }
 
+pub(super) fn overflow_bar_intrinsic_extent<E>(
+    children: &[RenderObjectId],
+    spacing: f32,
+    overflow_spacing: f32,
+    axis: Axis,
+    kind: IntrinsicKind,
+    cross: f32,
+    mut measure: impl FnMut(RenderObjectId, Axis, IntrinsicKind, f32) -> Result<f32, E>,
+) -> Result<f32, E> {
+    let gaps = children.len().saturating_sub(1) as f64;
+    let mut width = 0.0_f64;
+    for &child in children {
+        // The vertical threshold uses the minimum possible row width,
+        // not the sum of the children's actual laid-out widths.
+        let width_kind = if axis.is_horizontal() { kind } else { IntrinsicKind::Min };
+        width += f64::from(measure(child, Axis::Horizontal, width_kind, f32::INFINITY)?);
+    }
+    width += f64::from(spacing) * gaps;
+    if axis.is_horizontal() {
+        return Ok(width as f32);
+    }
+    let overflow = width > f64::from(cross);
+    let mut height = 0.0_f64;
+    for &child in children {
+        let value = f64::from(measure(child, Axis::Vertical, kind, cross)?);
+        height = if overflow { height + value } else { height.max(value) };
+    }
+    if overflow {
+        height += f64::from(overflow_spacing) * gaps;
+    }
+    Ok(height as f32)
+}
+
 impl WidgetTree {
     fn measure_unbuilt_retained_box(
         &self,
@@ -497,6 +530,15 @@ impl WidgetTree {
                     };
                 }
                 Some(extent)
+            }
+            RenderKind::OverflowBar { spacing, overflow_spacing, .. } => {
+                overflow_bar_intrinsic_extent(
+                    &node.children, *spacing, *overflow_spacing, axis, kind, cross,
+                    |child, axis, kind, cross| {
+                        with_recursive_tree_stack(|| self.dry_intrinsic_extent(child, axis, kind, cross))
+                            .ok_or(())
+                    },
+                ).ok()
             }
             RenderKind::Wrap { wrap, .. } => {
                 let constraints = match wrap.direction {

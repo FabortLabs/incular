@@ -414,3 +414,44 @@ fn dry_overflow_bar_baseline_follows_flutter_measurement_order() {
         assert_eq!(tree.element_layout_size(root), Some(Size::new(56., 32.)));
     }
 }
+
+#[test]
+fn overflow_bar_intrinsic_height_uses_minimum_child_width_before_selecting_column() {
+    use incular_text::{TextEngine, TextStyle};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let family = "Pinned Flutter OverflowBar Intrinsic";
+    let bytes = std::fs::read(font).unwrap();
+    let measured_tree = || {
+        let mut engine = TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as(family, bytes.clone()));
+        WidgetTree::with_text_engine(engine)
+    };
+    let mut tree = measured_tree();
+    let bar = || {
+        OverflowBar::new([0, 1].map(|_| {
+            Text::new("aa aa")
+                .style(TextStyle::new().font_family(family).font_size(10.))
+                .text_direction(LTR)
+        }))
+        .spacing(8.)
+        .overflow_spacing(3.)
+        .text_direction(LTR)
+    };
+    let root = tree.mount(bar().into()).unwrap();
+    let id = tree.render_id(root).unwrap();
+    assert_eq!(tree.min_intrinsic_width(id, 10.), Some(48.));
+    assert_eq!(tree.max_intrinsic_width(id, 10.), Some(108.));
+    assert_eq!(tree.min_intrinsic_height(id, 55.), Some(10.));
+    assert_eq!(tree.max_intrinsic_height(id, 55.), Some(10.));
+    assert_eq!(tree.max_intrinsic_height(id, 47.), Some(43.));
+    let bounds = Constraints::at_most(55., 100.);
+    assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(55., 23.)));
+    assert_eq!(tree.element_layout_size(root), None);
+    let mut tree = measured_tree();
+    tree.mount(IntrinsicHeight::new(bar()).into()).unwrap();
+    tree.layout(bounds).unwrap();
+    assert_eq!(tree.root_layout_size(), Some(Size::new(55., 10.)));
+}

@@ -115,4 +115,74 @@ void main() {
       expect(tester.getTopLeft(find.byKey(shortKey)), before);
     }
   });
+  testWidgets('OverflowBar intrinsic height uses minimum child widths', (
+    tester,
+  ) async {
+    const text = Text(
+      'aa aa',
+      textDirection: TextDirection.ltr,
+      style: TextStyle(fontFamily: 'FlutterTest', fontSize: 10),
+    );
+    const bar = OverflowBar(
+      spacing: 8,
+      overflowSpacing: 3,
+      textDirection: TextDirection.ltr,
+      children: [text, text],
+    );
+    const bounds = BoxConstraints(maxWidth: 55, maxHeight: 100);
+    Widget frame(Widget child) => Center(
+      child: ConstrainedBox(constraints: bounds, child: child),
+    );
+
+    await tester.pumpWidget(frame(bar));
+    final render = tester.renderObject<RenderBox>(find.byType(OverflowBar));
+    expect(render.getMinIntrinsicWidth(10), 48);
+    expect(render.getMaxIntrinsicWidth(10), 108);
+    expect(render.getMinIntrinsicHeight(55), 10);
+    expect(render.getMaxIntrinsicHeight(55), 10);
+    expect(render.getMaxIntrinsicHeight(47), 43);
+    expect(render.getDryLayout(bounds), const Size(55, 23));
+    await tester.pumpWidget(frame(const IntrinsicHeight(child: bar)));
+    expect(tester.getSize(find.byType(IntrinsicHeight)), const Size(55, 10));
+  });
+
+  testWidgets('intrinsic OverflowBar height does not execute a LayoutBuilder', (
+    tester,
+  ) async {
+    var calls = 0;
+    final errors = <String>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) => errors.add(details.exceptionAsString());
+    try {
+      await tester.pumpWidget(
+        Center(
+          child: IntrinsicHeight(
+            child: OverflowBar(
+              textDirection: TextDirection.ltr,
+              children: [
+                LayoutBuilder(
+                  builder: (_, _) {
+                    calls++;
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      FlutterError.onError = previous;
+    }
+    expect(
+      errors.any(
+        (error) => error.startsWith(
+          'LayoutBuilder does not support returning intrinsic dimensions.',
+        ),
+      ),
+      true,
+    );
+    expect(calls, 0);
+  });
 }

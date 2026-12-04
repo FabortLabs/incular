@@ -158,3 +158,20 @@ fn positioned_stack_children_only_run_during_real_layout() {
         );
     }
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn intrinsic_overflow_bar_height_never_executes_a_layout_builder_to_find_the_wrap_threshold() {
+    use incular_widgets::{IntrinsicHeight, OverflowBar};
+
+    let calls = Rc::default();
+    let bar = OverflowBar::new([builder(&calls)]).text_direction(TextDirection::Ltr);
+    let mut tree = WidgetTree::new();
+    tree.mount(IntrinsicHeight::new(bar).into()).unwrap();
+    let error = tree.layout(Constraints::at_most(100., 100.)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("{INTRINSIC}\n{INTRINSIC_REASON}")
+    );
+    assert!(calls.borrow().is_empty());
+}

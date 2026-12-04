@@ -1,5 +1,6 @@
 use super::super::{
-    intrinsics::{IntrinsicKind, LayoutBuilderMeasure, custom_intrinsic_bounds, forwards_intrinsic_child},
+    intrinsics::{IntrinsicKind, LayoutBuilderMeasure, custom_intrinsic_bounds, forwards_intrinsic_child,
+        overflow_bar_intrinsic_extent},
     *,
 };
 use crate::tree::widget::aligned_child_offset;
@@ -96,12 +97,25 @@ impl WidgetTree {
             RenderKind::ProxyLayout {
                 mode: ChildLayoutMode::MaxIntrinsicSize { maximum, .. },
             } => return Ok(dimension.main_extent(*maximum)),
-            // Alignment can expand the row, but cannot expand intrinsic width.
-            RenderKind::OverflowBar { spacing, .. } if dimension == Axis::Horizontal => (
-                true,
-                *spacing,
-                Constraints::at_most(f32::INFINITY, f32::INFINITY),
-            ),
+            RenderKind::OverflowBar { spacing, overflow_spacing, .. } => {
+                let cross = if dimension.is_horizontal() { probe.max_height() } else { probe.max_width() };
+                let (spacing, overflow_spacing) = (*spacing, *overflow_spacing);
+                let children = node.children.clone();
+                return overflow_bar_intrinsic_extent(
+                    &children, spacing, overflow_spacing, dimension, IntrinsicKind::Max, cross,
+                    |child, axis, kind, cross| with_recursive_tree_stack(|| {
+                        if let Some(extent) = self.dry_intrinsic_extent(child, axis, kind, cross) {
+                            return Ok(extent);
+                        }
+                        let bounds = if axis.is_horizontal() {
+                            Constraints::at_most(f32::INFINITY, cross)
+                        } else {
+                            Constraints::at_most(cross, f32::INFINITY)
+                        };
+                        self.probe_intrinsic_extent(child, axis, bounds)
+                    }),
+                );
+            }
             // Flutter RenderWrap's parallel maximum intrinsic is the
             // sum of unconstrained child maxima, without inter-item
             // spacing. The perpendicular query uses the run layout.

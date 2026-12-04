@@ -68,3 +68,18 @@ The native dry baseline now applies those same rules without moving
 the mounted glyphs or modifying actual baseline reporting. This adds
 no original registration credit.
 Both pinned authored checks and 36 focused native tests passed.
+
+## Intrinsic row or column uses minimum child widths
+
+Two FlutterTest "aa aa" children produce intrinsic widths of 48 px
+(minimum) and 108 px (maximum) including spacing. At width 55 the
+reference height query is 10, even though a dry layout at the same
+width measures a 55 × 23 column. At width 47 the intrinsic height
+is 43. A real IntrinsicHeight wrapper at width 55 chooses 55 × 10.
+
+The native implementation now uses minimum child widths for this
+intrinsic threshold rather than simulating a full layout. The pinned
+negative control also verifies an intrinsic OverflowBar cannot run a
+constraint-dependent LayoutBuilder to answer that question. All four
+authored Flutter checks and 32 focused native tests passed. No new
+original registration was counted.
