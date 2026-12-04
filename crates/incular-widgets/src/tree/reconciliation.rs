@@ -4391,6 +4391,10 @@ impl WidgetTree {
                         self.retiring_image_streams.extend(
                             crate::provider_image::take_retiring_image_stream(slot),
                         );
+                        // User lifecycle callbacks may still hold setters for
+                        // other elements mounted on this tree.
+                        #[cfg(debug_assertions)]
+                        let _state_lock = self.build_invalidation.enter_disposal();
                         slot.dispose();
                     }
                     super::editable_overlays::dispose(&element.widget);

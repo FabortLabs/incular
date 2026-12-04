@@ -17,10 +17,12 @@ All four originals in `widgets/build_scope_test.dart` and both in
   accepted it and rebuilt the parent. See the [mounted invalidation
   boundary](#mounted-invalidation-boundary) for the repair and remaining
   error-delivery difference.
-- **BuildScope :167:** partial. Rust setters already reject late calls
-  after their owner detaches, including delayed closures that would mutate
-  state, but there is no app-overridable StatefulBuilder destructor
-  matching the original Dart self-mutation during `dispose()`.
+- **BuildScope :167:** a real native unmount callback cannot use the
+  retiring owner's setter, while the unchanged Flutter original reports
+  a framework exception during the widget's own dispose. This is a
+  paired difference: Rust returns `Unmounted` without running the
+  closure and uses a retained mount observer, not a Dart State destructor.
+  See [updates from disposal callbacks](#updates-from-disposal-callbacks).
 - **BuildScope :179:** with both outer and inner states dirty, two
   globally keyed branches swap ancestor/descendant depth before the next
   layout. Both real build stamps change, both element/render identities
@@ -137,3 +139,22 @@ add original-registration credit.
 
 All five pinned authored probes and 45 focused native reactivity,
 layout-context, inherited-scope and keyed-handoff checks passed.
+
+
+### Updates from disposal callbacks
+
+The authored pinned case removes a child while keeping its stateful
+parent mounted. The child's disposal callback mutates its parent's
+captured width from 4 to 8, but Flutter rejects scheduling a rebuild
+while the tree is locked. The real measured width stays 4 through an
+idle frame. An ordinary later setter call publishes 12 exactly once.
+
+Before the fix the equivalent native retained-unmount callback got
+`Ok(())`. In debug builds, disposal now locks invalidation on that
+tree while the retained callback runs, returning `DuringDisposal`
+without discarding or rerunning the application closure. The same
+measured element stays at 4 until the legal update to 12. The lock
+has no release-build cost. A separately removed owner returns
+`Unmounted` without attempting the state mutation. The unchanged
+:167 original, authored Flutter case and 16 focused native tests passed.
+The authored case does not add an upstream registration.

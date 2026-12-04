@@ -6,6 +6,7 @@ use std::{
 };
 
 use super::{ElementId, FastHashMap};
+use crate::StateSetterError;
 
 #[derive(Default)]
 pub(crate) struct BuildInvalidation {
@@ -13,6 +14,7 @@ pub(crate) struct BuildInvalidation {
     // ancestry without borrowing a WidgetTree across user callbacks.
     parents: RefCell<FastHashMap<ElementId, ElementId>>,
     active: Cell<Option<ElementId>>,
+    disposing: Cell<bool>,
 }
 
 impl BuildInvalidation {
@@ -35,6 +37,13 @@ impl BuildInvalidation {
         }
     }
 
+    pub(super) fn enter_disposal(&self) -> ActiveDisposal<'_> {
+        ActiveDisposal {
+            disposing: &self.disposing,
+            previous: self.disposing.replace(true),
+        }
+    }
+
     pub(super) fn setter(self: &Rc<Self>, owner: ElementId) -> SetterBuildLocation {
         SetterBuildLocation {
             tree: Rc::downgrade(self),
@@ -54,27 +63,37 @@ impl Drop for ActiveBuild<'_> {
     }
 }
 
+pub(super) struct ActiveDisposal<'a> {
+    disposing: &'a Cell<bool>,
+    previous: bool,
+}
+
+impl Drop for ActiveDisposal<'_> {
+    fn drop(&mut self) {
+        self.disposing.set(self.previous);
+    }
+}
+
 pub(crate) struct SetterBuildLocation {
     tree: Weak<BuildInvalidation>,
     owner: ElementId,
 }
 
 impl SetterBuildLocation {
-    pub(crate) fn can_invalidate(&self) -> bool {
-        let Some(tree) = self.tree.upgrade() else {
-            return true;
-        };
-        let Some(active) = tree.active.get() else {
-            return true;
-        };
+    pub(crate) fn rejection(&self) -> Option<StateSetterError> {
+        let tree = self.tree.upgrade()?;
+        if tree.disposing.get() {
+            return Some(StateSetterError::DuringDisposal);
+        }
+        let active = tree.active.get()?;
         let parents = tree.parents.borrow();
         let mut current = Some(self.owner);
         while let Some(element) = current {
             if element == active {
-                return true;
+                return None;
             }
             current = parents.get(&element).copied();
         }
-        false
+        Some(StateSetterError::DuringBuild)
     }
 }

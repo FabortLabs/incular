@@ -490,3 +490,106 @@ fn a_subtree_build_does_not_drain_unrelated_reactive_work() {
     );
     tree.verify_invariants().unwrap();
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn child_disposal_cannot_invalidate_a_still_mounted_parent() {
+    use incular_widgets::{SizedBox, StateSetterError, internal::Key};
+
+    let saved = Saved::default();
+    let visible = Rc::new(Cell::new(true));
+    let width = Rc::new(Cell::new(4));
+    let builds = Rc::new(Cell::new(0));
+    let ran = Rc::new(Cell::new(0));
+    let result = Rc::new(Cell::new(None));
+    let parent = StatefulBuilder::new({
+        let (saved, visible, width, builds, ran, result) = (
+            saved.clone(),
+            visible.clone(),
+            width.clone(),
+            builds.clone(),
+            ran.clone(),
+            result.clone(),
+        );
+        move |_, setter| {
+            builds.set(builds.get() + 1);
+            saved.replace(Some(setter.clone()));
+            let measured = Widget::from(SizedBox::new().width(width.get() as f32).height(10.))
+                .with_key("width");
+            if !visible.get() {
+                return Stack::new([measured]).into();
+            }
+            let (width, ran, result) = (width.clone(), ran.clone(), result.clone());
+            let child = Widget::from(SizedBox::shrink()).observe_retained_mount(move |mounted| {
+                if !mounted {
+                    assert!(setter.is_mounted());
+                    result.set(Some(setter.try_set_state(|| {
+                        ran.set(ran.get() + 1);
+                        width.set(8);
+                    })));
+                }
+            });
+            Stack::new([measured, child]).into()
+        }
+    });
+
+    let mut tree = WidgetTree::new();
+    tree.mount(host(parent)).unwrap();
+    frame(&mut tree);
+    let measured = tree.element_with_key(&Key::from("width")).unwrap();
+    assert_eq!(tree.element_layout_size(measured), Some(Size::new(4., 10.)));
+    let setter = saved.borrow().clone().unwrap();
+    assert!(setter.set_state(|| visible.set(false)));
+    frame(&mut tree);
+    assert_eq!(result.get(), Some(Err(StateSetterError::DuringDisposal)));
+    assert_eq!((ran.get(), width.get(), builds.get()), (1, 8, 2));
+    assert_eq!(tree.element_layout_size(measured), Some(Size::new(4., 10.)));
+    frame(&mut tree);
+    assert_eq!(builds.get(), 2);
+    assert_eq!(tree.element_layout_size(measured), Some(Size::new(4., 10.)));
+
+    assert!(setter.set_state(|| width.set(12)));
+    frame(&mut tree);
+    assert_eq!(builds.get(), 3);
+    assert_eq!(
+        tree.element_layout_size(measured),
+        Some(Size::new(12., 10.))
+    );
+    tree.verify_invariants().unwrap();
+}
+
+/// widgets/build_scope_test.dart:167, a setter from the retiring owner
+/// is invoked synchronously by an actual unmount callback.
+#[test]
+fn a_retiring_owners_setter_rejects_updates_during_unmount() {
+    use incular_widgets::{SizedBox, StateSetterError};
+
+    let unmounts = Rc::new(Cell::new(0));
+    let ran = Rc::new(Cell::new(false));
+    let result = Rc::new(Cell::new(None));
+    let owner = StatefulBuilder::new({
+        let (unmounts, ran, result) = (unmounts.clone(), ran.clone(), result.clone());
+        move |_, setter| {
+            let (unmounts, ran, result) = (unmounts.clone(), ran.clone(), result.clone());
+            Widget::from(SizedBox::shrink()).observe_retained_mount(move |mounted| {
+                if !mounted {
+                    unmounts.set(unmounts.get() + 1);
+                    assert!(!setter.is_mounted());
+                    result.set(Some(setter.try_set_state(|| ran.set(true))));
+                }
+            })
+        }
+    });
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(host(owner)).unwrap();
+    frame(&mut tree);
+    assert_eq!(unmounts.get(), 0);
+    assert!(result.get().is_none());
+
+    replace(&mut tree, root, SizedBox::shrink());
+    assert_eq!(unmounts.get(), 1);
+    assert_eq!(result.get(), Some(Err(StateSetterError::Unmounted)));
+    assert!(!ran.get());
+    tree.verify_invariants().unwrap();
+}

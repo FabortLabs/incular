@@ -73,6 +73,13 @@ pub enum StateSetterError {
         "StateSetter called during build. Only the active builder or its descendants may request a rebuild. The state update ran, but did not schedule a rebuild."
     )]
     DuringBuild,
+
+    /// The closure ran, but a retained disposal callback was holding the
+    /// tree's lifecycle lock in this debug build.
+    #[error(
+        "StateSetter called while the widget tree was locked for disposal. The state update ran, but did not schedule a rebuild."
+    )]
+    DuringDisposal,
 }
 
 impl StateSetter {
@@ -85,8 +92,9 @@ impl StateSetter {
     /// Runs an update synchronously and requests a rebuild of this builder.
     ///
     /// Returns false without running the update when the builder is no
-    /// longer mounted. In debug builds an unrelated build may also prevent
-    /// scheduling after the closure runs. See [`Self::try_set_state`] to
+    /// longer mounted. In debug builds an unrelated build or a disposal
+    /// callback may prevent scheduling after the closure runs. See
+    /// [`Self::try_set_state`] to
     /// distinguish these outcomes.
     ///
     /// The callback returns unit. Await any asynchronous work before
@@ -113,6 +121,8 @@ impl StateSetter {
     /// Unmounted setters run no user code. In debug builds, updating an
     /// ancestor or unrelated element during a build runs the closure
     /// but returns [`StateSetterError::DuringBuild`] without invalidating it.
+    /// A disposal callback on that tree similarly rejects invalidation
+    /// with [`StateSetterError::DuringDisposal`].
     pub fn try_set_state(&self, update: impl FnOnce()) -> Result<(), StateSetterError> {
         let state = self
             .0
@@ -121,12 +131,8 @@ impl StateSetter {
             .ok_or(StateSetterError::Unmounted)?;
         update();
         #[cfg(debug_assertions)]
-        if state
-            .location
-            .get()
-            .is_some_and(|location| !location.can_invalidate())
-        {
-            return Err(StateSetterError::DuringBuild);
+        if let Some(error) = state.location.get().and_then(|location| location.rejection()) {
+            return Err(error);
         }
         if !state.building.get() {
             state.changes.notify();
