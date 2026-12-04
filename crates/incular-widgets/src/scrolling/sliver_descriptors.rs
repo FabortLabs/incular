@@ -86,6 +86,19 @@ pub trait Sliver {
         self.build(controller)
     }
 
+    /// Lowers a direct lane under a cross-axis group. Transparent
+    /// descriptors forward this entry point; render owners use the normal
+    /// factory for their own children.
+    #[doc(hidden)]
+    fn create_cross_axis_group_child(
+        &self,
+        controller: &ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Box<dyn RenderSliver> {
+        self.create_render_sliver(controller, axis, reverse)
+    }
+
     /// Creates the retained sliver protocol implementation. The default is a
     /// true `SliverToBoxAdapter`, which preserves source compatibility for
     /// custom slivers while built-ins override it with lazy geometry-aware
@@ -129,6 +142,15 @@ impl<S: Sliver> Sliver for KeyedSliver<S> {
         reverse: bool,
     ) -> Widget {
         self.sliver.build_with_config(controller, axis, reverse)
+    }
+
+    fn create_cross_axis_group_child(
+        &self,
+        controller: &ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Box<dyn RenderSliver> {
+        self.sliver.create_cross_axis_group_child(controller, axis, reverse)
     }
 
     fn create_render_sliver(
@@ -2767,7 +2789,7 @@ impl Sliver for SliverCrossAxisGroup {
                 .iter()
                 .map(|sliver| {
                     (
-                        sliver.create_render_sliver(controller, axis, reverse),
+                        sliver.create_cross_axis_group_child(controller, axis, reverse),
                         sliver.cross_axis_flex().unwrap_or(1),
                     )
                 })
@@ -3059,6 +3081,25 @@ impl Sliver for SliverCrossAxisExpanded {
     }
 
     fn create_render_sliver(
+        &self,
+        controller: &ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Box<dyn RenderSliver> {
+        #[cfg(debug_assertions)]
+        incular_core::FlutterError::report_error(
+            &incular_core::FlutterErrorDetails::new(
+                "SliverCrossAxisExpanded requires renderObject.parent is RenderSliverCrossAxisGroup.",
+            )
+            .library("widgets library")
+            .context(incular_core::ErrorDescription::new(
+                "while applying sliver parent data. Place SliverCrossAxisExpanded directly inside a SliverCrossAxisGroup.",
+            )),
+        );
+        self.sliver.create_render_sliver(controller, axis, reverse)
+    }
+
+    fn create_cross_axis_group_child(
         &self,
         controller: &ScrollController,
         axis: Axis,

@@ -110,9 +110,14 @@ floating-header cases passed.
 Four unchanged registrations passed: `sliver_cross_axis_group_test.dart`
 :428, :588, :628 and :1013.
 
-- **428:** Flutter rejects an expanded descriptor outside its parent-data
-  group. Incular's descriptor has no group flex effect there and lays
-  out its child at the viewport width. This remains a paired difference.
+- **428:** Flutter reports a missing direct cross-axis group owner when
+  applying the expanded descriptor. The Incular baseline produced no
+  diagnostic. The normal sliver factory now reports the same parent
+  requirement in debug builds. A keyed descriptor used directly in a
+  group remains transparent and preserves the 2:1 lane widths. An
+  intermediate padding render does not pass its group's permission to
+  the nested descriptor. Release rendering is unchanged. The unchanged
+  pinned original and 45 focused native group tests passed.
 - **588 and 628:** fixed lanes run before flex lanes. Neither native
   failure was reported in the baseline. A positive-width group that
   consumes its entire width before another fixed or flexible lane now

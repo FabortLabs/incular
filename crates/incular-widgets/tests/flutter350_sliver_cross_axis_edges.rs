@@ -80,18 +80,81 @@ fn a_cross_axis_group_still_accepts_a_zero_width_viewport() {
 }
 
 #[test]
-fn a_direct_expanded_sliver_has_no_parent_flex_effect_in_incular() {
+#[cfg(debug_assertions)]
+fn an_expanded_sliver_reports_a_missing_direct_cross_axis_owner() {
+    use incular_config::EdgeInsets;
+    use incular_widgets::{Center, SliverPadding, Text};
+
+    const MISSING_OWNER: &str =
+        "SliverCrossAxisExpanded requires renderObject.parent is RenderSliverCrossAxisGroup.";
+    let expanded =
+        || SliverCrossAxisExpanded::new(2, SliverToBoxAdapter::new(Text::new("Hello World")));
+
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let errors = errors.clone();
+            move |details| {
+                errors
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            let view = CustomScrollView::new([Box::new(expanded()) as Box<dyn Sliver>]);
+            let root = Directionality::new(TextDirection::Ltr, Center::new(view));
+            let mut tree = WidgetTree::new();
+            tree.mount(root.into()).unwrap();
+            tree.layout(Constraints::tight(Size::new(800., 600.)))
+                .unwrap();
+            tree.verify_invariants().unwrap();
+        },
+    );
+    assert_eq!(errors.take(), [MISSING_OWNER]);
+
+    // A real intermediate render owner cannot authorize the inner sliver
+    // just because it eventually sits under a cross-axis group.
+    let padded: Box<dyn Sliver> = Box::new(SliverPadding::new(EdgeInsets::ZERO, expanded()));
+    assert_eq!(
+        report(SliverCrossAxisGroup::new([padded]), SIZE),
+        [MISSING_OWNER]
+    );
+}
+
+#[test]
+fn an_expanded_leaf_with_a_transparent_sliver_key_retains_its_flex() {
+    let expanded = SliverCrossAxisExpanded::new(
+        2,
+        SliverToBoxAdapter::new(
+            Widget::from(SizedBox::new().height(18.)).with_key("grouped sliver"),
+        ),
+    )
+    .with_key("sliver descriptor");
+    let group =
+        SliverCrossAxisGroup::new([Box::new(expanded) as Box<dyn Sliver>, Box::new(lane(18.))]);
     let mut tree = WidgetTree::new();
-    let leaf = Widget::from(SizedBox::new().height(18.)).with_key("direct sliver");
-    let expanded = SliverCrossAxisExpanded::new(2, SliverToBoxAdapter::new(leaf));
-    tree.mount(scene(expanded, ScrollController::new()))
-        .unwrap();
-    tree.layout(Constraints::tight(SIZE)).unwrap();
-    let child = tree.element_with_key(&"direct sliver".into()).unwrap();
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let errors = errors.clone();
+            move |details| {
+                errors
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            tree.mount(scene(group, ScrollController::new())).unwrap();
+            tree.layout(Constraints::tight(SIZE)).unwrap();
+        },
+    );
+    assert!(errors.borrow().is_empty());
+    let child = tree.element_with_key(&"grouped sliver".into()).unwrap();
     assert_eq!(
         tree.element_bounds(child).unwrap().size,
-        Size::new(300., 18.)
+        Size::new(200., 18.)
     );
+    tree.verify_invariants().unwrap();
 }
 
 struct CountPaint(usize, Rc<RefCell<Vec<usize>>>);
