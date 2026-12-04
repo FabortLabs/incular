@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -82,10 +85,72 @@ void main() {
           owner.performAction(wheel.id, SemanticsAction.scrollUp);
           await tester.pumpAndSettle();
           expect(controller.offset, 280);
+          owner.performAction(
+            wheel.id,
+            SemanticsAction.scrollToOffset,
+            Float64List.fromList([199, 80]),
+          );
+          await tester.pumpAndSettle();
+          expect(controller.offset, 80);
         } finally {
           handle.dispose();
         }
       },
     );
   }
+
+  testWidgets(
+    'A raw wheel viewport keeps its children but has no scroll actions',
+    (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox.square(
+                dimension: 120,
+                child: ListWheelViewport(
+                  offset: ViewportOffset.fixed(40),
+                  itemExtent: 40,
+                  childDelegate: ListWheelChildListDelegate(
+                    children: List.generate(
+                      5,
+                      (i) => Semantics(
+                        label: 'raw item $i',
+                        child: const SizedBox(width: 80),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final labels = <String>[];
+        bool visit(SemanticsNode node) {
+          final data = node.getSemanticsData();
+          expect(data.hasAction(SemanticsAction.scrollDown), isFalse);
+          expect(data.hasAction(SemanticsAction.scrollUp), isFalse);
+          labels.add(data.label);
+          node.visitChildren(visit);
+          return true;
+        }
+
+        visit(
+          tester
+              .binding
+              .renderViews
+              .single
+              .owner!
+              .semanticsOwner!
+              .rootSemanticsNode!,
+        );
+        expect(labels.join(' '), contains('raw item 1'));
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
 }

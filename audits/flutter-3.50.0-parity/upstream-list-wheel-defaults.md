@@ -579,3 +579,12 @@ scroll view. Both pinned variants and 22 focused native checks passed,
 including projected row hits, reveal, and PageView snapping. The
 comparison uses host actions and does not exercise a physical screen
 reader. No original registration is added.
+
+The native AccessKit projection now has a checked host-facing control:
+its downward scroll request translates to the wheel's upward swipe.
+The same native node remains after reaching the end, but no longer
+accepts that direction. An absolute host request with coordinates
+(199, 80) uses only the wheel's vertical coordinate and returns to
+80 px. A separate raw wheel at a fixed offset still publishes row
+labels but advertises neither scroll directions nor a position.
+All three pinned variants and 10 focused native checks passed.

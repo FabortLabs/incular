@@ -1,5 +1,7 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
+use accesskit::{Action, ActionRequest, NodeId, TreeId};
+use incular_accessibility::AccessKitProjection;
 use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::{Color, Size, time::Instant};
 use incular_runtime::Runtime;
@@ -59,7 +61,22 @@ fn mounted_wheels_expose_live_accessible_scroll_actions() {
         );
         assert!(node.actions.contains(&SemanticActionKind::ScrollDown));
         assert!(!node.actions.contains(&SemanticActionKind::ScrollRight));
-        assert!(runtime.dispatch_semantic_action(id, SemanticAction::ScrollUp));
+        let mut host = AccessKitProjection::new();
+        host.activate();
+        host.sync(runtime.tree().semantics(), 1.).unwrap();
+        let target = NodeId(host.native_node_id(id).unwrap());
+        let request = ActionRequest {
+            action: Action::ScrollDown,
+            target_node: target,
+            target_tree: TreeId::ROOT,
+            data: None,
+        };
+        let down = host
+            .translate_action(&request)
+            .expect("native host can scroll the wheel down");
+        assert_eq!(down.node, id);
+        assert_eq!(down.action, SemanticAction::ScrollUp);
+        assert!(runtime.dispatch_semantic_action(down.node, down.action.clone()));
         for frame in 1..=64 {
             runtime
                 .run_frame_at(viewport, t + Duration::from_millis(frame * 16))
@@ -81,7 +98,54 @@ fn mounted_wheels_expose_live_accessible_scroll_actions() {
         assert_eq!(node.state.scroll_metrics.unwrap().offset, 280.);
         assert!(node.actions.contains(&SemanticActionKind::ScrollDown));
         assert!(!node.actions.contains(&SemanticActionKind::ScrollUp));
-        assert!(!runtime.dispatch_semantic_action(id, SemanticAction::ScrollUp));
+        host.sync(runtime.tree().semantics(), 1.).unwrap();
+        assert_eq!(host.native_node_id(id), Some(target.0));
+        assert!(
+            host.translate_action(&request).is_none(),
+            "past the last item is not available"
+        );
+        assert!(!runtime.dispatch_semantic_action(down.node, down.action));
         assert_eq!(scroll.offset(), 280.);
+        assert!(
+            runtime
+                .dispatch_semantic_action(id, SemanticAction::ScrollToOffset { x: 199., y: 80. })
+        );
+        runtime
+            .run_frame_at(viewport, t + Duration::from_millis(1096))
+            .unwrap();
+        assert_eq!(scroll.offset(), 80.);
     }
+}
+
+#[test]
+fn a_raw_wheel_viewport_keeps_its_children_but_has_no_scroll_actions() {
+    use incular_scroll::ScrollController;
+    use incular_widgets::{ListWheelViewport, WheelChildDelegate};
+
+    let scroll = ScrollController::new().with_initial_scroll_offset(40.);
+    let rows = (0..5)
+        .map(|i| {
+            Widget::from(
+                Semantics::new(Widget::box_(Size::new(80., 40.), Color::WHITE))
+                    .label(format!("raw item {i}")),
+            )
+        })
+        .collect();
+    let wheel = ListWheelViewport::new(scroll, 40., WheelChildDelegate::children(rows));
+    let mut runtime = Runtime::new(wheel.into()).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    runtime
+        .run_frame(Constraints::tight(Size::new(120., 120.)))
+        .unwrap();
+    let snapshots = runtime.tree().semantics();
+    assert!(
+        snapshots
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some("raw item 1"))
+    );
+    assert!(!snapshots.iter().any(|(_, node)| {
+        node.actions.contains(&SemanticActionKind::ScrollUp)
+            || node.actions.contains(&SemanticActionKind::ScrollDown)
+            || node.state.scroll_metrics.is_some()
+    }));
 }
