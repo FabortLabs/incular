@@ -11,7 +11,7 @@ use typed_builder::TypedBuilder;
 
 use crate::tree::{ImageFit, ImageOptions};
 use crate::{
-    AlignmentGeometry, BlurController, Builder, ColorFiltered, IconTheme, ImageRepeat, ProviderImage,
+    AlignmentGeometry, BlurController, Builder, IconTheme, ImageRepeat, ProviderImage,
     Semantics, SizedBox, Widget,
 };
 
@@ -451,12 +451,10 @@ impl From<ImageIcon> for Widget {
 /// An image filter applied directly to its child subtree.
 ///
 /// Flutter's `ImageFiltered`. [`Self::new`] accepts a general
-/// [`ImageFilter`]: blur, matrix and color filters, and compositions of
-/// them, each run as its own retained stage in application order. A matrix
-/// filter transforms the painted child about its top-left corner without
-/// moving hit testing, as Flutter's `ImageFilterLayer` does. Dilate and erode
-/// have no subtree stage yet and are refused with
-/// [`UnsupportedImageFilter`] instead of painting unfiltered.
+/// [`ImageFilter`]: blur, matrix, color, dilation, erosion, and compositions
+/// of them. Each stage runs in application order and keeps its child mounted
+/// when disabled. A matrix moves the painted child about its top-left corner
+/// without moving hit testing, as Flutter's `ImageFilterLayer` does.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct ImageFiltered {
     sigma: f32,
@@ -522,11 +520,6 @@ impl From<ImageFiltered> for Widget {
     fn from(value: ImageFiltered) -> Self {
         if let Some(filter) = value.filter {
             let stages = filter.stages();
-            if !value.enabled
-                && stages.iter().any(|stage| matches!(stage, ImageFilter::Color(_)))
-            {
-                return value.child;
-            }
             return stages
                 .into_iter()
                 .fold(value.child, |child, stage| match stage {
@@ -573,7 +566,9 @@ impl From<ImageFiltered> for Widget {
                             child,
                         })
                     }
-                    ImageFilter::Color(filter) => ColorFiltered::new(filter, child).into(),
+                    ImageFilter::Color(filter) => {
+                        Widget::image_color_filter_stage(filter, value.enabled, child)
+                    }
                     matrix @ (ImageFilter::Matrix(_) | ImageFilter::SampledMatrix { .. }) => {
                         let (transform, quality) = matrix.matrix_parts().expect("matrix filter");
                         Widget::from_kind(crate::tree::WidgetKind::Transform {
@@ -596,7 +591,7 @@ impl From<ImageFiltered> for Widget {
                             child: Some(child),
                         })
                     }
-                    // `new` refuses these and flattens compositions.
+                    // `stages()` already flattened compositions.
                     ImageFilter::Compose { .. } => child,
                 });
         }

@@ -166,7 +166,7 @@ impl LayerSpec {
                 shadow: crate::utilities::layered_text_shadow(&style.shadows).is_some(),
             },
             WidgetKind::TextField(_) => AttachmentSpec::Editable,
-            WidgetKind::ColorFiltered { .. } => AttachmentSpec::ColorFilter,
+            WidgetKind::ColorFiltered { enabled: true, .. } => AttachmentSpec::ColorFilter,
             WidgetKind::Blend { .. } => AttachmentSpec::Blend,
             WidgetKind::Image {
                 image: Some(_),
@@ -797,7 +797,7 @@ impl RenderLayers {
                     inline: None,
                 }
             }
-            WidgetKind::ColorFiltered { filter, source_bounded, .. } => {
+            WidgetKind::ColorFiltered { filter, source_bounded, enabled: true, .. } => {
                 let layer = compositor.create_color_filter_with_bounds(**filter, *source_bounded);
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::ColorFilter { layer }

@@ -717,11 +717,12 @@ impl std::fmt::Debug for WidgetKind {
                 .field("controller", controller)
                 .finish(),
             Self::ColorFiltered {
-                filter, controller, ..
+                filter, controller, enabled, ..
             } => f
                 .debug_struct("ColorFiltered")
                 .field("filter", filter)
                 .field("controller", controller)
+                .field("enabled", enabled)
                 .finish(),
             Self::Blend { mode, .. } => f.debug_struct("Blend").field("mode", mode).finish(),
             Self::ShaderMask { blend_mode, .. } => f
@@ -1880,14 +1881,16 @@ impl PartialEq for WidgetKind {
                     controller: b,
                     child: c,
                     source_bounded: bounded_a,
+                    enabled: enabled_a,
                 },
                 Self::ColorFiltered {
                     filter: d,
                     controller: e,
                     child: f,
                     source_bounded: bounded_b,
+                    enabled: enabled_b,
                 },
-            ) => a == d && b == e && c == f && bounded_a == bounded_b,
+            ) => a == d && b == e && c == f && bounded_a == bounded_b && enabled_a == enabled_b,
             (Self::Blend { mode: a, child: b }, Self::Blend { mode: c, child: d }) => {
                 a == c && b == d
             }

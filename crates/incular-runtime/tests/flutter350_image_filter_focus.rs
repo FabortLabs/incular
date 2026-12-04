@@ -1,18 +1,37 @@
 use incular_config::{Alignment, Constraints, TextDirection};
 use incular_core::{
-    Code, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PointerPhase, Size, Transform,
+    Code, Color, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PointerPhase, Size,
+    Transform,
 };
 use incular_platform::TextInputCommand;
-use incular_rendering::{ImageFilter, PaintCommand};
+use incular_rendering::{BlendMode, ColorFilter, ImageFilter, PaintCommand};
 use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_text::{TextEditingController, TextSelection};
 use incular_widgets::{Align, EditableText, FocusNode, ImageFiltered};
 
 #[test]
 fn toggling_a_matrix_image_filter_keeps_the_editor_client_and_selection() {
+    let shift = Transform::translation(Offset::new(24., 0.));
+    check_focus(ImageFilter::matrix(shift), Some(shift), false);
+}
+
+#[test]
+fn toggling_color_and_composed_image_filters_keeps_the_editor_client_and_selection() {
+    let color = ImageFilter::color(
+        ColorFilter::mode(Color::rgba(255, 0, 0, 255), BlendMode::SrcIn).unwrap(),
+    );
+    let shift = Transform::translation(Offset::new(24., 0.));
+    check_focus(color.clone(), None, true);
+    check_focus(
+        ImageFilter::compose(ImageFilter::matrix(shift), color),
+        Some(shift),
+        true,
+    );
+}
+
+fn check_focus(filter: ImageFilter, matrix: Option<Transform>, color: bool) {
     let controller = TextEditingController::with_text("draft");
     let focus = FocusNode::new();
-    let shift = Transform::translation(Offset::new(24., 0.));
     let bounds = Constraints::tight(Size::new(180., 40.));
     let scene = |enabled| {
         let child = EditableText::new(controller.clone())
@@ -20,7 +39,7 @@ fn toggling_a_matrix_image_filter_keeps_the_editor_client_and_selection() {
             .focus_node(focus.clone());
         Align::new(
             Alignment::TOP_LEFT,
-            ImageFiltered::new(ImageFilter::matrix(shift), child)
+            ImageFiltered::new(filter.clone(), child)
                 .unwrap()
                 .enabled(enabled),
         )
@@ -29,10 +48,7 @@ fn toggling_a_matrix_image_filter_keeps_the_editor_client_and_selection() {
     let mut runtime = Runtime::new(scene(true)).unwrap();
     runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
     let (first, _) = runtime.run_frame(bounds).unwrap();
-    assert!(first.commands().iter().any(|command| matches!(
-        command,
-        PaintCommand::PushMatrixFilter { matrix, .. } if *matrix == shift
-    )));
+    check_stages(first.commands(), matrix, color);
     for phase in [PointerPhase::Down, PointerPhase::Up] {
         let _ = runtime.handle_input(InputEvent::Pointer {
             phase,
@@ -64,15 +80,11 @@ fn toggling_a_matrix_image_filter_keeps_the_editor_client_and_selection() {
         );
         assert!(focus.has_primary_focus());
         assert_eq!(controller.selection(), range);
-        let matrices: Vec<_> = display
-            .commands()
-            .iter()
-            .filter_map(|command| match command {
-                PaintCommand::PushMatrixFilter { matrix, .. } => Some(*matrix),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(matrices, if enabled { vec![shift] } else { vec![] });
+        check_stages(
+            display.commands(),
+            matrix.filter(|_| enabled),
+            enabled && color,
+        );
         assert!(
             !runtime
                 .take_text_input_commands()
@@ -90,4 +102,22 @@ fn toggling_a_matrix_image_filter_keeps_the_editor_client_and_selection() {
         Code::Backspace,
     )));
     assert_eq!(controller.text(), "dft");
+}
+
+fn check_stages(commands: &[PaintCommand], matrix: Option<Transform>, color: bool) {
+    let matrices: Vec<_> = commands
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::PushMatrixFilter { matrix, .. } => Some(*matrix),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(matrices, matrix.into_iter().collect::<Vec<_>>());
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|command| matches!(command, PaintCommand::PushColorFilter { .. }))
+            .count(),
+        usize::from(color)
+    );
 }

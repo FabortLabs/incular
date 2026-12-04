@@ -2413,21 +2413,26 @@ impl Widget {
         controller: Option<ColorFilterController>,
         child: Option<Self>,
     ) -> Self {
-        Self::configured_color_filter(filter, controller, child, false)
+        Self::configured_color_filter(filter, controller, child, false, true)
     }
     pub(crate) fn source_color_filter(filter: ColorFilter, child: Self) -> Self {
-        Self::configured_color_filter(filter, None, Some(child), true)
+        Self::configured_color_filter(filter, None, Some(child), true, true)
+    }
+    pub(crate) fn image_color_filter_stage(filter: ColorFilter, enabled: bool, child: Self) -> Self {
+        Self::configured_color_filter(filter, None, Some(child), false, enabled)
     }
     fn configured_color_filter(
         filter: ColorFilter,
         controller: Option<ColorFilterController>,
         child: Option<Self>,
         source_bounded: bool,
+        enabled: bool,
     ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::ColorFiltered {
                 filter: Box::new(filter),
+                enabled,
                 source_bounded,
                 controller,
                 child,

@@ -32,3 +32,18 @@ are not covered here.
 Both pinned cases and 49 focused native checks passed. The two
 required Vulkan wgpu checks passed, including byte-for-byte
 coverage across all four frames of the integral translation toggle.
+
+### Color and composed filters keep their stages when disabled
+
+The same editor and exact-pixel fixtures now cover a pure color
+filter and a color filter followed by the 24 px matrix. Previously,
+disabling either removed the wrapper path and remounted the editor.
+The color stage now detaches its effect but retains the same child
+and render identity. All three variants retain focus, selection and
+input, while their disabled frames have no color or matrix effect.
+The native checks inspect both filter commands and actual Vulkan
+wgpu output: the complete 60 × 40 frames contain the expected red
+tinted or blue source rectangle at x=0 or x=24, and no residual ink.
+Six Flutter scenarios, 50 focused native checks and two required
+Vulkan checks passed. This does not compare changing the effect
+family or number of stages while already mounted.
