@@ -65,10 +65,10 @@ fn clip_raster_generation<const N: usize>(generation: u64, transforms: [Transfor
 
 const AXIS_AA_RECT_SHADER_KIND: u32 = 2;
 
-/// Mark only clips whose own subtree reads the destination. Propagate
-/// once when each nested clip closes, rather than rescanning each range.
+/// Mark clips enclosing a destination replacement that cannot use a soft
+/// mask. Propagate once at each clip close rather than rescanning ranges.
 #[cfg(not(incular_d3d11))]
-fn destination_reading_clips(commands: &[PaintCommand]) -> std::collections::HashSet<usize> {
+fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> std::collections::HashSet<usize> {
     let mut affected = std::collections::HashSet::new();
     let mut clips = Vec::<(usize, bool)>::new();
     for (index, command) in commands.iter().enumerate() {
@@ -86,7 +86,14 @@ fn destination_reading_clips(commands: &[PaintCommand]) -> std::collections::Has
                     }
                 }
             }
-            PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. } => {
+            command
+                if matches!(command, PaintCommand::PushBlend { .. })
+                    || matches!(
+                        command,
+                        PaintCommand::PushBackdropFilter { blend_mode, enabled: true, .. }
+                            if *blend_mode != BlendMode::SrcOver
+                    ) =>
+            {
                 if let Some((_, marked)) = clips.last_mut() {
                     *marked = true;
                 }
@@ -2009,12 +2016,13 @@ impl WgpuRenderer {
                         && uniform_scale.is_finite() && uniform_scale > 0.
                         // Destination-reading effects use a replacement
                         // pass rather than a source color/alpha blend.
-                        // Keep hard containment around such a pass, but
-                        // unrelated siblings must retain their AA coverage.
+                        // Keep hard containment around such a pass. The
+                        // supported source-over backdrop uses a composite
+                        // pass that applies soft coverage, as do siblings.
                         && (!*has_destination_effect.get_or_insert_with(|| commands.iter().any(
                             |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
                         )) || !destination_clip_scopes
-                            .get_or_insert_with(|| destination_reading_clips(commands))
+                            .get_or_insert_with(|| clips_with_unmasked_destinations(commands))
                             .contains(&command_index))
                     {
                         let parent = *clips.last().expect("clip stack");
@@ -3129,7 +3137,7 @@ mod destination_clip_tests {
             clip(),
             PaintCommand::PopClip,
         ];
-        let affected = destination_reading_clips(&commands);
+        let affected = clips_with_unmasked_destinations(&commands);
         assert_eq!(affected.len(), 2);
         assert!(affected.contains(&4));
         assert!(affected.contains(&5));

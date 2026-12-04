@@ -938,3 +938,17 @@ siblings keep their original anti-aliasing. The Vulkan and GL controls
 compare the whole left panel byte for byte, and the unit check verifies
 nesting for a destination blend. The existing fallback for effects
 actually inside a clip is unchanged. This adds no original registration.
+
+### A source-over backdrop inside the fractional clip
+
+A second pinned widget probe fills the backdrop with white over black
+using a source color filter. It compares all 256 pixels with a plain
+white child painted under the same ClipRect. Both runs preserve a
+fractional edge. Native previously hardened the filter's edge at (2, 2).
+
+A supported source-over backdrop already uses the normal compositor,
+which weights both the premultiplied color and alpha by the soft clip.
+It no longer requests the binary fallback; blend groups not covered
+by this check remain guarded. The filtered and plain native frames
+match on Vulkan and GL. This is one authored comparison, not additional
+upstream registration credit.

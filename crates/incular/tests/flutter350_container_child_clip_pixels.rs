@@ -1066,3 +1066,57 @@ fn unrelated_backdrop_sibling_does_not_harden_a_rectangular_clip() {
         );
     }
 }
+
+#[test]
+fn src_over_backdrop_respects_the_soft_rectangle_that_contains_it() {
+    use incular_config::{StackFit, TextDirection};
+    use incular_rendering::{BlendMode, ColorFilter, ImageFilter};
+    use incular_widgets::{
+        BackdropFilter, ClipRect, ClipShape, CustomClipper, Directionality, Stack,
+    };
+
+    struct FractionalPanel;
+    impl CustomClipper for FractionalPanel {
+        fn get_clip(&self, _: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(2.25, 2.5),
+                Size::new(8., 8.),
+            ))
+        }
+    }
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let scene = |with_filter| {
+        let child: Widget = if with_filter {
+            let filter = ColorFilter::mode(Color::WHITE, BlendMode::Src).unwrap();
+            BackdropFilter::image_filter(ImageFilter::color(filter), SizedBox::expand())
+                .unwrap()
+                .into()
+        } else {
+            ColoredBox::empty(Color::WHITE).into()
+        };
+        let clip: Widget = ClipRect::new(child)
+            .clip_behavior(Clip::AntiAlias)
+            .custom_clipper(FractionalPanel)
+            .into();
+        Directionality::new(
+            TextDirection::Ltr,
+            Stack::new([ColoredBox::empty(Color::BLACK).into(), clip]).fit(StackFit::Expand),
+        )
+    };
+    let plain = capture(&mut renderer, (16, 16), scene(false));
+    let filtered = capture(&mut renderer, (16, 16), scene(true));
+    assert_eq!(pixel(&filtered, 16, 0, 0), [0, 0, 0, 255]);
+    assert_eq!(pixel(&filtered, 16, 6, 6), [255; 4]);
+    assert!((1..255).contains(&pixel(&plain, 16, 2, 6)[0]));
+    assert_eq!(
+        filtered
+            .chunks_exact(4)
+            .zip(plain.chunks_exact(4))
+            .position(|(a, b)| a != b),
+        None,
+        "the filtered source must use the fractional clip"
+    );
+}
