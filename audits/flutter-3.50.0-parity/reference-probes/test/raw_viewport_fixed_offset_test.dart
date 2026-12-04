@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/rendering.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -74,6 +77,54 @@ void main() {
           const Size(800, 600),
         );
       }
+    },
+  );
+
+  testWidgets(
+    'A fixed raw viewport does not publish a scroll position or affordance',
+    (tester) async {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Viewport(
+            offset: ViewportOffset.fixed(100),
+            slivers: [
+              for (final label in ['first', 'second'])
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 400,
+                    child: Semantics(
+                      label: label,
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+      final labels = <String>[];
+      void visit(SemanticsNode node) {
+        final data = node.getSemanticsData();
+        labels.add(data.label);
+        expect(data.scrollPosition?.isFinite ?? false, isFalse);
+        for (final action in [
+          ui.SemanticsAction.scrollUp,
+          ui.SemanticsAction.scrollDown,
+          ui.SemanticsAction.scrollLeft,
+          ui.SemanticsAction.scrollRight,
+          ui.SemanticsAction.showOnScreen,
+        ]) {
+          expect(data.hasAction(action), isFalse);
+        }
+        node.visitChildren((child) {
+          visit(child);
+          return true;
+        });
+      }
+
+      visit(tester.binding.pipelineOwner.semanticsOwner!.rootSemanticsNode!);
+      expect(labels, containsAll(['first', 'second']));
     },
   );
 }

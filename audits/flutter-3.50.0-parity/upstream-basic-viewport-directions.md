@@ -85,3 +85,18 @@ Native uses its existing one-viewport position lease rather than
 Flutter's detached render owner and listener model. These are two
 paired interface differences. All 49 focused native checks passed;
 no workspace-wide test was run.
+
+### Fixed viewports do not advertise scrolling
+
+Pinned Flutter exposes the two visible sliver labels at fixed offset
+100 without a scroll position or a scroll/reveal action. Native used
+to emit a scroll-view node with metrics and mark fixed-only labels
+as reveal targets, although those requests could not move it.
+It now retains the same visible labels under a neutral viewport node,
+without scroll fields in either the mobile or AccessKit projection.
+An ordinary controller still exposes scrolling. A fixed viewport
+nested inside a scrollable also preserves reveal: dispatching the
+label's action moves the real outer position 40 px and leaves the
+inner position unchanged. All three authored Flutter cases and 69
+focused native checks passed. This adds no original registration
+credit and does not claim a physical screen reader was exercised.

@@ -499,3 +499,115 @@ fn a_fixed_viewport_applies_a_real_sliver_correction_without_springing_back() {
         "a layout correction is not ballistic"
     );
 }
+
+#[test]
+fn fixed_raw_viewport_preserves_labels_without_advertising_scroll_metrics() {
+    use incular_accessibility::{AccessKitProjection, MobileAccessibilityProjection};
+    use incular_semantics::{SemanticActionKind, SemanticRole};
+    use incular_widgets::{Semantics, ViewportOffset};
+
+    for fixed in [false, true] {
+        let slivers = ["first", "second"].into_iter().map(|label| {
+            Box::new(SliverToBoxAdapter::new(
+                Semantics::new(SizedBox::new().height(400.)).label(label),
+            )) as Box<dyn Sliver>
+        });
+        let viewport = Viewport::new(slivers);
+        let viewport = if fixed {
+            viewport.offset(ViewportOffset::fixed(100.))
+        } else {
+            viewport.controller(ScrollController::new().with_initial_scroll_offset(100.))
+        };
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, viewport).into()).unwrap();
+        let _lease = runtime.ensure_semantics();
+        frame(&mut runtime);
+        let semantics = runtime.tree().semantics();
+        for label in ["first", "second"] {
+            assert!(
+                semantics
+                    .iter()
+                    .any(|(_, node)| node.label.as_deref() == Some(label))
+            );
+        }
+        assert_eq!(
+            semantics
+                .iter()
+                .any(|(_, node)| node.role == SemanticRole::ScrollView),
+            !fixed,
+        );
+        assert_eq!(
+            semantics
+                .iter()
+                .find_map(|(_, node)| node.state.scroll_metrics)
+                .map(|state| state.offset),
+            (!fixed).then_some(100.),
+        );
+        let has_reveal = semantics
+            .iter()
+            .filter(|(_, node)| matches!(node.label.as_deref(), Some("first" | "second")))
+            .any(|(_, node)| node.supports_action(SemanticActionKind::ShowOnScreen));
+        assert_eq!(has_reveal, !fixed);
+        let scrollers = semantics
+            .iter()
+            .filter(|(_, node)| {
+                node.supports_action(SemanticActionKind::ScrollUp)
+                    || node.supports_action(SemanticActionKind::ScrollDown)
+            })
+            .count();
+        assert_eq!(scrollers, usize::from(!fixed));
+
+        let mobile = MobileAccessibilityProjection::new()
+            .sync(semantics)
+            .unwrap();
+        assert_eq!(
+            mobile
+                .nodes
+                .iter()
+                .any(|node| node.semantic.state.scroll_metrics.is_some()),
+            !fixed,
+        );
+        let desktop = AccessKitProjection::new()
+            .sync(semantics, 1.)
+            .unwrap()
+            .into_accesskit();
+        assert_eq!(
+            desktop
+                .nodes
+                .iter()
+                .any(|(_, node)| node.role() == accesskit::Role::ScrollView),
+            !fixed,
+        );
+    }
+}
+
+#[test]
+fn a_fixed_raw_viewport_leaves_reveal_available_to_its_scrollable_ancestor() {
+    use incular_semantics::{SemanticAction, SemanticActionKind};
+    use incular_widgets::{Column, Semantics, SingleChildScrollView, ViewportOffset};
+
+    let outer = ScrollController::new();
+    let fixed = ViewportOffset::zero();
+    let slivers: [Box<dyn Sliver>; 1] = [Box::new(SliverToBoxAdapter::new(
+        Semantics::new(SizedBox::new().height(80.)).label("reveal through fixed"),
+    ))];
+    let inner = SizedBox::new()
+        .height(80.)
+        .child(Viewport::new(slivers).offset(fixed.clone()));
+    let contents = Column::new([Widget::from(SizedBox::new().height(560.)), inner.into()]);
+    let scene = SingleChildScrollView::new(contents).controller(outer.clone());
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, scene).into()).unwrap();
+    let _lease = runtime.ensure_semantics();
+    frame(&mut runtime);
+    let (id, node) = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.label.as_deref() == Some("reveal through fixed"))
+        .unwrap();
+    assert!(node.supports_action(SemanticActionKind::ShowOnScreen));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::ShowOnScreen));
+    frame(&mut runtime);
+    assert_eq!(fixed.pixels(), 0.);
+    assert_eq!(outer.offset(), 40.);
+}

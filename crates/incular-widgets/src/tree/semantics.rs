@@ -2024,6 +2024,18 @@ impl WidgetTree {
                     self.editor_semantics(element, entry, render, spec);
                 (Some(role), None, Some(value), state, actions)
             }
+            WidgetKind::SliverViewport { config } if config.controller.is_fixed_viewport_offset() => {
+                // A raw fixed offset is placement, not a scrollable control.
+                // Keep the viewport's semantic children and clipping, but do
+                // not publish a scroll position or actions a host cannot use.
+                (
+                    Some(SemanticRole::GenericContainer),
+                    None,
+                    None,
+                    SemanticState::default(),
+                    Vec::new(),
+                )
+            }
             WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. } => {
                 let (state, actions) = semantic_scroll_state_and_actions(render.object.kind());
                 (Some(SemanticRole::ScrollView), None, None, state, actions)
@@ -2902,13 +2914,16 @@ impl WidgetTree {
             let Some(entry) = self.elements.get(parent.0) else {
                 return false;
             };
-            if matches!(
-                entry.widget.kind(),
-                WidgetKind::Scroll { .. }
-                    | WidgetKind::SliverViewport { .. }
-                    | WidgetKind::TwoDimensionalScrollView { .. }
-            ) {
-                return true;
+            match entry.widget.kind() {
+                WidgetKind::Scroll { .. } | WidgetKind::TwoDimensionalScrollView { .. } => {
+                    return true;
+                }
+                WidgetKind::SliverViewport { config }
+                    if !config.controller.is_fixed_viewport_offset() =>
+                {
+                    return true;
+                }
+                _ => {}
             }
             current = entry.parent;
         }
