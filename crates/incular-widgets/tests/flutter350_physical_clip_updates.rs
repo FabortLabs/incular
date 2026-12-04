@@ -225,3 +225,90 @@ fn physical_shape_sends_its_circle_fill_shadow_color_and_elevation_to_painting()
         }
     }
 }
+
+#[test]
+fn a_physical_shape_uses_its_retained_shape_clipper_at_each_size() {
+    use std::rc::Rc;
+
+    use incular_core::Rect;
+    use incular_rendering::Brush;
+    use incular_widgets::{BorderSide, CircleBorder, PhysicalShapeClipper, ShapeBorderClipper};
+
+    let blue = Color::rgba(0, 0, 255, 255);
+    let green = Color::rgba(0, 255, 0, 255);
+    let child_key = Key::from("relative-physical-child");
+    let circle = ShapeBorderClipper::new(Rc::new(CircleBorder::new(BorderSide::NONE)), None);
+    let paint = PhysicalShape::new(
+        circle.clone(),
+        blue,
+        Widget::box_(Size::new(42., 26.), Color::WHITE).with_key(child_key.clone()),
+    )
+    .shadow_color(green)
+    .elevation(2.)
+    .clip_behavior(Clip::HardEdge);
+    let PhysicalShapeClipper::Shape(configured) = paint.clipper() else {
+        panic!("a retained shape border is not a fixed path");
+    };
+    assert!(Rc::ptr_eq(&configured.shape, &circle.shape));
+    assert_eq!(configured.text_direction, None);
+    let mut tree = WidgetTree::new();
+    tree.mount(paint.into()).unwrap();
+    let child = tree.element_with_key(&child_key).unwrap();
+    let target = tree.render_id(child).unwrap();
+
+    for (size, origin, inside, outside) in [
+        (
+            Size::new(100., 40.),
+            Offset::new(30., 0.),
+            Offset::new(35., 20.),
+            Offset::new(20., 20.),
+        ),
+        (
+            Size::new(40., 100.),
+            Offset::new(0., 30.),
+            Offset::new(20., 35.),
+            Offset::new(20., 20.),
+        ),
+        (
+            Size::new(100., 40.),
+            Offset::new(30., 0.),
+            Offset::new(35., 20.),
+            Offset::new(20., 20.),
+        ),
+    ] {
+        tree.layout(Constraints::tight(size)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        assert_eq!(tree.element_with_key(&child_key), Some(child));
+        assert_eq!(tree.render_id(child), Some(target));
+        assert_eq!(tree.element_layout_size(child), Some(size));
+        assert_eq!(tree.hit_test(inside), Some(target));
+        assert_eq!(tree.hit_test(outside), None);
+        let display = tree.paint();
+        let bounds = Rect::from_origin_size(origin, Size::new(40., 40.));
+        let fills = display
+            .commands()
+            .iter()
+            .filter_map(|op| match op {
+                PaintCommand::FillPath {
+                    path,
+                    brush: Brush::Solid(color),
+                    ..
+                } if *color == blue => Some(path.bounds()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(fills, [Some(bounds)]);
+        let shadow_masks = display
+            .commands()
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    PaintCommand::FillPath { path, brush: Brush::Solid(Color::WHITE), .. }
+                        if path.bounds() == Some(bounds)
+                )
+            })
+            .count();
+        assert_eq!(shadow_masks, 2);
+    }
+}

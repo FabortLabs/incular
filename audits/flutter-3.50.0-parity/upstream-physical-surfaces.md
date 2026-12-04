@@ -39,10 +39,9 @@ at (400,300), blue fill, green shadow, and elevation 2. Only
 
 The separate native paint check confirms one blue circle with bounds
 (100,0)–(700,600), the green shadow, and the change in the shadow
-effect when elevation changes from 2 to 4 and then 0. :118 remains
-partial: Incular supplies precomputed path geometry instead of
-retaining a ShapeBorderClipper as the render-object property, and
-uses a non-painting child to supply layout. No shadow pixel
+effect when elevation changes from 2 to 4 and then 0. The later
+layout-sized clipper comparison below covers :118, which this
+precomputed-path test did not fully compare. No shadow pixel
 equivalence is claimed. All ten focused native tests passed.
 
 ## Zero-elevation overflow
@@ -107,3 +106,28 @@ color from that exact original. Replaying the entire frame again
 reduces differing RGBA pixels from 18,538 to 8,628, of which 5,304
 are inside the indicator band. The residual body and label glyph
 coverage and a few compositing values stay out of the match column.
+
+## Layout-sized shape border clippers
+
+The exact `basic_test.dart:118` and `:134` originals passed
+unchanged. `PhysicalShape` now accepts and retains a
+`ShapeBorderClipper` rather than requiring the caller to precompute an
+absolute path. The original absolute-path constructor input remains
+supported. The border is resolved using the measured child size; the
+clip, fill and both wgpu shadow masks share the resulting path.
+The mounted native control checks the configured circle identity,
+blue fill, green shadow and elevation by their actual paint effects.
+Flutter exposes the properties on one `RenderPhysicalShape` object,
+where Incular exposes the configured outline and retains composed
+clip and paint render nodes. That is a paired interface difference.
+
+The authored [Flutter resize probe](reference-probes/test/physical_shape_clipper_resize_test.dart)
+moves from 100 × 40 to 40 × 100 with the same child and clipper.
+The local circle bounds move from (30,0) to (0,30), preserving a
+40 × 40 diameter. The pinned capture contains opaque blue at the
+inside sample and zero alpha at the outside sample in both layouts.
+Native matches those samples through actual wgpu Vulkan readback.
+All four native clip modes also match their complete absolute-path
+control images across both sizes and a return resize. Full Flutter
+edge-pixel or shadow-raster equivalence is not claimed. Ten retained
+native cases and the focused wgpu test passed.

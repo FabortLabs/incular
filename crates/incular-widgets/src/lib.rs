@@ -456,7 +456,7 @@ pub use painting_effects::{
     AutomaticNotchedShape, CircleBorder, CircularNotchedRectangle, ClipRSuperellipse, CompoundBorder, ContinuousRectangleBorder, CustomBoxBorder, CustomBoxBorderHandle, CustomPainter,
     CustomPainterSemantics, DecoratedShapeBox, DecorationImage, DecorationImageErrorHandler, DecorationImageSource, DecorationPosition, GridPaper,
     EllipticalRoundedRect, ImageFiltered, ImageIcon, LinearBorder, LinearBorderEdge, NotchedShape, OutlinedBorder, OutlinedBorderLerpError, OvalBorder,
-    PhysicalModel, PhysicalShape, Radius, RawImage, RoundedCircleOutline, RoundedRectangleBorder, RoundedSuperellipseBorder,
+    PhysicalModel, PhysicalShape, PhysicalShapeClipper, Radius, RawImage, RoundedCircleOutline, RoundedRectangleBorder, RoundedSuperellipseBorder,
     SemanticsBuilder, ShapeBorder, ShapeBorderClipper, ShapeDecoration, SnapshotController,
     SnapshotMode, SnapshotPainter, SnapshotPainterHandle, SnapshotWidget,
     StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate, TableBorder, TileMode,

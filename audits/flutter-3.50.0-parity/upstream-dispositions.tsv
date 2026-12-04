@@ -4098,7 +4098,7 @@ packages/flutter/test/widgets/basic_test.dart	962	UnconstrainedBox toString	pair
 packages/flutter/test/widgets/basic_test.dart	980	UnconstrainedBox can set and update clipBehavior	paired-match	upstream-constraints-transform.md
 packages/flutter/test/widgets/basic_test.dart	991	UnconstrainedBox warns only when clipBehavior is Clip.none	paired-match	upstream-constraints-transform.md
 packages/flutter/test/widgets/basic_test.dart	1058	toString	paired-match	upstream-constraints-transform.md#constraint-transform-labels
-packages/flutter/test/widgets/basic_test.dart	118	properties	partial-match	upstream-physical-surfaces.md
+packages/flutter/test/widgets/basic_test.dart	118	properties	paired-mismatch	upstream-physical-surfaces.md#layout-sized-shape-border-clippers
 packages/flutter/test/widgets/basic_test.dart	134	hit test	paired-match	upstream-physical-surfaces.md
 packages/flutter/test/widgets/basic_test.dart	1414	IgnorePointer ignores pointers	paired-match	upstream-box-block-user-actions.md
 packages/flutter/test/widgets/basic_test.dart	1512	does not change semantics when not ignoring	paired-match	upstream-box-block-user-actions.md

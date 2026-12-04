@@ -48,7 +48,7 @@ pub use images::{ImageFiltered, ImageIcon, RawImage};
 pub(crate) use layers::SnapshotConfig;
 pub(crate) use layers::DebugDisablePhysicalShadows;
 pub use layers::{
-    ClipRSuperellipse, GridPaper, PhysicalModel, PhysicalShape, SnapshotMode, SnapshotWidget,
+    ClipRSuperellipse, GridPaper, PhysicalModel, PhysicalShape, PhysicalShapeClipper, SnapshotMode, SnapshotWidget,
 };
 pub use snapshot_controller::SnapshotController;
 pub use snapshot_painter::{SnapshotPainter, SnapshotPainterHandle};
