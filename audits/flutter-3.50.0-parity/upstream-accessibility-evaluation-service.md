@@ -62,3 +62,14 @@ its own result without a new widget frame or sampling the other view.
 All six focused Vulkan contrast tests, six runtime request checks, and
 eleven adjacent retained capture checks passed. This extra native control
 adds no original registration credit.
+
+The authored pinned `multi_view_contrast_test.dart` uses a primary and
+auxiliary view with the same logical extent and different DPRs. With the
+same wide text label in both views, Flutter reports the low-contrast
+primary node once, but reports the low-contrast auxiliary node twice
+when the colors are exchanged. Both auxiliary findings refer to the
+same actual semantics node. Giving the views distinct labels produces
+one finding in both placements. The capture combines two framework
+views in the test engine, not two OS windows. Native evaluation scopes
+matching to the requested retained view and does not duplicate this
+finding. This authored difference does not change the registration count.
