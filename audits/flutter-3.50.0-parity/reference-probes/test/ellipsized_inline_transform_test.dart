@@ -47,6 +47,10 @@ void main() {
       paragraph.applyPaintTransform(inline, direct);
       expect(direct.storage, everyElement(0.0));
       expect(inline.getTransformTo(paragraph).storage, everyElement(0.0));
+      final localBox = Offset.zero & inline.size;
+      Rect paintBounds() =>
+          MatrixUtils.transformRect(inline.getTransformTo(null), localBox);
+      expect(paintBounds().isFinite, isFalse);
       final hidden = inline.localToGlobal(Offset.zero);
       expect(hidden.dx.isNaN && hidden.dy.isNaN, isTrue);
 
@@ -56,11 +60,15 @@ void main() {
       final shown = inline.localToGlobal(Offset.zero);
       expect(shown.dx, closeTo(300, 0.002));
       expect(shown.dy.isFinite, isTrue);
+      expect(paintBounds().topLeft, shown);
+      expect(paintBounds().size, localBox.size);
 
       width.value = 100;
       await tester.pump();
       expect(paragraph.childAfter(second), same(inline));
       expect(inline.getTransformTo(paragraph).storage, everyElement(0.0));
+      expect(paintBounds().isFinite, isFalse);
+      expect(inline.size, localBox.size);
     },
   );
 }

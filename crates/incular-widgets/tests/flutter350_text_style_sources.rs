@@ -302,6 +302,7 @@ fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
     let widget = tree.element_with_key(&widget_key).unwrap();
     let text = tree.element_with_key(&key).unwrap();
     assert_eq!(tree.element_layout_size(widget), Some(Size::new(20., 40.)));
+    assert_eq!(tree.element_bounds(widget), None);
     let inline_box = tree.element_with_key(&inline_box_key).unwrap();
     let destination = tree.element_address(text);
     let inline_address = tree.element_address(inline_box);
@@ -364,6 +365,9 @@ fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
         .element_local_to_global(widget, Offset::ZERO, None)
         .unwrap();
     assert!(shown.x > 400. && shown.y.is_finite(), "{shown:?}");
+    let placed_bounds = tree.element_bounds(widget).expect("visible paint bounds");
+    assert_eq!(placed_bounds.origin, shown);
+    assert_eq!(placed_bounds.size, Size::new(20., 40.));
     assert!(
         tree.paint()
             .commands()
@@ -372,6 +376,8 @@ fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
     );
     tree.layout(viewport()).unwrap();
     assert_eq!(tree.element_with_key(&widget_key), Some(widget));
+    assert_eq!(tree.element_layout_size(widget), Some(Size::new(20., 40.)));
+    assert_eq!(tree.element_bounds(widget), None);
     assert_eq!(
         tree.element_paint_matrix_to(widget, None).unwrap(),
         Matrix4::ZERO

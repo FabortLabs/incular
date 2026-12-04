@@ -1801,6 +1801,19 @@ impl WidgetTree {
         }
         world
     }
+    fn inline_child_has_no_paint_placement(
+        &self,
+        child: RenderObjectId,
+        parent: RenderObjectId,
+    ) -> bool {
+        !self.paragraphs_with_omitted_children.is_empty()
+            && self.paragraphs_with_omitted_children.contains(&parent)
+            && self
+                .render_live(parent, "inline paint transform parent")
+                .inline_visible_children()
+                .is_some_and(|visible| !visible.contains(&child))
+    }
+
     // A parked sliver child or a text placeholder without a laid-out box
     // has no paint placement. Cached rows and visible inline children do.
     fn child_has_zero_paint_transform(
@@ -1809,32 +1822,45 @@ impl WidgetTree {
         child_node: &RenderNode,
         parent: RenderObjectId,
     ) -> bool {
-        let has_omitted_children = !self.paragraphs_with_omitted_children.is_empty()
-            && self.paragraphs_with_omitted_children.contains(&parent);
-        if !child_node.parked && !has_omitted_children {
-            return false;
-        }
-        let parent = self.render_live(parent, "paint transform parent");
-        (child_node.parked && matches!(parent.object.kind(), RenderKind::SliverViewport { .. }))
-            || (has_omitted_children
-                && parent.inline_visible_children().is_some_and(|visible| !visible.contains(&child)))
+        (child_node.parked
+            && matches!(
+                self.render_live(parent, "sliver paint transform parent").object.kind(),
+                RenderKind::SliverViewport { .. }
+            ))
+            || self.inline_child_has_no_paint_placement(child, parent)
     }
 
-    fn paint_path_is_zero(&self, mut render: RenderObjectId) -> bool {
-        if self.tracked.sliver_viewports.is_empty() && self.paragraphs_with_omitted_children.is_empty() {
-            return false;
-        }
+    fn paint_path_contains(
+        &self,
+        mut render: RenderObjectId,
+        check: impl Fn(RenderObjectId, &RenderNode, RenderObjectId) -> bool,
+    ) -> bool {
         while !self.view_space_overlay_roots.contains(&render) {
             let child = self.render_live(render, "paint transform child");
             let Some(parent) = child.parent else {
                 break;
             };
-            if self.child_has_zero_paint_transform(render, child, parent) {
+            if check(render, child, parent) {
                 return true;
             }
             render = parent;
         }
         false
+    }
+
+    fn paint_path_is_zero(&self, render: RenderObjectId) -> bool {
+        (!self.tracked.sliver_viewports.is_empty()
+            || !self.paragraphs_with_omitted_children.is_empty())
+            && self.paint_path_contains(render, |child, node, parent| {
+                self.child_has_zero_paint_transform(child, node, parent)
+            })
+    }
+
+    pub(super) fn paint_path_has_omitted_inline_child(&self, render: RenderObjectId) -> bool {
+        !self.paragraphs_with_omitted_children.is_empty()
+            && self.paint_path_contains(render, |child, _, parent| {
+                self.inline_child_has_no_paint_placement(child, parent)
+            })
     }
 
     /// Full paint placement of a render relative to its owning view. Walk

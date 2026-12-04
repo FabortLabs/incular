@@ -3294,11 +3294,15 @@ impl WidgetTree {
         render.constraints.map(|_| render.size)
     }
 
-    /// Current world-space bounds for a mounted element. This is useful for
-    /// platform-neutral tooling and tests; it never exposes a render ID.
+    /// Current world-space bounds for a mounted element. Unplaced inline
+    /// widgets retain their layout size but do not have a world-space box.
+    /// This is useful for platform-neutral tooling and tests.
     #[must_use]
     pub fn element_bounds(&self, id: ElementId) -> Option<Rect> {
         let render = self.render_id(id)?;
+        if self.paint_path_has_omitted_inline_child(render) {
+            return None;
+        }
         let size = self.renders.get(render.0)?.size;
         if self.has_projective_paint_ancestor(render, true) {
             let matrix = self.render_world_paint_matrix_with_wheel_projection(render, true);

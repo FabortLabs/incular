@@ -67,3 +67,12 @@ authored probe adds no upstream registration credit.
 
 The pinned probe and 64 focused native text, sliver, editor-overlay
 and performance checks passed. No workspace-wide test was run.
+
+The world-space rectangle query previously still fabricated a
+20 × 40 box at (0,0) for a hidden descendant. The extended pinned
+probe verifies that Flutter cannot project a finite rectangle until
+the same inline child fits. Incular now returns no world-space box
+for that subtree while preserving its measured 20 × 40 layout size.
+Widening restores the bounds at the paint origin; narrowing removes
+only the world-space box again. The pinned probe and 65 focused
+native checks passed, including inspector and sliver controls.
