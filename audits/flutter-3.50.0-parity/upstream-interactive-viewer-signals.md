@@ -147,8 +147,33 @@ where the 100px/s fling stops (:1492). For a 3000px/s trackpad fling,
 the zoom matches 1.6487213 on release, 1.7966838 at 80ms, and
 1.998451 when settled, unchanged ten seconds later (:1700).
 
-:1739 is partial. Flutter counts the CurvedAnimation allocation
-events. Incular reuses one retained controller across ten flings and
-quiesces afterward, verified by controller identity and retained
-ticker count; the Rust test does not directly count private callback
-registrations.
+:1739 now pairs on its measured allocation lifetime contract. The
+unchanged Flutter original counts CurvedAnimation events during ten
+3000 px/s touch flings. Incular's native observer sees one controller
+allocated at mount, no further controller allocations during ten
+flings (including a live configuration update), and exactly one
+disposal when the mounted view is removed during another fling. The
+controller identity and its single mounted ticker stay fixed until
+then. The native curve is a value evaluated by that controller, not a
+separately allocated CurvedAnimation object.
+
+### Preserve zoom and inertia when a viewer rebuilds
+
+Two authored pinned probes passed. A 200 × 200 viewer zooms its internally
+owned viewport to about 121.30613 × 121.30613 in scene coordinates. Changing
+only `panEnabled` leaves that zoom and focal point unchanged. A separate
+viewer starts a 3000 px/s touch fling, changes only its wheel `scaleFactor`,
+and keeps moving in the same direction after the rebuild without a second
+gesture. It settles and stays still ten seconds later.
+
+Incular's pre-fix tests reproduced both failures: the first viewport jumped
+back to 200 × 200 and the second stopped at release. The viewer now owns its
+transform, gesture state and inertia at the mounted element rather than
+allocating them every time a descriptor is converted. A controller change
+still detaches the old dependency, and normal transform ticks rebuild only
+the viewer content, not the gesture detector. The same mounted inertia
+controller is disposed on removal, even if an inspector holds a clone.
+
+All 40 focused native tests passed, including exact in-flight clock checks,
+viewport resize, controller replacement, gesture defaults and disposal.
+The two authored rebuild cases are separate from the upstream denominator.

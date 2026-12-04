@@ -2,7 +2,11 @@
 //! scales its child with gestures, keeps the viewport within a boundary
 //! around the child, and continues pans and scales with friction.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use incular_animation::AnimationController;
 use incular_config::{Alignment, Axis, Clip, EdgeInsets};
@@ -10,6 +14,7 @@ use incular_core::{Offset, Rect, Size, Transform as CoreTransform};
 use incular_gestures::constants::MIN_FLING_VELOCITY;
 
 use crate::gestures::{ScaleEndDetails, ScaleStartDetails, ScaleUpdateDetails, Velocity};
+use crate::tree::RetainedState;
 use crate::{
     BuildContext, ClipRect, GestureDetector, HitTestBehavior, LayoutBuilder, Listener, OverflowBox,
     RawPointerEvent, Transform, Widget,
@@ -568,22 +573,67 @@ enum Inertia {
 
 /// `_InteractiveViewerState`.
 struct ViewerState {
-    config: InteractiveViewer,
-    transformer: TransformationController,
+    config: RefCell<Rc<InteractiveViewer>>,
+    transformer: RefCell<TransformationController>,
     child_size: Cell<Size>,
     viewport: Cell<Size>,
     gesture_type: Cell<Option<GestureType>>,
     current_axis: Cell<Option<Axis>>,
     reference_focal_point: Cell<Option<Offset>>,
     scale_start: Cell<Option<f32>>,
+    last_focal_point: Cell<Offset>,
     inertia_controller: AnimationController,
     inertia: Cell<Option<Inertia>>,
+    inertia_listener_installed: Cell<bool>,
+}
+
+impl RetainedState for ViewerState {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.inertia.set(None);
+        let _ = self.inertia_controller.try_dispose();
+    }
+
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
 }
 
 impl ViewerState {
+    fn new(config: Rc<InteractiveViewer>) -> Self {
+        let transformer = config.controller.clone().unwrap_or_default();
+        Self {
+            config: RefCell::new(config),
+            transformer: RefCell::new(transformer),
+            child_size: Cell::new(Size::ZERO),
+            viewport: Cell::new(Size::ZERO),
+            gesture_type: Cell::new(None),
+            current_axis: Cell::new(None),
+            reference_focal_point: Cell::new(None),
+            scale_start: Cell::new(None),
+            last_focal_point: Cell::new(Offset::ZERO),
+            inertia_controller: AnimationController::new(Duration::ZERO),
+            inertia: Cell::new(None),
+            inertia_listener_installed: Cell::new(false),
+        }
+    }
+
+    fn update_configuration(&self, next: Rc<InteractiveViewer>) {
+        let mut configuration = self.config.borrow_mut();
+        if Rc::ptr_eq(&configuration, &next) {
+            return;
+        }
+        // A reconfiguration keeps the owned controller unless switching
+        // between external controllers, or between external and internal.
+        if configuration.controller != next.controller {
+            self.transformer
+                .replace(next.controller.clone().unwrap_or_default());
+        }
+        *configuration = next;
+    }
+
     fn boundary_rect(&self) -> Option<Rect> {
         let size = self.child_size.get();
-        let margin = self.config.boundary_margin;
+        let margin = self.config.borrow().boundary_margin;
         // Infinity means no boundary, not a real Size with infinite
         // dimensions. The unbounded path must skip geometry entirely.
         let extent = Size::maybe_new(
@@ -601,15 +651,16 @@ impl ViewerState {
     }
 
     fn matrix(&self) -> Matrix {
-        Matrix::of(self.transformer.value.get())
+        Matrix::of(self.transformer.borrow().value.get())
     }
 
     fn set_matrix(&self, matrix: Matrix) {
-        self.transformer.set_value(matrix.transform());
+        let transformer = self.transformer.borrow().clone();
+        transformer.set_value(matrix.transform());
     }
 
     fn to_scene(&self, point: Offset) -> Offset {
-        self.transformer.to_scene(point)
+        self.transformer.borrow().to_scene(point)
     }
 
     /// `_matrixTranslate`.
@@ -617,7 +668,7 @@ impl ViewerState {
         if translation == Offset::ZERO {
             return matrix;
         }
-        let aligned = match (self.current_axis.get(), self.config.pan_axis) {
+        let aligned = match (self.current_axis.get(), self.config.borrow().pan_axis) {
             (None, _) | (Some(_), PanAxis::Free) => translation,
             (Some(_), PanAxis::Horizontal) | (Some(Axis::Horizontal), PanAxis::Aligned) => {
                 Offset::new(translation.x, 0.0)
@@ -677,7 +728,8 @@ impl ViewerState {
             (viewport.width / boundary.size.width).max(viewport.height / boundary.size.height)
         });
         let total = (current * scale).max(boundary_minimum);
-        let clamped_total = total.clamp(self.config.min_scale, self.config.max_scale);
+        let config = self.config.borrow();
+        let clamped_total = total.clamp(config.min_scale, config.max_scale);
         Matrix {
             scale: matrix.scale * (clamped_total / current),
             ..matrix
@@ -686,14 +738,14 @@ impl ViewerState {
 
     fn gesture_is_supported(&self, gesture: Option<GestureType>) -> bool {
         match gesture {
-            Some(GestureType::Scale) => self.config.scale_enabled,
-            Some(GestureType::Pan) | None => self.config.pan_enabled,
+            Some(GestureType::Scale) => self.config.borrow().scale_enabled,
+            Some(GestureType::Pan) | None => self.config.borrow().pan_enabled,
         }
     }
 
     /// `_getGestureType` without rotation.
     fn gesture_type_of(&self, details: &ScaleUpdateDetails) -> GestureType {
-        let scale = if self.config.scale_enabled {
+        let scale = if self.config.borrow().scale_enabled {
             details.scale
         } else {
             1.0
@@ -715,7 +767,9 @@ impl ViewerState {
 
     /// `_onScaleStart`.
     fn scale_start(&self, details: ScaleStartDetails) {
-        if let Some(callback) = &self.config.on_interaction_start {
+        self.last_focal_point.set(details.local_focal_point);
+        let callback = self.config.borrow().on_interaction_start.clone();
+        if let Some(callback) = callback {
             callback(details);
         }
         self.stop_inertia();
@@ -728,6 +782,7 @@ impl ViewerState {
 
     /// `_onScaleUpdate` without rotation.
     fn scale_update(&self, details: ScaleUpdateDetails) {
+        self.last_focal_point.set(details.local_focal_point);
         let scale = self.matrix().scale;
         let focal_point_scene = self.to_scene(details.local_focal_point);
         let gesture = match self.gesture_type.get() {
@@ -774,14 +829,16 @@ impl ViewerState {
     }
 
     fn notify_update(&self, details: ScaleUpdateDetails) {
-        if let Some(callback) = &self.config.on_interaction_update {
+        let callback = self.config.borrow().on_interaction_update.clone();
+        if let Some(callback) = callback {
             callback(details);
         }
     }
 
     /// `_onScaleEnd`.
-    fn scale_end(&self, details: ScaleEndDetails, last_focal_point: Offset) {
-        if let Some(callback) = &self.config.on_interaction_end {
+    fn scale_end(&self, details: ScaleEndDetails) {
+        let callback = self.config.borrow().on_interaction_end.clone();
+        if let Some(callback) = callback {
             callback(details);
         }
         self.scale_start.set(None);
@@ -791,7 +848,7 @@ impl ViewerState {
             self.current_axis.set(None);
             return;
         }
-        let drag = self.config.interaction_end_friction_coefficient;
+        let drag = self.config.borrow().interaction_end_friction_coefficient;
         match self.gesture_type.get() {
             Some(GestureType::Pan) => {
                 let velocity = details.velocity.pixels_per_second;
@@ -822,7 +879,7 @@ impl ViewerState {
                 let scale = self.matrix().scale;
                 let duration = final_time(details.scale_velocity.abs(), drag, 0.1);
                 let to = friction_x(
-                    drag * self.config.scale_factor,
+                    drag * self.config.borrow().scale_factor,
                     scale,
                     details.scale_velocity / 10.0,
                     duration,
@@ -831,7 +888,7 @@ impl ViewerState {
                     Inertia::Scale {
                         from: scale,
                         to,
-                        focal_point: last_focal_point,
+                        focal_point: self.last_focal_point.get(),
                     },
                     duration,
                 );
@@ -845,12 +902,13 @@ impl ViewerState {
     fn pointer_signal(&self, event: RawPointerEvent) {
         let trackpad_pan = event.scale_signal.is_none()
             && event.kind == incular_gestures::PointerDeviceKind::Trackpad
-            && !self.config.trackpad_scroll_causes_scale;
+            && !self.config.borrow().trackpad_scroll_causes_scale;
         if event.scale_signal.is_none() && !trackpad_pan && event.scroll_delta.y == 0.0 {
             return;
         }
         let (global, local) = (event.position, event.local_position);
-        if let Some(callback) = &self.config.on_interaction_start {
+        let callback = self.config.borrow().on_interaction_start.clone();
+        if let Some(callback) = callback {
             callback(ScaleStartDetails {
                 focal_point: global,
                 local_focal_point: local,
@@ -883,9 +941,9 @@ impl ViewerState {
             update.local_focal_point = local - if supported { delta } else { event.scroll_delta };
             update.focal_point_delta = Offset::ZERO - delta;
         } else {
-            update.scale = event
-                .scale_signal
-                .unwrap_or_else(|| (-event.scroll_delta.y / self.config.scale_factor).exp());
+            update.scale = event.scale_signal.unwrap_or_else(|| {
+                (-event.scroll_delta.y / self.config.borrow().scale_factor).exp()
+            });
             if self.gesture_is_supported(Some(GestureType::Scale)) {
                 let focal_point_scene = self.to_scene(local);
                 self.set_matrix(self.matrix_scale(self.matrix(), update.scale));
@@ -894,7 +952,8 @@ impl ViewerState {
             }
         }
         self.notify_update(update);
-        if let Some(callback) = &self.config.on_interaction_end {
+        let callback = self.config.borrow().on_interaction_end.clone();
+        if let Some(callback) = callback {
             callback(ScaleEndDetails {
                 velocity: Velocity::ZERO,
                 scale_velocity: 0.0,
@@ -958,11 +1017,12 @@ impl ViewerState {
         let transform = Transform::new(matrix, observed);
         // Keep the policy until layout resolves it against the current
         // child size, including the very first frame and later resizes.
-        let transformed: Widget = match self.config.alignment {
+        let config = self.config.borrow();
+        let transformed: Widget = match config.alignment {
             None => transform.into(),
             Some(alignment) => transform.alignment(alignment).into(),
         };
-        let content: Widget = if self.config.constrained {
+        let content: Widget = if config.constrained {
             transformed
         } else {
             OverflowBox::builder()
@@ -977,41 +1037,34 @@ impl ViewerState {
                 .into()
         };
         ClipRect::new(content)
-            .clip_behavior(self.config.clip_behavior)
+            .clip_behavior(config.clip_behavior)
             .into()
     }
 }
 
-impl From<InteractiveViewer> for Widget {
-    fn from(value: InteractiveViewer) -> Self {
-        let transformer = value.controller.clone().unwrap_or_default();
-        let inertia_controller = AnimationController::new(Duration::ZERO);
-        let state = Rc::new(ViewerState {
-            config: value,
-            transformer: transformer.clone(),
-            child_size: Cell::new(Size::ZERO),
-            viewport: Cell::new(Size::ZERO),
-            gesture_type: Cell::new(None),
-            current_axis: Cell::new(None),
-            reference_focal_point: Cell::new(None),
-            scale_start: Cell::new(None),
-            inertia_controller: inertia_controller.clone(),
-            inertia: Cell::new(None),
-        });
-        inertia_controller.add_listener({
-            let weak = Rc::downgrade(&state);
-            move |value| {
-                if let Some(state) = weak.upgrade() {
-                    state.inertia_tick(value);
+impl ViewerState {
+    fn build(self: &Rc<Self>, config: &Rc<InteractiveViewer>) -> Widget {
+        self.update_configuration(config.clone());
+        if !self.inertia_listener_installed.replace(true) {
+            self.inertia_controller.add_listener({
+                let weak = Rc::downgrade(self);
+                move |value| {
+                    if let Some(state) = weak.upgrade() {
+                        state.inertia_tick(value);
+                    }
                 }
-            }
-        });
-        // `_InteractiveViewerBuilt`.
+            });
+        }
+
+        // Only the viewer content subscribes to transform updates. Keep the
+        // gesture detector and its callbacks stable on each inertia tick.
         let built = Widget::stateful_builder(Rc::new(Cell::new(0)), {
-            let state = state.clone();
+            let state = self.clone();
+            let config = config.clone();
+            let transformer = state.transformer.borrow().clone();
             move |_| {
-                let matrix = state.transformer.value();
-                match &state.config.child {
+                let matrix = transformer.value();
+                match &config.child {
                     ViewerChild::Fixed(child) => state.build_viewer_content(matrix, child.clone()),
                     ViewerChild::Builder(builder) => {
                         let builder = builder.clone();
@@ -1037,33 +1090,43 @@ impl From<InteractiveViewer> for Widget {
                 }
             }
         });
-        let last_focal_point = Rc::new(Cell::new(Offset::ZERO));
-        let detector = GestureDetector::new(Widget::animation_ticker(inertia_controller, built))
-            .behavior(HitTestBehavior::Opaque)
-            .trackpad_scroll_causes_scale(state.config.trackpad_scroll_causes_scale)
-            .trackpad_scroll_to_scale_factor(Offset::new(0., -1. / state.config.scale_factor))
-            .on_scale_start({
-                let state = state.clone();
-                move |details| state.scale_start(details)
-            })
-            .on_scale_update({
-                let state = state.clone();
-                let last_focal_point = last_focal_point.clone();
-                move |details| {
-                    last_focal_point.set(details.local_focal_point);
-                    state.scale_update(details);
-                }
-            })
-            .on_scale_end({
-                let state = state.clone();
-                move |details| state.scale_end(details, last_focal_point.get())
-            });
-        let signal_state = state.clone();
+        let detector = GestureDetector::new(Widget::animation_ticker(
+            self.inertia_controller.clone(),
+            built,
+        ))
+        .behavior(HitTestBehavior::Opaque)
+        .trackpad_scroll_causes_scale(config.trackpad_scroll_causes_scale)
+        .trackpad_scroll_to_scale_factor(Offset::new(0., -1. / config.scale_factor))
+        .on_scale_start({
+            let state = self.clone();
+            move |details| state.scale_start(details)
+        })
+        .on_scale_update({
+            let state = self.clone();
+            move |details| state.scale_update(details)
+        })
+        .on_scale_end({
+            let state = self.clone();
+            move |details| state.scale_end(details)
+        });
+        let size_state = self.clone();
+        let signal_state = self.clone();
         Listener::new(Widget::size_observer(
-            move |size| state.viewport.set(size),
+            move |size| size_state.viewport.set(size),
             Widget::from(detector),
         ))
         .on_pointer_signal(move |event| signal_state.pointer_signal(event))
         .into()
+    }
+}
+
+impl From<InteractiveViewer> for Widget {
+    fn from(value: InteractiveViewer) -> Self {
+        let config = Rc::new(value);
+        let initial = config.clone();
+        Widget::mount_scoped_builder(
+            move |_| ViewerState::new(initial.clone()),
+            move |state, _context| state.build(&config),
+        )
     }
 }
