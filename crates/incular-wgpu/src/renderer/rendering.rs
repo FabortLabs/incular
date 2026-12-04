@@ -161,6 +161,14 @@ impl WgpuRenderer {
         }
     }
 
+    fn filtered_path_pipeline_for(&self, filter: &SourcePaintFilter) -> &DeferredPipeline {
+        if filter.erase_destination {
+            &self.erase_path_pipeline
+        } else {
+            &self.filtered_path_pipeline
+        }
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "encode_batches takes the full frame target and batch state; bundling them would add a per-frame struct without simplifying callers"
@@ -201,7 +209,11 @@ impl WgpuRenderer {
                     &self.rounded_rect_pipeline
                 }
                 DrawBatch::Path { instance, filter, .. } => {
-                    if filter.is_some() { &self.filtered_path_pipeline } else { self.path_pipeline_for(instance) }
+                    if let Some(filter) = filter {
+                        self.filtered_path_pipeline_for(filter)
+                    } else {
+                        self.path_pipeline_for(instance)
+                    }
                 }
                 DrawBatch::StencilRRect {
                     increment: true, ..
@@ -500,7 +512,7 @@ impl WgpuRenderer {
                         continue;
                     };
                     if let Some(filter) = filter {
-                        pass.set_pipeline(self.filtered_path_pipeline.get_for(stenciled)?);
+                        pass.set_pipeline(self.filtered_path_pipeline_for(filter).get_for(stenciled)?);
                         pass.set_bind_group(0, &filter.binding, &[]);
                     } else {
                         pass.set_pipeline(self.path_pipeline_for(instance).get_for(stenciled)?);

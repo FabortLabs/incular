@@ -496,6 +496,7 @@ impl WgpuRenderer {
                     filter,
                     fill_rule,
                     stroke,
+                    erase_destination,
                 } => {
                     let placement = PathPlacement { transform, scale };
                     let kind = match stroke {
@@ -504,7 +505,7 @@ impl WgpuRenderer {
                     };
                     if let Some(kind) = kind {
                         self.append_filtered_path(
-                            batches, clip, path, kind, brush, placement, **filter,
+                            batches, clip, path, kind, brush, placement, **filter, *erase_destination,
                         );
                     }
                 }

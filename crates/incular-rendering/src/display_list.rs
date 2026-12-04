@@ -144,6 +144,8 @@ pub enum PaintCommand {
         filter: Arc<ColorFilter>,
         fill_rule: FillRule,
         stroke: Option<Stroke>,
+        /// Use the covered source alpha to erase existing destination pixels.
+        erase_destination: bool,
     },
     /// Source is image pixels; destination is local logical geometry.
     Image {
@@ -437,6 +439,7 @@ impl PaintCommand {
                     filter: fa,
                     fill_rule: ra,
                     stroke: sa,
+                    erase_destination: ea,
                 },
                 Self::FilteredPath {
                     path: b,
@@ -444,8 +447,9 @@ impl PaintCommand {
                     filter: fb,
                     fill_rule: rb,
                     stroke: sb,
+                    erase_destination: eb,
                 },
-            ) => fa == fb && ra == rb && sa == sb && ba == bb && shared(a, b),
+            ) => fa == fb && ra == rb && sa == sb && ea == eb && ba == bb && shared(a, b),
             (
                 Self::PushClipPath {
                     path: a,
@@ -975,6 +979,22 @@ fn canvas_shader_filter(paint: &Paint) -> Option<ColorFilter> {
     }
 }
 
+struct CanvasPathEffect {
+    filter: Arc<ColorFilter>,
+    erase_destination: bool,
+}
+
+fn canvas_path_effect(paint: &Paint) -> Option<CanvasPathEffect> {
+    let erase_destination = paint.blend_mode_value() == BlendMode::DstOut;
+    let filter = canvas_shader_filter(paint)
+        .or_else(|| erase_destination.then(ColorFilter::identity))?;
+    Some(CanvasPathEffect { filter: Arc::new(filter), erase_destination })
+}
+
+fn canvas_needs_path_effect(paint: &Paint) -> bool {
+    paint.blend_mode_value() == BlendMode::DstOut || canvas_shader_filter(paint).is_some()
+}
+
 fn canvas_brush_in_rect(mut brush: Brush, origin: Offset) -> Brush {
     // Canvas shader positions are expressed in the canvas's local space.
     // The analytic rectangle primitive instead samples relative to its box.
@@ -1037,16 +1057,17 @@ impl Canvas {
     }
     /// Lowers a [`Paint`] to the existing renderer-neutral path command.
     ///
-    /// Color filtering happens before geometric coverage. Nondefault
-    /// destination blend modes are not lowered here.
+    /// Color filtering happens before geometric coverage. Destination-out
+    /// blends use the covered alpha to erase only the path's pixels.
     pub fn draw_path(&mut self, path: Arc<Path>, paint: &Paint, fill_rule: FillRule) {
-        if let Some(filter) = canvas_shader_filter(paint) {
+        if let Some(effect) = canvas_path_effect(paint) {
             self.list.push(PaintCommand::FilteredPath {
                 path,
-                brush: paint.brush_value().clone(),
-                filter: Arc::new(filter),
+                brush: canvas_paint_brush(paint).into_owned(),
+                filter: effect.filter,
                 fill_rule,
                 stroke: (paint.style_value() == PaintStyle::Stroke).then(|| paint.stroke_value()),
+                erase_destination: effect.erase_destination,
             });
             return;
         }
@@ -1064,7 +1085,7 @@ impl Canvas {
     /// Draws one segment. A line always uses the paint's stroke settings,
     /// regardless of its shape style.
     pub fn draw_line(&mut self, start: Offset, end: Offset, paint: &Paint) {
-        let filter = canvas_shader_filter(paint).map(Arc::new);
+        let filter = canvas_path_effect(paint);
         self.draw_segment(
             start,
             end,
@@ -1078,7 +1099,7 @@ impl Canvas {
     /// butt and square caps make square marks, as do zero-width strokes.
     pub fn draw_points(&mut self, mode: PointMode, points: &[Offset], paint: &Paint) {
         let brush = canvas_paint_brush(paint);
-        let filter = canvas_shader_filter(paint).map(Arc::new);
+        let filter = canvas_path_effect(paint);
         let mut stroke = paint.stroke_value();
         match mode {
             PointMode::Points => {
@@ -1108,13 +1129,13 @@ impl Canvas {
         end: Offset,
         brush: &Brush,
         mut stroke: Stroke,
-        filter: Option<&Arc<ColorFilter>>,
+        effect: Option<&CanvasPathEffect>,
     ) {
         // Hairline line and polygon modes use butt behavior, unlike hairline stamps.
         if stroke.width == 0. {
             stroke.cap = LineCap::Butt;
         }
-        self.record_segment(start, end, brush, stroke, filter);
+        self.record_segment(start, end, brush, stroke, effect);
     }
 
     fn record_segment(
@@ -1123,7 +1144,7 @@ impl Canvas {
         end: Offset,
         brush: &Brush,
         stroke: Stroke,
-        filter: Option<&Arc<ColorFilter>>,
+        effect: Option<&CanvasPathEffect>,
     ) {
         if start == end && stroke.cap == LineCap::Butt
             || ![start.x, start.y, end.x, end.y]
@@ -1135,13 +1156,14 @@ impl Canvas {
         let mut path = Path::builder();
         path.move_to(start).line_to(end);
         let path = Arc::new(path.build());
-        if let Some(filter) = filter {
+        if let Some(effect) = effect {
             self.list.push(PaintCommand::FilteredPath {
                 path,
                 brush: brush.clone(),
-                filter: Arc::clone(filter),
+                filter: Arc::clone(&effect.filter),
                 fill_rule: FillRule::NonZero,
                 stroke: Some(stroke),
+                erase_destination: effect.erase_destination,
             });
         } else {
             self.stroke_path(path, brush.clone(), stroke);
@@ -1157,7 +1179,7 @@ impl Canvas {
         if self.draw_collapsed_outline(rect, paint) {
             return;
         }
-        if paint.style_value() == PaintStyle::Fill && canvas_shader_filter(paint).is_none() {
+        if paint.style_value() == PaintStyle::Fill && !canvas_needs_path_effect(paint) {
             let brush = canvas_paint_brush(paint);
             if let Brush::Solid(color) = brush.as_ref() {
                 self.rect(rect, *color);
@@ -1189,7 +1211,7 @@ impl Canvas {
                     cap: LineCap::Butt,
                     ..paint.stroke_value()
                 },
-                canvas_shader_filter(paint).map(Arc::new).as_ref(),
+                canvas_path_effect(paint).as_ref(),
             );
         }
         true
@@ -1199,7 +1221,7 @@ impl Canvas {
     pub fn draw_rrect(&mut self, rounded: RRect, paint: &Paint) {
         if rounded.radii.is_zero() {
             self.draw_rect(rounded.rect, paint);
-        } else if paint.style_value() == PaintStyle::Fill && canvas_shader_filter(paint).is_none() {
+        } else if paint.style_value() == PaintStyle::Fill && !canvas_needs_path_effect(paint) {
             self.rrect(
                 rounded,
                 canvas_brush_in_rect(canvas_paint_brush(paint).into_owned(), rounded.rect.origin),

@@ -82,6 +82,7 @@ impl WgpuRenderer {
         brush: &Brush,
         placement: PathPlacement,
         filter: ColorFilter,
+        erase_destination: bool,
     ) {
         if clip == ClipState::Empty || !path_visible(path, kind, placement, clip) {
             return;
@@ -97,9 +98,7 @@ impl WgpuRenderer {
         if !self.ensure_path_mesh(key, path) {
             return;
         }
-        let Some(gradient) = self.ensure_gradient(brush) else {
-            return;
-        };
+        let gradient = self.ensure_gradient(brush);
         let ([stage, mode], color) = filter.stage().encoded();
         let params = GpuColorMatrixParams {
             matrix: filter.to_matrix(),
@@ -107,34 +106,33 @@ impl WgpuRenderer {
             color,
         };
         let source_filter = if let Some(DrawBatch::Path {
-            gradient: Some(previous_gradient),
+            gradient: previous_gradient,
             filter: Some(previous_filter),
             ..
         }) = batches.last()
             && *previous_gradient == gradient
             && previous_filter.params == params
+            && previous_filter.erase_destination == erase_destination
         {
             previous_filter.clone()
         } else {
-            let key = GradientResourceKey {
-                gradient,
-                format: self.window_gpu.config.format,
+            let texture = if let Some(gradient) = gradient {
+                let key = GradientResourceKey { gradient, format: self.window_gpu.config.format };
+                let Some(entry) = self.gradient_cache.get(&key) else {
+                    return;
+                };
+                &entry.resource.resource._texture
+            } else {
+                &self.solid_gradient._texture
             };
-            let Some(entry) = self.gradient_cache.get(&key) else {
-                return;
-            };
-            let view = entry
-                .resource
-                .resource
-                ._texture
-                .create_view(&wgpu::TextureViewDescriptor::default());
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let binding = self.source_filter_bind_group(&view, &self.gradient_sampler, params);
-            std::sync::Arc::new(SourcePaintFilter { params, binding })
+            std::sync::Arc::new(SourcePaintFilter { params, binding, erase_destination })
         };
         batches.push(DrawBatch::Path {
             clip,
             key,
-            gradient: Some(gradient),
+            gradient,
             filter: Some(source_filter),
             instance: path_instance(
                 brush,
