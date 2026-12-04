@@ -54,3 +54,12 @@ The native route now keeps that pending ancestor, drops the expired
 axis's callbacks and release path, and never enrols a new viewport
 mid-contact. All four pinned authored cases and 81 focused native
 checks passed.
+
+The corresponding `scroll_same_axis_extent_membership_test.dart`
+keeps two initially eligible vertical positions under one pointer.
+When the inner range disappears before acceptance, Flutter and the
+native counterpart both keep the outer pending route. The next
+32-pixel move advances only that retained ancestor, without requiring
+another pointer down. The previous native route stopped both axes'
+motion in this case. Neither promotion reopens a drag after a winner
+was established. The pinned probe and 59 focused native checks passed.

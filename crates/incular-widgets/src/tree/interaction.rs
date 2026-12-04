@@ -1020,41 +1020,164 @@ impl WidgetTree {
     /// a press that has not yet resolved can still complete as a tap on a
     /// retained child. Once scrolling won, never revive the losing tap.
     pub(super) fn retire_scroll_contact_for_extent(&mut self, key: GestureArenaKey) {
-        let Some(member) = self.input.scroll_brackets.get(&key).map(|bracket| bracket.member) else {
+        let Some(member) = self
+            .input
+            .scroll_brackets
+            .get(&key)
+            .map(|bracket| bracket.member)
+        else {
             return;
         };
         if self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Accepted) {
             self.cancel_gesture_stream(key, true);
             return;
         }
+        if self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Pending)
+            && self.promote_pending_scroll_ancestor(key, member)
+        {
+            return;
+        }
+        self.finish_scroll_bracket(key);
+        self.input.gesture_arena.reject(key, member);
+        if let Some(active) = self.input.active_gestures.get_mut(&key) {
+            active
+                .members
+                .retain(|candidate| candidate.member != member);
+        }
+    }
+
+    fn promote_pending_scroll_ancestor(
+        &mut self,
+        key: GestureArenaKey,
+        member: GestureArenaMember,
+    ) -> bool {
+        let same_axis = self.input.scroll_brackets.get(&key).and_then(|bracket| {
+            bracket.outer.iter().position(|link| {
+                link.axis == bracket.axis
+                    && self.viewport_scroll_attachment_is_live(
+                        link.element,
+                        &link.controller,
+                        link.attachment,
+                    )
+                    && link.controller.accepts_viewport_drag()
+            })
+        });
+        if let Some(index) = same_axis {
+            let bracket = self
+                .input
+                .scroll_brackets
+                .get_mut(&key)
+                .expect("pending bracket");
+            let link = bracket
+                .outer
+                .drain(..=index)
+                .next_back()
+                .expect("captured ancestor");
+            let driver = ScrollDragDriver::new(&link.controller);
+            let (mut callbacks, release) = Self::scroll_drag_callbacks(
+                driver.clone(),
+                link.axis,
+                link.reverse,
+                link.physics,
+                Rc::new(Cell::new(None)),
+            );
+            // The press could also have registered a perpendicular
+            // contender. Keep it independent of the new same-axis owner.
+            if let Some(cross) = bracket.cross.as_mut() {
+                let reverse = cross
+                    .controller
+                    .viewport_axis_context()
+                    .is_some_and(|(_, reverse)| reverse);
+                let (other, release) = Self::scroll_drag_callbacks(
+                    cross.drag_driver.clone(),
+                    cross.axis,
+                    reverse,
+                    cross.physics,
+                    Rc::new(Cell::new(None)),
+                );
+                cross.release = release;
+                match cross.axis {
+                    Axis::Horizontal => {
+                        callbacks.on_horizontal_drag_start = other.on_horizontal_drag_start;
+                        callbacks.on_horizontal_drag_update = other.on_horizontal_drag_update;
+                        callbacks.on_horizontal_drag_end = other.on_horizontal_drag_end;
+                    }
+                    Axis::Vertical => {
+                        callbacks.on_vertical_drag_start = other.on_vertical_drag_start;
+                        callbacks.on_vertical_drag_update = other.on_vertical_drag_update;
+                        callbacks.on_vertical_drag_end = other.on_vertical_drag_end;
+                    }
+                }
+            }
+            bracket.controller = link.controller;
+            bracket.attachment = link.attachment;
+            bracket.physics = link.physics;
+            bracket.release = release;
+            bracket.drag_driver = driver;
+            self.retarget_pending_scroll_recognizer(
+                key,
+                member,
+                link.element,
+                link.physics,
+                callbacks,
+            );
+            return true;
+        }
         // An orthogonal ancestor was a separate contender at press time.
         // Keep its pending route, but withdraw the old axis immediately:
         // motion on the retired axis must not win this combined member.
-        if self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Pending)
-            && let Some(cross) = self.input.scroll_brackets.get(&key).and_then(|bracket| bracket.cross.as_deref())
-            && self.viewport_scroll_attachment_is_live(cross.element, &cross.controller, cross.attachment)
+        if let Some(cross) = self
+            .input
+            .scroll_brackets
+            .get(&key)
+            .and_then(|bracket| bracket.cross.as_deref())
+            && self.viewport_scroll_attachment_is_live(
+                cross.element,
+                &cross.controller,
+                cross.attachment,
+            )
             && cross.controller.accepts_viewport_drag()
         {
             let (element, axis, physics) = (cross.element, cross.axis, cross.physics);
-            let reverse = cross.controller.viewport_axis_context().is_some_and(|(_, reverse)| reverse);
-            let (mut callbacks, release) = Self::scroll_drag_callbacks(
+            let reverse = cross
+                .controller
+                .viewport_axis_context()
+                .is_some_and(|(_, reverse)| reverse);
+            let (callbacks, release) = Self::scroll_drag_callbacks(
                 cross.drag_driver.clone(),
                 axis,
                 reverse,
                 physics,
                 Rc::new(Cell::new(None)),
             );
-            callbacks.drag_start_behavior = self.viewport_drag_start_behavior(element);
             let adopted = self.adopt_cross_scroll(key, member, axis);
             debug_assert!(adopted);
             if let Some(bracket) = self.input.scroll_brackets.get_mut(&key) {
                 bracket.release = release;
             }
-            if let Some(active) = self.input.active_gestures.get_mut(&key) {
-                if let Some(recognizer) = active.members.iter_mut()
-                    .find(|candidate| candidate.member == member)
-                    .and_then(|candidate| candidate.recognizer.as_mut())
-                {
+            self.retarget_pending_scroll_recognizer(key, member, element, physics, callbacks);
+            return true;
+        }
+        false
+    }
+
+    fn retarget_pending_scroll_recognizer(
+        &mut self,
+        key: GestureArenaKey,
+        member: GestureArenaMember,
+        element: ElementId,
+        physics: ScrollPhysics,
+        mut callbacks: GestureCallbacks,
+    ) {
+        callbacks.drag_start_behavior = self.viewport_drag_start_behavior(element);
+        if let Some(active) = self.input.active_gestures.get_mut(&key) {
+            if let Some(candidate) = active
+                .members
+                .iter_mut()
+                .find(|candidate| candidate.member == member)
+            {
+                candidate.element = element;
+                if let Some(recognizer) = candidate.recognizer.as_mut() {
                     recognizer.set_callbacks(callbacks);
                     recognizer.set_fling_limits(FlingLimits {
                         min_velocity: Some(physics.min_fling_velocity()),
@@ -1062,17 +1185,11 @@ impl WidgetTree {
                         min_distance: Some(physics.min_fling_distance()),
                     });
                 }
-                if active.members.len() == 1 {
-                    active.element = element;
-                    self.input.pointer_captures.insert(key, element);
-                }
             }
-            return;
-        }
-        self.finish_scroll_bracket(key);
-        self.input.gesture_arena.reject(key, member);
-        if let Some(active) = self.input.active_gestures.get_mut(&key) {
-            active.members.retain(|candidate| candidate.member != member);
+            if active.members.len() == 1 {
+                active.element = element;
+                self.input.pointer_captures.insert(key, element);
+            }
         }
     }
 

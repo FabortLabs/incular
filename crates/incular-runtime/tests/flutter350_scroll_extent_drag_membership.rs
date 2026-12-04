@@ -164,11 +164,11 @@ fn shrinking_the_list_does_not_cancel_a_retained_rows_pending_tap() {
     assert_eq!(controller.offset(), 0.);
 }
 
-#[test]
-fn a_pending_perpendicular_ancestor_keeps_its_route_when_the_inner_range_disappears() {
+fn exercise_nested_ancestor(axis: incular_config::Axis) {
     use incular_config::{Alignment, Axis, TextDirection};
     use incular_widgets::{Align, Directionality, SingleChildScrollView};
 
+    let horizontal = axis == Axis::Horizontal;
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let build = |count| {
@@ -177,15 +177,18 @@ fn a_pending_perpendicular_ancestor_keeps_its_route_when_the_inner_range_disappe
             .controller(inner.clone())
             .physics(ScrollPhysics::CLAMPING)
             .drag_start_behavior(DragStartBehavior::Down);
-        let wide = SizedBox::new().width(400.).height(120.).child(Align::new(
-            Alignment::TOP_LEFT,
-            SizedBox::new().width(200.).height(120.).child(list),
-        ));
+        let wide = SizedBox::new()
+            .width(if horizontal { 400. } else { 200. })
+            .height(if horizontal { 120. } else { 240. })
+            .child(Align::new(
+                Alignment::TOP_LEFT,
+                SizedBox::new().width(200.).height(120.).child(list),
+            ));
         Widget::from(Directionality::new(
             TextDirection::Ltr,
             SingleChildScrollView::new(wide)
                 .controller(outer.clone())
-                .scroll_direction(Axis::Horizontal)
+                .scroll_direction(axis)
                 .physics(ScrollPhysics::CLAMPING)
                 .drag_start_behavior(DragStartBehavior::Down),
         ))
@@ -217,16 +220,34 @@ fn a_pending_perpendicular_ancestor_keeps_its_route_when_the_inner_range_disappe
         ));
     };
     frame(&mut runtime, 0);
-    assert_eq!((inner.max_offset(), outer.max_offset()), (200., 200.));
+    assert_eq!(
+        (inner.max_offset(), outer.max_offset()),
+        (200., if horizontal { 200. } else { 120. })
+    );
     contact(&mut runtime, PointerPhase::Down, Offset::new(100., 60.), 10);
     runtime.schedule_update(root, build(1)).unwrap();
     frame(&mut runtime, 20);
     assert_eq!(inner.max_offset(), 0.);
-    contact(&mut runtime, PointerPhase::Move, Offset::new(100., 30.), 30);
-    frame(&mut runtime, 31);
-    assert_eq!((inner.offset(), outer.offset()), (0., 0.));
-    contact(&mut runtime, PointerPhase::Move, Offset::new(68., 30.), 50);
+    let moved = if horizontal {
+        contact(&mut runtime, PointerPhase::Move, Offset::new(100., 30.), 30);
+        frame(&mut runtime, 31);
+        assert_eq!((inner.offset(), outer.offset()), (0., 0.));
+        Offset::new(68., 30.)
+    } else {
+        Offset::new(100., 28.)
+    };
+    contact(&mut runtime, PointerPhase::Move, moved, 50);
     frame(&mut runtime, 51);
     assert_eq!((inner.offset(), outer.offset()), (0., 32.));
-    contact(&mut runtime, PointerPhase::Up, Offset::new(68., 30.), 300);
+    contact(&mut runtime, PointerPhase::Up, moved, 300);
+}
+
+#[test]
+fn a_pending_perpendicular_ancestor_keeps_its_route_when_the_inner_range_disappears() {
+    exercise_nested_ancestor(incular_config::Axis::Horizontal);
+}
+
+#[test]
+fn a_pending_same_axis_ancestor_keeps_its_route_when_the_inner_range_disappears() {
+    exercise_nested_ancestor(incular_config::Axis::Vertical);
 }
