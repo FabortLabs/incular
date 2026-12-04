@@ -321,3 +321,36 @@ and one transparency-coverage disagreement. The white matte fell from
 238 to 21 (maximum byte delta 4). The comparison threshold for the
 full golden is still zero, and these authored samples add no upstream
 registration-site credit.
+
+## Straight-alpha capture rounding
+
+Of the previous 192 RGBA differences, 170 had the same alpha and
+reconstructed premultiplied color. The visible pixels could agree
+while the conversion back to straight RGBA differed by one byte.
+An authored [readback sweep](reference-probes/test/straight_rgba_rounding_test.dart)
+paints 65,024 pixels and compares Flutter's premultiplied and
+straight byte formats from the same images. Across 32,639 distinct
+premultiplied channel/alpha pairs, simple half-up, half-down, and
+half-even rules on the exact byte ratio all differ from the reference.
+
+[Flutter's encoder](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/lib/ui/painting/image_encoding.cc)
+requests unassociated RGBA8, and the pinned
+[conversion pipeline](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/opts/SkRasterPipeline_opts.h)
+performs the intermediate single-precision operations. The encoded
+UNORM readback now matches the observed sequence: scale bytes by a
+single-precision constant, multiply RGB by one shared alpha
+reciprocal, then round the resulting single-precision byte value to
+even on a tie. All 65,024 Vulkan-side conversion results match the
+pinned sweep. For example, premultiplied (20, 46, 58, 60) is
+(85, 195, 246, 60) in straight RGBA. Opaque inputs, already-straight
+bytes, and the linear-light sRGB conversion retain their existing
+paths.
+
+This changes readback, not rendering or screen blending. The exact
+logo comparison falls from 192 to 22 of 480,000 RGBA differences;
+11 opaque differences and one transparency-coverage disagreement
+remain. The rendered opaque mattes are byte-identical to the prior
+native captures, still 23 white and 21 dark differences versus
+Flutter. Twelve surface tests and seventeen focused blend, capture,
+filter and gradient tests passed. No original registration credit
+was added, and the full logo assertion still requires zero errors.

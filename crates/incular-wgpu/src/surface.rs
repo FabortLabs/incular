@@ -42,16 +42,23 @@ impl SurfaceAlphaRepresentation {
             return [0; 4];
         }
 
-        let alpha = f32::from(rgba[3]) / 255.0;
         if format.is_srgb() {
+            let alpha = f32::from(rgba[3]) / 255.0;
             let [red, green, blue, _] =
                 Color::rgba(rgba[0], rgba[1], rgba[2], rgba[3]).to_linear_rgba();
             let straight =
                 Color::from_linear_rgba([red / alpha, green / alpha, blue / alpha, alpha]);
             [straight.red, straight.green, straight.blue, straight.alpha]
         } else {
+            // Normalize through a single-precision multiplier, then reuse
+            // one alpha reciprocal for RGB. Preserve these rounding points:
+            // the pinned straight RGBA8 readback stores ties to even after
+            // the float operations, not after an exact byte ratio.
+            const NORMALIZE: f32 = 1.0 / 255.0;
+            let inverse_alpha = 1.0 / (f32::from(rgba[3]) * NORMALIZE);
             let unpremultiply = |channel: u8| -> u8 {
-                ((f32::from(channel) / 255.0 / alpha).clamp(0.0, 1.0) * 255.0).round() as u8
+                let straight = (f32::from(channel) * NORMALIZE) * inverse_alpha;
+                (straight.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8
             };
             [
                 unpremultiply(rgba[0]),

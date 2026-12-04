@@ -862,6 +862,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Straight RGBA8 capture now follows Flutter’s rounding of partially
+  transparent pixels without changing the rendered colors.
+
 - Clamped, constant-hue gradients on convex triangles now use analytic
   edge coverage without an extra gradient texture or fill mesh.
 
