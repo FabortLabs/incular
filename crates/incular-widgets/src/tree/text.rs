@@ -4679,7 +4679,12 @@ impl WidgetTree {
         mode: EditableCaret,
     ) -> Option<Rect> {
         let (render, rect) = self.text_field_local_offset_rect_with(id, offset, affinity, mode)?;
-        Some(self.render_world_transform(render).transform_rect_bbox(rect))
+        Some(if self.has_projective_paint_ancestor(render, true) {
+            let matrix = self.render_world_paint_matrix_with_wheel_projection(render, true);
+            super::layout::project_paint_matrix_rect(matrix, rect)
+        } else {
+            self.render_world_transform(render).transform_rect_bbox(rect)
+        })
     }
 
     fn text_field_local_offset_rect_with(

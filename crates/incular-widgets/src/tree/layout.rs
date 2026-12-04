@@ -200,6 +200,34 @@ enum ConstraintMeasurement {
     Layout,
 }
 
+pub(super) fn project_paint_matrix_rect(matrix: incular_core::Matrix4, local: Rect) -> Rect {
+    let x = f64::from(local.origin.x);
+    let y = f64::from(local.origin.y);
+    let right = x + f64::from(local.size.width);
+    let bottom = y + f64::from(local.size.height);
+    let values = matrix.columns();
+    let camera_weight = |x, y| values[3] * x + values[7] * y + values[15];
+    if [(x, y), (right, y), (x, bottom), (right, bottom)]
+        .into_iter()
+        .any(|(x, y)| {
+            let weight = camera_weight(x, y);
+            !weight.is_finite() || weight <= 0.
+        })
+    {
+        return Rect::default();
+    }
+    let bounds = matrix.transform_rect(incular_core::Rect64::new(x, y, right, bottom));
+    let origin = Offset::new(bounds.x0 as f32, bounds.y0 as f32);
+    if let Some(size) = Size::maybe_new(bounds.width() as f32, bounds.height() as f32)
+        && origin.x.is_finite()
+        && origin.y.is_finite()
+    {
+        Rect::from_origin_size(origin, size)
+    } else {
+        Rect::default()
+    }
+}
+
 impl WidgetTree {
     pub(super) fn sync_viewport_restoration(
         &mut self,

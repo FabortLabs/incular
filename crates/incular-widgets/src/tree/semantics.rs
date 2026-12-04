@@ -1509,7 +1509,7 @@ impl WidgetTree {
         let project_clip = |rect| {
             if needs_projection {
                 let matrix = self.render_world_paint_matrix_with_wheel_projection(render_id, true);
-                project_semantic_matrix_rect(matrix, rect)
+                super::layout::project_paint_matrix_rect(matrix, rect)
             } else {
                 project_semantic_rect(world, rect)
             }
@@ -1590,9 +1590,9 @@ impl WidgetTree {
                     // parent's space, then intersects in the child's
                     // space before publishing the projected rectangle.
                     matrix.inverse().map_or(Rect::default(), |inverse| {
-                        let local_clip = project_semantic_matrix_rect(inverse, clip);
+                        let local_clip = super::layout::project_paint_matrix_rect(inverse, clip);
                         local.intersection(local_clip).map_or(Rect::default(), |visible| {
-                            project_semantic_matrix_rect(matrix, visible)
+                            super::layout::project_paint_matrix_rect(matrix, visible)
                         })
                     })
                 } else {
@@ -4586,7 +4586,7 @@ impl WidgetTree {
         let render = self.render_live(render_id, "semantic render must remain live");
         let local = self.semantic_local_bounds(render_id, render.size);
         if needs_projection {
-            return project_semantic_matrix_rect(self.projected_semantic_matrix(render_id), local);
+            return super::layout::project_paint_matrix_rect(self.projected_semantic_matrix(render_id), local);
         }
         project_semantic_rect(self.semantic_bounds_transform(render_id, world, child_world), local)
     }
@@ -4658,34 +4658,6 @@ fn project_semantic_rect(world: CoreTransform, rect: Rect) -> Rect {
     // Keep annotation/clip geometry safe even before paint rejects an
     // invalid or unrepresentable projection.
     world.try_transform_rect_bbox(rect).unwrap_or_default()
-}
-
-fn project_semantic_matrix_rect(matrix: incular_core::Matrix4, local: Rect) -> Rect {
-    let x = f64::from(local.origin.x);
-    let y = f64::from(local.origin.y);
-    let right = x + f64::from(local.size.width);
-    let bottom = y + f64::from(local.size.height);
-    let values = matrix.columns();
-    let camera_weight = |x, y| values[3] * x + values[7] * y + values[15];
-    if [(x, y), (right, y), (x, bottom), (right, bottom)]
-        .into_iter()
-        .any(|(x, y)| {
-            let weight = camera_weight(x, y);
-            !weight.is_finite() || weight <= 0.
-        })
-    {
-        return Rect::default();
-    }
-    let bounds = matrix.transform_rect(incular_core::Rect64::new(x, y, right, bottom));
-    let origin = Offset::new(bounds.x0 as f32, bounds.y0 as f32);
-    if let Some(size) = Size::maybe_new(bounds.width() as f32, bounds.height() as f32)
-        && origin.x.is_finite()
-        && origin.y.is_finite()
-    {
-        Rect::from_origin_size(origin, size)
-    } else {
-        Rect::default()
-    }
 }
 
 fn semantic_clip_overlaps(clip: Rect, bounds: Rect) -> bool {

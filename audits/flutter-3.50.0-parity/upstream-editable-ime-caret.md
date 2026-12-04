@@ -21,3 +21,21 @@ ends at the command queue; it does not assert OS candidate-window
 placement or the separate marked-text channel.
 
 All 53 focused native runtime, caret paint, and editor geometry cases passed.
+
+## Perspective around a focused editor
+
+A pinned design-neutral Android-policy probe records the unchanged
+local caret (140, 0, 2, 14) and Flutter's editable transform. Projecting
+it gives a left edge of 140/1.14 and then 140/1.28 after a camera-only
+update; the local caret and active client remain the same.
+
+The native host initially received the flat left edge of 140. It now
+gets the world rectangle on attachment and exactly one caret-only
+update when the perspective changes. The real mounted editor keeps
+its primary focus and client ID. The ordinary affine, visual
+selection, and logical-start IME behavior stays unchanged.
+
+The pinned probe and all twelve focused native caret, clipping and
+projective pointer tests passed. This verifies the native command
+boundary, not a physical keyboard or the optional Flutter wire
+adapter's transform. It adds no upstream registration credit.
