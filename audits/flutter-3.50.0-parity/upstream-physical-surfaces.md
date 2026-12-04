@@ -131,3 +131,17 @@ All four native clip modes also match their complete absolute-path
 control images across both sizes and a return resize. Full Flutter
 edge-pixel or shadow-raster equivalence is not claimed. Ten retained
 native cases and the focused wgpu test passed.
+
+### Equal outlines do not invalidate a retained picture
+
+Pinned `RenderPhysicalShape shape change triggers repaint` passed
+unchanged. The [authored Flutter probe](reference-probes/test/equal_physical_shape_clippers_test.dart)
+also replaces the circle with a separately allocated but equal circle.
+It does not mark the surface for paint; a stadium or a changed text
+direction does require a new clip. The native replacement previously
+incremented the mounted paint counter from 8 to 10 despite producing
+the same commands. Comparing built-in shape values after an identity
+fast path now keeps the counter at 8; a stadium still paints a
+different outline. Custom shapes without declared value equality
+continue to compare by identity. Both pinned cases and 27 focused
+native checks passed, including the wgpu resize readback.

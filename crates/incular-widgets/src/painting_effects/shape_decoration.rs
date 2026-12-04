@@ -712,7 +712,9 @@ impl CustomClipper for ShapeBorderClipper {
     }
 
     fn should_reclip(&self, old: &Self) -> bool {
-        !Rc::ptr_eq(&self.shape, &old.shape) || self.text_direction != old.text_direction
+        self.text_direction != old.text_direction
+            || (!Rc::ptr_eq(&self.shape, &old.shape)
+                && self.shape.as_ref() != old.shape.as_ref())
     }
 }
 

@@ -710,3 +710,56 @@ fn a_matrix_transform_retains_z_in_the_child_paint_transform() {
     assert!(tree.apply_child_paint_transform(parent, child, &mut transform));
     assert_eq!(transform, source);
 }
+
+#[test]
+fn separate_equal_shape_clippers_keep_the_retained_physical_picture() {
+    use incular_widgets::{CustomClipper, ShapeBorderClipper, TextDirection};
+    use std::rc::Rc;
+
+    let size = Size::new(200., 100.);
+    let clipper = |shape: Rc<dyn ShapeBorder>, direction| ShapeBorderClipper::new(shape, direction);
+    let first = clipper(
+        Rc::new(CircleBorder::new(BorderSide::NONE)),
+        Some(TextDirection::Ltr),
+    );
+    let same = clipper(
+        Rc::new(CircleBorder::new(BorderSide::NONE)),
+        Some(TextDirection::Ltr),
+    );
+    let different = clipper(
+        Rc::new(StadiumBorder::new(BorderSide::NONE)),
+        Some(TextDirection::Ltr),
+    );
+    let scene = |outline: ShapeBorderClipper| {
+        PhysicalShape::new(
+            outline,
+            Color::rgba(255, 0, 255, 255),
+            SizedBox::new().width(size.width).height(size.height),
+        )
+        .into()
+    };
+    assert!(!Rc::ptr_eq(&first.shape, &same.shape));
+    assert!(!same.should_reclip(&first));
+    let reversed = ShapeBorderClipper::new(same.shape.clone(), Some(TextDirection::Rtl));
+    assert!(reversed.should_reclip(&same));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(first)).unwrap();
+    let layout = Constraints::loose(size);
+    tree.layout(layout).unwrap();
+    let frame = tree.paint();
+    let paints = tree.diagnostics().paints;
+
+    tree.update(root, scene(same)).unwrap();
+    tree.layout(layout).unwrap();
+    assert_eq!(frame, tree.paint());
+    assert_eq!(
+        tree.diagnostics().paints,
+        paints,
+        "an equal new shape must reuse paint"
+    );
+
+    tree.update(root, scene(different)).unwrap();
+    tree.layout(layout).unwrap();
+    assert_ne!(frame, tree.paint());
+    assert!(tree.diagnostics().paints > paints);
+}
