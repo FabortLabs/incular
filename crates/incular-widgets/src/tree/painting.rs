@@ -2439,7 +2439,14 @@ impl WidgetTree {
         self.render_live_mut(id, "retained render must remain live")
             .dirty
             .remove(DirtyFlags::PAINT);
-        if let Some(layer) = picture_layer {
+        if matches!(&*kind, RenderKind::TwoDimensionalScrollView { .. }) {
+            let node = self.renders.get_mut(id.0).expect("painted grid must remain live");
+            if node.object.layers.update_grid_edge_picture(&mut self.compositor, &picture, bounds)
+                && let Some(element) = self.element_for_render(id)
+            {
+                self.sync_render_children(element);
+            }
+        } else if let Some(layer) = picture_layer {
             self.compositor
                 .update_picture_if_changed(layer, &picture, bounds);
         }

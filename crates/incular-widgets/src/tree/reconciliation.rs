@@ -65,6 +65,58 @@ fn overscroll_notification_source(
     Some((controller, style, direction))
 }
 
+type GridGlowSources<'a> = [Option<(&'a ScrollController, Color, AxisDirection)>; 2];
+
+fn grid_glow_sources(kind: &RenderKind) -> GridGlowSources<'_> {
+    let RenderKind::TwoDimensionalScrollView { config } = kind else {
+        return [None; 2];
+    };
+    let [(horizontal, ..), (vertical, ..)] = config.scroll_interactions();
+    let (horizontal_direction, vertical_direction) = config.axis_directions();
+    let [horizontal_color, vertical_color] = config.overscroll_glow;
+    [
+        horizontal_color.map(|color| (horizontal, color, horizontal_direction)),
+        vertical_color.map(|color| (vertical, color, vertical_direction)),
+    ]
+}
+
+fn refresh_overscroll_registration(
+    registration: &mut Option<OverscrollIndicatorRegistration>,
+    source: Option<(&ScrollController, OverscrollStyle, AxisDirection)>,
+    viewport: Size,
+    dispatcher: &crate::NotificationDispatcher,
+) -> bool {
+    let Some((controller, style, direction)) = source else {
+        return registration.take().is_some();
+    };
+    if let Some(retained) = registration.as_ref()
+        && &retained.controller == controller
+        && retained.indicator.update_style(style)
+    {
+        retained.indicator.set_axis_direction(direction);
+        retained.indicator.set_viewport(viewport);
+        retained.indicator.set_dispatcher(dispatcher.clone());
+        return false;
+    }
+    // A new kind or controller must not inherit the old pull, glow or spring.
+    // Replacing this registration also drops the old controller listener.
+    let indicator = Rc::new(ScrollOverscrollIndicator::new(direction, style));
+    indicator.set_viewport(viewport);
+    indicator.set_dispatcher(dispatcher.clone());
+    let weak = Rc::downgrade(&indicator);
+    let subscription = controller.add_listener(move |notification| {
+        if notification.depth == 0 && let Some(indicator) = weak.upgrade() {
+            indicator.handle(&notification);
+        }
+        false
+    });
+    registration.replace(OverscrollIndicatorRegistration {
+        indicator,
+        controller: controller.clone(),
+        _subscription: subscription,
+    }).is_some()
+}
+
 // A raw ListWheelViewport only lays out rows; the scroll-view wrapper
 // delivers the scroll position's notifications.
 fn wheel_notification_controller(kind: &RenderKind) -> Option<&ScrollController> {
@@ -3376,6 +3428,7 @@ impl WidgetTree {
             .kind();
         if keyboard_dismiss_sources(previous) != keyboard_dismiss_sources(next)
             || overscroll_notification_source(previous) != overscroll_notification_source(next)
+            || grid_glow_sources(previous) != grid_glow_sources(next)
             || wheel_notification_controller(previous) != wheel_notification_controller(next)
             || two_dimensional_notification_controllers(previous)
                 != two_dimensional_notification_controllers(next)
@@ -3543,65 +3596,56 @@ impl WidgetTree {
                 continue;
             };
             let viewport = render.size;
-            let Some((controller, style, direction)) =
-                overscroll_notification_source(render.object.kind())
-            else {
-                continue;
-            };
-            let controller = controller.clone();
-            let dispatcher = (style != OverscrollStyle::None).then(|| {
+            let kind = render.object.shared_kind();
+            let single = overscroll_notification_source(&kind)
+                .filter(|(_, style, _)| *style != OverscrollStyle::None);
+            let grid = grid_glow_sources(&kind);
+            let has_grid = grid.iter().any(Option::is_some);
+            let has_source = single.is_some() || has_grid;
+            let dispatcher = has_source.then(|| {
                 crate::NotificationDispatcher::of(&BuildContext::new(&element.build_context))
             }).unwrap_or_default();
             let Some(element) = self.elements.get_mut(id.0) else {
                 continue;
             };
-            if style == OverscrollStyle::None {
-                if element
-                    .auxiliary_state
-                    .as_mut()
-                    .and_then(|auxiliary| auxiliary.overscroll_indicator.take())
-                    .is_some()
-                {
-                    self.mark_render_paint(render_id);
-                }
+            let auxiliary = if has_source {
+                element.auxiliary_state_mut()
+            } else if let Some(auxiliary) = element.auxiliary_state.as_mut() {
+                auxiliary
+            } else {
                 continue;
-            }
-            let auxiliary = element.auxiliary_state_mut();
-            if let Some(registration) = auxiliary.overscroll_indicator.as_ref()
-                && registration.controller == controller
-                && registration.indicator.update_style(style)
-            {
-                registration.indicator.set_axis_direction(direction);
-                registration.indicator.set_viewport(viewport);
-                registration.indicator.set_dispatcher(dispatcher);
-                continue;
-            }
-            // A new kind or controller must not inherit the old indicator's
-            // accepted edge, held pull or spring. Replacing its registration
-            // also drops the old controller listener.
-            let indicator = Rc::new(ScrollOverscrollIndicator::new(direction, style));
-            indicator.set_viewport(viewport);
-            indicator.set_dispatcher(dispatcher);
-            let weak = Rc::downgrade(&indicator);
-            let subscription = controller.add_listener(move |notification| {
-                if notification.depth == 0
-                    && let Some(indicator) = weak.upgrade()
-                {
-                    indicator.handle(&notification);
+            };
+            let mut paint_changed = refresh_overscroll_registration(
+                &mut auxiliary.overscroll_indicator,
+                single,
+                viewport,
+                &dispatcher,
+            );
+            if has_grid {
+                let pair = auxiliary.grid_overscroll_indicators
+                    .get_or_insert_with(|| Box::new([None, None]));
+                for (slot, source) in pair.iter_mut().zip(grid) {
+                    paint_changed |= refresh_overscroll_registration(
+                        slot,
+                        source.map(|(controller, color, direction)| {
+                            (controller, OverscrollStyle::Glow { color }, direction)
+                        }),
+                        viewport,
+                        &dispatcher,
+                    );
                 }
-                false
-            });
-            let replaced = auxiliary
-                .overscroll_indicator
-                .replace(OverscrollIndicatorRegistration {
-                    indicator,
-                    controller,
-                    _subscription: subscription,
-                })
-                .is_some();
-            if replaced {
-                // Retire any recorded glow ink in the viewport's picture.
+            } else if auxiliary.grid_overscroll_indicators.take().is_some() {
+                paint_changed = true;
+            }
+            if paint_changed {
                 self.mark_render_paint(render_id);
+            }
+            // A policy inherited by an unchanged grid can add or remove the
+            // compositor work without reconciling the widget descriptor.
+            if matches!(&*kind, RenderKind::TwoDimensionalScrollView { .. })
+                && self.tracked.compositor_nodes.contains(&id) != has_grid
+            {
+                self.retrack(id);
             }
         }
     }

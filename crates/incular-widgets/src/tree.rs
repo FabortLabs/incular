@@ -568,6 +568,8 @@ struct ElementAuxiliaryState {
     /// The overscroll indicator of a scroll view that paints one, fed by its own
     /// notifications and kept apart from the notification listeners above.
     overscroll_indicator: Option<OverscrollIndicatorRegistration>,
+    /// Horizontal then vertical. Desktop and undecorated grids allocate no pair.
+    grid_overscroll_indicators: Option<Box<[Option<OverscrollIndicatorRegistration>; 2]>>,
     action_listener_registrations: Option<incular_gestures::ActionListenerRegistrations>,
     edit_transform_subscription: Option<incular_core::reactivity::Subscription>,
     edit_changed_subscription: Option<incular_text::TextEditingSubscription>,
@@ -2571,6 +2573,10 @@ impl TrackedElements {
                         | RenderKind::Blend { .. }
                         | RenderKind::ShaderMask { .. }
                         | RenderKind::BackdropFilter { .. }
+                ) || matches!(
+                    render,
+                    RenderKind::TwoDimensionalScrollView { config }
+                        if config.overscroll_glow.iter().any(Option::is_some)
                 ) || matches!(
                     render,
                     RenderKind::CustomLayout {

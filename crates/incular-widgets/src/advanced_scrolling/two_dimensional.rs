@@ -1005,6 +1005,8 @@ pub struct TwoDimensionalViewportConfig<T> {
     pub(crate) hit_test_behavior: crate::HitTestBehavior,
     pub(crate) exclude_from_semantics: bool,
     pub(crate) keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
+    // Native edge chrome is independent of the viewport's clip.
+    pub(crate) overscroll_glow: [Option<incular_core::Color>; 2],
     pub(crate) increment_calculator: Option<crate::ScrollIncrementCalculator>,
     pub(crate) restoration_id: Option<RestorationKey>,
     pub(crate) restoration_bucket: Option<RestorationScope>,
@@ -1063,6 +1065,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.hit_test_behavior == other.hit_test_behavior
             && self.exclude_from_semantics == other.exclude_from_semantics
             && self.keyboard_dismiss == other.keyboard_dismiss
+            && self.overscroll_glow == other.overscroll_glow
             && self.increment_calculator == other.increment_calculator
             && self.primary_selection == other.primary_selection
             && self.uses_primary_scope == other.uses_primary_scope
@@ -1174,6 +1177,7 @@ impl<T> TwoDimensionalViewport<T> {
             hit_test_behavior: crate::HitTestBehavior::Opaque,
             exclude_from_semantics: false,
             keyboard_dismiss: None,
+            overscroll_glow: [None; 2],
             increment_calculator: None,
             restoration_id: None,
             restoration_bucket: None,

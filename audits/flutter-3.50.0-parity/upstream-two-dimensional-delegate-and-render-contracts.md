@@ -81,15 +81,29 @@ and passes the corresponding anti-aliased decoration clip to each.
 A real contact pull at either leading edge emits one confirmation and
 overscroll notifications only on the pulled axis. Neither offset moves.
 
-The native viewport already produces the correct contact overscroll
-with stationary offsets. It currently installs no edge indicator, so
-enabling neutral Android decoration still produces no confirmation or
-glow. The native fixture also exercises the disabled control. Run its known
-failure explicitly while implementing the retained indicators; the full
-original still stays partial, and the authored probe adds no registration:
+The native viewport already produced contact overscroll with stationary
+offsets, but had no indicator. The two retained positions now feed their
+own neutral glow. With the same two-movement pull, the native fixture
+sees one leading confirmation, one white painted glow at the expected
+edge, stationary positions, and no glow when decorations are disabled.
+Pinned Flutter and required WGPU Vulkan captures both change pixels only
+on the requested edge of the real mounted grid. After release, each
+raster returns to its own baseline byte for byte. Native also checks both
+HardEdge and None viewport clipping; this is a spatial comparison, not
+an exact cross-renderer alpha comparison.
+Switching the inherited policy off and back on removes stale ink without
+replacing either position or installing a viewport clip. The overlay
+picture exists only while it paints. The default desktop path has no
+indicators, decoration picture, or additional compositor registration.
+
+This verifies the neutral glow, not independent stretch decoration
+clips. The original remains partial because native does not create
+Flutter's nested Scrollable widgets or forward the per-axis stretch clip.
+The authored probe adds no upstream registration. The focused native
+scroll, edge behavior, viewport and retained memory tests passed (42).
 
 ```sh
 cargo test --locked --offline -j1 -p incular-widgets \
   --test flutter350_overscroll_edge_routing -- \
-  two_axis_grid_paints_the_requested_edge_only --ignored --exact --test-threads=1
+  two_axis_grid_paints_the_requested_edge_only --exact --test-threads=1
 ```

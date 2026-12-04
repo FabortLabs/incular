@@ -957,7 +957,13 @@ impl RenderLayers {
     }
 
     pub(crate) fn structure_matches(&self, widget: &WidgetKind) -> bool {
-        self.spec() == LayerSpec::for_widget(widget)
+        let mut spec = self.spec();
+        if matches!(widget, WidgetKind::TwoDimensionalScrollView { .. }) {
+            // This small foreground picture depends on an active glow, not
+            // on the widget descriptor or the viewport's clip configuration.
+            spec.picture = false;
+        }
+        spec == LayerSpec::for_widget(widget)
     }
 
     pub(crate) fn owned_ids(&self) -> [Option<LayerId>; 8] {
@@ -1826,7 +1832,7 @@ impl RenderLayers {
                     RenderKind::Decorated {
                         paint_position: crate::DecorationPosition::Foreground,
                         ..
-                    }
+                    } | RenderKind::TwoDimensionalScrollView { .. }
                 );
                 if !paint_after_children {
                     layers.extend(self.picture);
@@ -1896,6 +1902,45 @@ impl RenderLayers {
     #[cfg(debug_assertions)]
     pub(crate) fn has_debug_foreground_picture(&self) -> bool {
         self.debug_foreground_picture.is_some()
+    }
+
+    /// Grid glow sits outside the viewport clip and is allocated only
+    /// while it actually paints. Returns whether child layers must resync.
+    pub(crate) fn update_grid_edge_picture(
+        &mut self,
+        compositor: &mut LayerTree,
+        picture: &DisplayList,
+        bounds: Rect,
+    ) -> bool {
+        match (picture.commands().is_empty(), self.picture) {
+            (true, None) => return false,
+            (false, Some(id)) => {
+                compositor.update_picture_if_changed(id, picture, bounds);
+                return false;
+            }
+            (true, Some(id)) => {
+                self.picture = None;
+                compositor.remove(id);
+            }
+            (false, None) => {
+                let id = compositor.create_picture(DisplayList::new(), bounds);
+                compositor.update_picture_if_changed(id, picture, bounds);
+                self.picture = Some(id);
+            }
+        }
+        if let LayerAttachment::Clip { clip, content, overflow_active, .. } = &self.attachment {
+            let stage = if overflow_active.get().unwrap_or(true) { *clip } else { *content };
+            compositor.set_children(
+                self.root,
+                std::iter::once(stage)
+                    .chain(self.picture)
+                    .chain(self.debug_foreground_picture())
+                    .collect(),
+            );
+            false
+        } else {
+            true
+        }
     }
 
     /// Lazily retains a diagnostic picture above the child. Returns

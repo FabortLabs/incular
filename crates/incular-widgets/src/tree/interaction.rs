@@ -4617,6 +4617,7 @@ impl WidgetTree {
         // Idle frames allocate nothing: look for a controller with work first.
         let busy = self.tracked.compositor_nodes.iter().any(|&element| {
             self.scroll_overscroll_animating(element)
+                || self.grid_overscroll_indicators(element).any(|indicator| indicator.is_animating())
                 || self
                     .elements
                     .get(element.0)
@@ -4809,6 +4810,19 @@ impl WidgetTree {
             .map(|registration| registration.indicator.clone())
     }
 
+    /// Grid edge indicators in inner-horizontal, outer-vertical paint order.
+    pub(super) fn grid_overscroll_indicators(
+        &self,
+        element: ElementId,
+    ) -> impl Iterator<Item = &ScrollOverscrollIndicator> {
+        self.elements.get(element.0)
+            .and_then(|element| element.auxiliary_state.as_ref())
+            .and_then(|auxiliary| auxiliary.grid_overscroll_indicators.as_ref())
+            .into_iter()
+            .flat_map(|pair| pair.iter().flatten())
+            .map(|registration| registration.indicator.as_ref())
+    }
+
     /// Whether a scroll element's overscroll indicator is animating.
     fn scroll_overscroll_animating(&self, element: ElementId) -> bool {
         self.elements
@@ -4948,6 +4962,26 @@ impl WidgetTree {
                 active |= animating;
                 if shader_stretch.is_none() && (animating || was_animating) {
                     // The glow lives in the overlay picture.
+                    changed = true;
+                    self.mark_render_paint(_render);
+                }
+            }
+            if matches!(*kind, RenderKind::TwoDimensionalScrollView { .. }) {
+                let viewport = self.renders.get(_render.0).map_or(Size::ZERO, |node| node.size);
+                let (animating, paint) = if ticking!() {
+                    self.grid_overscroll_indicators(element).fold(
+                        (false, false), |(active, paint), indicator| {
+                            indicator.set_viewport(viewport);
+                            let was_animating = indicator.is_animating();
+                            let animating = indicator.tick(now);
+                            (active || animating, paint || animating || was_animating)
+                        },
+                    )
+                } else {
+                    (false, false)
+                };
+                active |= animating;
+                if paint {
                     changed = true;
                     self.mark_render_paint(_render);
                 }

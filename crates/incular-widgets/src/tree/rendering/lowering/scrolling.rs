@@ -148,11 +148,19 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 (ambient.keyboard_dismiss == crate::ScrollViewKeyboardDismissBehavior::OnDrag)
                     .then_some(ambient.keyboard_dismiss)
             });
+            let overscroll_glow = [&horizontal_behavior, &vertical_behavior].map(|behavior| {
+                match behavior.resolve().overscroll {
+                    crate::scroll_behavior::OverscrollStyle::Glow { color } => Some(color),
+                    // Stretch affects the content subtree, unlike the neutral glow.
+                    _ => None,
+                }
+            });
             let restoration = config.restoration_id.as_ref().and_then(|id| {
                 crate::navigation::render_restoration_scope(context)
                     .map(|ambient| ambient.child(id.clone()))
             });
             let config = if primary.is_some() || restoration.is_some()
+                || overscroll_glow != config.overscroll_glow
                 || keyboard_dismiss != config.keyboard_dismiss
                 || physics != (configured_h, configured_v)
             {
@@ -163,6 +171,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 }
                 resolved.restoration_bucket = restoration;
                 resolved.keyboard_dismiss = keyboard_dismiss;
+                resolved.overscroll_glow = overscroll_glow;
                 Rc::new(resolved)
             } else {
                 config.clone()

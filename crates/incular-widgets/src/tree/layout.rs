@@ -2829,6 +2829,11 @@ impl WidgetTree {
         }
         if matches!(kind.as_ref(), RenderKind::TwoDimensionalScrollView { .. }) {
             self.mark_render_semantics(id, SemanticsDirty::Node);
+            if let Some(element) = self.element_for_render(id) {
+                for indicator in self.grid_overscroll_indicators(element) {
+                    indicator.set_viewport(size);
+                }
+            }
         }
         let placement = self.precise_sliver_placement(
             id,

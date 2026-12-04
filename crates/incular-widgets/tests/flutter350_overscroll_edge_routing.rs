@@ -1240,15 +1240,14 @@ fn near_zero_velocity_at_the_edge_under_high_friction_leaves_no_stretch() {
 }
 
 #[test]
-#[ignore = "known Flutter 3.50 gap: mounted two-axis grids do not install edge indicators"]
 fn two_axis_grid_paints_the_requested_edge_only() {
     use incular_config::Axis;
     use incular_widgets::{Center, TwoDimensionalChildDelegate, TwoDimensionalScrollView};
 
     let mut observed = Vec::new();
     for (axis, delta) in [
-        (Axis::Horizontal, Offset::new(5., 0.)),
-        (Axis::Vertical, Offset::new(0., 5.)),
+        (Axis::Horizontal, Offset::new(40., 0.)),
+        (Axis::Vertical, Offset::new(0., 40.)),
     ] {
         for enabled in [false, true] {
             let horizontal = ScrollController::new();
@@ -1287,8 +1286,27 @@ fn two_axis_grid_paints_the_requested_edge_only() {
             });
             let mut scene = Scene::new(habitat(root, enabled));
             assert!(scene.glows().is_empty());
-            scene.slow_drag(Offset::new(400., 300.), delta);
+            let start = Offset::new(400., 300.);
+            scene.send(PointerPhase::Down, start);
+            scene.send(PointerPhase::Move, start + delta);
+            scene.pump(20);
+            scene.send(PointerPhase::Move, start + delta + delta);
+            scene.pump(20);
+            scene.pump(50);
             let glows = scene.glows();
+            if let Some((_, transform, color)) = glows.first() {
+                let tangent = transform.transform_point(Offset::new(10., 0.))
+                    - transform.transform_point(Offset::ZERO);
+                let edge = transform.transform_point(Offset::ZERO);
+                assert_eq!((color.red, color.green, color.blue), (255, 255, 255));
+                assert!(color.alpha > 0);
+                assert!((edge.x - 240.).abs() < 0.01 && (edge.y - 170.).abs() < 0.01);
+                match axis {
+                    Axis::Horizontal => assert!(tangent.x.abs() < 0.01 && tangent.y > 0.),
+                    Axis::Vertical => assert!(tangent.x > 0. && tangent.y.abs() < 0.01),
+                }
+            }
+            scene.send(PointerPhase::Up, start + delta + delta);
             assert_eq!((horizontal.offset(), vertical.offset()), (0., 0.));
             assert!(
                 !pulls.borrow().is_empty(),
@@ -1307,4 +1325,54 @@ fn two_axis_grid_paints_the_requested_edge_only() {
             (Axis::Vertical, true, vec![true], 1),
         ]
     );
+}
+
+#[test]
+fn inherited_grid_glow_switches_live_without_replacing_positions_or_viewport_clip() {
+    use incular_config::Clip;
+    use incular_widgets::{Center, TwoDimensionalChildDelegate, TwoDimensionalScrollView};
+
+    let h = ScrollController::new();
+    let v = ScrollController::new();
+    let mut grid = TwoDimensionalScrollView::with_controllers(
+        TwoDimensionalChildDelegate::new(8, 8, |_| {
+            Some(Widget::box_(Size::new(100., 100.), Color::TRANSPARENT))
+        }),
+        h.clone(),
+        v.clone(),
+        100.,
+        100.,
+    );
+    grid.viewport_mut().set_clip_behavior(Clip::None);
+    let centered: Widget = Center::new(SizedBox::new().width(320.).height(260.).child(grid)).into();
+    let view = |enabled| habitat(centered.clone(), enabled);
+    let mut scene = Scene::new(view(false));
+    let root = scene.tree.root().unwrap();
+    let positions = (h.attachment_id().unwrap(), v.attachment_id().unwrap());
+
+    for enabled in [false, true, false, true] {
+        scene.tree.update(root, view(enabled)).unwrap();
+        scene.pump(0);
+        assert!(
+            scene.glows().is_empty(),
+            "a policy change must not inherit glow ink"
+        );
+        scene.slow_drag(Offset::new(400., 300.), Offset::new(5., 0.));
+        assert_eq!(scene.glows().len(), usize::from(enabled));
+        assert_eq!(
+            (h.attachment_id().unwrap(), v.attachment_id().unwrap()),
+            positions
+        );
+        assert_eq!((h.offset(), v.offset()), (0., 0.));
+        scene.tree.verify_invariants().unwrap();
+    }
+
+    for _ in 0..8 {
+        scene.pump(125);
+    }
+    assert!(
+        scene.glows().is_empty(),
+        "the released edge must finish receding"
+    );
+    scene.tree.verify_invariants().unwrap();
 }
