@@ -136,3 +136,20 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_auxiliary_window_scope --test flutter350_view_anchor_native_host \
   --test flutter350_window_scope -- --test-threads=1
 ```
+
+## Auxiliary window title reads
+
+Eight unchanged pinned auxiliary-window title registrations passed:
+:924, :944, :966, :986 and :1030, :1052, :1074, :1096. The required
+and optional Flutter getters expose the dialog and satellite titles,
+and produce an empty but present string for the tooltip and popup.
+Four actual Incular auxiliary-window records report the same strings
+through their mounted required and optional readers; the empty title
+never becomes an absent scope.
+
+The focused native test also sends title operations for one auxiliary
+window. Updating and then clearing its title emits exactly one
+command per change for that window ID. Only the intended view
+rebuilds, and both readers still agree after clearing the title.
+All 18 focused native checks passed. This pairs title value behavior,
+not the separately documented specialized controller type contract.

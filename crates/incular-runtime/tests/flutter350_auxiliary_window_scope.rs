@@ -8,7 +8,7 @@ use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::{Color, Size, time::Instant};
 use incular_platform::{
     PhysicalSize, PlatformEvent, WindowEvent, WindowId, WindowLifecycle, WindowMetrics,
-    WindowOptions,
+    WindowOperation, WindowOptions,
 };
 use incular_runtime::{Application, NativeWindowCommand};
 use incular_widgets::{
@@ -146,6 +146,38 @@ fn separate_auxiliary_windows_read_their_own_host_acknowledgments_and_destructio
         assert!(!observation.is_fullscreen);
         assert!(!observation.is_activated);
         assert!(!observation.is_destroyed);
+    }
+
+    let renamed = ids[0];
+    for title in ["Updated dialog", ""] {
+        app.window_handle(renamed)
+            .unwrap()
+            .set_title(title)
+            .unwrap();
+        let titles = app
+            .take_native_window_commands()
+            .into_iter()
+            .filter_map(|command| match command {
+                NativeWindowCommand::Operate(command) => match command.operation {
+                    WindowOperation::SetTitle(title) => Some((command.window_id, title)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(titles, [(renamed, title.to_owned())]);
+        for id in ids {
+            frame(&mut app, id, Size::new(72., 50.));
+        }
+        let updated = snapshots.take();
+        assert_eq!(
+            updated.len(),
+            1,
+            "a sibling rebuilt for another window's title"
+        );
+        assert_eq!(updated[0].0, 0);
+        assert_eq!(updated[0].1.id, renamed);
+        assert_eq!(updated[0].1.title.as_ref(), title);
     }
 
     let only = ids[2];
