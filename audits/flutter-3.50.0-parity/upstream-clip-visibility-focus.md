@@ -381,3 +381,9 @@ baseline even when the dry query could find it. Both query paths now
 preserve the untransformed baseline; the paint transform still takes
 effect independently. Six pinned authored and 58 focused native
 checks passed. No original registration was added.
+
+A composed Offstage, clip, transform, opacity and repaint chain also
+preserves a custom child's separate alphabetic and ideographic
+baselines. Changing the ideographic value 20 → absent → 22 never
+changes alphabetic 10 or substitutes it for a missing policy.
+Seven pinned authored checks and 20 targeted native cases passed.

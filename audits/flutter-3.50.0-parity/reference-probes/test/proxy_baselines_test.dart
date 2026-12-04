@@ -14,6 +14,7 @@ class _MeasureBaseline extends SingleChildRenderObjectWidget {
 
 class _RenderMeasureBaseline extends RenderProxyBox {
   double? actual;
+  double? actualIdeographic;
 
   @override
   void performLayout() {
@@ -22,7 +23,53 @@ class _RenderMeasureBaseline extends RenderProxyBox {
       TextBaseline.alphabetic,
       onlyReal: true,
     );
+    actualIdeographic = child?.getDistanceToBaseline(
+      TextBaseline.ideographic,
+      onlyReal: true,
+    );
   }
+}
+
+class _PolicyMetrics extends LeafRenderObjectWidget {
+  const _PolicyMetrics(this.ideographic);
+  final double? ideographic;
+
+  @override
+  _PolicyBox createRenderObject(BuildContext context) =>
+      _PolicyBox(ideographic);
+
+  @override
+  void updateRenderObject(BuildContext context, _PolicyBox renderObject) {
+    if (renderObject.ideographic != ideographic) {
+      renderObject.ideographic = ideographic;
+      renderObject.markNeedsLayout();
+    }
+  }
+}
+
+class _PolicyBox extends RenderBox {
+  _PolicyBox(this.ideographic);
+  double? ideographic;
+
+  double? _baseline(TextBaseline policy) =>
+      policy == TextBaseline.alphabetic ? 10 : ideographic;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      constraints.constrain(const Size(16, 40));
+
+  @override
+  void performLayout() {
+    size = computeDryLayout(constraints);
+  }
+
+  @override
+  double? computeDryBaseline(BoxConstraints constraints, TextBaseline policy) =>
+      _baseline(policy);
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline policy) =>
+      _baseline(policy);
 }
 
 void main() {
@@ -309,4 +356,49 @@ void main() {
       );
     }
   });
+  testWidgets(
+    'nested visual proxies preserve distinct or missing baseline policies',
+    (tester) async {
+      const bounds = BoxConstraints(maxWidth: 80, maxHeight: 100);
+      const key = ValueKey('visual chain');
+      for (final ideographic in [20.0, null, 22.0]) {
+        await tester.pumpWidget(
+          Center(
+            child: ConstrainedBox(
+              constraints: bounds,
+              child: _MeasureBaseline(
+                child: Offstage(
+                  key: key,
+                  offstage: false,
+                  child: ClipRect(
+                    child: Transform.scale(
+                      scale: 2,
+                      child: Opacity(
+                        opacity: 0,
+                        child: RepaintBoundary(
+                          child: _PolicyMetrics(ideographic),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final proxy = tester.renderObject<RenderBox>(find.byKey(key));
+        final probe = tester.renderObject<_RenderMeasureBaseline>(
+          find.byType(_MeasureBaseline),
+        );
+        expect(proxy.size, const Size(16, 40));
+        expect(proxy.getDryBaseline(bounds, TextBaseline.alphabetic), 10);
+        expect(
+          proxy.getDryBaseline(bounds, TextBaseline.ideographic),
+          ideographic,
+        );
+        expect(probe.actual, 10);
+        expect(probe.actualIdeographic, ideographic);
+      }
+    },
+  );
 }

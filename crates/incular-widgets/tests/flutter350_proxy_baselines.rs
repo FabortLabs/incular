@@ -247,3 +247,64 @@ fn paint_transforms_preserve_the_untransformed_baseline() {
         assert_eq!(tree.baseline(id), Some(12.));
     }
 }
+
+#[test]
+fn nested_visual_proxies_preserve_distinct_or_missing_baseline_policies() {
+    use incular_text::TextBaseline;
+    use incular_widgets::{
+        ClipRect, CustomSingleChildLayout, Offstage, Opacity, RepaintBoundary,
+        SingleChildLayoutDelegate, Transform,
+    };
+
+    struct Metrics(Option<f32>);
+
+    impl SingleChildLayoutDelegate for Metrics {
+        fn get_size(&self, _: Constraints) -> Size {
+            Size::new(16., 40.)
+        }
+
+        fn get_dry_size(&self, _: Constraints) -> Option<Size> {
+            Some(Size::new(16., 40.))
+        }
+
+        fn baseline_for_size(&self, _: Size, policy: TextBaseline) -> Option<f32> {
+            match policy {
+                TextBaseline::Alphabetic => Some(10.),
+                TextBaseline::Ideographic => self.0,
+            }
+        }
+
+        fn should_relayout(&self, old: &Self) -> bool {
+            self.0 != old.0
+        }
+    }
+
+    let scene = |ideographic| {
+        let child = CustomSingleChildLayout::without_child(Metrics(ideographic));
+        let protected = RepaintBoundary::new(child);
+        let faded = Opacity::new(0., protected);
+        let transformed = Transform::scale(2., faded);
+        let clipped = ClipRect::new(transformed);
+        Offstage::new(clipped).offstage(false)
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(Some(20.)).into()).unwrap();
+    let id = tree.render_id(root).unwrap();
+    let bounds = Constraints::at_most(80., 100.);
+    for ideographic in [Some(20.), None, Some(22.)] {
+        tree.update(root, scene(ideographic).into()).unwrap();
+        for (policy, value) in [
+            (TextBaseline::Alphabetic, Some(10.)),
+            (TextBaseline::Ideographic, ideographic),
+        ] {
+            assert_eq!(tree.dry_baseline(id, bounds, policy), value);
+        }
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.element_layout_size(root), Some(Size::new(16., 40.)));
+        assert_eq!(tree.baseline_for(id, TextBaseline::Alphabetic), Some(10.));
+        assert_eq!(
+            tree.baseline_for(id, TextBaseline::Ideographic),
+            ideographic
+        );
+    }
+}
