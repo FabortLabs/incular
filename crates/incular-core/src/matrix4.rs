@@ -87,7 +87,7 @@ impl Matrix4 {
             }
         }
         let mut result = Self::ZERO;
-        for (column, values) in result.0.chunks_exact_mut(4).enumerate() {
+        for (column, values) in result.0.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             for (row, value) in values.iter_mut().enumerate() {
                 *value = rows[row][column + 4];
             }
@@ -179,7 +179,9 @@ impl Matrix4 {
     pub fn multiply(self, rhs: Self) -> Self {
         let mut result = Self::ZERO;
         let a = &self.0;
-        for (output, b) in result.0.chunks_exact_mut(4).zip(rhs.0.chunks_exact(4)) {
+        let (columns, _) = result.0.as_chunks_mut::<4>();
+        let (rhs_columns, _) = rhs.0.as_chunks::<4>();
+        for (output, b) in columns.iter_mut().zip(rhs_columns) {
             for (row, element) in output.iter_mut().enumerate() {
                 *element =
                     a[row] * b[0] + a[4 + row] * b[1] + a[8 + row] * b[2] + a[12 + row] * b[3];
@@ -230,7 +232,7 @@ impl Matrix4 {
             // A reflected matrix assigns its negative sign to the x scale.
             scale[0] = -scale[0];
         }
-        for (column, scale) in rotation.chunks_exact_mut(3).zip(scale) {
+        for (column, scale) in rotation.as_chunks_mut::<3>().0.iter_mut().zip(scale) {
             let inverse = scale.recip();
             for cell in column {
                 *cell *= inverse;

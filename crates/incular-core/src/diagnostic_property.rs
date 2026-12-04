@@ -687,12 +687,10 @@ impl<T: DiagnosticValue> DiagnosticsProperty<T> {
             DiagnosticLevel::Warning
         } else if matches!(self.presentation, Presentation::Iterable { is_empty, .. }
             if self.if_empty.is_none() && self.value().is_some_and(is_empty))
-        {
-            DiagnosticLevel::Fine
-        } else if self
-            .default
-            .as_ref()
-            .is_some_and(|default| default.as_ref() == self.value())
+            || self
+                .default
+                .as_ref()
+                .is_some_and(|default| default.as_ref() == self.value())
         {
             DiagnosticLevel::Fine
         } else {

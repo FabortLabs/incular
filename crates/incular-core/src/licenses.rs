@@ -238,7 +238,6 @@ impl LicenseRegistry {
 
     /// Returns a fresh stream. Its collectors start on the first poll,
     /// in registration order, without starting later collectors early.
-    #[must_use]
     pub fn licenses() -> LicenseStream {
         let empty = COLLECTORS.with(|all| all.borrow().is_empty());
         LicenseStream {

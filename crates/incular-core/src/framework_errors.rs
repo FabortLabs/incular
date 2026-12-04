@@ -384,7 +384,6 @@ impl FlutterStructuredErrorReporter {
             DiagnosticsSerializationOptions {
                 include_properties: true,
                 subtree_depth: 5,
-                ..Default::default()
             },
             &(),
         );

@@ -8,7 +8,7 @@ use incular_core::memory::allocations::{
 
 #[test]
 fn owned_debug_lifetime_dispatches_one_create_and_dispose() {
-    assert!(MEMORY_ALLOCATIONS_ENABLED);
+    const { assert!(MEMORY_ALLOCATIONS_ENABLED) };
     let registry = MemoryAllocations::current();
     let log = Rc::new(RefCell::new(Vec::new()));
     assert!(!registry.has_listeners());
@@ -168,6 +168,7 @@ fn a_manual_creation_reports_once_without_retaining_or_disposing_the_object() {
     let id = object.id().unwrap();
     assert!(log.borrow().is_empty());
     assert!(object.debug_maybe_dispatch_created());
+    #[expect(clippy::drop_non_drop, reason = "dropping must not report a disposal")]
     drop(object);
     let seen = log.borrow();
     assert_eq!(seen.len(), 1);
@@ -221,6 +222,7 @@ fn a_manual_disposal_does_not_require_a_creation_event() {
     assert!(log.borrow().is_empty());
     assert!(object.debug_maybe_dispatch_disposed());
     let id = object.id().unwrap();
+    #[expect(clippy::drop_non_drop, reason = "dropping must not report a disposal")]
     drop(object);
     let seen = log.borrow();
     assert_eq!(seen.len(), 1);
@@ -286,7 +288,7 @@ fn detached_root_and_child_restoration_buckets_publish_owned_lifetimes() {
 
     let events = events.borrow();
     assert_eq!(events.len(), 6);
-    for pair in events.chunks_exact(2) {
+    for pair in events.as_chunks::<2>().0 {
         assert_eq!(pair[0].kind, ObjectEventKind::Created);
         assert_eq!(pair[1].kind, ObjectEventKind::Disposed);
         assert_eq!(pair[0].id, pair[1].id);
