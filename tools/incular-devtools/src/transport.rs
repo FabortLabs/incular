@@ -1148,10 +1148,22 @@ async fn apply_message<S>(
             deltas,
             tree_revision,
         }) => {
-            if let Ok(mut state) = model.lock()
+            let refresh = if let Ok(mut state) = model.lock()
                 && state.active_window == Some(window)
             {
-                state.apply_tree(tree_revision, deltas);
+                state.apply_streamed_tree(tree_revision, deltas)
+            } else {
+                None
+            };
+            if let Some(id) = refresh {
+                let _ = send_internal_request(
+                    model,
+                    sink,
+                    next,
+                    pending,
+                    RequestMethod::GetNodeDetails { id },
+                )
+                .await;
             }
         }
         Message::Event(TargetEvent::WidgetSelectedByUser { window, id }) => {
@@ -1614,6 +1626,172 @@ mod tests {
     use incular::prelude::{Column, Constraints, Size, Text, TextDirection};
     use incular::runtime::Application;
     use incular_devtools_protocol::{DevWindowId, TreeDelta};
+
+    #[test]
+    fn streamed_ancestor_replacement_keeps_the_reparented_inspector_selection() {
+        use incular::prelude::{
+            Align, Alignment, KeyedSubtree, Padding, ValueListenableBuilder, ValueNotifier, Widget,
+        };
+        use incular::widgets::GlobalKey;
+        use incular_devtools_protocol::DevWidgetId;
+        let step = ValueNotifier::new(0);
+        let mut app = Application::new({
+            let step = step.clone();
+            let retained = Widget::from(KeyedSubtree::new(
+                GlobalKey::new(),
+                Column::new([Text::new("Retained descendant").text_direction(TextDirection::Ltr)]),
+            ));
+            move |_| {
+                ValueListenableBuilder::new(step.clone(), {
+                    let retained = retained.clone();
+                    move |_, step, _| {
+                        Column::new([match step {
+                            0 => Widget::from(Padding::all(9., retained.clone())),
+                            1 => Widget::from(Align::new(Alignment::TOP_LEFT, retained.clone())),
+                            _ => Text::new("Replacement")
+                                .text_direction(TextDirection::Ltr)
+                                .into(),
+                        }])
+                        .into()
+                    }
+                })
+                .into()
+            }
+        })
+        .unwrap();
+        let primary = app.primary_window();
+        let window = DevWindowId::new(
+            u64::from(primary.index()) + 1,
+            u64::from(primary.generation()),
+        );
+        let constraints = Constraints::tight(Size::new(200., 100.));
+        let frame = |app: &mut Application| {
+            app.run_window_frame_at(primary, constraints, Instant::now())
+                .unwrap();
+            app.devtools_widget_tree(window).unwrap().pop().unwrap()
+        };
+        let flatten = |snapshot: &TreeDelta| {
+            let TreeDelta::Snapshot { root, nodes, .. } = snapshot else {
+                panic!("widget tree snapshot");
+            };
+            std::iter::once(root.as_ref())
+                .chain(nodes)
+                .cloned()
+                .map(|node| (node.id, node))
+                .collect::<HashMap<_, _>>()
+        };
+        let delta =
+            |before: &HashMap<DevWidgetId, incular_devtools_protocol::WidgetNode>,
+             after: &HashMap<DevWidgetId, incular_devtools_protocol::WidgetNode>| {
+                let mut deltas: Vec<_> = before
+                    .keys()
+                    .filter(|id| !after.contains_key(id))
+                    .map(|id| TreeDelta::Remove { id: *id })
+                    .collect();
+                for (id, node) in after {
+                    match before.get(id) {
+                        None => deltas.push(TreeDelta::Insert {
+                            node: Box::new(node.clone()),
+                        }),
+                        Some(old) if old != node => deltas.push(TreeDelta::Update {
+                            node: Box::new(node.clone()),
+                        }),
+                        Some(_) => {}
+                    }
+                }
+                deltas
+            };
+
+        let initial = frame(&mut app);
+        let before = flatten(&initial);
+        let leaf = before
+            .values()
+            .find(|node| node.label.as_deref() == Some("Retained descendant"))
+            .unwrap()
+            .id;
+        let old_parent = before
+            .values()
+            .find(|node| node.type_name == "Padding")
+            .unwrap()
+            .id;
+        let mut state = InspectorModel::default();
+        state.apply_tree(1, [initial]);
+        assert!(state.select_node(leaf));
+        assert!(state.ancestor_path(leaf).contains(&old_parent));
+        state.focus_subtree(Some(old_parent));
+        let previous_selection_revision = state.selection_revision;
+        let initial_details = app.devtools_node_details(leaf).unwrap();
+        state.details = Some(initial_details.clone());
+
+        step.set_value(1);
+        let moved = flatten(&frame(&mut app));
+        assert!(
+            moved.contains_key(&leaf),
+            "the actual target retained the selected leaf"
+        );
+        assert!(!moved.contains_key(&old_parent));
+        let new_parent = moved
+            .values()
+            .find(|node| node.type_name == "Align")
+            .unwrap()
+            .id;
+        let fresh_details = app.devtools_node_details(leaf).unwrap();
+        assert_ne!(
+            fresh_details.state.world_bounds,
+            initial_details.state.world_bounds
+        );
+        let movement = delta(&before, &moved);
+
+        step.set_value(2);
+        let removed = flatten(&frame(&mut app));
+        assert!(!removed.contains_key(&leaf));
+        let removal = delta(&moved, &removed);
+        let model = Arc::new(crate::inspector::ModelCell::new(state));
+        let updates = Arc::new(tokio::sync::Notify::new());
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let mut sink = futures_util::sink::drain();
+            let mut next = 1;
+            let mut pending = HashMap::new();
+            let old_request = next;
+            send_internal_request(
+                &model, &mut sink, &mut next, &mut pending, RequestMethod::GetNodeDetails { id: leaf },
+            ).await.unwrap();
+            apply_message(
+                &model, &updates,
+                Message::Event(TargetEvent::WidgetTreeDeltas { window, deltas: movement, tree_revision: 2 }),
+                0, &mut sink, &mut next, &mut pending,
+            ).await;
+            {
+                let state = model.lock().unwrap();
+                assert_eq!(state.selected_node(), Some(leaf));
+                assert_eq!(state.details, Some(initial_details.clone()));
+                let path = state.ancestor_path(leaf);
+                assert!(path.contains(&new_parent) && !path.contains(&old_parent));
+                assert!(state.is_expanded(new_parent));
+                assert!(state.selection_revision > previous_selection_revision);
+                assert_eq!(state.focused_root, None);
+            }
+            let live = next - 1;
+            assert_ne!(live, old_request);
+            assert!(matches!(pending[&live].body, RequestMethod::GetNodeDetails { id } if id == leaf));
+            for (request_id, detail) in [(live, fresh_details.clone()), (old_request, initial_details)] {
+                apply_message(
+                    &model, &updates,
+                    Message::Response { request_id, payload: Ok(ResponsePayload::NodeDetails(Box::new(detail))) },
+                    0, &mut sink, &mut next, &mut pending,
+                ).await;
+            }
+            assert_eq!(model.lock().unwrap().details, Some(fresh_details));
+            apply_message(
+                &model, &updates,
+                Message::Event(TargetEvent::WidgetTreeDeltas { window, deltas: removal, tree_revision: 3 }),
+                0, &mut sink, &mut next, &mut pending,
+            ).await;
+            let state = model.lock().unwrap();
+            assert_eq!(state.selected_node(), None);
+            assert!(state.details.is_none());
+        });
+    }
 
     #[test]
     fn repaired_tree_refreshes_only_the_live_inspector_selection() {

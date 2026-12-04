@@ -938,9 +938,54 @@ impl InspectorModel {
         lines
     }
 
+    /// Applies a live tree edit and names the selected node if its details
+    /// need refreshing. Unrelated deltas must not refetch the inspector pane.
+    pub(crate) fn apply_streamed_tree(
+        &mut self,
+        revision: u64,
+        deltas: Vec<TreeDelta>,
+    ) -> Option<DevWidgetId> {
+        if revision < self.tree_revision {
+            return None;
+        }
+        let previous = self.selected;
+        let old_path = previous.map(|id| self.ancestor_path(id));
+        let selected_updated = deltas.iter().any(|delta| match delta {
+            TreeDelta::Insert { node } | TreeDelta::Update { node } => Some(node.id) == previous,
+            _ => false,
+        });
+        self.apply_tree(revision, deltas);
+        let selected = self.selected.filter(|id| self.nodes.contains_key(id))?;
+        let new_path = self.ancestor_path(selected);
+        let moved = old_path.is_some_and(|path| path != new_path);
+        if moved {
+            if self.focused_root.is_some_and(|root| !new_path.contains(&root)) {
+                self.focused_root = None;
+            }
+            self.selection_revision = self.selection_revision.saturating_add(1);
+            self.reveal(selected);
+        }
+        (selected_updated || moved || previous != Some(selected)).then_some(selected)
+    }
+
     pub fn apply_tree(&mut self, revision: u64, deltas: impl IntoIterator<Item = TreeDelta>) {
         if revision < self.tree_revision {
             return;
+        }
+        let deltas: Vec<_> = deltas.into_iter().collect();
+        // The target diffs two snapshots: it can remove an old ancestor
+        // before it sends the update for a child that moved out of it.
+        // That update certifies the child (and its unchanged subtree) survives.
+        let mut surviving_roots = HashSet::new();
+        if deltas
+            .iter()
+            .any(|delta| matches!(delta, TreeDelta::Remove { .. }))
+        {
+            surviving_roots.extend(deltas.iter().filter_map(|delta| match delta {
+                TreeDelta::Insert { node } | TreeDelta::Update { node } => Some(node.id),
+                TreeDelta::Move { id, .. } => Some(*id),
+                _ => None,
+            }));
         }
         self.tree_revision = revision;
         for delta in deltas {
@@ -992,7 +1037,9 @@ impl InspectorModel {
                         // retired selection after a full resync.
                         if self.selected.is_none()
                             || (!self.tree_truncated
-                                && self.selected.is_some_and(|id| !self.nodes.contains_key(&id)))
+                                && self
+                                    .selected
+                                    .is_some_and(|id| !self.nodes.contains_key(&id)))
                         {
                             self.selected = Some(root_id);
                             self.details = None;
@@ -1018,7 +1065,7 @@ impl InspectorModel {
                         self.tree_truncated = true;
                     }
                 }
-                TreeDelta::Remove { id } => self.remove_subtree(id),
+                TreeDelta::Remove { id } => self.remove_subtree_preserving(id, &surviving_roots),
                 TreeDelta::Move {
                     id,
                     parent,
@@ -1030,10 +1077,18 @@ impl InspectorModel {
     }
 
     pub(crate) fn remove_subtree(&mut self, id: DevWidgetId) {
+        self.remove_subtree_preserving(id, &HashSet::new());
+    }
+
+    fn remove_subtree_preserving(
+        &mut self,
+        id: DevWidgetId,
+        surviving_roots: &HashSet<DevWidgetId>,
+    ) {
         let mut work = vec![id];
         let mut visited = HashSet::new();
         while let Some(current) = work.pop() {
-            if !visited.insert(current) {
+            if (current != id && surviving_roots.contains(&current)) || !visited.insert(current) {
                 continue;
             }
             if let Some(node) = self.nodes.remove(&current) {

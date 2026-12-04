@@ -589,3 +589,25 @@ cargo test --locked --offline -j1 -p incular-widgets --features devtools \
   --test flutter350_inspector_builder_trace --test flutter350_build_context_phase \
   --test flutter350_inspector_creation_location --test devtools -- --test-threads=1
 ```
+
+## Live selection survives replacing its old ancestor
+
+The pinned `inspector_selection_reparent_test.dart` replaces a
+Padding that owns a globally keyed branch with an Align. The Padding
+is gone, but the selected text element and its render object remain
+selected and move to their new geometry. Actually removing the branch
+clears the selection.
+
+Incular's mounted target publishes the same leaf identity before and
+after the move. Its live update batch removes the old ancestor before
+updating the moved branch. The client previously removed all descendants
+of that ancestor immediately, including the still-mounted selection.
+The client now preserves the subtrees explicitly kept alive by the same
+batch, including unchanged descendants of a moved node.
+
+The inspector expands the new path, leaves an unrelated subtree view
+and refreshes the selected widget's details. An old details reply
+cannot overwrite its new position. A later, actual removal still clears
+the selection and details. Separate model coverage exercises the protocol's
+explicit Move delta as well as the mounted target's Update delta. This
+is an authored behavioral comparison, not an extra original registration.
