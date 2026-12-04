@@ -48,9 +48,14 @@ leave the current page in place. Use `--no-watch` for one build, or
 `--restart-on-stdin` to let another program choose when to rebuild (`--watch`
 enables automatic updates alongside it).
 
-The command requires the Rust `wasm32-unknown-unknown` target, cached Cargo
-dependencies, and a `wasm-bindgen` executable matching the generated Cargo.lock.
-It builds offline with one job without modifying the project's lockfile.
+The command requires the Rust `wasm32-unknown-unknown` target and a
+`wasm-bindgen` executable matching the generated Cargo.lock. It uses one
+build job and never changes the source project's lockfile. The default
+(`--offline`) requires preview dependencies in the Cargo cache. Use
+`--online` on a cold cache to let Cargo fetch dependencies for the generated
+preview; this does not override Cargo's own network settings. The chosen
+mode applies to rebuilds as well as startup. Source discovery stays offline.
+
 Use `--target-dir` to reuse a cache, `--locked` to forbid changes to the
 generated lockfile, or `--host-manifest` to point the host at a local
 framework checkout or local dependency patches.

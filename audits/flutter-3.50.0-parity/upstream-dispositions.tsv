@@ -8790,7 +8790,7 @@ packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_previ
 packages/flutter/test/widgets/widget_inspector_test.dart	968	On-device selection test	paired-mismatch	upstream-widget-inspector-geometry.md#on-device-pick-reaches-the-connected-inspector
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1086	always starts with Chrome when available.	paired-match	upstream-preview-startup-web-targets.md
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1113	starts with Edge if Chrome is not available.	paired-match	upstream-preview-startup-web-targets.md
-packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1006	invokes pub in online and offline modes	reference-ran-incular-open	upstream-preview-startup-web-targets.md
+packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1006	invokes pub in online and offline modes	paired-mismatch	upstream-preview-startup-web-targets.md#online-and-offline-dependency-preparation
 packages/flutter/test/widgets/widget_inspector_test.dart	1061	Exit select mode button	paired-mismatch	upstream-widget-inspector-geometry.md#exiting-on-device-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	1121	[LTR] Move button group to the right then left	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	1166	[RTL] Move button group to the left then right	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection

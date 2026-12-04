@@ -18,7 +18,7 @@ use std::{
 
 use incular_devtools::{
     preview_project::PreviewProject,
-    preview_web_build::PreviewLockPolicy,
+    preview_web_build::{PreviewCargoNetworkPolicy, PreviewLockPolicy},
     preview_web_host::{PreparedPreviewWebHost, PreviewWebHostError, PreviewWebHostOptions},
 };
 use serde_json::{Value, json};
@@ -33,12 +33,14 @@ Options:
   --no-watch             Do not rebuild automatically
   --restart-on-stdin     Rebuild on a line containing restart, keeping the entry URL
   --locked               Do not reconcile the generated Cargo.lock
+  --offline              Use cached Cargo dependencies only (default)
+  --online               Allow Cargo to fetch missing preview dependencies
   --host-manifest PATH   Override the generated Cargo manifest template
   --target-dir PATH      Reuse an absolute or invocation-relative Cargo cache
   --wasm-bindgen PATH    Binding generator (defaults to WASM_BINDGEN or PATH)
   --help                 Show this command's usage
 
-The host uses WebGPU; Cargo runs offline and uses one build job.";
+The host uses WebGPU, and Cargo uses one build job.";
 
 const HOST_MANIFEST: &str = concat!(
     "[package]\nname = 'incular-preview-host'\nversion = '0.0.0'\nedition = '2024'\n",
@@ -60,6 +62,7 @@ struct Args {
     restart_on_stdin: bool,
     watch: Option<bool>,
     locked: bool,
+    network: Option<PreviewCargoNetworkPolicy>,
     host_manifest: Option<PathBuf>,
     target_dir: Option<PathBuf>,
     wasm_bindgen: Option<OsString>,
@@ -92,6 +95,17 @@ fn parse(mut input: impl Iterator<Item = OsString>) -> Result<Option<Args>, Stri
                 Some("--watch") => args.watch = Some(true),
                 Some("--no-watch") => args.watch = Some(false),
                 Some("--locked") => args.locked = true,
+                Some("--offline" | "--online") => {
+                    let chosen = if arg == "--online" {
+                        PreviewCargoNetworkPolicy::Allow
+                    } else {
+                        PreviewCargoNetworkPolicy::Offline
+                    };
+                    if args.network.is_some_and(|previous| previous != chosen) {
+                        return Err("--offline and --online cannot be combined".into());
+                    }
+                    args.network = Some(chosen);
+                }
                 Some("--host-manifest") => {
                     args.host_manifest =
                         Some(input.next().ok_or("--host-manifest needs a path")?.into());
@@ -241,8 +255,12 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let auto_watch = args
         .watch
         .unwrap_or(cfg!(feature = "preview-watch") && !args.restart_on_stdin);
-    let (mut session, mut source_watch, prepared) =
-        watch::BuildSession::prepare(project, &build.options(), auto_watch)?;
+    let (mut session, mut source_watch, prepared) = watch::BuildSession::prepare(
+        project,
+        &build.options(),
+        auto_watch,
+        args.network.unwrap_or_default(),
+    )?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?

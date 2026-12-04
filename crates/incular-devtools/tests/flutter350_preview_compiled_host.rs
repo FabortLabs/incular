@@ -1086,3 +1086,139 @@ exec "$PREVIEW_REAL_CARGO" "$@"
         assert!(project.join(".widget_preview/Cargo.lock").is_file());
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn command_allows_online_only_when_requested_and_keeps_source_lock_untouched() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let framework = repository.join("crates/incular");
+    let project = temp.path().join("selected-preview");
+    make_project(&project, &framework, "selected-preview", "Selected", 113);
+    let source_lock = fs::read_to_string(repository.join("Cargo.lock")).unwrap();
+    let bindgen_version = source_lock
+        .split_once("name = \"wasm-bindgen\"\nversion = \"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    fs::write(project.join("Cargo.lock"), &source_lock).unwrap();
+    let manifest = temp.path().join("host.toml");
+    fs::write(&manifest, web_manifest(&repository, &framework)).unwrap();
+    let cargo = std::env::var_os("CARGO").expect("Cargo supplies its path to the test");
+    let shim = temp.path().join("record-cargo");
+    let log = temp.path().join("calls");
+    fs::write(
+        &shim,
+        r#"#!/bin/sh
+case "$1" in
+  locate-project|metadata|update|build) printf '%s\t%s\n' "$PWD" "$*" >> "$PREVIEW_RECORD" ;;
+esac
+if [ "$1" = build ]; then
+    printf 'stop after recording the locked compiler invocation\n' >&2
+    exit 23
+fi
+exec "$PREVIEW_REAL_CARGO" "$@"
+"#,
+    )
+    .unwrap();
+    let bindgen = temp.path().join("wasm-bindgen");
+    fs::write(
+        &bindgen,
+        format!("#!/bin/sh\nprintf 'wasm-bindgen {bindgen_version}\\n'\n"),
+    )
+    .unwrap();
+    for file in [&shim, &bindgen] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
+        command
+            .current_dir(&project)
+            .args(["start", "--web-server", "--machine", "--no-watch"])
+            .arg("--wasm-bindgen")
+            .arg(&bindgen)
+            .arg("--host-manifest")
+            .arg(&manifest)
+            .arg("--target-dir")
+            .arg(temp.path().join("target"))
+            .env("CARGO", &shim)
+            // The opt-in permits, but does not override, Cargo's own policy.
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("PREVIEW_REAL_CARGO", &cargo)
+            .env("PREVIEW_RECORD", &log);
+        command
+    };
+
+    let invalid = command().args(["--offline", "--online"]).output().unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("cannot be combined"));
+    assert!(!project.join(".widget_preview").exists());
+    assert!(!log.exists());
+
+    for (flags, offline, locked) in [
+        (&[][..], true, false),
+        (&["--online"][..], false, false),
+        (&["--offline"][..], true, false),
+        (&["--online", "--locked"][..], false, true),
+    ] {
+        fs::write(&log, "").unwrap();
+        let output = command().args(flags).output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            errors.contains("stop after recording the locked compiler invocation"),
+            "{errors}"
+        );
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("widget_preview.started"));
+        assert_eq!(
+            fs::read_to_string(project.join("Cargo.lock")).unwrap(),
+            source_lock
+        );
+
+        let contents = fs::read_to_string(&log).unwrap();
+        let calls: Vec<_> = contents
+            .lines()
+            .map(|line| line.split_once('\t').unwrap())
+            .collect();
+        let (source_calls, calls): (Vec<_>, Vec<_>) = calls.into_iter().partition(|(_, args)| {
+            args.starts_with("locate-project ") || args.starts_with("metadata ")
+        });
+        assert_eq!(source_calls.len(), 2, "{contents}");
+        for (cwd, args) in &source_calls {
+            assert_eq!(Path::new(cwd), project);
+            assert!(
+                args.split_whitespace().any(|arg| arg == "--frozen"),
+                "{args}"
+            );
+            if args.starts_with("metadata ") {
+                assert!(
+                    args.split_whitespace().any(|arg| arg == "--no-deps"),
+                    "{args}"
+                );
+            }
+        }
+        assert_eq!(calls.len(), if locked { 1 } else { 2 }, "{contents}");
+        let scaffold = project.join(".widget_preview").canonicalize().unwrap();
+        assert!(scaffold.join("Cargo.lock").is_file());
+        assert!(
+            calls.iter().all(|(cwd, args)| {
+                Path::new(cwd) == scaffold
+                    && args.split_whitespace().any(|arg| arg == "--offline") == offline
+            }),
+            "{contents}"
+        );
+        if !locked {
+            assert!(calls[0].1.starts_with("update ") && calls[0].1.ends_with("--workspace"));
+        }
+        let (_, build) = calls.last().unwrap();
+        assert!(build.starts_with("build "));
+        assert!(build.contains("--locked --jobs 1 --lib --target wasm32-unknown-unknown"));
+    }
+}

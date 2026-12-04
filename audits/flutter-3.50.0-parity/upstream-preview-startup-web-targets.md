@@ -45,15 +45,32 @@ match the original :1086 and :1113 assertions. The no-browser case is
 a paired difference because the native error recommends its own
 `--web-server` command rather than Flutter's installation instructions.
 
-The original dependency-install case (:1006) also passed. The
-fixture started with real online Dart Pub, cleaned its generated
-scaffold, and started it again with `--pub --offline`. It verifies
-both subprocess invocations, including the presence or absence of
-the offline flag. Incular's preview discovery deliberately uses
-offline Cargo metadata and has no matching two-mode web-preview
-command. This is a reference-only result.
+## Online and offline dependency preparation
 
-The successful isolated reference command was:
+The unchanged dependency-install original (:1006) passed again. Flutter
+starts with online Dart Pub, cleans its generated scaffold, and repeats
+with `--pub --offline`. It checks that the actual invocations only
+contain the offline flag in the second run.
+
+Incular keeps the safe offline default and now accepts explicit
+`--offline` or `--online`. The latter allows, but does not override, the
+configured Cargo network policy. The two choices cannot be combined.
+The setting follows the isolated preview Cargo update and the locked
+one-job WASM build at startup and on either kind of rebuild. Source
+workspace location and metadata remain frozen, and the project's lockfile
+does not change. `--locked` skips generated-lock reconciliation in either
+mode. The real CLI test runs the isolated Cargo update under a test-wide
+offline Cargo setting and records the final compiler invocation before
+starting it. It checks both modes, the default, conflicting flags, source
+discovery arguments, and unchanged source lock bytes.
+
+This is a paired difference: the dependency commands and defaults are
+different, and the native test does not claim to fetch online packages or
+start a browser. It verifies where the selected policy reaches Cargo.
+
+The exact dependency-mode original can be repeated with
+`flutter widget-preview invokes pub in online and offline modes` as the
+test name. The isolated disabled-web command is:
 
 ```bash
 HOME="$PWD/.tmp/dot-home" PUB_CACHE="$PWD/.tmp/pub-cache" \

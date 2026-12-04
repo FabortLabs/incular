@@ -87,7 +87,7 @@ pub struct PreviewWebBundle {
     web: PathBuf,
 }
 
-/// Remembers a successful executable probe across the offline Cargo build.
+/// Remembers a successful executable probe across the isolated Cargo build.
 pub(crate) struct ProbedBindingGenerator<'a> {
     command: &'a OsStr,
     version: String,

@@ -6,7 +6,9 @@ use crate::{
     preview_manifest::PreviewManifestError,
     preview_project::PreviewProject,
     preview_source_scaffold::{PreviewSourcePreparation, PreviewSourceScaffoldError},
-    preview_web_build::{PreviewLockPolicy, PreviewWebBuildError, PreviewWebBuildPlan},
+    preview_web_build::{
+        PreviewCargoNetworkPolicy, PreviewLockPolicy, PreviewWebBuildError, PreviewWebBuildPlan,
+    },
     preview_web_bundle::{PreviewWebBundle, PreviewWebBundleError, ProbedBindingGenerator},
     preview_web_server::PreviewWebServer,
 };
@@ -33,7 +35,7 @@ pub fn launch() {
 }
 "#;
 
-/// Inputs for the offline WebGPU host build.
+/// Inputs for the WebGPU host build.
 pub struct PreviewWebHostOptions<'a> {
     /// Version of the preview SDK or tool that owns this scaffold.
     pub sdk_version: &'a str,
@@ -45,7 +47,7 @@ pub struct PreviewWebHostOptions<'a> {
     pub cargo: &'a OsStr,
     /// Binding generator executable matching the compiled lockfile.
     pub wasm_bindgen: &'a OsStr,
-    /// Whether the generated host's lockfile can be reconciled offline.
+    /// Whether the generated host's lockfile can be reconciled.
     pub lock_policy: PreviewLockPolicy,
 }
 
@@ -90,13 +92,26 @@ impl PreparedPreviewWebHost {
         project: &PreviewProject,
         options: &PreviewWebHostOptions<'_>,
     ) -> Result<Self, PreviewWebHostError> {
+        Self::prepare_with_network_policy(project, options, PreviewCargoNetworkPolicy::Offline)
+    }
+
+    /// Prepares the preview using the chosen Cargo policy for its generated
+    /// scaffold. Reading the source project's metadata always remains offline.
+    ///
+    /// # Errors
+    /// Returns the discovery, build, or packaging error before serving anything.
+    pub fn prepare_with_network_policy(
+        project: &PreviewProject,
+        options: &PreviewWebHostOptions<'_>,
+        network_policy: PreviewCargoNetworkPolicy,
+    ) -> Result<Self, PreviewWebHostError> {
         // A missing web tool cannot be fixed by generating or compiling a
         // scaffold. Probe once here, then compare with the isolated lock
         // that Cargo will actually use before compiling anything.
         let generator = ProbedBindingGenerator::probe(options.wasm_bindgen)?;
         let source =
             project.prepare_web_source_scaffold(options.sdk_version, options.host_manifest)?;
-        Self::build_scaffold(project, options, source, &generator)
+        Self::build_scaffold(project, options, source, &generator, network_policy)
     }
 
     fn build_scaffold(
@@ -104,6 +119,7 @@ impl PreparedPreviewWebHost {
         options: &PreviewWebHostOptions<'_>,
         source: PreviewSourcePreparation,
         generator: &ProbedBindingGenerator,
+        network_policy: PreviewCargoNetworkPolicy,
     ) -> Result<Self, PreviewWebHostError> {
         let scaffold = project.scaffold_path();
         project
@@ -114,6 +130,7 @@ impl PreparedPreviewWebHost {
             options.target_dir,
             options.cargo,
             options.lock_policy,
+            network_policy,
         )?;
         generator.validate_lock(build.lock_path())?;
         let host = build.compile()?;
@@ -198,6 +215,7 @@ impl PreparedPreviewWebHost {
 pub struct WatchedPreviewWebHost {
     project: PreviewProject,
     source: crate::preview_source_scaffold::PreviewSourceReloadHost,
+    network_policy: PreviewCargoNetworkPolicy,
 }
 
 #[cfg(feature = "preview-watch")]
@@ -217,6 +235,26 @@ impl WatchedPreviewWebHost {
         ),
         PreviewWebHostError,
     > {
+        Self::prepare_with_network_policy(project, options, PreviewCargoNetworkPolicy::Offline)
+    }
+
+    /// Starts a watched preview with the chosen Cargo dependency policy.
+    /// Automatic and manual rebuilds retain that same policy.
+    ///
+    /// # Errors
+    /// Returns a tool, source, build, or packaging error before creating a server.
+    pub fn prepare_with_network_policy(
+        project: PreviewProject,
+        options: &PreviewWebHostOptions<'_>,
+        network_policy: PreviewCargoNetworkPolicy,
+    ) -> Result<
+        (
+            Self,
+            crate::preview_watcher::PreviewWatcher,
+            PreparedPreviewWebHost,
+        ),
+        PreviewWebHostError,
+    > {
         let generator = ProbedBindingGenerator::probe(options.wasm_bindgen)?;
         let (source, registry) =
             crate::preview_source_scaffold::PreviewSourceReloadHost::prepare_watched_web(
@@ -228,9 +266,22 @@ impl WatchedPreviewWebHost {
         // Subscribe before compiling so edits during a cold WebGPU build
         // arrive as invalidations once the first gallery starts serving.
         let watcher = crate::preview_watcher::PreviewWatcher::start(source.change_router()?)?;
-        let gallery =
-            PreparedPreviewWebHost::build_scaffold(&project, options, registry, &generator)?;
-        Ok((Self { project, source }, watcher, gallery))
+        let gallery = PreparedPreviewWebHost::build_scaffold(
+            &project,
+            options,
+            registry,
+            &generator,
+            network_policy,
+        )?;
+        Ok((
+            Self {
+                project,
+                source,
+                network_policy,
+            },
+            watcher,
+            gallery,
+        ))
     }
 
     /// Builds a complete replacement, optionally refreshing Cargo metadata.
@@ -244,6 +295,12 @@ impl WatchedPreviewWebHost {
     ) -> Result<PreparedPreviewWebHost, PreviewWebHostError> {
         let generator = ProbedBindingGenerator::probe(options.wasm_bindgen)?;
         let registry = self.source.refresh_watched_web(refresh_metadata)?;
-        PreparedPreviewWebHost::build_scaffold(&self.project, options, registry, &generator)
+        PreparedPreviewWebHost::build_scaffold(
+            &self.project,
+            options,
+            registry,
+            &generator,
+            self.network_policy,
+        )
     }
 }

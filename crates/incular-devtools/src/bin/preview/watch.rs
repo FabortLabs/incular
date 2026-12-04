@@ -6,6 +6,7 @@ use std::{error::Error, io};
 
 use incular_devtools::{
     preview_project::PreviewProject,
+    preview_web_build::PreviewCargoNetworkPolicy,
     preview_web_host::{PreparedPreviewWebHost, PreviewWebHostError, PreviewWebHostOptions},
 };
 
@@ -17,7 +18,7 @@ use incular_devtools::{
 };
 
 pub(super) enum BuildSession {
-    Manual(PreviewProject),
+    Manual(PreviewProject, PreviewCargoNetworkPolicy),
     #[cfg(feature = "preview-watch")]
     Watched(WatchedPreviewWebHost),
 }
@@ -27,11 +28,13 @@ impl BuildSession {
         project: PreviewProject,
         options: &PreviewWebHostOptions<'_>,
         watch: bool,
+        network: PreviewCargoNetworkPolicy,
     ) -> Result<(Self, SourceWatch, PreparedPreviewWebHost), Box<dyn Error>> {
         if watch {
             #[cfg(feature = "preview-watch")]
             {
-                let (session, watcher, gallery) = WatchedPreviewWebHost::prepare(project, options)?;
+                let (session, watcher, gallery) =
+                    WatchedPreviewWebHost::prepare_with_network_policy(project, options, network)?;
                 return Ok((
                     Self::Watched(session),
                     SourceWatch {
@@ -47,8 +50,13 @@ impl BuildSession {
             )
             .into());
         }
-        let gallery = PreparedPreviewWebHost::prepare(&project, options)?;
-        Ok((Self::Manual(project), SourceWatch::default(), gallery))
+        let gallery =
+            PreparedPreviewWebHost::prepare_with_network_policy(&project, options, network)?;
+        Ok((
+            Self::Manual(project, network),
+            SourceWatch::default(),
+            gallery,
+        ))
     }
 
     pub(super) fn rebuild(
@@ -57,7 +65,9 @@ impl BuildSession {
         _refresh_metadata: bool,
     ) -> Result<PreparedPreviewWebHost, PreviewWebHostError> {
         match self {
-            Self::Manual(project) => PreparedPreviewWebHost::prepare(project, options),
+            Self::Manual(project, network) => {
+                PreparedPreviewWebHost::prepare_with_network_policy(project, options, *network)
+            }
             #[cfg(feature = "preview-watch")]
             Self::Watched(session) => session.rebuild(options, _refresh_metadata),
         }
