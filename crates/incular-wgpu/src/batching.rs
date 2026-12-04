@@ -65,6 +65,7 @@ impl BatchPlan {
                 | PaintCommand::FilteredPath { .. }
                 | PaintCommand::StrokePath { .. }
                 | PaintCommand::PushClip { .. }
+                | PaintCommand::PushClipRectDifference { .. }
                 | PaintCommand::PushClipRRect { .. }
                 | PaintCommand::PushClipOval { .. }
                 | PaintCommand::PushClipPath { .. }

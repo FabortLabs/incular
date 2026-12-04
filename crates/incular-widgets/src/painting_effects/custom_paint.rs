@@ -211,6 +211,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             PaintCommand::PushTransform { .. } => (0, true),
             PaintCommand::PopTransform => (0, false),
             PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
             | PaintCommand::PushClipPath { .. } => (1, true),

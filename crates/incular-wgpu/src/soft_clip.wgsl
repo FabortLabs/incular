@@ -477,6 +477,22 @@ fn linear_quantized_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
   return f32(alpha) / 255.;
 }
 
+fn hard_rect_hole(point: vec2<f32>, first: u32) -> f32 {
+  let row = i32(floor(point.y));
+  let column = i32(floor(point.x));
+  var inside = false;
+  for (var i = 0u; i < 4u; i += 1u) {
+    let edge = soft_clips[first + i];
+    let top = i32(edge.rect.x);
+    if (row >= top && row < i32(edge.rect.y)) {
+      let fixed_x = bitcast<i32>(edge.link.x) + (row - top) * bitcast<i32>(edge.link.y);
+      let boundary = (fixed_x + 32768) >> 16u;
+      inside = inside != (column >= boundary);
+    }
+  }
+  return select(1., 0., inside);
+}
+
 fn clip_weight(point: vec2<f32>) -> f32 {
   var index = soft_clip_index.x;
   var weight = 1.0;
@@ -494,6 +510,20 @@ fn clip_weight(point: vec2<f32>) -> f32 {
       weight *= paired_rect_clip_weight(point, mask);
     } else if (mask.link.y == 9u) {
       weight *= linear_quantized_weight(point, mask);
+    } else if (mask.link.y == 10u) {
+      if (mask.link.z == 0u) {
+        let inside = all(point >= mask.rect.xy) && all(point < mask.rect.zw);
+        weight *= select(1., 0., inside);
+      } else {
+        // A standalone rectangle resolves into coverage before the
+        // clip operation, unlike two contours in a single filled path.
+        let area = rect_pixel_area(point - vec2(0.5), mask.rect);
+        weight *= 1. - floor(area * 255. + 0.5) / 255.;
+      }
+    } else if (mask.link.y == 11u) {
+      weight *= 1. - convex_scan_clip_weight(point, mask);
+    } else if (mask.link.y == 12u) {
+      weight *= hard_rect_hole(point, mask.link.z);
     } else {
       weight *= analytic_coverage(point, mask.rect, mask.radii, mask.link.y);
     }

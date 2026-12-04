@@ -473,6 +473,7 @@ impl WgpuRenderer {
                     PaintCommand::PushTransform { .. }
                     | PaintCommand::PopTransform
                     | PaintCommand::PushClip { .. }
+                    | PaintCommand::PushClipRectDifference { .. }
                     | PaintCommand::PushClipRRect { .. }
                     | PaintCommand::PushClipOval { .. }
                     | PaintCommand::PushClipPath { .. }

@@ -48,7 +48,10 @@ nine-slices keep a shared edge when the destination is smaller
 than their borders. `draw_atlas` accepts typed `AtlasSprite` regions
 and anchored `RSTransform` placements. `draw_raw_atlas` accepts packed
 Flutter-style transform, source and ARGB arrays and validates the entire
-input before recording any draw.
+input before recording any draw. `Canvas::save_clip_rect` can keep a
+rectangle with `ClipOp::Intersect` or cut a hole with `ClipOp::Difference`.
+The explicit antialias flag selects hard or fractional edges, and
+`restore` recovers the previous clip.
 
 `LayerTree` stores stable generational `Picture`, `Transform`, and
 `ClipRect` layers. Pictures retain `Arc<DisplayList>` payloads, transforms and

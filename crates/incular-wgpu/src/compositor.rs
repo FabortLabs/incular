@@ -29,6 +29,7 @@ pub(crate) fn find_clip_end(
     for (index, command) in commands.iter().enumerate().skip(start) {
         match command {
             PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
             | PaintCommand::PushClipPath { .. } => depth += 1,
@@ -67,6 +68,7 @@ pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
             PaintCommand::PushTransform { .. }
             | PaintCommand::PopTransform
             | PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
             | PaintCommand::PushClipPath { .. }
@@ -410,6 +412,7 @@ pub(crate) fn display_list_composition_bounds(
                 }
             }
             PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
             | PaintCommand::PushClipRRect { .. }

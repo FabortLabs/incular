@@ -34,6 +34,14 @@ impl Default for BackdropKey {
     }
 }
 
+/// How a rectangle changes the current Canvas clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ClipOp {
+    #[default]
+    Intersect,
+    Difference,
+}
+
 /// Coverage and compositing policy of an active clip.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ClipCoverage {
@@ -213,6 +221,11 @@ pub enum PaintCommand {
     },
     PushClip {
         rect: Rect,
+    },
+    /// Subtracts the rectangle from the currently admitted area.
+    PushClipRectDifference {
+        rect: Rect,
+        is_anti_alias: bool,
     },
     PushClipRRect {
         rrect: RRect,
@@ -1832,6 +1845,21 @@ impl Canvas {
     pub fn save_clip(&mut self, rect: Rect) {
         self.saves.push(SaveKind::Clip);
         self.list.push(PaintCommand::PushClip { rect });
+    }
+    /// Saves a rectangular clip, either keeping or removing the rectangle.
+    /// Restore once to recover the previous clip.
+    pub fn save_clip_rect(&mut self, rect: Rect, op: ClipOp, is_anti_alias: bool) {
+        match op {
+            ClipOp::Intersect if is_anti_alias => self.save_clip_rrect(RRect::uniform(rect, 0.)),
+            ClipOp::Intersect => self.save_clip(rect),
+            ClipOp::Difference => {
+                self.saves.push(SaveKind::Clip);
+                self.list.push(PaintCommand::PushClipRectDifference {
+                    rect,
+                    is_anti_alias,
+                });
+            }
+        }
     }
     /// Saves an antialiased rounded clip, the default of Flutter's Canvas.
     pub fn save_clip_rrect(&mut self, rrect: RRect) {

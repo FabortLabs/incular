@@ -151,3 +151,36 @@ fn a_real_canvas_failure_discards_only_the_foreground_and_next_frame_recovers() 
     tree.layout(Constraints::tight(VIEW)).unwrap();
     assert!(has_color(&tree.paint(), RECOVERED_COLOR));
 }
+
+#[test]
+fn difference_clip_validates_balance_without_discarding_a_valid_painter() {
+    use incular_rendering::ClipOp;
+
+    let hole = Rect::from_origin_size(Offset::new(3., 3.), Size::new(4., 4.));
+    let mut canvas = Canvas::default();
+    canvas.save_clip_rect(hole, ClipOp::Difference, true);
+    canvas.rect(Rect::from_origin_size(Offset::ZERO, VIEW), RECOVERED_COLOR);
+    canvas.restore();
+
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomPaint::new(VIEW, canvas.finish())
+            .child(Widget::box_(VIEW, CHILD_COLOR))
+            .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    let painted = tree.paint();
+    assert!(has_color(&painted, CHILD_COLOR));
+    assert!(
+        painted.commands().windows(3).any(|commands| matches!(
+            commands,
+            [
+                PaintCommand::PushClipRectDifference { rect, is_anti_alias: true },
+                PaintCommand::Rect { color, .. },
+                PaintCommand::PopClip
+            ] if *rect == hole && *color == RECOVERED_COLOR
+        )),
+        "balanced hole, paint, and restore must survive mounted CustomPaint"
+    );
+}

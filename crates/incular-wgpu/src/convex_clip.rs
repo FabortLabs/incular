@@ -166,9 +166,82 @@ impl ConvexClip {
         })
     }
 
+    /// A projected rectangle can prepare a compact convex scan without
+    /// allocating or interning path geometry.
+    pub(crate) fn rectangle_scan(
+        rect: Rect,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<ConvexScan<4>> {
+        let points = rectangle_device_points(rect, transform, scale);
+        prepare_convex_scan(points, 4).map(|mut scan| {
+            // Continue across straight joins and keep fractional endpoint
+            // coverage before complementing it for the difference.
+            scan.shape = (scan.shape & !8) | (1 << 20);
+            scan
+        })
+    }
+
     pub(crate) fn planes(&self) -> &[ClipPlane] {
         &self.planes[..self.len]
     }
+}
+
+/// First inclusive and last exclusive row, initial X and per-row slope.
+pub(crate) struct HardRectEdge {
+    pub(crate) rows: [i32; 2],
+    pub(crate) x: i32,
+    pub(crate) slope: i32,
+}
+
+pub(crate) fn hard_rectangle_edges(
+    rect: Rect,
+    transform: Transform,
+    scale: f32,
+) -> Option<[HardRectEdge; 4]> {
+    let points = rectangle_device_points(rect, transform, scale);
+    // Keep intermediate fixed-point offsets representable as shader i32.
+    if points
+        .iter()
+        .any(|p| !p.is_finite() || p.x.abs().max(p.y.abs()) > 8192.)
+    {
+        return None;
+    }
+    // Hard edges start at a 26.6 pixel-center hit, then step in 16.16.
+    // Testing the unquantized quad changes which side wins near a tie.
+    let q6 = points.map(|p| ((p.x * 64.) as i64, (p.y * 64.) as i64));
+    let mut edges = std::array::from_fn(|_| HardRectEdge {
+        rows: [0; 2],
+        x: 0,
+        slope: 0,
+    });
+    for (i, edge) in edges.iter_mut().enumerate() {
+        let (a, b) = (q6[i], q6[(i + 1) % q6.len()]);
+        let ((x, y), (end_x, end_y)) = if a.1 <= b.1 { (a, b) } else { (b, a) };
+        let first = (y + 32) >> 6;
+        let end = (end_y + 32) >> 6;
+        if first == end {
+            continue;
+        }
+        let slope = ((end_x - x) << 16) / (end_y - y);
+        let initial = (x + ((slope * ((first << 6) + 32 - y)) >> 16)) << 10;
+        edge.rows = [first as i32, end as i32];
+        edge.x = i32::try_from(initial).ok()?;
+        edge.slope = i32::try_from(slope).ok()?;
+    }
+    Some(edges)
+}
+
+fn rectangle_device_points(rect: Rect, transform: Transform, scale: f32) -> [Point; 4] {
+    let left = f64::from(rect.origin.x);
+    let top = f64::from(rect.origin.y);
+    let right = left + f64::from(rect.size.width);
+    let bottom = top + f64::from(rect.size.height);
+    let affine = transform.to_kurbo();
+    [(left, top), (right, top), (right, bottom), (left, bottom)].map(|p| {
+        let q = ((affine * Point::from(p)).to_vec2() * f64::from(scale)).to_point();
+        Point::new(f64::from(q.x as f32), f64::from(q.y as f32))
+    })
 }
 
 struct Vertices {

@@ -13,7 +13,7 @@ Immediate recorder producing a [`DisplayList`](/docs/api/painting/canvas). `rest
 | Paths | `fill_path`, `stroke_path`, `draw_path` |
 | Images | `draw_image`, `draw_image_rect`, `draw_image_nine`, `draw_atlas`, `draw_raw_atlas`, `image`, `image_with_sampling` |
 | Text | `glyph_run` |
-| Clips | `save_clip`, `save_clip_rrect`, `save_clip_oval`, `save_clip_path` |
+| Clips | `save_clip`, `save_clip_rect`, `save_clip_rrect`, `save_clip_oval`, `save_clip_path` |
 | Transforms | `save_transform` |
 | Stack | `restore`, `finish` |
 
@@ -87,8 +87,11 @@ colors; malformed arrays append no commands.
 ## Save and restore
 
 `save_transform`, `save_clip`, `save_clip_rrect`, `save_clip_oval`,
-`save_clip_path` push state that `restore()` pops — the painter above could
-wrap its rect in a save/restore pair without changing the result.
+`save_clip_path` push state that `restore()` pops. Use
+`save_clip_rect(rect, ClipOp::Intersect, true)` for an antialiased rectangular
+intersection, or `ClipOp::Difference` to cut the rectangle out of the current
+clip while keeping the surrounding area. Pass `false` for a hard edge and
+call `restore()` once to recover the previous clip.
 
 ## DisplayList and CustomPaint
 

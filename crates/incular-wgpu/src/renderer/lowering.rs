@@ -3,7 +3,7 @@ use super::*;
 #[cfg(not(incular_d3d11))]
 use crate::affine_oval::AffineOvalClip;
 #[cfg(not(incular_d3d11))]
-use crate::convex_clip::{ConvexClip, LinearClip};
+use crate::convex_clip::{ConvexClip, LinearClip, hard_rectangle_edges};
 #[cfg(not(incular_d3d11))]
 use incular_painting::EllipticalRRectClip;
 
@@ -347,6 +347,171 @@ impl WgpuRenderer {
                 soft: self.soft_clips.len() as u32,
             },
         )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "clip lowering shares the frame's placement and batch state"
+    )]
+    fn subtract_rect_clip(
+        &mut self,
+        parent: ClipState,
+        rect: Rect,
+        transform: Transform,
+        scale: f32,
+        is_anti_alias: bool,
+        reads_destination: bool,
+        batches: &mut Vec<DrawBatch>,
+    ) -> Result<(ClipState, Option<ClipMask>), RendererError> {
+        if parent == ClipState::Empty
+            || rect.size.width <= 0.
+            || rect.size.height <= 0.
+            || !scale.is_finite()
+            || scale <= 0.
+            || !transform.has_drawable_area()
+        {
+            return Ok((parent, None));
+        }
+        let Some(bounds) = transform.try_transform_rect_bbox(rect) else {
+            return Ok((parent, None));
+        };
+        let target = Rect::from_origin_size(
+            Offset::ZERO,
+            Size::new(
+                self.target_width as f32 / scale,
+                self.target_height as f32 / scale,
+            ),
+        );
+        let target_parent = intersect_clip_with_rect(parent, ClipRect::hard(target));
+        if intersect_clip_with_rect(
+            target_parent,
+            ClipRect::hard(crate::compositor::uniform_outset(bounds, 1. / scale)),
+        ) == ClipState::Empty
+        {
+            return Ok((parent, None));
+        }
+
+        #[cfg(not(incular_d3d11))]
+        if !reads_destination {
+            let [_, b, c, _, _, _] = transform.coefficients();
+            let mut soft = false;
+            if b == 0. && c == 0. {
+                let edges = [
+                    bounds.origin.x * scale,
+                    bounds.origin.y * scale,
+                    (bounds.origin.x + bounds.size.width) * scale,
+                    (bounds.origin.y + bounds.size.height) * scale,
+                ];
+                // A fractional edge within one eighth of an integer
+                // does not promote an otherwise hard clip to an AA clip.
+                let is_anti_alias = is_anti_alias
+                    && !(parent.soft_index() == 0
+                        && edges.iter().all(|&edge| {
+                            let phase = edge + 0.125;
+                            phase - phase.floor() < 0.25
+                        }));
+                let edges = if is_anti_alias {
+                    let x = |v: f32| (v * 256.).trunc() / 256.;
+                    let y = |v: f32| ((v * 256.).trunc() / 64. + 0.5).floor() / 4.;
+                    [x(edges[0]), y(edges[1]), x(edges[2]), y(edges[3])]
+                } else {
+                    edges.map(|edge| (edge + 0.5).floor())
+                };
+                self.soft_clips.push(GpuSoftClip {
+                    rect: edges,
+                    radii: [0.; 4],
+                    link: [parent.soft_index(), 10, u32::from(is_anti_alias), 0],
+                });
+                soft = true;
+            } else if is_anti_alias
+                && let Some(scan) = ConvexClip::rectangle_scan(rect, transform, scale)
+            {
+                let first = self.soft_clips.len() as u32 + 1;
+                self.soft_clips
+                    .extend(
+                        scan.vertices
+                            .into_iter()
+                            .zip(scan.slopes)
+                            .map(|(vertex, slope)| GpuSoftClip {
+                                rect: [vertex.x as f32, vertex.y as f32, slope, 0.],
+                                radii: [0.; 4],
+                                link: [0; 4],
+                            }),
+                    );
+                self.soft_clips.push(GpuSoftClip {
+                    rect: [0., 0., -1., -1.],
+                    radii: [scan.edge_drift as f32 + 1. / 32., 0., 0., 0.],
+                    link: [parent.soft_index(), 11, first, scan.shape],
+                });
+                soft = true;
+            } else if !is_anti_alias
+                && let Some(edges) = hard_rectangle_edges(rect, transform, scale)
+            {
+                let first = self.soft_clips.len() as u32 + 1;
+                self.soft_clips.extend(edges.into_iter().map(|edge| GpuSoftClip {
+                    rect: [edge.rows[0] as f32, edge.rows[1] as f32, 0., 0.],
+                    radii: [0.; 4],
+                    link: [edge.x as u32, edge.slope as u32, 0, 0],
+                }));
+                self.soft_clips.push(GpuSoftClip {
+                    rect: [0.; 4],
+                    radii: [0.; 4],
+                    link: [parent.soft_index(), 12, first, 0],
+                });
+                soft = true;
+            }
+            if soft {
+                // A subtraction must retain the parent's scissor. The
+                // hole's own bounds cannot bound the visible contents.
+                let state = intersect_clip_with_rect(
+                    target_parent,
+                    ClipRect {
+                        rect: target,
+                        soft: self.soft_clips.len() as u32,
+                    },
+                );
+                return Ok((state, None));
+            }
+        }
+        #[cfg(incular_d3d11)]
+        let _ = (is_anti_alias, reads_destination);
+
+        // Destination-reading effects cannot use a fractional source clip.
+        // Draw the complement into the ordinary nested winding stencil.
+        let depth = stencil_depth(target_parent);
+        if depth == MAX_STENCIL_CLIP_DEPTH {
+            return Err(RendererError::StencilDepthOverflow);
+        }
+        let mut hole = Path::builder();
+        hole.add_rect(rect);
+        let mut inverse = Path::builder();
+        inverse.add_rect(target);
+        inverse.add_path(&hole.build(), Offset::ZERO, Some(transform));
+        let inverse = inverse.build();
+        let key = PathMeshKey {
+            path: inverse.id(),
+            kind: PathMeshKind::Fill(FillRule::EvenOdd),
+        };
+        if !self.ensure_path_mesh(key, &inverse) {
+            return Ok((ClipState::Empty, None));
+        }
+        let instance = clip_path_instance(
+            Transform::IDENTITY,
+            scale,
+            self.target_width as f32,
+            self.target_height as f32,
+        );
+        batches.push(DrawBatch::StencilPath {
+            clip: target_parent,
+            key,
+            instance,
+            increment: true,
+        });
+        self.counters.stencil_depth_max = self.counters.stencil_depth_max.max(u64::from(depth + 1));
+        Ok((
+            with_stencil_depth(target_parent, depth + 1),
+            Some(ClipMask::Path { key, instance }),
+        ))
     }
 
     /// Two entries in the shared analytic clip buffer: one for four radii
@@ -1477,6 +1642,32 @@ impl WgpuRenderer {
                             batches,
                         )?
                     };
+                    clips.push(combined);
+                    clip_masks.push(mask);
+                    self.counters.clip_rect_pushes += 1;
+                }
+                PaintCommand::PushClipRectDifference {
+                    rect,
+                    is_anti_alias,
+                } => {
+                    let reads_destination = *has_destination_effect.get_or_insert_with(|| {
+                        commands.iter().any(|command| {
+                            matches!(
+                                command,
+                                PaintCommand::PushBlend { .. }
+                                    | PaintCommand::PushBackdropFilter { .. }
+                            )
+                        })
+                    });
+                    let (combined, mask) = self.subtract_rect_clip(
+                        clip,
+                        *rect,
+                        transform,
+                        scale,
+                        *is_anti_alias,
+                        reads_destination,
+                        batches,
+                    )?;
                     clips.push(combined);
                     clip_masks.push(mask);
                     self.counters.clip_rect_pushes += 1;

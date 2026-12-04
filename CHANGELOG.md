@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- Canvas can intersect or subtract a rectangle from the current clip,
+  with explicit edge antialiasing and balanced restore. Exhaustive
+  `PaintCommand` matches must handle `PushClipRectDifference`.
+
 - Canvas draws decoded images, cropped image regions, and nine-slices
   with independent sampling, source opacity, and color filtering.
 
