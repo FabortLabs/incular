@@ -199,3 +199,46 @@ fn relative_verbs_match_absolute_path_and_explicit_control_geometry() {
         ]
     );
 }
+
+#[test]
+fn a_later_move_replaces_the_undrawn_contour_without_widening_bounds() {
+    let start = Offset::new(20., 30.);
+    let end = Offset::new(35., 52.);
+    let mut expected = Path::builder();
+    expected.move_to(start).line_to(end);
+    let expected = expected.build();
+
+    for relative in [false, true] {
+        let mut path = Path::builder();
+        path.move_to(Offset::new(90., 100.));
+        if relative {
+            path.relative_move_to(Offset::new(-70., -70.));
+        } else {
+            path.move_to(start);
+        }
+        let point_only = path.build();
+        let bounds = point_only.bounds().unwrap();
+        assert_eq!(bounds.origin, start);
+        assert_eq!(bounds.size, incular_core::Size::ZERO);
+        let mut drawn = Path::builder();
+        drawn.append(&point_only).line_to(end);
+        assert_eq!(drawn.build(), expected);
+    }
+}
+
+#[test]
+fn repeated_close_keeps_a_single_closed_contour() {
+    let build = |twice| {
+        let mut path = Path::builder();
+        path.move_to(Offset::new(12., 14.))
+            .line_to(Offset::new(28., 43.))
+            .close();
+        if twice {
+            path.close();
+        }
+        path.build()
+    };
+    let once = build(false);
+    let twice = build(true);
+    assert_eq!(once, twice);
+}

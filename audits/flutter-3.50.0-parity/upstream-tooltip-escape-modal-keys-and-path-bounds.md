@@ -322,3 +322,17 @@ absolute command path, including the original conic controls for bounds.
 The test compares the actual path representation against explicit
 absolute commands. The pinned probe and 20 focused native path checks
 passed; no original registration count changes.
+
+## Unused moves and redundant closes
+
+The pinned bounds probe moves to (90,100) and then to (20,30)
+without drawing in between. Only the second point contributes to
+bounds. After drawing to (35,52), neither absolute nor relative
+repositioning leaves the discarded point in the rectangle. Native
+previously kept both move coordinates. Repeated close is now
+idempotent and keeps the same native geometry identity; a real
+empty close still establishes its origin for a following line.
+
+Both pinned cases and 22 focused native path checks passed. This
+does not alter the intentionally optional bounds of a native path
+with no verbs at all.

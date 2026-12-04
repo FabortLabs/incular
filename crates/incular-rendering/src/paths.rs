@@ -560,7 +560,13 @@ impl PathBuilder {
     }
 
     pub fn move_to(&mut self, p: Offset) -> &mut Self {
-        self.path.move_to(point(p));
+        if let Some(PathEl::MoveTo(current)) = self.path.elements_mut().last_mut() {
+            // An undrawn contour contributes only its last move to Flutter's
+            // bounds. Replacing it also preserves the recorded span indices.
+            *current = point(p);
+        } else {
+            self.path.move_to(point(p));
+        }
         self
     }
     /// Starts a contour at an offset from the current point.
@@ -723,7 +729,7 @@ impl PathBuilder {
     }
 
     pub fn close(&mut self) -> &mut Self {
-        if !self.path.elements().is_empty() {
+        if !matches!(self.path.elements().last(), None | Some(PathEl::ClosePath)) {
             self.path.close_path();
         }
         self
