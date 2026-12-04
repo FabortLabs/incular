@@ -193,3 +193,47 @@ and `flutter350_two_dimensional_locked_drag`. No original-registration
 credit is added for these authored cases.
 
 Ten pinned variants and 129 focused native gesture and scroll checks passed.
+
+## One range disappears while a scrolled grid holds a touch
+
+The pinned fixture mounts a real RenderTwoDimensionalViewport at
+800 × 600 with 200 px cells. It scrolls to (140, 100), presses,
+then shrinks the horizontal range from 600 to zero and restores it.
+Both controllers retain their positions as objects, the vertical offset
+stays 100, and the same visible cell moves from (60, 100) to (200, 100).
+The horizontal offset clamps to zero when the range disappears and
+does not jump back to 140 when it returns.
+
+After the range returns, a locked contact can move only the surviving
+vertical axis. Its first 8 px vertical movement is delivered even
+though it is below the normal slop. The next movement reaches (0, 132),
+and a fresh contact can again move horizontally. A shared free pan
+instead retires at the dimension publication: neither old movement
+scrolls, and a fresh contact moves both axes to (32, 108).
+
+Before the fix the mounted native locked grid waited an extra move
+before deltas were delivered, while its free grid mistakenly let the
+old press move both axes to (64, 132). Remaining locked axes now
+resolve after the usual arena competition, without reinstating the
+retired axis or overriding a child's competing press. Reapplying
+dimensions with an admitted axis retires the old shared recognizer;
+a pending child press is not canceled by that retirement. Offset-only
+updates and unchanged dimensions do not rearm the pan. The reference
+and native controls check the actual resize, both axis leases, the
+keyed cell's mounted geometry, and the physical pointer sequence.
+
+A separate diagnostic with a LayoutBuilder acting as the viewport
+did not always publish a current metric snapshot after jumping. It can
+preserve the old horizontal offset even with maximum extent zero. That
+is not the RenderTwoDimensionalViewport result and was not copied to
+Incular's mounted grid. These are authored cases, not new upstream
+registration credit.
+
+Evidence: `reference-probes/test/two_axis_grid_contact_resize_test.dart`
+and `flutter350_two_dimensional_scroll_contact`.
+
+The pressed-cell control leaves the pointer stationary while the free
+pan is rearmed. Both engines dispatch exactly one tap to the same
+mounted cell on release and leave both scroll offsets at zero. Three
+pinned variants and 21 focused native contact, grid geometry, and
+locked-drag cases passed.

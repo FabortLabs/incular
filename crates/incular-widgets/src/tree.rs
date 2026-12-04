@@ -1392,9 +1392,17 @@ struct ScrollBracket {
     /// so a vertical drag over a horizontal list scrolls the page). When the
     /// drag starts on that axis it replaces the fields above.
     cross: Option<Box<CrossScroll>>,
+    grid_axis_resolution: GridAxisResolution,
     /// A weighted or free grid pan drives its horizontal position in
     /// parallel with the main (vertical) bracket.
     parallel_grid: Option<ParallelGridDrive>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GridAxisResolution {
+    Contested,
+    TwoAxes,
+    RemainingAxis,
 }
 
 struct ParallelGridDrive {

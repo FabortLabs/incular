@@ -859,6 +859,7 @@ impl WidgetTree {
         vertical: u64,
         mode: crate::DiagonalDragBehavior,
         retire_shared: bool,
+        dimensions_rearmed_pan: bool,
     ) {
         let shared = mode != crate::DiagonalDragBehavior::None;
         let retired = self.input.scroll_brackets.iter().filter_map(|(&key, bracket)| {
@@ -869,15 +870,23 @@ impl WidgetTree {
             // state. End the incompatible contact before it can release
             // old velocity or strand an activity on the other position.
             if bracket.parallel_grid.is_some() != shared || (shared && retire_shared) {
-                return Some(key);
+                return Some((key, true));
             }
             if let Some(parallel) = &bracket.parallel_grid {
+                if dimensions_rearmed_pan {
+                    return Some((key, false));
+                }
                 parallel.pan.mode.set(mode);
             }
             None
         }).collect::<Vec<_>>();
-        for key in retired {
-            self.cancel_gesture_stream(key, true);
+        for (key, whole_stream) in retired {
+            if whole_stream {
+                self.cancel_gesture_stream(key, true);
+            } else {
+                // A canceled pending pan must not cancel a child's press.
+                self.retire_scroll_contender(key, false);
+            }
         }
     }
 
@@ -1060,6 +1069,10 @@ impl WidgetTree {
     /// a press that has not yet resolved can still complete as a tap on a
     /// retained child. Once scrolling won, never revive the losing tap.
     pub(super) fn retire_scroll_contact_for_extent(&mut self, key: GestureArenaKey) {
+        self.retire_scroll_contender(key, true);
+    }
+
+    fn retire_scroll_contender(&mut self, key: GestureArenaKey, promote_ancestor: bool) {
         let Some(member) = self
             .input
             .scroll_brackets
@@ -1072,7 +1085,8 @@ impl WidgetTree {
             self.cancel_gesture_stream(key, true);
             return;
         }
-        if self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Pending)
+        if promote_ancestor
+            && self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Pending)
             && self.promote_pending_scroll_ancestor(key, member)
         {
             return;
@@ -1194,6 +1208,9 @@ impl WidgetTree {
             debug_assert!(adopted);
             if let Some(bracket) = self.input.scroll_brackets.get_mut(&key) {
                 bracket.release = release;
+                if bracket.grid_axis_resolution == GridAxisResolution::TwoAxes {
+                    bracket.grid_axis_resolution = GridAxisResolution::RemainingAxis;
+                }
             }
             self.retarget_pending_scroll_recognizer(key, member, element, physics, callbacks);
             return true;
@@ -2222,6 +2239,14 @@ impl WidgetTree {
                             axis,
                             drag_driver,
                             outer: nested(&chain[1..]),
+                            grid_axis_resolution: if chain.len() == 2
+                                && self.grid_drag_mode(viewport) == Some(crate::DiagonalDragBehavior::None)
+                                && cross.as_ref().is_some_and(|cross| cross.element == viewport)
+                            {
+                                GridAxisResolution::TwoAxes
+                            } else {
+                                GridAxisResolution::Contested
+                            },
                             cross,
                             parallel_grid,
                         },
@@ -2262,6 +2287,11 @@ impl WidgetTree {
                         && (!self.text_field_renderer_ignores_pointer(editor)
                             || self.text_field_has_selection_gesture_builder(editor))
                 }));
+            if (runtime_tap_competes || !active.quiet_taps.is_empty())
+                && let Some(bracket) = self.input.scroll_brackets.get_mut(&key)
+            {
+                bracket.grid_axis_resolution = GridAxisResolution::Contested;
+            }
             let runtime_passes_down = scroll_only || active.selectable_drag.is_some();
             let sole_press = active.members.len() == 1
                 && !active.yields_taps
@@ -2530,10 +2560,13 @@ impl WidgetTree {
                 }
             }
         }
-        if had_rejections && event.phase == PointerPhase::Move {
-            // Closing/settling an arena with one remaining drag gives it
-            // the default win, after explicit claims from this move. A
-            // pressure recognizer can leave below the drag's distance slop.
+        let grid_axis_uncontested = self.input.scroll_brackets.get(&key).is_some_and(|bracket| {
+            bracket.grid_axis_resolution == GridAxisResolution::RemainingAxis
+        });
+        if (had_rejections || grid_axis_uncontested) && event.phase == PointerPhase::Move {
+            // Settle the remaining drag after explicit claims from this
+            // move. A retired grid axis or a pressure recognizer can
+            // leave the arena before the survivor crosses its usual slop.
             self.accept_remaining_arena_drag(key, &event);
         }
         for owner in rejected_taps {

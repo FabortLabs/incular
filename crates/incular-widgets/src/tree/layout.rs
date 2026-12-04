@@ -1420,11 +1420,21 @@ impl WidgetTree {
         let horizontal = viewport.horizontal_controller();
         let vertical = viewport.vertical_controller();
         self.claim_2d_viewport(element_id, &horizontal, &vertical)?;
-        let old_pan_admission = (!self.input.scroll_brackets.is_empty()).then(|| {
+        let dimensions = |controller: &ScrollController| {
+            let metrics = controller.metrics();
+            (
+                metrics.min_scroll_extent,
+                metrics.max_scroll_extent,
+                metrics.viewport_dimension,
+            )
+        };
+        let old_pan_state = (!self.input.scroll_brackets.is_empty()).then(|| {
             let never = incular_scroll::Scrollability::Never;
             (
                 horizontal.attached_physics().scrollability != never,
                 vertical.attached_physics().scrollability != never,
+                dimensions(&horizontal),
+                dimensions(&vertical),
             )
         });
         let (restoration_bucket, scroll_options, drag_mode) =
@@ -1515,7 +1525,8 @@ impl WidgetTree {
         }
         self.reconcile_advanced_children_with_parked(element_id, desired, Some(&layout.children))?;
         self.two_dimensional_state_live_mut(id).layout = Some(layout);
-        if let (Some((was_horizontal, was_vertical)), Some(mode)) = (old_pan_admission, drag_mode)
+        if let (Some((was_horizontal, was_vertical, old_horizontal, old_vertical)), Some(mode)) =
+            (old_pan_state, drag_mode)
             && let (Some(horizontal_attachment), Some(vertical_attachment)) =
                 (horizontal.attachment_id(), vertical.attachment_id())
         {
@@ -1526,6 +1537,22 @@ impl WidgetTree {
             // admission changes or the inner axis reenables the shared pan.
             // Unlike Flutter, when both axes reject input don't retain an
             // earlier recognizer that would keep both moving anyway.
+            let horizontal_accepts = horizontal.accepts_viewport_drag();
+            let vertical_accepts = vertical.accepts_viewport_drag();
+            // Applying new dimensions with canDrag=true reinstalls the
+            // shared recognizer. Reopening a clipped axis is enough;
+            // mere pixel movement leaves the existing contact in place.
+            let did_apply_dimensions = |old: (f32, f32, f32), controller: &ScrollController| {
+                let new = dimensions(controller);
+                // ScrollPosition's default extent-distance tolerance is
+                // 0.001 logical px; viewport size changes are exact.
+                old.2 != new.2
+                    || (f64::from(old.0) - f64::from(new.0)).abs() >= 0.001
+                    || (f64::from(old.1) - f64::from(new.1)).abs() >= 0.001
+            };
+            let dimensions_rearmed_pan =
+                (horizontal_accepts && did_apply_dimensions(old_horizontal, &horizontal))
+                    || (vertical_accepts && did_apply_dimensions(old_vertical, &vertical));
             let retire_shared = was_vertical != admits_vertical
                 || (!was_horizontal && admits_horizontal)
                 || (!admits_horizontal && !admits_vertical);
@@ -1534,12 +1561,13 @@ impl WidgetTree {
                 vertical_attachment,
                 mode,
                 retire_shared,
+                dimensions_rearmed_pan,
             );
             self.refresh_grid_extent_contacts(
                 horizontal_attachment,
                 vertical_attachment,
-                horizontal.accepts_viewport_drag(),
-                vertical.accepts_viewport_drag(),
+                horizontal_accepts,
+                vertical_accepts,
             );
         }
         Ok(())
