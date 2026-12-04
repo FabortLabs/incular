@@ -112,6 +112,42 @@ fn scissor_matches_analytic_rect(rect: Rect, scale: f32) -> bool {
         && bottom == y + rect.size.height * scale
 }
 
+#[cfg(not(incular_d3d11))]
+fn near_integral_clip_scissor(rect: Rect, scale: f32, parent: ClipState) -> Option<Rect> {
+    let hard_parent = match parent {
+        ClipState::Unbounded => true,
+        ClipState::Rect(clip) => clip.soft == 0 && device_pixel_aligned(clip.rect, scale),
+        _ => false,
+    };
+    if !hard_parent {
+        return None;
+    }
+    let edges = [
+        rect.origin.x,
+        rect.origin.y,
+        rect.origin.x + rect.size.width,
+        rect.origin.y + rect.size.height,
+    ]
+    .map(|edge| edge * scale);
+    // Skia folds a nominally antialiased rect into its binary clip when
+    // all four edges land in this half-open quarter-pixel interval.
+    if !edges.iter().all(|edge| {
+        let biased = edge + 0.125;
+        biased - biased.floor() < 0.25
+    }) {
+        return None;
+    }
+    let [left, top, right, bottom] = edges.map(|edge| (edge.round()) / scale);
+    let snapped = Rect::from_origin_size(
+        Offset::new(left, top),
+        Size::new((right - left).max(0.), (bottom - top).max(0.)),
+    );
+    (snapped.size.width == 0.
+        || snapped.size.height == 0.
+        || scissor_matches_analytic_rect(snapped, scale))
+        .then_some(snapped)
+}
+
 fn affine_rect_has_finite_inverse(transform: Transform) -> bool {
     let [a, b, c, d, e, f] = transform.to_kurbo().as_coeffs();
     let determinant = a * d - b * c;
@@ -1959,9 +1995,20 @@ impl WgpuRenderer {
                             ]
                             .map(|radius| radius * physical_scale);
                             let rect = transform.transform_rect_bbox(rrect.rect);
-                            if radii == [0.; 4] && scissor_matches_analytic_rect(rect, scale) {
+                            let scissor = if radii != [0.; 4] {
+                                None
+                            } else if scissor_matches_analytic_rect(rect, scale) {
+                                Some(rect)
+                            } else {
+                                near_integral_clip_scissor(rect, scale, parent)
+                            };
+                            if let Some(scissor) = scissor {
                                 self.counters.pixel_aligned_clip_elisions += 1;
-                                intersect_clip_with_rect(parent, ClipRect::hard(rect))
+                                if scissor.size.width == 0. || scissor.size.height == 0. {
+                                    ClipState::Empty
+                                } else {
+                                    intersect_clip_with_rect(parent, ClipRect::hard(scissor))
+                                }
                             } else {
                                 self.push_analytic_clip(parent, rect, scale, AnalyticClip::Rounded(radii))
                             }

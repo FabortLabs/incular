@@ -897,3 +897,21 @@ to the parent's soft coverage. The complete Path and oval frames
 match the pinned alpha fixture on Vulkan and GL without new tessellation.
 An off-grid rectangle still uses the old fallback. Nested soft shapes,
 unknown ancestor bounds, and isolated targets are outside this check.
+
+## Nearly pixel-aligned rectangular clips
+
+The authored `near_integral_rect_clip_test.dart` checks the actual
+Flutter pixels for `clipRect` and zero-radius `clipRRect`. With a hard
+parent, offsets −0.125, −0.0625 and +0.0625 physical pixels produce the
+same binary mask as an integer clip. At +0.125 the edge is fractional.
+With a soft parent the +0.0625 edge is fractional too, and a thin
+near-aligned rectangle may snap to an empty region.
+
+wgpu now applies the same
+[pinned half-open test](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkRasterClip.cpp#L129-L164)
+before recording a binary scissor, only when all four edges qualify and
+the receiving clip is known to be hard. The native baseline drew a stray
+fractional column at the −0.125 case. The full binary masks, empty clip,
+and soft-edge controls pass on Vulkan and GL at both 1× and 2× canvas
+scales. Other rounded corners and unknown parent coverage keep their
+existing behavior. No original registration is added.

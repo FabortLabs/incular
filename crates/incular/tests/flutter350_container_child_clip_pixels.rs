@@ -863,3 +863,72 @@ fn hard_affine_oval_clip_matches_flutter_under_a_fractional_rectangle() {
         "an off-grid soft rectangle must keep the safe fallback"
     );
 }
+
+#[test]
+fn near_integral_rect_clip_matches_flutter_without_softening_the_edge() {
+    use incular_core::Transform;
+    use incular_rendering::{Canvas, ClipOp, RRect};
+    use incular_widgets::CustomPaint;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    for rounded in [false, true] {
+        for scale in [1., 2.] {
+            let mut frame = |delta: f32, soft_parent: bool, width: f32| {
+                let size = Size::new(16., 16.);
+                let mut canvas = Canvas::default();
+                if soft_parent {
+                    canvas.save_clip_rect(
+                        Rect::from_origin_size(Offset::new(1.25, 1.25), Size::new(13.5, 13.5)),
+                        ClipOp::Intersect,
+                        true,
+                    );
+                }
+                canvas.save_transform(Transform::scale(scale));
+                let rect = Rect::from_origin_size(
+                    Offset::new((4. + delta) / scale, 4. / scale),
+                    Size::new(width / scale, 8. / scale),
+                );
+                if rounded {
+                    canvas.save_clip_rrect(RRect::uniform(rect, 0.));
+                } else {
+                    canvas.save_clip_rect(rect, ClipOp::Intersect, true);
+                }
+                canvas.rect(
+                    Rect::from_origin_size(Offset::ZERO, Size::new(16. / scale, 16. / scale)),
+                    Color::WHITE,
+                );
+                canvas.restore();
+                canvas.restore();
+                if soft_parent {
+                    canvas.restore();
+                }
+                capture(
+                    &mut renderer,
+                    (16, 16),
+                    CustomPaint::new(size, canvas.finish()),
+                )
+            };
+            let center = frame(0., false, 8.);
+            assert_eq!(pixel(&center, 16, 4, 8), [255; 4]);
+            assert_eq!(pixel(&center, 16, 12, 8), [0; 4]);
+            for delta in [-0.125, -0.0625, 0.0625] {
+                let shifted = frame(delta, false, 8.);
+                assert_eq!(
+                    shifted
+                        .chunks_exact(4)
+                        .zip(center.chunks_exact(4))
+                        .position(|(a, b)| a != b),
+                    None,
+                    "{delta} at scale {scale}, rrect {rounded}"
+                );
+            }
+            let threshold = frame(0.125, false, 8.);
+            let soft_nested = frame(0.0625, true, 8.);
+            assert!((1..255).contains(&pixel(&threshold, 16, 4, 8)[3]));
+            assert!((1..255).contains(&pixel(&soft_nested, 16, 4, 8)[3]));
+            assert!(frame(0.015625, false, 0.0625).iter().all(|byte| *byte == 0));
+        }
+    }
+}
