@@ -13,6 +13,14 @@ metrics its content was laid out for, and the `PresentationRetry` pacing for
 skipped frames. `HostSurface::present` renders a display list and settles
 presentation, render metrics and simulation captures with the runtime.
 
+On native targets a `Compositor` renders and presents frames on its own
+thread. A surface made with `HostSurface::threaded` queues each display list
+there and settles it with `HostSurface::settle` once the frame finished, so
+the UI thread no longer waits for the swapchain. At most two frames per window
+are queued or presenting (`HostSurface::ready_for_frame`), so presentation
+still paces the application. Set `INCULAR_COMPOSITOR_THREAD=0` to present on
+the UI thread instead; browsers and the mobile embedder always do.
+
 This crate has no Winit, raw-window-handle or operating-system dependency.
 Shells supply an `incular_wgpu::WindowSurfaceTarget`, native events and frame
 ticks; see the [mobile spec](https://github.com/FabortLabs/incular/blob/master/system-design/MOBILE.md)

@@ -157,6 +157,9 @@ enum RuntimeWakeEvent {
     ApplicationShellCompletion(NativeApplicationShellCompletion),
     SingleInstanceActivation,
     SystemEnvironmentChanged,
+    /// The compositor thread finished a frame; settle it on this thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    CompositorFrame,
     /// A browser window whose renderer finished initializing on a later page
     /// task. Native targets create renderers inline and never send this.
     #[cfg(target_arch = "wasm32")]
@@ -442,6 +445,13 @@ pub fn run_application_with_services(
         transient_native_ids: HashMap::new(),
         transient_native_rejections: HashMap::new(),
         ready_transient_partitions: HashSet::new(),
+        #[cfg(not(target_arch = "wasm32"))]
+        compositor: {
+            let proxy = proxy.clone();
+            incular_host::Compositor::from_env(move || {
+                let _ = proxy.send_event(RuntimeWakeEvent::CompositorFrame);
+            })
+        },
         shared_gpu: None,
         shared_image_maintenance: SharedImageMaintenance::new(),
         frame_timestamp: Instant::now(),
@@ -489,6 +499,10 @@ struct DesktopHost {
     /// Scratch set of transient partitions rendered this frame. Reused across
     /// frames so the per-frame path does not allocate.
     ready_transient_partitions: HashSet<incular_rendering::SurfacePartitionId>,
+    /// Presents every window off this thread; `None` presents inline
+    /// (browsers, or `INCULAR_COMPOSITOR_THREAD=0`).
+    #[cfg(not(target_arch = "wasm32"))]
+    compositor: Option<incular_host::Compositor>,
     shared_gpu: Option<SharedGpuContext>,
     /// Revision gate for shared image-texture reclamation. Compared against
     /// the device-owned eviction revision once per event-loop pass; only an
@@ -516,6 +530,51 @@ struct DesktopHost {
 }
 
 impl DesktopHost {
+    /// Wraps a new window renderer, presenting on the compositor thread
+    /// when there is one.
+    fn host_surface(
+        &self,
+        id: IncularWindowId,
+        renderer: incular_wgpu::WgpuRenderer,
+        metrics: WindowMetrics,
+    ) -> incular_host::HostSurface {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(compositor) = &self.compositor {
+            return incular_host::HostSurface::threaded(id, renderer, metrics, compositor);
+        }
+        incular_host::HostSurface::new(id, renderer, metrics)
+    }
+
+    /// Settles every frame the compositor thread finished.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn settle_compositor_frames(&mut self) {
+        while let Some(completion) = self
+            .compositor
+            .as_mut()
+            .and_then(incular_host::Compositor::take_completion)
+        {
+            let id = completion.window();
+            // A window closed after queueing its frame has nothing to settle.
+            let Some(state) = self
+                .native_ids
+                .get(&id)
+                .and_then(|native_id| self.windows.get_mut(native_id))
+            else {
+                continue;
+            };
+            // Settling may resolve frame waiters that request more frames,
+            // and a frame held back by the full pipeline is due now.
+            presentation::settle_compositor_frame(
+                &mut self.application,
+                state,
+                completion,
+                #[cfg(feature = "devtools")]
+                &mut self.devtools_state,
+            );
+            self.request_frame_if_needed(id);
+        }
+    }
+
     fn transient_context(&mut self) -> crate::transients::TransientContext<'_> {
         crate::transients::TransientContext {
             application: &mut self.application,
@@ -921,7 +980,7 @@ impl DesktopHost {
         self.windows.insert(
             native_id,
             NativeWindowState {
-                surface: incular_host::HostSurface::new(id, renderer, metrics),
+                surface: self.host_surface(id, renderer, metrics),
                 window,
                 input: WindowInputState::default(),
                 native_cursor: NativeCursorCoordinator::default(),
@@ -929,6 +988,8 @@ impl DesktopHost {
                 external_file_drag: ExternalFileDragState::default(),
                 accessibility,
                 content_sensitivity: NoopContentSensitivityBackend,
+                #[cfg(feature = "devtools")]
+                pending_frames: std::collections::VecDeque::new(),
             },
         );
         self.process_pending_global_shortcuts();
@@ -1294,7 +1355,7 @@ impl DesktopHost {
             shared.texture_eviction_revision(),
             self.windows
                 .values_mut()
-                .map(|state| state.surface.renderer_mut() as &mut dyn ReclaimStaleTextures),
+                .map(|state| &mut state.surface as &mut dyn ReclaimStaleTextures),
         );
     }
 
@@ -1312,7 +1373,7 @@ impl DesktopHost {
                 .and_then(|native_id| self.windows.get(&native_id))
                 .map(|state| {
                     incular_host::gpu_resource_summary(
-                        state.surface.renderer(),
+                        &state.surface.renderer(),
                         self.shared_gpu.as_ref(),
                     )
                 });
@@ -1360,6 +1421,16 @@ impl DesktopHost {
             // demand cannot bypass the retry pacing and recreate a loop.
             return;
         }
+        if self
+            .windows
+            .get(&native_id)
+            .is_some_and(|state| !state.surface.ready_for_frame())
+        {
+            // Both pipeline slots are taken: presentation paces the
+            // application. Demand stays set, and settling a frame asks
+            // for this one again.
+            return;
+        }
         let Some(metrics) = self
             .windows
             .get(&native_id)
@@ -1370,7 +1441,7 @@ impl DesktopHost {
         if self.application.simulation_capture_pending(id)
             && let Some(state) = self.windows.get_mut(&native_id)
         {
-            state.surface.renderer_mut().request_capture();
+            state.surface.request_capture();
         }
         self.transient_context().publish_native_transient_bounds(id);
         #[cfg(feature = "devtools")]
@@ -1394,9 +1465,13 @@ impl DesktopHost {
                     self.devtools_state.frame_update(&self.application, id);
                     let (windows, shared) = (&self.windows, self.shared_gpu.as_ref());
                     self.devtools_state.log_memory(&self.application, &|| {
+                        let renderers = windows
+                            .values()
+                            .map(|state| state.surface.renderer())
+                            .collect::<Vec<_>>();
                         devtools_runner::RendererMemory::gather(
                             shared,
-                            windows.values().map(|state| state.surface.renderer()),
+                            renderers.iter().map(|renderer| &**renderer),
                         )
                     });
                     self.devtools_state
@@ -1460,9 +1535,9 @@ impl DesktopHost {
                 let render_settled = presentation::present_window(
                     &mut self.application,
                     state,
-                    &parent_list,
+                    parent_list,
                     #[cfg(feature = "devtools")]
-                    &devtools_frame,
+                    devtools_frame,
                     #[cfg(feature = "devtools")]
                     &mut self.devtools_state,
                 );
@@ -2371,7 +2446,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     state.surface.retry_mut().note_recovered();
                     // The platform may have dropped the hidden window's
                     // pixels: present the scene again even if unchanged.
-                    state.surface.renderer_mut().forget_presented_scene();
+                    state.surface.forget_presented_scene();
                     state.window.request_redraw();
                 }
             }
@@ -2423,7 +2498,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 if self.window_system == Some(NativeWindowSystem::X11)
                     && let Some(state) = self.windows.get_mut(&native_id)
                 {
-                    state.surface.renderer_mut().forget_presented_scene();
+                    state.surface.forget_presented_scene();
                 }
                 self.route_window_event(native_id, IncularWindowEvent::redraw_requested(id));
                 self.redraw_window(target, id);
@@ -2484,9 +2559,12 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             // A window that stopped rendering gives back what only its next
             // frame would have reused. One wake per burst of frames: the
             // deadline is cleared by the trim and re-armed by a frame.
-            if let Some(deadline) = state.surface.renderer_mut().idle_trim_deadline() {
+            // Windows with frames in flight are not idle and skip this.
+            if let Some(mut renderer) = state.surface.idle_renderer()
+                && let Some(deadline) = renderer.idle_trim_deadline()
+            {
                 if now >= deadline {
-                    state.surface.renderer_mut().trim_idle();
+                    renderer.trim_idle();
                 } else {
                     take_wake(Some(deadline));
                 }
@@ -2526,13 +2604,19 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
     fn user_event(&mut self, target: &ActiveEventLoop, event: RuntimeWakeEvent) {
         match event {
             RuntimeWakeEvent::Runtime => self.application.process_runtime_work(),
+            #[cfg(not(target_arch = "wasm32"))]
+            RuntimeWakeEvent::CompositorFrame => self.settle_compositor_frames(),
             #[cfg(feature = "devtools")]
             RuntimeWakeEvent::DevTools => {
                 let (windows, shared) = (&self.windows, self.shared_gpu.as_ref());
                 let _ = self.devtools_state.drain(&mut self.application, &|| {
+                    let renderers = windows
+                        .values()
+                        .map(|state| state.surface.renderer())
+                        .collect::<Vec<_>>();
                     devtools_runner::RendererMemory::gather(
                         shared,
-                        windows.values().map(|state| state.surface.renderer()),
+                        renderers.iter().map(|renderer| &**renderer),
                     )
                 });
             }

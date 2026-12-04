@@ -7,14 +7,22 @@
 //! embedder shell (`incular-mobile`, used by Android and iOS) differ only in
 //! where events, surfaces and frame ticks come from.
 //!
+//! On native targets a [`Compositor`] can take presentation off the UI thread:
+//! [`HostSurface::threaded`] surfaces queue frames there and settle them as
+//! they finish.
+//!
 //! Nothing here touches Winit, raw window handles or OS APIs. Shells hand in
 //! an [`incular_wgpu::WindowSurfaceTarget`] and portable runtime events.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod compositor;
 mod retry;
 mod surface;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use compositor::{COMPOSITOR_THREAD_ENV, Completion, Compositor};
 pub use retry::PresentationRetry;
-pub use surface::{HostSurface, PresentOutcome, ResizeOutcome};
+pub use surface::{HostSurface, PresentOutcome, RendererGuard, ResizeOutcome};
 
 use incular_platform::PhysicalSize;
 use incular_runtime::{GpuResourceSummary, RenderFrameMetrics};

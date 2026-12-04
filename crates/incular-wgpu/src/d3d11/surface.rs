@@ -23,12 +23,23 @@ pub struct WindowSurface {
 }
 struct SwapChain {
     chain: IDXGISwapChain1,
-    _composition: IDCompositionDevice,
-    _target: IDCompositionTarget,
-    _visual: IDCompositionVisual,
+    _composition: Composition,
     width: u32,
     height: u32,
 }
+/// The DirectComposition tree that shows a swapchain in its window, kept
+/// alive for as long as the swapchain is.
+struct Composition {
+    _device: IDCompositionDevice,
+    _target: IDCompositionTarget,
+    _visual: IDCompositionVisual,
+}
+// SAFETY: the DirectComposition API is thread-safe: any method may be called
+// from any thread (Microsoft, "DirectComposition architecture and
+// components"). These objects are only built, committed once and released,
+// always under the surface's state lock, so a renderer may present on a
+// compositor thread.
+unsafe impl Send for Composition {}
 impl Instance {
     pub fn create_surface(
         &self,
@@ -118,9 +129,11 @@ impl WindowSurface {
                 composition.Commit()?;
                 Ok(SwapChain {
                     chain,
-                    _composition: composition,
-                    _target: target,
-                    _visual: visual,
+                    _composition: Composition {
+                        _device: composition,
+                        _target: target,
+                        _visual: visual,
+                    },
                     width: config.width,
                     height: config.height,
                 })

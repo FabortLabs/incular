@@ -6,21 +6,70 @@ use incular_rendering::DisplayList;
 use incular_runtime::Application;
 use incular_wgpu::RendererError;
 
+/// Presents `list`, inline or by queueing it on the compositor thread.
+/// Returns whether the frame settled now.
 pub(crate) fn present_window(
     application: &mut Application,
     state: &mut NativeWindowState,
-    list: &DisplayList,
+    list: DisplayList,
+    #[cfg(feature = "devtools")] frame: incular_runtime::FrameStats,
+    #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
+) -> bool {
+    let outcome = state.surface.present(application, list);
+    if matches!(outcome, PresentOutcome::Queued) {
+        #[cfg(feature = "devtools")]
+        state.pending_frames.push_back(frame);
+        return false;
+    }
+    settle_window(
+        application,
+        state,
+        outcome,
+        #[cfg(feature = "devtools")]
+        &frame,
+        #[cfg(feature = "devtools")]
+        devtools,
+    )
+}
+
+/// Settles a frame the compositor thread finished for this window.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn settle_compositor_frame(
+    application: &mut Application,
+    state: &mut NativeWindowState,
+    completion: incular_host::Completion,
+    #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
+) {
+    let outcome = state.surface.settle(application, completion);
+    #[cfg(feature = "devtools")]
+    let frame = state.pending_frames.pop_front().unwrap_or_default();
+    settle_window(
+        application,
+        state,
+        outcome,
+        #[cfg(feature = "devtools")]
+        &frame,
+        #[cfg(feature = "devtools")]
+        devtools,
+    );
+}
+
+fn settle_window(
+    application: &mut Application,
+    state: &mut NativeWindowState,
+    outcome: PresentOutcome,
     #[cfg(feature = "devtools")] frame: &incular_runtime::FrameStats,
     #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
 ) -> bool {
-    match state.surface.present(application, list) {
-        PresentOutcome::Presented(stats) => {
+    match outcome {
+        PresentOutcome::Presented { stats, gpu } => {
             #[cfg(feature = "devtools")]
-            record_devtools_frame(application, state, &stats, frame, devtools);
+            record_devtools_frame(application, state, &stats, gpu, frame, devtools);
             #[cfg(not(feature = "devtools"))]
-            let _ = stats;
+            let _ = (stats, gpu, state, application);
             true
         }
+        PresentOutcome::Queued => false,
         PresentOutcome::Unchanged => true,
         PresentOutcome::Skipped => false,
         PresentOutcome::Failed(error) => {
@@ -47,11 +96,11 @@ fn record_devtools_frame(
     application: &mut Application,
     state: &NativeWindowState,
     stats: &incular_wgpu::RenderStats,
+    gpu: Option<incular_wgpu::GpuFrameTimings>,
     frame: &incular_runtime::FrameStats,
     devtools: &mut crate::devtools_runner::DevToolsState,
 ) {
     let id = state.surface.id();
-    let renderer = state.surface.renderer();
     let budget_us = state
         .window
         .current_monitor()
@@ -64,9 +113,7 @@ fn record_devtools_frame(
         .saturating_add(stats.prepare_us)
         .saturating_add(stats.encode_us)
         .saturating_add(stats.submit_us);
-    let gpu_us = renderer
-        .gpu_frame_timings()
-        .map(|timing| timing.main_pass_us);
+    let gpu_us = gpu.map(|timing| timing.main_pass_us);
     devtools.record_frame_sample(
         id,
         crate::devtools_overlay::FrameSample {

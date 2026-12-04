@@ -54,6 +54,10 @@ pub(crate) struct NativeWindowState {
     pub(crate) external_file_drag: ExternalFileDragState,
     pub(crate) accessibility: NativeAccessibilityState,
     pub(crate) content_sensitivity: NoopContentSensitivityBackend,
+    /// Runtime stats of frames queued on the compositor thread, oldest
+    /// first, recorded to DevTools as each one settles.
+    #[cfg(feature = "devtools")]
+    pub(crate) pending_frames: std::collections::VecDeque<incular_runtime::FrameStats>,
     /// Must outlive every field that was created from this window's raw
     /// handles. Struct fields drop in declaration order, so keep it last.
     pub(crate) window: Arc<Window>,

@@ -18,6 +18,9 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
 - Automate API compatibility comparisons once a published baseline exists.
 - Complete Android/iOS host lifecycle, input and rendering integration
   ([mobile spec](system-design/MOBILE.md), phases 0–4).
+- Present mobile and popup windows on the compositor thread too
+  (`incular_host::Compositor`), and verify threaded presentation on macOS
+  (Metal) and Linux; only Windows was measured.
 
 No web backend or 1.0 API stability date is promised. Defects in documented
 behavior and security fixes take priority over additional widget vocabulary.

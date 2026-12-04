@@ -2298,9 +2298,9 @@ version = "0.1.5"
 dependencies = [
  "directories",
  "futures-util",
- "httparse",
  "getrandom 0.3.4",
  "glob",
+ "httparse",
  "incular-config",
  "incular-controls",
  "incular-core",
@@ -2364,6 +2364,8 @@ dependencies = [
  "incular-rendering",
  "incular-runtime",
  "incular-wgpu",
+ "incular-widgets",
+ "pollster",
 ]
 
 [[package]]

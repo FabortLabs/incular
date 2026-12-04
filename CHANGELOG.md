@@ -377,8 +377,29 @@ a version and date when publishing.
   `true`, `stats()` is `None`). Call `WgpuRenderer::forget_presented_scene`
   when the platform may have discarded a window's pixels.
 
+- Desktop windows render and present on a compositor thread, so the UI
+  thread no longer waits for the swapchain: with D3D11 it spent about 14 ms
+  of every 16.7 ms frame blocked in present. At most two frames per window are
+  queued or presenting, so vsync still paces the application. A frame whose
+  build takes 16 ms now holds 60 fps (58.8 before), and an unpaced Vulkan
+  surface with 8 ms builds runs at 122 fps instead of 100. Set
+  `INCULAR_COMPOSITOR_THREAD=0` to present on the UI thread; browsers, popups
+  and the mobile embedder still do.
+
 - **Breaking (`incular-host`):** `PresentOutcome` has a new `Unchanged`
   variant for frames the window already showed; handle it like `Presented`.
+
+- **Breaking (`incular-host`):** `HostSurface` presentation can be queued on
+  a `Compositor` thread (`HostSurface::threaded`, `HostSurface::settle`).
+  - `HostSurface::present` takes the `DisplayList` by value and may answer the
+    new `PresentOutcome::Queued`.
+  - `PresentOutcome::Presented` is a struct variant: match
+    `Presented { stats, gpu }`, where `gpu` replaces reading
+    `renderer().gpu_frame_timings()` afterwards.
+  - `HostSurface::renderer` returns a lock guard and `renderer_mut` is gone:
+    use `renderer()` for both, and `idle_renderer()` for idle trimming.
+  - Request captures and repaints with `HostSurface::request_capture` and
+    `HostSurface::forget_presented_scene` instead of calling the renderer.
 
 - **Breaking (`incular-rendering`):** Match `UnbalancedCanvas` as an
   enum. It distinguishes an unmatched restore from recording that

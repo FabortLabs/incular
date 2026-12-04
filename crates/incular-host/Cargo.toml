@@ -34,3 +34,9 @@ incular-platform = { workspace = true }
 incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
 incular-wgpu = { workspace = true }
+
+[dev-dependencies]
+# Headless renderers in tests need a native backend; shells pick theirs.
+incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] }
+incular-widgets = { workspace = true }
+pollster = { workspace = true }

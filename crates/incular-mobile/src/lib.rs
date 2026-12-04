@@ -419,7 +419,7 @@ impl MobileEngine {
         self.force_frame = false;
         self.application.note_frame_requested(id);
         if self.application.simulation_capture_pending(id) {
-            surface.renderer_mut().request_capture();
+            surface.request_capture();
         }
         let logical = surface.metrics().logical_size();
         match self
@@ -428,7 +428,7 @@ impl MobileEngine {
         {
             Ok(Some((list, _))) => {
                 if let incular_host::PresentOutcome::Failed(error) =
-                    surface.present(&mut self.application, &list)
+                    surface.present(&mut self.application, list)
                 {
                     tracing::error!("Incular renderer error: {error}");
                 }
@@ -440,10 +440,12 @@ impl MobileEngine {
                     .fail_simulation_frame(id, format!("{error:?}"));
             }
         }
-        if let Some(deadline) = surface.renderer_mut().idle_trim_deadline()
-            && now >= deadline
+        if let Some(mut renderer) = surface.idle_renderer()
+            && renderer
+                .idle_trim_deadline()
+                .is_some_and(|deadline| now >= deadline)
         {
-            surface.renderer_mut().trim_idle();
+            renderer.trim_idle();
         }
         self.application.frame_requested(id) || surface.retry().retry_at().is_some()
     }
@@ -588,6 +590,8 @@ impl MobileEngine {
         };
         self.shared_gpu.get_or_insert(shared);
         let metrics = WindowMetrics::new(size, scale);
+        // The embedder presents on the platform's frame callback thread; a
+        // compositor thread is not wired up on mobile yet (ROADMAP.md).
         window.surface = Some(HostSurface::new(window.id, renderer, metrics));
         let id = window.id;
         self.application

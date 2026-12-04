@@ -64,6 +64,11 @@ Re-exporting a type never transfers ownership.
    ([MOBILE.md](MOBILE.md)) drives the same host core instead of Winit. Browser
    differences (asynchronous GPU setup, `spawn_app`, unsupported native
    services) are target branches inside that host, not a second host.
+   Native desktop windows render and present on one compositor thread owned
+   by the host core (`incular_host::Compositor`); the UI thread hands over
+   finished display lists and settles their outcomes, and keeps at most two
+   frames per window in flight. Browsers, transient popups and the mobile
+   embedder present inline.
 3. **Portable platform contracts.** Winit/raw handles/native APIs stay behind
    desktop or OS boundaries; `platform` remains portable.
 4. **One behavioral owner.** Visual wrappers must not duplicate focus, input,
