@@ -6063,7 +6063,7 @@ packages/flutter/test/rendering/layers_test.dart	408	mutating PictureLayer field
 packages/flutter/test/rendering/layers_test.dart	993	Layer types that support rasterization	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/widgets/navigator_and_layers_test.dart	28	Do we paint when coming back from a navigation	paired-match	upstream-navigator-return-paint.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	11	Back during pushReplacement	paired-match	upstream-navigator-replacement-paint.md
-packages/flutter/test/widgets/navigator_replacement_test.dart	47	notifies appropriately	partial-match	upstream-navigator-bulk-replacement.md
+packages/flutter/test/widgets/navigator_replacement_test.dart	47	notifies appropriately	paired-match	upstream-navigator-bulk-replacement.md#named-route-observer-callback-order
 packages/flutter/test/widgets/navigator_replacement_test.dart	124	triggers page transition animation for pushed route	paired-match	upstream-navigator-bulk-replacement.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	153	Hero transition triggers when preceding route contains hero, and predicate route does not	paired-match	upstream-navigator-bulk-replacement.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	195	Hero transition does not trigger when preceding route does not contain hero, but predicate route does	paired-match	upstream-navigator-bulk-replacement.md
