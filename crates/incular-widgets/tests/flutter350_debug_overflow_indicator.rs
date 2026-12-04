@@ -481,3 +481,52 @@ fn every_label_rotates_around_its_own_marker_anchor() {
         assert!((down.y - local_down.y).abs() < 0.0001);
     }
 }
+
+#[test]
+fn rejecting_a_missing_direction_cannot_leave_a_stale_overflow_indicator() {
+    let mut host = Host::new(
+        incular_widgets::Row::new([Widget::box_(Size::new(925., 50.), CHILD_COLOR)])
+            .text_direction(incular_config::TextDirection::Ltr)
+            .into(),
+    );
+    let original = host.tree.root().unwrap();
+    let render = host.tree.render_id(original).unwrap();
+    let painted = host.paint();
+    assert_eq!(
+        markers(&painted),
+        [(Offset::new(720., 0.), Size::new(80., 600.))]
+    );
+    let warnings = host.tree.take_flex_overflow_diagnostics();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].to_string(),
+        "A RenderFlex overflowed by 125 pixels on the right."
+    );
+
+    let no_direction = incular_widgets::Row::new(std::iter::empty::<Widget>()).into();
+    assert!(matches!(
+        host.tree.update(original, no_direction),
+        Err(incular_widgets::internal::TreeError::MissingDirectionality { widget: "Flex", .. })
+    ));
+    // A rejected descriptor must not partially remove the old child,
+    // clear its retained placement, or fabricate a second error.
+    assert_eq!(host.tree.render_id(original), Some(render));
+    assert_eq!(markers(&host.paint()), markers(&painted));
+    assert!(host.tree.take_flex_overflow_diagnostics().is_empty());
+
+    host.update(
+        incular_widgets::Row::new(std::iter::empty::<Widget>())
+            .text_direction(incular_config::TextDirection::Ltr)
+            .into(),
+    );
+    for _ in 0..2 {
+        let display = host.paint();
+        assert!(markers(&display).is_empty());
+        assert!(display.commands().iter().all(|command| !matches!(
+            command,
+            PaintCommand::Rect { color, .. } if *color == CHILD_COLOR
+        )));
+        assert!(host.tree.take_flex_overflow_diagnostics().is_empty());
+        assert_eq!(host.tree.render_id(original), Some(render));
+    }
+}

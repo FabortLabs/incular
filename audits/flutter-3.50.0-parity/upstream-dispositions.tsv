@@ -6830,7 +6830,7 @@ packages/flutter/test/rendering/aligning_shifted_box_baseline_test.dart	13	Dropd
 packages/flutter/test/rendering/first_frame_test.dart	16	Flutter dispatches first frame event on the web only	paired-mismatch	upstream-render-dry-baseline-and-web-first-frame.md#browser-first-frame-readiness-after-webgpu-submission
 packages/flutter/test/rendering/error_test.dart	13	test draw error paragraph	paired-mismatch	upstream-render-error-box.md#automatic-fallback-after-a-real-build-failure
 packages/flutter/test/rendering/wrap_test.dart	13	Wrap test; toStringDeep	paired-mismatch	upstream-render-final-diagnostics.md#cold-wrap-inspector-defaults
-packages/flutter/test/rendering/flex_test.dart	1235	Can call methods that check overflow even if overflow value is not set	partial-match	upstream-render-final-diagnostics.md
+packages/flutter/test/rendering/flex_test.dart	1235	Can call methods that check overflow even if overflow value is not set	paired-mismatch	upstream-render-final-diagnostics.md#rejected-flex-direction-and-clean-overflow-recovery
 packages/flutter/test/rendering/proxy_box_test.dart	735	RenderObject with repaint boundary asserts when a composited layer is replaced during layer property update	partial-match	upstream-render-final-diagnostics.md
 packages/flutter/test/rendering/proxy_box_test.dart	754	RenderObject with repaint boundary asserts when a composited layer is replaced during painting	partial-match	upstream-render-final-diagnostics.md
 packages/flutter/test/rendering/proxy_box_test.dart	772	RenderObject with repaint boundary asserts when a composited layer tries to update its own offset	partial-match	upstream-render-final-diagnostics.md
