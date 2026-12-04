@@ -7606,6 +7606,20 @@ impl Runtime {
         {
             self.tree.layout(constraints)?;
         }
+        let editor_toolbar_hidden = self.sync_editable_toolbar_viewport()
+            | editor_toolbar_hidden_before_layout;
+        let floating_caret_live = self.sample_floating_caret(now);
+        let selection_handles_live = self.sync_text_selection_handles(now)
+            | self.sync_selectable_region_handles(now);
+        if selection_handles_live
+            && let Some(field) = self.focused
+            && self.tree.refresh_editable_overlay_for_presentation(field, constraints)?
+        {
+            for (action, handler) in self.tree.take_pending_handlers() {
+                self.handlers_stale = true;
+                self.handlers.insert(action, handler);
+            }
+        }
         let geometry = self.tree.diagnostics();
         let hit_revision = self.tree.hover_hit_revision();
         let stationary_hover_hits = if geometry.layouts != before.layouts
@@ -7617,11 +7631,6 @@ impl Runtime {
         } else {
             None
         };
-        let editor_toolbar_hidden = self.sync_editable_toolbar_viewport()
-            | editor_toolbar_hidden_before_layout;
-        let floating_caret_live = self.sample_floating_caret(now);
-        let selection_handles_live = self.sync_text_selection_handles(now)
-            | self.sync_selectable_region_handles(now);
         self.cursor_blink_deadline = self.focused.and_then(|editor| {
             self.tree
                 .sample_focused_cursor(editor, now, self.debug_deterministic_cursor)

@@ -3,7 +3,10 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use super::{RetainedState, TextFieldSpec, Widget, WidgetKind};
+use super::{
+    ElementId, FramePhase, RenderKind, RetainedState, TextFieldSpec, TreeError, Widget, WidgetKind,
+    WidgetTree,
+};
 use crate::{
     Positioned, SelectionHandleType, Stack, StackFit, TextMagnifierConfiguration,
     context_menu::{EditableTextContextMenuBuilder, TextContextMenuState, editable_toolbar_portal},
@@ -13,6 +16,8 @@ use crate::{
         editable_handles_portal,
     },
 };
+use incular_config::Constraints;
+use incular_core::Size;
 
 pub(super) struct EditableOverlayConfiguration {
     pub(super) menu: Option<EditableTextContextMenuBuilder>,
@@ -237,5 +242,61 @@ pub(super) fn dispose(widget: &Widget) {
         && let Some(menu) = &spec.context_menu
     {
         menu.dispose();
+    }
+}
+
+impl WidgetTree {
+    pub(super) fn is_editable_overlay_layout_boundary(&self, id: super::RenderObjectId) -> bool {
+        let Some(node) = self.renders.get(id.0) else { return false };
+        if !matches!(node.object.kind(), RenderKind::LayoutBuilder) {
+            return false;
+        }
+        node.parent.and_then(|parent| self.renders.get(parent.0)).is_some_and(|parent| {
+            matches!(parent.object.kind(), RenderKind::TextField(field) if field.has_editable_overlays)
+                && parent.children.last() == Some(&id)
+        })
+    }
+
+    /// Updates the editor's zero-sized accessories after their positions
+    /// were sampled from this frame's settled layout. The editor itself
+    /// does not relayout and clean accessories do no work.
+    #[doc(hidden)]
+    pub fn refresh_editable_overlay_for_presentation(
+        &mut self,
+        field: ElementId,
+        view: Constraints,
+    ) -> Result<bool, TreeError> {
+        let Some(editor) = self.render_id(field).and_then(|id| self.renders.get(id.0)) else {
+            return Ok(false);
+        };
+        if !matches!(editor.object.kind(), RenderKind::TextField(field) if field.has_editable_overlays)
+        {
+            return Ok(false);
+        }
+        let Some(&overlay) = editor.children.last() else {
+            return Ok(false);
+        };
+        let Some(element) = self
+            .element_for_render(overlay)
+            .and_then(|id| self.elements.get(id.0))
+        else {
+            return Ok(false);
+        };
+        let WidgetKind::LayoutBuilder {
+            revision: Some(revision),
+            ..
+        } = element.widget.kind()
+        else {
+            return Ok(false);
+        };
+        if revision.get() == element.layout_builder_revision() {
+            return Ok(false);
+        }
+        let _guard = self.guard_phase_root(FramePhase::Layout);
+        let slot = Constraints::tight(Size::ZERO);
+        self.reconcile_retained_builder_before_layout(overlay, slot)?;
+        self.layout_render(overlay, slot)?;
+        self.resolve_transient_placements(view)?;
+        Ok(true)
     }
 }

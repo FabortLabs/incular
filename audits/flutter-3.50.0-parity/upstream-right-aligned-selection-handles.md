@@ -50,3 +50,27 @@ collapsed selection remain unchanged.
 
 Both pinned probes and 15 focused native handles, caret, and overlay
 checks passed. This authored case adds no registration credit.
+
+### No stale handle frame when perspective changes
+
+The extended pinned range probe switches the projection through
+0.01 → 0 → −0.01 → 0.01. After just one pump for each change,
+the same mounted handles follow the new tips. The native wgpu
+readback found that the handle data updated immediately but the
+artwork still showed the previous frame's geometry. In particular,
+removing perspective left old red pixels visible near the glyph
+instead of drawing that frame's new marker.
+
+The runtime now refreshes the editor's zero-sized overlay slot
+before semantics and paint when that slot's revision changes
+after layout. It does not rerun the main layout pass. Required
+Vulkan/wgpu readback verifies both custom markers on each first
+frame, with the same mounted handles and primary focus. It checks
+every fully covered and fully uncovered pixel, excluding the
+fractional antialiasing band. This is native custom-artwork
+coverage, not equivalence with Flutter's handle artwork.
+
+The overlay slot is isolated as a layout boundary so rebuilding
+its markers does not make the editor's private scroll metrics
+look stale. Both pinned cases, 40 focused native editor/overlay
+cases, and all 12 structural performance contracts passed.

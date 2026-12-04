@@ -16,6 +16,8 @@ void main() {
           ),
         );
         final focus = FocusNode();
+        final perspective = ValueNotifier<double>(collapsed ? -0.01 : 0.01);
+        addTearDown(perspective.dispose);
         addTearDown(controller.dispose);
         addTearDown(focus.dispose);
         await tester.pumpWidget(
@@ -24,9 +26,12 @@ void main() {
             onGenerateRoute: (_) => PageRouteBuilder<void>(
               pageBuilder: (_, _, _) => Align(
                 alignment: Alignment.topLeft,
-                child: Transform(
-                  transform: Matrix4.identity()
-                    ..setEntry(3, 1, collapsed ? -0.01 : 0.01),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: perspective,
+                  builder: (_, coefficient, editor) => Transform(
+                    transform: Matrix4.identity()..setEntry(3, 1, coefficient),
+                    child: editor,
+                  ),
                   child: SizedBox(
                     width: 400,
                     child: EditableText(
@@ -70,16 +75,23 @@ void main() {
             findsNothing,
           );
         } else {
-          final start = tester.getTopLeft(
-            find.byKey(const ValueKey(TextSelectionHandleType.left)),
-          );
-          final end = tester.getTopLeft(
-            find.byKey(const ValueKey(TextSelectionHandleType.right)),
-          );
-          expect(start.dx, closeTo(28 / 1.14, 0.001));
-          expect(start.dy, closeTo(14 / 1.14, 0.001));
-          expect(end.dx, closeTo(112 / 1.14, 0.001));
-          expect(end.dy, closeTo(14 / 1.14, 0.001));
+          const startKey = ValueKey(TextSelectionHandleType.left);
+          const endKey = ValueKey(TextSelectionHandleType.right);
+          final mountedStart = tester.element(find.byKey(startKey));
+          final mountedEnd = tester.element(find.byKey(endKey));
+          for (final coefficient in <double>[0.01, 0, -0.01, 0.01]) {
+            perspective.value = coefficient;
+            await tester.pump();
+            final start = tester.getTopLeft(find.byKey(startKey));
+            final end = tester.getTopLeft(find.byKey(endKey));
+            final divisor = 1 + 14 * coefficient;
+            expect(start.dx, closeTo(28 / divisor, 0.001));
+            expect(start.dy, closeTo(14 / divisor, 0.001));
+            expect(end.dx, closeTo(112 / divisor, 0.001));
+            expect(end.dy, closeTo(14 / divisor, 0.001));
+            expect(tester.element(find.byKey(startKey)), same(mountedStart));
+            expect(tester.element(find.byKey(endKey)), same(mountedEnd));
+          }
         }
         expect(focus.hasPrimaryFocus, isTrue);
       },
