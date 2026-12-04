@@ -7,13 +7,17 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const modes = [DiagonalDragBehavior.none, DiagonalDragBehavior.free];
-  for (final (mode, tappable) in [
-    for (final mode in modes)
-      for (final tappable in [false, true]) (mode, tappable),
+  for (final (mode, tappable, fromDown) in [
+    for (final mode in modes) ...[
+      (mode, false, true),
+      (mode, true, true),
+      (mode, true, false),
+    ],
   ]) {
     testWidgets(
       'A held ${mode.name} grid contact after shrinking and regrowing one axis'
-      '${tappable ? ' over a tappable cell' : ''}',
+      '${tappable ? ' over a tappable cell' : ''}'
+      '${fromDown ? '' : ' starting at drag acceptance'}',
       (tester) async {
         var taps = 0;
         final horizontal = ScrollController();
@@ -25,7 +29,9 @@ void main() {
             textDirection: TextDirection.ltr,
             child: TwoDimensionalScrollable(
               diagonalDragBehavior: mode,
-              dragStartBehavior: DragStartBehavior.down,
+              dragStartBehavior: fromDown
+                  ? DragStartBehavior.down
+                  : DragStartBehavior.start,
               horizontalDetails: ScrollableDetails.horizontal(
                 controller: horizontal,
                 physics: const ClampingScrollPhysics(),
@@ -86,9 +92,9 @@ void main() {
           timeStamp: const Duration(milliseconds: 70),
         );
         await tester.pump();
-        final afterFirst = switch ((locked, tappable)) {
-          (true, _) => (0.0, 108.0),
-          (false, true) => (32.0, 108.0),
+        final afterFirst = switch ((locked, tappable, fromDown)) {
+          (true, _, true) => (0.0, 108.0),
+          (false, true, true) => (32.0, 108.0),
           _ => (0.0, 100.0),
         };
         expect(offsets(), afterFirst);
@@ -97,9 +103,11 @@ void main() {
           timeStamp: const Duration(milliseconds: 90),
         );
         await tester.pump();
-        final afterSecond = switch ((locked, tappable)) {
-          (true, _) => (0.0, 132.0),
-          (false, true) => (64.0, 132.0),
+        final afterSecond = switch ((locked, tappable, fromDown)) {
+          (true, _, true) => (0.0, 132.0),
+          (true, _, false) => (0.0, 124.0),
+          (false, true, true) => (64.0, 132.0),
+          (false, true, false) => (32.0, 124.0),
           _ => (0.0, 100.0),
         };
         expect(offsets(), afterSecond);
@@ -115,8 +123,8 @@ void main() {
         );
         await tester.pump();
         expect(offsets(), (
-          afterSecond.$1 + 32,
-          afterSecond.$2 + (locked ? 0 : 8),
+          afterSecond.$1 + (fromDown ? 32 : 0),
+          afterSecond.$2 + (!fromDown || locked ? 0 : 8),
         ));
         await fresh.up(timeStamp: const Duration(milliseconds: 400));
         await tester.pumpAndSettle();

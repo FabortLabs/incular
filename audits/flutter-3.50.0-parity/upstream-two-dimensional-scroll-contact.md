@@ -250,3 +250,10 @@ to apply its buffered 8 px. The next move reaches (0, 132), just as
 without the tap contender. Neither drag delivers a child tap.
 The pinned 15-probe pack and all 11 focused native cases passed; the
 two new variants are supplemental.
+
+The same tappable-cell comparison also covers `DragStartBehavior.start`,
+the constructor default. The first move resolves the drag without moving
+content. Only the next sample applies: locked mode reaches (0, 124) and
+free mode reaches (32, 124), rather than including the first delta as
+`DragStartBehavior.down` does. Seventeen pinned probes and eleven
+focused native tests passed.

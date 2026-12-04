@@ -826,9 +826,9 @@ fn a_nonzero_grid_contact_observes_one_axis_shrink_and_return() {
     use incular_core::DragStartBehavior;
     use incular_widgets::{ScrollController, ScrollPhysics};
 
-    for (mode, tappable) in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free]
+    for (mode, tappable, from_down) in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free]
         .into_iter()
-        .flat_map(|mode| [false, true].map(|tappable| (mode, tappable)))
+        .flat_map(|mode| [(mode, false, true), (mode, true, true), (mode, true, false)])
     {
         let taps = Rc::new(std::cell::Cell::new(0));
         let x = ScrollController::new();
@@ -859,8 +859,10 @@ fn a_nonzero_grid_contact_observes_one_axis_shrink_and_return() {
                 y.clone(),
                 CELL,
                 CELL,
-            )
-            .drag_start_behavior(DragStartBehavior::Down);
+            );
+            if from_down {
+                view = view.drag_start_behavior(DragStartBehavior::Down);
+            }
             view.scrollable_mut().set_diagonal_drag_behavior(mode);
             view.scrollable_mut()
                 .set_axis_physics(Axis::Horizontal, Some(ScrollPhysics::CLAMPING));
@@ -921,13 +923,15 @@ fn a_nonzero_grid_contact_observes_one_axis_shrink_and_return() {
         contact.frame(1);
         samples.push(offsets());
         contact.touch(PointerPhase::Up, end, 380);
-        let (first, second, fresh) = match (mode, tappable) {
-            (DiagonalDragBehavior::None, _) => ((0., 108.), (0., 132.), (32., 132.)),
-            (DiagonalDragBehavior::Free, true) => ((32., 108.), (64., 132.), (96., 140.)),
+        let (first, second, fresh) = match (mode, tappable, from_down) {
+            (DiagonalDragBehavior::None, _, true) => ((0., 108.), (0., 132.), (32., 132.)),
+            (DiagonalDragBehavior::None, _, false) => ((0., 100.), (0., 124.), (0., 124.)),
+            (DiagonalDragBehavior::Free, true, true) => ((32., 108.), (64., 132.), (96., 140.)),
+            (DiagonalDragBehavior::Free, true, false) => ((0., 100.), (32., 124.), (32., 124.)),
             _ => ((0., 100.), (0., 100.), (32., 108.)),
         };
         let expected = [(0., 100.), (0., 100.), first, second, second, fresh];
-        assert_eq!(samples, expected, "{mode:?}, tappable={tappable}");
+        assert_eq!(samples, expected, "{mode:?}, tappable={tappable}, from_down={from_down}");
         assert_eq!(taps.get(), 0);
     }
 }
