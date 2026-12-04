@@ -30,7 +30,7 @@ use crate::{
 
 mod layers;
 mod update;
-pub(crate) use layers::RenderLayers;
+pub(crate) use layers::{GridStretchPaint, RenderLayers};
 
 /// The floating caret and, during drag only, its nearest text position.
 #[derive(Clone, Copy, Debug, PartialEq)]

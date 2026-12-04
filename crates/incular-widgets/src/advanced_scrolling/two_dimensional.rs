@@ -1006,7 +1006,9 @@ pub struct TwoDimensionalViewportConfig<T> {
     pub(crate) exclude_from_semantics: bool,
     pub(crate) keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
     // Native edge chrome is independent of the viewport's clip.
-    pub(crate) overscroll_glow: [Option<incular_core::Color>; 2],
+    pub(crate) overscroll_styles: [crate::scroll_behavior::OverscrollStyle; 2],
+    pub(crate) overscroll_media_size: Option<Size>,
+    pub(crate) decoration_clips: [Clip; 2],
     pub(crate) increment_calculator: Option<crate::ScrollIncrementCalculator>,
     pub(crate) restoration_id: Option<RestorationKey>,
     pub(crate) restoration_bucket: Option<RestorationScope>,
@@ -1065,7 +1067,9 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.hit_test_behavior == other.hit_test_behavior
             && self.exclude_from_semantics == other.exclude_from_semantics
             && self.keyboard_dismiss == other.keyboard_dismiss
-            && self.overscroll_glow == other.overscroll_glow
+            && self.overscroll_styles == other.overscroll_styles
+            && self.overscroll_media_size == other.overscroll_media_size
+            && self.decoration_clips == other.decoration_clips
             && self.increment_calculator == other.increment_calculator
             && self.primary_selection == other.primary_selection
             && self.uses_primary_scope == other.uses_primary_scope
@@ -1177,7 +1181,9 @@ impl<T> TwoDimensionalViewport<T> {
             hit_test_behavior: crate::HitTestBehavior::Opaque,
             exclude_from_semantics: false,
             keyboard_dismiss: None,
-            overscroll_glow: [None; 2],
+            overscroll_styles: [crate::scroll_behavior::OverscrollStyle::None; 2],
+            overscroll_media_size: None,
+            decoration_clips: [Clip::HardEdge; 2],
             increment_calculator: None,
             restoration_id: None,
             restoration_bucket: None,
@@ -1877,6 +1883,7 @@ pub struct TwoDimensionalScrollView<T> {
     scrollable: TwoDimensionalScrollable,
     viewport: TwoDimensionalViewport<T>,
     explicit_controllers: [bool; 2],
+    decoration_clips: [Clip; 2],
     primary: Option<bool>,
     restoration_id: Option<RestorationKey>,
     keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
@@ -1946,6 +1953,7 @@ impl<T> TwoDimensionalScrollView<T> {
             scrollable,
             viewport,
             explicit_controllers,
+            decoration_clips: [Clip::HardEdge; 2],
             primary: None,
             restoration_id: None,
             keyboard_dismiss: None,
@@ -1990,6 +1998,14 @@ impl<T> TwoDimensionalScrollView<T> {
     #[must_use]
     pub fn drag_start_behavior(mut self, behavior: DragStartBehavior) -> Self {
         self.scrollable.drag_start_behavior = behavior;
+        self
+    }
+
+    /// Clips the overscroll decoration on the given axis, independently of
+    /// the viewport's own clip. Defaults to [`Clip::HardEdge`] on each axis.
+    #[must_use]
+    pub fn decoration_clip_behavior(mut self, axis: Axis, clip: Clip) -> Self {
+        self.decoration_clips[usize::from(axis == Axis::Vertical)] = clip;
         self
     }
 
@@ -2091,6 +2107,7 @@ impl<T> TwoDimensionalScrollView<T> {
         config.exclude_from_semantics = self.scrollable.exclude_from_semantics;
         config.restoration_id = self.restoration_id;
         config.keyboard_dismiss = self.keyboard_dismiss;
+        config.decoration_clips = self.decoration_clips;
         config.increment_calculator = self.increment_calculator;
         config
     }

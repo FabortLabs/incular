@@ -9,10 +9,10 @@ use incular_core::{Color, Offset, PointerPhase, Size, Transform};
 use incular_gestures::PointerEvent;
 use incular_rendering::{Brush, PaintCommand};
 use incular_widgets::{
-    internal::{ElementId, RenderKind, WidgetTree},
     CustomScrollView, Directionality, GlowingOverscrollIndicator, NotificationListener,
     OverscrollIndicatorNotification, ScrollBehavior, ScrollConfiguration, ScrollController,
     ScrollPhysics, SizedBox, Sliver, SliverToBoxAdapter, StretchingOverscrollIndicator, Widget,
+    internal::{ElementId, RenderKind, WidgetTree},
 };
 
 const SIZE: Size = Size {
@@ -1465,4 +1465,233 @@ fn explicit_grid_stretches_clip_only_the_pulled_axis() {
         }
         scene.tree.verify_invariants().unwrap();
     }
+}
+
+#[test]
+fn automatic_grid_stretch_uses_only_its_pulled_axis() {
+    use incular_config::{Axis, Clip, RuntimeEnvironment};
+    use incular_rendering::ClipCoverage;
+    use incular_widgets::{
+        AndroidOverscrollIndicator, Center, MediaQuery, TwoDimensionalChildDelegate,
+        TwoDimensionalScrollView,
+    };
+
+    let viewport = Size::new(320., 260.);
+    for (media, viewport_clip, decorator_clips) in [
+        (SIZE, Clip::None, [Clip::HardEdge; 2]),
+        (viewport, Clip::None, [Clip::HardEdge; 2]),
+        (
+            SIZE,
+            Clip::HardEdge,
+            [Clip::AntiAlias, Clip::AntiAliasWithSaveLayer],
+        ),
+        (
+            Size::new(viewport.width, SIZE.height),
+            Clip::None,
+            [Clip::AntiAlias, Clip::AntiAliasWithSaveLayer],
+        ),
+    ] {
+        let h = ScrollController::new();
+        let v = ScrollController::new();
+        let mut grid = TwoDimensionalScrollView::with_controllers(
+            TwoDimensionalChildDelegate::new(8, 8, |_| {
+                Some(Widget::box_(
+                    Size::new(100., 100.),
+                    Color::rgba(18, 40, 80, 255),
+                ))
+            }),
+            h.clone(),
+            v.clone(),
+            100.,
+            100.,
+        )
+        .decoration_clip_behavior(Axis::Horizontal, decorator_clips[0])
+        .decoration_clip_behavior(Axis::Vertical, decorator_clips[1]);
+        grid.viewport_mut().set_clip_behavior(viewport_clip);
+        let behavior = ScrollBehavior::new()
+            .platform(TargetPlatform::Android)
+            .overscroll_indicator_style(AndroidOverscrollIndicator::Stretch)
+            .stretch_shader_filter(true);
+        let mut scene = Scene::new(
+            Directionality::new(
+                TextDirection::Ltr,
+                MediaQuery::new(
+                    RuntimeEnvironment {
+                        viewport: media,
+                        ..Default::default()
+                    },
+                    ScrollConfiguration::new(Center::new(
+                        SizedBox::new().width(320.).height(260.).child(grid),
+                    ))
+                    .behavior(behavior),
+                ),
+            )
+            .into(),
+        );
+        let positions = (h.attachment_id(), v.attachment_id());
+        assert!(positions.0.is_some() && positions.1.is_some());
+        let effects = |scene: &mut Scene| {
+            let mut axes = Vec::new();
+            let mut clips = Vec::new();
+            for command in scene.tree.paint().commands() {
+                match command {
+                    PaintCommand::PushViewportStretch { axis, strength, .. } => {
+                        assert!(*strength > 0.0);
+                        axes.push(*axis);
+                    }
+                    PaintCommand::PushClip { .. } => clips.push(ClipCoverage::HardEdge),
+                    PaintCommand::PushClipRRect { coverage, .. } => clips.push(*coverage),
+                    _ => {}
+                }
+            }
+            (axes, clips)
+        };
+        let baseline = if viewport_clip == Clip::None {
+            vec![]
+        } else {
+            vec![ClipCoverage::HardEdge]
+        };
+        assert_eq!(effects(&mut scene), (vec![], baseline.clone()));
+        for (axis, delta) in [
+            (Axis::Horizontal, Offset::new(40., 0.)),
+            (Axis::Vertical, Offset::new(0., 40.)),
+        ] {
+            let origin = Offset::new(400., 300.);
+            scene.send(PointerPhase::Down, origin);
+            scene.send(PointerPhase::Move, origin + delta);
+            scene.pump(20);
+            scene.send(PointerPhase::Move, origin + delta + delta);
+            scene.pump(20);
+            let index = usize::from(axis == Axis::Vertical);
+            let mut expected_clips = baseline.clone();
+            let bounded = match axis {
+                Axis::Horizontal => media.width != viewport.width,
+                Axis::Vertical => media.height != viewport.height,
+            };
+            if bounded {
+                let cover = match decorator_clips[index] {
+                    Clip::HardEdge => ClipCoverage::HardEdge,
+                    Clip::AntiAlias => ClipCoverage::AntiAlias,
+                    Clip::AntiAliasWithSaveLayer => ClipCoverage::AntiAliasWithSaveLayer,
+                    Clip::None => unreachable!(),
+                };
+                expected_clips.insert(0, cover);
+            }
+            assert_eq!(effects(&mut scene), (vec![axis], expected_clips));
+            assert_eq!((h.offset(), v.offset()), (0., 0.));
+            scene.send(PointerPhase::Up, origin + delta + delta);
+            scene.pump(1000);
+            scene.pump(1000);
+            assert_eq!(effects(&mut scene), (vec![], baseline.clone()));
+            assert_eq!((h.attachment_id(), v.attachment_id()), positions);
+        }
+        scene.tree.verify_invariants().unwrap();
+    }
+}
+
+#[test]
+fn diagonal_grid_pull_nests_both_stretches_and_disabling_retires_them_live() {
+    use incular_config::{Axis, Clip, RuntimeEnvironment};
+    use incular_rendering::ClipCoverage;
+    use incular_widgets::{
+        AndroidOverscrollIndicator, Center, DiagonalDragBehavior, MediaQuery,
+        TwoDimensionalChildDelegate, TwoDimensionalScrollView,
+    };
+
+    let h = ScrollController::new();
+    let v = ScrollController::new();
+    let mut grid = TwoDimensionalScrollView::with_controllers(
+        TwoDimensionalChildDelegate::new(8, 8, |_| {
+            Some(Widget::box_(Size::new(100., 100.), Color::WHITE))
+        }),
+        h.clone(),
+        v.clone(),
+        100.,
+        100.,
+    )
+    .decoration_clip_behavior(Axis::Horizontal, Clip::AntiAlias)
+    .decoration_clip_behavior(Axis::Vertical, Clip::AntiAliasWithSaveLayer);
+    grid.scrollable_mut()
+        .set_diagonal_drag_behavior(DiagonalDragBehavior::Free);
+    grid.viewport_mut().set_clip_behavior(Clip::None);
+    let body: Widget = Center::new(
+        SizedBox::new()
+            .width(320.)
+            .height(260.)
+            .child(Widget::from(grid).with_key("stretched grid")),
+    )
+    .into();
+    let root = |enable| {
+        Directionality::new(
+            TextDirection::Ltr,
+            MediaQuery::new(
+                RuntimeEnvironment {
+                    viewport: SIZE,
+                    ..Default::default()
+                },
+                ScrollConfiguration::new(body.clone()).behavior(
+                    ScrollBehavior::new()
+                        .platform(TargetPlatform::Android)
+                        .overscroll_indicator_style(AndroidOverscrollIndicator::Stretch)
+                        .stretch_shader_filter(true)
+                        .overscroll(enable),
+                ),
+            ),
+        )
+        .into()
+    };
+    let mut scene = Scene::new(root(true));
+    let root_id = scene.tree.root().unwrap();
+    let grid_id = scene
+        .tree
+        .element_with_key(&"stretched grid".into())
+        .unwrap();
+    let positions = (h.attachment_id(), v.attachment_id());
+    let sample = |scene: &mut Scene| {
+        let mut axes = Vec::new();
+        let mut clips = Vec::new();
+        for command in scene.tree.paint().commands() {
+            match command {
+                PaintCommand::PushViewportStretch { axis, strength, .. } => {
+                    assert!(*strength > 0.);
+                    axes.push(*axis);
+                }
+                PaintCommand::PushClipRRect { coverage, .. } => clips.push(*coverage),
+                _ => {}
+            }
+        }
+        (axes, clips)
+    };
+    let start = Offset::new(400., 300.);
+    let move_by = Offset::new(40., 40.);
+    scene.send(PointerPhase::Down, start);
+    scene.send(PointerPhase::Move, start + move_by);
+    scene.pump(20);
+    scene.send(PointerPhase::Move, start + move_by + move_by);
+    scene.pump(20);
+    assert_eq!(
+        sample(&mut scene),
+        (
+            vec![Axis::Vertical, Axis::Horizontal],
+            vec![
+                ClipCoverage::AntiAliasWithSaveLayer,
+                ClipCoverage::AntiAlias
+            ],
+        ),
+    );
+    scene.tree.update(root_id, root(false)).unwrap();
+    scene.pump(20);
+    assert_eq!(sample(&mut scene), (vec![], vec![]));
+    scene.send(PointerPhase::Up, start + move_by + move_by);
+    scene.pump(1000);
+    scene.tree.update(root_id, root(true)).unwrap();
+    scene.pump(20);
+    assert_eq!(sample(&mut scene), (vec![], vec![]));
+    assert_eq!(
+        scene.tree.element_with_key(&"stretched grid".into()),
+        Some(grid_id)
+    );
+    assert_eq!((h.attachment_id(), v.attachment_id()), positions);
+    assert_eq!((h.offset(), v.offset()), (0., 0.));
+    scene.tree.verify_invariants().unwrap();
 }

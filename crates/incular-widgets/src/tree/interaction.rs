@@ -4966,24 +4966,47 @@ impl WidgetTree {
                     self.mark_render_paint(_render);
                 }
             }
-            if matches!(*kind, RenderKind::TwoDimensionalScrollView { .. }) {
+            if let RenderKind::TwoDimensionalScrollView { ref config } = *kind {
+                use crate::render_object::GridStretchPaint;
                 let viewport = self.renders.get(_render.0).map_or(Size::ZERO, |node| node.size);
-                let (animating, paint) = if ticking!() {
-                    self.grid_overscroll_indicators(element).fold(
-                        (false, false), |(active, paint), indicator| {
-                            indicator.set_viewport(viewport);
-                            let was_animating = indicator.is_animating();
-                            let animating = indicator.tick(now);
-                            (active || animating, paint || animating || was_animating)
-                        },
-                    )
-                } else {
-                    (false, false)
-                };
-                active |= animating;
-                if paint {
+                let mut samples = [None; 2];
+                let mut repaint_glow = false;
+                if ticking!() {
+                    for indicator in self.grid_overscroll_indicators(element) {
+                        indicator.set_viewport(viewport);
+                        let was_animating = indicator.is_animating();
+                        let animating = indicator.tick(now);
+                        active |= animating;
+                        let (axis, paint) = if let Some((axis, strength)) = indicator.shader_stretch() {
+                            (axis, (strength != 0.).then_some(GridStretchPaint::Shader(axis, strength)))
+                        } else if let Some(transform) = indicator.stretch_transform(viewport) {
+                            (indicator.axis(), Some(GridStretchPaint::Matrix(transform)))
+                        } else {
+                            repaint_glow |= animating || was_animating;
+                            continue;
+                        };
+                        let index = usize::from(axis == Axis::Vertical);
+                        let clip = if config.overscroll_media_size.is_some_and(|media| {
+                            match axis {
+                                Axis::Horizontal => media.width != viewport.width,
+                                Axis::Vertical => media.height != viewport.height,
+                            }
+                        }) {
+                            config.decoration_clips[index]
+                        } else {
+                            Clip::None
+                        };
+                        samples[index] = paint.map(|paint| (paint, clip));
+                    }
+                }
+                if repaint_glow {
                     changed = true;
                     self.mark_render_paint(_render);
+                }
+                if let Some(node) = self.renders.get_mut(_render.0) {
+                    changed |= node.object.layers.update_grid_stretch(
+                        &mut self.compositor, viewport, samples,
+                    );
                 }
             }
             let mut stretch_paint_changed = false;

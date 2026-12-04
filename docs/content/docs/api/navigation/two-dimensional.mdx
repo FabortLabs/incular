@@ -37,6 +37,13 @@ while the other follows its surrounding scroll configuration. Pass `None`
 to restore inheritance. An override set directly on the viewport takes
 precedence on that axis only.
 
+If the surrounding scroll behavior uses the stretch indicator, the grid
+stretches only the axes that are pulled. Use
+`.decoration_clip_behavior(Axis::Horizontal, Clip::AntiAlias)` (or the
+vertical axis) to change that axis's stretch clip. This does not change
+the viewport's clip. The default hard clip applies only while the axis
+is stretched and its viewport extent differs from the surrounding
+MediaQuery's extent on that axis.
 
 Mounted grids expose distinct horizontal and vertical accessibility actions.
 Set `scrollable_mut().set_exclude_from_semantics(true)` to hide those actions

@@ -6897,7 +6897,7 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1708	getters	pa
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	186	throws an error when builder throws	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md#mounted-cell-builder-failure
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	212	shouldRebuild	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	567	shouldRebuild	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
-packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1047	Inner Scrollables receive the correct details from TwoDimensionalScrollable	partial-match	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1047	Inner Scrollables receive the correct details from TwoDimensionalScrollable	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md#automatic-horizontal-and-vertical-stretch-clips
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1583	TwoDimensionalViewportParentData	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2254	asserts vicinity is valid when children are asked to build	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2286	asserts that content dimensions have been applied	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md

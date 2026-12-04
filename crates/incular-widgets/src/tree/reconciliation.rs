@@ -65,18 +65,18 @@ fn overscroll_notification_source(
     Some((controller, style, direction))
 }
 
-type GridGlowSources<'a> = [Option<(&'a ScrollController, Color, AxisDirection)>; 2];
+type GridOverscrollSources<'a> = [Option<(&'a ScrollController, OverscrollStyle, AxisDirection)>; 2];
 
-fn grid_glow_sources(kind: &RenderKind) -> GridGlowSources<'_> {
+fn grid_overscroll_sources(kind: &RenderKind) -> GridOverscrollSources<'_> {
     let RenderKind::TwoDimensionalScrollView { config } = kind else {
         return [None; 2];
     };
     let [(horizontal, ..), (vertical, ..)] = config.scroll_interactions();
     let (horizontal_direction, vertical_direction) = config.axis_directions();
-    let [horizontal_color, vertical_color] = config.overscroll_glow;
+    let [horizontal_style, vertical_style] = config.overscroll_styles;
     [
-        horizontal_color.map(|color| (horizontal, color, horizontal_direction)),
-        vertical_color.map(|color| (vertical, color, vertical_direction)),
+        (horizontal_style != OverscrollStyle::None).then_some((horizontal, horizontal_style, horizontal_direction)),
+        (vertical_style != OverscrollStyle::None).then_some((vertical, vertical_style, vertical_direction)),
     ]
 }
 
@@ -3428,7 +3428,7 @@ impl WidgetTree {
             .kind();
         if keyboard_dismiss_sources(previous) != keyboard_dismiss_sources(next)
             || overscroll_notification_source(previous) != overscroll_notification_source(next)
-            || grid_glow_sources(previous) != grid_glow_sources(next)
+            || grid_overscroll_sources(previous) != grid_overscroll_sources(next)
             || wheel_notification_controller(previous) != wheel_notification_controller(next)
             || two_dimensional_notification_controllers(previous)
                 != two_dimensional_notification_controllers(next)
@@ -3599,7 +3599,7 @@ impl WidgetTree {
             let kind = render.object.shared_kind();
             let single = overscroll_notification_source(&kind)
                 .filter(|(_, style, _)| *style != OverscrollStyle::None);
-            let grid = grid_glow_sources(&kind);
+            let grid = grid_overscroll_sources(&kind);
             let has_grid = grid.iter().any(Option::is_some);
             let has_source = single.is_some() || has_grid;
             let dispatcher = has_source.then(|| {
@@ -3627,15 +3627,18 @@ impl WidgetTree {
                 for (slot, source) in pair.iter_mut().zip(grid) {
                     paint_changed |= refresh_overscroll_registration(
                         slot,
-                        source.map(|(controller, color, direction)| {
-                            (controller, OverscrollStyle::Glow { color }, direction)
-                        }),
+                        source,
                         viewport,
                         &dispatcher,
                     );
                 }
             } else if auxiliary.grid_overscroll_indicators.take().is_some() {
                 paint_changed = true;
+                if let Some(render) = self.renders.get_mut(render_id.0) {
+                    render.object.layers.update_grid_stretch(
+                        &mut self.compositor, viewport, [None, None],
+                    );
+                }
             }
             if paint_changed {
                 self.mark_render_paint(render_id);

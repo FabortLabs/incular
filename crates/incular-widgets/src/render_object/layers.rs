@@ -16,6 +16,10 @@ use crate::layout::ClipShape;
 use crate::painting_effects::RasterPaintSources;
 use crate::tree::{RenderKind, WidgetKind};
 
+mod grid_stretch;
+pub(crate) use grid_stretch::GridStretchPaint;
+use grid_stretch::{ScrollStretchLayers, attach_without_displacing};
+
 enum BoxPaintClip<'a> {
     LayoutBounds,
     Custom(&'a ClipDelegate),
@@ -548,7 +552,7 @@ pub(crate) struct RenderLayers {
     #[cfg(debug_assertions)]
     debug_image_filter: Option<LayerId>,
     pub(crate) attachment: LayerAttachment,
-    scroll_stretch: Option<LayerId>,
+    scroll_stretch: Option<Rc<ScrollStretchLayers>>,
     /// Retained even through Clip::None so clipping-only updates do not
     /// need to remeasure the positioned children.
     layout_overflow: Cell<bool>,
@@ -1095,7 +1099,10 @@ impl RenderLayers {
 
     fn remove_owned_except_root(&mut self, compositor: &mut LayerTree) {
         if let Some(stretch) = self.scroll_stretch.take() {
-            compositor.remove(stretch);
+            match &*stretch {
+                ScrollStretchLayers::Single(layer) => compositor.remove(*layer),
+                ScrollStretchLayers::Grid(grid) => grid.borrow_mut().remove_owned(compositor),
+            }
         }
         #[cfg(debug_assertions)]
         if let Some(filter) = self.debug_image_filter.take() {
@@ -1181,7 +1188,7 @@ impl RenderLayers {
         stretch: Option<(Axis, f32)>,
     ) -> bool {
         let (axis, strength) = stretch.unwrap_or((Axis::Vertical, 0.));
-        if let Some(layer) = self.scroll_stretch {
+        if let Some(layer) = self.single_scroll_stretch() {
             return compositor.update_viewport_stretch(layer, axis, strength, size);
         }
         if strength == 0. {
@@ -1212,7 +1219,7 @@ impl RenderLayers {
         compositor.set_children(parent, siblings);
         compositor.set_children(stretch, vec![content]);
         compositor.update_viewport_stretch(stretch, axis, strength, size);
-        self.scroll_stretch = Some(stretch);
+        self.scroll_stretch = Some(Rc::new(ScrollStretchLayers::Single(stretch)));
         true
     }
 
@@ -1797,6 +1804,12 @@ impl RenderLayers {
             }
             return;
         }
+        if let Some(grid) = self.grid_stretch() {
+            let grid = grid.borrow();
+            let content = self.content().or(grid.direct_content).expect("live grid content");
+            compositor.set_children(content, child_layers);
+            return;
+        }
         match self.attachment {
             LayerAttachment::Opacity { layer: None } => {
                 // The render child stays live for layout and hit testing.
@@ -1928,6 +1941,10 @@ impl RenderLayers {
                 self.picture = Some(id);
             }
         }
+        if let Some(grid) = self.grid_stretch() {
+            self.attach_grid_stretch(compositor, &grid.borrow());
+            return false;
+        }
         if let LayerAttachment::Clip { clip, content, overflow_active, .. } = &self.attachment {
             let stage = if overflow_active.get().unwrap_or(true) { *clip } else { *content };
             compositor.set_children(
@@ -1968,11 +1985,15 @@ impl RenderLayers {
                 self.debug_foreground_picture = Some(id);
             }
         }
+        if let Some(grid) = self.grid_stretch() {
+            self.attach_grid_stretch(compositor, &grid.borrow());
+            return false;
+        }
         if let LayerAttachment::Clip { clip, content, overflow_active, .. } = &self.attachment {
             let stage = if overflow_active.get().unwrap_or(true) {
                 *clip
             } else {
-                self.scroll_stretch.unwrap_or(*content)
+                self.single_scroll_stretch().unwrap_or(*content)
             };
             compositor.set_children(
                 self.root,
@@ -2337,8 +2358,25 @@ impl RenderLayers {
         else {
             return;
         };
+        if let Some(grid) = self.grid_stretch() {
+            if overflow_active.get() != Some(enabled) {
+                let (parent, child) = if enabled { (*clip, *content) } else { (self.root, *content) };
+                if enabled {
+                    attach_without_displacing(compositor, self.root, *clip);
+                    compositor.set_children(parent, vec![child]);
+                } else {
+                    attach_without_displacing(compositor, parent, child);
+                }
+                overflow_active.set(Some(enabled));
+                self.attach_grid_stretch(compositor, &grid.borrow());
+            }
+            if enabled {
+                compositor.update_clip(*clip, Rect::from_origin_size(Offset::ZERO, size));
+            }
+            return;
+        }
         if overflow_active.get() != Some(enabled) {
-            let content = self.scroll_stretch.unwrap_or(*content);
+            let content = self.single_scroll_stretch().unwrap_or(*content);
             if enabled {
                 compositor.set_children(*clip, vec![content]);
             } else {

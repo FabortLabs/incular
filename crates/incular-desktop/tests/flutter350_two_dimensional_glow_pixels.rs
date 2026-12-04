@@ -6,9 +6,9 @@ use incular_config::{Clip, Constraints, TargetPlatform};
 use incular_core::{Color, Offset, PointerPhase, Size};
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    internal::{ElementId, PointerEvent, WidgetTree},
     Center, RepaintBoundary, ScrollBehavior, ScrollConfiguration, SizedBox,
     TwoDimensionalChildDelegate, TwoDimensionalScrollView, Widget,
+    internal::{ElementId, PointerEvent, WidgetTree},
 };
 
 const VIEW: Size = Size {
@@ -119,5 +119,164 @@ fn each_glow_changes_only_pixels_along_its_own_grid_edge() {
             );
             tree.verify_invariants().unwrap();
         }
+    }
+}
+
+#[test]
+fn automatic_grid_shader_stretch_matches_explicit_wgpu_pixels_and_clears_after_release() {
+    compare_automatic_and_explicit_wgpu_stretch(true);
+}
+
+#[test]
+fn automatic_grid_matrix_stretch_matches_explicit_wgpu_pixels_and_clears_after_release() {
+    compare_automatic_and_explicit_wgpu_stretch(false);
+}
+
+fn compare_automatic_and_explicit_wgpu_stretch(shader: bool) {
+    use incular_config::{Axis, AxisDirection, RuntimeEnvironment};
+    use incular_widgets::{
+        AndroidOverscrollIndicator, MediaQuery, ScrollController, StretchingOverscrollIndicator,
+    };
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for grid edge stretch: {error}");
+            return;
+        }
+        Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
+    };
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        let mut frames = Vec::new();
+        for automatic in [false, true] {
+            let h = ScrollController::new();
+            let v = ScrollController::new();
+            let mut grid = TwoDimensionalScrollView::with_controllers(
+                TwoDimensionalChildDelegate::new(8, 8, |cell| {
+                    let color = match (cell.x_index % 2, cell.y_index % 2) {
+                        (0, 0) => Color::rgba(230, 30, 80, 255),
+                        (0, _) => Color::rgba(20, 200, 100, 255),
+                        (_, 0) => Color::rgba(30, 70, 220, 255),
+                        (_, _) => Color::rgba(200, 180, 90, 255),
+                    };
+                    Some(Widget::box_(Size::new(100., 100.), color))
+                }),
+                h.clone(),
+                v.clone(),
+                100.,
+                100.,
+            )
+            .decoration_clip_behavior(Axis::Horizontal, Clip::AntiAlias)
+            .decoration_clip_behavior(Axis::Vertical, Clip::AntiAliasWithSaveLayer);
+            grid.viewport_mut().set_clip_behavior(Clip::None);
+            let mut behavior = ScrollBehavior::new().platform(TargetPlatform::Android);
+            let grid: Widget = if automatic {
+                behavior = behavior
+                    .overscroll_indicator_style(AndroidOverscrollIndicator::Stretch)
+                    .stretch_shader_filter(shader);
+                grid.into()
+            } else {
+                behavior = behavior.overscroll(false);
+                let horizontal = StretchingOverscrollIndicator::new(AxisDirection::Right, grid)
+                    .clip_behavior(Clip::AntiAlias)
+                    .shader_filter(shader);
+                StretchingOverscrollIndicator::new(AxisDirection::Down, horizontal)
+                    .clip_behavior(Clip::AntiAliasWithSaveLayer)
+                    .shader_filter(shader)
+                    .into()
+            };
+            let frame = MediaQuery::new(
+                RuntimeEnvironment {
+                    viewport: VIEW,
+                    ..Default::default()
+                },
+                ScrollConfiguration::new(Center::new(
+                    SizedBox::new().width(320.).height(260.).child(grid),
+                ))
+                .behavior(behavior),
+            );
+            let mut tree = WidgetTree::new();
+            let frame = tree.mount(RepaintBoundary::new(frame).into()).unwrap();
+            let now = Instant::now();
+            let advance = |tree: &mut WidgetTree, ms| {
+                let time = now + Duration::from_millis(ms);
+                tree.pump_scroll_flings(time, false);
+                tree.update_compositor(time).unwrap();
+                tree.layout(Constraints::tight(VIEW)).unwrap();
+            };
+            advance(&mut tree, 0);
+            let baseline = capture(&mut renderer, &mut tree, frame);
+            let origin = Offset::new(400., 300.);
+            let delta = match axis {
+                Axis::Horizontal => Offset::new(40., 0.),
+                Axis::Vertical => Offset::new(0., 40.),
+            };
+            let send = |tree: &mut WidgetTree, phase, position, ms| {
+                tree.dispatch_gesture(PointerEvent {
+                    pointer: 1,
+                    position,
+                    phase,
+                    time: now + Duration::from_millis(ms),
+                });
+            };
+            send(&mut tree, PointerPhase::Down, origin, 1);
+            send(&mut tree, PointerPhase::Move, origin + delta, 2);
+            advance(&mut tree, 20);
+            send(&mut tree, PointerPhase::Move, origin + delta + delta, 21);
+            advance(&mut tree, 40);
+            let pulled = capture(&mut renderer, &mut tree, frame);
+            assert!(
+                pulled != baseline,
+                "no visible stretch for {axis:?}, automatic={automatic}"
+            );
+            // A held contact has no release velocity. This measures the stretch
+            // settling without moving the underlying scroll positions.
+            advance(&mut tree, 340);
+            send(&mut tree, PointerPhase::Move, origin + delta + delta, 341);
+            send(&mut tree, PointerPhase::Up, origin + delta + delta, 401);
+            for ms in (500..=2500).step_by(100) {
+                advance(&mut tree, ms);
+            }
+            assert_eq!(
+                (h.offset(), v.offset()),
+                (0., 0.),
+                "{axis:?}, automatic={automatic}"
+            );
+            let released = capture(&mut renderer, &mut tree, frame);
+            if released != baseline {
+                let difference = baseline
+                    .chunks_exact(4)
+                    .zip(released.chunks_exact(4))
+                    .enumerate()
+                    .filter(|(_, (a, b))| a != b)
+                    .collect::<Vec<_>>();
+                let display = tree.paint();
+                let lingering: Vec<_> = display
+                    .commands()
+                    .iter()
+                    .filter(|command| {
+                        matches!(
+                            command,
+                            incular_rendering::PaintCommand::PushViewportStretch { .. }
+                                | incular_rendering::PaintCommand::PushClip { .. }
+                                | incular_rendering::PaintCommand::PushClipRRect { .. }
+                        )
+                    })
+                    .collect();
+                panic!(
+                    "released {axis:?}, automatic={automatic}: {} changed pixels; first {:?}; lingering {lingering:?}",
+                    difference.len(),
+                    difference.first()
+                );
+            }
+            tree.verify_invariants().unwrap();
+            frames.push(pulled);
+        }
+        let differences = frames[0]
+            .chunks_exact(4)
+            .zip(frames[1].chunks_exact(4))
+            .filter(|(explicit, automatic)| explicit != automatic)
+            .count();
+        assert_eq!(differences, 0, "automatic clip/stretch pixels on {axis:?}");
     }
 }

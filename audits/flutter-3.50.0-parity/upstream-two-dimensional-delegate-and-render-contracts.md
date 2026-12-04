@@ -8,7 +8,7 @@ passed unchanged in 49 expansions.
 | 186 | A throwing mounted cell reports one framework error and paints a fallback without aborting the frame. See the follow-up below. |
 | 212 | The direct lazy rebuild hook returns true even for itself. Republishing the identical retained descriptor still reuses cells; publishing a different builder actually invokes it. |
 | 567 | The eager rebuild hook returns false for the same immutable row list and true for a different list. A new descriptor over the shared rows keeps the mounted cell and its builder count; replacing the rows with an empty list removes the cell. |
-| 1047 | Partial. Both mounted positions are independently attached. Axis validation, default clip, wheel direction, restoration IDs, shared keyboard increment configuration, and independent physics overrides have live tests. The focused accessibility probe covers both scroll actions and the shared opt-out. Native does not construct Flutter's two nested Scrollable widgets or provide the same per-axis decoration clip. |
+| 1047 | Paired mismatch. The mounted axes independently expose their positions, policies, restoration IDs, increment handling, accessibility opt-out and now the decoration clips. The native grid uses one retained viewport with two position scopes instead of Flutter's keyed nested Scrollable widgets. |
 | 1583 | Paired mismatch. Default native data leaves vicinity, offsets and visibility unassigned rather than using a signed invalid sentinel. Assigning offsets produces the same diagnostic line as Flutter. Mounted snapshots take real paint/layout offsets and visibility from each child; a cache-only cell stays not visible even with clipping disabled. |
 | 2254 | Paired mismatch. Flutter allows the signed invalid sentinel and asserts at the render builder boundary. Incular rejects a negative coordinate on either axis through checked ChildVicinity conversion, before any delegate callback. A huge nonnegative bounded index yields no child and a valid cell invokes the builder exactly once. There is no native subclass hook that bypasses this guard. |
 | 2286 | Reference only. Native owns both metric publications; there is no custom layout subclass callback with discretion to omit them. |
@@ -19,8 +19,8 @@ Focused native evidence is in `flutter350_two_dimensional_delegate_rebuild`,
 `flutter350_two_dimensional_delegate_bounds`,
 `flutter350_two_dimensional_viewport_resize`,
 `flutter350_two_dimensional_paint_clip`, and `scroll_scrollbar_2d`.
-The scope, retained parent geometry and wheel tests support the partial
-observations. Recorded does not mean matched: the separate partial and
+The scope, retained parent geometry and wheel tests support
+the comparisons. Recorded does not mean matched: the separate
 reference-only cases remain open differences.
 
 ## Mounted cell builder failure
@@ -97,8 +97,7 @@ picture exists only while it paints. The default desktop path has no
 indicators, decoration picture, or additional compositor registration.
 
 This verifies the neutral glow, not independent stretch decoration
-clips. The original remains partial because native does not create
-Flutter's nested Scrollable widgets or forward the per-axis stretch clip.
+clips; the latter are compared below.
 The authored probe adds no upstream registration. The focused native
 scroll, edge behavior, viewport and retained memory tests passed (42).
 
@@ -125,8 +124,8 @@ axis/media combinations, the actual retained display list contains only
 the active axis's wgpu stretch operation and the corresponding coverage
 command when needed. Idle and settled frames have neither operation;
 the test checks the offsets and retained tree as well.
-This covers explicitly composed decorators. It does not claim automatic
-per-axis stretch decoration or close the combined original :1047.
+This control covers explicitly composed decorators. The automatic
+path and original disposition are addressed separately below.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe two_dimensional_stretch_clip_test.dart
@@ -134,3 +133,35 @@ cargo test --locked --offline -j1 -p incular-widgets \
   --test flutter350_overscroll_edge_routing -- \
   explicit_grid_stretches_clip_only_the_pulled_axis --exact --test-threads=1
 ```
+
+
+## Automatic horizontal and vertical stretch clips
+
+The same design-neutral Flutter probe and all six variants of original
+:1047 passed again. In the native counterpart, the nearest scroll
+behavior selects the stretch effect without adding explicit widgets.
+Before the fix the measured grid returned no stretch operation or
+decoration clip for a real horizontal pull. The grid now retains its
+two independent edge states. The default HardEdge and custom AntiAlias
+or AntiAliasWithSaveLayer clips apply only to active axes whose viewport
+extent differs from the surrounding MediaQuery. Matching only the
+width suppresses the horizontal clip, not the vertical one. The
+viewport's own clip remains independent.
+
+A diagonal Free drag nests the horizontal effect inside the vertical
+effect. Disabling the policy while the drag is active removes both
+stages; reenabling it returns no stale effect. The viewport and both
+position attachments survive. Idle grids allocate no stretch stage,
+and removing an active decorator leaves its retained cells in place.
+
+Required WGPU Vulkan readback compares all 480,000 pixels for each
+axis in both nonlinear shader and affine matrix modes against the
+explicit native decorators. The pulls visibly change the striped
+grid; after a held release, every pixel returns to baseline with
+both offsets still at zero. The neighboring two-axis glow raster
+passes unchanged. All 58 focused Rust behavior, viewport, and memory
+checks and three WGPU tests passed. This is not a claim of byte
+equality with Flutter's rasterizer. The original is a paired
+mismatch for the nested Scrollable widget identities and how default
+physics are represented, not for the per-axis decorator clip.
+Mixed per-controller glow and stretch composition was not compared.

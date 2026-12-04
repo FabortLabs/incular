@@ -1188,6 +1188,10 @@ impl ScrollOverscrollIndicator {
             || self.glow.trailing.is_active()
     }
 
+    pub(crate) fn axis(&self) -> Axis {
+        axis_of(self.axis_direction.get())
+    }
+
     fn stretch_strength(&self) -> (Axis, f32) {
         let direction = self.axis_direction.get();
         let overscroll = self.stretch.overscroll.get();

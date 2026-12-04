@@ -2576,7 +2576,7 @@ impl TrackedElements {
                 ) || matches!(
                     render,
                     RenderKind::TwoDimensionalScrollView { config }
-                        if config.overscroll_glow.iter().any(Option::is_some)
+                        if config.overscroll_styles.iter().any(|style| *style != crate::scroll_behavior::OverscrollStyle::None)
                 ) || matches!(
                     render,
                     RenderKind::CustomLayout {
