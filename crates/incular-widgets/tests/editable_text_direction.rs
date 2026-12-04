@@ -489,12 +489,12 @@ fn rtl_caret_pointer_and_native_input_share_the_painted_geometry() {
     let glyph = glyph_bounds(&painted);
     let caret = caret_edges(&painted, cursor);
     assert!(
-        (caret.0 - glyph.1).abs() < TOLERANCE,
-        "Flutter 3.41.7 packages/flutter/lib/src/rendering/editable.dart:1817-1829 places the logical-start RTL caret at the painted right edge: caret {caret:?}, glyph {glyph:?}"
+        (caret.1 - glyph.1).abs() < TOLERANCE,
+        "Flutter 3.50.0 places the full width of the RTL caret before the logical right edge: caret {caret:?}, glyph {glyph:?}"
     );
 
     let snapshot = tree
-        .text_field_input_snapshot(root)
+        .text_field_ime_snapshot(root, true)
         .expect("native text input snapshot");
     assert!(
         (snapshot.caret_rect.origin.x - caret.0).abs() < TOLERANCE,

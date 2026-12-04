@@ -99,3 +99,84 @@ fn centered_multiline_caret_at_many_trailing_spaces_stays_inside_the_editor() {
         .editable_local_caret_rect(id, text.len(), TextAffinity::Upstream);
     assert_eq!(caret, Some(expected));
 }
+
+#[test]
+fn painted_and_ime_carets_follow_the_writing_run_on_each_side_of_a_bidi_boundary() {
+    use incular_config::{Alignment, TargetPlatform};
+    use incular_text::{TextRange, register_application_font_as};
+    use incular_widgets::Align;
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
+        return;
+    };
+    const FONT: &str = "FlutterTest painted bidi editor";
+    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    const TEXT: &str = "ABCאבגDEF";
+    let indices: Vec<_> = TEXT.char_indices().map(|(index, _)| index).collect();
+    for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+        for width in [1., 2., 5.] {
+            let controller = TextEditingController::with_text(TEXT);
+            controller.set_selection(TextSelection::collapsed(1));
+            let field = EditableText::new(controller.clone())
+                .autofocus(true)
+                .text_direction(direction)
+                .style(TextStyle::new().font_family(FONT).font_size(14.))
+                .cursor_color(CURSOR)
+                .cursor_width(width);
+            let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, field).into()).unwrap();
+            runtime.set_text_target_platform(TargetPlatform::Ios);
+            runtime.set_debug_deterministic_cursor(true);
+            let view = Constraints::tight(Size::new(800., 120.));
+            runtime.run_frame(view).unwrap();
+            let editor = runtime.focused_element().unwrap();
+            for (index, affinity, glyph, leading, rtl) in [
+                (1, TextAffinity::Downstream, 1, true, false),
+                (3, TextAffinity::Upstream, 2, false, false),
+                (3, TextAffinity::Downstream, 3, true, true),
+                (4, TextAffinity::Upstream, 3, false, true),
+                (4, TextAffinity::Downstream, 4, true, true),
+            ] {
+                let byte = indices[index];
+                controller.set_selection_with_affinity(TextSelection::collapsed(byte), affinity);
+                let (frame, _) = runtime.run_frame(view).unwrap();
+                let tree = runtime.tree();
+                let bounds = tree
+                    .editable_composing_rect(
+                        editor,
+                        TextRange::new(indices[glyph], indices[glyph + 1]),
+                    )
+                    .unwrap();
+                let edge = bounds.origin.x
+                    + if leading == rtl {
+                        bounds.size.width
+                    } else {
+                        0.
+                    };
+                let x = edge - if rtl { width } else { 0. };
+                let expected = Rect::from_origin_size(Offset::new(x, -1.), Size::new(width, 16.));
+                assert_eq!(
+                    tree.editable_local_caret_rect(editor, byte, affinity),
+                    Some(expected)
+                );
+                assert_eq!(
+                    painted_caret(&frame),
+                    expected,
+                    "{direction:?} {width} {index} {affinity:?}"
+                );
+                if affinity == TextAffinity::Downstream {
+                    assert_eq!(
+                        tree.text_field_ime_snapshot(editor, false)
+                            .unwrap()
+                            .caret_rect,
+                        expected
+                    );
+                }
+                let marker = tree.text_field_offset_rect(editor, byte, affinity).unwrap();
+                assert_eq!(
+                    marker.origin.x, edge,
+                    "position/selection geometry keeps the logical edge"
+                );
+            }
+        }
+    }
+}

@@ -135,7 +135,7 @@ mod paint_phase_tests {
 
 use super::rendering::{image_fit_rects_scaled, image_repeat_destinations};
 use super::text::{
-    selection_rects, text_field_caret_geometry, text_field_content_top, text_field_display_offset,
+    selection_rects, text_field_content_top, text_field_display_offset,
     with_text_field_display,
 };
 

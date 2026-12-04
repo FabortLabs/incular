@@ -4876,8 +4876,13 @@ impl WidgetTree {
         };
         let state = self.text_field_state_live(render);
         let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
-        let (x, y, height) =
-            text_field_caret_geometry(&layout, offset, affinity, text_is_empty, field);
+        let origin = match mode {
+            EditableCaret::Visual => CaretOrigin::Logical,
+            EditableCaret::ImeAnchor => CaretOrigin::Painted,
+        };
+        let (x, y, height) = text_field_caret_geometry_with_origin(
+            &layout, offset, affinity, text_is_empty, field, origin,
+        );
         let top = text_field_content_top(
             field,
             node.size.height,
@@ -5915,14 +5920,34 @@ pub(super) fn caret_geometry(
         layout.metrics().line_height,
     )
 }
-/// An empty editor's placeholder must not decide the Start/End caret edge.
-/// Flutter TextPainter resolves the empty paragraph against textDirection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CaretOrigin {
+    Logical,
+    Painted,
+}
+
+/// The logical insertion point used for position lookup and selection handles.
 pub(super) fn text_field_caret_geometry(
     layout: &FieldLayout,
     byte: usize,
     affinity: incular_text::TextAffinity,
     text_is_empty: bool,
     field: &TextFieldRender,
+) -> (f32, f32, f32) {
+    text_field_caret_geometry_with_origin(
+        layout, byte, affinity, text_is_empty, field, CaretOrigin::Logical,
+    )
+}
+
+/// An empty editor's placeholder must not decide the Start/End caret edge.
+/// Flutter TextPainter resolves the empty paragraph against textDirection.
+pub(super) fn text_field_caret_geometry_with_origin(
+    layout: &FieldLayout,
+    byte: usize,
+    affinity: incular_text::TextAffinity,
+    text_is_empty: bool,
+    field: &TextFieldRender,
+    origin: CaretOrigin,
 ) -> (f32, f32, f32) {
     let byte = text_field_display_offset(
         &field.controller,
@@ -5947,13 +5972,46 @@ pub(super) fn text_field_caret_geometry(
             })
             .map_or(field.text_direction == TextDirection::Rtl, |cluster| cluster.rtl);
         let edge = slot.rect.origin.x + if rtl { slot.rect.size.width } else { 0. };
+        let edge = if rtl && origin == CaretOrigin::Painted {
+            edge - field.cursor_width
+        } else {
+            edge
+        };
         (
             edge,
             slot.line as f32 * layout.metrics().line_height,
             layout.metrics().line_height,
         )
     } else {
-        caret_geometry(layout, byte, affinity)
+        let line = line_for_caret(layout, byte, affinity);
+        let height = layout.metrics().line_height;
+        // TextPainter puts the full cursor to the left of an RTL run's
+        // caret edge. Choose the run from the requested affinity, not
+        // the paragraph direction: the two sides of a bidi boundary
+        // can have different writing directions and x coordinates.
+        let painted_edge = if origin == CaretOrigin::Painted && field.cursor_width > 0. {
+            layout.get_line(line).and_then(|line| {
+                let leading = affinity == incular_text::TextAffinity::Downstream
+                    || byte == line.start();
+                line.clusters().find_map(|cluster| {
+                    let range = cluster.range();
+                    let (anchor, x) = match (leading, cluster.rtl) {
+                        (true, false) => (range.start, cluster.left),
+                        (true, true) => (range.start, cluster.right - field.cursor_width),
+                        (false, false) => (range.end, cluster.right),
+                        (false, true) => (range.end, cluster.left - field.cursor_width),
+                    };
+                    (anchor == byte).then_some(x)
+                })
+            })
+        } else {
+            None
+        };
+        (
+            painted_edge.unwrap_or_else(|| line_caret_x_for_affinity(layout, line, byte, affinity)),
+            line as f32 * height,
+            height,
+        )
     };
     if text_is_empty
         && field.controller.preedit().is_none()

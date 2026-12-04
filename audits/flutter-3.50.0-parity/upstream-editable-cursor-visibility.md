@@ -91,3 +91,24 @@ Focus is retained and the controller preserves the full `گیگ `
 value. The test compares direction of motion, not particular
 glyph advances across renderers. Sixteen channel tests and two
 native caret geometry checks with the pinned Ahem font passed.
+
+## Painted caret width at bidi boundaries
+
+The [pinned mixed-direction probe](reference-probes/test/editor_painted_rtl_caret_test.dart)
+uses both paragraph directions, cursor widths 1, 2, and 5, and both
+affinities at the same Latin/Hebrew boundary. The same logical offset
+can belong to either writing run. Flutter places the full caret to the
+left of an RTL run's insertion edge, rather than placing its left side
+at that edge as it does for an LTR run.
+
+The native baseline was one pixel too far right with a width-one
+cursor. The painted caret, local editor query, and downstream IME
+rectangle now match the pinned width and origin. The one-pixel
+position/selection marker remains on the logical edge; changing the
+cursor width must not move the text or its selection point. The
+previous single-line handwriting mismatch at x=727 now matches
+Flutter at x=725, both before inserting the box and during handwriting.
+The adjacent RTL overflow, Persian input, Scribble, and floating
+caret tests passed (76 native cases overall). The fixture compares
+laid-out geometry and the painted command, not a GPU pixel capture.
+No new upstream registration is counted.

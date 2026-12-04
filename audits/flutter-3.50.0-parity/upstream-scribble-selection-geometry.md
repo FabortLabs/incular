@@ -153,9 +153,9 @@ caret at (797, 13), and the first suffix glyph at (783, 28). The native
 baseline left the space on the suffix line and put the caret at x=0.
 Incular now moves the space to the placeholder line and anchors the
 caret on the box's logical leading edge. Those three multiline
-rectangles match exactly. Single-line suffix rectangles also match;
-the native caret starts and stays 2 px farther right, a separate
-difference in how the editor treats its cursor width in RTL text.
+rectangles match exactly. The single-line suffix rectangles match
+as well. The separate 2 px difference in the single-line caret
+was resolved by the [painted caret width correction](upstream-editable-cursor-visibility.md#painted-caret-width-at-bidi-boundaries).
 
 Both pinned variants and 45 focused native cases passed. The native
 comparison runs through the installed handwriting method channel and

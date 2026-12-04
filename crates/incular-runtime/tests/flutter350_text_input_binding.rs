@@ -834,7 +834,7 @@ fn rtl_handwriting_preserves_the_caret_and_hangs_space_on_the_placeholder_line()
         let before = snapshot();
         assert!(before.3.is_empty());
         let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
-        assert_eq!(before.0, rect(727., -1., 2., 16.));
+        assert_eq!(before.0, rect(725., -1., 2., 16.));
         assert_eq!(before.1, rect(713., 0., 14., 14.));
         assert_eq!(before.2, rect(699., 0., 14., 14.));
         let reply = host
