@@ -787,3 +787,10 @@ projected differences fall more than three device pixels from the
 four corner points and central crossing. Splitting a compound draw
 into three individually accurate stroke draws would therefore change
 its appearance, even before considering performance.
+
+Preprojecting the entire nonzero fill path with `Path.transform` and
+drawing it untransformed produces exactly the same 3,072 pixels as
+projecting the fill through the canvas matrix. Both fills differ from
+the projected stroke at those same 22 pixels. Placement of the transform
+alone is therefore not the cause of the difference between the filled
+contours and the actual stroke.

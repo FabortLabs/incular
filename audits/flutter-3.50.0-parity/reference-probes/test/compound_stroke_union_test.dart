@@ -56,38 +56,40 @@ void main() {
       const p = .018;
       const dx = 6.0;
       const dy = 9.25;
+      final matrix = Float64List.fromList([
+        1,
+        0,
+        0,
+        0,
+        dx * p,
+        1 + dy * p,
+        0,
+        p,
+        0,
+        0,
+        1,
+        0,
+        dx,
+        dy,
+        0,
+        1,
+      ]);
+      final preprojected = nonzero.transform(matrix);
       for (final projected in [false, true]) {
         Uint8List? original;
+        Uint8List? projectedOutline;
         for (final (geometry, shape) in [
           ('stroke', stroke),
           ('union', union),
           ('nonzero', nonzero),
           ('separate', stroke),
+          if (projected) ('preprojected', preprojected),
         ]) {
-          final filled = geometry == 'union' || geometry == 'nonzero';
+          final filled = geometry != 'stroke' && geometry != 'separate';
           final recorder = ui.PictureRecorder();
           final canvas = ui.Canvas(recorder);
-          if (projected) {
-            canvas.transform(
-              Float64List.fromList([
-                1,
-                0,
-                0,
-                0,
-                dx * p,
-                1 + dy * p,
-                0,
-                p,
-                0,
-                0,
-                1,
-                0,
-                dx,
-                dy,
-                0,
-                1,
-              ]),
-            );
+          if (projected && geometry != 'preprojected') {
+            canvas.transform(matrix);
           }
           final paint = ui.Paint()
             ..style = filled ? ui.PaintingStyle.fill : ui.PaintingStyle.stroke
@@ -116,11 +118,18 @@ void main() {
                 rgba[(occlusion.$2 * 64 + occlusion.$1) * 4 + 3],
                 projected && geometry == 'separate' ? 251 : 255,
               );
+              if (projected && geometry == 'nonzero') {
+                projectedOutline = Uint8List.fromList(rgba);
+              }
+              if (geometry == 'preprojected') {
+                expect(rgba, orderedEquals(projectedOutline!));
+                expect(rgba[(28 * 64 + 38) * 4 + 3], 9);
+              }
               if (geometry == 'stroke') {
                 original = Uint8List.fromList(rgba);
               } else if (!projected && geometry == 'nonzero') {
                 expect(rgba, orderedEquals(original!));
-              } else if (geometry != 'separate') {
+              } else if (geometry != 'separate' && geometry != 'preprojected') {
                 final (x, y, strokeAlpha, fillAlpha) = switch ((
                   projected,
                   geometry,
