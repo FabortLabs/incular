@@ -129,67 +129,95 @@ fn a_live_physical_clip_keeps_the_same_editor_focused_and_connected() {
         }
     }
 
-    let bounds = Constraints::tight(Size::new(180., 40.));
-    let text = TextEditingController::with_text("draft");
-    let focus = FocusNode::new();
-    let x = Rc::new(Cell::new(0.));
-    let signal = ClipReclip::default();
-    let scene = PhysicalShape::from_custom_clipper(
-        EditorClip {
-            x: x.clone(),
-            signal: signal.clone(),
-        },
-        Color::WHITE,
-        EditableText::new(text.clone())
-            .focus_node(focus.clone())
-            .text_direction(TextDirection::Ltr),
-    )
-    .clip_behavior(Clip::HardEdge);
-    let mut runtime = Runtime::new(scene.into()).unwrap();
-    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
-    runtime.run_frame(bounds).unwrap();
-    let position = Offset::new(10., 8.);
-    assert!(runtime.tree().hit_test(position).is_some());
-    for phase in [PointerPhase::Down, PointerPhase::Up] {
-        let _ = runtime.handle_input(InputEvent::Pointer { phase, position });
+    for (direction, start, tap_x, end) in [
+        (TextDirection::Ltr, 0., 10., 120.),
+        (TextDirection::Rtl, 120., 170., 0.),
+    ] {
+        let bounds = Constraints::tight(Size::new(180., 40.));
+        let text = TextEditingController::with_text("draft");
+        let focus = FocusNode::new();
+        let x = Rc::new(Cell::new(start));
+        let signal = ClipReclip::default();
+        let scene = PhysicalShape::from_custom_clipper(
+            EditorClip {
+                x: x.clone(),
+                signal: signal.clone(),
+            },
+            Color::WHITE,
+            EditableText::new(text.clone())
+                .focus_node(focus.clone())
+                .text_direction(direction),
+        )
+        .clip_behavior(Clip::HardEdge);
+        let mut runtime = Runtime::new(scene.into()).unwrap();
+        runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+        runtime.run_frame(bounds).unwrap();
+        let position = Offset::new(tap_x, 8.);
+        assert!(runtime.tree().hit_test(position).is_some());
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer { phase, position });
+        }
+        runtime.run_frame(bounds).unwrap();
+        assert!(focus.has_primary_focus());
+        let editor = runtime.focused_element().unwrap();
+        let render = runtime.tree().render_id(editor).unwrap();
+        let client = runtime.flutter_text_input_configuration().unwrap().0;
+        let selection = TextSelection::new(1, 3);
+        text.set_selection(selection);
+        runtime.run_frame(bounds).unwrap();
+        let _ = runtime.take_text_input_commands();
+
+        x.set(end);
+        signal.notify();
+        runtime.run_frame(bounds).unwrap();
+        assert!(runtime.tree().hit_test(position).is_none());
+        assert_eq!(runtime.focused_element(), Some(editor));
+        assert_eq!(runtime.tree().render_id(editor), Some(render));
+        assert!(focus.has_primary_focus());
+        assert_eq!(text.selection(), selection);
+        assert_eq!(
+            runtime.flutter_text_input_configuration().unwrap().0,
+            client
+        );
+        assert!(
+            !runtime
+                .take_text_input_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    TextInputCommand::SetClient { .. }
+                        | TextInputCommand::Hide { .. }
+                        | TextInputCommand::Clear { .. },
+                ))
+        );
+
+        let _ = runtime.handle_input(InputEvent::Key(KeyboardEvent::key_down(
+            KeyboardKey::Named(NamedKey::Backspace),
+            Code::Backspace,
+        )));
+        assert_eq!(text.text(), "dft");
+
+        focus.unfocus();
+        runtime.run_frame(bounds).unwrap();
+        assert!(!focus.has_primary_focus());
+        let tap = |runtime: &mut Runtime| {
+            for phase in [PointerPhase::Down, PointerPhase::Up] {
+                let _ = runtime.handle_input(InputEvent::Pointer { phase, position });
+            }
+            runtime.run_frame(bounds).unwrap();
+        };
+        tap(&mut runtime);
+        assert!(!focus.has_primary_focus());
+        x.set(start);
+        signal.notify();
+        runtime.run_frame(bounds).unwrap();
+        tap(&mut runtime);
+        assert!(focus.has_primary_focus());
+        assert_eq!(runtime.focused_element(), Some(editor));
+        assert_eq!(runtime.tree().render_id(editor), Some(render));
+        assert_ne!(
+            runtime.flutter_text_input_configuration().unwrap().0,
+            client
+        );
     }
-    runtime.run_frame(bounds).unwrap();
-    assert!(focus.has_primary_focus());
-    let editor = runtime.focused_element().unwrap();
-    let render = runtime.tree().render_id(editor).unwrap();
-    let client = runtime.flutter_text_input_configuration().unwrap().0;
-    let selection = TextSelection::new(1, 3);
-    text.set_selection(selection);
-    runtime.run_frame(bounds).unwrap();
-    let _ = runtime.take_text_input_commands();
-
-    x.set(120.);
-    signal.notify();
-    runtime.run_frame(bounds).unwrap();
-    assert!(runtime.tree().hit_test(position).is_none());
-    assert_eq!(runtime.focused_element(), Some(editor));
-    assert_eq!(runtime.tree().render_id(editor), Some(render));
-    assert!(focus.has_primary_focus());
-    assert_eq!(text.selection(), selection);
-    assert_eq!(
-        runtime.flutter_text_input_configuration().unwrap().0,
-        client
-    );
-    assert!(
-        !runtime
-            .take_text_input_commands()
-            .iter()
-            .any(|command| matches!(
-                command,
-                TextInputCommand::SetClient { .. }
-                    | TextInputCommand::Hide { .. }
-                    | TextInputCommand::Clear { .. },
-            ))
-    );
-
-    let _ = runtime.handle_input(InputEvent::Key(KeyboardEvent::key_down(
-        KeyboardKey::Named(NamedKey::Backspace),
-        Code::Backspace,
-    )));
-    assert_eq!(text.text(), "dft");
 }

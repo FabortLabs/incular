@@ -181,3 +181,9 @@ the selected characters in `draft` to leave `dft` in both engines.
 The [pinned Flutter probe](reference-probes/test/live_physical_editor_focus_test.dart)
 and five focused native cases passed. This checks the framework's
 input connection, not a physical IME.
+
+The focus fixture also runs from both sides in LTR and RTL. After an
+explicit blur, a tap at the same now-clipped point cannot focus the
+editor. Returning the clip to its initial position allows the first
+tap on the next frame to reopen input with the same mounted editor.
+Both Flutter variants and five focused native checks passed.
