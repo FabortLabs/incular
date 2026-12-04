@@ -91,7 +91,7 @@ impl Runtime {
         }
         let field = connection.target;
         let (Some((size, transform)), Some(controller), Some(style)) = (
-            self.tree.flutter_editable_size_and_transform(field),
+            self.tree.flutter_editable_size_and_paint_matrix(field),
             self.tree.text_controller(field),
             self.tree.flutter_text_field_style(field),
         ) else {
@@ -101,10 +101,9 @@ impl Runtime {
             (editor_wire(&controller, &value.text, value.composing), value.composing)
         });
         let (marked, caret) = self.flutter_input_rects(field, &controller, composing);
-        let [a, b, c, d, x, y] = transform.coefficients();
         controls.update(client, Update::EditableSizeAndTransform {
             size,
-            transform: [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, 0., 1.],
+            transform: *transform.columns(),
         })?;
         self.publish_flutter_handwriting_rects(field, client, controls)?;
         if let Some(marked) = marked {
@@ -225,7 +224,7 @@ impl Runtime {
             return Ok(false);
         };
         let field = connection.target;
-        let Some((size, transform)) = self.tree.flutter_editable_size_and_transform(field) else {
+        let Some((size, transform)) = self.tree.flutter_editable_size_and_paint_matrix(field) else {
             return Ok(false);
         };
         let Some(controller) = self.tree.text_controller(field) else {
@@ -238,12 +237,11 @@ impl Runtime {
                 controller.with_value(|value| editor_wire(&controller, &value.text, value.composing));
             controls.publish_editing_state(connection.client, editing)?
         };
-        let [a, b, c, d, x, y] = transform.coefficients();
         let geometry_changed = controls.update(
             connection.client,
             FlutterTextInputControlUpdate::EditableSizeAndTransform {
                 size,
-                transform: [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, 0., 1.],
+                transform: *transform.columns(),
             },
         )?;
         Ok(editing_changed || geometry_changed)

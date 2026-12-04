@@ -39,3 +39,19 @@ The pinned probe and all twelve focused native caret, clipping and
 projective pointer tests passed. This verifies the native command
 boundary, not a physical keyboard or the optional Flutter wire
 adapter's transform. It adds no upstream registration credit.
+
+### Optional Flutter protocol host
+
+The embedded host used to replace the editor's projective entries
+with an affine approximation. It now sends all sixteen paint-matrix
+entries in `TextInput.setEditableSizeAndTransform`, both before
+first show and on later geometry-only changes. The caret still uses
+its local coordinates; projecting it again before serialization
+would apply the transform twice.
+
+The mounted wire regression checks the actual 0.01 → 0.02 matrix entry
+and unchanged editor width and height. The second frame sends only
+the geometry message on the same client, and a repeat sample is
+silent. All 42 focused protocol, keyboard and native caret checks
+passed with both pinned fonts present. This covers the wire and
+native-command boundaries, not a physical keyboard.

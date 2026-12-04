@@ -4166,6 +4166,23 @@ impl WidgetTree {
         &self,
         id: ElementId,
     ) -> Option<(Size, CoreTransform)> {
+        let (render, size) = self.laid_out_editable_render(id)?;
+        Some((size, self.render_world_transform(render)))
+    }
+
+    /// A Flutter wire host receives the local editor rectangle and this
+    /// full paint matrix, including perspective entries.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn flutter_editable_size_and_paint_matrix(
+        &self,
+        id: ElementId,
+    ) -> Option<(Size, incular_core::Matrix4)> {
+        let (render, size) = self.laid_out_editable_render(id)?;
+        Some((size, self.render_world_paint_matrix_with_wheel_projection(render, true)))
+    }
+
+    fn laid_out_editable_render(&self, id: ElementId) -> Option<(RenderObjectId, Size)> {
         let render = self.render_id(id)?;
         let node = self.renders.get(render.0)?;
         if !matches!(node.object.kind(), RenderKind::TextField(_))
@@ -4173,7 +4190,7 @@ impl WidgetTree {
         {
             return None;
         }
-        Some((node.size, self.render_world_transform(render)))
+        Some((render, node.size))
     }
 
     /// Captures the current text-input client state after layout. The runtime
