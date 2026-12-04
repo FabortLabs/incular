@@ -340,6 +340,7 @@ fn a_single_perspective_stroke_reports_its_destination_edge_coverage() {
     }
     // Values from projected_stroke_coverage_test.dart on pinned Flutter.
     let reference = [0, 0, 128, 128, 0, 0].map(|alpha| [alpha; 3]);
+    assert_eq!(direct_samples, reference, "the projected horizontal fringe must snap");
     let alpha_error = |actual: [[u8; 3]; 6]| -> u32 {
         actual
             .into_iter()

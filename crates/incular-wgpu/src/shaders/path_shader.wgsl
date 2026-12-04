@@ -100,8 +100,10 @@ fn draw_color(i: Out) -> vec4<f32> {
     }
   }
   var a = clamp(i.coverage, 0., 1.);
-  if (i.options.y == 0. && i.options.x == 0. && c.a == 1.
-      && abs(gradient.x) < 0.0005 && abs(abs(gradient.y) - 1.) < 0.0005) {
+  let flat_affine = i.options.y == 0. && abs(abs(gradient.y) - 1.) < 0.0005;
+  let flat_projected = i.options.y < 0. && i.options.w == 1. && abs(gradient.y) > 0.5;
+  if ((flat_affine || flat_projected) && i.options.x == 0. && c.a == 1.
+      && abs(gradient.x) < 0.0005) {
     // A horizontal path edge uses the path scan converter's quarter-pixel
     // row position, not the continuous fractional rect coverage. Snap
     // the edge position, not alpha, so top and bottom edges agree at ties.

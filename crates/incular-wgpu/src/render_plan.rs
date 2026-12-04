@@ -1385,6 +1385,16 @@ pub(crate) fn projective_solid_stroke_instance(
     if !projected_length.is_finite() || projected_length < 1. {
         return None;
     }
+    // Both long edges must be horizontal, not just the centerline.
+    // Perspective can fan either edge out even when the center is flat.
+    let normal = kurbo::Vec2::new(-uy, ux);
+    let device_y = |p: kurbo::Point| (b * p.x + d * p.y + ty) / w_at(p.x, p.y);
+    let horizontal_edges = [-outset, outset].into_iter().all(|side| {
+        let offset = normal * side;
+        let y0 = device_y(*start + offset);
+        let y1 = device_y(*end + offset);
+        (y0 - y1).abs() <= 8. * f64::EPSILON * y0.abs().max(y1.abs()).max(1.)
+    });
 
     let scaled = |n: f64| (n * f64::from(scale)) as f32;
     let affine = [a, b, c, d].map(scaled);
@@ -1398,7 +1408,7 @@ pub(crate) fn projective_solid_stroke_instance(
         surface: [surface[0], surface[1], w0 as f32, 0.],
         color: incular_painting::working_rgba(color),
         gradient: [ux as f32, uy as f32, 0., 0.],
-        options: [0., -1., 0., 0.],
+        options: [0., -1., 0., if horizontal_edges { 1. } else { 0. }],
         gradient_ext: [0.; 4],
     })
 }
