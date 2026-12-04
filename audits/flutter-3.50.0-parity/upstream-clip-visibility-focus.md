@@ -395,3 +395,9 @@ and dry alphabetic 10 and ideographic 20. Incular previously
 dropped the colored child's baseline and substituted the
 alphabetic value through the decorated and backdrop proxies.
 Their actual queries now keep the two measurements distinct.
+
+The same probe now includes image blur, composed image filters and
+color filtering. They preserve the unchanged 16 × 40 box and both
+text baseline policies without changing the filtering or paint
+path. Pinned Flutter and targeted native layout/paint checks passed.
+This measures layout and baseline behavior, not filtered pixels.

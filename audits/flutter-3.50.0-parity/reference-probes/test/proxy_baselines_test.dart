@@ -402,9 +402,7 @@ void main() {
     },
   );
 
-  testWidgets('color decoration and backdrop proxies forward both baselines', (
-    tester,
-  ) async {
+  testWidgets('paint-only proxies forward both baselines', (tester) async {
     const bounds = BoxConstraints(maxWidth: 100, maxHeight: 100);
     const proxyKey = ValueKey('paint');
     const child = _PolicyMetrics(20);
@@ -418,6 +416,24 @@ void main() {
       BackdropFilter(
         key: proxyKey,
         filter: ui.ImageFilter.blur(sigmaX: 1, sigmaY: 1),
+        child: child,
+      ),
+      ImageFiltered(
+        key: proxyKey,
+        imageFilter: ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
+        child: child,
+      ),
+      ImageFiltered(
+        key: proxyKey,
+        imageFilter: ui.ImageFilter.compose(
+          outer: ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
+          inner: ui.ImageFilter.blur(sigmaX: 1, sigmaY: 1),
+        ),
+        child: child,
+      ),
+      const ColorFiltered(
+        key: proxyKey,
+        colorFilter: ColorFilter.linearToSrgbGamma(),
         child: child,
       ),
     ]) {

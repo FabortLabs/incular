@@ -580,6 +580,9 @@ impl RenderFeatureState {
             | RenderKind::Colored { .. }
             | RenderKind::Decorated { .. }
             | RenderKind::BackdropFilter { .. }
+            | RenderKind::Blur { .. }
+            | RenderKind::ImageFilterChain { .. }
+            | RenderKind::ColorFiltered { .. }
             | RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
             } => FeatureClass::BaselineMetrics,

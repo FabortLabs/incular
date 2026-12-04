@@ -50,6 +50,9 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
             | RenderKind::Decorated { desired: None, has_content: true, .. }
             | RenderKind::Opacity { .. }
             | RenderKind::BackdropFilter { .. }
+            | RenderKind::Blur { .. }
+            | RenderKind::ImageFilterChain { .. }
+            | RenderKind::ColorFiltered { .. }
             | RenderKind::Transform { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }

@@ -26,6 +26,9 @@ impl WidgetTree {
             | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
             | RenderKind::Opacity { .. }
+            | RenderKind::Blur { .. }
+            | RenderKind::ImageFilterChain { .. }
+            | RenderKind::ColorFiltered { .. }
             | RenderKind::BackdropFilter { .. } => {
                 self.layout_baseline_proxy(id, children.first().copied(), constraints)?
             }
@@ -77,10 +80,7 @@ impl WidgetTree {
                 }
                 (size, offsets)
             }
-            RenderKind::Blur { .. }
-            | RenderKind::DropShadow { .. }
-            | RenderKind::ImageFilterChain { .. }
-            | RenderKind::ColorFiltered { .. }
+            RenderKind::DropShadow { .. }
             | RenderKind::Blend { .. }
             | RenderKind::ShaderMask { .. }
             | RenderKind::AnnotatedRegion { .. }

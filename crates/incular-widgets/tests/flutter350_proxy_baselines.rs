@@ -310,12 +310,14 @@ fn nested_visual_proxies_preserve_distinct_or_missing_baseline_policies() {
 }
 
 #[test]
-fn color_decoration_and_backdrop_proxies_forward_both_baselines() {
+fn paint_only_proxies_forward_both_baselines() {
     use incular_core::Color;
+    use incular_rendering::{ColorFilter, ImageFilter};
     use incular_text::TextBaseline;
     use incular_widgets::{
         BoxDecoration, ColoredBox, CustomSingleChildLayout, DecoratedBox, SingleChildLayoutDelegate,
     };
+    use incular_widgets::{ColorFiltered, ImageFiltered};
 
     struct MetricBox;
     impl SingleChildLayoutDelegate for MetricBox {
@@ -339,14 +341,26 @@ fn color_decoration_and_backdrop_proxies_forward_both_baselines() {
         }
     }
 
-    for kind in 0..3 {
+    for kind in 0..6 {
         let child = CustomSingleChildLayout::without_child(MetricBox);
         let scene = match kind {
             0 => Widget::from(ColoredBox::new(Color::WHITE, child)),
             1 => Widget::from(
                 DecoratedBox::new(child).decoration(BoxDecoration::new().color(Color::WHITE)),
             ),
-            _ => Widget::from(BackdropFilter::blur(1., child)),
+            2 => Widget::from(BackdropFilter::blur(1., child)),
+            3 => Widget::from(ImageFiltered::blur(2., child)),
+            4 => Widget::from(
+                ImageFiltered::new(
+                    ImageFilter::compose(ImageFilter::blur(2., 2.), ImageFilter::blur(1., 1.)),
+                    child,
+                )
+                .unwrap(),
+            ),
+            _ => Widget::from(ColorFiltered::new(
+                ColorFilter::linear_to_srgb_gamma(),
+                child,
+            )),
         };
         let mut tree = WidgetTree::new();
         let root = tree.mount(scene).unwrap();
