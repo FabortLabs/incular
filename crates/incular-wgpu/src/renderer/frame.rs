@@ -34,7 +34,7 @@ impl FrameTally {
         );
         self.has_destination_blend |= batch_reads_destination(batch);
         self.reads_destination_in_blend |=
-            matches!(batch, DrawBatch::Blend { mode, .. } if mode.requires_destination_read());
+            matches!(batch, DrawBatch::Blend { .. }) && batch_reads_destination(batch);
         match batch {
             DrawBatch::Rectangles { clip, instances } if *clip != ClipState::Empty => {
                 self.rectangles += instances.len();

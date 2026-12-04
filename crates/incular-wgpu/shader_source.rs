@@ -80,6 +80,7 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
                 | "filtered_path_shader"
                 | "text_shader"
                 | "composite_shader"
+                | "blend_shader"
         )
     {
         return base;
@@ -97,6 +98,14 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
     if name == "filtered_path_shader" {
         return format!(
             "{base}\n{}\n{}\n@fragment fn fs_clipped(input: Out) -> @location(0) vec4<f32> {{ let sample = draw_path_sample(input); return filter_path_output(sample.color, sample.coverage * clip_weight(input.position.xy)); }}",
+            include_str!("src/clip_math.wgsl"),
+            include_str!("src/soft_clip.wgsl"),
+        );
+    }
+
+    if name == "blend_shader" {
+        return format!(
+            "{base}\n{}\n{}\n@fragment fn fs_clipped(input: Out) -> @location(0) vec4<f32> {{ let dst = read_blend_destination(input); return mix(dst, blend_draw(input, dst), clip_weight(input.position.xy)); }}",
             include_str!("src/clip_math.wgsl"),
             include_str!("src/soft_clip.wgsl"),
         );

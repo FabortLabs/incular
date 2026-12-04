@@ -244,7 +244,7 @@ impl WgpuRenderer {
                 DrawBatch::Offscreen { .. } | DrawBatch::RetainedLayerImage { .. }
                 | DrawBatch::Filtered { .. }
                 | DrawBatch::Shadow { .. } => &self.composite_pipeline,
-                DrawBatch::Blend { mode, .. } if mode.requires_destination_read() => {
+                DrawBatch::Blend { .. } if batch_reads_destination(batch) => {
                     &self.blend_pipeline
                 }
                 DrawBatch::Blend { mode, .. } => {
@@ -727,7 +727,7 @@ impl WgpuRenderer {
                             (&entry.bind_group, &entry.target.color_view)
                         }
                     };
-                    if !mode.requires_destination_read() {
+                    if !batch_reads_destination(batch) {
                         let Some(pipeline) = self
                             .fixed_blend_pipelines
                             .get(porter_duff_pipeline_index(*mode))
@@ -774,6 +774,12 @@ impl WgpuRenderer {
                     });
                     pass.set_pipeline(self.blend_pipeline.get_for(stenciled)?);
                     pass.set_bind_group(0, &bind_group, &[]);
+                    #[cfg(not(incular_d3d11))]
+                    pass.set_bind_group(
+                        1,
+                        &clip_bindings.group,
+                        &[clip.soft_index() * clip_bindings.stride],
+                    );
                     if !quad_bound {
                         quad_bound = true;
                         pass.set_vertex_buffer(0, self.mesh.slice(..));

@@ -38,7 +38,22 @@ changes transparent black ignores the supplied hint and can color the full
 previous clip, even when the group recorded no draws. The renderer clears
 the empty isolated target when such a filter needs transparent input.
 
-Frames 3–5 (destination Source blend on restore) remain open.
+## Destination replacement and blend coverage
+
+Native captures now match frames 3–5 and five additional Source frames.
+The additional checks cover clearing an empty prior clip, source paint over
+an antialiased intersection and subtraction, and a filtered translucent
+source. Fractional clip coverage interpolates the result of the blend
+against the old destination. Scaling only the source would incorrectly
+discard destination pixels in a partially covered row.
+
+The twelve `canvas_save_layer_blend_modes_test.dart` frames check the same
+narrow layer hint with different restore modes. Clear, SourceIn, DestinationIn,
+SourceOut, DestinationAtop, and Modulate affect the whole prior clip, since
+a transparent source can change the destination. Multiply, DestinationOut,
+Plus, SourceAtop, and Screen keep the narrow hint. Destination changes
+nothing. The full native captures match the pinned frames on Vulkan and GL;
+these probes do not cover every mode, filter, platform, or transform.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh

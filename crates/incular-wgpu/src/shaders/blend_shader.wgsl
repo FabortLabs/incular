@@ -16,10 +16,12 @@ fn straight_rgb(value: vec4<f32>) -> vec3<f32> {
   let rgb = clamp(value.rgb / max(alpha, .000001), vec3<f32>(0.), vec3<f32>(1.));
   return select(vec3<f32>(0.), rgb, alpha > .000001);
 }
-@fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
-  let src_sample = textureSampleLevel(source, blend_sampler, input.uv, 0.) * input.alpha;
+fn read_blend_destination(input: Out) -> vec4<f32> {
   let dst_uv = input.position.xy / max(input.options.yz, vec2<f32>(1.));
-  let dst_sample = textureSampleLevel(destination, blend_sampler, dst_uv, 0.);
+  return textureSampleLevel(destination, blend_sampler, dst_uv, 0.);
+}
+fn blend_draw(input: Out, dst_sample: vec4<f32>) -> vec4<f32> {
+  let src_sample = textureSampleLevel(source, blend_sampler, input.uv, 0.) * input.alpha;
   let mode = u32(input.options.x + .5);
   let as_ = clamp(src_sample.a, 0., 1.);
   let ad = clamp(dst_sample.a, 0., 1.);
@@ -36,6 +38,8 @@ fn straight_rgb(value: vec4<f32>) -> vec3<f32> {
   else if (mode == 8u) { out = vec4<f32>(dst_sample.rgb * as_ + src_sample.rgb * (1. - ad), as_); }
   else if (mode == 9u) { out = vec4<f32>(src_sample.rgb * (1. - ad) + dst_sample.rgb * (1. - as_), clamp(as_ + ad - 2. * as_ * ad, 0., 1.)); }
   else if (mode == 10u) { out = vec4<f32>(min(src_sample.rgb + dst_sample.rgb, vec3<f32>(1.)), min(as_ + ad, 1.)); }
+  else if (mode == 27u) { out = vec4<f32>(0.); }
+  else if (mode == 28u) { out = dst_sample; }
   // Modulate (Skia kModulate): premultiplied component-wise product.
   else if (mode == 22u) { out = src_sample * dst_sample; }
   else {
@@ -43,4 +47,8 @@ fn straight_rgb(value: vec4<f32>) -> vec3<f32> {
     out = vec4<f32>(clamp(src_sample.rgb * (1. - ad) + dst_sample.rgb * (1. - as_) + as_ * ad * blended, vec3<f32>(0.), vec3<f32>(1.)), ao);
   }
   return clamp(out, vec4<f32>(0.), vec4<f32>(1.));
+}
+
+@fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
+  return blend_draw(input, read_blend_destination(input));
 }

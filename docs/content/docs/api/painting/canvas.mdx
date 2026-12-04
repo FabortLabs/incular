@@ -15,7 +15,7 @@ Immediate recorder producing a [`DisplayList`](/docs/api/painting/canvas). `rest
 | Text | `glyph_run` |
 | Clips | `save_clip`, `save_clip_rect`, `save_clip_rrect`, `save_clip_oval`, `save_clip_path` |
 | Transforms | `save_transform` |
-| Stack | `restore`, `finish` |
+| Stack | `save_layer`, `save_opacity_layer`, `restore`, `finish` |
 
 ## Drawing
 
@@ -96,11 +96,13 @@ call `restore()` once to recover the previous clip.
 `save_opacity_layer(Some(bounds), opacity)` draws into an isolated group,
 then applies opacity once when restored. Overlapping children do not get
 faded individually. Pass `None` to omit the local bounds. The group uses
-source-over compositing. For a layer-wide color filter, use
-`save_layer(bounds, CanvasLayerPaint { opacity, color_filter })`. The filter
-receives the faded group. A filter that paints transparent pixels uses the
-previous clip rather than the optional bounds. Destination-changing layer
-blend modes are not yet supported.
+source-over compositing. Use `save_layer(bounds, paint)` with a
+`CanvasLayerPaint` to set a layer-wide color filter or a different blend mode.
+Restore fades the group's source, filters it, then blends it with the
+previous canvas. The default blend mode is `BlendMode::SrcOver`. A filter
+or blend that changes the output where the source is transparent uses the
+previous clip rather than the bounds hint. For example, restoring an empty
+`BlendMode::Src` layer clears that clip.
 
 ## DisplayList and CustomPaint
 

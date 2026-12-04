@@ -1116,6 +1116,7 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::CoveredPathBlend(_)
                 | PipelineClass::ConvexPath
                 | PipelineClass::Composite
+                | PipelineClass::DestinationBlend
         );
         let bindings = [bind_group, Some(layouts.soft_clip)];
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

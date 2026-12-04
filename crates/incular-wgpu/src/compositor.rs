@@ -159,7 +159,12 @@ pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool
 /// Whether a lowered batch must run on the destination-reading path.
 pub(crate) fn batch_reads_destination(batch: &DrawBatch) -> bool {
     match batch {
-        DrawBatch::Blend { mode, .. } => mode.requires_destination_read(),
+        // A fractional clip interpolates the blended result against the
+        // old destination. Multiplying just the source cannot express that
+        // for fixed-function modes such as Source or Clear.
+        DrawBatch::Blend { mode, clip, .. } => {
+            mode.requires_destination_read() || clip.soft_index() != 0
+        }
         DrawBatch::Backdrop { .. } => true,
         _ => false,
     }
@@ -405,7 +410,15 @@ pub(crate) fn display_list_composition_bounds(
                 };
                 add_composition_bounds(&mut bounds, candidate);
             }
-            PaintCommand::PushCanvasLayer { bounds: Some(rect), .. } => {
+            PaintCommand::PushCanvasLayer { paint, .. }
+                if paint.color_filter.is_some_and(|filter| filter.apply([0.; 4])[3] > 0.) =>
+            {
+                return None;
+            }
+            PaintCommand::PushCanvasLayer {
+                bounds: Some(rect),
+                ..
+            } => {
                 add_composition_bounds(&mut bounds, transform.transform_rect_bbox(*rect));
             }
             PaintCommand::PushCanvasLayer { bounds: None, .. } => {}

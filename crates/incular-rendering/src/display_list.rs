@@ -252,7 +252,7 @@ pub enum PaintCommand {
         transform: Transform,
     },
     PopTransform,
-    /// Begins a Canvas source-over layer in the current local space.
+    /// Begins an isolated Canvas layer in the current local space.
     /// Ends at PopEffect, independently of retained layer generation.
     PushCanvasLayer {
         bounds: Option<Rect>,
@@ -414,18 +414,24 @@ pub enum ImageSampling {
     /// Mitchell-Netravali sampling of an image or isolated matrix source.
     MatrixCubic,
 }
-/// Paint applied once when restoring an isolated Canvas source-over layer.
+/// Paint applied once when restoring an isolated Canvas layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasLayerPaint {
     /// Source opacity before filtering the layer, rounded to eight-bit paint alpha.
     pub opacity: f32,
     /// A filter on the composited group, including transparent pixels.
     pub color_filter: Option<ColorFilter>,
+    /// How the filtered source is combined with the previous canvas.
+    pub blend_mode: BlendMode,
 }
 
 impl Default for CanvasLayerPaint {
     fn default() -> Self {
-        Self { opacity: 1., color_filter: None }
+        Self {
+            opacity: 1.,
+            color_filter: None,
+            blend_mode: BlendMode::SrcOver,
+        }
     }
 }
 
@@ -1931,9 +1937,15 @@ impl Canvas {
     /// it does not clip draws after the matching restore. Opacity is clamped
     /// and rounded to Flutter's eight-bit paint alpha.
     pub fn save_opacity_layer(&mut self, bounds: Option<Rect>, opacity: f32) {
-        self.save_layer(bounds, CanvasLayerPaint { opacity, ..CanvasLayerPaint::default() });
+        self.save_layer(
+            bounds,
+            CanvasLayerPaint {
+                opacity,
+                ..CanvasLayerPaint::default()
+            },
+        );
     }
-    /// Saves a source-over layer filtered and faded once on restore.
+    /// Saves a layer. Restore fades its source, filters it, then blends it once.
     pub fn save_layer(&mut self, bounds: Option<Rect>, mut paint: CanvasLayerPaint) {
         paint.opacity = crate::flutter_layer_opacity(paint.opacity);
         self.saves.push(SaveKind::Layer);

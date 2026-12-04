@@ -54,8 +54,9 @@ The explicit antialias flag selects hard or fractional edges, and
 `restore` recovers the previous clip. `Canvas::save_opacity_layer` isolates
 source-over drawing and applies the requested opacity once on restore.
 An optional local bounds rectangle crops an unfiltered group, not later draws.
-`save_layer` also accepts a color filter applied after source opacity. A
-filter that colors transparent pixels can affect the full prior clip.
+`save_layer` also accepts a color filter and blend mode. Restore applies
+source opacity, filtering, and then blending. When transparent source pixels
+would change the output, compositing uses the full prior clip.
 
 `LayerTree` stores stable generational `Picture`, `Transform`, and
 `ClipRect` layers. Pictures retain `Arc<DisplayList>` payloads, transforms and

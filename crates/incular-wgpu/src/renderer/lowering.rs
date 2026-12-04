@@ -1416,6 +1416,7 @@ impl WgpuRenderer {
                             crate::compositor::commands_have_destination_blend(group.commands)
                                 || group.commands.iter().any(|command| {
                                     matches!(command, PaintCommand::PushBlend { mode, .. } if *mode != BlendMode::SrcOver)
+                                        || matches!(command, PaintCommand::PushCanvasLayer { paint, .. } if paint.blend_mode != BlendMode::SrcOver)
                                 });
                         if needs_isolation {
                             if let Some(batch) = self.lower_opacity_group(group, 1.)? {
@@ -2067,7 +2068,20 @@ impl WgpuRenderer {
         let filters_transparent = paint
             .color_filter
             .is_some_and(|filter| filter.apply([0.; 4])[3] > 0.);
-        if (!filters_transparent && (opacity <= 0. || commands.is_empty()))
+        // Modes in which a zero-alpha source still changes a live destination.
+        let transparent_affects_destination = matches!(
+            paint.blend_mode,
+            BlendMode::Clear
+                | BlendMode::Src
+                | BlendMode::SrcIn
+                | BlendMode::DstIn
+                | BlendMode::SrcOut
+                | BlendMode::DstAtop
+                | BlendMode::Modulate
+        );
+        let needs_prior_clip = filters_transparent || transparent_affects_destination;
+        if paint.blend_mode == BlendMode::Dst
+            || (!needs_prior_clip && (opacity <= 0. || commands.is_empty()))
             || !transform.has_drawable_area()
         {
             return Ok(None);
@@ -2081,9 +2095,9 @@ impl WgpuRenderer {
             Offset::new(visible.x as f32 / scale, visible.y as f32 / scale),
             Size::new(visible.width as f32 / scale, visible.height as f32 / scale),
         );
-        let rect = if filters_transparent {
-            // A filter that paints transparent black also affects the prior
-            // clip outside the supplied layer bounds.
+        let rect = if needs_prior_clip {
+            // Destination-changing transparent pixels and filter-generated
+            // pixels must both cover the previous clip, not the bounds hint.
             crop
         } else if let Some(bounds) = bounds {
             if bounds.size.width <= 0. || bounds.size.height <= 0. {
@@ -2153,40 +2167,61 @@ impl WgpuRenderer {
             parent_clip,
             translation,
         };
-        let Some(filter) = paint.color_filter else {
+        if paint.blend_mode == BlendMode::SrcOver && paint.color_filter.is_none() {
             return self.lower_opacity_group(group, opacity);
-        };
+        }
         let Some((source, _)) = self.render_offscreen_group(
             group,
-            "incular Canvas layer filter source",
+            "incular Canvas layer source",
             None,
-            filters_transparent,
+            needs_prior_clip,
         )?
         else {
             return Ok(None);
         };
-        let Some(effect) = self.render_color_filter_from_source(
-            scale,
-            group.layer,
-            group.generation,
-            filter,
-            source,
-            opacity,
-        )?
-        else {
-            return Ok(None);
+        let (target, blend_source, composite_alpha) = if let Some(filter) = paint.color_filter {
+            let Some(effect) = self.render_color_filter_from_source(
+                scale,
+                group.layer,
+                group.generation,
+                filter,
+                source,
+                opacity,
+            )?
+            else {
+                return Ok(None);
+            };
+            (
+                Placed::new(effect.origin, effect.width, effect.height),
+                BlendSource::Effect,
+                1.,
+            )
+        } else {
+            (
+                Placed::new(source.origin, source.width, source.height),
+                BlendSource::Group,
+                opacity,
+            )
         };
         self.counters.effect_chain_compilations += 1;
-        Ok(Some(DrawBatch::Filtered {
-            clip: parent_clip,
-            layer: group.layer,
-            instance: composite_instance(
-                Placed::new(effect.origin, effect.width, effect.height),
-                Placed::new(self.target_origin, self.target_width, self.target_height),
-                scale,
-                1.,
-            ),
-        }))
+        let parent = Placed::new(self.target_origin, self.target_width, self.target_height);
+        if paint.blend_mode == BlendMode::SrcOver {
+            Ok(Some(DrawBatch::Filtered {
+                clip: parent_clip,
+                layer: group.layer,
+                instance: composite_instance(target, parent, scale, composite_alpha),
+            }))
+        } else {
+            let mut instance = blend_instance(target, parent, scale, paint.blend_mode);
+            instance.alpha[0] = composite_alpha;
+            Ok(Some(DrawBatch::Blend {
+                clip: parent_clip,
+                layer: group.layer,
+                mode: paint.blend_mode,
+                source: blend_source,
+                instance,
+            }))
+        }
     }
 
     pub(super) fn lower_opacity_group(

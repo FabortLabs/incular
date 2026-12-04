@@ -165,6 +165,7 @@ fn layer_color_filter_uses_faded_source_and_can_fill_transparent_pixels() {
                     _ => 0.5,
                 },
                 color_filter: Some(filter),
+                ..CanvasLayerPaint::default()
             },
         );
         if !matches!(case, 2 | 3) {
@@ -192,6 +193,132 @@ fn layer_color_filter_uses_faded_source_and_can_fill_transparent_pixels() {
                 .find(|(_, (actual, expected))| actual != expected),
             None,
             "filtered frame {case}: first mismatched pixel"
+        );
+    }
+}
+
+#[test]
+fn source_restore_replaces_transparent_pixels_but_preserves_the_previous_clip() {
+    use incular_rendering::{BlendMode, CanvasLayerPaint, ClipOp, ColorFilter};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/canvas-save-layer-source/source-layers.rgba"
+    );
+    let original = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/canvas-save-layer/save-layer.rgba"
+    );
+    const STRIDE: usize = 16 * 16 * 4;
+    assert_eq!(pinned.len(), 5 * STRIDE);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let red = Color::rgba(255, 0, 0, 255);
+    let green = Color::rgba(0, 255, 0, 255);
+    for case in 0..8 {
+        let mut canvas = Canvas::default();
+        draw(&mut canvas, rect(0., 0., 16., 16.), blue);
+        let previous_clip = match case {
+            1 | 2 => Some((rect(3.25, 3.25, 9.5, 9.5), ClipOp::Intersect, true)),
+            3 => Some((rect(3.25, 3.25, 9.5, 9.5), ClipOp::Difference, true)),
+            4 | 6 | 7 => Some((rect(4., 4., 8., 8.), ClipOp::Intersect, false)),
+            _ => None,
+        };
+        if let Some((rect, op, aa)) = previous_clip {
+            canvas.save_clip_rect(rect, op, aa);
+        }
+        canvas.save_layer(
+            matches!(case, 3 | 4 | 7).then(|| rect(6., 6., 4., 4.)),
+            CanvasLayerPaint {
+                opacity: if case == 4 { 64. / 255. } else { 1. },
+                color_filter: (case == 4).then(|| ColorFilter::blend(green, BlendMode::SrcIn)),
+                blend_mode: BlendMode::Src,
+            },
+        );
+        if !matches!(case, 0 | 1 | 6) {
+            draw(&mut canvas, rect(2., 2., 8., 8.), red);
+        }
+        canvas.restore();
+        if previous_clip.is_some() {
+            canvas.restore();
+        }
+        let expected = if case >= 5 {
+            &original[(case - 2) * STRIDE..(case - 1) * STRIDE]
+        } else {
+            &pinned[case * STRIDE..(case + 1) * STRIDE]
+        };
+        let actual = capture(&mut renderer, canvas.finish());
+        assert_eq!(actual.len(), expected.len());
+        assert_eq!(
+            actual
+                .chunks_exact(4)
+                .zip(expected.chunks_exact(4))
+                .enumerate()
+                .find(|(_, (actual, expected))| actual != expected),
+            None,
+            "Source frame {case}: first mismatched pixel"
+        );
+    }
+}
+
+#[test]
+fn blend_mode_controls_whether_transparent_layer_pixels_ignore_the_bounds_hint() {
+    use incular_rendering::{BlendMode, CanvasLayerPaint};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/canvas-save-layer-blend-modes/blend-modes.rgba"
+    );
+    const STRIDE: usize = 16 * 16 * 4;
+    let modes = [
+        BlendMode::Clear,
+        BlendMode::Dst,
+        BlendMode::SrcIn,
+        BlendMode::DstIn,
+        BlendMode::SrcOut,
+        BlendMode::DstAtop,
+        BlendMode::Modulate,
+        BlendMode::Multiply,
+        BlendMode::DstOut,
+        BlendMode::Plus,
+        BlendMode::SrcAtop,
+        BlendMode::Screen,
+    ];
+    assert_eq!(pinned.len(), modes.len() * STRIDE);
+    for (mode, expected) in modes.into_iter().zip(pinned.chunks_exact(STRIDE)) {
+        let mut canvas = Canvas::default();
+        draw(
+            &mut canvas,
+            rect(0., 0., 16., 16.),
+            Color::rgba(0, 0, 255, 255),
+        );
+        canvas.save_clip(rect(2., 2., 12., 12.));
+        canvas.save_layer(
+            Some(rect(6., 6., 4., 4.)),
+            CanvasLayerPaint {
+                blend_mode: mode,
+                ..CanvasLayerPaint::default()
+            },
+        );
+        draw(
+            &mut canvas,
+            rect(4., 4., 4., 4.),
+            Color::rgba(255, 0, 0, 255),
+        );
+        canvas.restore();
+        canvas.restore();
+        let actual = capture(&mut renderer, canvas.finish());
+        assert_eq!(actual.len(), expected.len());
+        assert_eq!(
+            actual
+                .chunks_exact(4)
+                .zip(expected.chunks_exact(4))
+                .enumerate()
+                .find(|(_, (actual, expected))| actual != expected),
+            None,
+            "mode {mode:?}: first mismatched pixel"
         );
     }
 }
