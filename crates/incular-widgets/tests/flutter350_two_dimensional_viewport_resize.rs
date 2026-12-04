@@ -167,3 +167,89 @@ fn scrolling_only_builds_the_newly_entering_cache_cells() {
         (1..5).map(|y| ChildVicinity::new(5, y)).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn cache_boundary_jitter_retains_overlapping_cells_on_each_axis() {
+    let size = Size::new(800.0, 600.0);
+    for vertical in [false, true] {
+        let horizontal = ScrollController::new();
+        let vertical_controller = ScrollController::new();
+        let moving = if vertical {
+            &vertical_controller
+        } else {
+            &horizontal
+        };
+        let stationary = if vertical {
+            &horizontal
+        } else {
+            &vertical_controller
+        };
+        let anchor = ChildVicinity::new(1, 1);
+        let key = GlobalKey::new();
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let delegate = TwoDimensionalChildDelegate::new(6, 6, {
+            let requests = requests.clone();
+            move |vicinity| {
+                requests.borrow_mut().push(vicinity);
+                Some(if vicinity == anchor {
+                    cell().with_key(key)
+                } else {
+                    cell()
+                })
+            }
+        });
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(viewport(
+                delegate,
+                &horizontal,
+                &vertical_controller,
+                0.0,
+                CacheExtentStyle::Pixels,
+            ))
+            .unwrap();
+        frame(&mut tree, size);
+        assert_eq!(requests.take().len(), 20);
+        let original = tree.element_with_key(&key.into()).unwrap();
+        let edge = |index| -> Vec<_> {
+            if vertical {
+                (0..5).map(|x| ChildVicinity::new(x, index)).collect()
+            } else {
+                (0..4).map(|y| ChildVicinity::new(index, y)).collect()
+            }
+        };
+        for (pixels, expected) in [
+            (1.0, vec![]),
+            (199.0, vec![]),
+            (200.0, edge(if vertical { 4 } else { 5 })),
+            (201.0, vec![]),
+            (199.0, edge(0)),
+            (0.0, vec![]),
+        ] {
+            assert!(moving.jump_to(pixels));
+            frame(&mut tree, size);
+            assert_eq!(moving.offset(), pixels);
+            assert_eq!(stationary.offset(), 0.0);
+            assert_eq!(tree.children(root).unwrap().len(), 20);
+            let mut built = requests.take();
+            assert_eq!(
+                built.len(),
+                expected.len(),
+                "vertical={vertical}, offset={pixels}"
+            );
+            built.sort_unstable();
+            let mut expected = expected;
+            expected.sort_unstable();
+            assert_eq!(built, expected, "vertical={vertical}, offset={pixels}");
+            assert_eq!(tree.element_with_key(&key.into()), Some(original));
+            assert_eq!(
+                tree.element_bounds(original).unwrap().origin,
+                if vertical {
+                    Offset::new(200.0, 200.0 - pixels)
+                } else {
+                    Offset::new(200.0 - pixels, 200.0)
+                }
+            );
+        }
+    }
+}
