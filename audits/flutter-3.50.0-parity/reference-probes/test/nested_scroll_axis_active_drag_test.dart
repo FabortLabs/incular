@@ -7,6 +7,7 @@ Future<void> mountNested(
   ScrollController inner,
   Axis axis, {
   bool reverse = false,
+  ScrollPhysics physics = const ClampingScrollPhysics(),
 }) => tester.pumpWidget(
   Directionality(
     textDirection: TextDirection.ltr,
@@ -18,7 +19,7 @@ Future<void> mountNested(
           controller: outer,
           scrollDirection: axis,
           reverse: reverse,
-          physics: const ClampingScrollPhysics(),
+          physics: physics,
           child: Stack(
             children: [
               const SizedBox.square(dimension: 350),
@@ -164,4 +165,48 @@ void main() {
       await gesture.cancel();
     },
   );
+
+  testWidgets('Disabling a dragged viewport retires the old contact', (
+    tester,
+  ) async {
+    final outer = ScrollController(initialScrollOffset: 40);
+    final inner = ScrollController();
+    addTearDown(outer.dispose);
+    addTearDown(inner.dispose);
+    Future<void> mount(ScrollPhysics physics) =>
+        mountNested(tester, outer, inner, Axis.vertical, physics: physics);
+    const enabled = ClampingScrollPhysics();
+    const disabled = NeverScrollableScrollPhysics(parent: enabled);
+    await mount(enabled);
+
+    final old = await tester.startGesture(const Offset(180, 130));
+    await old.moveBy(const Offset(0, -22));
+    await tester.pump(const Duration(milliseconds: 20));
+    await old.moveBy(const Offset(0, -22));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(outer.offset, 84);
+    expect(outer.position.isScrollingNotifier.value, isTrue);
+
+    await mount(disabled);
+    expect(outer.position.isScrollingNotifier.value, isFalse);
+    await old.moveBy(const Offset(0, -22));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(outer.offset, 84);
+    await mount(enabled);
+    await old.moveBy(const Offset(0, -22));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(outer.offset, 84);
+    await old.up();
+    await tester.pump();
+    expect(outer.position.isScrollingNotifier.value, isFalse);
+
+    final fresh = await tester.startGesture(const Offset(180, 130));
+    await fresh.moveBy(const Offset(0, -22));
+    await tester.pump(const Duration(milliseconds: 20));
+    await fresh.moveBy(const Offset(0, -22));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(outer.offset, 128);
+    expect(inner.offset, 0);
+    await fresh.cancel();
+  });
 }

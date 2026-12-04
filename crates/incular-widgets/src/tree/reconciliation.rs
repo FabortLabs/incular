@@ -4284,10 +4284,13 @@ impl WidgetTree {
             physics: update.physics.with_device_pixel_ratio(self.environment.scale_factor as f32),
             ..update
         };
-        let changes_axis = !self.input.scroll_brackets.is_empty()
+        let has_scroll_contacts = !self.input.scroll_brackets.is_empty();
+        let changes_axis = has_scroll_contacts
             && update.context.is_some_and(|(axis, _)| {
                 controller.viewport_axis_context().is_some_and(|(old, _)| old != axis)
             });
+        let disables_drag = has_scroll_contacts
+            && update.physics.scrollability == incular_scroll::Scrollability::Never;
         match element.and_then(|element| {
             self.scroll_attachments
                 .get(&element)
@@ -4297,9 +4300,10 @@ impl WidgetTree {
                 let attachment = lease.id();
                 lease.update_extents(update)
                     .expect("viewport lease claimed above is live");
-                if changes_axis {
-                    // An accepted drag's samples and release velocity
-                    // belong to the old axis, even on the same attachment.
+                if changes_axis || disables_drag {
+                    // A reoriented drag's samples and velocity belong to the
+                    // old axis. An explicitly disabled drag cannot resume
+                    // under an old contact, even if enabled before it moves.
                     let mut retired = Vec::new();
                     let mut activities = Vec::new();
                     let mut retire_links = |links: &mut Vec<NestedDrive>| {
@@ -4312,12 +4316,16 @@ impl WidgetTree {
                         });
                     };
                     for (&key, bracket) in &mut self.input.scroll_brackets {
-                        if bracket.attachment == attachment
+                        let owns_route = bracket.attachment == attachment
                             || bracket.parallel_grid.as_ref().is_some_and(|drive| {
                                 drive.attachment == attachment
-                            })
-                        {
-                            retired.push(key);
+                            });
+                        if owns_route {
+                            // A combined grid contact spans two positions:
+                            // disabling one is not disabling the other.
+                            if changes_axis || bracket.parallel_grid.is_none() {
+                                retired.push(key);
+                            }
                             continue;
                         }
                         // Removing an ancestor route must not end the
@@ -4326,9 +4334,9 @@ impl WidgetTree {
                         if bracket.cross.as_ref().is_some_and(|cross| {
                             cross.attachment == attachment
                         }) {
-                            // The pending alternate recognizer was installed
-                            // for the ancestor's old axis. It cannot be adopted
-                            // even if a later rebuild restores that axis.
+                            // The pending alternate route belonged to the
+                            // old configuration; a later rebuild cannot
+                            // make it valid for this contact again.
                             bracket.cross = None;
                         } else if let Some(cross) = &mut bracket.cross {
                             retire_links(&mut cross.outer);

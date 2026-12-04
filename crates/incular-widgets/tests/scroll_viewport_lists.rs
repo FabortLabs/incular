@@ -3145,6 +3145,7 @@ fn square_nested_viewports(
     inner: ScrollController,
     axis: Axis,
     reverse: bool,
+    physics: ScrollPhysics,
 ) -> Widget {
     use incular_widgets::Stack;
     let inner_view: Widget =
@@ -3158,6 +3159,7 @@ fn square_nested_viewports(
     ]))
     .scroll_direction(axis)
     .reverse(reverse)
+    .physics(physics)
     .controller(outer)
     .into()
 }
@@ -3169,7 +3171,15 @@ fn nested_drag_drops_an_outer_route_that_changes_axis() {
 
     let outer = ScrollController::new();
     let inner = ScrollController::new();
-    let view = |axis| square_nested_viewports(outer.clone(), inner.clone(), axis, false);
+    let view = |axis| {
+        square_nested_viewports(
+            outer.clone(),
+            inner.clone(),
+            axis,
+            false,
+            ScrollPhysics::clamping(),
+        )
+    };
     let mut tree = WidgetTree::new();
     let root = mount_tight(&mut tree, view(Axis::Vertical), 200., 200.);
     assert!(inner.jump_to(140.));
@@ -3245,7 +3255,15 @@ fn pending_nested_cross_drag_cannot_drive_a_reoriented_ancestor() {
     for restore_old_axis in [false, true] {
         let outer = ScrollController::new();
         let inner = ScrollController::new();
-        let view = |axis| square_nested_viewports(outer.clone(), inner.clone(), axis, false);
+        let view = |axis| {
+            square_nested_viewports(
+                outer.clone(),
+                inner.clone(),
+                axis,
+                false,
+                ScrollPhysics::clamping(),
+            )
+        };
         let mut tree = WidgetTree::new();
         let root = mount_tight(&mut tree, view(Axis::Horizontal), 200., 200.);
 
@@ -3293,8 +3311,15 @@ fn live_nested_remainder_uses_the_ancestors_current_direction() {
 
     let outer = ScrollController::new();
     let inner = ScrollController::new();
-    let view =
-        |reverse| square_nested_viewports(outer.clone(), inner.clone(), Axis::Vertical, reverse);
+    let view = |reverse| {
+        square_nested_viewports(
+            outer.clone(),
+            inner.clone(),
+            Axis::Vertical,
+            reverse,
+            ScrollPhysics::clamping(),
+        )
+    };
     let mut tree = WidgetTree::new();
     let root = mount_tight(&mut tree, view(false), 200., 200.);
     assert!(inner.jump_to(140.));
@@ -3335,6 +3360,112 @@ fn live_nested_remainder_uses_the_ancestors_current_direction() {
     touch(&mut tree, 1, Offset::new(90., 10.), Up, 2_000);
     assert!(inner.current_activity_id().is_none());
     assert!(outer.current_activity_id().is_none());
+}
+
+#[test]
+fn nested_drag_drops_a_live_ancestor_when_user_scrolling_is_disabled() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    for move_while_disabled in [true, false] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let view = |physics| {
+            square_nested_viewports(outer.clone(), inner.clone(), Axis::Vertical, false, physics)
+        };
+        let enabled = ScrollPhysics::clamping();
+        let disabled = enabled.never_scrollable();
+        let constraints = Constraints::tight(Size::new(200., 200.));
+        let mut tree = WidgetTree::new();
+        let root = mount_tight(&mut tree, view(enabled), 200., 200.);
+        assert!(inner.jump_to(140.));
+        touch(&mut tree, 1, Offset::new(90., 90.), Down, 0);
+        touch(&mut tree, 1, Offset::new(90., 68.), Move, 10);
+        touch(&mut tree, 1, Offset::new(90., 46.), Move, 20);
+        assert_eq!(inner.offset(), 150.);
+        assert_eq!(outer.offset(), 12.);
+        let inner_activity = inner.current_activity_id().expect("inner activity");
+        assert!(outer.current_activity_id().is_some());
+
+        tree.update(root, view(disabled))
+            .expect("disable user scrolling");
+        tree.layout(constraints).expect("layout");
+        assert!(!outer.accepts_viewport_drag());
+        assert!(
+            outer.current_activity_id().is_none(),
+            "disabling ends the ancestor activity immediately"
+        );
+        if move_while_disabled {
+            touch(&mut tree, 1, Offset::new(90., 24.), Move, 30);
+            assert_eq!(
+                outer.offset(),
+                12.,
+                "disabled parent must not take a remainder"
+            );
+        }
+        assert_eq!(inner.current_activity_id(), Some(inner_activity));
+
+        tree.update(root, view(enabled))
+            .expect("restore user scrolling");
+        tree.layout(constraints).expect("layout");
+        touch(&mut tree, 1, Offset::new(90., 2.), Move, 40);
+        assert_eq!(
+            outer.offset(),
+            12.,
+            "restoring policy must not revive the old route"
+        );
+        touch(&mut tree, 1, Offset::new(90., 2.), Up, 2_000);
+
+        touch(&mut tree, 2, Offset::new(90., 90.), Down, 3_000);
+        touch(&mut tree, 2, Offset::new(90., 68.), Move, 3_010);
+        touch(&mut tree, 2, Offset::new(90., 46.), Move, 3_020);
+        touch(&mut tree, 2, Offset::new(90., 46.), Up, 5_000);
+        assert_eq!(
+            outer.offset(),
+            34.,
+            "a fresh contact can share the remainder"
+        );
+    }
+}
+
+#[test]
+fn disabling_user_scroll_finishes_a_direct_drag_before_another_event() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    let controller = ScrollController::new();
+    let view = |physics| {
+        SingleChildScrollView::new(Widget::box_(Size::new(100., 500.), Color::WHITE))
+            .physics(physics)
+            .controller(controller.clone())
+            .into()
+    };
+    let enabled = ScrollPhysics::clamping();
+    let disabled = enabled.never_scrollable();
+    let mut tree = WidgetTree::new();
+    let root = mount_tight(&mut tree, view(enabled), 100., 200.);
+    let constraints = Constraints::tight(Size::new(100., 200.));
+    assert!(controller.jump_to(40.));
+
+    touch(&mut tree, 1, Offset::new(50., 130.), Down, 0);
+    touch(&mut tree, 1, Offset::new(50., 108.), Move, 10);
+    touch(&mut tree, 1, Offset::new(50., 86.), Move, 20);
+    assert_eq!(controller.offset(), 84.);
+    assert!(controller.current_activity_id().is_some());
+    tree.update(root, view(disabled)).expect("disable");
+    tree.layout(constraints).expect("disabled layout");
+    assert!(controller.current_activity_id().is_none());
+
+    tree.update(root, view(enabled)).expect("enable");
+    tree.layout(constraints).expect("enabled layout");
+    touch(&mut tree, 1, Offset::new(50., 64.), Move, 30);
+    touch(&mut tree, 1, Offset::new(50., 64.), Up, 2_000);
+    assert_eq!(controller.offset(), 84.);
+    assert!(controller.current_activity_id().is_none());
+
+    touch(&mut tree, 2, Offset::new(50., 130.), Down, 3_000);
+    touch(&mut tree, 2, Offset::new(50., 108.), Move, 3_010);
+    touch(&mut tree, 2, Offset::new(50., 86.), Move, 3_020);
+    touch(&mut tree, 2, Offset::new(50., 86.), Up, 5_000);
+    assert_eq!(controller.offset(), 128.);
 }
 
 #[test]

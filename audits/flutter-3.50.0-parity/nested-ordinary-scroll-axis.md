@@ -61,3 +61,21 @@ current effective direction, rejects an incompatible axis, and
 identifies an ancestor route by attachment rather than element alone.
 
 All four pinned probes and 125 focused native scroll and PageView checks passed.
+
+## Disabling user scrolling during contact
+
+With a direct parent drag, Flutter stops scrolling as soon as
+`NeverScrollableScrollPhysics` is installed. The old finger cannot
+move it while disabled or after reenabling. It stays at offset 84,
+and a fresh pointer can advance it to 128.
+
+Incular previously continued passing the child's vertical remainder to
+a now-disabled parent, taking it from 12 to 34. Publishing the disabled
+policy now ends that route's owned activity immediately. Even toggling
+the policy off and on before the finger moves cannot revive the retired
+route. The original child remains active, a new contact can use the
+reenabled parent, and a directly captured ordinary viewport also stops.
+This does not remove an entire combined grid drag when only one of its
+two positions is disabled.
+
+All five pinned probes and 120 focused native scroll and contact checks passed.
