@@ -29,3 +29,24 @@ cross-platform trigonometric rounding are not claimed here.
 
 [builder]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkPathBuilder.cpp#L325-L487
 [unit]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkGeometry.cpp#L1616-L1699
+
+## Endpoint arcs
+
+Four authored Flutter 3.50.0 probes and 36 focused Rust tests verify the
+absolute and relative SVG-style APIs. The flags choose the short or long
+arc and sweep direction, while rotation is measured in degrees. The
+matched control bounds include oblique 30° arcs, a 90° arc near the
+radii-correction threshold, and radii automatically expanded to fit
+their endpoints. Zero radii and very small sweeps lower to lines;
+negative radii use their magnitudes. Coincident endpoints retain a
+zero-length command, not a full turn.
+
+After a close, the arc starts at the closed contour's origin. The
+relative target, however, is offset from its last stored vertex:
+the tested (10,12) → (14,9) contour yields (44,29) from a (30,20)
+delta. Zero-radius defaults, an empty path, and the exact final
+endpoint are covered. This does not add any framework registrations.
+
+An additional arc-fill control exposed that Incular's CPU hit test
+ignored the implicit closing chord. That concerns open contours
+generally, not the endpoint arc geometry, and is tracked separately.

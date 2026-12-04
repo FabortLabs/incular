@@ -537,6 +537,31 @@ impl Default for Path {
         PathBuilder::default().build()
     }
 }
+/// Options for an SVG-style elliptical arc to an endpoint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArcToPointOptions {
+    /// Horizontal and vertical radii. A negative component is treated as
+    /// its magnitude; either zero component makes the arc a straight line.
+    pub radius: Offset,
+    /// Clockwise rotation of the ellipse axis in degrees.
+    pub rotation_degrees: f32,
+    /// Use the longer of the two possible arcs.
+    pub large_arc: bool,
+    /// Sweep clockwise in screen coordinates.
+    pub clockwise: bool,
+}
+
+impl Default for ArcToPointOptions {
+    fn default() -> Self {
+        Self {
+            radius: Offset::ZERO,
+            rotation_degrees: 0.,
+            large_arc: false,
+            clockwise: true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PathBuilder {
     path: BezPath,
@@ -846,19 +871,140 @@ impl PathBuilder {
         }
         // Compare the last stored point, which stays at the preceding
         // segment's end after close. Drawing still starts at the close origin.
-        let last = self
-            .path
-            .elements()
-            .iter()
-            .rev()
-            .find_map(PathEl::end_point)
-            .unwrap_or(Point::ORIGIN);
+        let last = self.last_stored_point();
         if (last.x as f32 - at.x).abs() > OVAL_ARC_NEAR
             || (last.y as f32 - at.y).abs() > OVAL_ARC_NEAR
         {
             self.line_to(at);
         }
         self
+    }
+
+    fn last_stored_point(&self) -> Point {
+        self.path
+            .elements()
+            .iter()
+            .rev()
+            .find_map(PathEl::end_point)
+            .unwrap_or(Point::ORIGIN)
+    }
+
+    /// Connects the current point to `end` with an SVG-style elliptical arc.
+    /// This mirrors Flutter's `Path.arcToPoint`, including growing the radii
+    /// when the requested ellipse is too small to connect the endpoints.
+    pub fn arc_to_point(&mut self, end: Offset, options: ArcToPointOptions) -> &mut Self {
+        let start = self.current_point();
+        let start = Offset::new(start.x as f32, start.y as f32);
+        let (mut rx, mut ry) = (options.radius.x.abs(), options.radius.y.abs());
+        if ![
+            start.x,
+            start.y,
+            end.x,
+            end.y,
+            rx,
+            ry,
+            options.rotation_degrees,
+        ]
+        .into_iter()
+        .all(f32::is_finite)
+        {
+            return self;
+        }
+        if start == end || rx == 0. || ry == 0. {
+            return self.line_to(end);
+        }
+
+        // Normalize the selected ellipse into a unit circle. When the chord
+        // is longer than its diameter, expand both axes by the same amount.
+        let (cos, sin) = oval_arc_unit(options.rotation_degrees.to_radians());
+        let (dx, dy) = ((start.x - end.x) * 0.5, (start.y - end.y) * 0.5);
+        let (x, y) = (cos * dx + sin * dy, -sin * dx + cos * dy);
+        let scale = (x * x) / (rx * rx) + (y * y) / (ry * ry);
+        if scale > 1. {
+            let scale = scale.sqrt();
+            rx *= scale;
+            ry *= scale;
+        }
+        let to_unit = |p: Offset| {
+            Offset::new(
+                (cos / rx) * p.x + (sin / rx) * p.y,
+                (-sin / ry) * p.x + (cos / ry) * p.y,
+            )
+        };
+        let a = to_unit(start);
+        let b = to_unit(end);
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let squared = dx * dx + dy * dy;
+        if squared == 0. {
+            return self.line_to(end);
+        }
+        // The two centers are the chord midpoint plus or minus a
+        // perpendicular displacement. Select the one matching both flags.
+        let side = if options.clockwise != options.large_arc {
+            1.
+        } else {
+            -1.
+        };
+        let half_distance = ((1. / squared - 0.25).max(0.)).sqrt() * side;
+        let center = Offset::new(
+            (a.x + b.x) * 0.5 - dy * half_distance,
+            (a.y + b.y) * 0.5 + dx * half_distance,
+        );
+        let start_theta = (a.y - center.y).atan2(a.x - center.x);
+        let end_theta = (b.y - center.y).atan2(b.x - center.x);
+        let mut sweep = end_theta - start_theta;
+        use std::f32::consts::{FRAC_PI_2, PI, TAU};
+        if options.clockwise && sweep < 0. {
+            sweep += TAU;
+        } else if !options.clockwise && sweep > 0. {
+            sweep -= TAU;
+        }
+        if !sweep.is_finite() {
+            return self;
+        }
+        if sweep.abs() < PI / 1_000_000. {
+            return self.line_to(end);
+        }
+
+        let count = (sweep.abs() / (TAU / 3.)).ceil() as usize;
+        let step = sweep / count as f32;
+        let tangent = (step * 0.5).tan();
+        let weight = (0.5 + step.cos() * 0.5).sqrt();
+        let integral = (FRAC_PI_2 - step.abs()).abs() <= OVAL_ARC_NEAR
+            && [rx, ry, end.x, end.y].into_iter().all(|n| n.fract() == 0.);
+        let to_path = |(x, y): (f32, f32)| {
+            let x = x + center.x;
+            let y = y + center.y;
+            let p = Offset::new(
+                (cos * rx) * x - (sin * ry) * y,
+                (sin * rx) * x + (cos * ry) * y,
+            );
+            if integral {
+                let round = |n: f32| (f64::from(n) + 0.5).floor() as f32;
+                Offset::new(round(p.x), round(p.y))
+            } else {
+                p
+            }
+        };
+        let mut theta = start_theta;
+        for index in 1..=count {
+            theta += step;
+            let (x, y) = oval_arc_unit(theta);
+            // Intersect the endpoint tangents to obtain the rational conic's control.
+            let control = to_path((x + tangent * y, y - tangent * x));
+            let endpoint = if index == count { end } else { to_path((x, y)) };
+            self.conic_to(control, endpoint, weight);
+        }
+        self
+    }
+
+    /// Endpoint arc with its target offset from the last recorded point.
+    pub fn relative_arc_to_point(
+        &mut self,
+        delta: Offset,
+        options: ArcToPointOptions,
+    ) -> &mut Self {
+        self.arc_to_point(relative_point(self.last_stored_point(), delta), options)
     }
 
     /// Adds a closed rounded rectangle, its arcs as cubics within 0.01
