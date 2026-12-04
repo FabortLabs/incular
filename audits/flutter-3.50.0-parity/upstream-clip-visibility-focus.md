@@ -298,3 +298,18 @@ The regenerated valid-flags matrix still exercises both constructors,
 size, focus, paint, hit testing, and semantics. All 24 focused native
 checks and the pinned global-key retention probe passed. No new
 upstream registration was added.
+
+## The text-input client follows retained editor focus
+
+The pinned authored probe hides the same mounted EditableText with
+state retention on. With the default focus policy Flutter clears the
+text-input client exactly once, retains the editor state, and does not
+open another client when shown again. A fresh focus request opens the
+new connection. With focusability explicitly retained, the client
+stays attached throughout the hide and show sequence.
+
+The native runtime matches both paths. It checks the unchanged
+element, old client ID on the clear, a distinct ID on the next
+connection, and real host-supplied editing state afterward. Both
+pinned cases and 15 focused native checks passed. These are authored
+text-input cases, separate from the original keyboard-listener cases.

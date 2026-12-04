@@ -154,3 +154,90 @@ fn visibility_placeholder_can_complete_a_zero_area_frame() {
         Size::ZERO
     );
 }
+
+#[test]
+fn retained_hidden_editors_keep_the_text_client_only_with_focus() {
+    use incular_platform::{TextInputCommand, TextInputState};
+    use incular_widgets::{EditableText, internal::TextEditingController};
+
+    let has_new_client = |commands: &[TextInputCommand]| {
+        commands
+            .iter()
+            .any(|command| matches!(command, TextInputCommand::SetClient { .. }))
+    };
+
+    for keep_focus in [false, true] {
+        let focus = FocusNode::new();
+        let text = TextEditingController::with_text("retained");
+        let key = Key::from(2_u64);
+        let build = |visible| {
+            let editor = Widget::from(
+                EditableText::new(text.clone())
+                    .focus_node(focus.clone())
+                    .text_direction(TextDirection::Ltr)
+                    .size(Size::new(140., 30.)),
+            )
+            .with_key(key.clone());
+            Widget::from(Center::new(
+                Visibility::new(editor)
+                    .maintain_state(true)
+                    .maintain_focusability(keep_focus)
+                    .visible(visible),
+            ))
+        };
+        let bounds = Constraints::tight(Size::new(800., 600.));
+        let mut runtime = Runtime::new(build(true)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        let root = runtime.tree().root().unwrap();
+        let editor = runtime.tree().element_with_key(&key).unwrap();
+        focus.request_focus();
+        runtime.run_frame(bounds).unwrap();
+        assert!(focus.has_primary_focus());
+        let original_client = runtime
+            .take_text_input_commands()
+            .into_iter()
+            .find_map(|command| match command {
+                TextInputCommand::SetClient { configuration, .. } => Some(configuration.client),
+                _ => None,
+            })
+            .expect("the initial editor opened a host client");
+
+        runtime.schedule_update(root, build(false)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        assert_eq!(runtime.tree().element_with_key(&key), Some(editor));
+        assert_eq!(focus.has_primary_focus(), keep_focus);
+        let hidden_commands = runtime.take_text_input_commands();
+        let clears = hidden_commands
+            .iter()
+            .filter(|command| matches!(command, TextInputCommand::Clear { client } if *client == original_client))
+            .count();
+        assert_eq!(clears, usize::from(!keep_focus), "{hidden_commands:?}");
+        assert!(!has_new_client(&hidden_commands));
+        assert_eq!(text.text(), "retained");
+
+        runtime.schedule_update(root, build(true)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        assert_eq!(runtime.tree().element_with_key(&key), Some(editor));
+        assert_eq!(focus.has_primary_focus(), keep_focus);
+        assert!(!has_new_client(&runtime.take_text_input_commands()));
+
+        if !keep_focus {
+            focus.request_focus();
+            runtime.run_frame(bounds).unwrap();
+            let new_client = runtime.take_text_input_commands();
+            assert!(new_client.iter().any(|command| matches!(
+                command,
+                TextInputCommand::SetClient { configuration, .. }
+                    if configuration.client != original_client
+            )));
+        }
+        runtime.handle_text_editing_state(TextInputState {
+            text: "edited".into(),
+            selection_start: 6,
+            selection_end: 6,
+            composing: None,
+        });
+        assert_eq!(text.text(), "edited");
+    }
+}
