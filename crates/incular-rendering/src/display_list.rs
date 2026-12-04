@@ -1054,6 +1054,44 @@ impl Canvas {
         self.draw_path(Arc::new(path.build()), paint, FillRule::EvenOdd);
     }
 
+    /// Draws a complete oval. Reversed input sides are sorted before
+    /// painting. A single collapsed axis can still produce a stroke.
+    pub fn draw_oval(&mut self, oval: Rect, paint: &Paint) {
+        let a = oval.origin;
+        let b = a + Offset::new(oval.size.width, oval.size.height);
+        if ![a.x, a.y, b.x, b.y].into_iter().all(f32::is_finite) {
+            return;
+        }
+        let low = Offset::new(a.x.min(b.x), a.y.min(b.y));
+        let high = Offset::new(a.x.max(b.x), a.y.max(b.y));
+        let Some(size) = Size::maybe_new(high.x - low.x, high.y - low.y) else {
+            return;
+        };
+        if size.width == 0. || size.height == 0. {
+            if paint.style_value() == PaintStyle::Stroke && low != high {
+                self.draw_segment(
+                    low, high, paint.brush_value(),
+                    Stroke { cap: LineCap::Butt, ..paint.stroke_value() },
+                );
+            }
+            return;
+        }
+        let mut path = Path::builder();
+        path.add_oval(Rect::from_origin_size(low, size));
+        self.draw_path(Arc::new(path.build()), paint, FillRule::NonZero);
+    }
+
+    /// Draws a circle with the given fill or stroke. Empty radii paint nothing.
+    pub fn draw_circle(&mut self, center: Offset, radius: f32, paint: &Paint) {
+        if !radius.is_finite() || radius <= 0. {
+            return;
+        }
+        let Some(size) = Size::maybe_new(radius * 2., radius * 2.) else {
+            return;
+        };
+        self.draw_oval(Rect::from_origin_size(center - Offset::new(radius, radius), size), paint);
+    }
+
     /// Draws an oval arc with radians measured clockwise from the right.
     /// With `use_center`, the arc includes both radii; otherwise only fill
     /// implicitly crosses the chord and stroke draws the curved edge alone.
