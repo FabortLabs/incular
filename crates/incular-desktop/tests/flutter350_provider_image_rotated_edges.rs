@@ -877,3 +877,80 @@ fn rotated_image_selects_the_lower_source_texel_at_an_exact_midpoint() {
     }
     assert!(differences.is_empty(), "{differences:?}");
 }
+
+#[test]
+fn canvas_rect_matches_the_same_pinned_affine_coverage_as_a_solid_image() {
+    use incular_core::{Color, Offset, Rect, Transform as Affine};
+    use incular_rendering::{Canvas, FillRule, Paint, Path};
+    use incular_widgets::CustomPaint;
+    use std::sync::Arc;
+
+    const CROPS: &[u8; 6 * 64 * 64] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_image_quads_64x64.alpha8"
+    );
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let paint = Paint::new().color(Color::rgba(0, 0, 255, 255));
+    let mut differences = Vec::new();
+    for (index, (side, degrees, shift, skew)) in [
+        (19., 45_f32, Offset::ZERO, 0.),
+        (42., 17., Offset::new(0.25, 0.375), 0.),
+        (28., 0., Offset::new(0.125, 0.625), -0.375),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let half = side / 2.;
+        let rect = Rect::from_origin_size(Offset::new(-half, -half), Size::new(side, side));
+        let transform = Affine::translation(Offset::new(400., 300.) + shift)
+            .then(Affine::rotation(degrees.to_radians()))
+            .then(Affine::from_coefficients([1., 0., skew, 1., 0., 0.]));
+        for path_shape in [false, true] {
+            let mut canvas = Canvas::default();
+            canvas.save_transform(transform);
+            if path_shape {
+                let mut path = Path::builder();
+                path.move_to(rect.origin)
+                    .line_to(Offset::new(half, -half))
+                    .line_to(Offset::new(half, half))
+                    .line_to(Offset::new(-half, half))
+                    .close();
+                canvas.draw_path(Arc::new(path.build()), &paint, FillRule::NonZero);
+            } else {
+                canvas.draw_rect(rect, &paint);
+            }
+            canvas.restore();
+            let scene =
+                RepaintBoundary::new(CustomPaint::new(Size::new(800., 600.), canvas.finish()));
+            let mut tree = WidgetTree::new();
+            let boundary = tree.mount(scene.into()).unwrap();
+            let image = capture(&mut renderer, &mut tree, boundary);
+            for (i, pixel) in image.chunks_exact(4).enumerate() {
+                let (x, y) = (i % 800, i / 800);
+                let alpha = if (368..432).contains(&x) && (268..332).contains(&y) {
+                    CROPS[index * 4096 + (y - 268) * 64 + (x - 368)]
+                } else {
+                    0
+                };
+                let expected = [0, 0, if alpha == 0 { 0 } else { 255 }, alpha];
+                if pixel != expected {
+                    differences.push((
+                        index,
+                        path_shape,
+                        x,
+                        y,
+                        <[u8; 4]>::try_from(pixel).unwrap(),
+                        expected,
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "{} differences: {:?}",
+        differences.len(),
+        &differences[..differences.len().min(24)]
+    );
+}

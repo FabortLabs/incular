@@ -312,3 +312,20 @@ independently of edge coverage.
 Nearest resolves the exact tie explicitly. This checks 20 cases
 and 60 sampled pixels on Vulkan and GL; it is supplemental and
 does not add an original registration.
+
+## Solid Canvas quads at the same scan phase
+
+The pinned image, Canvas rectangle, and explicit four-edge path
+produce the same masks in the affine probe. For a 19 px square
+at 45°, native solid Canvas draws previously gave alpha 223 and
+32 where the reference and the image path give 215 and 24.
+The projected corner was mathematically on a fixed-point boundary
+but fell just below it in the higher-precision affine result.
+
+The renderer now rounds projected corners of opaque convex Canvas
+rectangles and paths to single-precision device coordinates before
+the existing fixed-point scan. The 45° square, translated rotation,
+and shear each match across the whole native frame on Vulkan and GL.
+Six adjacent rotated fill, clip, compositing, and batching checks
+passed, including one draw for three adjacent fills. This is
+authored comparison coverage, not an extra original registration.

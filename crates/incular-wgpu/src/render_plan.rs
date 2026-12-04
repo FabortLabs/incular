@@ -1007,6 +1007,14 @@ pub(crate) fn convex_edge_ratio(numerator: i64, denominator: i64) -> i64 {
     }
 }
 
+/// The pinned Canvas converts device points to single precision
+/// before quantizing edges. Round once at that boundary: a tiny
+/// affine residue below a lattice edge must not move its phase.
+fn canvas_scan_point(point: kurbo::Point, affine: kurbo::Affine, scale: f64) -> kurbo::Point {
+    let p = affine * point;
+    kurbo::Point::new(f64::from((p.x * scale) as f32), f64::from((p.y * scale) as f32))
+}
+
 /// Reuse the path's device scan conversion for opaque affine rectangles,
 /// without constructing a path or changing axis-aligned fill batching.
 pub(crate) fn convex_rectangle_instance(
@@ -1030,10 +1038,8 @@ pub(crate) fn convex_rectangle_instance(
     let bottom = y + f64::from(rect.size.height);
     let scale = f64::from(placement.scale);
     scissored_convex_solid_instance(
-        [(x, y), (right, y), (right, bottom), (x, bottom)].map(|point| {
-            let p = affine * kurbo::Point::from(point);
-            kurbo::Point::new(p.x * scale, p.y * scale)
-        }),
+        [(x, y), (right, y), (right, bottom), (x, bottom)]
+            .map(|point| canvas_scan_point(kurbo::Point::from(point), affine, scale)),
         4,
         color,
         surface,
@@ -1062,11 +1068,8 @@ pub(crate) fn convex_path_instance(
     }
     let mut polygon = [kurbo::Point::ZERO; 4];
     let mut count = 0;
-    let physical = |point: kurbo::Point| {
-        let p = placement.transform.to_kurbo() * point;
-        let scale = f64::from(placement.scale);
-        kurbo::Point::new(p.x * scale, p.y * scale)
-    };
+    let affine = placement.transform.to_kurbo();
+    let scale = f64::from(placement.scale);
     for (i, element) in elements.iter().enumerate() {
         let point = match *element {
             PathEl::MoveTo(p) if i == 0 => p,
@@ -1074,7 +1077,7 @@ pub(crate) fn convex_path_instance(
             PathEl::ClosePath if i == elements.len() - 1 => break,
             _ => return None,
         };
-        let point = physical(point);
+        let point = canvas_scan_point(point, affine, scale);
         if !point.is_finite() || point.x.abs() > 65536. || point.y.abs() > 65536. {
             return None;
         }

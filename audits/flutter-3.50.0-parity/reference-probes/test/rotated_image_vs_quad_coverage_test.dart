@@ -24,6 +24,7 @@ void main() {
         double degrees,
         bool asImage, {
         required bool antialias,
+        bool asPath = false,
         double shiftX = 0,
         double shiftY = 0,
         double shear = 0,
@@ -50,6 +51,14 @@ void main() {
             rect,
             paint,
           );
+        } else if (asPath) {
+          final path = ui.Path()
+            ..moveTo(rect.left, rect.top)
+            ..lineTo(rect.right, rect.top)
+            ..lineTo(rect.right, rect.bottom)
+            ..lineTo(rect.left, rect.bottom)
+            ..close();
+          canvas.drawPath(path, paint);
         } else {
           canvas.drawRect(rect, paint);
         }
@@ -73,7 +82,7 @@ void main() {
       }
 
       try {
-        final comparisons = <String, (Uint8List, Uint8List)>{};
+        final comparisons = <String, (Uint8List, Uint8List, Uint8List)>{};
         for (final (label, side, angle, x, y, shear) in [
           ('shallow', 100.0, 1.0, 0.0, 0.0, 0.0),
           ('negative', 100.0, -1.0, 0.0, 0.0, 0.0),
@@ -100,11 +109,21 @@ void main() {
               shiftY: y,
               shear: shear,
             );
+            final path = await capture(
+              side,
+              angle,
+              false,
+              antialias: aa,
+              asPath: true,
+              shiftX: x,
+              shiftY: y,
+              shear: shear,
+            );
             final key = aa ? label : '$label-hard';
             if (dir != null) {
               File('$dir/$key.alpha8').writeAsBytesSync(image);
             }
-            comparisons[key] = (image, quad);
+            comparisons[key] = (image, quad, path);
           }
         }
         return comparisons;
@@ -112,10 +131,11 @@ void main() {
         source.dispose();
       }
     });
-    for (final MapEntry(key: label, value: (image, quad)) in results!.entries) {
+    for (final MapEntry(key: label, value: (image, quad, path))
+        in results!.entries) {
       final differences = [
         for (var i = 0; i < image.length; i++)
-          if (image[i] != quad[i]) i,
+          if (image[i] != quad[i] || image[i] != path[i]) i,
       ];
       expect(differences, isEmpty, reason: label);
     }
