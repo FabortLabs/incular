@@ -1104,3 +1104,126 @@ fn filtering_a_mounted_raw_detector_updates_actions_but_preserves_pending_touch(
         assert_eq!(taps.get(), 3);
     }
 }
+
+#[test]
+fn a_live_layout_builder_can_temporarily_replace_its_raw_detector_factories() {
+    use incular_widgets::{
+        ErasedGestureRecognizerFactory, LayoutBuilder, RawGestureLayoutError, TapGestureRecognizer,
+    };
+
+    fn tap(
+        trace: Rc<RefCell<Vec<&'static str>>>,
+        label: &'static str,
+    ) -> ErasedGestureRecognizerFactory {
+        GestureRecognizerFactoryWithHandlers::new(
+            TapGestureRecognizer::default,
+            move |recognizer| {
+                let trace = trace.clone();
+                recognizer.set_callbacks(GestureCallbacks {
+                    on_tap: Some(Rc::new(move || trace.borrow_mut().push(label))),
+                    ..Default::default()
+                });
+            },
+        )
+        .into()
+    }
+
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let view = |replace| {
+        let declared = tap(trace.clone(), "declared");
+        let layout = tap(trace.clone(), "layout");
+        Widget::from(
+            RawGestureDetector::new(LayoutBuilder::new(move |context, constraints| {
+                if replace {
+                    let factories = (constraints.max_width() >= 100.).then(|| layout.clone());
+                    context.replace_gesture_recognizers(factories).unwrap();
+                }
+                SizedBox::expand().into()
+            }))
+            .behavior(HitTestBehavior::Opaque)
+            .gesture(declared),
+        )
+    };
+    let mut runtime = Runtime::new(view(true)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let draw = |runtime: &mut Runtime, width| {
+        runtime
+            .run_frame(Constraints::tight(Size::new(width, 60.)))
+            .unwrap();
+    };
+    draw(&mut runtime, 120.);
+    let activate = action_id(&runtime, SemanticActionKind::Activate);
+    touch_tap(&mut runtime, Offset::new(10., 10.));
+    assert!(runtime.dispatch_semantic_action(activate, SemanticAction::Activate));
+    assert_eq!(*trace.borrow(), ["layout", "layout"]);
+
+    assert_eq!(
+        runtime
+            .tree()
+            .with_element_context(root, |ctx| ctx.replace_gesture_recognizers([])),
+        Some(Err(RawGestureLayoutError::OutsideLayout))
+    );
+    let now = Instant::now();
+    let contact = |runtime: &mut Runtime, phase, id, millis| {
+        let pressed = u32::from(phase == PointerPhase::Down);
+        runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            id,
+            0,
+            PointerDeviceKind::Touch,
+            pressed,
+            Offset::new(10., 10.),
+            phase,
+            now + Duration::from_millis(millis),
+        ));
+    };
+    contact(&mut runtime, PointerPhase::Down, 30, 0);
+    draw(&mut runtime, 110.);
+    contact(&mut runtime, PointerPhase::Up, 30, 25);
+    assert_eq!(*trace.borrow(), ["layout", "layout", "layout"]);
+
+    contact(&mut runtime, PointerPhase::Down, 31, 50);
+    draw(&mut runtime, 80.);
+    contact(&mut runtime, PointerPhase::Up, 31, 75);
+    assert!(
+        runtime
+            .tree()
+            .raw_gesture_detector_diagnostics(root)
+            .unwrap()
+            .recognizers
+            .is_empty()
+    );
+    touch_tap(&mut runtime, Offset::new(10., 10.));
+    assert!(!runtime.dispatch_semantic_action(activate, SemanticAction::Activate));
+    assert_eq!(*trace.borrow(), ["layout", "layout", "layout"]);
+
+    runtime.schedule_update(root, view(false)).unwrap();
+    draw(&mut runtime, 80.);
+    assert_eq!(runtime.tree().root(), Some(root));
+    let activate = action_id(&runtime, SemanticActionKind::Activate);
+    touch_tap(&mut runtime, Offset::new(10., 10.));
+    assert!(runtime.dispatch_semantic_action(activate, SemanticAction::Activate));
+    assert_eq!(
+        *trace.borrow(),
+        ["layout", "layout", "layout", "declared", "declared"]
+    );
+}
+
+#[test]
+fn layout_gesture_replacement_requires_an_enclosing_raw_detector() {
+    use incular_widgets::{LayoutBuilder, RawGestureLayoutError};
+
+    let seen = Rc::new(RefCell::new(None));
+    let mut runtime = Runtime::new(
+        LayoutBuilder::new({
+            let seen = seen.clone();
+            move |context, _| {
+                seen.replace(Some(context.replace_gesture_recognizers([])));
+                SizedBox::expand().into()
+            }
+        })
+        .into(),
+    )
+    .unwrap();
+    frame(&mut runtime);
+    assert_eq!(*seen.borrow(), Some(Err(RawGestureLayoutError::NoDetector)));
+}

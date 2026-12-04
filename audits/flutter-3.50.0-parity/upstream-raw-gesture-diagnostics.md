@@ -13,8 +13,8 @@ state diagnostics or invoke its imperative replacement method.
 
 All three exact diagnostics originals and 18 focused native checks
 passed. The derived properties read existing recognizer instances and
-do not enter the pointer arena. The imperative replacement case :1210
-remains reference-only.
+do not enter the pointer arena. The initial imperative replacement comparison was reference-only. The
+layout-only follow-up below records the new behavior.
 
 ```sh
 cargo test --locked -j1 -p incular-runtime --test flutter350_raw_gesture_semantics --test flutter350_mounted_gesture_detectors -- --test-threads=1
@@ -69,3 +69,27 @@ the reservation. The native test also covers an ordinary descriptor
 update and rejects stale actions after a real remount. This verifies
 framework node identity and dispatch, not physical screen-reader focus
 or additional original registrations.
+
+
+## Layout-only recognizer replacement
+
+The exact pinned :1210 original passed again. It requires the call outside
+layout to fail and checks Flutter's diagnostic text and rebuild hint.
+`BuildContext::replace_gesture_recognizers` now gives Incular's live
+constraint-dependent layout builder temporary control of its nearest
+enclosing raw detector's factory map. It returns a typed error outside
+that callback or without an enclosing detector. A successful callback
+updates the retained recognizers before the frame is published; rebuilding
+the detector restores its declared factories. Flutter instead exposes a
+mutable, keyed state method and applies changes inside the call. The
+original is paired with this documented API and diagnostics difference.
+
+The pinned `raw_gesture_layout_replacement_test.dart` and the mounted
+native control both replace a declared tap at width 120, withdraw it at
+80, and restore the declared tap on rebuild without replacing the mounted
+detector. The native control also verifies semantic activation invokes the
+same live callback and cannot invoke a removed one. An in-flight touch
+survives a layout replacement of its own factory type but does not fire
+if that type is withdrawn. The unchanged original, the pinned authored
+probe, and 25 focused native checks passed. This is framework-level
+accessibility action dispatch, not platform assistive-technology integration.

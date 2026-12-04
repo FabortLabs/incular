@@ -5071,7 +5071,7 @@ impl WidgetTree {
         }
         let WidgetKind::RawInput { kind, .. } = entry.widget.kind() else { return None };
         let crate::raw_input::RawInputKind::RawGestureDetector {
-            factories, semantics: None, exclude_from_semantics: false, ..
+            semantics: None, exclude_from_semantics: false, ..
         } = kind.as_ref() else { return None };
         if entry
             .widget
@@ -5084,7 +5084,7 @@ impl WidgetTree {
         }
         let recognizers = self.input.raw_recognizers.get(&element)?;
         let mut bindings = RawGestureAction::default();
-        for factory in factories {
+        for factory in self.active_gesture_factories(element)? {
             let Some(role) = recognizers.get(&factory.type_id())
                 .and_then(|recognizer| recognizer.gesture_semantics())
             else { continue };

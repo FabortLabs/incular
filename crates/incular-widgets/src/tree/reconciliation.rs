@@ -2222,7 +2222,7 @@ impl WidgetTree {
                 }
                 // Filter-only changes must not reinitialize a factory that
                 // may still be handling a pointer.
-                if before != after {
+                if before != after || self.input.layout_gesture_factories.contains_key(&id) {
                     self.sync_raw_input_state(id);
                 }
             }
@@ -3061,6 +3061,7 @@ impl WidgetTree {
             sensitivity,
             sensitivity_ready,
             preview_constraint_callback,
+            layout_gesture_replacement_allowed,
         ) = {
             let element = self.element_live(element_id, "layout-builder element must remain live");
             let WidgetKind::LayoutBuilder {
@@ -3109,6 +3110,7 @@ impl WidgetTree {
                 sensitivity,
                 sensitivity.is_none_or(|desired| self.sensitive_child_ready(element, desired)),
                 self.preview_layout_active && *constraint_dependent,
+                !before_layout && *constraint_dependent,
             )
         };
         if !before_layout && revision_value != previous_revision
@@ -3132,6 +3134,7 @@ impl WidgetTree {
         } else {
             None
         };
+        let pending_gesture_replacement = RefCell::new(None);
         let child = build_context.build(|context| {
             if !sensitivity_ready {
                 return Ok(crate::SizedBox::shrink().into());
@@ -3142,6 +3145,11 @@ impl WidgetTree {
             #[cfg(debug_assertions)]
             let _active_target = self.build_invalidation.enter(element_id);
             let context = BuildContext::for_layout_builder(context, self, element_id);
+            let context = if layout_gesture_replacement_allowed {
+                context.with_raw_gesture_replacement(&pending_gesture_replacement)
+            } else {
+                context
+            };
             // Flutter builds ordinary Builder children before layout. Even
             // when Incular materializes one here, only a constraint-dependent
             // builder should report a preview layout failure.
@@ -3154,6 +3162,7 @@ impl WidgetTree {
             Ok(crate::ErrorWidget::recover_build(
                 || builder(&context, constraints),
                 || {
+                    pending_gesture_replacement.take();
                     let widget = &self
                         .element_live(element_id, "layout-builder owner remains live")
                         .widget;
@@ -3187,6 +3196,7 @@ impl WidgetTree {
             Err(error) => {
                 use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
 
+                pending_gesture_replacement.take();
                 // A recursive descriptor is invalid user output, not a
                 // reconciliation invariant. Never mount that output.
                 let message = error.to_string();
@@ -3203,6 +3213,9 @@ impl WidgetTree {
             return Err(error.to_tree_error());
         }
         self.replace_layout_builder_child(element_id, child, previous_child_count)?;
+        if let Some(replacement) = pending_gesture_replacement.into_inner() {
+            self.apply_layout_gesture_replacement(replacement);
+        }
         if flush_dependencies {
             self.apply_inherited_invalidations();
         } else {

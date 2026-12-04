@@ -190,7 +190,7 @@ pub(super) fn with_recursive_tree_stack<R>(f: impl FnOnce() -> R) -> R {
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;
 pub use context::{
-    BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue,
+    BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue, RawGestureLayoutError,
     debug_check_has_media_query, debug_check_has_table, debug_check_has_widgets_localizations,
 };
 pub(crate) use context::{missing_media_query, missing_widgets_localizations};
@@ -2041,6 +2041,7 @@ struct InputState {
         incular_gestures::MonodragGestureRecognizer,
     >,
     raw_recognizers: HashMap<ElementId, HashMap<TypeId, Box<dyn GestureRecognizer>>>,
+    layout_gesture_factories: HashMap<ElementId, Vec<incular_gestures::ErasedGestureRecognizerFactory>>,
     raw_gesture_streams: HashMap<GestureArenaKey, ActiveRawGesture>,
     raw_pointer_routes: HashMap<GestureArenaKey, RawPointerRoute>,
     /// Global and per-pointer observers, created only by explicit callers.
