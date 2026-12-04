@@ -18,7 +18,7 @@ impl WgpuRenderer {
         let surface = [self.target_width as f32, self.target_height as f32];
         let convex = match (kind, brush) {
             (PathMeshKind::Fill(_), Brush::Solid(color)) => {
-                convex_path_instance(path, *color, placement, surface)
+                convex_path_instance(path, *color, placement, surface, clip)
             }
             (PathMeshKind::Fill(_), Brush::LinearGradient(gradient)) => {
                 convex_gradient_triangle_instance(path, gradient, placement, surface)

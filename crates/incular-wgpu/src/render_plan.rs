@@ -992,6 +992,7 @@ pub(crate) fn convex_rectangle_instance(
     color: Color,
     placement: PathPlacement,
     surface: [f32; 2],
+    clip: ClipState,
 ) -> Option<GpuPathInstance> {
     if color.alpha != 255 || rect.size.width <= 0. || rect.size.height <= 0. {
         return None;
@@ -1006,7 +1007,7 @@ pub(crate) fn convex_rectangle_instance(
     let right = x + f64::from(rect.size.width);
     let bottom = y + f64::from(rect.size.height);
     let scale = f64::from(placement.scale);
-    convex_solid_instance(
+    scissored_convex_solid_instance(
         [(x, y), (right, y), (right, bottom), (x, bottom)].map(|point| {
             let p = affine * kurbo::Point::from(point);
             kurbo::Point::new(p.x * scale, p.y * scale)
@@ -1014,6 +1015,8 @@ pub(crate) fn convex_rectangle_instance(
         4,
         color,
         surface,
+        clip,
+        placement.scale,
     )
 }
 
@@ -1025,6 +1028,7 @@ pub(crate) fn convex_path_instance(
     color: Color,
     placement: PathPlacement,
     surface: [f32; 2],
+    clip: ClipState,
 ) -> Option<GpuPathInstance> {
     use kurbo::PathEl;
     if color.alpha != 255 {
@@ -1058,7 +1062,7 @@ pub(crate) fn convex_path_instance(
         polygon[count] = point;
         count += 1;
     }
-    convex_solid_instance(polygon, count, color, surface)
+    scissored_convex_solid_instance(polygon, count, color, surface, clip, placement.scale)
 }
 
 /// Return a butt stroke's outline without tessellating or allocating a path.
@@ -1152,6 +1156,111 @@ pub(crate) fn convex_solid_instance(
         options: [0., 0., scan_shape as f32, phase_margin as f32],
         gradient_ext: xy(2, 3),
     })
+}
+
+/// Flutter clips the contour to the hard scissor before quantizing the
+/// crossing of a long edge. This can change edge alpha well inside the
+/// scissor. Soft and stencil clips have only conservative rectangular
+/// bounds here; clipping to those would change the scene incorrectly.
+fn scissored_convex_solid_instance(
+    polygon: [kurbo::Point; 4],
+    count: usize,
+    color: Color,
+    surface: [f32; 2],
+    clip: ClipState,
+    scale: f32,
+) -> Option<GpuPathInstance> {
+    let original = convex_solid_instance(polygon, count, color, surface)?;
+    let ClipState::Rect(ClipRect { rect, soft: 0 }) = clip else {
+        return Some(original);
+    };
+    let bounds = [
+        rect.origin.x * scale,
+        rect.origin.y * scale,
+        (rect.origin.x + rect.size.width) * scale,
+        (rect.origin.y + rect.size.height) * scale,
+    ];
+    if bounds
+        .iter()
+        .any(|edge| !edge.is_finite() || edge.fract() != 0.)
+    {
+        return Some(original);
+    }
+    let [left, top, right, bottom] = bounds.map(f64::from);
+    if polygon[..count]
+        .iter()
+        .all(|p| p.x >= left && p.x <= right && p.y >= top && p.y <= bottom)
+    {
+        return Some(original);
+    }
+    let mut input = [kurbo::Point::ZERO; 8];
+    input[..count].copy_from_slice(&polygon[..count]);
+    let Some((trimmed, len @ 3..=4)) =
+        clip_convex_to_rectangle(input, count, bounds.map(f64::from))
+    else {
+        return Some(original);
+    };
+    let trimmed = [trimmed[0], trimmed[1], trimmed[2], trimmed[3]];
+    // The compact path instance holds up to four vertices. Keep the
+    // established scan and hardware scissor for a wider clipped contour.
+    convex_solid_instance(trimmed, len, color, surface).or(Some(original))
+}
+
+/// Intersect a convex contour with an axis-aligned device rectangle.
+/// A clipped quadrilateral can grow to eight vertices.
+pub(crate) fn clip_convex_to_rectangle(
+    mut polygon: [kurbo::Point; 8],
+    mut count: usize,
+    [left, top, right, bottom]: [f64; 4],
+) -> Option<([kurbo::Point; 8], usize)> {
+    for (x_axis, boundary, lower) in [
+        (true, left, true),
+        (true, right, false),
+        (false, top, true),
+        (false, bottom, false),
+    ] {
+        if count < 3 {
+            return None;
+        }
+        let coordinate = |p: kurbo::Point| if x_axis { p.x } else { p.y };
+        let inside = |value: f64| {
+            if lower {
+                value >= boundary
+            } else {
+                value <= boundary
+            }
+        };
+        let previous = polygon;
+        let mut a = previous[count - 1];
+        let mut next = 0;
+        let mut push = |point: kurbo::Point| -> Option<()> {
+            if next == 0 || polygon[next - 1] != point {
+                *polygon.get_mut(next)? = point;
+                next += 1;
+            }
+            Some(())
+        };
+        for &b in &previous[..count] {
+            let (a_pos, b_pos) = (coordinate(a), coordinate(b));
+            if inside(a_pos) != inside(b_pos) {
+                let cross = a.lerp(b, (boundary - a_pos) / (b_pos - a_pos));
+                push(if x_axis {
+                    kurbo::Point::new(boundary, cross.y)
+                } else {
+                    kurbo::Point::new(cross.x, boundary)
+                })?;
+            }
+            if inside(b_pos) {
+                push(b)?;
+            }
+            a = b;
+        }
+        count = next;
+        if count > 1 && polygon[0] == polygon[count - 1] {
+            count -= 1;
+        }
+    }
+    (count >= 3).then_some((polygon, count))
 }
 
 /// Subpixel coverage of a prepared convex contour; independent of its
@@ -1280,7 +1389,8 @@ pub(crate) fn convex_gradient_triangle_instance(
     {
         return None;
     }
-    let mut instance = convex_path_instance(path, Color::WHITE, placement, surface)?;
+    let mut instance =
+        convex_path_instance(path, Color::WHITE, placement, surface, ClipState::Unbounded)?;
     if (instance.options[2] as u32 & 7) != 3 {
         return None;
     }

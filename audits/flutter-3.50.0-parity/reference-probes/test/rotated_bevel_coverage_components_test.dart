@@ -69,4 +69,78 @@ void main() {
       }
     });
   });
+
+  testWidgets('Compare hard masks to the unmasked child at the same pixels', (
+    tester,
+  ) async {
+    final directory = Platform.environment['INCULAR_BEVEL_COMPONENT_CAPTURE'];
+    if (directory == null) fail('Set INCULAR_BEVEL_COMPONENT_CAPTURE');
+    await tester.runAsync(() async {
+      final bevel = ui.Path()..addPolygon(points, true);
+      final enclosing = ui.Path()
+        ..addPolygon(
+          points.map((p) => ui.Offset(p.dx * 1.65, p.dy * 1.65)).toList(),
+          true,
+        );
+      Future<List<int>> capture(String kind, {bool mask = false}) async {
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        if (kind == 'scissor') {
+          canvas.clipRect(
+            const ui.Rect.fromLTWH(0, 0, 98, 192),
+            doAntiAlias: false,
+          );
+        }
+        canvas.translate(96, 96);
+        canvas.rotate(1);
+        if (kind == 'bevel' || kind == 'enclosing') {
+          canvas.clipPath(
+            kind == 'bevel' ? bevel : enclosing,
+            doAntiAlias: false,
+          );
+        }
+        final paint = ui.Paint()..color = white;
+        if (mask) {
+          canvas.drawPaint(paint);
+        } else {
+          canvas.drawRect(square, paint);
+        }
+        final picture = recorder.endRecording();
+        final image = await picture.toImage(extent, extent);
+        try {
+          final data = (await image.toByteData(
+            format: ui.ImageByteFormat.rawStraightRgba,
+          ))!;
+          final bytes = data.buffer.asUint8List(
+            data.offsetInBytes,
+            data.lengthInBytes,
+          );
+          File('$directory/flutter.hard-$kind.${mask ? 'mask' : 'child'}.rgba')
+              .writeAsBytesSync(bytes);
+          return [for (var i = 3; i < bytes.length; i += 4) bytes[i]];
+        } finally {
+          image.dispose();
+          picture.dispose();
+        }
+      }
+
+      final child = await capture('none');
+      final results = <String, int>{};
+      for (final kind in ['bevel', 'enclosing', 'scissor']) {
+        final mask = await capture(kind, mask: true);
+        final maskedChild = await capture(kind);
+        expect(mask, everyElement(anyOf(0, 255)), reason: kind);
+        var changed = 0;
+        for (var i = 0; i < child.length; i++) {
+          if (mask[i] == 0) {
+            expect(maskedChild[i], 0, reason: '$kind rejected pixel $i');
+          } else if (maskedChild[i] != child[i]) {
+            changed++;
+          }
+        }
+        results[kind] = changed;
+      }
+      expect(results, {'bevel': 115, 'enclosing': 0, 'scissor': 121});
+    });
+  });
 }

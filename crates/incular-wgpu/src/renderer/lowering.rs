@@ -342,6 +342,7 @@ impl WgpuRenderer {
                             *color,
                             PathPlacement { transform, scale },
                             [self.target_width as f32, self.target_height as f32],
+                            clip,
                         )
                         && self.append_convex_path(batches, clip, instance)
                     {

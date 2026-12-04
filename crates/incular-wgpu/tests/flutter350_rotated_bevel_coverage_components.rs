@@ -178,3 +178,98 @@ fn rotated_bevel_exposes_surface_child_and_composited_edges_separately() {
         }
     }
 }
+
+#[test]
+fn a_device_scissor_clips_the_contour_before_coverage_quantization() {
+    use incular_rendering::{Canvas, Paint};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for clipped scan readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let frame = Rect::from_origin_size(Offset::ZERO, Size::new(EXTENT, EXTENT));
+    let square = Rect::from_origin_size(Offset::new(-50., -50.), Size::new(100., 100.));
+    let scissor = Rect::from_origin_size(Offset::ZERO, Size::new(98., EXTENT));
+    let transform = Transform::translation(Offset::new(96., 96.)).then(Transform::rotation(1.));
+    let corners = [(-50., -50.), (50., -50.), (50., 50.), (-50., 50.)]
+        .map(|p| transform.to_kurbo() * kurbo::Point::from(p));
+    let mut vertices = Vec::new();
+    let mut prev = corners[3];
+    for next in corners {
+        if (prev.x < 98.) != (next.x < 98.) {
+            vertices.push(prev.lerp(next, (98. - prev.x) / (next.x - prev.x)));
+        }
+        if next.x < 98. {
+            vertices.push(next);
+        }
+        prev = next;
+    }
+    assert_eq!(vertices.len(), 4, "control stays on the four-point scan");
+    let mut builder = Path::builder();
+    builder.move_to(Offset::new(vertices[0].x as f32, vertices[0].y as f32));
+    for p in &vertices[1..] {
+        builder.line_to(Offset::new(p.x as f32, p.y as f32));
+    }
+    builder.close();
+    let clipped = Arc::new(builder.build());
+    let paint = Paint::new().brush(Color::WHITE);
+    let output = std::env::var_os("INCULAR_BEVEL_COMPONENT_CAPTURE").map(PathBuf::from);
+    let reference = incular_image::ImageHandle::embedded(include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/rotated-fill/hard-scissor.png"
+    ))
+    .unwrap();
+    let reference = reference.decoded();
+    for route in ["rect", "path", "preclipped-control"] {
+        let mut canvas = Canvas::default();
+        canvas.save_clip(scissor);
+        if route == "preclipped-control" {
+            canvas.draw_path(clipped.clone(), &paint, FillRule::NonZero);
+        } else {
+            canvas.save_transform(transform);
+            if route == "path" {
+                let mut path = Path::builder();
+                path.add_rect(square);
+                canvas.draw_path(Arc::new(path.build()), &paint, FillRule::NonZero);
+            } else {
+                canvas.draw_rect(square, &paint);
+            }
+            canvas.restore();
+        }
+        canvas.restore();
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let picture = tree.create_picture(canvas.finish(), frame);
+        tree.set_children(root, vec![picture]);
+        tree.set_root(root);
+        let scene = tree.record_offset_layer_for_image(root, frame, 1.).unwrap();
+        let image = renderer.capture_layer_image(&scene).unwrap();
+        for row in image.rgba8.chunks_exact(192 * 4) {
+            assert!(row[98 * 4..].iter().all(|&value| value == 0));
+        }
+        if let Some(output) = &output {
+            std::fs::write(
+                output.join(format!("wgpu.hard-{route}.child.rgba")),
+                &image.rgba8,
+            )
+            .unwrap();
+        }
+        assert_eq!(image.rgba8.len(), reference.pixels().len());
+        if let Some((i, (actual, expected))) = image
+            .rgba8
+            .chunks_exact(4)
+            .zip(reference.pixels().chunks_exact(4))
+            .enumerate()
+            .find(|(_, (actual, expected))| actual != expected)
+        {
+            panic!(
+                "{route} at ({}, {}): {actual:?} != {expected:?}",
+                i % 192,
+                i / 192
+            );
+        }
+    }
+}

@@ -7,7 +7,7 @@
 #[cfg(not(incular_d3d11))]
 use super::effects::EffectPasses;
 use super::*;
-use crate::render_plan::{ConvexScan, prepare_convex_scan};
+use crate::render_plan::{ConvexScan, clip_convex_to_rectangle, prepare_convex_scan};
 
 const MATRIX_HALF_BYTE_BOX: u32 = 15;
 const MATRIX_ROTATED_COVERAGE: u32 = 16;
@@ -368,54 +368,7 @@ fn rotated_matrix_coverage(
 fn clip_rotated_quad(corners: [kurbo::Point; 4], width: f64, height: f64) -> Option<ConvexScan<8>> {
     let mut polygon = [kurbo::Point::ZERO; 8];
     polygon[..4].copy_from_slice(&corners);
-    let mut count = 4;
-    for (x_axis, boundary, lower) in [
-        (true, 0., true),
-        (true, width, false),
-        (false, 0., true),
-        (false, height, false),
-    ] {
-        if count < 3 {
-            return None;
-        }
-        let coordinate = |p: kurbo::Point| if x_axis { p.x } else { p.y };
-        let inside = |value: f64| {
-            if lower {
-                value >= boundary
-            } else {
-                value <= boundary
-            }
-        };
-        let previous = polygon;
-        let mut a = previous[count - 1];
-        let mut next = 0;
-        let mut push = |point| -> Option<()> {
-            if next == 0 || polygon[next - 1] != point {
-                *polygon.get_mut(next)? = point;
-                next += 1;
-            }
-            Some(())
-        };
-        for &b in &previous[..count] {
-            let (a_pos, b_pos) = (coordinate(a), coordinate(b));
-            if inside(a_pos) != inside(b_pos) {
-                let cross = a.lerp(b, (boundary - a_pos) / (b_pos - a_pos));
-                push(if x_axis {
-                    kurbo::Point::new(boundary, cross.y)
-                } else {
-                    kurbo::Point::new(cross.x, boundary)
-                })?;
-            }
-            if inside(b_pos) {
-                push(b)?;
-            }
-            a = b;
-        }
-        count = next;
-        if count > 1 && polygon[0] == polygon[count - 1] {
-            count -= 1;
-        }
-    }
+    let (polygon, count) = clip_convex_to_rectangle(polygon, 4, [0., 0., width, height])?;
     prepare_convex_scan(polygon, count)
 }
 

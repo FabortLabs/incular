@@ -474,3 +474,25 @@ against the pinned reference, run the
 `flutter350_rotated_bevel_coverage_components` target with required
 wgpu Vulkan, then run
 `python3 audits/flutter-3.50.0-parity/compare-rotated-bevel-components.py "$INCULAR_BEVEL_COMPONENT_CAPTURE"`.
+
+#### Hard clips can change alpha inside the admitted region
+
+The pinned engine paints fully opaque masks for the hard bevel, a
+larger enclosing bevel, and an axis-aligned device scissor. Applying
+these masks to the rotated square reveals 115 and 121 changes to
+*admitted* alpha with the intersecting bevel and scissor respectively.
+The enclosing bevel changes none; in all cases rejected pixels remain
+transparent. Therefore a hard clip is not always equivalent to masking
+an already scan-converted child, even away from the clip edge.
+
+The scissor control clips the square's contour at device x = 98 before
+rounding the newly shortened edges. WGPU's preclipped polygon matches
+all 36,864 pinned pixels; scissoring the original contour differed on
+121 interior pixels. Eligible opaque rectangle and explicit-path draws
+now use that geometry clipping automatically for exact device-pixel
+rectangular scissors. The hardware scissor remains active and the
+process shares the polygon intersection already used by matrix filters.
+The conservative bounds of stencil and soft clips do not qualify, and
+the compact solid-fill path retains its previous fallback whenever the
+clipped polygon needs more than four vertices. The original physical
+bevels remain open.
