@@ -28,3 +28,29 @@ controlled invalidation, root pressure and packaged notices.
 ```sh
 cargo test --locked -j 1 -p incular-runtime --test flutter350_structured_binary_assets --test flutter350_root_asset_pressure -p incular-assets --test flutter350_asset_cache_generation --test flutter350_license_notices -- --test-threads=1
 ```
+
+## Overlapping structured reads share the pending parse
+
+The pinned authored probe starts a text or binary parse, holds it open,
+and requests the same key again. The second Flutter call returns the
+same pending future, the parser runs once, and both callers get the
+same object. Named eviction causes one new fetch and parse.
+
+The native baseline had a different race: an erased root reader could
+start a second parser while the concrete bundle was parsing the same
+text key. Both synchronous entry points now share a reservation in
+that key's text or binary namespace. Waiting readers get the same
+value or failure without another fetch. Parser code runs without
+holding the cache mutex; a cycle across two parsers produces an
+error rather than a deadlock.
+
+Named eviction and clear retire the reservation. A new read can
+complete before the old reader is released, and the old result still
+reaches callers already waiting for it without replacing the new cache
+entry. A panicking parser also retires its reservation so a later read
+can recover. The existing uncached APIs and independent callback
+manifest path keep their prior behavior. This is an authored native
+thread-concurrency comparison, not another upstream registration.
+
+All 34 focused native asset and runtime checks passed, including new
+overlap, cyclic dependency, panic recovery, and late-completion cases.
