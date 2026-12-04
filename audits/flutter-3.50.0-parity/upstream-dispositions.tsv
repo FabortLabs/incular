@@ -7152,7 +7152,7 @@ packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	1456	Fling 
 packages/flutter/test/widgets/reorderable_list_test.dart	401	SliverReorderableList, items inherit DefaultTextStyle, IconTheme	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	505	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	561	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
-packages/flutter/test/widgets/reorderable_list_test.dart	266	negative itemCount should assert	partial-match	upstream-reorderable-construction.md
+packages/flutter/test/widgets/reorderable_list_test.dart	266	negative itemCount should assert	paired-mismatch	upstream-reorderable-construction.md#negative-and-zero-counts
 packages/flutter/test/widgets/reorderable_list_test.dart	1153	SliverReorderableList asserts if neither onReorder and onReorderItem are provided	paired-mismatch	upstream-reorderable-construction.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1162	SliverReorderableList asserts if both onReorder and onReorderItem are provided	paired-mismatch	upstream-reorderable-construction.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1293	ReorderableList asserts if neither onReorder and onReorderItem are provided	paired-mismatch	upstream-reorderable-construction.md

@@ -7,7 +7,8 @@ input rather than checking builder fields.
 - **:266, negative item count:** Flutter rejects a signed negative value in
   a debug assertion. Incular's public count is `usize`, so the same invalid
   input cannot reach a widget at runtime. This is a typed difference and
-  not counted as a paired runtime match.
+  not counted as a matching runtime assertion. The compiler-checked
+  follow-up below records this as a paired validation difference.
 - **:1153 and :1293, no callbacks:** Flutter requires one public reorder
   callback; Incular supports the retained controller without a callback.
   The same 50-pixel drag mounts and moves the first item to slot 1 in
@@ -25,3 +26,16 @@ input rather than checking builder fields.
 
 Builder replacement and controller-only use remain explicit API differences;
 they are not recorded as matching Flutter's assertions.
+
+## Negative and zero counts
+
+The unchanged :266 negative-count assertion and adjacent :294
+zero-count case passed on pinned Flutter. Both Rust constructors
+reject the literal `-1` at the actual call site: the compiler reports
+E0600 for each unsigned count. The two public compile-fail examples
+keep that behavior checked. The positive controls mount the same
+constructors at zero: the ordinary list builds no row and has no
+scroll range, and the sliver calls no item factory while its neighbors
+remain at y=0 and y=50. Runtime rejection versus compile-time
+rejection is a paired interface difference for :266, not a matching
+Dart assertion.

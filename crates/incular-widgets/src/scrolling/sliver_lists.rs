@@ -1407,6 +1407,15 @@ pub struct SliverReorderableList {
 }
 
 impl SliverReorderableList {
+    /// Creates a lazy list with a nonnegative item count.
+    ///
+    /// Convert a signed count with `usize::try_from` before building the list
+    /// so a negative value cannot reach the item factory.
+    ///
+    /// ```compile_fail,E0600
+    /// use incular_widgets::{SizedBox, SliverReorderableList};
+    /// let invalid = SliverReorderableList::new(-1, |_| SizedBox::shrink());
+    /// ```
     #[must_use]
     pub fn new<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
