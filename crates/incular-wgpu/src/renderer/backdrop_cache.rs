@@ -116,7 +116,7 @@ impl WgpuRenderer {
                 self.hash_backdrop_source(&mut hasher, painted, &source);
             }
             let signature = hasher.finish();
-            // Source groups repaint their combined texture during execution.
+            // Isolated backdrop groups repaint their texture during execution.
             // A later reader must not reuse a signature computed from its
             // previous-frame texture revision.
             let reads_source_group = batches[..end].iter().any(|earlier| {

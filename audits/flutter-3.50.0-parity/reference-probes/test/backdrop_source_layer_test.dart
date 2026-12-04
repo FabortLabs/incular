@@ -30,6 +30,10 @@ void main() {
       (ui.BlendMode.src, false, 1),
       (ui.BlendMode.src, false, 2),
       (ui.BlendMode.src, false, 3),
+      (ui.BlendMode.multiply, false, 0),
+      (ui.BlendMode.multiply, true, 0),
+      (ui.BlendMode.screen, false, 0),
+      (ui.BlendMode.screen, true, 0),
     ]) {
       await tester.pumpWidget(
         Directionality(
@@ -138,18 +142,29 @@ void main() {
       expect(pixel(soft ? 4 : 8, 7), switch (childKind) {
         1 => [255, 0, 0, 128],
         2 => [153, 102, 0, 160],
-        _ => [0, 255, 0, 255],
+        _ => switch (mode) {
+          ui.BlendMode.multiply => [0, 0, 0, 255],
+          ui.BlendMode.screen => [0, 255, 255, 255],
+          _ => [0, 255, 0, 255],
+        },
       });
       if (soft) {
-        expect(pixel(3, 7), [0, 128, 127, 255]);
+        expect(pixel(3, 7), switch (mode) {
+          ui.BlendMode.multiply => [0, 0, 127, 255],
+          ui.BlendMode.screen => [0, 128, 255, 255],
+          _ => [0, 128, 127, 255],
+        });
       }
       expect(
         pixel(4, 4),
         childKind == 3
             ? [0, 0, 0, 0]
-            : mode == ui.BlendMode.src
-            ? [255, 0, 0, 128]
-            : [128, 0, 127, 255],
+            : switch (mode) {
+                ui.BlendMode.src => [255, 0, 0, 128],
+                ui.BlendMode.multiply => [0, 0, 127, 255],
+                ui.BlendMode.screen => [128, 0, 255, 255],
+                _ => [128, 0, 127, 255],
+              },
         reason: '$mode',
       );
       frames.addAll(rgba);

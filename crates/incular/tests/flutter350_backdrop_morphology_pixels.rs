@@ -304,3 +304,30 @@ fn backdrop_source_replaces_the_whole_filtered_group() {
         "the marked scene adds only one clip-sized group over the empty scene: {peaks:?}"
     );
 }
+
+#[test]
+fn isolated_backdrop_multiply_and_screen_blend_the_complete_group() {
+    use incular_rendering::BlendMode;
+    for (index, (mode, soft)) in [
+        (BlendMode::Multiply, false),
+        (BlendMode::Multiply, true),
+        (BlendMode::Screen, false),
+        (BlendMode::Screen, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (actual, _) = source_backdrop_frame(mode, soft, SourceChild::Marker).unwrap();
+        let start = (6 + index) * 1024;
+        let reference = &SOURCE_BACKDROP_REFERENCE[start..start + 1024];
+        let difference = actual
+            .chunks_exact(4)
+            .zip(reference.chunks_exact(4))
+            .enumerate()
+            .find(|(_, (a, b))| a != b);
+        assert_eq!(
+            difference, None,
+            "backdrop blend {mode:?}, soft clip: {soft}"
+        );
+    }
+}

@@ -33,3 +33,16 @@ it has no paint. Compared with the empty-child case, the 10 × 10
 marker scene uses exactly 400 additional cached bytes on both backends.
 Other backdrop blend modes and separate platform paths remain open.
 These authored tests do not change the original registration tally.
+
+## Multiply and Screen restore the same group
+
+Four additional pinned frames compare Multiply and Screen under both
+integer and fractional masks. Multiply restores the opaque green
+child as black over blue; Screen restores it as cyan. Their
+half-covered samples are respectively (0, 0, 127, 255) and
+(0, 128, 255, 255). The final group restore must mix with the original
+destination, not separately blend the filtered source and the child.
+
+Vulkan and GL match all 1,024 added pixels, using the same clip-sized
+group as Source. These are authored controls; other unverified blend
+modes continue to report a typed unsupported effect.

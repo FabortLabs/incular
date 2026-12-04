@@ -356,7 +356,7 @@ pub enum RendererError {
     UnsupportedShaderMask,
     /// The backend does not execute the requested backdrop blend mode.
     /// SourceOver and disabled or zero-sigma stages are supported. The
-    /// native wgpu renderer also supports isolated Source replacement.
+    /// native wgpu renderer also supports isolated Source, Multiply and Screen.
     #[error(
         "this backdrop filter blend mode is not supported by the backend"
     )]
@@ -391,6 +391,12 @@ pub enum RendererError {
     SurfaceAcquisitionMismatch,
 }
 
+pub(crate) const fn supports_backdrop_blend(mode: BlendMode) -> bool {
+    matches!(mode, BlendMode::SrcOver)
+        || (!cfg!(incular_d3d11)
+            && matches!(mode, BlendMode::Src | BlendMode::Multiply | BlendMode::Screen))
+}
+
 /// Reports the explicit unsupported outcome for one flattened command:
 /// stages the backend cannot execute yet. Shader masks are not reported:
 /// every brush shader executes as a mask.
@@ -423,8 +429,7 @@ pub fn unsupported_effect(command: &PaintCommand) -> Option<RendererError> {
                 matrix.as_deref().copied(),
                 image_filter.as_deref(),
             );
-            (active && *blend_mode != BlendMode::SrcOver
-                && (cfg!(incular_d3d11) || *blend_mode != BlendMode::Src))
+            (active && !supports_backdrop_blend(*blend_mode))
                 .then_some(RendererError::UnsupportedBackdropFilter)
         }
         _ => None,

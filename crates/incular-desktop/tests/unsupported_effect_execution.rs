@@ -146,7 +146,7 @@ fn unsupported_effect_execution() {
                 // fails the frame.
                 Phase::Backdrop => {
                     BackdropFilter::blur(8., Widget::box_(Size::new(64., 64.), Color::WHITE))
-                        .blend_mode(BlendMode::Multiply)
+                        .blend_mode(BlendMode::SoftLight)
                         .into()
                 }
                 Phase::Plain => Widget::box_(Size::new(64., 64.), Color::WHITE),

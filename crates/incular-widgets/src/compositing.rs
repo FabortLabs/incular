@@ -139,7 +139,7 @@ widget_from_kind!(ShaderMask => ShaderMask { shader, blend_mode, child });
 /// The wgpu backend executes blur, matrix, colour and composed filters
 /// (see [`BackdropFilter::image_filter`]) with the default `BlendMode::SrcOver`.
 /// The Vulkan and GL paths also restore the filtered backdrop and its child
-/// as one isolated group with `BlendMode::Src`. The enclosing clip limits
+/// as one isolated group with Source, Multiply, or Screen. The enclosing clip limits
 /// the output; samples outside the render target are transparent.
 /// Unsupported blend modes fail the frame instead of drawing unfiltered.
 #[derive(Clone, Debug, PartialEq)]

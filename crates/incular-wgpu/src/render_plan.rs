@@ -69,9 +69,9 @@ pub(crate) struct ImagePaintFilter {
     pub(crate) params: GpuImageColorParams,
     pub(crate) binding: wgpu::BindGroup,
 }
-/// Prepared children for a backdrop layer restored with Source.
+/// Prepared children for a backdrop layer restored with an isolated blend.
 #[derive(Clone, Debug)]
-pub(crate) struct SourceBackdropGroup {
+pub(crate) struct BackdropRestoreGroup {
     pub(crate) origin: Offset,
     pub(crate) bounds: PixelRect,
     pub(crate) batches: Vec<DrawBatch>,
@@ -151,14 +151,14 @@ pub(crate) enum DrawBatch {
     },
     /// A backdrop-filter stage: at this point in painter order the
     /// destination path captures the target (or reuses a keyed capture) and
-    /// filters it into the effect cache entry of `layer`. The `Filtered`
-    /// batch that follows composites the result.
+    /// filters it into the effect cache entry of `layer`. A following
+    /// `Filtered` draws it, or a `Blend` restores the isolated result.
     Backdrop {
         layer: incular_painting::LayerId,
         sample: incular_painting::BackdropSample,
         op: BackdropOp,
         region: BackdropRegion,
-        group: Option<Box<SourceBackdropGroup>>,
+        group: Option<Box<BackdropRestoreGroup>>,
     },
 }
 

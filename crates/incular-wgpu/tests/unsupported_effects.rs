@@ -120,14 +120,16 @@ fn src_over_backdrop_filters_execute() {
 
 #[test]
 #[cfg(not(incular_d3d11))]
-fn source_backdrop_filters_execute() {
-    assert!(unsupported_effect(&backdrop_command(4., true, BlendMode::Src)).is_none());
+fn isolated_backdrop_filters_execute() {
+    for mode in [BlendMode::Src, BlendMode::Multiply, BlendMode::Screen] {
+        assert!(unsupported_effect(&backdrop_command(4., true, mode)).is_none());
+    }
 }
 
 #[test]
 fn active_backdrops_with_another_blend_mode_report_unsupported_effect() {
-    let error = unsupported_effect(&backdrop_command(4., true, BlendMode::Multiply))
-        .expect("a multiply blur must report");
+    let error = unsupported_effect(&backdrop_command(4., true, BlendMode::SoftLight))
+        .expect("a soft-light blur must report");
     assert!(
         matches!(error, RendererError::UnsupportedBackdropFilter),
         "unexpected outcome: {error:?}"
@@ -137,7 +139,7 @@ fn active_backdrops_with_another_blend_mode_report_unsupported_effect() {
         GaussianBlur::uniform(0.),
         Some(Transform::scale(2.)),
         true,
-        BlendMode::Screen,
+        BlendMode::Overlay,
     );
     assert!(matches!(
         unsupported_effect(&matrix),

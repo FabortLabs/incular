@@ -98,7 +98,7 @@ fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> DestinationCli
                     || matches!(
                         command,
                         PaintCommand::PushBackdropFilter { blend_mode, enabled: true, .. }
-                            if !matches!(blend_mode, BlendMode::SrcOver | BlendMode::Src)
+                            if !crate::diagnostics::supports_backdrop_blend(*blend_mode)
                     ) =>
             {
                 if let Some((_, marked)) = clips.last_mut() {
@@ -1776,7 +1776,7 @@ impl WgpuRenderer {
                     if parent_clip == ClipState::Empty {
                         continue;
                     }
-                    // Only SourceOver and isolated Source are supported.
+                    // Reject unsupported restore modes explicitly.
                     if let Some(error) = crate::diagnostics::unsupported_effect(command) {
                         return Err(error);
                     }
@@ -1798,22 +1798,24 @@ impl WgpuRenderer {
                             scale,
                             parent_clip,
                         )?;
-                        if *blend_mode == BlendMode::Src {
+                        if *blend_mode != BlendMode::SrcOver {
                             if stage.is_empty() {
-                                batches.extend(self.lower_transparent_source_backdrop(
+                                batches.extend(self.lower_transparent_backdrop_restore(
                                     *layer,
                                     &commands[start..end],
                                     transform,
                                     scale,
                                     parent_clip,
+                                    *blend_mode,
                                 )?);
                             } else {
-                                self.lower_source_backdrop_group(
+                                self.lower_backdrop_restore_group(
                                     &mut stage,
                                     &commands[start..end],
                                     transform,
                                     scale,
                                     parent_clip,
+                                    *blend_mode,
                                 )?;
                                 batches.extend(stage);
                             }
@@ -2447,16 +2449,17 @@ impl WgpuRenderer {
         Ok(())
     }
 
-    /// A singular filter contributes no input. Its Source restore still
-    /// paints the child over transparency, and clears transparent pixels
+    /// A singular filter contributes no input. Its restore still
+    /// paints the child over transparency, and blends transparent pixels
     /// within the receiving clip.
-    fn lower_transparent_source_backdrop(
+    fn lower_transparent_backdrop_restore(
         &mut self,
         layer: incular_painting::LayerId,
         commands: &[PaintCommand],
         transform: Transform,
         scale: f32,
         parent_clip: ClipState,
+        mode: BlendMode,
     ) -> Result<Option<DrawBatch>, RendererError> {
         let Some(receiving) =
             clip_device_region(parent_clip, scale, self.target_width, self.target_height)
@@ -2485,7 +2488,7 @@ impl WgpuRenderer {
                 parent_clip,
                 translation,
             },
-            "incular transparent Source backdrop group",
+            "incular transparent backdrop restore",
             None,
             true,
         )?
@@ -2496,12 +2499,12 @@ impl WgpuRenderer {
             clip: parent_clip,
             layer,
             source: BlendSource::Group,
-            mode: BlendMode::Src,
+            mode,
             instance: blend_instance(
                 Placed::new(source.origin, source.width, source.height),
                 Placed::new(self.target_origin, self.target_width, self.target_height),
                 scale,
-                BlendMode::Src,
+                mode,
             ),
         }))
     }

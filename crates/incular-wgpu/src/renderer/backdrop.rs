@@ -221,16 +221,17 @@ impl WgpuRenderer {
         ])
     }
 
-    /// A Source backdrop restores the filtered pixels and children as one
+    /// An isolated backdrop restores the filtered pixels and children as one
     /// layer. The filter texture is filled in painter order, so only the
     /// child display list can be prepared during lowering.
-    pub(super) fn lower_source_backdrop_group(
+    pub(super) fn lower_backdrop_restore_group(
         &mut self,
         stage: &mut [DrawBatch],
         children: &[PaintCommand],
         transform: Transform,
         scale: f32,
         clip: ClipState,
+        mode: BlendMode,
     ) -> Result<(), RendererError> {
         let [
             DrawBatch::Backdrop {
@@ -286,7 +287,7 @@ impl WgpuRenderer {
         self.offscreen_nesting_depth -= 1;
 
         let mut children = rendered?;
-        let mut instance = blend_instance(placed, parent, scale, BlendMode::Src);
+        let mut instance = blend_instance(placed, parent, scale, mode);
         let source = if batches_have_content(&children) {
             let mut seed = composite_instance(placed, placed, scale, 1.);
             seed.uv = uv;
@@ -298,7 +299,7 @@ impl WgpuRenderer {
                     instance: seed,
                 },
             );
-            *group = Some(Box::new(crate::render_plan::SourceBackdropGroup {
+            *group = Some(Box::new(crate::render_plan::BackdropRestoreGroup {
                 origin,
                 bounds,
                 batches: children,
@@ -313,19 +314,19 @@ impl WgpuRenderer {
             clip,
             layer,
             source,
-            mode: BlendMode::Src,
+            mode,
             instance,
         };
         Ok(())
     }
 
-    pub(super) fn render_source_backdrop_group(
+    pub(super) fn render_backdrop_restore_group(
         &mut self,
         layer: incular_painting::LayerId,
-        group: &crate::render_plan::SourceBackdropGroup,
+        group: &crate::render_plan::BackdropRestoreGroup,
         scale: f32,
     ) -> Result<(), RendererError> {
-        let label = "incular Source backdrop group";
+        let label = "incular backdrop restore group";
         let (width, height) = (group.bounds.width, group.bounds.height);
         let reusable = self.offscreen_cache.get(&layer).is_some_and(|entry| {
             entry.width == width

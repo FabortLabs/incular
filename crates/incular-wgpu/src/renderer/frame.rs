@@ -429,7 +429,7 @@ impl WgpuRenderer {
                         entry.last_used_frame = self.counters.frames;
                     }
                     if let Some(group) = group {
-                        self.render_source_backdrop_group(*layer, group, scale)?;
+                        self.render_backdrop_restore_group(*layer, group, scale)?;
                     }
                     continue;
                 }
@@ -480,9 +480,8 @@ impl WgpuRenderer {
                 Some(plan),
             ) = (batch, plan)
             {
-                // The target as painted so far is the backdrop; the
-                // `Filtered` batch after this one draws the filtered copy
-                // into the same target, so nothing flips.
+                // The target as painted so far is the backdrop. A later
+                // batch restores the filtered copy or the isolated group.
                 let current = targets.current(current_first).clone();
                 self.execute_backdrop(
                     *layer,
@@ -496,7 +495,7 @@ impl WgpuRenderer {
                     scale,
                 )?;
                 if let Some(group) = group {
-                    self.render_source_backdrop_group(*layer, group, scale)?;
+                    self.render_backdrop_restore_group(*layer, group, scale)?;
                 }
                 segment_start = index + 1;
                 continue;
