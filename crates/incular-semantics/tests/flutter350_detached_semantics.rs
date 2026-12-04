@@ -181,7 +181,7 @@ fn portable_publication_accepts_the_same_configuration_without_leaking_stale_spa
     assert_eq!(before.description.as_deref(), Some("hint"));
     assert_eq!(
         before.state.text_attributes.as_deref().unwrap().label,
-        [spelling.clone()]
+        std::slice::from_ref(&spelling)
     );
     let mut after = before.clone();
     text.set_label("plain replacement");

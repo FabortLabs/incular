@@ -200,7 +200,7 @@ fn debug_dump_shows_tags_and_current_child_index() {
     let children = (0..=10)
         .map(|index| {
             let mut child = node(placeholder());
-            child.label = Some(format!("child {index}").into());
+            child.label = Some(format!("child {index}"));
             if index == 10 {
                 child.state.tags = vec![
                     incular_semantics::SemanticsTag::new("RenderViewport.twoPane"),
