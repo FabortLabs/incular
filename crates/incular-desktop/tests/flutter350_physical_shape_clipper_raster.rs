@@ -248,3 +248,59 @@ fn a_live_reclip_moves_both_physical_shadow_masks() {
         assert_eq!(live.rgba8, capture(&mut renderer, &mut fixed, SIZE).rgba8);
     }
 }
+
+#[test]
+fn a_childless_physical_shape_keeps_its_tight_size_without_painting_or_hitting() {
+    const SIZE: Size = Size {
+        width: 60.,
+        height: 40.,
+    };
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for childless physical surface readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let clipper = ShapeBorderClipper::new(Rc::new(CircleBorder::new(BorderSide::NONE)), None);
+    let scene = |with_child| -> Widget {
+        let shape = PhysicalShape::builder()
+            .clipper(clipper.clone())
+            .color(BLUE)
+            .elevation(4.);
+        let shape = if with_child {
+            shape.child(SizedBox::expand()).build()
+        } else {
+            shape.build()
+        };
+        shape.into()
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let mut resource_id = None;
+    for with_child in [false, true, false] {
+        runtime.schedule_update(root, scene(with_child)).unwrap();
+        let image = capture(&mut renderer, &mut runtime, SIZE);
+        assert_eq!(runtime.tree().element_layout_size(root), Some(SIZE));
+        let render = runtime.tree().render_id(root).unwrap();
+        if let Some(original) = resource_id {
+            assert_eq!(
+                render, original,
+                "child ownership must not remount the surface"
+            );
+        } else {
+            resource_id = Some(render);
+        }
+        if with_child {
+            assert_eq!(sample(&image, 30, 20), [0, 0, 255, 255]);
+        } else {
+            assert_eq!(sample(&image, 30, 20), [0, 0, 0, 0]);
+            assert!(
+                image.rgba8.iter().all(|value| *value == 0),
+                "childless paint leaked"
+            );
+            assert!(runtime.tree().hit_test(Offset::new(30., 20.)).is_none());
+        }
+    }
+}

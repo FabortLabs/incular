@@ -776,8 +776,8 @@ pub struct PhysicalShape {
     /// the path only when this is set.
     #[builder(default = Clip::None)]
     clip_behavior: Clip,
-    #[builder(default = crate::SizedBox::shrink().into(), setter(into))]
-    child: Widget,
+    #[builder(default, setter(strip_option, into))]
+    child: Option<Widget>,
 }
 
 impl PhysicalShape {
@@ -793,7 +793,7 @@ impl PhysicalShape {
             shadow_color: Color::BLACK,
             elevation: 0.0,
             clip_behavior: Clip::None,
-            child: child.into(),
+            child: Some(child.into()),
         }
     }
 
@@ -854,6 +854,14 @@ impl From<PhysicalShape> for Widget {
             clip_behavior,
             child,
         } = value;
+        let Some(child) = child else {
+            // A childless render proxy takes the minimum allowed size, but
+            // does not allocate the physical fill, clip, or shadow.
+            return Stack::new([Widget::from(crate::SizedBox::shrink())])
+                .fit(StackFit::Passthrough)
+                .clip_behavior(Clip::None)
+                .into();
+        };
         // The custom outline always restricts hit testing, even when it
         // does not clip painted descendants. Keep the same mounted child
         // when only the paint mode changes.

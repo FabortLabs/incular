@@ -187,3 +187,22 @@ explicit blur, a tap at the same now-clipped point cannot focus the
 editor. Returning the clip to its initial position allows the first
 tap on the next frame to reopen input with the same mounted editor.
 Both Flutter variants and five focused native checks passed.
+
+### A childless shape must not draw
+
+The [pinned capture](reference-probes/test/physical_shape_without_child_test.dart)
+keeps a 60 × 40 elevated physical shape mounted while adding and
+removing its child. Flutter keeps the tight layout size throughout
+but paints blue and casts a shadow only when the child is present.
+The old Incular builder substituted a shrink box for an absent child.
+Tight constraints gave that box the full size, and the wgpu capture
+incorrectly showed opaque blue at the center.
+
+The optional child now controls whether the surface is painted. The
+same retained shape keeps its layout size, but has no hit, fill, or
+shadow without a child. All pixels are transparent before addition
+and after removal; the center is opaque blue with a real child.
+The authored capture does not add an upstream registration.
+
+The original zero-area case and 31 focused native tests passed,
+including all four required wgpu captures.
