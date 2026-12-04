@@ -616,6 +616,41 @@ impl WidgetTree {
                 .dry_size_and_baseline(id, constraints, false)
                 .map(|(size, _)| size),
             RenderKind::ProxyLayout {
+                mode: ChildLayoutMode::IntrinsicWidth { step_width, step_height },
+            } => {
+                let Some(&id) = node.children.first() else {
+                    return Some(constraints.smallest());
+                };
+                let width = if constraints.min_width() == constraints.max_width() {
+                    None
+                } else {
+                    let extent = self.max_intrinsic_width(id, constraints.max_height())?;
+                    Some(incular_layout::round_intrinsic_step(extent, *step_width))
+                };
+                let height = if let Some(step) = step_height {
+                    let extent = self.max_intrinsic_height(id, constraints.max_width())?;
+                    Some(incular_layout::round_intrinsic_step(extent, Some(*step)))
+                } else {
+                    None
+                };
+                child(constraints.tighten(width, height))
+            }
+            RenderKind::ProxyLayout {
+                mode: ChildLayoutMode::IntrinsicHeight,
+            } => {
+                let Some(&id) = node.children.first() else {
+                    return Some(constraints.smallest());
+                };
+                if constraints.min_height() == constraints.max_height() {
+                    return child(constraints);
+                }
+                let height = self.max_intrinsic_height(id, constraints.max_width())?;
+                child(constraints.tighten(None, Some(height)))
+            }
+            RenderKind::ProxyLayout {
+                mode: ChildLayoutMode::MaxIntrinsicSize { .. },
+            } => child(constraints),
+            RenderKind::ProxyLayout {
                 mode: ChildLayoutMode::QuarterTurns(turns),
             } => {
                 if turns.rem_euclid(2) == 0 {

@@ -33,3 +33,23 @@ separate axis probes when necessary and bypasses them for a tight
 axis. It does not implement Dart's public dry intrinsic-query APIs;
 the paired result is the concrete layout sequence above, not a
 claim about every kind of speculative child measurement.
+
+## Non-mutating layout of intrinsic proxies
+
+The authored pinned Flutter probe `intrinsic_proxy_dry_layout_test.dart`
+queries the actual render proxies before layout and again with different
+constraints after layout. A 47 px step in both directions gives
+`IntrinsicWidth` a size of 141 × 235 under loose bounds and 96 × 143
+under a cap. `IntrinsicHeight` keeps the child's preferred 55 px width
+and uses the maximum intrinsic height: 55 × 200 and 55 × 143. With tight
+constraints both give 41 × 72. An empty proxy returns the parent's
+minimum 9 × 12.
+
+The native dry query previously returned no size for either proxy. It
+now computes the same tightened child constraints using the child's
+intrinsic queries, then requests that child's dry size. The native
+regression verifies that the query does not replace the already-laid-out
+proxy or child bounds. A later real layout under the cap agrees with
+the dry size. Unsupported child measurements still return no result;
+this does not change wet layout or assert baseline-query parity.
+These authored cases do not add original registration credit.

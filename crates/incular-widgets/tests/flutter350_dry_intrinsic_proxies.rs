@@ -99,3 +99,57 @@ fn unbounded_query_uses_the_measured_perpendicular_extent() {
     assert_eq!(tree.max_intrinsic_width(id, f32::INFINITY), Some(80.));
     assert_eq!(tree.max_intrinsic_width(id, 30.), Some(60.));
 }
+
+#[test]
+fn dry_proxy_size_resolves_child_constraints_without_changing_live_bounds() {
+    for (proxy, expected, capped) in [
+        (
+            Widget::from(
+                IntrinsicWidth::new(custom_box())
+                    .step_width(47.)
+                    .step_height(47.),
+            ),
+            Size::new(141., 235.),
+            Size::new(96., 143.),
+        ),
+        (
+            Widget::from(IntrinsicHeight::new(custom_box())),
+            Size::new(55., 200.),
+            Size::new(55., 143.),
+        ),
+    ] {
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(proxy).unwrap();
+        let render = tree.render_id(root).unwrap();
+        let roomy = Constraints::at_most(500., 800.);
+        let cap = Constraints::at_most(96., 143.);
+        let tight = Constraints::tight(Size::new(41., 72.));
+        assert_eq!(tree.dry_layout_size(render, roomy), Some(expected));
+        tree.layout(roomy).unwrap();
+        let child = tree.element_with_key(&CHILD).unwrap();
+        let original = tree.element_bounds(child).unwrap();
+        assert_eq!(original.size, expected);
+        assert_eq!(tree.dry_layout_size(render, cap), Some(capped));
+        assert_eq!(tree.dry_layout_size(render, tight), Some(tight.smallest()));
+        assert_eq!(tree.root_layout_size(), Some(expected));
+        assert_eq!(tree.element_bounds(child), Some(original));
+        tree.layout(cap).unwrap();
+        assert_eq!(tree.element_bounds(child).unwrap().size, capped);
+    }
+}
+
+#[test]
+fn childless_intrinsic_proxies_return_the_incoming_minimum_in_dry_layout() {
+    for proxy in [
+        Widget::from(IntrinsicWidth::empty()),
+        IntrinsicHeight::empty().into(),
+    ] {
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(proxy).unwrap();
+        let bounds = Constraints::new(9., 50., 12., 60.);
+        assert_eq!(
+            tree.dry_layout_size(tree.render_id(root).unwrap(), bounds),
+            Some(Size::new(9., 12.)),
+        );
+    }
+}
