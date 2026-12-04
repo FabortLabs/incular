@@ -942,6 +942,26 @@ fn canvas_paint_brush(paint: &Paint) -> Cow<'_, Brush> {
     Cow::Owned(Brush::Solid(Color::rgba(r, g, b, a)))
 }
 
+fn canvas_brush_in_rect(mut brush: Brush, origin: Offset) -> Brush {
+    // Canvas shader positions are expressed in the canvas's local space.
+    // The analytic rectangle primitive instead samples relative to its box.
+    match &mut brush {
+        Brush::Solid(_) => {}
+        Brush::LinearGradient(gradient) => {
+            gradient.start = gradient.start - origin;
+            gradient.end = gradient.end - origin;
+        }
+        Brush::RadialGradient(gradient) => {
+            gradient.center = gradient.center - origin;
+            gradient.focal = gradient.focal.map(|focal| focal - origin);
+        }
+        Brush::SweepGradient(gradient) => {
+            gradient.center = gradient.center - origin;
+        }
+    }
+    brush
+}
+
 fn sorted_canvas_rect(rect: Rect) -> Option<Rect> {
     let a = rect.origin;
     let b = a + Offset::new(rect.size.width, rect.size.height);
@@ -1068,7 +1088,7 @@ impl Canvas {
             } else {
                 self.rrect(
                     RRect::new(rect, crate::CornerRadii::ZERO),
-                    brush.into_owned(),
+                    canvas_brush_in_rect(brush.into_owned(), rect.origin),
                 );
             }
         } else {
@@ -1103,7 +1123,10 @@ impl Canvas {
         if rounded.radii.is_zero() {
             self.draw_rect(rounded.rect, paint);
         } else if paint.style_value() == PaintStyle::Fill {
-            self.rrect(rounded, canvas_paint_brush(paint).into_owned());
+            self.rrect(
+                rounded,
+                canvas_brush_in_rect(canvas_paint_brush(paint).into_owned(), rounded.rect.origin),
+            );
         } else {
             let mut path = Path::builder();
             path.rounded_rect(rounded.rect, rounded.radii);
