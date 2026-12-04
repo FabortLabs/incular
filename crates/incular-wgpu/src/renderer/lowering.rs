@@ -65,6 +65,38 @@ fn clip_raster_generation<const N: usize>(generation: u64, transforms: [Transfor
 
 const AXIS_AA_RECT_SHADER_KIND: u32 = 2;
 
+/// Mark only clips whose own subtree reads the destination. Propagate
+/// once when each nested clip closes, rather than rescanning each range.
+#[cfg(not(incular_d3d11))]
+fn destination_reading_clips(commands: &[PaintCommand]) -> std::collections::HashSet<usize> {
+    let mut affected = std::collections::HashSet::new();
+    let mut clips = Vec::<(usize, bool)>::new();
+    for (index, command) in commands.iter().enumerate() {
+        match command {
+            PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
+            | PaintCommand::PushClipRRect { .. }
+            | PaintCommand::PushClipOval { .. }
+            | PaintCommand::PushClipPath { .. } => clips.push((index, false)),
+            PaintCommand::PopClip => {
+                if let Some((start, true)) = clips.pop() {
+                    affected.insert(start);
+                    if let Some((_, marked)) = clips.last_mut() {
+                        *marked = true;
+                    }
+                }
+            }
+            PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. } => {
+                if let Some((_, marked)) = clips.last_mut() {
+                    *marked = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    affected
+}
+
 enum AnalyticClip {
     Rounded([f32; 4]),
     Oval,
@@ -811,6 +843,8 @@ impl WgpuRenderer {
         let mut clip_masks: Vec<Option<ClipMask>> = vec![None];
         #[cfg(not(incular_d3d11))]
         let mut has_destination_effect = None;
+        #[cfg(not(incular_d3d11))]
+        let mut destination_clip_scopes = None;
         let mut command_index = 0_usize;
         while command_index < commands.len() {
             let command = &commands[command_index];
@@ -1975,11 +2009,13 @@ impl WgpuRenderer {
                         && uniform_scale.is_finite() && uniform_scale > 0.
                         // Destination-reading effects use a replacement
                         // pass rather than a source color/alpha blend.
-                        // Keep hard containment until they can mix their
-                        // filtered destination with fractional coverage.
-                        && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
+                        // Keep hard containment around such a pass, but
+                        // unrelated siblings must retain their AA coverage.
+                        && (!*has_destination_effect.get_or_insert_with(|| commands.iter().any(
                             |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
-                        ))
+                        )) || !destination_clip_scopes
+                            .get_or_insert_with(|| destination_reading_clips(commands))
+                            .contains(&command_index))
                     {
                         let parent = *clips.last().expect("clip stack");
                         let state = if rrect.rect.size.width <= 0. || rrect.rect.size.height <= 0. {
@@ -3060,5 +3096,42 @@ impl WgpuRenderer {
             .max(self.counters.offscreen_cached_bytes);
         self.render_cached_batches(&batches, scale, width, height, layer, label)?;
         Ok(true)
+    }
+}
+
+#[cfg(all(test, not(incular_d3d11)))]
+mod destination_clip_tests {
+    use super::*;
+
+    #[test]
+    fn destination_reads_mark_nested_ancestors_but_not_siblings() {
+        let rect = Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.));
+        let reading = || PaintCommand::PushBlend {
+            layer: incular_painting::LayerId::canvas_group(0),
+            mode: BlendMode::SrcIn,
+            generation: 0,
+            bounds: rect,
+        };
+        let clip = || PaintCommand::PushClip { rect };
+        let commands = [
+            reading(),
+            PaintCommand::PopEffect,
+            clip(),
+            PaintCommand::PopClip,
+            clip(),
+            clip(),
+            reading(),
+            PaintCommand::PopEffect,
+            PaintCommand::PopClip,
+            clip(),
+            PaintCommand::PopClip,
+            PaintCommand::PopClip,
+            clip(),
+            PaintCommand::PopClip,
+        ];
+        let affected = destination_reading_clips(&commands);
+        assert_eq!(affected.len(), 2);
+        assert!(affected.contains(&4));
+        assert!(affected.contains(&5));
     }
 }

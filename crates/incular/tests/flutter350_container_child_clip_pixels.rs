@@ -992,3 +992,77 @@ fn mounted_near_integral_clip_matches_through_retained_edge_updates() {
         }
     }
 }
+
+#[test]
+fn unrelated_backdrop_sibling_does_not_harden_a_rectangular_clip() {
+    use incular_config::{StackFit, TextDirection};
+    use incular_rendering::ImageFilter;
+    use incular_widgets::{
+        BackdropFilter, ClipRect, ClipShape, CustomClipper, Directionality, Positioned, Stack,
+    };
+
+    struct FractionalPanel;
+    impl CustomClipper for FractionalPanel {
+        fn get_clip(&self, _: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(2.25, 2.5),
+                Size::new(8., 8.),
+            ))
+        }
+    }
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let scene = |with_filter| {
+        let mut children: Vec<Widget> = vec![
+            Positioned::new(
+                ClipRect::new(ColoredBox::empty(Color::WHITE))
+                    .clip_behavior(Clip::AntiAlias)
+                    .custom_clipper(FractionalPanel),
+            )
+            .left(0.)
+            .top(0.)
+            .width(16.)
+            .height(16.)
+            .into(),
+            Positioned::new(ColoredBox::empty(Color::rgba(255, 0, 0, 255)))
+                .left(30.)
+                .top(4.)
+                .width(4.)
+                .height(4.)
+                .into(),
+        ];
+        if with_filter {
+            let filter =
+                BackdropFilter::image_filter(ImageFilter::blur(1., 1.), SizedBox::new()).unwrap();
+            children.push(
+                Positioned::new(ClipRect::new(filter))
+                    .left(28.)
+                    .top(0.)
+                    .width(16.)
+                    .height(16.)
+                    .into(),
+            );
+        }
+        Directionality::new(
+            TextDirection::Ltr,
+            Stack::new(children).fit(StackFit::Expand),
+        )
+    };
+    let baseline = capture(&mut renderer, (48, 24), scene(false));
+    assert!((1..255).contains(&pixel(&baseline, 48, 2, 6)[3]));
+    let filtered = capture(&mut renderer, (48, 24), scene(true));
+    assert_ne!(
+        pixel(&filtered, 48, 29, 6),
+        pixel(&baseline, 48, 29, 6),
+        "the isolated right panel must actually filter the backdrop"
+    );
+    for y in 0..16 {
+        assert_eq!(
+            &filtered[(y * 48 * 4)..(y * 48 * 4 + 16 * 4)],
+            &baseline[(y * 48 * 4)..(y * 48 * 4 + 16 * 4)],
+            "left panel row {y}"
+        );
+    }
+}

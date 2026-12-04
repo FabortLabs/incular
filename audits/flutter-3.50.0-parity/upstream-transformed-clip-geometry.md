@@ -920,3 +920,21 @@ The mounted `ClipRect` control then moves a custom clip edge from
 4.0625 to 4.125 and back. Both engines keep the same child while the
 sample switches opaque, fractional, opaque. On Vulkan and GL the
 whole final frame also returns exactly to the first native frame.
+
+## A separate backdrop filter must not harden a rectangle clip
+
+The authored Flutter fixture mounts two panels: a fractional left
+rectangle clip, and a blur over a small red swatch on the right. The
+right panel really spreads some red, but adding it leaves the entire
+left mask unchanged. Before the fix, Incular treated any backdrop in a
+display list as an instruction to harden all rectangular AA clips.
+At the left panel's top edge, alpha 96, 128 and 32 became binary.
+
+The renderer now determines whether an ordinary rounded-rectangle clip
+actually encloses a destination-reading operation. The additional pass
+runs only on display lists with such operations. It marks nested
+ancestors once each, rather than rescanning child ranges; surrounding
+siblings keep their original anti-aliasing. The Vulkan and GL controls
+compare the whole left panel byte for byte, and the unit check verifies
+nesting for a destination blend. The existing fallback for effects
+actually inside a clip is unchanged. This adds no original registration.
