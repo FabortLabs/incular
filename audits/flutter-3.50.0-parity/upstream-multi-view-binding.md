@@ -8,12 +8,11 @@ semantic Copy and Tap go to the addressed live view only. The
 native semantic test uses real mounted callbacks and a platform
 semantic projection, and rejects an unknown view.
 
-Two remain partial: duplicate native view IDs are unrepresentable
-and stale closes return false, rather than Flutter's manual
-registration assertions. The host independently draws both live views,
-then one and then none as they close; this is not Flutter's single
-global compositor callback. The separate hit-test comparison below
-pairs the previously open routing query.
+The global compositor comparison remains partial. The native host
+independently draws both live views, then one and then none as they
+close; this is not Flutter's single global compositor callback.
+The separate hit-query and registration checks below pair the other
+previously open cases.
 
 All eighteen focused native window, semantics and input cases
 passed. These tests dispatch simulated native events to application
@@ -38,6 +37,32 @@ from an invalid window ID.
 This is a paired ownership difference: Incular returns that
 window's retained hit result without a synthetic global binding
 entry. The 20 focused native binding and collection tests passed.
+
+## Invalid registration changes keep the previously attached view
+
+The unchanged `rendering/multi_view_binding_test.dart:30` original
+passed. Flutter refuses to add the same render root twice, refuses a
+different root claiming its view, and refuses to remove unregistered
+roots. The valid root stays registered until it is explicitly removed.
+
+Incular allocates native WindowIds itself, but a declarative
+ViewCollection can still mistakenly repeat a ViewId. Previously,
+rejecting a bad update replaced the whole collection with an error
+widget and closed the valid auxiliary window. A mounted collection
+now reports the invalid update and keeps its last valid snapshot.
+This applies to both a root collection and an anchored side
+collection. An invalid initial snapshot still has no children to
+retain and attaches no new views.
+
+The native test attempts both duplicate forms against a working side
+view. Its window ID, mounted content and paint survive both attempts;
+no native create or close command is emitted. The invalid anchored
+update also keeps both side windows and the surrounding body's
+primary focus. The unknown and stale native close controls remain
+false, and the deliberate valid removal still retires the view.
+This is a paired registration difference, not identical imperative
+assertion or engine binding APIs. All 27 focused native binding,
+collection, and retirement tests passed.
 
 ## Late native frame reports
 

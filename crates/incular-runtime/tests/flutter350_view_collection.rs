@@ -245,7 +245,7 @@ fn duplicate_view_ids_are_rejected_before_requesting_an_auxiliary_window() {
 
 #[test]
 fn anchored_collection_removes_its_side_windows_without_replacing_the_focused_body() {
-    let show = Signal::new(true);
+    let phase = Signal::new(0_u8);
     let retained_focus = FocusNode::new();
     let body_mounts = Rc::new(Mounts::default());
     let body = Widget::from(
@@ -272,12 +272,13 @@ fn anchored_collection_removes_its_side_windows_without_replacing_the_focused_bo
     let left = colored_view(ViewId::new(31), LEFT, LEFT_COLOR, Rc::default());
     let right = colored_view(ViewId::new(32), RIGHT, RIGHT_COLOR, Rc::default());
     let mut app = Application::new({
-        let show = show.clone();
+        let phase = phase.clone();
         move |_| {
-            let side = if show.get() {
-                ViewCollection::new([left.clone()]).with_group(ViewCollection::new([right.clone()]))
-            } else {
-                ViewCollection::default()
+            let side = match phase.get() {
+                0 => ViewCollection::new([left.clone()])
+                    .with_group(ViewCollection::new([right.clone()])),
+                1 => ViewCollection::new([left.clone(), left.clone()]),
+                _ => ViewCollection::default(),
             };
             View::with_controller(
                 main.clone(),
@@ -316,7 +317,46 @@ fn anchored_collection_removes_its_side_windows_without_replacing_the_focused_bo
     assert!(retained_focus.has_primary_focus());
     let _ = app.take_native_window_commands();
 
-    show.set(false);
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            phase.set(1);
+            assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+            assert!(retained_focus.has_primary_focus());
+            assert_eq!(app.auxiliary_window_ids(primary).len(), 2);
+            assert!(
+                creates
+                    .iter()
+                    .all(|(id, _)| app.auxiliary_window_ids(primary).contains(id))
+            );
+        },
+    );
+    assert_eq!(
+        *reports.borrow(),
+        ["ViewCollection contains view 31 more than once"]
+    );
+    assert!(
+        !app.take_native_window_commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                NativeWindowCommand::Create { .. }
+                    | NativeWindowCommand::Operate(incular_platform::WindowCommand {
+                        operation: WindowOperation::Close,
+                        ..
+                    })
+            ))
+    );
+
+    phase.set(2);
     assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
     assert!(retained_focus.has_primary_focus());
     let commands = app.take_native_window_commands();
@@ -455,4 +495,78 @@ fn collection_visits_mounted_member_slots_through_one_native_stack() {
     let (after_render, after_slots) = inspect(&runtime);
     assert_eq!(render, after_render);
     assert_eq!(after_slots, [before_slots[0]]);
+}
+
+#[test]
+fn invalid_collection_updates_keep_the_previously_attached_window_live() {
+    let phase = Signal::new(0_u8);
+    let side_mounts = Rc::new(Mounts::default());
+    let id = ViewId::new(51);
+    let side = colored_view(id, LEFT, LEFT_COLOR, side_mounts.clone());
+    let conflicting = colored_view(id, RIGHT, RIGHT_COLOR, Rc::default());
+    let main = View::primary(Widget::box_(ROOT, PARENT_COLOR));
+    let mut app = Application::new({
+        let phase = phase.clone();
+        move |_| {
+            let views = match phase.get() {
+                0 => vec![main.clone(), side.clone()],
+                1 => vec![main.clone(), side.clone(), side.clone()],
+                2 => vec![main.clone(), side.clone(), conflicting.clone()],
+                _ => vec![main.clone()],
+            };
+            ViewCollection::new(views).into()
+        }
+    })
+    .unwrap();
+    let primary = app.primary_window();
+    let _ = app.take_native_window_commands();
+    assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+    let side = app.auxiliary_window_ids(primary)[0];
+    assert_eq!(colors(&frame(&mut app, side, LEFT)), [LEFT_COLOR]);
+    let _ = app.take_native_window_commands();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            for invalid in [1, 2] {
+                phase.set(invalid);
+                let paint = frame(&mut app, primary, ROOT);
+                let commands = app.take_native_window_commands();
+                assert_eq!(app.auxiliary_window_ids(primary), [side]);
+                assert!(!commands.iter().any(|command| matches!(
+                    command,
+                    NativeWindowCommand::Create { .. }
+                        | NativeWindowCommand::Operate(incular_platform::WindowCommand {
+                            operation: WindowOperation::Close,
+                            ..
+                        })
+                )));
+                assert_eq!(colors(&paint), [PARENT_COLOR]);
+                assert_eq!(colors(&frame(&mut app, side, LEFT)), [LEFT_COLOR]);
+                assert_eq!(side_mounts.mounted.get(), 1);
+                assert_eq!(side_mounts.retired.get(), 0);
+            }
+        },
+    );
+    assert_eq!(
+        *reports.borrow(),
+        ["ViewCollection contains view 51 more than once"; 2]
+    );
+    assert!(!app.close_window(WindowId::from_parts(900, 0)));
+    assert_eq!(app.auxiliary_window_ids(primary), [side]);
+
+    phase.set(3);
+    assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+    let _ = app.take_native_window_commands();
+    assert!(app.auxiliary_window_ids(primary).is_empty());
+    assert_eq!(side_mounts.retired.get(), 1);
+    assert!(!app.close_window(side));
 }

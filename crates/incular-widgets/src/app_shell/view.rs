@@ -9,7 +9,7 @@
 use super::Widget;
 use crate::{BuildContext, GlobalObjectKey, Visibility};
 use incular_config::RuntimeEnvironment;
-use incular_core::{Rect, Size};
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, Rect, Size};
 use incular_platform::WindowFocusDirection;
 use std::{
     cell::{Cell, RefCell},
@@ -629,6 +629,32 @@ impl From<View> for Widget {
 
 struct CollectionMemberKey;
 
+#[derive(Default)]
+struct ViewCollectionSnapshot(RefCell<Option<Widget>>);
+
+impl ViewCollectionSnapshot {
+    fn build_or_hold(&self, error: Option<&str>, build: impl FnOnce() -> Widget) -> Widget {
+        if let Some(message) = error {
+            // Copy the prior descriptor before reporting so a report handler
+            // cannot re-enter a borrow of the retained snapshot.
+            let previous = self.0.borrow().clone();
+            let details = FlutterErrorDetails::new(message)
+                .library("widgets library")
+                .context(ErrorDescription::new("while updating a ViewCollection"));
+            FlutterError::report_error(&details);
+            return previous
+                .unwrap_or_else(|| crate::ErrorWidget::from_build_error(&details, message));
+        }
+        let next = build();
+        let _ = self.0.replace(Some(next.clone()));
+        next
+    }
+}
+
+#[derive(Default)]
+struct AnchoredCollectionSnapshot(ViewCollectionSnapshot);
+
+
 /// A root-level collection of independently owned views.
 ///
 /// The primary view, if present, uses the application's existing host window.
@@ -727,21 +753,20 @@ impl ViewCollection {
 
     /// Mounts the collection. An explicit [`View`] ancestor or a repeated
     /// ID reports a framework build error before a new member is attached.
+    /// A duplicate-ID update leaves an already mounted valid snapshot in place.
     /// Use [`ViewAnchor::with_view_collection`] for side views.
     #[must_use]
     pub fn into_widget(self) -> Widget {
-        let duplicate = self.duplicate_id();
-        crate::Builder::new(move |context| {
+        let error = self
+            .duplicate_id()
+            .map(|id| format!("ViewCollection contains view {} more than once", id.get()));
+        Widget::with_mounted_value(ViewCollectionSnapshot::default, move |snapshot, context| {
             assert!(
                 context.find::<ViewController>().is_none(),
                 "ViewCollection cannot be mounted within an explicit View",
             );
-            if let Some(id) = duplicate {
-                panic!("ViewCollection contains view {} more than once", id.get());
-            }
-            self.branch(true)
+            snapshot.build_or_hold(error.as_deref(), || self.branch(true))
         })
-        .into()
     }
 }
 
@@ -1270,22 +1295,22 @@ impl ViewAnchor {
     #[must_use]
     pub fn with_view_collection(collection: ViewCollection, child: impl Into<Widget>) -> Widget {
         let child = child.into();
-        let duplicate = collection.duplicate_id();
-        let contains_primary = collection.find_view_id(&mut |id| id == ViewId::PRIMARY).is_some();
-        crate::Builder::new(move |_| {
-            if let Some(id) = duplicate {
-                panic!("ViewCollection contains view {} more than once", id.get());
-            }
-            assert!(
-                !contains_primary,
-                "ViewCollection cannot attach the primary view as an auxiliary view",
-            );
-            crate::Stack::new(std::iter::once(child.clone()).chain(collection.widgets(false)))
-                .fit(incular_config::StackFit::Passthrough)
-                .clip_behavior(incular_config::Clip::None)
-                .into()
+        let error = collection
+            .duplicate_id()
+            .map(|id| format!("ViewCollection contains view {} more than once", id.get()))
+            .or_else(|| {
+                collection.find_view_id(&mut |id| id == ViewId::PRIMARY).map(|_| {
+                    String::from("ViewCollection cannot attach the primary view as an auxiliary view")
+                })
+            });
+        Widget::with_mounted_value(AnchoredCollectionSnapshot::default, move |snapshot, _| {
+            snapshot.0.build_or_hold(error.as_deref(), || {
+                crate::Stack::new(std::iter::once(child.clone()).chain(collection.widgets(false)))
+                    .fit(incular_config::StackFit::Passthrough)
+                    .clip_behavior(incular_config::Clip::None)
+                    .into()
+            })
         })
-        .into()
     }
 
     /// Reuses an existing retained anchor owner.
