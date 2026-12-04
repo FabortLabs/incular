@@ -186,6 +186,17 @@ pub enum PaintCommand {
         /// Opacity of this draw, not of the composite of neighboring draws.
         opacity: f32,
     },
+    /// Draws a tinted atlas sprite. The sampled image is the blend source,
+    /// the constant color is its destination, and opacity applies afterward.
+    TintedAtlasSprite {
+        image: ImageHandle,
+        source: Rect,
+        destination: Rect,
+        sampling: ImageSampling,
+        opacity: f32,
+        color: Color,
+        mode: BlendMode,
+    },
     /// Draws an immutable layer recording through a retained GPU raster.
     /// The backend caches its texture independently of destination geometry.
     LayerImage {
@@ -1474,6 +1485,71 @@ impl Canvas {
         }
     }
 
+    /// Draws sprites from one atlas in painter order. Each sprite has a
+    /// hard geometric edge; sampling and paint opacity apply per sprite.
+    /// The texel is the source of the sprite color blend, and its optional
+    /// constant color is the destination. A cull rectangle is only a hint.
+    pub fn draw_atlas(
+        &mut self,
+        image: ImageHandle,
+        sprites: &[crate::AtlasSprite],
+        color_blend: BlendMode,
+        _cull_rect: Option<Rect>,
+        paint: CanvasImagePaint,
+    ) {
+        self.record_atlas(image, sprites.iter().copied(), color_blend, paint);
+    }
+
+    /// The packed atlas form: transforms are scale-cosine, scale-sine,
+    /// translation X and Y; sources are left, top, right and bottom in
+    /// decoded pixels. Optional colors are packed ARGB, one per sprite.
+    pub fn draw_raw_atlas(
+        &mut self,
+        image: ImageHandle,
+        transforms: &[f32],
+        sources: &[f32],
+        colors: Option<&[u32]>,
+        color_blend: BlendMode,
+        _cull_rect: Option<Rect>,
+        paint: CanvasImagePaint,
+    ) -> Result<(), crate::RawAtlasError> {
+        let sprites = crate::atlas::unpack_atlas_sprites(transforms, sources, colors)?;
+        self.record_atlas(image, sprites, color_blend, paint);
+        Ok(())
+    }
+
+    fn record_atlas(
+        &mut self,
+        image: ImageHandle,
+        sprites: impl IntoIterator<Item = crate::AtlasSprite>,
+        color_blend: BlendMode,
+        paint: CanvasImagePaint,
+    ) {
+        let paint = CanvasImagePaint {
+            is_anti_alias: false,
+            ..paint
+        };
+        for sprite in sprites {
+            let transform = sprite.transform().as_transform();
+            let source = sprite.source();
+            if !transform.has_drawable_area() || !drawable_image_rect(source) {
+                continue;
+            }
+            self.save_transform(transform);
+            self.draw_sampled_image(
+                image.clone(),
+                source,
+                Rect::from_origin_size(Offset::ZERO, source.size),
+                paint,
+                sprite
+                    .color()
+                    .filter(|_| color_blend != BlendMode::Src)
+                    .map(|color| (color, color_blend)),
+            );
+            self.restore();
+        }
+    }
+
     /// Draws the decoded image at one logical unit per source pixel.
     /// The handle's asset scale is not part of direct Canvas coordinates.
     pub fn draw_image(&mut self, image: ImageHandle, offset: Offset, paint: CanvasImagePaint) {
@@ -1491,6 +1567,17 @@ impl Canvas {
         source: Rect,
         destination: Rect,
         paint: CanvasImagePaint,
+    ) {
+        self.draw_sampled_image(image, source, destination, paint, None);
+    }
+
+    fn draw_sampled_image(
+        &mut self,
+        image: ImageHandle,
+        source: Rect,
+        destination: Rect,
+        paint: CanvasImagePaint,
+        tint: Option<(Color, BlendMode)>,
     ) {
         if !drawable_image_rect(source) || !drawable_image_rect(destination) {
             return;
@@ -1529,19 +1616,32 @@ impl Canvas {
             Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
         };
         if drawable_image_rect(destination) {
+            let sampling = if paint.sampling == ImageSampling::Linear {
+                ImageSampling::LinearPrecise
+            } else {
+                paint.sampling
+            };
             self.with_image_filter(paint.color_filter, |canvas| {
-                canvas.image_with_paint(
-                    image,
-                    inside,
-                    destination,
-                    if paint.sampling == ImageSampling::Linear {
-                        ImageSampling::LinearPrecise
-                    } else {
-                        paint.sampling
-                    },
-                    paint.is_anti_alias,
-                    paint.opacity,
-                );
+                if let Some((color, mode)) = tint {
+                    canvas.list.push(PaintCommand::TintedAtlasSprite {
+                        image,
+                        source: inside,
+                        destination,
+                        sampling,
+                        opacity: paint.opacity,
+                        color,
+                        mode,
+                    });
+                } else {
+                    canvas.image_with_paint(
+                        image,
+                        inside,
+                        destination,
+                        sampling,
+                        paint.is_anti_alias,
+                        paint.opacity,
+                    );
+                }
             });
         }
     }

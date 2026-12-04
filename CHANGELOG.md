@@ -10,6 +10,9 @@ a version and date when publishing.
 - Canvas draws decoded images, cropped image regions, and nine-slices
   with independent sampling, source opacity, and color filtering.
 
+- Canvas draws typed or packed atlas sprites, with anchored transforms,
+  ordered overlaps, per-sprite color blending, and validated raw arrays.
+
 - **Breaking (`rendering`):** Exhaustive matches on `ImageSampling` must
   now handle `LinearPrecise`, the explicit bilinear Canvas sampling mode.
 

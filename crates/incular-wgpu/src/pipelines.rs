@@ -176,10 +176,19 @@ pub(crate) struct GpuBlurParams {
 pub(crate) struct GpuColorMatrixParams {
     pub(crate) matrix: [f32; 20],
     /// Stage code, blend mode, enclosing image opacity bits (zero for the
-    /// offscreen filter), and padding.
+    /// offscreen filter), and a shader-specific mask.
     pub(crate) stage: [u32; 4],
     /// The premultiplied blend source of a blend stage.
     pub(crate) color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct GpuImageColorParams {
+    /// For image draws, stage.w encodes the atlas blend mode plus one.
+    pub(crate) paint: GpuColorMatrixParams,
+    /// The premultiplied destination of a sprite's pre-paint color blend.
+    pub(crate) atlas_color: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -64,6 +64,11 @@ pub(crate) struct SourcePaintFilter {
     pub(crate) coverage_blend: incular_painting::PathCoverageBlend,
     pub(crate) alpha_only: bool,
 }
+#[derive(Debug)]
+pub(crate) struct ImagePaintFilter {
+    pub(crate) params: GpuImageColorParams,
+    pub(crate) binding: wgpu::BindGroup,
+}
 #[derive(Clone, Debug)]
 pub(crate) enum DrawBatch {
     Rectangles {
@@ -81,7 +86,7 @@ pub(crate) enum DrawBatch {
         sampling: ImageSampling,
         clip: ClipState,
         instances: Vec<GpuImageInstance>,
-        filter: Option<std::sync::Arc<SourcePaintFilter>>,
+        filter: Option<std::sync::Arc<ImagePaintFilter>>,
     },
     RoundedRects {
         clip: ClipState,
@@ -817,8 +822,8 @@ pub(crate) fn append_image(
     image: ImageId,
     sampling: ImageSampling,
     instance: GpuImageInstance,
-    filter_params: Option<GpuColorMatrixParams>,
-    make_binding: impl FnOnce(GpuColorMatrixParams) -> Option<wgpu::BindGroup>,
+    filter_params: Option<GpuImageColorParams>,
+    make_binding: impl FnOnce(GpuImageColorParams) -> Option<wgpu::BindGroup>,
 ) {
     if let Some(DrawBatch::Images {
         image: old_image,
@@ -838,12 +843,7 @@ pub(crate) fn append_image(
             let Some(binding) = make_binding(params) else {
                 return;
             };
-            Some(std::sync::Arc::new(SourcePaintFilter {
-                params,
-                binding,
-                coverage_blend: incular_painting::PathCoverageBlend::SourceOver,
-                alpha_only: false,
-            }))
+            Some(std::sync::Arc::new(ImagePaintFilter { params, binding }))
         } else {
             None
         };

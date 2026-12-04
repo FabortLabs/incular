@@ -54,6 +54,7 @@ impl BatchPlan {
                     }
                 }
                 PaintCommand::Image { .. }
+                | PaintCommand::TintedAtlasSprite { .. }
                 | PaintCommand::LayerImage { .. }
                 | PaintCommand::ClipBacking { .. }
                 | PaintCommand::PushSurfacePartition { .. }

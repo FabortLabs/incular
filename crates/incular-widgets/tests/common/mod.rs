@@ -81,6 +81,7 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
             | PaintCommand::Image { .. }
+            | PaintCommand::TintedAtlasSprite { .. }
             | PaintCommand::LayerImage { .. }
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }
@@ -130,6 +131,7 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
             | PaintCommand::Image { .. }
+            | PaintCommand::TintedAtlasSprite { .. }
             | PaintCommand::LayerImage { .. }
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }

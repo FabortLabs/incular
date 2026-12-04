@@ -262,11 +262,11 @@ pub mod prelude {
     };
     pub use incular_rendering::{PathBooleanError, PathMetric, PathMetrics, PathOperation, PathTangent};
     pub use incular_rendering::{
-        ArcToPointOptions, BackdropKey, BlendMode, Border as RenderBorder, Brush, Canvas, CanvasImagePaint,
+        ArcToPointOptions, AtlasSprite, BackdropKey, BlendMode, Border as RenderBorder, Brush, Canvas, CanvasImagePaint,
         ColorFilter, ColorMatrix, CornerRadii, Decoration, DisplayList, DropShadowEffect, Effect,
         EffectChain, FillRule, FilterQuality, GaussianBlur, GradientId, GradientStop, GradientStops,
         GradientStopsError, ImageSampling, LineCap, LineJoin, LinearGradient, Paint, PaintStyle,
-        Path, PathBuilder, PathId, PointMode, RRect, RadialGradient, Shader, Shadow, Stroke,
+        Path, PathBuilder, PathId, PointMode, RRect, RSTransform, RadialGradient, RawAtlasError, Shader, Shadow, Stroke,
         SweepGradient, blend_premultiplied,
     };
     /// `localStorage` persistence, the browser default for restoration.

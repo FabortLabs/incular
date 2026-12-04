@@ -54,7 +54,7 @@ pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
     let mut backdrop_open = false;
     for command in commands {
         match command {
-            PaintCommand::Image { .. } => sources += 1,
+            PaintCommand::Image { .. } | PaintCommand::TintedAtlasSprite { .. } => sources += 1,
             PaintCommand::PushBackdropFilter {
                 enabled: true,
                 blend_mode: incular_painting::BlendMode::SrcOver,
@@ -281,6 +281,7 @@ pub(crate) fn display_list_composition_bounds(
                 add_composition_bounds(&mut bounds, uniform_outset(world, 1. / scale));
             }
             PaintCommand::HardEdgeRect { rect, .. }
+            | PaintCommand::TintedAtlasSprite { destination: rect, .. }
             | PaintCommand::LayerImage {
                 destination: rect, ..
             } => add_composition_bounds(&mut bounds, transform.transform_rect_bbox(*rect)),

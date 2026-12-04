@@ -714,7 +714,7 @@ impl WgpuRenderer {
         &self,
         image: ImageId,
         sampling: ImageSampling,
-        params: GpuColorMatrixParams,
+        params: GpuImageColorParams,
     ) -> Option<wgpu::BindGroup> {
         let image = &self.image_cache.get(&image)?.resource;
         let view = if sampling == ImageSampling::LinearMipmap {
@@ -723,7 +723,7 @@ impl WgpuRenderer {
             &image.resource.view
         };
         let sampler = self.image_samplers.get(&sampling)?;
-        Some(self.source_filter_bind_group(view, sampler, params))
+        Some(self.source_filter_bind_group_bytes(view, sampler, bytemuck::bytes_of(&params)))
     }
 
     fn source_filter_bind_group(
@@ -732,11 +732,20 @@ impl WgpuRenderer {
         sampler: &wgpu::Sampler,
         params: GpuColorMatrixParams,
     ) -> wgpu::BindGroup {
+        self.source_filter_bind_group_bytes(view, sampler, bytemuck::bytes_of(&params))
+    }
+
+    fn source_filter_bind_group_bytes(
+        &self,
+        view: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+        params: &[u8],
+    ) -> wgpu::BindGroup {
         let uniform = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("incular source paint filter parameters"),
-                contents: bytemuck::bytes_of(&params),
+                contents: params,
                 usage: wgpu::BufferUsages::UNIFORM,
             });
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {

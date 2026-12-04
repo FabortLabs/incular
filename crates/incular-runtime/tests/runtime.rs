@@ -285,6 +285,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
                 glyph = Some(run.origin + *transforms.last().unwrap());
             }
             PaintCommand::Image { .. }
+            | PaintCommand::TintedAtlasSprite { .. }
             | PaintCommand::LayerImage { .. }
             | PaintCommand::ClearGlyphRun { .. }
             | PaintCommand::PushSurfacePartition { .. }

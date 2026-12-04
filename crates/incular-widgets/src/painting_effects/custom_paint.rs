@@ -242,6 +242,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             | PaintCommand::StrokePath { .. }
             | PaintCommand::FilteredPath { .. }
             | PaintCommand::Image { .. }
+            | PaintCommand::TintedAtlasSprite { .. }
             | PaintCommand::LayerImage { .. }
             | PaintCommand::GlyphRun { .. }
             | PaintCommand::ClearGlyphRun { .. } => continue,

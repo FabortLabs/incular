@@ -1,5 +1,6 @@
 //! Renderer-neutral scene, canvas, display-list, and compositor primitives.
 
+mod atlas;
 mod backdrop;
 mod color_space;
 mod composition_callbacks;
@@ -18,6 +19,7 @@ mod rsuperellipse;
 mod selection;
 mod viewport_constraints;
 
+pub use atlas::{AtlasSprite, RSTransform, RawAtlasError};
 pub use backdrop::{
     BackdropCaptures, BackdropSample, backdrop_filter_is_active, backdrop_image_filter_executable,
     backdrop_matrix_sampling, backdrop_stage_is_active,

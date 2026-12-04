@@ -828,17 +828,26 @@ impl WgpuRenderer {
                     source,
                     destination,
                     sampling,
-                    is_anti_alias,
                     opacity,
+                    ..
+                } | PaintCommand::TintedAtlasSprite {
+                    image, source, destination, sampling, opacity, ..
                 } => {
                     if clip == ClipState::Empty {
                         command_index += 1;
                         continue;
                     }
+                    let tint = match command {
+                        PaintCommand::TintedAtlasSprite { color, mode, .. } => {
+                            Some((mode.code() + 1, incular_painting::premultiplied_working_rgba(*color)))
+                        }
+                        _ => None,
+                    };
+                    let is_anti_alias = matches!(command, PaintCommand::Image { is_anti_alias: true, .. });
                     self.ensure_gpu_image(image)?;
                     let clamp_to_source = *sampling == ImageSampling::LinearClamped;
                     let paint_opacity = normalize_opacity(*opacity) * self.image_paint_opacity;
-                    let opacity = if self.image_paint_filter.is_some() {
+                    let opacity = if tint.is_some() || self.image_paint_filter.is_some() {
                         paint_opacity
                     } else {
                         self.content_opacity * paint_opacity
@@ -854,7 +863,7 @@ impl WgpuRenderer {
                     )
                     .with_opacity(opacity)
                     .with_source_clamp(clamp_to_source)
-                    .with_antialiased_edge(*is_anti_alias);
+                    .with_antialiased_edge(is_anti_alias);
                     #[cfg(not(incular_d3d11))]
                     let mip_lod = if *sampling == ImageSampling::LinearMipmap {
                         let lod = instance.image_mip_lod(source.size);
@@ -876,12 +885,17 @@ impl WgpuRenderer {
                     } else {
                         *sampling
                     };
-                    let filter_params = self.image_paint_filter.map(|filter| {
+                    let filter_params = (tint.is_some() || self.image_paint_filter.is_some()).then(|| {
+                        let filter = self.image_paint_filter.unwrap_or_else(ColorFilter::identity);
                         let ([stage, mode], color) = filter.stage().encoded();
-                        GpuColorMatrixParams {
-                            matrix: filter.to_matrix(),
-                            stage: [stage, mode, self.content_opacity.to_bits(), 0],
-                            color,
+                        let (atlas_mode, atlas_color) = tint.unwrap_or((0, [0.; 4]));
+                        GpuImageColorParams {
+                            paint: GpuColorMatrixParams {
+                                matrix: filter.to_matrix(),
+                                stage: [stage, mode, self.content_opacity.to_bits(), atlas_mode],
+                                color,
+                            },
+                            atlas_color,
                         }
                     });
                     append_image(
