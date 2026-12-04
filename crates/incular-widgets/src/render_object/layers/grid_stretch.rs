@@ -81,6 +81,23 @@ impl RenderLayers {
         }
     }
 
+    pub(crate) fn grid_matrix_content_transform(
+        &self,
+        compositor: &LayerTree,
+    ) -> Option<CoreTransform> {
+        let grid = self.grid_stretch()?.borrow();
+        let mut matrices = grid.axes.iter().rev().flatten().filter_map(|axis| {
+            let (incular_rendering::LayerKind::Transform { transform, .. }, _) =
+                compositor.layer(axis.effect)?
+            else {
+                return None;
+            };
+            Some(*transform)
+        });
+        let outer = matrices.next()?;
+        Some(matrices.fold(outer, CoreTransform::then))
+    }
+
     fn grid_content_stage(&self, grid: &GridStretchLayers) -> LayerId {
         match &self.attachment {
             LayerAttachment::Clip {

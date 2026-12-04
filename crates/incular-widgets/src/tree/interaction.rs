@@ -4937,6 +4937,14 @@ impl WidgetTree {
                 .and_then(|render| render.constraints);
             let _node_guard = self.guard_render(FramePhase::Compositor, _render, constraints);
             let changed_before_node = std::mem::replace(&mut changed, false);
+            let can_stretch = matches!(
+                *kind,
+                RenderKind::Scroll { .. }
+                    | RenderKind::SliverViewport { .. }
+                    | RenderKind::TwoDimensionalScrollView { .. }
+            );
+            let had_matrix_content = can_stretch && self.renders.get(_render.0)
+                .and_then(|node| self.automatic_matrix_content(node)).is_some();
             // Flutter's Android overscroll indicator, owned by the scroll view
             // itself: advance it, keep its viewport current, and take the
             // paint-only stretch about the pulled edge. Views without one
@@ -5521,7 +5529,10 @@ impl WidgetTree {
                 focus_geometry_changed = true;
                 // Retained transform controllers can move an interactive
                 // subtree, including a leader target, without laying it out.
-                hover_geometry_changed |= matches!(
+                hover_geometry_changed |= had_matrix_content
+                    || (can_stretch && self.renders.get(_render.0)
+                        .and_then(|node| self.automatic_matrix_content(node)).is_some())
+                    || matches!(
                     *kind,
                     RenderKind::Translate { .. }
                         | RenderKind::Transform { .. }

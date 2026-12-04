@@ -1615,6 +1615,26 @@ impl WidgetTree {
             .apply_overflow_clip_with_coverage(&mut self.compositor, node.size, clip_behavior, overflow);
     }
 
+    /// Only the affine fallback changes descendant geometry. Read the
+    /// retained transform already applied to paint, not the next pending
+    /// spring value, so input cannot move ahead of the displayed frame.
+    pub(super) fn automatic_matrix_content(&self, node: &RenderNode) -> Option<CoreTransform> {
+        use crate::scroll_behavior::OverscrollStyle::Stretch;
+        let style = match node.object.kind() {
+            RenderKind::Scroll { behavior, .. } => behavior.overscroll,
+            RenderKind::SliverViewport { config } => config.behavior.overscroll,
+            RenderKind::TwoDimensionalScrollView { .. } =>
+                return node.object.layers.grid_matrix_content_transform(&self.compositor),
+            _ => return None,
+        };
+        if !matches!(style, Stretch { shader_filter: false }) {
+            return None;
+        }
+        let (incular_rendering::LayerKind::Transform { transform, .. }, _) =
+            self.compositor.layer(node.object.layers.content()?)? else { return None; };
+        (!transform.is_translation()).then_some(*transform)
+    }
+
     pub(super) fn child_content_transform(&self, id: RenderObjectId) -> CoreTransform {
         let node = self.render_live(id, "child transform render must remain live");
         match node.object.kind() {
@@ -1623,10 +1643,13 @@ impl WidgetTree {
                 axis,
                 reverse,
                 ..
-            } => CoreTransform::translation(scroll_translation(controller, *axis, *reverse)),
-            RenderKind::SliverViewport { config } => CoreTransform::translation(
-                sliver_scroll_translation(config),
-            ),
+            } => self.automatic_matrix_content(node).unwrap_or_else(|| {
+                CoreTransform::translation(scroll_translation(controller, *axis, *reverse))
+            }),
+            RenderKind::SliverViewport { config } => self.automatic_matrix_content(node)
+                .unwrap_or_else(|| CoreTransform::translation(sliver_scroll_translation(config))),
+            RenderKind::TwoDimensionalScrollView { .. } => self.automatic_matrix_content(node)
+                .unwrap_or(CoreTransform::IDENTITY),
             RenderKind::PersistentHeader {
                 controller,
                 axis,

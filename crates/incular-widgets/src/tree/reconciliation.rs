@@ -1846,9 +1846,10 @@ impl WidgetTree {
                 self.sync_fitted_clip(render);
             }
             if invalidation.contains(Invalidation::COMPOSITE) {
-                if matches!(new_kind, RenderKind::Scroll { .. }) {
-                    let offset = self.child_content_transform(render).translation_offset();
-                    self.sync_single_child_scroll_clip(render, offset);
+                if let RenderKind::Scroll { controller, axis, reverse, .. } = &new_kind {
+                    self.sync_single_child_scroll_clip(
+                        render, scroll_translation(controller, *axis, *reverse),
+                    );
                 }
                 self.diagnostics.compositor_only_updates += 1;
                 #[cfg(feature = "devtools")]

@@ -1722,7 +1722,7 @@ impl WidgetTree {
             id,
             &hit_children,
             node.wheel_state(),
-            point,
+            self.matrix_scroll_child_point(node, point, current, child_origin),
             child_origin,
             want_target,
             precise,
@@ -3088,8 +3088,9 @@ impl WidgetTree {
             kind => hit_child_origin(kind, current),
         };
         let hit_children = self.hit_children(id, node);
+        let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
         for child in hit_children.iter().rev() {
-            let Some(child_point) = wheel_child_hit_point(node.wheel_state(), *child, point, child_origin) else {
+            let Some(child_point) = wheel_child_hit_point(node.wheel_state(), *child, children_point, child_origin) else {
                 continue;
             };
             if self.popup_is_grafted_in(*child, id) {
@@ -3272,10 +3273,26 @@ impl WidgetTree {
                     }
                     _ => hit_child_origin(kind, current),
                 };
+                point = self.matrix_scroll_child_point(node, point, current, origin);
                 point = wheel_child_hit_point(node.wheel_state(), next, point, origin)?;
             }
         }
         None
+    }
+
+    /// Keep the ordinary viewport's own hit surface stationary, but give
+    /// its child visitor the inverse of the affine transform used by paint.
+    /// The shader-based warp deliberately never takes this path.
+    fn matrix_scroll_child_point(
+        &self,
+        node: &RenderNode,
+        point: Offset,
+        viewport: Offset,
+        plain_child_origin: Offset,
+    ) -> Offset {
+        self.automatic_matrix_content(node)
+            .and_then(|matrix| matrix.inverse_transform_point(point - viewport))
+            .map_or(point, |local| local + plain_child_origin)
     }
 
     /// The same coordinate path used by hit testing, not by paint.
@@ -3311,7 +3328,9 @@ impl WidgetTree {
             current = parent;
             node = self.renders.get(parent.0)?;
             let origin = self.hit_origin(parent, node, Offset::ZERO);
-            let to_parent = if hit_test_transforms_children(node.object.kind()) {
+            let to_parent = if let Some(matrix) = self.automatic_matrix_content(node) {
+                CoreTransform::translation(origin).then(matrix)
+            } else if hit_test_transforms_children(node.object.kind()) {
                 CoreTransform::translation(origin).then(self.child_content_transform(parent))
             } else {
                 CoreTransform::translation(hit_child_origin(node.object.kind(), origin))

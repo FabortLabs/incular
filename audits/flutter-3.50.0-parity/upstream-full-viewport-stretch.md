@@ -91,8 +91,8 @@ exactly the control's 480,000 RGBA pixels, with hard clip or no
 clip. The explicitly wrapped single-child variant also matched.
 The controller stayed at zero during the clamped pull; release
 restored each scene's complete rest frame and stopped emitting the
-effect. The viewport owns the effect layer, outside the scroll
-translation, and does not use it for hit testing or semantics.
+effect. The viewport owns the nonlinear effect layer outside the scroll
+translation, and does not use that shader for hit testing or semantics.
 This is Linux Vulkan evidence, not an Android device run or new
 upstream registration credit.
 
@@ -116,3 +116,26 @@ both switch directions, the real Vulkan/wgpu rest frame agrees
 with its baseline at all 480,000 pixels. Switching only between
 shader and matrix preserves the live pull on the same indicator.
 This authored lifecycle check adds no upstream registration credit.
+
+
+## Hit geometry during the matrix fallback
+
+The authored pinned Flutter probe checks a two-pixel-wide real tap
+target inside each of a single-child scroller, a sliver viewport and
+a two-axis scroller. After the finger releases, the still-visible
+matrix stretch displaces the target beyond its original box. A tap
+at its painted center reports child-local coordinates (1, 12.5).
+A fresh fixture tapped at the resting center reports no action.
+
+The native single-child baseline visibly painted the displaced
+target but missed the tap. Native hit testing now reads the actual
+committed matrix stage, rather than the next spring sample or the
+unscaled scroll offset. Across all three mounted native viewports
+the effective child geometry and painted bounds agree, the painted
+center receives the tap at the same local coordinates, and the old
+center remains inert. The scrollable's own surface and the nonlinear
+shader's paint-only hit policy are unchanged. All six pinned cases
+and 84 focused native scrollbar, edge and memory tests passed.
+Ten required Vulkan WGPU checks also passed, including the nonlinear
+shader's stationary hit target and the mixed grid raster comparisons.
+This authored fixture adds no upstream registration credit.

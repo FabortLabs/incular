@@ -1876,3 +1876,162 @@ fn mixed_grid_edge_effects_preserve_inner_horizontal_outer_vertical_paint_order(
         scene.tree.verify_invariants().unwrap();
     }
 }
+
+#[test]
+fn automatic_matrix_stretch_routes_tap_at_the_painted_target_not_its_resting_point() {
+    use incular_config::{Axis, Clip};
+    use incular_core::Rect;
+    use incular_widgets::{
+        AndroidOverscrollIndicator, Center, GestureDetector, HitTestBehavior, Positioned,
+        SingleChildScrollView, Stack,
+    };
+    use incular_widgets::{TwoDimensionalChildDelegate, TwoDimensionalScrollView};
+    use std::cell::Cell;
+
+    const TARGET: Color = Color::rgba(240, 12, 24, 255);
+    let painted_target = |scene: &mut Scene| {
+        let mut transform = vec![Transform::IDENTITY];
+        for command in scene.tree.paint().commands() {
+            match command {
+                PaintCommand::PushTransform { transform: child } => {
+                    transform.push(transform.last().unwrap().then(*child));
+                }
+                PaintCommand::PushMatrixFilter { matrix, stage, .. } => {
+                    // Matrix filters resample in viewport coordinates;
+                    // their source picture commands still paint in world space.
+                    let world_matrix = stage.then(*matrix).then(stage.inverse().unwrap());
+                    transform.push(transform.last().unwrap().then(world_matrix));
+                }
+                PaintCommand::PopTransform | PaintCommand::PopEffect => {
+                    transform.pop();
+                }
+                PaintCommand::Rect { rect, color } if *color == TARGET => {
+                    return transform.last().unwrap().transform_rect_bbox(*rect);
+                }
+                _ => {}
+            }
+        }
+        panic!("the mounted target must paint");
+    };
+    let center =
+        |rect: Rect| rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+    for view in ["single child", "sliver", "grid"] {
+        for use_painted_point in [true, false] {
+            let taps = Rc::new(Cell::new(0));
+            let local_up = Rc::new(Cell::new(None));
+            let target = GestureDetector::new(Widget::box_(Size::new(2., 25.), TARGET))
+                .behavior(HitTestBehavior::Opaque)
+                .on_tap_up({
+                    let local_up = local_up.clone();
+                    move |event| local_up.set(Some(event.local_position))
+                })
+                .on_tap({
+                    let taps = taps.clone();
+                    move || taps.set(taps.get() + 1)
+                });
+            let target = Widget::from(target).with_key("matrix hit target");
+            let horizontal = ScrollController::new();
+            let vertical = ScrollController::new();
+            let child = || {
+                SizedBox::new()
+                    .width(800.)
+                    .height(200.)
+                    .child(Stack::new([Positioned::new(target.clone())
+                        .left(260.)
+                        .top(50.)]))
+            };
+            let scroll: Widget = match view {
+                "single child" => SingleChildScrollView::new(child())
+                    .scroll_direction(Axis::Horizontal)
+                    .physics(ScrollPhysics::clamping())
+                    .clip_behavior(Clip::None)
+                    .into(),
+                "sliver" => CustomScrollView::new([
+                    Box::new(SliverToBoxAdapter::new(child())) as Box<dyn Sliver>
+                ])
+                .scroll_direction(Axis::Horizontal)
+                .physics(ScrollPhysics::clamping())
+                .clip_behavior(Clip::None)
+                .into(),
+                _ => {
+                    let cells = TwoDimensionalChildDelegate::new(8, 8, move |cell| {
+                        let mut box_ = SizedBox::new().width(100.).height(200.);
+                        if cell.x_index == 2 && cell.y_index == 0 {
+                            box_ = box_.child(Stack::new([Positioned::new(target.clone())
+                                .left(60.)
+                                .top(50.)]));
+                        }
+                        Some(Widget::from(box_))
+                    });
+                    let mut grid = TwoDimensionalScrollView::with_controllers(
+                        cells,
+                        horizontal.clone(),
+                        vertical.clone(),
+                        200.,
+                        100.,
+                    )
+                    .decoration_clip_behavior(Axis::Horizontal, Clip::None);
+                    for axis in [Axis::Horizontal, Axis::Vertical] {
+                        grid.scrollable_mut()
+                            .set_axis_physics(axis, Some(ScrollPhysics::clamping()));
+                    }
+                    grid.viewport_mut().set_clip_behavior(Clip::None);
+                    grid.into()
+                }
+            };
+            let body = Center::new(SizedBox::new().width(320.).height(200.).child(scroll));
+            let mut scene = Scene::new(
+                Directionality::new(
+                    TextDirection::Ltr,
+                    ScrollConfiguration::new(body).behavior(
+                        ScrollBehavior::new()
+                            .platform(TargetPlatform::Android)
+                            .overscroll_indicator_style(AndroidOverscrollIndicator::Stretch)
+                            .stretch_shader_filter(false),
+                    ),
+                )
+                .into(),
+            );
+            let rest = painted_target(&mut scene);
+            let origin = Offset::new(400., 300.);
+            scene.send(PointerPhase::Down, origin);
+            scene.send(PointerPhase::Move, origin + Offset::new(60., 0.));
+            scene.pump(20);
+            scene.send(PointerPhase::Move, origin + Offset::new(120., 0.));
+            scene.pump(20);
+            scene.pump(300);
+            scene.send(PointerPhase::Up, origin + Offset::new(120., 0.));
+            scene.pump(1);
+            let displaced = painted_target(&mut scene);
+            assert!(
+                displaced.origin.x > rest.origin.x + rest.size.width + 1.,
+                "{view}: {displaced:?} {rest:?}"
+            );
+            let point = center(if use_painted_point { displaced } else { rest });
+            let target_element = scene
+                .tree
+                .element_with_key(&"matrix hit target".into())
+                .unwrap();
+            let (geometry, size) = scene.tree.element_geometry(target_element).unwrap();
+            let geometry = geometry.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size));
+            assert!((center(geometry) - center(displaced)).x.abs() < 0.001);
+            assert!((center(geometry) - center(displaced)).y.abs() < 0.001);
+            scene.send(PointerPhase::Down, point);
+            scene.send(PointerPhase::Up, point);
+            assert_eq!(
+                taps.get(),
+                usize::from(use_painted_point),
+                "{view} tap point {point:?}"
+            );
+            if use_painted_point {
+                let local = local_up.get().expect("tap carries a local point");
+                assert!(
+                    (local.x - 1.).abs() < 0.001 && (local.y - 12.5).abs() < 0.001,
+                    "{local:?}"
+                );
+            } else {
+                assert_eq!(local_up.get(), None);
+            }
+        }
+    }
+}
