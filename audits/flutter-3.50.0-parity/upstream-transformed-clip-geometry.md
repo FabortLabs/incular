@@ -330,3 +330,25 @@ canonical golden matches. The native regression rejects any new
 differences in solid regions and bounds each mode's remaining edge
 difference. Both focused Vulkan tests passed, including elevated
 isolated shadow controls.
+
+### Replay after exact affine fills and stencil admission
+
+The five unchanged pinned Flutter fixtures passed again. Required production
+wgpu Vulkan renders were compared before and after the affine fill and
+rectangular-stencil correction, using the same pinned PNGs:
+
+| Fixture | Pixels differing by more than one premultiplied channel byte | Total visible byte error |
+| --- | ---: | ---: |
+| Overlay | 470 → 456 | 6,036 → 4,254 |
+| ClipRect | 262 → 216 | 1,904 → 1,515 |
+| ClipRRect | 305 → 336 | 1,698 → 1,863 |
+| ClipOval | 317 → 324 | 3,309 → 3,349 |
+| ClipPath | 267 → 289 | 1,475 → 1,485 |
+
+The new path is more accurate for the original rotated square and rectangular
+clip. The other fixtures' underlying transformed fills changed as well, and
+their exact original comparisons did not improve. The rotated overlay's maximum
+alpha delta fell from 33 to 28. The fixtures still verify unchanged
+dimensions, clip order, expected solid colors, and the clear far corner. The independent mathematical affine test passes with both wgpu
+Vulkan and wgpu GL, including hard-clip admission at 1× and 2× DPR. The
+five original images are still compared mismatches on both backends.
