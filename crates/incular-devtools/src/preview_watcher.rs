@@ -49,15 +49,11 @@ struct WatchBackend {
     watcher: RecommendedWatcher,
     events: mpsc::Receiver<notify::Result<Event>>,
     overflow: Arc<Overflow>,
-    #[cfg(test)]
-    injected_events: mpsc::Sender<notify::Result<Event>>,
 }
 
 impl WatchBackend {
     fn open() -> Result<Self, notify::Error> {
         let (sender, events) = mpsc::channel(128);
-        #[cfg(test)]
-        let injected_events = sender.clone();
         let overflow = Arc::new(Overflow::default());
         let signal = overflow.clone();
         let watcher = RecommendedWatcher::new(
@@ -76,8 +72,6 @@ impl WatchBackend {
             watcher,
             events,
             overflow,
-            #[cfg(test)]
-            injected_events,
         })
     }
 
@@ -380,87 +374,8 @@ fn recoverable_backend_gap(error: &notify::Error) -> bool {
     }
 }
 
+// The fixture lives outside src and supplies callback faults at the receiver
+// boundary, without a test sender or fault path in the native backend.
 #[cfg(test)]
-mod backend_recovery_tests {
-    use super::*;
-    use crate::preview_manifest::PreviewManifest;
-    fn watcher() -> (tempfile::TempDir, PreviewWatcher) {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        fs::create_dir(root.join("src")).unwrap();
-        let cargo = root.join("Cargo.toml");
-        fs::write(
-            &cargo,
-            "[package]\nname='watch-recovery'\nversion='0.1.0'\n",
-        )
-        .unwrap();
-        let manifest = PreviewManifest::new(root.join(".widget_preview"), "sdk", cargo);
-        let watcher = PreviewWatcher::start(manifest.change_router().unwrap()).unwrap();
-        (temp, watcher)
-    }
-
-    #[tokio::test]
-    async fn native_backend_gap_rescans_and_keeps_watching() {
-        let (temp, mut watcher) = watcher();
-        watcher
-            .backend
-            .injected_events
-            .send(Err(notify::Error::io(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "temporary native watch interruption",
-            ))))
-            .await
-            .unwrap();
-        assert_eq!(
-            watcher.next_update().await.unwrap(),
-            Some(PreviewWatchUpdate::RescanRequired),
-        );
-        let new_source = temp.path().join("src/after_restart.rs");
-        fs::write(&new_source, "pub fn after_restart() {}").unwrap();
-        let update = tokio::time::timeout(Duration::from_secs(5), watcher.next_update())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            update,
-            Some(PreviewWatchUpdate::Change(PreviewChange::Source(
-                new_source
-            )))
-        );
-    }
-
-    #[tokio::test]
-    async fn resource_exhaustion_and_a_repeated_immediate_gap_are_not_retried() {
-        let (_temp, mut watcher) = watcher();
-        watcher
-            .backend
-            .injected_events
-            .send(Err(notify::Error::new(ErrorKind::MaxFilesWatch)))
-            .await
-            .unwrap();
-        assert!(matches!(
-            watcher.next_update().await,
-            Err(PreviewWatchError::Backend(notify::Error {
-                kind: ErrorKind::MaxFilesWatch,
-                ..
-            })),
-        ));
-        watcher.last_recovery = Some(Instant::now());
-        watcher
-            .backend
-            .injected_events
-            .send(Err(notify::Error::io(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "second immediate watch interruption",
-            ))))
-            .await
-            .unwrap();
-        assert!(matches!(
-            watcher.next_update().await,
-            Err(PreviewWatchError::Backend(notify::Error {
-                kind: ErrorKind::Io(_),
-                ..
-            })),
-        ));
-    }
-}
+#[path = "../tests/support/preview_watcher_backend.rs"]
+mod backend_recovery_tests;
