@@ -347,3 +347,19 @@ fallback; this change does not promote any upstream registration.
 Together with the previous controls the strict test compares 132 full
 native frames on Vulkan and GL at 1× and 2×; all are exact. The
 neighboring Vulkan Container tests also pass.
+
+### Hard oval clips with rotation and shear
+
+The pinned [affine Canvas probe](reference-probes/test/hard_oval_clip_affine_test.dart)
+records a rotated circle, rotated ellipse, shear, reflected shear,
+and a small rotated oval. The Path and RRect controls agree. WGPU
+transforms the quarter-conic controls before subdivision, splits
+the quadratic pieces at their vertical extrema, then uses the
+same fixed-point crossing convention. This avoids guessing the
+curved edge from an axis-aligned bounding box or shrinking its radius.
+
+The direct Canvas regression checks all pixels in eleven native
+frames, including the circular RRect form, without tessellating
+their clip path. The existing axis-aligned, trimmed and reflected
+controls stay exact. These are contained hard clips; partially
+visible affine bounds and antialiasing use a different path.

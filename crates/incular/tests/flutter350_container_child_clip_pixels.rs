@@ -423,3 +423,94 @@ fn hard_oval_clip_matches_fractional_reference_scanlines() {
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
+
+#[test]
+fn affine_hard_oval_clip_matches_pinned_scanline_coverage() {
+    use incular_core::Transform;
+    use incular_rendering::{Canvas, ClipCoverage, FillRule, Path, RRect};
+    use incular_widgets::CustomPaint;
+    use std::sync::Arc;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let pinned: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/hard-oval-clip/affine-scanlines.json"
+    ))
+    .unwrap();
+    let target_size = Size::new(128., 128.);
+    let mut failures = Vec::new();
+    for case in pinned.as_array().unwrap() {
+        let [w, h] = std::array::from_fn(|i| case["size"][i].as_f64().unwrap() as f32);
+        let affine = std::array::from_fn(|i| case["affine"][i].as_f64().unwrap());
+        let transform = Transform::from_coefficients(affine);
+        let rect = Rect::from_origin_size(Offset::ZERO, Size::new(w, h));
+        let representations: &[&str] = if case["consumer"] == "path" {
+            &["path"]
+        } else if w == h {
+            &["oval", "rrect"]
+        } else {
+            &["oval"]
+        };
+        let mut mask = [false; 128 * 128];
+        for row in case["rows"].as_array().unwrap() {
+            let [y, start, stop] = std::array::from_fn(|i| row[i].as_u64().unwrap() as usize);
+            mask[y * 128 + start..y * 128 + stop].fill(true);
+        }
+        for &kind in representations {
+            let mut canvas = Canvas::default();
+            canvas.save_transform(transform);
+            match kind {
+                "path" => {
+                    let mut builder = Path::builder();
+                    builder.add_oval(rect);
+                    canvas.save_clip_path(Arc::new(builder.build()), FillRule::NonZero);
+                }
+                "rrect" => {
+                    canvas.save_clip_rrect_with_coverage(
+                        RRect::uniform(rect, w * 0.5),
+                        ClipCoverage::HardEdge,
+                    );
+                }
+                _ => canvas.save_clip_oval(rect),
+            }
+            canvas.save_transform(transform.inverse().unwrap());
+            canvas.rect(
+                Rect::from_origin_size(Offset::new(-1., -1.), Size::new(130., 130.)),
+                Color::rgba(0, 255, 0, 255),
+            );
+            canvas.restore();
+            canvas.restore();
+            canvas.restore();
+            let meshes = renderer.counters().path_tessellation_cache_misses;
+            let actual = capture(
+                &mut renderer,
+                (128, 128),
+                CustomPaint::new(target_size, canvas.finish()),
+            );
+            let mut differences =
+                actual
+                    .chunks_exact(4)
+                    .zip(mask)
+                    .enumerate()
+                    .filter(|(_, (rgba, covered))| {
+                        *rgba != if *covered { [0, 255, 0, 255] } else { [0; 4] }
+                    });
+            if let Some((pixel, (rgba, expected))) = differences.next() {
+                failures.push(format!(
+                    "{} {kind}: {} differ, initially at ({},{}) {rgba:?} vs {expected}",
+                    case["name"],
+                    1 + differences.count(),
+                    pixel % 128,
+                    pixel / 128,
+                ));
+            } else if renderer.counters().path_tessellation_cache_misses != meshes {
+                failures.push(format!(
+                    "{} {kind}: unexpectedly tessellated the clip",
+                    case["name"]
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

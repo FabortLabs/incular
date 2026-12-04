@@ -1,10 +1,10 @@
-//! Fixed-point scan edges for the axis-aligned, non-antialiased oval clip.
+//! Fixed-point scan edges for the non-antialiased oval clip.
 //!
 //! Flutter's raster reference decomposes the four rational quarters into
 //! quadratic chords before rounding their intersections to integer pixels.
 //! Keeping the monotone chords, instead of a texture or one record per row,
 //! makes the upload independent of the number of rows covered by each chord.
-use incular_core::Rect;
+use incular_core::{Rect, Transform};
 
 type Point = [f32; 2];
 
@@ -35,36 +35,142 @@ impl HardOval {
         if !(l < r && t < b && [l, t, r, b].into_iter().all(|v| v.abs() <= 8192.)) {
             return None;
         }
-        // The rasterizer picks its clipped-edge path using conservative
-        // integer bounds, not the unrounded control rectangle.
-        const BIAS: f64 = 0.5 + 1.5 / 64.;
-        let [left_edge, top_edge, right_edge, bottom_edge] = clip.map(f64::from);
-        let needs_trim = (f64::from(l) - BIAS).ceil() < left_edge
-            || (f64::from(t) - BIAS).ceil() < top_edge
-            || (f64::from(r) + BIAS).floor() > right_edge
-            || (f64::from(b) + BIAS).floor() > bottom_edge;
+        let needs_trim = clip_cuts_bounds(clip, [l, t, r, b]);
         if needs_trim && !can_trim {
             return None;
         }
         let trim = needs_trim.then_some(clip);
-        let [mx, my] = [(l + r) * 0.5, (t + b) * 0.5];
-        let top = [mx, t];
-        let bottom = [mx, b];
+        let [top_right, bottom_right, bottom_left, top_left] = quarters([l, t, r, b]);
         let mut left = Vec::new();
         let mut right = Vec::new();
-        // Keep the clockwise conic order through subdivision, then
-        // order the final edges by row for the device's binary search.
-        conic([top, [r, t], [r, my]], trim, &mut right)?;
-        conic([[r, my], [r, b], bottom], trim, &mut right)?;
-        conic([bottom, [l, b], [l, my]], trim, &mut left)?;
-        conic([[l, my], [l, t], top], trim, &mut left)?;
+        let append = |conic, edges: &mut Vec<Edge>| {
+            conic_quadratics(conic, |points| {
+                if let Some(clip) = trim {
+                    trim_quad(points, clip, edges)
+                } else {
+                    quadratic(points, edges)
+                }
+            })
+        };
+        append(top_right, &mut right)?;
+        append(bottom_right, &mut right)?;
+        append(bottom_left, &mut left)?;
+        append(top_left, &mut left)?;
+        Some(Self::ordered(left, right))
+    }
+
+    pub(crate) fn from_affine(
+        local: Rect,
+        transform: Transform,
+        scale: f32,
+        clip: [f32; 4],
+    ) -> Option<Self> {
+        if !(local.size.width > 0. && local.size.height > 0.) {
+            return None;
+        }
+        let [a, b, c, d, tx, ty] = transform
+            .coefficients()
+            .map(|v| (v * f64::from(scale)) as f32);
+        let determinant = a * d - b * c;
+        if !determinant.is_finite() || determinant == 0. {
+            return None;
+        }
+        let clockwise = determinant > 0.;
+        let local_quarters = quarters([
+            local.origin.x,
+            local.origin.y,
+            local.origin.x + local.size.width,
+            local.origin.y + local.size.height,
+        ]);
+        // An affine ellipse is still exactly four rational quadratic
+        // segments; flatten only after applying the device transform.
+        let affine_quarters = local_quarters
+            .map(|curve| curve.map(|[x, y]| [a * x + c * y + tx, b * x + d * y + ty]));
+        let mut bounds = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for [x, y] in affine_quarters.iter().flatten().copied() {
+            if !(x.abs() <= 8192. && y.abs() <= 8192.) {
+                return None;
+            }
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+        // Keep viewport-trimmed affine clips on the generic path for
+        // now. Those also need splitting at X extrema before trimming.
+        if clip_cuts_bounds(clip, bounds) {
+            return None;
+        }
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for curve in affine_quarters {
+            conic_quadratics(curve, |points| {
+                monotone_y(points, |points| {
+                    let increasing = points[0][1] < points[2][1];
+                    let edges = if increasing == clockwise {
+                        &mut right
+                    } else {
+                        &mut left
+                    };
+                    quadratic(points, edges)
+                })
+            })?;
+        }
+        let result = Self::ordered(left, right);
+        // An oval has two unbroken sides over the same rows. If numeric
+        // collapse changed that topology, keep the generic stencil.
+        let span = |edges: &[Edge]| match (edges.first(), edges.last()) {
+            (Some(first), Some(last))
+                if edges
+                    .windows(2)
+                    .all(|pair| pair[0].end_row == pair[1].first_row) =>
+            {
+                Some((first.first_row, last.end_row))
+            }
+            _ => None,
+        };
+        let left_span = span(&result.left);
+        (left_span.is_some() && left_span == span(&result.right)).then_some(result)
+    }
+
+    fn ordered(mut left: Vec<Edge>, mut right: Vec<Edge>) -> Self {
         left.sort_unstable_by_key(|edge| edge.first_row);
         right.sort_unstable_by_key(|edge| edge.first_row);
-        Some(Self { left, right })
+        Self { left, right }
     }
 }
 
-fn conic(points: [Point; 3], trim: Option<[f32; 4]>, edges: &mut Vec<Edge>) -> Option<()> {
+fn clip_cuts_bounds([left, top, right, bottom]: [f32; 4], [l, t, r, b]: [f32; 4]) -> bool {
+    // The reference opts into clipping using conservative integer
+    // control bounds, not the unrounded mathematical ellipse.
+    const BIAS: f64 = 0.5 + 1.5 / 64.;
+    (f64::from(l) - BIAS).ceil() < f64::from(left)
+        || (f64::from(t) - BIAS).ceil() < f64::from(top)
+        || (f64::from(r) + BIAS).floor() > f64::from(right)
+        || (f64::from(b) + BIAS).floor() > f64::from(bottom)
+}
+
+fn quarters([l, t, r, b]: [f32; 4]) -> [[Point; 3]; 4] {
+    let [mx, my] = [(l + r) * 0.5, (t + b) * 0.5];
+    [
+        [[mx, t], [r, t], [r, my]],
+        [[r, my], [r, b], [mx, b]],
+        [[mx, b], [l, b], [l, my]],
+        [[l, my], [l, t], [mx, t]],
+    ]
+}
+
+fn conic_quadratics(
+    points: [Point; 3],
+    mut emit: impl FnMut([Point; 3]) -> Option<()>,
+) -> Option<()> {
     const WEIGHT: f32 = std::f32::consts::FRAC_1_SQRT_2;
     let [a, b, c] = points;
     let factor = (WEIGHT - 1.) / (4. * (1. + WEIGHT));
@@ -76,22 +182,17 @@ fn conic(points: [Point; 3], trim: Option<[f32; 4]>, edges: &mut Vec<Edge>) -> O
         depth += 1;
         error *= 0.25;
     }
-    split(points, WEIGHT, depth, trim, edges)
+    split(points, WEIGHT, depth, &mut emit)
 }
 
 fn split(
     points: [Point; 3],
     w: f32,
     depth: u8,
-    trim: Option<[f32; 4]>,
-    edges: &mut Vec<Edge>,
+    emit: &mut impl FnMut([Point; 3]) -> Option<()>,
 ) -> Option<()> {
     if depth == 0 {
-        return if let Some(clip) = trim {
-            trim_quad(points, clip, edges)
-        } else {
-            quadratic(points, edges)
-        };
+        return emit(points);
     }
     let [a, b, c] = points;
     let reciprocal = 1. / (1. + w);
@@ -108,16 +209,39 @@ fn split(
     // tangent exactly on a half-pixel row must stay on that row.
     let between =
         |value: f32, first: f32, last: f32| first.min(last) <= value && value <= first.max(last);
-    mid[1] = mid[1].clamp(a[1].min(c[1]), a[1].max(c[1]));
-    if !between(left[1], a[1], mid[1]) {
-        left[1] = a[1];
-    }
-    if !between(right[1], mid[1], c[1]) {
-        right[1] = c[1];
+    if between(b[1], a[1], c[1]) {
+        mid[1] = mid[1].clamp(a[1].min(c[1]), a[1].max(c[1]));
+        if !between(left[1], a[1], mid[1]) {
+            left[1] = a[1];
+        }
+        if !between(right[1], mid[1], c[1]) {
+            right[1] = c[1];
+        }
     }
     let w = (0.5 + w * 0.5).sqrt();
-    split([a, left, mid], w, depth - 1, trim, edges)?;
-    split([mid, right, c], w, depth - 1, trim, edges)
+    split([a, left, mid], w, depth - 1, emit)?;
+    split([mid, right, c], w, depth - 1, emit)
+}
+
+fn monotone_y(
+    mut points: [Point; 3],
+    mut emit: impl FnMut([Point; 3]) -> Option<()>,
+) -> Option<()> {
+    let [a, b, c] = points.map(|p| p[1]);
+    if a.min(c) <= b && b <= a.max(c) {
+        return emit(points);
+    }
+    let t = (a - b) / ((a - b) - b + c);
+    if !(t > 0. && t < 1.) {
+        points[1][1] = if (a - b).abs() < (b - c).abs() { a } else { c };
+        return emit(points);
+    }
+    let (mut head, mut tail) = divide_at(points, t);
+    let extremum = head[2][1];
+    head[1][1] = extremum;
+    tail[1][1] = extremum;
+    emit(head)?;
+    emit(tail)
 }
 
 // Trim monotone quarters before fixed-point subdivision. Merely
@@ -191,11 +315,15 @@ fn chop_at(
             .filter(|t| *t > 0. && *t < 1.)
             .min_by(f32::total_cmp)?
     };
+    Some(divide_at([p0, p1, p2], t))
+}
+
+fn divide_at([p0, p1, p2]: [Point; 3], t: f32) -> ([Point; 3], [Point; 3]) {
     let lerp = |a: Point, b: Point| [0, 1].map(|i| a[i] + (b[i] - a[i]) * t);
     let left = lerp(p0, p1);
     let right = lerp(p1, p2);
     let mid = lerp(left, right);
-    Some(([p0, left, mid], [mid, right, p2]))
+    ([p0, left, mid], [mid, right, p2])
 }
 
 fn vertical(x: f32, first: f32, last: f32, edges: &mut Vec<Edge>) -> Option<()> {

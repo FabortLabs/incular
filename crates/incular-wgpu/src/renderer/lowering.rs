@@ -615,7 +615,7 @@ impl WgpuRenderer {
         scale: f32,
     ) -> Option<ClipState> {
         let [a, b, c, d, _, _] = transform.coefficients();
-        if a == 0. || d == 0. || b != 0. || c != 0. || !scale.is_finite() || scale <= 0. {
+        if !scale.is_finite() || scale <= 0. || !transform.has_drawable_area() {
             return None;
         }
         let rect = transform.try_transform_rect_bbox(local)?;
@@ -638,7 +638,11 @@ impl WgpuRenderer {
             visible.x as f32, visible.y as f32,
             (visible.x + visible.width) as f32, (visible.y + visible.height) as f32,
         ];
-        let oval = crate::hard_oval::HardOval::new(rect, scale, device_clip, can_trim)?;
+        let oval = if b == 0. && c == 0. {
+            crate::hard_oval::HardOval::new(rect, scale, device_clip, can_trim)
+        } else {
+            crate::hard_oval::HardOval::from_affine(local, transform, scale, device_clip)
+        }?;
         if oval.left.is_empty() || oval.right.is_empty() {
             return Some(ClipState::Empty);
         }
