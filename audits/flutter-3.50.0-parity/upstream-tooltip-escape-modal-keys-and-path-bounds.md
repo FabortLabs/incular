@@ -362,3 +362,10 @@ and translated fixture. Perspective transforms are not covered.
 Both pinned cases and all 25 focused native path checks passed,
 including an equal-point join that preserves a rational conic's
 source control bounds.
+
+## Reusing a path builder
+
+Reset clears the recorded contours, pending move, and conic control
+metadata. The next relative line starts at the origin and interns as
+the same geometry as a fresh builder. The pinned Flutter reset probe
+and 26 focused native path checks passed.

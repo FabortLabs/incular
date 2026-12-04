@@ -329,3 +329,21 @@ fn extending_from_a_matching_point_skips_the_connector_without_losing_a_conic_co
     expected.conic_to(Offset::new(10., -38.), Offset::new(22., 24.), 0.4);
     assert_eq!(joined.build(), expected.build());
 }
+
+#[test]
+fn reset_discards_conic_metadata_and_restarts_relative_path_at_zero() {
+    let mut path = Path::builder();
+    path.move_to(Offset::new(12., 14.))
+        .conic_to(Offset::new(30., -100.), Offset::new(40., 25.), 0.4)
+        .close()
+        .move_to(Offset::new(300., 400.));
+    path.reset().relative_line_to(Offset::new(8., 6.));
+    let path = path.build();
+
+    let mut fresh = Path::builder();
+    fresh.line_to(Offset::new(8., 6.));
+    let fresh = fresh.build();
+    assert_eq!(path, fresh);
+    assert_eq!(path.bounds(), fresh.bounds());
+    assert_eq!(path.tight_bounds(), fresh.tight_bounds());
+}

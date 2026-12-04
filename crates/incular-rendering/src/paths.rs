@@ -792,6 +792,14 @@ impl PathBuilder {
         }
         self
     }
+
+    /// Clears all contours and restores the implicit origin, retaining
+    /// the builder's allocated storage for the next outline.
+    pub fn reset(&mut self) -> &mut Self {
+        self.path.truncate(0);
+        self.conics.clear();
+        self
+    }
     #[must_use]
     pub fn build(self) -> Path {
         Path::from_bez_path(self.path).with_conic_spans(self.conics)
