@@ -3328,7 +3328,8 @@ impl WidgetTree {
             return false;
         };
         self.keyboard_selection_carets.remove(&area);
-        let pending = self.pending_character_edges.remove(&area).is_some();
+        self.paragraph_word_origins.remove(&area);
+        let pending = self.pending_pointer_selection_edges.remove(&area).is_some();
         if self.static_selections.remove(&area).is_none() {
             return pending;
         }
@@ -3747,8 +3748,14 @@ impl WidgetTree {
 
     pub(super) fn sync_static_selection(&mut self, area: ElementId) {
         let selection = self.static_selections.get(&area).copied();
-        if selection.is_some() && !self.pending_character_edges.is_empty() {
-            self.pending_character_edges.remove(&area);
+        if !self.paragraph_word_origins.is_empty()
+            && self.paragraph_word_origins.get(&area)
+                .is_some_and(|&(_, _, committed)| Some(committed) != selection)
+        {
+            self.paragraph_word_origins.remove(&area);
+        }
+        if selection.is_some() && !self.pending_pointer_selection_edges.is_empty() {
+            self.pending_pointer_selection_edges.remove(&area);
         }
         if self.keyboard_selection_carets.get(&area)
             .is_some_and(|state| Some(state.selection) != selection)
@@ -4162,8 +4169,9 @@ impl WidgetTree {
                 self.sync_static_selection(area);
             } else {
                 self.static_selections.remove(&area);
-                if !self.pending_character_edges.is_empty() {
-                    self.pending_character_edges.remove(&area);
+                self.paragraph_word_origins.remove(&area);
+                if !self.pending_pointer_selection_edges.is_empty() {
+                    self.pending_pointer_selection_edges.remove(&area);
                 }
                 self.selection_keep_alives.remove(&area);
                 self.selection_paint_order.remove(&area);

@@ -1683,7 +1683,8 @@ impl WidgetTree {
             && old.controller() != new.controller()
         {
             self.static_selections.remove(&id);
-            self.pending_character_edges.remove(&id);
+            self.pending_pointer_selection_edges.remove(&id);
+            self.paragraph_word_origins.remove(&id);
             self.selection_keep_alives.remove(&id);
             self.selection_paint_order.remove(&id);
             let old = old.controller();
@@ -4618,8 +4619,11 @@ impl WidgetTree {
                             .remove(&effect.context.consumer_id());
                     }
                     self.selection_keep_alives.remove(&id);
-                    if !self.pending_character_edges.is_empty() {
-                        self.pending_character_edges.remove(&id);
+                    if !self.paragraph_word_origins.is_empty() {
+                        self.paragraph_word_origins.remove(&id);
+                    }
+                    if !self.pending_pointer_selection_edges.is_empty() {
+                        self.pending_pointer_selection_edges.remove(&id);
                     }
                     match element.widget.kind() {
                         WidgetKind::SelectionListener {

@@ -146,4 +146,99 @@ void main() {
       );
     }
   });
+  testWidgets(
+    'word-edge crossing retains the word that anchored the selection',
+    (tester) async {
+      final registry = Registry();
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: RichText(
+              text: const TextSpan(
+                text: 'how are you',
+                style: TextStyle(fontSize: 14),
+              ),
+              selectionRegistrar: registry,
+              selectionColor: const Color(0x80808080),
+            ),
+          ),
+        ),
+      );
+      final selectable = registry.paragraph!;
+      final events = [
+        const SelectWordSelectionEvent(globalPosition: Offset(70, 7)),
+        const SelectionEdgeUpdateEvent.forEnd(
+          globalPosition: Offset(133, 7),
+          granularity: TextGranularity.word,
+        ),
+        const SelectionEdgeUpdateEvent.forEnd(
+          globalPosition: Offset(21, 7),
+          granularity: TextGranularity.word,
+        ),
+        const SelectionEdgeUpdateEvent.forEnd(
+          globalPosition: Offset(77, 7),
+          granularity: TextGranularity.word,
+        ),
+        const SelectionEdgeUpdateEvent.forStart(
+          globalPosition: Offset(7, 7),
+          granularity: TextGranularity.word,
+        ),
+        const SelectionEdgeUpdateEvent.forStart(
+          globalPosition: Offset(133, 7),
+          granularity: TextGranularity.word,
+        ),
+      ];
+      const expected = [
+        (SelectionResult.end, 'are', 4, 7),
+        (SelectionResult.next, 'are you', 4, 11),
+        (SelectionResult.previous, 'how are', 7, 0),
+        (SelectionResult.end, 'are', 7, 4),
+        (SelectionResult.previous, 'how are', 0, 7),
+        (SelectionResult.next, 'are you', 11, 4),
+      ];
+      for (final (i, event) in events.indexed) {
+        final (result, content, start, end) = expected[i];
+        expect(
+          selectable.dispatchSelectionEvent(event),
+          result,
+          reason: 'step $i',
+        );
+        expect(
+          selectable.getSelectedContent()?.plainText,
+          content,
+          reason: 'step $i',
+        );
+        expect(
+          selectable.getSelection()?.startOffset,
+          start,
+          reason: 'step $i',
+        );
+        expect(selectable.getSelection()?.endOffset, end, reason: 'step $i');
+      }
+      selectable.dispatchSelectionEvent(const ClearSelectionEvent());
+      expect(
+        selectable.dispatchSelectionEvent(
+          const SelectionEdgeUpdateEvent.forStart(
+            globalPosition: Offset(77, 7),
+            granularity: TextGranularity.word,
+          ),
+        ),
+        SelectionResult.end,
+      );
+      expect(selectable.getSelection(), isNull);
+      expect(
+        selectable.dispatchSelectionEvent(
+          const SelectionEdgeUpdateEvent.forEnd(
+            globalPosition: Offset(133, 7),
+            granularity: TextGranularity.word,
+          ),
+        ),
+        SelectionResult.next,
+      );
+      expect(selectable.getSelectedContent()?.plainText, ' you');
+      expect(selectable.getSelection()?.startOffset, 7);
+    },
+  );
 }

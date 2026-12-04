@@ -298,3 +298,71 @@ fn character_pointer_updates_move_only_the_addressed_edge() {
         }
     }
 }
+
+#[test]
+fn word_pointer_updates_keep_the_origin_word_when_moving_either_edge() {
+    use incular_core::Offset;
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    const FACE: &str = "FlutterTest word pointer updates";
+    incular_text::register_application_font_as(FACE, std::fs::read(font).unwrap());
+    let controller = SelectionAreaController::new();
+    let label = Widget::from(
+        Text::new("how are you")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(FACE).font_size(14.)),
+    )
+    .with_key(Key::from("word edge paragraph"));
+    let mut runtime = Runtime::new(Widget::selection_area(
+        controller.clone(),
+        Align::new(Alignment::TOP_LEFT, label).into(),
+    ))
+    .unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let paragraph = runtime
+        .tree()
+        .element_with_key(&Key::from("word edge paragraph"))
+        .unwrap();
+    let mut send = |event| {
+        runtime
+            .tree_mut()
+            .dispatch_paragraph_fragment_selection_event(paragraph, 0, event)
+            .unwrap()
+    };
+    let edge = |x, is_end| SelectionEvent::WordEdgeUpdate {
+        position: Offset::new(x, 7.),
+        is_end,
+    };
+    let select = SelectionEvent::SelectWord {
+        position: Offset::new(70., 7.),
+    };
+    for (event, result, start, end, selected) in [
+        (select, SelectionResult::End, 4, 7, "are"),
+        (edge(133., true), SelectionResult::Next, 4, 11, "are you"),
+        (edge(21., true), SelectionResult::Previous, 7, 0, "how are"),
+        (edge(77., true), SelectionResult::End, 7, 4, "are"),
+        (edge(7., false), SelectionResult::Previous, 0, 7, "how are"),
+        (edge(133., false), SelectionResult::Next, 11, 4, "are you"),
+    ] {
+        assert_eq!(send(event), result, "{event:?}");
+        assert_eq!(controller.selected_text(), selected, "{event:?}");
+        assert_eq!(
+            controller.selection().range,
+            Some(SelectedContentRange::new(start, end)),
+            "{event:?}"
+        );
+    }
+    send(SelectionEvent::Clear);
+    assert_eq!(send(edge(77., false)), SelectionResult::End);
+    assert_eq!(controller.selection().range, None);
+    assert_eq!(send(edge(133., true)), SelectionResult::Next);
+    assert_eq!(controller.selected_text(), " you");
+    assert_eq!(
+        controller.selection().range,
+        Some(SelectedContentRange::new(7, 11))
+    );
+}

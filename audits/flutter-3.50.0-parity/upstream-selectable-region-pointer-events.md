@@ -227,3 +227,21 @@ commands, general custom-selectable dispatch, or additional registrations
 from the upstream spy suite.
 
 Both pinned cases and all 35 focused native selection tests passed.
+
+## Word-granularity pointer commands
+
+The pinned RenderParagraph word trace sends edge commands after selecting
+`are` in `how are you`. Reversing an edge across the anchor keeps the
+whole origin word in the selected range, and returning to it can leave
+the endpoints reversed (7 → 4 rather than 4 → 7). The exact sequence is
+4 → 7, 4 → 11, 7 → 0, 7 → 4, 0 → 7, and 11 → 4. Starting again after
+Clear has no retained word anchor: the first edge publishes no range,
+and the second gives 7 → 11, including the leading space.
+
+Incular's direct `WordEdgeUpdate` uses the painted fragment and retains
+word-boundary context only for the originating selection sequence. This
+is the direct, single-fragment comparison; arbitrary custom selectable
+payloads and paragraph-granularity pointer commands are not proven.
+The authored probe does not add an original registration.
+
+All three pinned cases and 41 focused native selection checks passed.

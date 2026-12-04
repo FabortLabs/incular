@@ -2274,7 +2274,10 @@ pub struct WidgetTree {
     static_selections: FastHashMap<ElementId, StaticSelection>,
     /// The first pointer edge of a direct selection command is not visible
     /// until the other edge is provided.
-    pending_character_edges: FastHashMap<ElementId, (StaticSelectionPoint, bool)>,
+    pending_pointer_selection_edges: FastHashMap<ElementId, (StaticSelectionPoint, bool)>,
+    /// Identifies a fragment that originated a direct word selection, and
+    /// the last range that this sequence published.
+    paragraph_word_origins: FastHashMap<ElementId, (ElementId, TextRange, StaticSelection)>,
     selection_keep_alives: FastHashMap<ElementId, FastHashMap<ElementId, SelectionKeepAlive>>,
     keyboard_selection_carets: FastHashMap<ElementId, KeyboardSelectionCarets>,
     /// Last command order for paint; it avoids sorting every selected leaf.

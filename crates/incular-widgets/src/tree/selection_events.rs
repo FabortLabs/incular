@@ -159,39 +159,12 @@ impl WidgetTree {
                 );
                 return Some(SelectionResult::None);
             }
-            SelectionEvent::CharacterEdgeUpdate { position, is_end } => {
-                let (edge, result) = self.paragraph_character_edge(paragraph, bounds, position)?;
-                let mut selection = if let Some(selection) =
-                    self.static_selections.get(&area).copied()
-                {
-                    selection
-                } else {
-                    let previous =
-                        self.pending_character_edges
-                            .remove(&area)
-                            .filter(|(point, was_end)| {
-                                *was_end != is_end
-                                    && self.selection_area_ancestor(point.element) == Some(area)
-                                    && self.selectable_text_value(point.element)
-                                        .is_some_and(|value| value.is_char_boundary(point.byte))
-                            });
-                    let Some((previous, _)) = previous else {
-                        self.pending_character_edges.insert(area, (edge, is_end));
-                        return Some(result);
-                    };
-                    StaticSelection {
-                        area,
-                        anchor: previous,
-                        extent: previous,
-                    }
-                };
-                if is_end {
-                    selection.extent = edge;
-                } else {
-                    selection.anchor = edge;
-                }
-                self.static_selections.insert(area, selection);
-                self.sync_static_selection(area);
+            SelectionEvent::CharacterEdgeUpdate { position, is_end }
+            | SelectionEvent::WordEdgeUpdate { position, is_end } => {
+                let by_word = matches!(event, SelectionEvent::WordEdgeUpdate { .. });
+                let result = self.update_paragraph_pointer_edge(
+                    area, paragraph, bounds, position, is_end, by_word,
+                )?;
                 return Some(result);
             }
             SelectionEvent::SelectWord { position } => {
@@ -213,15 +186,26 @@ impl WidgetTree {
                 if word.start() >= bounds.end && word.end() > bounds.end {
                     return Some(SelectionResult::Next);
                 }
-                return self
-                    .selectable_text_select(
-                        paragraph,
-                        TextSelection::new(
-                            word.start().clamp(bounds.start, bounds.end),
-                            word.end().clamp(bounds.start, bounds.end),
-                        ),
-                    )
-                    .then_some(SelectionResult::End);
+                let from = word.start().clamp(bounds.start, bounds.end);
+                let to = word.end().clamp(bounds.start, bounds.end);
+                let selection = StaticSelection {
+                    area,
+                    anchor: StaticSelectionPoint {
+                        element: paragraph,
+                        byte: from,
+                        affinity: TextAffinity::Downstream,
+                    },
+                    extent: StaticSelectionPoint {
+                        element: paragraph,
+                        byte: to,
+                        affinity: TextAffinity::Upstream,
+                    },
+                };
+                self.static_selections.insert(area, selection);
+                self.paragraph_word_origins
+                    .insert(area, (paragraph, bounds, selection));
+                self.sync_static_selection(area);
+                return Some(SelectionResult::End);
             }
             SelectionEvent::SelectParagraph { position, absorb } => {
                 if absorb {
@@ -311,12 +295,139 @@ impl WidgetTree {
         Some(result)
     }
 
-    fn paragraph_character_edge(
+    fn update_paragraph_pointer_edge(
+        &mut self,
+        area: ElementId,
+        paragraph: ElementId,
+        bounds: TextRange,
+        position: Offset,
+        is_end: bool,
+        by_word: bool,
+    ) -> Option<SelectionResult> {
+        let (mut edge, relative, empty) =
+            self.paragraph_pointer_hit(paragraph, bounds, position)?;
+        let existing = self.static_selections.get(&area).copied();
+        let mut stationary = existing.map(|range| if is_end { range.anchor } else { range.extent });
+        if stationary.is_none() {
+            stationary = self
+                .pending_pointer_selection_edges
+                .remove(&area)
+                .filter(|(point, was_end)| {
+                    *was_end != is_end
+                        && self.selection_area_ancestor(point.element) == Some(area)
+                        && self
+                            .selectable_text_value(point.element)
+                            .is_some_and(|value| value.is_char_boundary(point.byte))
+                })
+                .map(|(point, _)| point);
+        }
+        let origin = self
+            .paragraph_word_origins
+            .get(&area)
+            .copied()
+            .filter(|&(_, _, previous)| Some(previous) == existing);
+        if by_word && !empty {
+            let text = self.selectable_text_value(paragraph)?;
+            let target = (relative == SelectionResult::End)
+                .then(|| word_points(text, bounds, edge))
+                .flatten();
+            if let Some(other) = stationary
+                .filter(|p| p.element == paragraph && (bounds.start..=bounds.end).contains(&p.byte))
+            {
+                let before = edge.byte < other.byte;
+                let at_other = edge.byte == other.byte;
+                let started_here = origin.is_some_and(|(element, fragment, _)| {
+                    element == paragraph && fragment == bounds
+                });
+                if started_here && let Some(previous) = existing {
+                    let inverted = previous.anchor.byte > previous.extent.byte;
+                    let crosses = if is_end {
+                        before
+                    } else {
+                        edge.byte > other.byte
+                    };
+                    let swap = if target.is_some() || !is_end {
+                        !at_other && inverted != crosses
+                    } else {
+                        at_other || inverted != crosses
+                    };
+                    if swap && let Some((start, end)) = word_points(text, bounds, other) {
+                        stationary = Some(if target.is_some() {
+                            if other.byte == start.byte { end } else { start }
+                        } else if inverted == is_end {
+                            start
+                        } else {
+                            end
+                        });
+                    }
+                    if let Some((start, end)) = target {
+                        edge = if at_other {
+                            if is_end {
+                                previous.extent
+                            } else {
+                                previous.anchor
+                            }
+                        } else if before {
+                            start
+                        } else {
+                            end
+                        };
+                    }
+                } else if let Some((start, end)) = target {
+                    edge = if before { start } else { end };
+                }
+            } else if let Some((start, end)) = target {
+                // With no opposite edge in the fragment, choose the nearer
+                // word boundary and break ties toward its logical end.
+                let old = edge.byte;
+                edge = if utf16_distance(text, start.byte, old)
+                    < utf16_distance(text, end.byte, old)
+                {
+                    start
+                } else {
+                    end
+                };
+            }
+        }
+        let result = if empty {
+            relative
+        } else if edge.byte == bounds.end {
+            SelectionResult::Next
+        } else if edge.byte == bounds.start {
+            SelectionResult::Previous
+        } else {
+            relative
+        };
+        let Some(opposite) = stationary else {
+            self.pending_pointer_selection_edges
+                .insert(area, (edge, is_end));
+            return Some(result);
+        };
+        let (anchor, extent) = if is_end {
+            (opposite, edge)
+        } else {
+            (edge, opposite)
+        };
+        let selection = StaticSelection {
+            area,
+            anchor,
+            extent,
+        };
+        self.static_selections.insert(area, selection);
+        if let Some((element, fragment, _)) = origin {
+            self.paragraph_word_origins
+                .insert(area, (element, fragment, selection));
+        }
+        self.sync_static_selection(area);
+        Some(result)
+    }
+
+    fn paragraph_pointer_hit(
         &mut self,
         paragraph: ElementId,
         bounds: TextRange,
         position: Offset,
-    ) -> Option<(StaticSelectionPoint, SelectionResult)> {
+    ) -> Option<(StaticSelectionPoint, SelectionResult, bool)> {
         let render = self.render_id(paragraph)?;
         let local = self.text_local_pointer_position(render, position, None)?;
         if !local.x.is_finite() || !local.y.is_finite() {
@@ -341,7 +452,10 @@ impl WidgetTree {
             Some(rect) => rect,
             None => {
                 let (origin, height) = self.paragraph_caret_metrics(
-                    paragraph, bounds.start, TextAffinity::Downstream, 0.,
+                    paragraph,
+                    bounds.start,
+                    TextAffinity::Downstream,
+                    0.,
                 )?;
                 Rect::from_origin_size(origin, Size::new(0., height))
             }
@@ -363,18 +477,14 @@ impl WidgetTree {
             let caret = node.text_layout()?.closest_text_position(adjusted);
             (caret.offset.clamp(bounds.start, bounds.end), caret.affinity)
         };
-        let result = if empty {
-            relative
-        } else if byte == bounds.end {
-            SelectionResult::Next
-        } else if byte == bounds.start {
-            SelectionResult::Previous
-        } else {
-            relative
-        };
         Some((
-            StaticSelectionPoint { element: paragraph, byte, affinity },
-            result,
+            StaticSelectionPoint {
+                element: paragraph,
+                byte,
+                affinity,
+            },
+            relative,
+            empty,
         ))
     }
 
@@ -479,6 +589,43 @@ impl WidgetTree {
         };
         Some((byte, affinity, result))
     }
+}
+
+fn word_points(
+    text: &str,
+    fragment: TextRange,
+    hit: StaticSelectionPoint,
+) -> Option<(StaticSelectionPoint, StaticSelectionPoint)> {
+    let probe = match hit.affinity {
+        TextAffinity::Downstream => hit.byte,
+        TextAffinity::Upstream => text
+            .get(..hit.byte)?
+            .char_indices()
+            .next_back()
+            .map_or(0, |(offset, _)| offset),
+    };
+    let (start, end) = incular_text::word_boundary_at(text, probe);
+    if (start < fragment.start && end <= fragment.start)
+        || (start >= fragment.end && end > fragment.end)
+    {
+        return None;
+    }
+    Some((
+        StaticSelectionPoint {
+            byte: start.max(fragment.start),
+            affinity: TextAffinity::Downstream,
+            ..hit
+        },
+        StaticSelectionPoint {
+            byte: end.min(fragment.end),
+            affinity: TextAffinity::Upstream,
+            ..hit
+        },
+    ))
+}
+
+fn utf16_distance(text: &str, a: usize, b: usize) -> usize {
+    text[a.min(b)..a.max(b)].encode_utf16().count()
 }
 
 const fn movement_boundary(forward: bool) -> SelectionResult {
