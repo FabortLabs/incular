@@ -3908,9 +3908,15 @@ impl WidgetTree {
                 let Some(render) = self.render_id(member.element) else { continue; };
                 let Some(layout) = self.renders.get(render.0).and_then(RenderNode::text_layout_cloned)
                 else { continue; };
-                let transform = area_transform.then(self.render_world_transform(render));
-                rects.extend(selection_rects(&layout, range, 0., 0., 0.)
-                    .map(|rect| transform.transform_rect_bbox(rect)));
+                let local_rects = selection_rects(&layout, range, 0., 0., 0.);
+                if let Some(matrix) = self.selection_paint_matrix(area, member.element, render) {
+                    rects.extend(local_rects.map(|rect| {
+                        super::layout::project_paint_matrix_rect(matrix, rect)
+                    }).filter(|rect| rect.size.width > 0. && rect.size.height > 0.));
+                } else {
+                    let transform = area_transform.then(self.render_world_transform(render));
+                    rects.extend(local_rects.map(|rect| transform.transform_rect_bbox(rect)));
+                }
             }
         }
         let backward = SelectionSlice::new(self, entries, selection).is_some_and(|slice| slice.backward);
@@ -3973,18 +3979,43 @@ impl WidgetTree {
         let render = self.render_id(point.element)?;
         let layout = self.renders.get(render.0)?.text_layout()?.as_ref();
         let (x, y, line_height) = caret_geometry(layout, point.byte, point.affinity);
-        let area_transform = self
-            .render_id(area)
-            .and_then(|render| self.render_world_transform(render).inverse())
-            .unwrap_or(CoreTransform::IDENTITY);
-        let position = area_transform
-            .then(self.render_world_transform(render))
-            .transform_point(Offset::new(x, y));
+        // Selection markers attach to the bottom of the caret, while
+        // the caret query itself describes the top of the line.
+        let anchor = Offset::new(x, y + line_height);
+        let position = if let Some(matrix) = self.selection_paint_matrix(area, point.element, render) {
+            let projected = matrix.transform_point(incular_core::Point64::new(
+                f64::from(anchor.x),
+                f64::from(anchor.y),
+            ));
+            let position = Offset::new(projected.x as f32, projected.y as f32);
+            if !(position.x.is_finite() && position.y.is_finite()) {
+                return None;
+            }
+            position
+        } else {
+            let area_transform = self
+                .render_id(area)
+                .and_then(|render| self.render_world_transform(render).inverse())
+                .unwrap_or(CoreTransform::IDENTITY);
+            area_transform.then(self.render_world_transform(render)).transform_point(anchor)
+        };
         Some(SelectionPoint {
             local_position: position,
             line_height,
             handle_type,
         })
+    }
+
+    fn selection_paint_matrix(
+        &self,
+        area: ElementId,
+        element: ElementId,
+        render: RenderObjectId,
+    ) -> Option<incular_core::Matrix4> {
+        if !self.has_projective_paint_ancestor(render, true) {
+            return None;
+        }
+        self.element_paint_matrix_to(element, Some(self.element_address(area)?)).ok()
     }
 
     fn external_selection_registrar(&self, id: ElementId) -> Option<crate::SelectionRegistrar> {

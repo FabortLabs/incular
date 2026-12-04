@@ -175,41 +175,52 @@ fn changing_the_perspective_does_not_detach_the_primary_focus() {
     assert!((focus.rect().size.width - 100. / 3.).abs() < 0.001);
 }
 
-#[test]
-fn a_projective_mouse_drag_selects_the_painted_read_only_text() {
+fn drag_over_read_only_text(
+    coefficient: f64,
+    nested: bool,
+) -> Option<incular_widgets::SelectionAreaController> {
     use incular_config::{Alignment, TextDirection};
     use incular_core::{
         Matrix4, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, time::Instant,
     };
     use incular_text::{TextStyle, register_application_font_as};
     use incular_widgets::{
-        Align, RawPointerEvent, SelectableRegion, SelectionAreaController, Text, Transform,
+        Align, RawPointerEvent, SelectableRegion, SelectionAreaController, SelectionContainer,
+        Text, Transform, Widget,
     };
 
     const FAMILY: &str = "Pinned projected selection Ahem";
-    let Some(ahem) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
+    let ahem = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")?;
     register_application_font_as(FAMILY, std::fs::read(ahem).expect("read pinned Ahem"));
     let selection = SelectionAreaController::new();
     let leaf = Text::new("abcdefghij")
         .text_direction(TextDirection::Ltr)
         .style(TextStyle::new().font_family(FAMILY).font_size(14.));
     let mut matrix = *Matrix4::IDENTITY.columns();
-    matrix[7] = 0.01;
+    matrix[7] = coefficient;
     let projected = Transform::from_matrix4(Matrix4::from_columns(matrix), leaf).unwrap();
-    let region = SelectableRegion::new(projected).controller(selection.clone());
+    let inner = SelectionAreaController::new();
+    let child = if nested {
+        Widget::from(SelectionContainer::with_controller(
+            inner.clone(),
+            projected,
+        ))
+    } else {
+        projected.into()
+    };
+    let region = SelectableRegion::new(child).controller(selection.clone());
     let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, region).into()).unwrap();
     runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
     let start = Instant::now();
     let view = Constraints::tight(Size::new(800., 600.));
     runtime.run_frame_at(view, start).unwrap();
 
+    let divisor = 1. + 12. * coefficient as f32;
     for (index, (phase, x)) in [
-        (PointerPhase::Down, 25.),
-        (PointerPhase::Move, 50.),
-        (PointerPhase::Move, 75.),
-        (PointerPhase::Up, 75.),
+        (PointerPhase::Down, 28.),
+        (PointerPhase::Move, 56.),
+        (PointerPhase::Move, 84.),
+        (PointerPhase::Up, 84.),
     ]
     .into_iter()
     .enumerate()
@@ -225,7 +236,7 @@ fn a_projective_mouse_drag_selects_the_painted_read_only_text() {
                 } else {
                     PRIMARY_POINTER_BUTTON
                 },
-                Offset::new(x, 12. / 1.12),
+                Offset::new(x / divisor, 12. / divisor),
                 phase,
                 now,
             )
@@ -234,4 +245,44 @@ fn a_projective_mouse_drag_selects_the_painted_read_only_text() {
         runtime.run_frame_at(view, now).unwrap();
     }
     assert_eq!(selection.selected_text(), "cdef");
+    Some(if nested { inner } else { selection })
+}
+
+#[test]
+fn a_projective_mouse_drag_selects_the_painted_read_only_text() {
+    let _ = drag_over_read_only_text(0.01, false);
+}
+
+#[test]
+fn a_nested_selection_controller_exposes_geometry_in_the_painted_plane() {
+    for coefficient in [0.0, 0.01] {
+        let Some(selection) = drag_over_read_only_text(coefficient, true) else {
+            return;
+        };
+        assert_eq!(selection.selected_text(), "cdef");
+        let geometry = selection.selection_geometry();
+        let start = geometry.start_selection_point.unwrap();
+        let end = geometry.end_selection_point.unwrap();
+        let [rect] = geometry.selection_rects.as_slice() else {
+            panic!("expected one selected rectangle, got {geometry:?}");
+        };
+        let divisor = 1. + 14. * coefficient as f32;
+        for (actual, expected) in [
+            (rect.origin.x, 28. / divisor),
+            (rect.origin.y, 0.),
+            (rect.origin.x + rect.size.width, 84.),
+            (rect.origin.y + rect.size.height, 14. / divisor),
+            (start.local_position.x, 28. / divisor),
+            (start.local_position.y, 14. / divisor),
+            (end.local_position.x, 84. / divisor),
+            (end.local_position.y, 14. / divisor),
+            (start.line_height, 14.),
+            (end.line_height, 14.),
+        ] {
+            assert!(
+                (actual - expected).abs() < 0.001,
+                "{coefficient}: {actual} != {expected}"
+            );
+        }
+    }
 }

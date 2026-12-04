@@ -148,3 +148,20 @@ an unprojected glyph hit. The native gesture selects `cdef`;
 the pinned probe and 91 focused native selection, scrolling, caret,
 and perspective tests passed. No additional upstream registration
 credit is taken.
+
+## Nested delegate geometry follows the selected paint rectangles
+
+The pinned nested delegate reports a bottom-of-line anchor even for
+the ordinary, untransformed selection. Under perspective, the
+anchors for offsets 2 and 6 project from (28, 14) and (84, 14)
+to approximately (24.5613, 12.2807) and (73.6839, 12.2807).
+The selected rectangle has those projected bottom edges but still
+reaches x=84 on the top edge. Its line-height metadata stays 14.
+
+Incular previously published line-top anchors and flat rectangles.
+The retained controller now anchors to the bottom of the caret and
+uses the relative paint matrix for its projected geometry. Both
+pinned variants and 119 focused native selection, handles, and
+scrolling tests passed. The new fixture verifies the delegate's
+published geometry, not the rendered artwork of a platform handle,
+and adds no upstream registration credit.
