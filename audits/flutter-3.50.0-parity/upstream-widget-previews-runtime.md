@@ -226,19 +226,26 @@ an authored comparison, not another original registration.
 
 ## Local package dependencies in the generated preview scaffold
 
-For `regress_176018_test.dart:46`, pinned Flutter wrote both expected
-local path entries under dependencies and dependency_overrides.
-The full test timed out while fetching the rest of the scaffold's
-tooling dependencies, so the original remains partial.
+The first `regress_176018_test.dart:46` run reached the correct local
+paths but timed out fetching unrelated packages. The unchanged pinned
+case later passed, using real Pub resolution with both workspace
+packages present as dependencies and local overrides.
 
 The native writer builds the scaffold's Cargo.toml from its host
 template. Workspace packages appear as direct paths and crates.io
 patches. A real offline Cargo metadata run resolves a workspace
 example's version-only reference to its local sibling. Regenerating
-without a member removes its dependency and patch, without losing
+without a member removes its dependency and patch without losing
 host metadata. An ambiguous duplicate name leaves the existing
-manifest untouched. Two direct and five adjacent native checks
-passed. This does not claim to launch a browser preview.
+manifest untouched.
+
+A real CLI-launched WebGPU fixture declares a version-only dependency
+on a workspace peer. The generated manifest gives the peer both a
+direct path and a local patch; the compiled factory calls the peer's
+function to choose its color. Chromium paints all 680 expected pixels.
+The project's original lock remains unchanged. This is a paired
+dependency-resolution difference: Cargo's local patches replace
+Flutter's Pub dependency overrides.
 
 ## Disposed analysis contexts
 

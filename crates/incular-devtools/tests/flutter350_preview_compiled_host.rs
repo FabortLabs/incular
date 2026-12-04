@@ -494,6 +494,13 @@ fn browser_preview_empty_gallery_opens_documentation_on_activation() {
     exercise_machine_start_in(true, MachineReload::None, MachineProject::EmptyGallery);
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles the real WebGPU gallery with a version-only workspace dependency"]
+fn browser_preview_resolves_and_renders_a_local_workspace_peer() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::WorkspacePeer);
+}
+
 #[test]
 #[ignore = "compiles and restarts a real server-only widget preview process"]
 fn web_server_machine_restart_keeps_its_url_and_its_bundle_on_failure() {
@@ -533,6 +540,7 @@ enum MachineProject {
     TallGallery,
     SearchGallery,
     EmptyGallery,
+    WorkspacePeer,
 }
 
 fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, project: MachineProject) {
@@ -574,6 +582,40 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
     let tall = project == MachineProject::TallGallery;
     let search = project == MachineProject::SearchGallery;
     let empty = project == MachineProject::EmptyGallery;
+    let workspace_peer = project == MachineProject::WorkspacePeer;
+    if workspace_peer {
+        let manifest = selected.join("Cargo.toml");
+        let mut source = fs::read_to_string(&manifest).unwrap();
+        source.push_str(
+            "
+[dependencies.preview_peer]
+version='0.1'
+
+[workspace]
+members=['peer']
+resolver='3'
+",
+        );
+        fs::write(&manifest, source).unwrap();
+        put(
+            &selected,
+            "peer/Cargo.toml",
+            "[package]
+name='preview_peer'
+version='0.1.0'
+edition='2024'
+",
+        );
+        put(&selected, "peer/src/lib.rs", "pub fn red() -> u8 { 113 }");
+        let cards = selected.join("custom/cards.rs");
+        let original = fs::read_to_string(&cards).unwrap();
+        let linked = original.replace(
+            "Color::rgba(113, 9, 15, 255)",
+            "Color::rgba(preview_peer::red(), 9, 15, 255)",
+        );
+        assert_ne!(linked, original);
+        fs::write(cards, linked).unwrap();
+    }
     if empty {
         put(&selected, "custom/cards.rs", "pub fn ordinary() {}");
     }
@@ -676,6 +718,21 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
         assert_eq!(registry.contains("use ::actual_library_name::cards as _i1;"), !empty);
         assert_eq!(registry.contains("build: _i1::card"), !empty);
         assert_eq!(registry.contains("custom/cards.rs"), !empty);
+        if workspace_peer {
+            let manifest: toml::Table =
+                fs::read_to_string(selected.join(".widget_preview/Cargo.toml"))
+                    .unwrap().parse().unwrap();
+            let path = selected.join("peer").canonicalize().unwrap();
+            let expected = path.to_str().unwrap().replace('\\', "/");
+            assert_eq!(
+                manifest["dependencies"]["preview_peer"]["path"].as_str(),
+                Some(expected.as_str())
+            );
+            assert_eq!(
+                manifest["patch"]["crates-io"]["preview_peer"]["path"].as_str(),
+                Some(expected.as_str())
+            );
+        }
     }
     let url = url::Url::parse(started["params"]["url"].as_str().unwrap()).unwrap();
     assert_eq!(url.host_str(), Some("127.0.0.1"));
