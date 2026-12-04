@@ -27,10 +27,7 @@ fn row(renderer: &mut WgpuRenderer, quality: FilterQuality, image: &ImageHandle)
         .record_offset_layer_for_image(root, destination, 1.)
         .unwrap();
     let frame = renderer.capture_layer_image(&scene).unwrap();
-    frame.rgba8[48..96]
-        .chunks_exact(4)
-        .map(|pixel| pixel.try_into().unwrap())
-        .collect()
+    frame.rgba8[48..96].as_chunks::<4>().0.to_vec()
 }
 
 #[test]
@@ -146,9 +143,9 @@ fn minified(
         .capture_layer_image(&scene)
         .unwrap()
         .rgba8
-        .chunks_exact(4)
-        .map(|pixel| pixel.try_into().unwrap())
-        .collect()
+        .as_chunks::<4>()
+        .0
+        .to_vec()
 }
 
 fn medium_renderer() -> Option<WgpuRenderer> {

@@ -212,7 +212,7 @@ fn check_shader(shader: &'static [u8], radius: f32, cases: &[(f32, [u8; 6])]) {
         let alpha = |x, y| pixels[((y * SIDE + x) * 4 + 3) as usize];
         let actual = [15, 16, 17, 18, 19, 32].map(|x| alpha(x, 32));
         if radius > 0. && width == 0.03125 {
-            assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] <= 12));
+            assert!(pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] <= 12));
             // Stay close to Flutter on the curve too. The shader estimates
             // the normal from a pixel quad; Skia's curve AA uses a
             // different sampling pattern from the straight part of the rim.
@@ -223,7 +223,7 @@ fn check_shader(shader: &'static [u8], radius: f32, cases: &[(f32, [u8; 6])]) {
             }
         }
         if width == 0.001 {
-            assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] <= 1));
+            assert!(pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] <= 1));
         }
         drop(pixels);
         readback.unmap();

@@ -263,7 +263,7 @@ fn tessellated_boundary_mesh(
         Point::new(f64::from(x), f64::from(y))
     };
     let mut exposed = HashMap::<(u32, u32), (u32, u32)>::new();
-    for triangle in interior.indices.chunks_exact(3) {
+    for triangle in interior.indices.as_chunks::<3>().0 {
         let [a, mut b, mut c] = [triangle[0], triangle[1], triangle[2]];
         let signed = (point_at(b) - point_at(a)).cross(point_at(c) - point_at(a));
         if signed == 0. {

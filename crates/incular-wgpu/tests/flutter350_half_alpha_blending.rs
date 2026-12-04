@@ -166,8 +166,10 @@ fn compare_float_and_unorm_attachment_source_over() {
     let unorm = render(&device, &queue, &shader, Rgba8Unorm, 4);
     let float = render(&device, &queue, &shader, Rgba16Float, 8);
     let f16: Vec<u16> = float
-        .chunks_exact(2)
-        .map(|v| u16::from_le_bytes(v.try_into().unwrap()))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|bytes| u16::from_le_bytes(*bytes))
         .collect();
     eprintln!(
         "{:?}: RGBA8 {unorm:?}; RGBA16F {f16:x?}",
@@ -187,7 +189,7 @@ fn compare_float_and_unorm_attachment_source_over() {
     // UNORM8 blend precision can be backend dependent. A replacement draw
     // quantizes once and does not rely on fixed-function blending.
     assert_eq!(&unorm[12..], &[128, 128, 255, 255]);
-    for pixel in unorm[..12].chunks_exact(4) {
+    for pixel in unorm[..12].as_chunks::<4>().0 {
         assert_eq!(pixel[0], pixel[1]);
         assert!((127..=128).contains(&pixel[0]));
         assert_eq!(&pixel[2..], &[255, 255]);

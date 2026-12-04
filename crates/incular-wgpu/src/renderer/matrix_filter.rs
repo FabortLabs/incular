@@ -279,7 +279,7 @@ impl WgpuRenderer {
             let width = |shift: u32| (source.width >> shift).max(1);
             let height = |shift: u32| (source.height >> shift).max(1);
             let (parent_width, parent_height) = (width(level - 1), height(level - 1));
-            let odd_axis = |extent: u32| extent > 1 && extent % 2 != 0;
+            let odd_axis = |extent: u32| extent > 1 && !extent.is_multiple_of(2);
             let params = GpuBlurParams {
                 source_origin: [0.; 2],
                 source_size: [parent_width as f32, parent_height as f32],

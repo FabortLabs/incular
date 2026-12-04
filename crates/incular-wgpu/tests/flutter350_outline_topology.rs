@@ -23,7 +23,9 @@ fn nonzero_overlap_has_no_antialias_edges_through_its_interior() {
     assert!(!mesh.indices.is_empty());
     let outer_edges = mesh
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter_map(|triangle| {
             let mut outer = triangle
                 .iter()
