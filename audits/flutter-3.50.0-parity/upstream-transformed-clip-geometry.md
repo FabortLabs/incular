@@ -952,3 +952,21 @@ It no longer requests the binary fallback; blend groups not covered
 by this check remain guarded. The filtered and plain native frames
 match on Vulkan and GL. This is one authored comparison, not additional
 upstream registration credit.
+
+### Source and Clear inside a fractional rectangular clip
+
+The authored reference captures two 16 × 16 RGBA frames after
+restoring Source or Clear into a fractional rectangular clip. Source
+interpolates between the current black background and the white group
+result. Clear removes only the masked share of the destination alpha.
+The native retained blend group originally treated the edge as binary.
+
+For these modes a soft clip selects the destination-reading pipeline,
+which interpolates the full result with the old destination. At
+half coverage the standalone rectangle mask must first be rounded to
+128/255, so Clear leaves alpha 127, not 128. With that quantization,
+all 512 native pixels match the pinned captures on both Vulkan and GL.
+The quantization is limited to one standalone analytic rectangle in
+the destination-blend shader. Other clip chains keep their existing
+weights, and this probe does not verify the other blend modes.
+No original registration is added.

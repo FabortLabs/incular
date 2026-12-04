@@ -1120,3 +1120,50 @@ fn src_over_backdrop_respects_the_soft_rectangle_that_contains_it() {
         "the filtered source must use the fractional clip"
     );
 }
+
+#[test]
+fn retained_source_and_clear_blends_keep_fractional_clip_coverage() {
+    use incular_config::{StackFit, TextDirection};
+    use incular_rendering::BlendMode;
+    use incular_widgets::{
+        ClipRect, ClipShape, CustomClipper, Directionality, Stack, internal::Blend,
+    };
+
+    struct FractionalPanel;
+    impl CustomClipper for FractionalPanel {
+        fn get_clip(&self, _: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(2.25, 2.5),
+                Size::new(8., 8.),
+            ))
+        }
+    }
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let expected = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/rect-clip-blend/contained.rgba"
+    );
+    for (index, mode) in [BlendMode::Src, BlendMode::Clear].into_iter().enumerate() {
+        let panel: Widget = ClipRect::new(Blend::new(mode, ColoredBox::empty(Color::WHITE)))
+            .clip_behavior(Clip::AntiAlias)
+            .custom_clipper(FractionalPanel)
+            .into();
+        let scene = Directionality::new(
+            TextDirection::Ltr,
+            Stack::new([ColoredBox::empty(Color::BLACK).into(), panel]).fit(StackFit::Expand),
+        );
+        let frame = capture(&mut renderer, (16, 16), scene);
+        let pinned = &expected[index * 1024..(index + 1) * 1024];
+        let differing = frame
+            .chunks_exact(4)
+            .zip(pinned.chunks_exact(4))
+            .enumerate()
+            .find(|(_, (actual, reference))| actual != reference);
+        assert_eq!(
+            differing, None,
+            "blend {mode:?} differs from pinned Flutter"
+        );
+    }
+}

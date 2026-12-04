@@ -87,7 +87,11 @@ fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> std::collectio
                 }
             }
             command
-                if matches!(command, PaintCommand::PushBlend { .. })
+                if matches!(
+                    command,
+                    PaintCommand::PushBlend { mode, .. }
+                        if !matches!(mode, BlendMode::Src | BlendMode::Clear | BlendMode::SrcOver)
+                )
                     || matches!(
                         command,
                         PaintCommand::PushBackdropFilter { blend_mode, enabled: true, .. }

@@ -125,7 +125,22 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
 
     if name == "blend_shader" {
         return format!(
-            "{base}\n{}\n{}\n@fragment fn fs_clipped(input: Out) -> @location(0) vec4<f32> {{ let dst = read_blend_destination(input); return mix(dst, blend_draw(input, dst), clip_weight(input.position.xy)); }}",
+            "{base}\n{}\n{}\n
+@fragment fn fs_clipped(input: Out) -> @location(0) vec4<f32> {{
+  let dst = read_blend_destination(input);
+  var weight = clip_weight(input.position.xy);
+  let index = soft_clip_index.x;
+  if (index != 0u) {{
+    let clip = soft_clips[index];
+    if (clip.link.y == 2u && clip.link.x == 0u) {{
+      // The standalone rectangular AA mask stores byte coverage.
+      // Quantize before interpolating so Clear removes the same alpha
+      // that Source would add at a half-covered pixel.
+      weight = floor(weight * 255. + 0.5) / 255.;
+    }}
+  }}
+  return mix(dst, blend_draw(input, dst), weight);
+}}",
             include_str!("src/clip_math.wgsl"),
             include_str!("src/soft_clip.wgsl"),
         );
