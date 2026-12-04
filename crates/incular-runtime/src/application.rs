@@ -48,7 +48,7 @@ use incular_accessibility::{
 };
 use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::time::Instant;
-use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, RestorationKey};
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, Offset, RestorationKey};
 use incular_platform::{
     ApplicationActivation, Clipboard, DisplayId, DisplaySnapshot, ExternalDragEvent,
     ExternalDragResponse, FileDialogError, FileDialogOutcome, FileDialogRequest,
@@ -576,6 +576,25 @@ impl Application {
                 })
             })
             .collect()
+    }
+
+    /// Queries retained pointer geometry in one window's logical coordinates.
+    ///
+    /// A live window returns a hit result even if the point misses its
+    /// content. A missing, foreign, or retired window returns `None`. This
+    /// does not deliver input, change focus, or run layout.
+    #[must_use]
+    pub fn hit_test_in_view(
+        &self,
+        window_id: WindowId,
+        point: Offset,
+    ) -> Option<crate::PointerHitTest> {
+        let registry = self.registry.borrow();
+        let record = registry.get(window_id)?;
+        if matches!(record.lifecycle, WindowLifecycle::Closing | WindowLifecycle::Closed) {
+            return None;
+        }
+        Some(record.runtime.tree().pointer_hit_test(point))
     }
 
     /// The host placement policy for this exact live auxiliary window.

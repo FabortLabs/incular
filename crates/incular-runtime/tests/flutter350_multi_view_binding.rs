@@ -593,3 +593,68 @@ fn merged_live_editor_publishes_its_field_role_value_and_native_editing_actions(
     frame(&mut app, view);
     assert_eq!(snapshot(&mut app).value.as_deref(), Some("model update"));
 }
+
+#[test]
+fn read_only_hit_tests_use_the_requested_view_and_reject_stale_owners() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let interactive = |size: Size, color, tag| {
+        Widget::from(GestureDetector::new(Widget::box_(size, color)).on_tap({
+            let seen = seen.clone();
+            move || seen.borrow_mut().push(tag)
+        }))
+    };
+    let first_widget = interactive(Size::new(100., 100.), RED, "first");
+    let second_widget = interactive(Size::new(200., 100.), BLUE, "second");
+    let (mut app, first, second) = app(first_widget, second_widget.clone());
+    metrics(&mut app, first, 100, 100, 1.);
+    metrics(&mut app, second, 200, 100, 1.);
+    frame(&mut app, first);
+    frame(&mut app, second);
+    for window in [first, second] {
+        assert!(
+            app.hit_test_in_view(window, Offset::ZERO)
+                .unwrap()
+                .target()
+                .is_some()
+        );
+    }
+    let overlap_control = Offset::new(130., 40.);
+    assert!(
+        app.hit_test_in_view(first, overlap_control)
+            .unwrap()
+            .target()
+            .is_none()
+    );
+    assert!(
+        app.hit_test_in_view(second, overlap_control)
+            .unwrap()
+            .target()
+            .is_some()
+    );
+    assert!(app.hit_test_in_view(MISSING, Offset::ZERO).is_none());
+    let foreign = Application::new(|_| tile(RED)).unwrap();
+    assert!(
+        app.hit_test_in_view(foreign.primary_window(), Offset::ZERO)
+            .is_none()
+    );
+    assert!(app.close_window(second));
+    let replacement = app
+        .open_window(WindowOptions::default(), second_widget)
+        .unwrap()
+        .id();
+    assert_eq!(replacement.index(), second.index());
+    assert_ne!(replacement, second);
+    metrics(&mut app, replacement, 200, 100, 1.);
+    frame(&mut app, replacement);
+    assert!(app.hit_test_in_view(second, overlap_control).is_none());
+    assert!(
+        app.hit_test_in_view(replacement, overlap_control)
+            .unwrap()
+            .target()
+            .is_some()
+    );
+    assert!(
+        seen.borrow().is_empty(),
+        "a hit query must not deliver a tap"
+    );
+}

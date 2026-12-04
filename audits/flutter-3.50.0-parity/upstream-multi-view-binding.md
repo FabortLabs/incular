@@ -8,18 +8,36 @@ semantic Copy and Tap go to the addressed live view only. The
 native semantic test uses real mounted callbacks and a platform
 semantic projection, and rejects an unknown view.
 
-The remaining three are partial: duplicate native view IDs are
-unrepresentable and stale closes return false, rather than Flutter's
-manual registration assertions. The host test independently draws
-both live views, then one and then none as they close; this is not
-Flutter's single global compositor callback. The native pointer
-test routes two identical coordinates to their respective mounted
-targets and ignores an unknown view, but does not expose Flutter's
-synthetic binding entry on the hit-test path.
+Two remain partial: duplicate native view IDs are unrepresentable
+and stale closes return false, rather than Flutter's manual
+registration assertions. The host independently draws both live views,
+then one and then none as they close; this is not Flutter's single
+global compositor callback. The separate hit-test comparison below
+pairs the previously open routing query.
 
 All eighteen focused native window, semantics and input cases
 passed. These tests dispatch simulated native events to application
 windows and do not open actual desktop windows.
+
+## Read-only hit testing in one native view
+
+The unchanged `rendering/multi_view_binding_test.dart:147` case passed.
+Flutter routes two identical logical coordinates through their
+respective RenderView roots, adding a binding entry even when a
+view ID is unknown.
+
+Incular now exposes `Application::hit_test_in_view` over its retained
+pointer geometry. The mounted test finds a target at the same
+origin in each window. A second position is outside the first
+window's layout but inside the second and correctly hits only the
+second. An unknown or foreign owner has no result, and a closed ID
+still has no result after its slot is reused. The query never sends
+a tap or changes focus. A miss in a live window remains distinct
+from an invalid window ID.
+
+This is a paired ownership difference: Incular returns that
+window's retained hit result without a synthetic global binding
+entry. The 20 focused native binding and collection tests passed.
 
 ## Late native frame reports
 

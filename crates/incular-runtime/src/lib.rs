@@ -137,6 +137,7 @@ pub use global_shortcuts::{
 pub use incular_accessibility::AccessibilityDiagnostics;
 #[cfg(feature = "hot-reload")]
 pub use incular_core::hot_reload::{HotPatch, HotPatchError, aslr_reference};
+pub use incular_widgets::internal::PointerHitTest;
 pub use profiling::{
     AccessibilitySnapshot, BudgetStatistics, FrameHistory, FrameRecord, FrameStatistics,
     FrameTimings, FrameWork, GpuResourceSummary, GpuSample, PerformanceHub, PerformanceProfiler,
