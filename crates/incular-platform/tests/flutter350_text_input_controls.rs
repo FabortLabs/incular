@@ -143,7 +143,10 @@ fn reconnect_replays_the_same_client_and_exact_empty_value() {
     let client = controls.attach(configuration.clone(), |_| {});
     assert!(controls.set_editing_value_provider(client, || Some(AutofillEditingValue::default())));
     let attach_call = wire("TextInput.setClient", json!([1, configuration.to_json()]));
-    assert_eq!(controls.take_platform_calls(), [attach_call.clone()]);
+    assert_eq!(
+        controls.take_platform_calls(),
+        std::slice::from_ref(&attach_call)
+    );
     assert_eq!(
         client_command(&mut controls, EXISTING_STATE, Value::Null).unwrap(),
         Some(Value::Null)
@@ -180,7 +183,10 @@ fn reconnect_reads_live_client_state_and_retains_the_original_configuration() {
     let provider = live.clone();
     assert!(controls.set_editing_value_provider(client, move || provider.borrow().clone()));
     let attach_call = wire("TextInput.setClient", json!([1, initial.to_json()]));
-    assert_eq!(controls.take_platform_calls(), [attach_call.clone()]);
+    assert_eq!(
+        controls.take_platform_calls(),
+        std::slice::from_ref(&attach_call)
+    );
     assert!(
         controls
             .publish_configuration(client, updated.clone())

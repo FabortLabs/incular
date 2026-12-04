@@ -518,10 +518,16 @@ fn attach(parent: &Node, child: &Node) {
         child.id.clone()
     };
     let mut parent = parent.borrow_mut();
-    if parent.children.contains_key(&id) {
-        parent.pending.entry(id).or_default().push(child.clone());
-    } else {
-        parent.children.insert(id, child.clone());
+    let parent = &mut *parent;
+    match parent.children.entry(id) {
+        std::collections::btree_map::Entry::Vacant(slot) => {
+            slot.insert(child.clone());
+        }
+        std::collections::btree_map::Entry::Occupied(slot) => parent
+            .pending
+            .entry(slot.key().clone())
+            .or_default()
+            .push(child.clone()),
     }
 }
 

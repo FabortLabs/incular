@@ -108,7 +108,7 @@ fn a_headless_channel_uses_only_the_transport_supplied_for_each_call() {
 
 #[test]
 fn invoke_propagates_exact_platform_code_message_and_details() {
-    let details = json!({"a": 42, "b": 3.14});
+    let details = json!({"a": 42, "b": 2.5});
     let expected = PlatformException {
         code: "bad".into(),
         message: Some("Something happened".into()),
