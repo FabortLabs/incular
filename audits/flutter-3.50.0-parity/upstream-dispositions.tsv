@@ -6278,7 +6278,7 @@ packages/flutter/test/painting/system_fonts_test.dart	142	CupertinoDatePicker re
 packages/flutter/test/painting/system_fonts_test.dart	173	RangeSlider relayout upon system fonts changes more than once	scope-excluded	upstream-painting-design-system-exclusions.md
 packages/flutter/test/painting/system_fonts_test.dart	200	Slider relayout upon system fonts changes	scope-excluded	upstream-painting-design-system-exclusions.md
 packages/flutter/test/painting/system_fonts_test.dart	245	TimePicker relayout upon system fonts changes	scope-excluded	upstream-painting-design-system-exclusions.md
-packages/flutter/test/painting/flutter_logo_test.dart	85	Flutter Logo golden test	paired-mismatch	upstream-flutter-logo-decoration.md#full-default-golden-measured-raster-mismatch
+packages/flutter/test/painting/flutter_logo_test.dart	85	Flutter Logo golden test	paired-match	upstream-flutter-logo-decoration.md#complete-default-golden-now-matches
 packages/flutter/test/widgets/row_test.dart	31	Row with one Flexible child - no textDirection	paired-match	upstream-row-column.md#row
 packages/flutter/test/widgets/row_test.dart	66	Row with default main axis parameters - no textDirection	paired-match	upstream-row-column.md#row
 packages/flutter/test/widgets/row_test.dart	101	Row with MainAxisAlignment.center - no textDirection	paired-match	upstream-row-column.md#row

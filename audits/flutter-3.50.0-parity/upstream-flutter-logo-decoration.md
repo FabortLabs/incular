@@ -404,3 +404,27 @@ instead of 13; the white and dark matte comparisons each do as well.
 No transparent-versus-visible pixels differ. The complete 480,000-pixel
 golden still has its strict zero-difference assertion; no original
 registration-site credit was added.
+
+## Complete default golden now matches
+
+The last two differing composite pixels were on the final row of the
+translucent shade triangle. Its two fixed-precision edges reached that
+row's end in reverse order. The pinned
+[trapezoid resolve](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp)
+joins rounded crossings before computing coverage. The wgpu triangle
+path now closes the crossing at the shared horizontal interval, only
+on its trailing row. The axis-aligned cover already contains the result;
+ordinary rows and oriented quadrilateral covers are unchanged.
+
+The unchanged `painting/flutter_logo_test.dart:85` registration passed
+again on the pinned Flutter checkout. A fresh mounted 800 × 600 raw
+capture was byte-identical to the previously saved pinned capture.
+Incular's Vulkan renderer now matches all 480,000 pixels in that
+capture exactly, including RGB, transparency and alpha. The full white
+and dark matte captures also match exactly. The six isolated beam
+masks and all three isolated shade captures still match exactly.
+
+This changes the existing registration from paired mismatch to paired
+match, without adding an original registration. It does not establish
+exactness for other scales, GPU drivers, or the text wordmark, which
+are outside this golden.

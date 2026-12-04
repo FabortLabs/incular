@@ -862,6 +862,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Rounded scanline crossings at triangle tips no longer leave stray
+  edge pixels; the default Flutter logo golden now matches on Vulkan.
+
 - Long, shallow convex edges now preserve coverage across several
   pixel columns in wgpu.
 

@@ -138,6 +138,10 @@ fn strip_side_byte(crossings: vec2<f32>, slope: f32, edge: u32, shape: u32, heig
 fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, shape: u32,
     slopes: vec4<f32>, phase_margin: f32) -> f32 {
   let count = shape & 7u;
+  // A triangle still uses the whole axis-aligned cover quad. Its last
+  // row may need to repair two edges that crossed after rounding.
+  let tip_y = max(corners[0].y, max(corners[1].y, corners[2].y));
+  let trailing_triangle = count == 3u && center.y - 0.5 < tip_y && center.y + 0.5 >= tip_y;
   // Fast accept/reject against the original edges, allowing for the
   // fixed-slope drift plus a scanline rounding its crossing to 1/16 px.
   var inside = true;
@@ -145,10 +149,10 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, shape:
     let edge = corners[(i + 1u) % count] - corners[i];
     let distance = cross2(edge, center - corners[i]);
     let reach = 0.5 * (abs(edge.x) + abs(edge.y)) + abs(edge.y) * phase_margin;
-    if (distance <= -reach) { return 0.; }
+    if (distance <= -reach && !trailing_triangle) { return 0.; }
     inside = inside && distance >= reach;
   }
-  if (inside) { return 1.; }
+  if (inside && !trailing_triangle) { return 1.; }
 
   // Each row is split at a vertex Y so its two edges remain linear
   // throughout the strip. Snap their horizontal intersections at both
@@ -186,6 +190,15 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, shape:
           right_edge = i;
         }
       }
+    }
+    if (trailing_triangle && left.x <= right.x && left.y > right.y) {
+      // Close the two rounded edges at one point inside their shared
+      // horizontal interval instead of subtracting crossing trapezoids.
+      let shared_from = max(min(left.x, left.y), min(right.x, right.y));
+      let shared_to = min(max(left.x, left.y), max(right.x, right.y));
+      let tip = (shared_from + shared_to) * 0.5;
+      left.y = tip;
+      right.y = tip;
     }
     if (left.x + left.y < right.x + right.y) {
       let height = bottom - top;

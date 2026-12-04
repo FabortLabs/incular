@@ -237,6 +237,16 @@ fn mounted_logo_over_light_and_dark_mattes() {
             );
         }
         assert_eq!(pixel(532, 31), [84, 197, 248, 255]);
+        if let Some(path) = std::env::var_os("INCULAR_LOGO_MATTE_REFERENCE_DIR") {
+            let file = std::path::Path::new(&path).join(format!("logo-matte-{name}-reference.rgba"));
+            let expected = std::fs::read(file).unwrap();
+            assert_eq!(expected.len(), image.rgba8.len());
+            let different = expected.chunks_exact(4)
+                .zip(image.rgba8.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(different, 0, "{name} matte full-frame comparison");
+        }
         if let Some(path) = std::env::var_os("INCULAR_LOGO_MATTE_OUTPUT_DIR") {
             std::fs::write(
                 std::path::Path::new(&path).join(format!("logo-matte-{name}-native.rgba")),
