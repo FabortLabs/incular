@@ -13,12 +13,9 @@ Pinned Flutter 3.50.0 `ab2912035e`; unchanged Incular production `c647cb85`.
   Zero area (:53) uses an empty child because Rust requires one;
   partial. No pixel comparisons for these transforms. See
   `flutter_transform_pivot_geometry_parity`.
-- Three original stateful/framework cases passed. Replacing an
-  outgoing subtree does not rebuild it (:60). The Rust equivalents
-  of resync (:47) and unmount (:1776) preserve keyed element/render
-  identity and release the closure/invalidate stale identities,
-  but do not reproduce Dart's State lifecycle hooks and property
-  errors. See `flutter_stateful_lifecycle_upstream_parity`.
+- Replacing an outgoing subtree does not rebuild it (:60).
+  See [Mounted state resync and unmount](#mounted-state-resync-and-unmount)
+  for the complete comparisons for :47 and :1776.
 - Two original lifecycle observer cases passed. Through the
   common startup, active, inactive and suspended states (partial),
   Incular omits Flutter's synthesized active-before-inactive
@@ -237,3 +234,24 @@ then swaps the inputs again. Its actual decoration paint runs red,
 green, red, green in the same order. It retains the same typed state
 and decorates the same render object throughout the sequence.
 Four focused native stateful lifecycle tests passed.
+
+
+## Mounted state resync and unmount
+
+The unchanged `widgets/stateful_components_test.dart:47` passed. The native
+test now replaces both the outer descriptor and the same-key inner descriptor
+with a distinguishable configuration. The inner element, render, mounted
+state and output element all retain identity, the initializer runs exactly
+once, and the new configuration lays out a 20 px square instead of 10 px.
+Explicitly marking only the outer builder dirty preserves the newer
+configuration and the same mutated inner state.
+
+The unchanged `widgets/framework_test.dart:1776` also passed. Its stale
+element throws a Dart type error when reading either the widget or State.
+The native original's counterpart holds the element ID and StateSetter
+across removal. The descriptor lookup changes from Some to None, stale
+render lookups fail, and the setter returns Unmounted without running its
+closure. Even with those handles retained, the old builder capture is
+released. This is a paired difference in the stale-access API, not a Dart
+type-error claim. The two pinned originals and all 12 focused native
+lifecycle and reparenting tests passed.
