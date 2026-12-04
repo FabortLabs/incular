@@ -3642,7 +3642,7 @@ packages/flutter/test/widgets/animated_size_test.dart	324	works wrapped in Intri
 packages/flutter/test/widgets/animated_size_test.dart	166	tracks unstable child, then resumes animation when child stabilizes	paired-match	upstream-animated-size-lifecycle.md#observing-the-mounted-size-phase
 packages/flutter/test/widgets/animated_size_test.dart	251	resyncs its animation controller	paired-match	upstream-animated-size-lifecycle.md
 packages/flutter/test/widgets/animated_size_test.dart	386	re-attach with interrupted animation	paired-match	upstream-animated-size-lifecycle.md
-packages/flutter/test/widgets/animated_size_test.dart	456	disposes animation and controller	partial-match	upstream-animated-size-lifecycle.md
+packages/flutter/test/widgets/animated_size_test.dart	456	disposes animation and controller	paired-mismatch	upstream-animated-size-lifecycle.md#disposing-the-mounted-controller
 packages/flutter/test/widgets/animated_positioned_test.dart	9	AnimatedPositioned.fromRect control test	paired-match	upstream-animated-positioned.md
 packages/flutter/test/widgets/animated_positioned_test.dart	295	AnimatedPositioned - interrupted animation (VISUAL)	paired-match	upstream-animated-positioned.md
 packages/flutter/test/widgets/animated_positioned_test.dart	378	AnimatedPositioned - switching variables (VISUAL)	paired-match	upstream-animated-positioned.md
