@@ -925,6 +925,19 @@ enum SaveKind {
     Transform,
     Clip,
 }
+fn sorted_canvas_rect(rect: Rect) -> Option<Rect> {
+    let a = rect.origin;
+    let b = a + Offset::new(rect.size.width, rect.size.height);
+    if ![a.x, a.y, b.x, b.y].into_iter().all(f32::is_finite) {
+        return None;
+    }
+    let low = Offset::new(a.x.min(b.x), a.y.min(b.y));
+    Some(Rect::from_origin_size(
+        low,
+        Size::maybe_new((a.x - b.x).abs(), (a.y - b.y).abs())?,
+    ))
+}
+
 impl Canvas {
     pub fn rect(&mut self, rect: Rect, color: Color) {
         self.list.push(PaintCommand::Rect { rect, color });
@@ -1011,9 +1024,56 @@ impl Canvas {
         self.stroke_path(Arc::new(path.build()), brush.clone(), stroke);
     }
 
+    /// Draws a filled or center-stroked rectangle. As with an oval,
+    /// reversed sides are sorted and a collapsed axis can still stroke.
+    pub fn draw_rect(&mut self, rect: Rect, paint: &Paint) {
+        let Some(rect) = sorted_canvas_rect(rect) else {
+            return;
+        };
+        if self.draw_collapsed_outline(rect, paint) {
+            return;
+        }
+        if paint.style_value() == PaintStyle::Fill {
+            if let Brush::Solid(color) = paint.brush_value() {
+                self.rect(rect, *color);
+            } else {
+                self.rrect(
+                    RRect::new(rect, crate::CornerRadii::ZERO),
+                    paint.brush_value().clone(),
+                );
+            }
+        } else {
+            let mut path = Path::builder();
+            path.add_rect(rect);
+            self.draw_path(Arc::new(path.build()), paint, FillRule::NonZero);
+        }
+    }
+
+    fn draw_collapsed_outline(&mut self, rect: Rect, paint: &Paint) -> bool {
+        if rect.size.width > 0. && rect.size.height > 0. {
+            return false;
+        }
+        let start = rect.origin;
+        let end = start + Offset::new(rect.size.width, rect.size.height);
+        if paint.style_value() == PaintStyle::Stroke && start != end {
+            self.draw_segment(
+                start,
+                end,
+                paint.brush_value(),
+                Stroke {
+                    cap: LineCap::Butt,
+                    ..paint.stroke_value()
+                },
+            );
+        }
+        true
+    }
+
     /// Draws a rounded rectangle using the paint's fill or stroke style.
     pub fn draw_rrect(&mut self, rounded: RRect, paint: &Paint) {
-        if paint.style_value() == PaintStyle::Fill {
+        if rounded.radii.is_zero() {
+            self.draw_rect(rounded.rect, paint);
+        } else if paint.style_value() == PaintStyle::Fill {
             self.rrect(rounded, paint.brush_value().clone());
         } else {
             let mut path = Path::builder();
@@ -1057,27 +1117,14 @@ impl Canvas {
     /// Draws a complete oval. Reversed input sides are sorted before
     /// painting. A single collapsed axis can still produce a stroke.
     pub fn draw_oval(&mut self, oval: Rect, paint: &Paint) {
-        let a = oval.origin;
-        let b = a + Offset::new(oval.size.width, oval.size.height);
-        if ![a.x, a.y, b.x, b.y].into_iter().all(f32::is_finite) {
-            return;
-        }
-        let low = Offset::new(a.x.min(b.x), a.y.min(b.y));
-        let high = Offset::new(a.x.max(b.x), a.y.max(b.y));
-        let Some(size) = Size::maybe_new(high.x - low.x, high.y - low.y) else {
+        let Some(oval) = sorted_canvas_rect(oval) else {
             return;
         };
-        if size.width == 0. || size.height == 0. {
-            if paint.style_value() == PaintStyle::Stroke && low != high {
-                self.draw_segment(
-                    low, high, paint.brush_value(),
-                    Stroke { cap: LineCap::Butt, ..paint.stroke_value() },
-                );
-            }
+        if self.draw_collapsed_outline(oval, paint) {
             return;
         }
         let mut path = Path::builder();
-        path.add_oval(Rect::from_origin_size(low, size));
+        path.add_oval(oval);
         self.draw_path(Arc::new(path.build()), paint, FillRule::NonZero);
     }
 
@@ -1089,7 +1136,10 @@ impl Canvas {
         let Some(size) = Size::maybe_new(radius * 2., radius * 2.) else {
             return;
         };
-        self.draw_oval(Rect::from_origin_size(center - Offset::new(radius, radius), size), paint);
+        self.draw_oval(
+            Rect::from_origin_size(center - Offset::new(radius, radius), size),
+            paint,
+        );
     }
 
     /// Draws an oval arc with radians measured clockwise from the right.
