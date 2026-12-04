@@ -1020,6 +1020,20 @@ impl Application {
         })?
     }
 
+    /// Cheap selected-node sample for the Inspector's live layout refresh.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_node_state(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Option<incular_devtools_protocol::ElementState> {
+        self.devtools_inspect_mounted(window, id, |tree, element| {
+            tree.devtools_element_state(element)
+                .ok_or(incular_devtools_protocol::ErrorCode::StaleId)
+        })
+        .ok()
+    }
+
     /// Returns curated details for a live DevTools element id, rejecting stale
     /// ids before touching the retained tree.
     #[cfg(feature = "devtools")]

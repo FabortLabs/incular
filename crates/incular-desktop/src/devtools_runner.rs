@@ -7,7 +7,7 @@ use incular_core::{PRIMARY_POINTER_BUTTON, PointerPhase, time::Instant};
 use incular_devtools::AgentHandle;
 use incular_devtools::commands::UiCommand;
 use incular_devtools_protocol::{
-    DebugOption, DebugValue, DevWidgetId, DevWindowId, DevtoolsProfilerMode, ErrorCode,
+    DebugOption, DebugValue, DevWidgetId, DevWindowId, DevtoolsProfilerMode, ElementState, ErrorCode,
     MemorySnapshot, RequestMethod, ResponsePayload, TargetEvent, TreeDelta, WidgetNode,
 };
 use incular_platform::WindowId;
@@ -52,13 +52,24 @@ struct NodeHighlight {
     label: String,
 }
 
-/// World bounds last delivered for the most recent details request in an
-/// open tree. There is only one watch per inspector session.
-#[derive(Clone, Copy)]
-struct InspectedBounds {
+/// Last measured state delivered for the most recent detail request in
+/// an open tree. There is only one watch per inspector session.
+struct InspectedLayout {
     window: DevWindowId,
     id: DevWidgetId,
-    bounds: Option<[f32; 4]>,
+    state: ElementState,
+}
+
+impl InspectedLayout {
+    fn geometry_changed(&self, next: &ElementState) -> bool {
+        let old = &self.state;
+        old.constraints != next.constraints
+            || old.size != next.size
+            || old.offset != next.offset
+            || old.world_bounds != next.world_bounds
+            || old.baseline != next.baseline
+            || old.clip != next.clip
+    }
 }
 
 struct RainbowEntry {
@@ -128,7 +139,7 @@ pub struct DevToolsState {
         std::collections::HashMap<DevWindowId, std::collections::HashMap<DevWidgetId, WidgetNode>>,
     last_tree_sample: Option<Instant>,
     deferred_tree_sample: Option<Instant>,
-    inspected_bounds: Option<InspectedBounds>,
+    inspected_layout: Option<InspectedLayout>,
     property_overrides:
         std::collections::HashMap<DevWidgetId, std::collections::HashMap<String, PropertyOverride>>,
     /// `INCULAR_MEMORY_LOG=<seconds>`: how often a memory report goes to
@@ -360,10 +371,10 @@ impl DevToolsState {
                 {
                     Ok(mut details) => {
                         if self.tree_subscriptions.contains(&details.window) {
-                            self.inspected_bounds = Some(InspectedBounds {
+                            self.inspected_layout = Some(InspectedLayout {
                                 window: details.window,
                                 id,
-                                bounds: details.state.world_bounds,
+                                state: details.state.clone(),
                             });
                         }
                         for property in &mut details.properties {
@@ -536,7 +547,7 @@ impl DevToolsState {
         self.tree_cache.clear();
         self.last_tree_sample = None;
         self.deferred_tree_sample = None;
-        self.inspected_bounds = None;
+        self.inspected_layout = None;
         self.window_map.clear();
         self.layout_bounds.clear();
         self.hit_regions.clear();
@@ -1060,7 +1071,7 @@ impl DevToolsState {
 
     /// Samples subscribed trees at most four times per second. Alongside
     /// structural/configuration deltas, the single inspected node can report
-    /// new world bounds without adding geometry to every tree row.
+    /// new layout details without adding geometry to every tree row.
     pub fn stream_tree_updates(&mut self, application: &incular_runtime::Application) {
         if self.tree_subscriptions.is_empty() {
             return;
@@ -1077,7 +1088,7 @@ impl DevToolsState {
 
     /// Flushes one scan skipped by the redraw throttle. The runtime can
     /// go idle immediately after a resize, so do not wait for another frame
-    /// to publish the final bounds. This never schedules a redraw or polls
+    /// to publish the final layout. This never schedules a redraw or polls
     /// again until a new frame defers another scan.
     pub fn flush_deferred_tree_updates(
         &mut self,
@@ -1100,27 +1111,30 @@ impl DevToolsState {
             let Ok(snapshot) = application.devtools_widget_tree(window) else {
                 self.tree_subscriptions.remove(&window);
                 self.tree_cache.remove(&window);
-                if self.inspected_bounds.is_some_and(|watch| watch.window == window) {
-                    self.inspected_bounds = None;
+                if self.inspected_layout.as_ref().is_some_and(|watch| watch.window == window) {
+                    self.inspected_layout = None;
                 }
                 continue;
             };
             let next = tree_nodes_owned(snapshot);
-            let moved = self.inspected_bounds.and_then(|mut watch| {
-                if watch.window != window {
-                    return None;
-                }
+            let mut changed_layout = None;
+            if let Some(watch) = self
+                .inspected_layout
+                .as_ref()
+                .filter(|watch| watch.window == window)
+            {
                 if !next.contains_key(&watch.id) {
-                    self.inspected_bounds = None;
-                    return None;
+                    self.inspected_layout = None;
+                } else if let Some(state) = application.devtools_window_node_state(window, watch.id)
+                    && watch.geometry_changed(&state)
+                {
+                    changed_layout = Some(InspectedLayout {
+                        window,
+                        id: watch.id,
+                        state,
+                    });
                 }
-                let current = application.devtools_node_bounds(watch.id);
-                if watch.bounds == current {
-                    return None;
-                }
-                watch.bounds = current;
-                Some(watch)
-            });
+            }
             let deltas = {
                 let previous = self.tree_cache.entry(window).or_default();
                 let mut deltas = Vec::new();
@@ -1140,7 +1154,7 @@ impl DevToolsState {
                 }
                 // A descriptor insert/update already invalidates details.
                 // Repeat it only if the selected geometry alone changed.
-                if let Some(watch) = moved
+                if let Some(watch) = &changed_layout
                     && let Some(node) = next.get(&watch.id)
                     && previous.get(&watch.id) == Some(node)
                 {
@@ -1158,8 +1172,8 @@ impl DevToolsState {
                 })
             {
                 self.tree_cache.insert(window, next);
-                if moved.is_some() {
-                    self.inspected_bounds = moved;
+                if changed_layout.is_some() {
+                    self.inspected_layout = changed_layout;
                 }
             }
         }

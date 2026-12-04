@@ -455,21 +455,11 @@ impl WidgetTree {
             .collect()
     }
 
-    /// Full details for one element: counters, layout state, invalidation
-    /// cause, and curated Inspectable properties.
-    pub fn devtools_node_details(
-        &self,
-        id: ElementId,
-        dev_id: DevWidgetId,
-        window_id: DevWindowId,
-    ) -> Option<NodeDetails> {
+    /// The measured portion of inspector details. This reuses retained
+    /// layout and does not build layout history, properties, or signal data.
+    pub fn devtools_element_state(&self, id: ElementId) -> Option<ElementState> {
         let element = self.dev_elements().get(id.0)?;
         let render_node = self.dev_renders().get(element.render.0)?;
-        #[cfg(feature = "devtools")]
-        let properties = crate::devtools_props::inspect_properties(element.widget.kind());
-        #[cfg(not(feature = "devtools"))]
-        let properties = Vec::new();
-
         // The arena starts with zero placeholders. Constraints are committed
         // alongside measured geometry, including a genuine zero-size result.
         let measured = render_node.constraints.is_some();
@@ -479,6 +469,48 @@ impl WidgetTree {
             min_height: c.min_height(),
             max_height: c.max_height(),
         });
+        Some(ElementState {
+            mount_generation: u64::from(id.0.generation()),
+            builds: per_node_builds(element),
+            layouts: per_node_layouts(element),
+            paints: per_node_paints(element),
+            composites: per_node_composites(element),
+            semantic_updates: per_node_semantic_updates(element),
+            constraints,
+            size: measured.then_some([render_node.size.width, render_node.size.height]),
+            offset: measured.then_some([render_node.offset.x, render_node.offset.y]),
+            world_bounds: if measured {
+                self.element_bounds(id).map(rect_array)
+            } else {
+                None
+            },
+            baseline: render_node.baseline,
+            clip: (measured && render_node.object.layers.clip().is_some()).then(|| {
+                [
+                    render_node.offset.x,
+                    render_node.offset.y,
+                    render_node.size.width,
+                    render_node.size.height,
+                ]
+            }),
+        })
+    }
+
+    /// Full details for one element: counters, layout state, invalidation
+    /// cause, and curated Inspectable properties.
+    pub fn devtools_node_details(
+        &self,
+        id: ElementId,
+        dev_id: DevWidgetId,
+        window_id: DevWindowId,
+    ) -> Option<NodeDetails> {
+        let element = self.dev_elements().get(id.0)?;
+        let state = self.devtools_element_state(id)?;
+        #[cfg(feature = "devtools")]
+        let properties = crate::devtools_props::inspect_properties(element.widget.kind());
+        #[cfg(not(feature = "devtools"))]
+        let properties = Vec::new();
+
         let invalidation = last_invalidation(element);
         let layout = self.devtools_layout_inspection(id);
 
@@ -487,31 +519,7 @@ impl WidgetTree {
             window: window_id,
             type_name: element.widget.kind().dev_type_name_widget(),
             key: element.widget.key().map(key_display),
-            state: ElementState {
-                mount_generation: u64::from(id.0.generation()),
-                builds: per_node_builds(element),
-                layouts: per_node_layouts(element),
-                paints: per_node_paints(element),
-                composites: per_node_composites(element),
-                semantic_updates: per_node_semantic_updates(element),
-                constraints,
-                size: measured.then_some([render_node.size.width, render_node.size.height]),
-                offset: measured.then_some([render_node.offset.x, render_node.offset.y]),
-                world_bounds: if measured {
-                    self.element_bounds(id).map(rect_array)
-                } else {
-                    None
-                },
-                baseline: render_node.baseline,
-                clip: (measured && render_node.object.layers.clip().is_some()).then(|| {
-                    [
-                        render_node.offset.x,
-                        render_node.offset.y,
-                        render_node.size.width,
-                        render_node.size.height,
-                    ]
-                }),
-            },
+            state,
             layout,
             layout_history: layout_history(element),
             work_reasons: WorkReasons {

@@ -664,3 +664,12 @@ scan runs without requesting an extra frame or polling while idle.
 
 Coverage is supplemental: this verifies the pinned extension payload
 and the native target/client transport, and adds no upstream registration.
+
+A top-left-aligned control keeps its world bounds at (0, 0, 20, 20)
+through the same resize. Its incoming maximum constraints still
+change from 200 × 120 to 280 × 140 in the pinned Layout Explorer
+reply. The native target previously suppressed that update because it
+compared only bounds. It now compares the selected element's measured
+constraints, size, offset, world bounds, baseline, and clip. That read
+uses retained state, not a full details query, and ignores counters so
+paint or build statistics alone do not trigger a refresh.

@@ -2086,6 +2086,27 @@ fn host_picker_mode_never_injects_a_widget_or_rebuilds_a_live_widgets_app() {
 
 #[test]
 fn a_layout_only_resize_invalidates_the_selected_nodes_details_once() {
+    assert_resize_updates_selected_details(
+        incular_config::Alignment::CENTER,
+        [90., 50., 20., 20.],
+        [130., 60., 20., 20.],
+    );
+}
+
+#[test]
+fn selected_constraints_refresh_even_if_world_bounds_do_not_change() {
+    assert_resize_updates_selected_details(
+        incular_config::Alignment::TOP_LEFT,
+        [0., 0., 20., 20.],
+        [0., 0., 20., 20.],
+    );
+}
+
+fn assert_resize_updates_selected_details(
+    alignment: incular_config::Alignment,
+    old_bounds: [f32; 4],
+    new_bounds: [f32; 4],
+) {
     use incular_desktop::devtools_runner::RendererMemory;
     use incular_devtools::{discovery::list_sessions, session::SessionConfig};
     use incular_devtools_protocol::{
@@ -2098,8 +2119,9 @@ fn a_layout_only_resize_invalidates_the_selected_nodes_details_once() {
     };
     use tungstenite::Message as Frame;
 
-    let mut app = Application::new(|_| {
-        incular_widgets::Center::new(
+    let mut app = Application::new(move |_| {
+        incular_widgets::Align::new(
+            alignment,
             Widget::box_(Size::new(20., 20.), Color::WHITE).with_key("watched-cell"),
         )
         .into()
@@ -2203,7 +2225,16 @@ fn a_layout_only_resize_invalidates_the_selected_nodes_details_once() {
             else {
                 panic!("expected selected details");
             };
-            assert_eq!(before.state.world_bounds, Some([90., 50., 20., 20.]));
+            assert_eq!(before.state.world_bounds, Some(old_bounds));
+            assert_eq!(
+                before.state.constraints,
+                Some(DebugValue::Constraints {
+                    min_width: 0.,
+                    min_height: 0.,
+                    max_width: 200.,
+                    max_height: 120.,
+                })
+            );
             resize.send(()).unwrap();
 
             let Message::Event(TargetEvent::WidgetTreeDeltas { window, deltas, .. }) =
@@ -2229,7 +2260,16 @@ fn a_layout_only_resize_invalidates_the_selected_nodes_details_once() {
             else {
                 panic!("an unchanged sample must not invalidate the details again");
             };
-            assert_eq!(after.state.world_bounds, Some([130., 60., 20., 20.]));
+            assert_eq!(after.state.world_bounds, Some(new_bounds));
+            assert_eq!(
+                after.state.constraints,
+                Some(DebugValue::Constraints {
+                    min_width: 0.,
+                    min_height: 0.,
+                    max_width: 280.,
+                    max_height: 140.,
+                })
+            );
             assert_eq!(after.render, before.render);
             assert_eq!(after.state.builds, before.state.builds);
         });
@@ -2254,7 +2294,7 @@ fn a_layout_only_resize_invalidates_the_selected_nodes_details_once() {
                 assert_eq!(app.devtools_widget_tree(wire_window).unwrap(), initial);
                 assert_eq!(
                     app.devtools_node_details(id).unwrap().state.world_bounds,
-                    Some([130., 60., 20., 20.]),
+                    Some(new_bounds),
                 );
                 let _ = state.next_frame();
                 state.stream_tree_updates(&app);
