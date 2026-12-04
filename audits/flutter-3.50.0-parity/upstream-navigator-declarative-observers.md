@@ -76,3 +76,20 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_navigator_observer_mount --test flutter350_navigator_user_gesture \
   -- --test-threads=1
 ```
+
+## Native observer tokens removed during delivery
+
+The subscription token is Incular's native API, not Dart's widget-owned
+observer list. In the native regression, an early push or user-gesture
+callback drops the last token for a later callback. The later callback
+used to receive the already-dispatched event, even though its public
+subscription was gone. A callback that dropped its own last token could
+also be called by a nested push or gesture stop before it returned.
+
+Dispatch now keeps a weak snapshot of the subscriptions and holds only
+the callback being invoked. A real cloned token still keeps the
+subscription alive. Unaffected observers retain their dispatch order,
+including nested commits and first-start/final-stop gestures. This is a
+native lifetime correction; it adds no original registration credit.
+
+Both unchanged pinned observer cases and 27 focused native tests passed.

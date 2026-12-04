@@ -99,7 +99,26 @@ pub enum UserGestureEvent {
 /// Keeps a user-gesture observer registered with its navigator.
 #[must_use = "dropping the observer removes the gesture callback"]
 pub struct UserGestureObserver {
-    _callback: Rc<dyn Fn(UserGestureEvent)>,
+    _callback: ObserverLease<dyn Fn(UserGestureEvent)>,
+}
+
+// The lease exists only while a public token (or mount) exists. Dispatch
+// clones its inner callback, without extending the lease while it runs.
+// This lets a callback drop itself before a reentrant navigation.
+struct LeasedObserver<T: ?Sized>(Rc<T>);
+type ObserverLease<T> = Rc<LeasedObserver<T>>;
+type WeakObserverLease<T> = std::rc::Weak<LeasedObserver<T>>;
+
+impl<T: ?Sized> std::ops::Deref for LeasedObserver<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.0.as_ref()
+    }
+}
+
+fn active_observer<T: ?Sized>(weak: WeakObserverLease<T>) -> Option<Rc<T>> {
+    weak.upgrade().map(|lease| Rc::clone(&lease.0))
 }
 
 /// Decision supplied by a route-pop guard.
@@ -571,7 +590,7 @@ pub trait NavigatorObserverCallbacks {
 #[must_use]
 #[derive(Clone)]
 pub struct NavigatorObserver {
-    entry: Rc<NavigatorObserverEntry>,
+    entry: ObserverLease<NavigatorObserverEntry>,
 }
 
 impl NavigatorObserver {
@@ -589,11 +608,11 @@ impl NavigatorObserver {
 
     fn with_dispatch(dispatch: ObserverDispatch) -> Self {
         Self {
-            entry: Rc::new(NavigatorObserverEntry {
+            entry: Rc::new(LeasedObserver(Rc::new(NavigatorObserverEntry {
                 dispatch,
                 attachment: RefCell::new(None),
                 generation: std::cell::Cell::new(0),
-            }),
+            }))),
         }
     }
 
@@ -835,7 +854,7 @@ struct NavigatorState {
     request_focus: Option<bool>,
     clip_behavior: Option<Clip>,
     route_directional_traversal_edge_behavior: Option<TraversalEdgeBehavior>,
-    observers: Vec<std::rc::Weak<NavigatorObserverEntry>>,
+    observers: Vec<WeakObserverLease<NavigatorObserverEntry>>,
     scoped_hero_flights: Option<HeroFlights>,
     route_pair_observers: Vec<std::rc::Weak<RoutePairCallback>>,
     on_did_remove_page: Option<PageRemovalCallback>,
@@ -854,7 +873,7 @@ struct NavigatorState {
     /// The predictive back gesture the current route follows.
     back_gesture: crate::predictive_back::BackGestureState,
     user_gestures: u32,
-    gesture_observers: Vec<std::rc::Weak<dyn Fn(UserGestureEvent)>>,
+    gesture_observers: Vec<WeakObserverLease<dyn Fn(UserGestureEvent)>>,
     /// Keeps this navigator registered as a back gesture observer; dropped
     /// with the last clone, which unregisters it.
     back_gesture_registration: Option<incular_widgets::BackGestureObserverRegistration>,
@@ -1091,13 +1110,9 @@ impl Navigator {
         let observers = {
             let mut state = self.state.borrow_mut();
             state.observers.retain(|entry| entry.strong_count() != 0);
-            state
-                .observers
-                .iter()
-                .filter_map(std::rc::Weak::upgrade)
-                .collect::<Vec<_>>()
+            state.observers.clone()
         };
-        for observer in observers {
+        for observer in observers.into_iter().filter_map(active_observer) {
             // Another observer may have reattached this handle during
             // delivery. Only its current owner can still notify it.
             let attached_here = observer
@@ -3340,7 +3355,8 @@ impl Navigator {
         &self,
         callback: impl Fn(UserGestureEvent) + 'static,
     ) -> UserGestureObserver {
-        let callback: Rc<dyn Fn(UserGestureEvent)> = Rc::new(callback);
+        let callback: ObserverLease<dyn Fn(UserGestureEvent)> =
+            Rc::new(LeasedObserver(Rc::new(callback)));
         self.state.borrow_mut().gesture_observers.push(Rc::downgrade(&callback));
         UserGestureObserver { _callback: callback }
     }
@@ -3393,21 +3409,13 @@ impl Navigator {
             let mut state = self.state.borrow_mut();
             state.observers.retain(|observer| observer.strong_count() != 0);
             state.gesture_observers.retain(|observer| observer.strong_count() != 0);
-            let mounted = state
-                .observers
-                .iter()
-                .filter_map(std::rc::Weak::upgrade)
-                .filter(|observer| matches!(&observer.dispatch, ObserverDispatch::Methods(_)))
-                .collect::<Vec<_>>();
-            let observers = state
-                .gesture_observers
-                .iter()
-                .filter_map(std::rc::Weak::upgrade)
-                .collect::<Vec<_>>();
-            (mounted, observers)
+            (state.observers.clone(), state.gesture_observers.clone())
         };
         let mut pending = None;
-        for observer in mounted {
+        for observer in mounted.into_iter().filter_map(active_observer) {
+            if !matches!(&observer.dispatch, ObserverDispatch::Methods(_)) {
+                continue;
+            }
             let attached_here = observer
                 .attachment
                 .borrow()
@@ -3417,7 +3425,7 @@ impl Navigator {
                 deliver_isolated(&mut pending, || observer.dispatch.user_gesture(&event));
             }
         }
-        for observer in observers {
+        for observer in observers.into_iter().filter_map(active_observer) {
             let event = event.clone();
             deliver_isolated(&mut pending, move || observer(event));
         }
