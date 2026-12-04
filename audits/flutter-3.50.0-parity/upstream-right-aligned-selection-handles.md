@@ -36,3 +36,17 @@ deformation, or backend pixels.
 The pinned probe and 44 focused native editor, selection, pointer,
 and overlay tests passed. This authored case adds no upstream
 registration credit.
+
+### Collapsed handle at negative perspective
+
+A second pinned probe collapses the same editor to offset 5 and
+changes the perspective coefficient to −0.01. It shows exactly one
+handle at (70/0.86, 14/0.86). The native baseline used (70, 14/0.86):
+the left edge of the caret's axis-aligned bound came from its top
+corner, while the lower edge came from its bottom corner. The new
+path projects the actual local line endpoint. The mounted display
+list and element geometry agree with the pinned tip; focus and the
+collapsed selection remain unchanged.
+
+Both pinned probes and 15 focused native handles, caret, and overlay
+checks passed. This authored case adds no registration credit.

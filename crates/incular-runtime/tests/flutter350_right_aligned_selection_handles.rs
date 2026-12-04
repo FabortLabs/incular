@@ -96,6 +96,15 @@ fn right_aligned_overflowing_editor_selects_the_visible_first_word_and_places_bo
 
 #[test]
 fn editable_selection_handles_follow_projected_glyph_anchors() {
+    assert_projected_editable_handles(0.01, TextSelection::new(2, 8));
+}
+
+#[test]
+fn a_collapsed_handle_uses_the_projected_line_endpoint_not_the_caret_bounds_corner() {
+    assert_projected_editable_handles(-0.01, TextSelection::collapsed(5));
+}
+
+fn assert_projected_editable_handles(perspective: f64, selection: TextSelection) {
     use incular_core::{Color, Matrix4};
     use incular_rendering::PaintCommand;
     use incular_widgets::{ColoredBox, Positioned, Transform, Widget};
@@ -109,7 +118,7 @@ fn editable_selection_handles_follow_projected_glyph_anchors() {
     const FAMILY: &str = "Pinned editable projected handles";
     incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
     let controller = TextEditingController::with_text("abcdefghij");
-    controller.set_selection(TextSelection::new(2, 8));
+    controller.set_selection(selection);
     let focus = FocusNode::new();
     let editor = EditableText::new(controller.clone())
         .focus_node(focus.clone())
@@ -135,7 +144,7 @@ fn editable_selection_handles_follow_projected_glyph_anchors() {
                 .into()
         });
     let mut matrix = *Matrix4::IDENTITY.columns();
-    matrix[7] = 0.01;
+    matrix[7] = perspective;
     let transform = Transform::from_matrix4(
         Matrix4::from_columns(matrix),
         SizedBox::new().width(400.).child(editor),
@@ -167,17 +176,29 @@ fn editable_selection_handles_follow_projected_glyph_anchors() {
             .iter()
             .position(|command| matches!(command, PaintCommand::PopEffect))
             .expect("the editor projection closes");
-    for (key, color, handle, x) in [
-        ("editable start", START, handles.start, 28. / 1.14),
-        ("editable end", END, handles.end.unwrap(), 112. / 1.14),
-    ] {
+    let divisor = 1. + 14. * perspective as f32;
+    let mut endpoints = vec![("editable start", START, handles.start, selection.start())];
+    if selection.is_collapsed() {
+        assert_eq!(handles.start.handle_type, SelectionHandleType::Collapsed);
+        assert!(handles.end.is_none());
+    } else {
+        endpoints.push(("editable end", END, handles.end.unwrap(), selection.end()));
+    }
+    for (key, color, handle, offset) in endpoints {
+        let x = 14. * offset as f32 / divisor;
         assert!((handle.anchor.x - x).abs() < 0.001, "{handle:?}");
-        assert!((handle.anchor.y - 14. / 1.14).abs() < 0.001, "{handle:?}");
+        assert!(
+            (handle.anchor.y - 14. / divisor).abs() < 0.001,
+            "{handle:?}"
+        );
         let tree = runtime.tree();
         let element = tree.element_with_key(&key.into()).unwrap();
         let painted = tree.element_bounds(element).unwrap().origin;
         assert!((painted.x - x).abs() < 0.001, "{key}: {painted:?}");
-        assert!((painted.y - 14. / 1.14).abs() < 0.001, "{key}: {painted:?}");
+        assert!(
+            (painted.y - 14. / divisor).abs() < 0.001,
+            "{key}: {painted:?}"
+        );
 
         let mut transforms = Vec::new();
         let mut draws = Vec::new();
@@ -207,10 +228,10 @@ fn editable_selection_handles_follow_projected_glyph_anchors() {
         assert_eq!(draws.len(), 1, "{key}: {draws:?}");
         assert!((draws[0].origin.x - x).abs() < 0.001, "{key}: {draws:?}");
         assert!(
-            (draws[0].origin.y - 14. / 1.14).abs() < 0.001,
+            (draws[0].origin.y - 14. / divisor).abs() < 0.001,
             "{key}: {draws:?}"
         );
         assert_eq!(draws[0].size, Size::new(20., 20.));
     }
-    assert_eq!(controller.selection(), TextSelection::new(2, 8));
+    assert_eq!(controller.selection(), selection);
 }

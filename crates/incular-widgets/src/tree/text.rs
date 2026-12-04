@@ -4492,14 +4492,36 @@ impl WidgetTree {
         };
         let field_direction = field.text_direction;
         let caret = snapshot.caret_rect;
-        let fallback = TextSelectionHandle {
-            handle_type: SelectionHandleType::Collapsed,
-            anchor: Offset::new(caret.origin.x, caret.origin.y + caret.size.height),
-            line_height: caret.size.height,
-            direction: field_direction,
+        let fallback = || {
+            let projected_endpoint = || {
+                if !self.has_projective_paint_ancestor(render, true) {
+                    return None;
+                }
+                let endpoints = self.editable_selection_endpoints(
+                    id,
+                    TextSelection::collapsed(selection.extent),
+                    field.controller.caret_affinity(),
+                )?;
+                let local = endpoints.first()?.point;
+                let line_height = node.field_layout()?.metrics().line_height;
+                self.text_handle_world_geometry(render, local, line_height)
+            };
+            // A caret's projected rectangle is a conservative bound. Its
+            // left and bottom edges can come from different corners, so
+            // the bottom-left of that rectangle is not the handle tip.
+            let (anchor, line_height) = projected_endpoint().unwrap_or((
+                Offset::new(caret.origin.x, caret.origin.y + caret.size.height),
+                caret.size.height,
+            ));
+            TextSelectionHandle {
+                handle_type: SelectionHandleType::Collapsed,
+                anchor,
+                line_height,
+                direction: field_direction,
+            }
         };
         if selection.is_collapsed() {
-            return Some(TextSelectionHandles { start: fallback, end: None });
+            return Some(TextSelectionHandles { start: fallback(), end: None });
         }
 
         let layout = node.field_layout()?;
@@ -4532,9 +4554,10 @@ impl WidgetTree {
             })
         };
         let (mut start, mut end) = if let Some(start) = geometry(true) {
-            (start, geometry(false).unwrap_or(fallback))
+            (start, geometry(false).unwrap_or_else(fallback))
         } else {
-            (fallback, fallback)
+            let caret = fallback();
+            (caret, caret)
         };
         let art_direction = |point: TextSelectionHandle| {
             if use_field_direction { field_direction } else { point.direction }
