@@ -10,6 +10,7 @@ struct Out {
     @location(6) @interpolate(flat) coverage_geometry: vec4<f32>,
     @location(7) @interpolate(flat) scan_tail: vec4<f32>,
     @location(8) @interpolate(flat) scan_slopes: vec4<f32>,
+    // Pixels for the antialiased scan; destination UV for hard edges.
     @location(9) @interpolate(flat) scan_margin: f32,
 };
 struct ImageScan {
@@ -34,7 +35,8 @@ fn image_device_point(local: vec2<f32>, affine: vec4<f32>, translation: vec2<f32
     return local.x * affine.xy + local.y * affine.zw + translation;
 }
 
-fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>) -> ImageScan {
+fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>,
+    antialias: bool) -> ImageScan {
     var result: ImageScan;
     let diagonal = rect.xy + rect.zw;
     var corners = array<vec2<f32>, 4>(
@@ -49,10 +51,14 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
         let point = corners[i];
         // Keep all fixed slope intermediates in range. The analytic
         // polygon fallback still supports larger affine rectangles.
-        if any(abs(point) > vec2(16384.)) { return result; }
+        if !all(abs(point) <= vec2(16384.)) { return result; }
         lo = min(lo, point);
         hi = max(hi, point);
-        corners[i] = vec2(floor(point.x * 256.) / 256., floor(point.y * 4. + 0.5) * 0.25);
+        if antialias {
+            corners[i] = vec2(floor(point.x * 256.) / 256., floor(point.y * 4. + 0.5) * 0.25);
+        } else {
+            corners[i] = trunc(point * 64.) / 64.;
+        }
     }
     let size = ceil(hi) - floor(lo);
     if any(size > vec2(480.)) { return result; }
@@ -75,6 +81,10 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
         let dy = i32(delta.y * 64.);
         if dy == 0 { continue; }
         let dx = i32(floor(delta.x * 64.));
+        if !antialias {
+            slopes[i] = f32((dx * 65536) / dy) / 65536.;
+            continue;
+        }
         let slope = f32(image_scan_ratio(dx, dy)) / 65536.;
         slopes[i] = slope;
         if abs(slope) >= 1. / 16. {
@@ -105,19 +115,24 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
     var options = u32(surface.w);
     var destination_uv = quad;
     var inverse = vec4<f32>(0.);
+    let antialias = (options & 2u) != 0u;
+    let non_axis_aligned = affine.y != 0. || affine.z != 0.;
     var scan: ImageScan;
-    if (options & 2u) != 0u {
-        let determinant = affine.x * affine.w - affine.y * affine.z;
+    var determinant = 0.;
+    if antialias || non_axis_aligned {
+        determinant = affine.x * affine.w - affine.y * affine.z;
+    }
+    if non_axis_aligned && abs(determinant) > 0. && abs(determinant) < 3.4e38 {
+        scan = prepare_image_scan(rect, affine, translation.xy, antialias);
+    }
+    if antialias || scan.shape != 0u {
         inverse = vec4<f32>(
             vec2<f32>(affine.w, -affine.z) / (determinant * rect.z),
             vec2<f32>(-affine.y, affine.x) / (determinant * rect.w),
         );
-        if affine.y != 0. || affine.z != 0. {
-            scan = prepare_image_scan(rect, affine, translation.xy);
-        }
-        // Include every pixel touched by the image, allowing subpixel
-        // vertex and crossing quantization on the fixed-edge path.
-        let cover = select(0.5, 0.75, scan.shape != 0u);
+        // The hard scan can admit a center just beyond the ideal quad.
+        // The antialiased scan also needs the entire pixel footprint.
+        let cover = select(1. / 16., select(0.5, 0.75, scan.shape != 0u), antialias);
         let pad = cover * vec2<f32>(
             abs(inverse.x) + abs(inverse.y),
             abs(inverse.z) + abs(inverse.w),
@@ -130,7 +145,7 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
         affine.y * local.x + affine.w * local.y + translation.y,
     );
     var coverage_point = p;
-    var sample_quad = quad;
+    var sample_quad = select(quad, destination_uv, scan.shape != 0u && !antialias);
     var coverage_geometry = inverse;
     if affine.y == 0. && affine.z == 0. {
         let physical_scale = vec2<f32>(affine.x, affine.w);
@@ -161,6 +176,13 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
     out.scan_tail = scan.last;
     out.scan_slopes = scan.slopes;
     out.scan_margin = scan.margin;
+    if scan.shape != 0u && !antialias {
+        // Endpoint and initial crossing truncation each move by less than
+        // 1/64 px; the bounded 16.16 slope adds under 1/128 px of drift.
+        // Only centers inside a conservative edge band need a row scan.
+        let uv_pixel = max(abs(inverse.x) + abs(inverse.y), abs(inverse.z) + abs(inverse.w));
+        out.scan_margin = uv_pixel * (1. / 16.);
+    }
     return out;
 }
 
@@ -289,6 +311,32 @@ fn mipmapped_image(uv: vec2<f32>, lod: f32) -> vec4<f32> {
     return vec4<f32>(0.);
 }
 
+// Hard coverage uses the rounded start/end of one horizontal row.
+// X starts at the row's midpoint in 26.6, then advances in 16.16.
+fn hard_image_scan(position: vec2<f32>, head: vec4<f32>, tail: vec4<f32>,
+    slopes: vec4<f32>) -> f32 {
+    let point = vec2<i32>(floor(position));
+    var left = 2147483647;
+    var right = -2147483647;
+    let corners = array<vec2<f32>, 4>(head.xy, head.zw, tail.xy, tail.zw);
+    for (var i = 0u; i < 4u; i += 1u) {
+        let a = corners[i];
+        let b = corners[(i + 1u) % 4u];
+        let anchor = select(b, a, a.y < b.y);
+        let top = i32(floor(anchor.y + 0.5));
+        let bottom = i32(floor(max(a.y, b.y) + 0.5));
+        if point.y < top || point.y >= bottom { continue; }
+        let dy = (top << 6) + 32 - i32(anchor.y * 64.);
+        let slope = i32(slopes[i] * 65536.);
+        let step = (slope >> 16) * dy + (((slope & 65535) * dy) >> 16);
+        let start = (i32(anchor.x * 64.) + step) << 10;
+        let x = (start + slope * (point.y - top) + 32768) >> 16;
+        left = min(left, x);
+        right = max(right, x);
+    }
+    return select(0., 1., point.x >= left && point.x < right);
+}
+
 // Both texture pipelines use identical sampling and geometric coverage.
 fn draw_color(input: Out) -> vec4<f32> {
     var uv = input.uv;
@@ -316,6 +364,12 @@ fn draw_color(input: Out) -> vec4<f32> {
         }
         let sample_uv = clamp(input.destination_uv, vec2<f32>(0.), vec2<f32>(1.));
         uv = mix(input.source_uv.xy, input.source_uv.zw, sample_uv);
+    } else if (input.options >> 4u) != 0u {
+        let margin = vec2(input.scan_margin);
+        if any(input.destination_uv <= margin) || any(input.destination_uv >= vec2(1.) - margin) {
+            coverage = hard_image_scan(input.position.xy, input.coverage_geometry, input.scan_tail,
+                input.scan_slopes);
+        }
     }
     if (input.options & 1u) != 0u {
         let texel = 1. / vec2<f32>(textureDimensions(image, 0));

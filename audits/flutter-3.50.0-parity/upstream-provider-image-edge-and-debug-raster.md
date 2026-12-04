@@ -20,7 +20,7 @@ has 400 partially covered pixels and 9,800 opaque ones.
 The stored 120 × 120 crop compares all 14,400 alpha bytes. Exactly
 390 bytes differ, all at the fringe, with maximum difference 35/255
 and total difference 6,520 byte levels on software GL. The Flutter
-case therefore stays **paired-mismatch** for exact goldens; real
+case at this stage was **paired-mismatch** for exact goldens; real
 antialiasing is present, but the pinned software rasterizer uses
 different fringe coverage. Both retain the same clear and solid
 interior away from the edge. Neither reference nor WGPU antialiases
@@ -258,9 +258,40 @@ match across the whole native frame with nearest and linear sampling.
 The 64 × 64 crops are centered extracts of the 160 × 160 images
 from `rotated_image_vs_quad_coverage_test.dart`, in that order.
 
-The original registration is not reclassified based on antialiasing
-alone. The original also has a hard-edge golden. The exact
+Antialiasing alone did not close the registration: the exact
 hard-edge control still found five covered-pixel differences at
-the boundary before changing its separate sampling rule.
+the boundary before changing its separate coverage rule.
 
 Thirteen focused native cases passed on each of Vulkan and GL.
+
+
+## Exact hard and antialiased original
+
+The unchanged pinned `widgets/image_test.dart:2652` registration
+passed both goldens. The Incular mounted test uses the identical
+329-byte source PNG, the same 800 × 600 view and one-degree rotation,
+and checks every straight RGBA pixel across both frames. The
+120 × 120 reference crops contain every nontransparent pixel; the
+test checks the whole remainder is clear in each backend.
+
+The hard path now uses the pinned [fixed-edge setup](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdge.cpp#L109-L157)
+and [integer span boundaries](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_Path.cpp#L124-L141):
+bounded affine vertices are truncated to 26.6, slopes use 16.16,
+and the row's endpoints are rounded to select covered pixels.
+Only fragments near an edge need that scan. Source UVs remain
+on the original affine transform; the extra raster cover does
+not move the sample. The axis-aligned shortcut and unsupported
+geometry's existing fallback remain.
+
+Both hard and antialiased frames now match byte-for-byte in
+software Vulkan and GL. The last five hard-edge differences
+are gone. Thirteen focused desktop image checks passed on each
+backend. The original is now a paired match, not a new registration.
+
+The authored sweep additionally verifies the hard masks at 45°,
+under fractional translation, and under shear, using nearest and
+linear sampling on both native backends. The second half of the
+64 × 64 fixture file holds their hard masks in the same order.
+
+Seven adjacent checks passed for shader validation, axis-aligned coverage,
+source regions, nine-slice and atlas behavior.

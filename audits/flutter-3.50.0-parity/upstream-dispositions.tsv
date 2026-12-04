@@ -6948,7 +6948,7 @@ packages/flutter/test/widgets/image_test.dart	2270	Verify Image resets its Image
 packages/flutter/test/widgets/image_test.dart	2296	Verify Image resets its ErrorListeners	paired-mismatch	upstream-image-grid-and-source-handoff.md
 packages/flutter/test/widgets/image_test.dart	2322	Image defers loading while fast scrolling	paired-match	upstream-image-grid-and-source-handoff.md
 packages/flutter/test/widgets/image_test.dart	2657	Image opacity	paired-match	upstream-provider-image-opacity-raster.md
-packages/flutter/test/widgets/image_test.dart	2652	Rotated images	paired-mismatch	upstream-provider-image-edge-and-debug-raster.md#rotated-image-edges
+packages/flutter/test/widgets/image_test.dart	2652	Rotated images	paired-match	upstream-provider-image-edge-and-debug-raster.md#exact-hard-and-antialiased-original
 packages/flutter/test/widgets/image_test.dart	2859	Failed image loads in debug mode	paired-match	upstream-provider-image-edge-and-debug-raster.md#missing-asset-while-debugging
 packages/flutter/test/widgets/windowing_test.dart	458	Window does not throw	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
 packages/flutter/test/widgets/windowing_test.dart	1981	Can access WindowScope.isDestroyedOf for regular windows	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window

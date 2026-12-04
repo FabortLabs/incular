@@ -67,14 +67,13 @@ void main() {
       debugPrint('aa=$aa opaque=$opaque partial=$mixed');
       final center = (300 * 800 + 400) * 4;
       expect(raw.getUint32(center), 0x0000ffff);
-      if (aa) {
-        expect((opaque, mixed), (9792, 388));
-        final output = Platform.environment['INCULAR_ROTATED_EDGE_ALPHA_FILE'];
-        if (output != null) {
-          File(output).writeAsBytesSync(alphaCrop);
-        }
-      } else {
-        expect((opaque, mixed), (9999, 0));
+      expect((opaque, mixed), aa ? (9792, 388) : (9999, 0));
+      final output =
+          Platform.environment[aa
+              ? 'INCULAR_ROTATED_EDGE_ALPHA_FILE'
+              : 'INCULAR_ROTATED_EDGE_HARD_ALPHA_FILE'];
+      if (output != null) {
+        File(output).writeAsBytesSync(alphaCrop);
       }
       image.dispose();
     }

@@ -23,6 +23,7 @@ void main() {
         double side,
         double degrees,
         bool asImage, {
+        required bool antialias,
         double shiftX = 0,
         double shiftY = 0,
         double shear = 0,
@@ -36,7 +37,7 @@ void main() {
         );
         final paint = ui.Paint()
           ..color = color
-          ..isAntiAlias = true;
+          ..isAntiAlias = antialias;
         canvas.translate(80 + shiftX, 80 + shiftY);
         canvas.rotate(degrees * math.pi / 180);
         if (shear != 0) {
@@ -80,26 +81,31 @@ void main() {
           ('shifted', 42.0, 17.0, 0.25, 0.375, 0.0),
           ('sheared', 28.0, 0.0, 0.125, 0.625, -0.375),
         ]) {
-          final image = await capture(
-            side,
-            angle,
-            true,
-            shiftX: x,
-            shiftY: y,
-            shear: shear,
-          );
-          final quad = await capture(
-            side,
-            angle,
-            false,
-            shiftX: x,
-            shiftY: y,
-            shear: shear,
-          );
-          if (dir != null) {
-            File('$dir/$label.alpha8').writeAsBytesSync(image);
+          for (final aa in [true, false]) {
+            final image = await capture(
+              side,
+              angle,
+              true,
+              antialias: aa,
+              shiftX: x,
+              shiftY: y,
+              shear: shear,
+            );
+            final quad = await capture(
+              side,
+              angle,
+              false,
+              antialias: aa,
+              shiftX: x,
+              shiftY: y,
+              shear: shear,
+            );
+            final key = aa ? label : '$label-hard';
+            if (dir != null) {
+              File('$dir/$key.alpha8').writeAsBytesSync(image);
+            }
+            comparisons[key] = (image, quad);
           }
-          comparisons[label] = (image, quad);
         }
         return comparisons;
       } finally {
