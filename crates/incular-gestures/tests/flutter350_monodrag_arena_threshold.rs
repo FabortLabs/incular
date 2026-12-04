@@ -2,8 +2,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use incular_core::{Offset, PointerPhase, time::Instant};
 use incular_gestures::{
-    GestureAction, GestureCallbacks, GestureDecision, GestureRecognizer, PointerEvent,
-    PointerGestureRecognizer,
+    GestureAction, GestureCallbacks, GestureDecision, PointerEvent, PointerGestureRecognizer,
 };
 
 fn event(phase: PointerPhase, y: f32, time: Instant) -> PointerEvent {

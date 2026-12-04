@@ -117,7 +117,7 @@ impl<C: CommandId> ShortcutManager<C> {
     }
 
     /// Observes the key that actually reached this mounted manager.
-    pub fn set_key_observer(&self, observer: Option<Rc<dyn Fn(&KeyboardEvent)>>) {
+    pub fn set_key_observer(&self, observer: Option<Rc<KeyObserver>>) {
         if !self.0.disposed.get() {
             self.0.observer.replace(observer);
         }

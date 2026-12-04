@@ -387,7 +387,6 @@ impl TrackpadArena {
                     update_details.borrow_mut().push(details)
                 })),
                 on_end: Some(Rc::new(move |_| ends.borrow_mut().push("drag-end"))),
-                ..DragCallbacks::default()
             },
         );
         Self {
@@ -534,7 +533,10 @@ fn early_horizontal_pan_wins_before_scale_and_zoom_cannot_steal_it() {
         h.drag_starts.borrow()[0].global_position,
         Offset::new(50., 30.)
     );
-    assert_eq!(h.drag_starts.borrow()[0].kind, PointerDeviceKind::Trackpad);
+    assert_eq!(
+        h.drag_starts.borrow()[0].kind,
+        Some(PointerDeviceKind::Trackpad)
+    );
     assert!(h.drag_updates.borrow().is_empty());
     assert_eq!(
         h.route(

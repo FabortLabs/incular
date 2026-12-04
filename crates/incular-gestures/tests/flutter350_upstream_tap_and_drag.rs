@@ -420,7 +420,7 @@ fn horizontal_and_pan_updates_keep_both_components_and_no_primary_delta() {
                 details.local_offset_from_origin,
                 transform.transform_vector(travel)
             );
-            assert_eq!(details.kind, PointerDeviceKind::Touch);
+            assert_eq!(details.kind, Some(PointerDeviceKind::Touch));
             assert_eq!(details.consecutive_tap_count, 1);
         }
     }

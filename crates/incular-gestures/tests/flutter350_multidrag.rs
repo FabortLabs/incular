@@ -282,7 +282,7 @@ fn direct_pointer_state_and_recognizer_contacts_publish_matched_lifetimes() {
     drop(recognizer);
     let events = observed.borrow();
     assert_eq!(events.len(), 4);
-    for events in events.chunks_exact(2) {
+    for events in events.as_chunks::<2>().0 {
         assert_eq!(events[0].id, events[1].id);
         assert_eq!(events[0].kind, ObjectEventKind::Created);
         assert_eq!(events[1].kind, ObjectEventKind::Disposed);

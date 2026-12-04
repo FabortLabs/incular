@@ -169,7 +169,7 @@ fn competition(policy: Option<MultitouchDragStrategy>) {
         for (client, reg) in clients.iter().zip(&active[&pointer]) {
             let wants = {
                 let mut drag = client.0.borrow_mut();
-                drag.observe_raw(sample.clone()) && drag.wants_acceptance()
+                drag.observe_raw(sample) && drag.wants_acceptance()
             };
             if wants {
                 reg.resolve(GestureDisposition::Accepted);

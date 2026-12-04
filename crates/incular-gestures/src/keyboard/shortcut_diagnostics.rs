@@ -35,7 +35,8 @@ fn logical_label(key: &KeyboardKey) -> String {
 fn modifier_labels(modifiers: Modifiers, order: &[(Modifiers, &str)]) -> Vec<String> {
     order
         .iter()
-        .filter_map(|&(modifier, label)| modifiers.contains(modifier).then(|| label.to_owned()))
+        .filter(|&&(modifier, _)| modifiers.contains(modifier))
+        .map(|&(_, label)| label.to_owned())
         .collect()
 }
 
