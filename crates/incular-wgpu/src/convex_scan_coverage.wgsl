@@ -113,10 +113,15 @@ fn strip_side_byte(crossings: vec2<f32>, slope: f32, edge: u32, shape: u32, heig
 fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: u32,
     slopes: ConvexScanSlopes, phase_margin: f32) -> f32 {
   let count = convex_count(shape);
-  // A triangle still uses the whole axis-aligned cover quad. Its last
-  // row may need to repair two edges that crossed after rounding.
-  let tip_y = max(corners[0].y, max(corners[1].y, corners[2].y));
-  let trailing_triangle = count == 3u && center.y - 0.5 < tip_y && center.y + 0.5 >= tip_y;
+  // Two edges can cross after quantization at an isolated bottom tip.
+  // Preserve the established triangle handling, and rule out flat
+  // quadrilateral bottoms before applying the same repair.
+  var tip_y = max(corners[0].y, max(corners[1].y, corners[2].y));
+  if (count == 4u) { tip_y = max(tip_y, corners[3].y); }
+  let in_tip_row = center.y - 0.5 < tip_y && center.y + 0.5 >= tip_y;
+  let trailing_tip = in_tip_row && (count == 3u || (count == 4u &&
+      (u32(corners[0].y == tip_y) + u32(corners[1].y == tip_y) +
+       u32(corners[2].y == tip_y) + u32(corners[3].y == tip_y)) == 1u));
   // Fast accept/reject against the original edges, allowing for the
   // fixed-slope drift plus a scanline rounding its crossing to 1/16 px.
   var inside = true;
@@ -124,10 +129,10 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: 
     let edge = corners[(i + 1u) % count] - corners[i];
     let distance = cross2(edge, center - corners[i]);
     let reach = 0.5 * (abs(edge.x) + abs(edge.y)) + abs(edge.y) * phase_margin;
-    if (distance <= -reach && !trailing_triangle) { return 0.; }
+    if (distance <= -reach && !trailing_tip) { return 0.; }
     inside = inside && distance >= reach;
   }
-  if (inside && !trailing_triangle) { return 1.; }
+  if (inside && !trailing_tip) { return 1.; }
 
   // Each row is split at a vertex Y so its two edges remain linear
   // throughout the strip. Snap their horizontal intersections at both
@@ -166,7 +171,7 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: 
         }
       }
     }
-    if (trailing_triangle && left.x <= right.x && left.y > right.y) {
+    if (trailing_tip && left.x <= right.x && left.y > right.y) {
       // Close the two rounded edges at one point inside their shared
       // horizontal interval instead of subtracting crossing trapezoids.
       let shared_from = max(min(left.x, left.y), min(right.x, right.y));

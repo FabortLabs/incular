@@ -628,6 +628,10 @@ fn diagonal_butt_stroke_and_geometric_outline_readback() {
                 assert_eq!(pixel(&frame, x, y)[3], alpha, "pixel ({x}, {y})");
             }
 
+            if scale == 2. && projected && reflected {
+                assert_eq!(pixel(&frame, 25, 60)[3], 91, "rounded quad tip");
+            }
+
             if !reversed && let Some(output) = std::env::var_os("INCULAR_DIAGONAL_STROKE_DIR") {
                 let placement = if projected { "projected" } else { "flat" };
                 let suffix = if scale == 1. { "" } else { "_2x" };

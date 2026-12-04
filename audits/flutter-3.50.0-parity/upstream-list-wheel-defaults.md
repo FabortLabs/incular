@@ -746,6 +746,16 @@ pixels receive ink in every isolated capture. The known three-level
 difference is not rounded away or treated as an exact match. The
 separate 12 structural runtime performance checks all passed.
 
+The remaining pixel touches the lowest corner of the projected
+quadrilateral. The two rounded scanline crossings ended 1/16 px out
+of order at that single tip. The existing convex scan conversion
+already closes such an interval for triangles. It now also closes
+it for a quadrilateral with one distinctly lowest vertex, keeping
+flat bottoms and all larger contours on the previous path. Alpha
+at (25, 60) is now exactly 91; all 61,440 isolated RGBA pixels
+match at both slopes, placements and device scales. This correction
+does not route any compound outline differently.
+
 ### A compound stroke cannot use the same outline shortcut
 
 On pinned Flutter, the compound path was drawn as the original stroke
