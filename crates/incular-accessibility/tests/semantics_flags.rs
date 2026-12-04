@@ -191,3 +191,20 @@ fn landmark_roles_remain_distinct_in_native_accessibility() {
         assert_eq!(project(role, SemanticState::default()).role(), expected);
     }
 }
+
+#[test]
+fn accesskit_projects_required_without_marking_optional_or_unspecified_fields() {
+    for required in [None, Some(false), Some(true)] {
+        let mut state = SemanticState::default();
+        state.set_required_state(required);
+        assert_eq!(
+            project(Role::TextField, state).is_required(),
+            required == Some(true)
+        );
+    }
+    let legacy = SemanticState {
+        required: true,
+        ..SemanticState::default()
+    };
+    assert!(project(Role::TextField, legacy).is_required());
+}

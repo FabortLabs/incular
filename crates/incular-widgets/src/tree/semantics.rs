@@ -89,6 +89,7 @@ struct MergedSemanticSummary {
     selected: Option<bool>,
     expanded: Option<bool>,
     toggled: Option<bool>,
+    required: Option<bool>,
     focusable: bool,
     focused: bool,
     keyboard_focus_action: bool,
@@ -191,6 +192,7 @@ impl MergedSemanticSummary {
         self.selected = merge_tristate(self.selected, selected_state(state));
         self.expanded = merge_tristate(self.expanded, state.expanded);
         self.toggled = merge_tristate(self.toggled, state.toggled);
+        self.required = merge_tristate(self.required, state.required_state());
     }
 
     fn add_label(
@@ -2368,6 +2370,7 @@ impl WidgetTree {
         }
         state.expanded = merge_tristate(state.expanded, merged.expanded);
         state.toggled = merge_tristate(state.toggled, merged.toggled);
+        state.set_required_state(merge_tristate(state.required_state(), merged.required));
         if state.hit_test_behavior == SemanticsHitTestBehavior::Defer {
             state.hit_test_behavior = merged.hit_test;
         }
@@ -3476,6 +3479,8 @@ impl WidgetTree {
                         has_selected_state: state.has_selected_state,
                         expanded: state.expanded,
                         toggled: state.toggled,
+                        required: state.required,
+                        has_required_state: state.has_required_state,
                         ..SemanticState::default()
                     };
             }
@@ -5272,6 +5277,7 @@ fn choice_state_mask(state: &SemanticState) -> u8 {
         | (u8::from(selected_state(state).is_some()) << 1)
         | (u8::from(state.expanded.is_some()) << 2)
         | (u8::from(state.toggled.is_some()) << 3)
+        | (u8::from(state.required_state().is_some()) << 4)
 }
 
 fn merge_checked_state(
@@ -5311,6 +5317,9 @@ fn overlay_semantic_state(base: &mut SemanticState, overlay: &SemanticState) {
     if let Some(enabled) = overlay.enabled_state() {
         base.set_enabled_state(Some(enabled));
     }
+    if let Some(required) = overlay.required_state() {
+        base.set_required_state(Some(required));
+    }
     base.validation_result = base.validation_result.merge(overlay.validation_result);
     base.annotation_flags.overlay(overlay.annotation_flags);
     if !overlay.tags.is_empty() {
@@ -5344,7 +5353,6 @@ fn overlay_semantic_state(base: &mut SemanticState, overlay: &SemanticState) {
         set_size,
         busy,
         invalid,
-        required,
         numeric_value,
         numeric_min,
         numeric_max,

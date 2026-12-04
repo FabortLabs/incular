@@ -48,3 +48,24 @@ merges again without replacing itself once the states are compatible.
 Forced merging still uses its previous true-over-false ordering.
 Three authored pinned cases and 37 focused native semantics tests
 passed. This comparison adds no original registrations.
+
+## Explicitly optional fields
+
+The pinned supplemental probe updates one semantic node through
+unspecified, required, explicitly optional, and unspecified again.
+An optional field has the presence flag without the true-value flag.
+It keeps that distinction when merged with a separate toggle
+annotation, under both implicit and forced merging.
+
+The native bool alone previously lost the distinction. The existing
+effective required property now has a separate declaration flag.
+Retained and detached diagnostics preserve both pieces; existing
+callers that set the public bool to true still declare a required
+field. The AccessKit projection reports required only for true.
+The Web projection uses an absent attribute for unspecified and
+the literal true or false for an explicit declaration. These authored
+comparisons do not add an original registration.
+
+Three pinned probe cases and 43 focused native tests passed. The Web
+crate also checked successfully for wasm32; this is build evidence,
+not a browser or screen-reader run.

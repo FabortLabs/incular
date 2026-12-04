@@ -369,3 +369,26 @@ fn default_hidden_and_live_debug_properties_match_the_pinned_semantics_inventory
         ),
     );
 }
+
+#[test]
+fn detached_diagnostics_preserve_explicit_optional_field_metadata() {
+    use incular_semantics::SemanticState;
+
+    let mut draft = DetachedSemantics::new();
+    for required in [None, Some(false), Some(true)] {
+        let mut state = SemanticState::default();
+        state.set_required_state(required);
+        let id = draft
+            .insert(
+                DetachedSemanticNode::new(rect(1., 2., 3., 4.)).with_semantic_state(
+                    state,
+                    [],
+                    false,
+                ),
+            )
+            .unwrap();
+        let data = draft.data_description(id).unwrap();
+        assert_eq!(data.contains("hasRequiredState"), required.is_some());
+        assert_eq!(data.contains("isRequired"), required == Some(true));
+    }
+}

@@ -1134,6 +1134,9 @@ impl AccessKitProjection {
         if let Some(expanded) = semantic.state.expanded {
             node.set_expanded(expanded);
         }
+        if semantic.state.required {
+            node.set_required();
+        }
         if semantic.state.hidden {
             node.set_hidden();
         }

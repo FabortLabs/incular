@@ -96,7 +96,7 @@ pub(super) fn flags(state: &SemanticState) -> impl Iterator<Item = &'static str>
         (state.expanded.is_some(), "hasExpandedState"),
         (state.expanded == Some(true), "isExpanded"),
         (state.declared_selected().is_some(), "hasSelectedState"),
-        (state.required, "hasRequiredState"),
+        (state.required_state().is_some(), "hasRequiredState"),
         (state.required, "isRequired"),
     ]
     .into_iter()

@@ -510,7 +510,11 @@ fn apply_node(
         state.read_only && is_text_input(semantic.role),
     );
     set_flag(&element, "aria-multiline", state.multiline);
-    set_flag(&element, "aria-required", state.required);
+    set_or_remove(
+        &element,
+        "aria-required",
+        state.required_state().map(|required| if required { "true" } else { "false" }),
+    );
     set_flag(&element, "aria-invalid", state.is_invalid());
     set_flag(&element, "aria-busy", state.busy);
     let number = |value: Option<f64>| value.map(|value| value.to_string());

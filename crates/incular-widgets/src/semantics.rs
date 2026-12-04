@@ -635,7 +635,7 @@ impl Semantics {
 
     #[must_use]
     pub fn required(mut self, required: bool) -> Self {
-        self.state.required = required;
+        self.state.set_required_state(Some(required));
         self
     }
 
