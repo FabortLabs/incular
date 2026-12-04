@@ -177,3 +177,14 @@ controller is disposed on removal, even if an inspector holds a clone.
 All 40 focused native tests passed, including exact in-flight clock checks,
 viewport resize, controller replacement, gesture defaults and disposal.
 The two authored rebuild cases are separate from the upstream denominator.
+
+### Two mounts of one descriptor
+
+A single viewer descriptor can be used in two 200 × 200 viewports without
+sharing an internally owned transform. The pinned Flutter test reads the
+transformed child rectangles; the mounted native test reads the same
+paint-transform scales. A wheel event zooms only the left mount to
+1.6487213; a second event zooms only the right mount to its 2.5 limit.
+Removing the left mount preserves the right one's scale and pointer
+handling. Its next wheel event lowers the scale to 1.5163267.
+Both authored probes passed; there is no original registration credit.

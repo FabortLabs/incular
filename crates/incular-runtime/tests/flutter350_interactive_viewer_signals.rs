@@ -1049,3 +1049,71 @@ fn an_active_fling_survives_a_viewer_configuration_change() {
     assert_eq!(scene.state().1, settled);
     assert!(!scene.runtime.frame_requested());
 }
+
+#[test]
+fn cloned_immutable_viewer_descriptors_own_independent_transforms() {
+    use incular_core::Transform;
+    use incular_widgets::{Row, TextDirection, internal::RenderKind};
+
+    let viewer: Widget = InteractiveViewer::new(SizedBox::square(200.))
+        .boundary_margin(EdgeInsets::all(f32::INFINITY))
+        .into();
+    let build = |both| {
+        let branch = |key| Widget::from(SizedBox::square(200.).child(viewer.clone())).with_key(key);
+        let second = branch(54_002_u64);
+        SizedBox::new().width(400.).height(200.).child(
+            Row::new(if both {
+                vec![branch(54_001_u64), second]
+            } else {
+                vec![second]
+            })
+            .text_direction(TextDirection::Ltr),
+        )
+    };
+    let transform = |scene: &Scene, key| -> Transform {
+        let tree = scene.runtime.tree();
+        let mut stack = vec![tree.element_with_key(&key).unwrap()];
+        while let Some(element) = stack.pop() {
+            if let Some(RenderKind::Transform { transform, .. }) = tree
+                .render_id(element)
+                .and_then(|id| tree.render_object_kind(id))
+            {
+                return *transform;
+            }
+            stack.extend_from_slice(tree.children(element).unwrap_or_default());
+        }
+        panic!("viewer transform missing");
+    };
+    let left = || 54_001_u64.into();
+    let right = || 54_002_u64.into();
+    let scale_of = |value: Transform| value.to_kurbo().as_coeffs()[0] as f32;
+    let mut scene = Scene::new(TransformationController::new(), build(true));
+    assert_eq!(transform(&scene, left()), Transform::IDENTITY);
+    assert_eq!(transform(&scene, right()), Transform::IDENTITY);
+
+    let wheel = |scene: &mut Scene, x, delta| {
+        scene.send_at(
+            Offset::new(x, 300.),
+            Device::Mouse,
+            Change::Hover,
+            Signal::Scroll(physical(Offset::new(0., delta))),
+        );
+    };
+    wheel(&mut scene, 300., -100.);
+    let zoomed = transform(&scene, left());
+    near(scale_of(zoomed), 1.6487213);
+    assert_eq!(transform(&scene, right()), Transform::IDENTITY);
+    wheel(&mut scene, 500., -200.);
+    assert_eq!(transform(&scene, left()), zoomed);
+    near(scale_of(transform(&scene, right())), 2.5);
+
+    let root = scene.runtime.tree().root().unwrap();
+    scene
+        .runtime
+        .schedule_update(root, Center::new(build(false)).into())
+        .unwrap();
+    scene.frame();
+    near(scale_of(transform(&scene, right())), 2.5);
+    wheel(&mut scene, 300., 100.);
+    near(scale_of(transform(&scene, right())), 1.5163267);
+}
