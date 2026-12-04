@@ -264,6 +264,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
     pub(crate) square_rect_pipeline: DeferredPipeline,
     pub(crate) path_pipeline: DeferredPipeline,
+    pub(crate) convex_path_pipeline: DeferredPipeline,
     pub(crate) composite_pipeline: DeferredPipeline,
     pub(crate) straight_alpha_present_pipeline: DeferredPipeline,
     pub(crate) fixed_blend_pipelines: Vec<DeferredPipeline>,
@@ -309,6 +310,7 @@ impl SharedPipelineResources {
             &self.rounded_rect_pipeline,
             &self.square_rect_pipeline,
             &self.path_pipeline,
+            &self.convex_path_pipeline,
             &self.composite_pipeline,
             &self.straight_alpha_present_pipeline,
             &self.blur_pipeline,
@@ -358,6 +360,8 @@ pub(crate) enum PipelineClass {
     SquareRect,
     /// Retained tessellated geometry: Kurbo paths filled/stroked through Lyon.
     Path,
+    /// Analytic device-pixel coverage of a small solid convex polygon.
+    ConvexPath,
     /// Offscreen group composite (opacity, drop shadows).
     Composite,
     /// Premultiplied retained scene -> straight-alpha native presentation.
@@ -569,6 +573,17 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             label: "incular retained path pipeline",
             shader_module_label: "incular retained path shader",
             shader: PATH_SHADER,
+            resources: ResourceSet::Gradients,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::ConvexPath,
+            label: "incular analytic convex path pipeline",
+            shader_module_label: "incular analytic convex path shader",
+            shader: CONVEX_PATH_SHADER,
             resources: ResourceSet::Gradients,
             streams: VertexStreams::PathInstances,
             blend: ColorBlend::StraightAlpha,
@@ -973,6 +988,7 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::RoundedRect
                 | PipelineClass::SquareRect
                 | PipelineClass::Path
+                | PipelineClass::ConvexPath
                 | PipelineClass::Composite
         );
         let bindings = [bind_group, Some(layouts.soft_clip)];
@@ -1192,6 +1208,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
     let square_rect_pipeline = take_pipeline(PipelineClass::SquareRect);
     let path_pipeline = take_pipeline(PipelineClass::Path);
+    let convex_path_pipeline = take_pipeline(PipelineClass::ConvexPath);
     let composite_pipeline = take_pipeline(PipelineClass::Composite);
     let straight_alpha_present_pipeline = take_pipeline(PipelineClass::StraightAlphaPresent);
     let fixed_blend_pipelines: Vec<_> = PORTER_DUFF_BLEND_MODES
@@ -1221,6 +1238,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         rounded_rect_pipeline,
         square_rect_pipeline,
         path_pipeline,
+        convex_path_pipeline,
         composite_pipeline,
         straight_alpha_present_pipeline,
         fixed_blend_pipelines,

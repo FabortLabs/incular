@@ -76,10 +76,10 @@ fn stable_sample(i: Out) -> vec2<f32> {
     return i.local.xy;
 }
 fn draw_color(i: Out) -> vec4<f32> {
+  let gradient = vec2<f32>(dpdx(i.coverage), dpdy(i.coverage));
   // Solid fills, the common case, never touch the gradient texture.
   var c=i.color; if(i.options.x>0.) { c=gradient_sample(stable_sample(i),i.options.x,i.gradient,i.gradient_ext); }
   var a = clamp(i.coverage, 0., 1.);
-  let gradient = vec2<f32>(dpdx(i.coverage), dpdy(i.coverage));
   if (i.options.y == 0. && i.options.x == 0. && c.a == 1.
       && abs(gradient.x) < 0.0005 && abs(abs(gradient.y) - 1.) < 0.0005) {
     // A horizontal path edge uses the path scan converter's quarter-pixel

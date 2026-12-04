@@ -5,7 +5,6 @@ use incular_rendering::{Canvas, FillRule, LayerTree, PathBuilder};
 use incular_wgpu::WgpuRenderer;
 
 #[test]
-#[ignore = "known Flutter diagonal path coverage gap; requires Vulkan readback"]
 fn diagonal_polygon_edge_coverage() {
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => renderer,
@@ -18,19 +17,129 @@ fn diagonal_polygon_edge_coverage() {
     let mut canvas = Canvas::default();
     for (i, fraction) in fractions.into_iter().enumerate() {
         let start = 14. * i as f32 + fraction;
+        let mut points = [
+            Offset::new(4., start + 10.),
+            Offset::new(12., start + 2.),
+            Offset::new(20., start + 10.),
+        ];
+        let rule = if i % 2 == 0 {
+            FillRule::NonZero
+        } else {
+            points.reverse();
+            FillRule::EvenOdd
+        };
         let mut polygon = PathBuilder::default();
         polygon
-            .move_to(Offset::new(4., start + 10.))
-            .line_to(Offset::new(12., start + 2.))
-            .line_to(Offset::new(20., start + 10.))
+            .move_to(points[0])
+            .line_to(points[1])
+            .line_to(points[2])
             .close();
-        canvas.fill_path(
-            std::sync::Arc::new(polygon.build()),
-            Color::WHITE,
-            FillRule::NonZero,
-        );
+        canvas.fill_path(std::sync::Arc::new(polygon.build()), Color::WHITE, rule);
     }
     let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(24., 14. * fractions.len() as f32));
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let picture = tree.create_picture(canvas.finish(), bounds);
+    tree.set_root(root);
+    tree.set_children(root, vec![picture]);
+    let expected = [
+        [
+            [0, 128, 255, 255, 255, 255, 128, 0],
+            [0, 128, 255, 255, 255, 255, 128, 0],
+            [0, 72, 247, 255, 255, 247, 72, 0],
+            [0, 72, 247, 255, 255, 247, 72, 0],
+            [0, 72, 247, 255, 255, 247, 72, 0],
+            [0, 32, 223, 255, 255, 223, 32, 0],
+            [0, 32, 223, 255, 255, 223, 32, 0],
+            [0, 8, 183, 255, 255, 183, 8, 0],
+            [0, 8, 183, 255, 255, 183, 8, 0],
+            [0, 0, 128, 255, 255, 128, 0, 0],
+            [0, 0, 128, 255, 255, 128, 0, 0],
+            [0, 0, 128, 255, 255, 128, 0, 0],
+        ],
+        [
+            [0, 128, 255, 255, 255, 255, 128, 0],
+            [0, 72, 247, 255, 255, 247, 72, 0],
+            [0, 72, 247, 255, 255, 247, 72, 0],
+            [0, 32, 223, 255, 255, 223, 32, 0],
+            [0, 32, 223, 255, 255, 223, 32, 0],
+            [0, 8, 183, 255, 255, 183, 8, 0],
+            [0, 0, 128, 255, 255, 128, 0, 0],
+            [0, 0, 72, 247, 247, 72, 0, 0],
+            [0, 0, 32, 223, 223, 32, 0, 0],
+            [0, 0, 8, 183, 183, 8, 0, 0],
+            [0, 0, 8, 183, 183, 8, 0, 0],
+            [0, 0, 0, 128, 128, 0, 0, 0],
+        ],
+    ];
+    let mut mismatches = Vec::new();
+    for ratio in [1_usize, 2] {
+        let scene = tree
+            .record_offset_layer_for_image(root, bounds, ratio as f64)
+            .unwrap();
+        let image = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!(image.width as usize, 24 * ratio);
+        assert_eq!(image.height as usize, 14 * fractions.len() * ratio);
+        for (i, fraction) in fractions.into_iter().enumerate() {
+            let l = 8 * ratio;
+            let r = 16 * ratio;
+            let alpha = [l - 2, l - 1, l, l + 1, r - 2, r - 1, r, r + 1]
+                .map(|x| image.rgba8[(((14 * i + 6) * ratio) * 24 * ratio + x) * 4 + 3]);
+            if alpha != expected[ratio - 1][i] {
+                mismatches.push((ratio, fraction, alpha, expected[ratio - 1][i]));
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "scale, fraction, observed, pinned: {mismatches:?}"
+    );
+    let counters = renderer.counters();
+    assert!(
+        counters.path_draw_calls >= 24,
+        "both captures draw the twelve polygons"
+    );
+    assert_eq!(counters.path_fill_tessellations, 0);
+    assert_eq!(
+        counters.path_gpu_uploads, 1,
+        "both captures reuse the unit mesh"
+    );
+}
+
+#[test]
+fn convex_path_pipeline_respects_hard_and_soft_clips() {
+    use incular_rendering::{ClipCoverage, RRect};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(_) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => return,
+        Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
+    };
+    let mut canvas = Canvas::default();
+    let mut polygon = PathBuilder::default();
+    polygon
+        .move_to(Offset::new(4., 10.))
+        .line_to(Offset::new(12., 2.))
+        .line_to(Offset::new(20., 10.))
+        .close();
+    let polygon = std::sync::Arc::new(polygon.build());
+    for (index, coverage) in [ClipCoverage::HardEdge, ClipCoverage::AntiAlias]
+        .into_iter()
+        .enumerate()
+    {
+        canvas.save_transform(Transform::translation(Offset::new(0., 14. * index as f32)));
+        canvas.save_clip_rrect_with_coverage(
+            RRect::uniform(
+                Rect::from_origin_size(Offset::new(10.25, 1.), Size::new(4.5, 11.)),
+                0.,
+            ),
+            coverage,
+        );
+        canvas.fill_path(polygon.clone(), Color::WHITE, FillRule::NonZero);
+        canvas.restore();
+        canvas.restore();
+    }
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(24., 28.));
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);
     let picture = tree.create_picture(canvas.finish(), bounds);
@@ -40,30 +149,48 @@ fn diagonal_polygon_edge_coverage() {
         .record_offset_layer_for_image(root, bounds, 1.)
         .unwrap();
     let image = renderer.capture_layer_image(&scene).unwrap();
-    let expected = [
-        [0, 128, 255, 255, 255, 255, 128, 0],
-        [0, 128, 255, 255, 255, 255, 128, 0],
-        [0, 72, 247, 255, 255, 247, 72, 0],
-        [0, 72, 247, 255, 255, 247, 72, 0],
-        [0, 72, 247, 255, 255, 247, 72, 0],
-        [0, 32, 223, 255, 255, 223, 32, 0],
-        [0, 32, 223, 255, 255, 223, 32, 0],
-        [0, 8, 183, 255, 255, 183, 8, 0],
-        [0, 8, 183, 255, 255, 183, 8, 0],
-        [0, 0, 128, 255, 255, 128, 0, 0],
-        [0, 0, 128, 255, 255, 128, 0, 0],
-        [0, 0, 128, 255, 255, 128, 0, 0],
-    ];
-    let mut mismatches = Vec::new();
-    for (i, fraction) in fractions.into_iter().enumerate() {
-        let alpha =
-            [6, 7, 8, 9, 14, 15, 16, 17].map(|x| image.rgba8[((14 * i + 6) * 24 + x) * 4 + 3]);
-        if alpha != expected[i] {
-            mismatches.push((fraction, alpha, expected[i]));
+    let sample = |y: usize| [9, 10, 11, 13, 14, 15].map(|x| image.rgba8[(y * 24 + x) * 4 + 3]);
+    assert_eq!(sample(8), [0, 255, 255, 255, 255, 0]);
+    assert_eq!(sample(22), [0, 191, 255, 255, 191, 0]);
+}
+
+#[test]
+fn concave_and_high_overdraw_paths_keep_the_ordinary_mesh() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(_) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => return,
+        Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
+    };
+    let mut canvas = Canvas::default();
+    for points in [
+        [(2., 2.), (48., 22.), (49., 24.), (3., 4.)],
+        [(2., 22.), (27., 22.), (4., 30.), (2., 43.)],
+    ] {
+        let mut polygon = PathBuilder::default();
+        polygon.move_to(Offset::new(points[0].0, points[0].1));
+        for (x, y) in points.into_iter().skip(1) {
+            polygon.line_to(Offset::new(x, y));
         }
+        polygon.close();
+        canvas.fill_path(
+            std::sync::Arc::new(polygon.build()),
+            Color::WHITE,
+            FillRule::NonZero,
+        );
     }
-    assert!(
-        mismatches.is_empty(),
-        "fraction, observed, pinned: {mismatches:?}"
-    );
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(52., 48.));
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let picture = tree.create_picture(canvas.finish(), bounds);
+    tree.set_root(root);
+    tree.set_children(root, vec![picture]);
+    let scene = tree
+        .record_offset_layer_for_image(root, bounds, 1.)
+        .unwrap();
+    let frame = renderer.capture_layer_image(&scene).unwrap();
+    assert_eq!((frame.width, frame.height), (52, 48));
+    let counters = renderer.counters();
+    assert_eq!(counters.path_draw_calls, 2);
+    assert_eq!(counters.path_fill_tessellations, 2);
+    assert_eq!(counters.path_pipeline_creations, 1);
 }

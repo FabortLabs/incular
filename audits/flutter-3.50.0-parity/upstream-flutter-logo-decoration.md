@@ -88,8 +88,19 @@ sample are 72 and 247 on both sides. Current wgpu gives 104 and 255.
 At phase 0.75 Flutter still has an alpha-8 edge sample where wgpu is
 transparent. Snapping alpha alone cannot restore that omitted pixel.
 
-`flutter350_diagonal_polygon_edge::diagonal_polygon_edge_coverage`
-keeps the exact failing comparison as an opt-in Vulkan test. It is
-marked ignored until the renderer handles the diagonal fringe; it
-does not add an original registration or relax the complete logo
-golden.
+The exact Vulkan regression initially failed in 11 of the 12 phases.
+It now passes at both 1× and 2×. For a small opaque convex triangle or
+quadrilateral, wgpu snaps the device-space Y coordinates and computes
+the intersection of a pixel square with the polygon, instead of
+interpolating across a one-pixel fringe. Both 45-degree slopes and
+reversed winding agree. Fully inside and outside pixels bypass
+intersection work. The new pipeline is deferred and both captures reuse
+one unit-quad mesh with zero fill tessellations. Concave paths, curves,
+strokes, gradients, and high-overdraw boxes keep their existing path.
+
+Three pinned cases and 27 focused native raster, clip, shader and
+pipeline cases passed. The native triangle matches all 192 pinned edge
+samples and the hard/antialiased clip controls. The full logo still
+fails its exact comparison: 4,232 RGBA differences, 33 transparency
+coverage differences, and the same 1,921 opaque-color differences on
+this Vulkan setup. No additional upstream registration credit is added.

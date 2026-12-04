@@ -922,6 +922,104 @@ pub(crate) fn clip_path_instance(
     }
 }
 
+/// A small convex solid polygon can cover a pixel analytically with a
+/// single conservative unit quad. Keep curves, self-intersections,
+/// nearly collapsed polygons and high-overdraw slivers on the mesh path.
+pub(crate) fn convex_path_instance(
+    path: &Path,
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+) -> Option<GpuPathInstance> {
+    use kurbo::PathEl;
+    if color.alpha != 255 {
+        return None;
+    }
+    let elements = path.bez_path().elements();
+    if !(3..=5).contains(&elements.len()) {
+        return None;
+    }
+    let mut polygon = [kurbo::Point::ZERO; 4];
+    let mut count = 0;
+    let physical = |point: kurbo::Point| {
+        let p = placement.transform.to_kurbo() * point;
+        let scale = f64::from(placement.scale);
+        kurbo::Point::new(p.x * scale, (p.y * scale * 4. + 0.5).floor() * 0.25)
+    };
+    for (i, element) in elements.iter().enumerate() {
+        let point = match *element {
+            PathEl::MoveTo(p) if i == 0 => p,
+            PathEl::LineTo(p) if i > 0 => p,
+            PathEl::ClosePath if i == elements.len() - 1 => break,
+            _ => return None,
+        };
+        let point = physical(point);
+        if !point.is_finite() || point.x.abs() > 65536. || point.y.abs() > 65536. {
+            return None;
+        }
+        if count >= polygon.len() {
+            return None;
+        }
+        polygon[count] = point;
+        count += 1;
+    }
+    if count < 3 {
+        return None;
+    }
+
+    let vertices = &mut polygon[..count];
+    let mut winding: f64 = 0.;
+    let mut has_diagonal = false;
+    for i in 0..count {
+        let a = vertices[(i + 1) % count] - vertices[i];
+        let b = vertices[(i + 2) % count] - vertices[(i + 1) % count];
+        let cross = a.cross(b);
+        if cross.abs() < 1. || (winding != 0. && cross.signum() != winding.signum()) {
+            return None;
+        }
+        winding = cross;
+        has_diagonal |= a.x.abs() >= 0.25 && a.y.abs() >= 0.25;
+    }
+    if !has_diagonal {
+        return None;
+    }
+    if winding < 0. {
+        vertices.reverse();
+    }
+    let mut lo = vertices[0];
+    let mut hi = vertices[0];
+    for point in &vertices[1..] {
+        lo.x = lo.x.min(point.x);
+        lo.y = lo.y.min(point.y);
+        hi.x = hi.x.max(point.x);
+        hi.y = hi.y.max(point.y);
+    }
+    let bounds = kurbo::Vec2::new(hi.x.ceil() - lo.x.floor(), hi.y.ceil() - lo.y.floor());
+    let origin = vertices[0];
+    let twice_area: f64 = vertices[1..].windows(2)
+        .map(|edge| (edge[0] - origin).cross(edge[1] - origin))
+        .sum();
+    // Bound the per-fragment work for long, slender rotated shapes.
+    if bounds.x * bounds.y > 2. * twice_area {
+        return None;
+    }
+    let xy = |a: usize, b: usize| [
+        polygon[a].x as f32,
+        polygon[a].y as f32,
+        polygon[b].x as f32,
+        polygon[b].y as f32,
+    ];
+    Some(GpuPathInstance {
+        affine: [bounds.x as f32, 0., 0., bounds.y as f32],
+        translation: [lo.x.floor() as f32, lo.y.floor() as f32, 0., 0.],
+        surface: [surface[0], surface[1], 0., 0.],
+        color: incular_painting::working_rgba(color),
+        gradient: xy(0, 1),
+        options: [0., 0., count as f32, 0.],
+        gradient_ext: xy(2, 3),
+    })
+}
+
 pub(crate) fn path_instance(
     brush: &Brush,
     kind: PathMeshKind,

@@ -44,6 +44,7 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
                 | "square_rect_shader"
                 | "rrect_shader"
                 | "path_shader"
+                | "convex_path_shader"
                 | "image_shader"
                 | "filtered_image_shader"
                 | "text_shader"
