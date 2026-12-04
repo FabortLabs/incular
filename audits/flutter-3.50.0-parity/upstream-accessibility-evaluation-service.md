@@ -54,3 +54,11 @@ cargo test --locked --offline -j1 -p incular --no-default-features \
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_accessibility_evaluation_service -- --test-threads=1
 ```
+
+An extra native control alternates two mounted views on one WGPU renderer.
+The views share the same text label and logical extent but use different
+DPRs and opposite contrast outcomes. Returning to either view reproduces
+its own result without a new widget frame or sampling the other view.
+All six focused Vulkan contrast tests, six runtime request checks, and
+eleven adjacent retained capture checks passed. This extra native control
+adds no original registration credit.

@@ -418,3 +418,55 @@ fn flutter_shaped_contrast_command_captures_the_current_view_without_a_boundary(
     );
     assert_eq!(captures.get(), 1);
 }
+
+#[test]
+fn current_view_contrast_does_not_reuse_another_views_pixels() {
+    use incular_config::{RuntimeEnvironment, TextDirection};
+    use incular_runtime::Runtime;
+    use incular_text::TextStyle;
+    use incular_widgets::Text;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let mount = |color, scale| {
+        let text = Text::new("same label in both views")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::default().font_size(14.).color(color));
+        let mut view =
+            Runtime::new(ColoredBox::new(Color::WHITE, Center::new(text)).into()).unwrap();
+        let size = Size::new(240., 120.);
+        view.set_environment(RuntimeEnvironment {
+            viewport: size,
+            scale_factor: scale,
+            ..Default::default()
+        });
+        view.set_platform_semantics_enabled(true);
+        view.run_frame_at(Constraints::tight(size), Instant::now())
+            .unwrap();
+        view
+    };
+    let mut weak = mount(LIGHT_GREY, 1.25);
+    let mut strong = mount(Color::BLACK, 2.);
+    let parameters = [
+        ("type", "minimumTextContrast"),
+        ("minNormalTextContrastRatio", "4.5"),
+        ("minLargeTextContrastRatio", "3.0"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    .collect();
+    let evaluate = |view: &mut Runtime, renderer: &mut WgpuRenderer| {
+        incular::testing::flutter_accessibility_evaluations(view, renderer, &parameters).unwrap()
+    };
+    let weak_before = weak.tree().diagnostics();
+    let strong_before = strong.tree().diagnostics();
+    let first = evaluate(&mut weak, &mut renderer);
+    assert_eq!(first.result.len(), 1);
+    assert!(evaluate(&mut strong, &mut renderer).result.is_empty());
+    assert_eq!(evaluate(&mut weak, &mut renderer), first);
+    assert!(evaluate(&mut strong, &mut renderer).result.is_empty());
+    assert_eq!(weak.tree().diagnostics(), weak_before);
+    assert_eq!(strong.tree().diagnostics(), strong_before);
+}
