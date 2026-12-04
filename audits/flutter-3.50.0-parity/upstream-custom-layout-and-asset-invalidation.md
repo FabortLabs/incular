@@ -65,3 +65,19 @@ Only the dry size policy runs for a dry request; neither slot layout
 nor positioning runs. The new optional multi-child delegate hook
 mirrors the single-child hook and defaults to unavailable. An actual
 layout still visits its named slot once with the real delegate result.
+
+## Custom intrinsic queries do not perform a speculative layout
+
+The authored reference varies the cross-axis constraint given to a
+custom sizing delegate. At finite cross extents of 60 and 120 px, the
+queries return 30 px. An infinite cross extent stays unbounded rather
+than becoming a tight zero. An IntrinsicWidth wrapping the same live
+delegate sizes to 30 × 7.5, with only one real child layout.
+
+The native intrinsic query now offers the opt-in dry delegate those
+same bounds. If it declines during a live IntrinsicWidth or
+IntrinsicHeight layout, Incular queries only the delegate's size policy
+and does not run child sizing or placement until the actual layout.
+Explicit dry queries still never fall back to the live delegate.
+This authored case adds no original registration.
+All three pinned authored tests and 30 focused native tests passed.

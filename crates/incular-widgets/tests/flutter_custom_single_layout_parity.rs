@@ -382,3 +382,95 @@ fn explicit_dry_delegate_sizes_without_calling_wet_layout_or_child_policy() {
         assert_eq!(tree.element_layout_size(root), Some(Size::new(50., 40.)));
     }
 }
+
+#[test]
+fn custom_intrinsics_tighten_only_the_finite_cross_axis_and_skip_child_layout() {
+    use incular_widgets::IntrinsicWidth;
+
+    #[derive(Clone)]
+    struct IntrinsicProbe {
+        dry_bounds: Rc<RefCell<Vec<Constraints>>>,
+        wet_sizes: Rc<Cell<usize>>,
+        child_layouts: Rc<Cell<usize>>,
+        opt_in: bool,
+    }
+
+    fn requested_size(bounds: Constraints) -> Size {
+        let width = if bounds.is_height_bounded() {
+            bounds.max_height() / 2.
+        } else {
+            50.
+        };
+        let height = if bounds.is_width_bounded() {
+            bounds.max_width() / 4.
+        } else {
+            40.
+        };
+        Size::new(width, height)
+    }
+
+    impl SingleChildLayoutDelegate for IntrinsicProbe {
+        fn get_size(&self, bounds: Constraints) -> Size {
+            self.wet_sizes.set(self.wet_sizes.get() + 1);
+            requested_size(bounds)
+        }
+
+        fn get_dry_size(&self, bounds: Constraints) -> Option<Size> {
+            self.dry_bounds.borrow_mut().push(bounds);
+            self.opt_in.then(|| requested_size(bounds))
+        }
+
+        fn get_constraints_for_child(&self, bounds: Constraints) -> Constraints {
+            self.child_layouts.set(self.child_layouts.get() + 1);
+            bounds
+        }
+
+        fn should_relayout(&self, _: &Self) -> bool {
+            true
+        }
+    }
+
+    let fixture = |opt_in| IntrinsicProbe {
+        dry_bounds: Rc::default(),
+        wet_sizes: Rc::default(),
+        child_layouts: Rc::default(),
+        opt_in,
+    };
+    let pure = fixture(true);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(CustomSingleChildLayout::new(pure.clone(), SizedBox::shrink()).into())
+        .unwrap();
+    let id = tree.render_id(root).unwrap();
+    assert_eq!(tree.max_intrinsic_width(id, 60.), Some(30.));
+    assert_eq!(tree.min_intrinsic_height(id, 120.), Some(30.));
+    assert_eq!(tree.min_intrinsic_width(id, f32::INFINITY), Some(50.));
+    assert_eq!(
+        *pure.dry_bounds.borrow(),
+        [
+            Constraints::new(0., f32::INFINITY, 60., 60.),
+            Constraints::new(120., 120., 0., f32::INFINITY),
+            Constraints::unbounded(),
+        ],
+    );
+    assert_eq!(pure.wet_sizes.get(), 0);
+    assert_eq!(pure.child_layouts.get(), 0);
+
+    for opt_in in [false, true] {
+        let probe = fixture(opt_in);
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(
+                IntrinsicWidth::new(CustomSingleChildLayout::new(
+                    probe.clone(),
+                    SizedBox::shrink(),
+                ))
+                .into(),
+            )
+            .unwrap();
+        tree.layout(Constraints::at_most(100., 60.)).unwrap();
+        assert_eq!(tree.element_layout_size(root), Some(Size::new(30., 7.5)));
+        assert_eq!(probe.wet_sizes.get(), if opt_in { 1 } else { 2 });
+        assert_eq!(probe.child_layouts.get(), 1);
+    }
+}

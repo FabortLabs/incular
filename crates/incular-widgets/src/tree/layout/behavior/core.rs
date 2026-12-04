@@ -1,4 +1,7 @@
-use super::super::{intrinsics::{IntrinsicKind, LayoutBuilderMeasure, forwards_intrinsic_child}, *};
+use super::super::{
+    intrinsics::{IntrinsicKind, LayoutBuilderMeasure, custom_intrinsic_bounds, forwards_intrinsic_child},
+    *,
+};
 use crate::tree::widget::aligned_child_offset;
 
 fn invalid_constraint_transform(error: ConstraintMappingError) -> TreeError {
@@ -43,6 +46,27 @@ impl WidgetTree {
         }
         let node = self.render_live(child, "intrinsic child remains live");
         let (sum, gap, child_probe) = match node.object.kind() {
+            RenderKind::CustomLayout {
+                delegate: delegate @ (crate::custom_layout::CustomLayoutDelegate::Single(_)
+                    | crate::custom_layout::CustomLayoutDelegate::Multi(_)),
+            } => {
+                use crate::custom_layout::CustomLayoutDelegate;
+                let cross = if dimension.is_horizontal() { probe.max_height() } else { probe.max_width() };
+                if let Some(extent) =
+                    self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross)
+                {
+                    return Ok(extent);
+                }
+                // The live intrinsic query can use the size delegate, but
+                // must not run child constraints or placement speculatively.
+                let bounds = custom_intrinsic_bounds(dimension, cross);
+                let size = self.call_preview_layout(|| match delegate {
+                    CustomLayoutDelegate::Single(delegate) => delegate.get().get_size(bounds),
+                    CustomLayoutDelegate::Multi(delegate) => delegate.get().get_size(bounds),
+                    _ => unreachable!("only parent-sized custom delegates are measured here"),
+                })?;
+                return Ok(dimension.main_extent(bounds.constrain(size)));
+            }
             RenderKind::Flex { flex, .. } if flex.direction == dimension => {
                 // Passing an infinite main-axis constraint to real layout
                 // would incorrectly reject Expanded before it is measured.

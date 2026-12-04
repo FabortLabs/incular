@@ -1,4 +1,5 @@
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class ProbeDelegate extends SingleChildLayoutDelegate {
@@ -40,6 +41,29 @@ class MultiProbeDelegate extends MultiChildLayoutDelegate {
 
   @override
   bool shouldRelayout(MultiProbeDelegate oldDelegate) => true;
+}
+
+class IntrinsicProbe extends SingleChildLayoutDelegate {
+  final List<BoxConstraints> sizes = [];
+  int childLayouts = 0;
+
+  @override
+  Size getSize(BoxConstraints bounds) {
+    sizes.add(bounds);
+    return Size(
+      bounds.hasBoundedHeight ? bounds.maxHeight / 2 : 50,
+      bounds.hasBoundedWidth ? bounds.maxWidth / 4 : 40,
+    );
+  }
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints bounds) {
+    childLayouts++;
+    return bounds;
+  }
+
+  @override
+  bool shouldRelayout(IntrinsicProbe oldDelegate) => true;
 }
 
 void main() {
@@ -110,6 +134,45 @@ void main() {
       box.remove(child);
       child.dispose();
       box.dispose();
+    },
+  );
+
+  testWidgets(
+    'custom intrinsics tighten only the finite cross axis and do not lay out the child',
+    (tester) async {
+      final query = IntrinsicProbe();
+      final render = RenderCustomSingleChildLayoutBox(delegate: query);
+      expect(render.getMaxIntrinsicWidth(60), 30);
+      expect(render.getMinIntrinsicHeight(120), 30);
+      expect(render.getMinIntrinsicWidth(double.infinity), 50);
+      expect(query.sizes, [
+        const BoxConstraints.tightFor(height: 60),
+        const BoxConstraints.tightFor(width: 120),
+        const BoxConstraints(),
+      ]);
+      expect(query.childLayouts, 0);
+      render.dispose();
+
+      final mounted = IntrinsicProbe();
+      await tester.pumpWidget(
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 100, maxHeight: 60),
+            child: IntrinsicWidth(
+              child: CustomSingleChildLayout(
+                delegate: mounted,
+                child: const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.getSize(find.byType(IntrinsicWidth)), const Size(30, 7.5));
+      expect(mounted.sizes, [
+        const BoxConstraints.tightFor(height: 60),
+        const BoxConstraints(minWidth: 30, maxWidth: 30, maxHeight: 60),
+      ]);
+      expect(mounted.childLayouts, 1);
     },
   );
 }

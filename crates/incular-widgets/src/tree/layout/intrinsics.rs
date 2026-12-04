@@ -74,6 +74,16 @@ pub(super) fn stack_nonpositioned_constraints(fit: StackFit, bounds: Constraints
     }
 }
 
+pub(super) fn custom_intrinsic_bounds(axis: Axis, cross: f32) -> Constraints {
+    if !cross.is_finite() {
+        return Constraints::unbounded();
+    }
+    match axis {
+        Axis::Horizontal => Constraints::new(0., f32::INFINITY, cross, cross),
+        Axis::Vertical => Constraints::new(cross, cross, 0., f32::INFINITY),
+    }
+}
+
 impl WidgetTree {
     /// Whether this retained builder executes in response to layout bounds.
     /// Reactive build-only wrappers may share the arena representation but
@@ -319,6 +329,12 @@ impl WidgetTree {
                 Some(axis.main_extent(*desired))
             }
             RenderKind::Decorated { desired: None, has_content: false, .. } => Some(0.),
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Single(_)
+                    | crate::custom_layout::CustomLayoutDelegate::Multi(_),
+            } => self
+                .dry_layout_size(id, custom_intrinsic_bounds(axis, cross))
+                .map(|size| axis.main_extent(size)),
             RenderKind::Stack { .. } | RenderKind::IndexedStack { .. } => {
                 let mut extent = 0.0_f32;
                 for &child in &node.children {
