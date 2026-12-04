@@ -480,6 +480,13 @@ fn browser_preview_gallery_scroll_reveals_the_last_factory() {
     exercise_machine_start_in(true, MachineReload::None, MachineProject::TallGallery);
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles the real browser gallery and tests its live search field"]
+fn browser_preview_gallery_search_filters_and_clears_without_losing_focus() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::SearchGallery);
+}
+
 #[test]
 #[ignore = "compiles and restarts a real server-only widget preview process"]
 fn web_server_machine_restart_keeps_its_url_and_its_bundle_on_failure() {
@@ -517,6 +524,7 @@ enum MachineProject {
     Explicit,
     CurrentDirectory,
     TallGallery,
+    SearchGallery,
 }
 
 fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, project: MachineProject) {
@@ -556,13 +564,15 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
         113,
     );
     let tall = project == MachineProject::TallGallery;
-    if tall {
+    let search = project == MachineProject::SearchGallery;
+    if tall || search {
         let cards = selected.join("custom/cards.rs");
         let final_card = fs::read_to_string(&cards).unwrap();
+        let (width, height) = if tall { (600, 920) } else { (34, 20) };
         fs::write(&cards, format!(r#"
-            incular::widget_preview! {{ "Tall first preview"; pub fn tall() {{
+            incular::widget_preview! {{ "Blue first preview"; pub fn first_card() {{
                 incular::widgets::Widget::box_(
-                    incular::core::Size::new(600., 920.),
+                    incular::core::Size::new({width}., {height}.),
                     incular::core::Color::rgba(11, 93, 162, 255),
                 )
             }} }}
@@ -647,7 +657,7 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
     assert!(reported_ms > 0.);
     assert!(reported_ms <= startup.elapsed().as_secs_f64() * 1000.);
     if !watching {
-        assert_eq!(started["params"]["previewCount"], if tall { 2 } else { 1 });
+        assert_eq!(started["params"]["previewCount"], if tall || search { 2 } else { 1 });
         let registry = fs::read_to_string(selected.join(".widget_preview/src/generated_previews.rs"))
             .unwrap();
         assert!(registry.contains("use ::actual_library_name::cards as _i1;"));
@@ -880,6 +890,9 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
             .arg(url.as_str());
         if tall {
             verify.arg("--reveal");
+        }
+        if search {
+            verify.arg("--search");
         }
         let output = verify.output().unwrap();
         let stopped = child.0.try_wait().unwrap().is_none();

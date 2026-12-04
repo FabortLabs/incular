@@ -18,30 +18,73 @@ mod generated_previews;
 
 use incular::{
     config::{Constraints, TextDirection},
+    core::Size,
     runtime::Application,
-    widget_previews::PreviewGallery,
-    widgets::{ConstrainedBox, Directionality, LayoutBuilder, ScrollController, SingleChildScrollView},
+    semantics::Role,
+    widget_previews::{PreviewGallery, search::PreviewSearch},
+    widgets::{
+        Builder, Center, Column, ConstrainedBox, Directionality, EditableText, Expanded,
+        GestureDetector, HitTestBehavior, LayoutBuilder, Row, ScrollController, Semantics,
+        SingleChildScrollView, SizedBox, Text, TextFieldTapRegion, Widget,
+    },
 };
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(start)]
 pub fn launch() {
     let app = Application::new(|_| {
-        let entries = generated_previews::PREVIEWS.iter().map(|entry| entry.gallery_entry());
-        let gallery = PreviewGallery::new(entries, "https://github.com/FabortLabs/incular");
-        let scroll = ScrollController::new();
-        let viewport = LayoutBuilder::new(move |_, bounds| {
-            // Keep the gallery's viewport-width alignment. Only the height
-            // can grow beyond the browser viewport.
-            let width = bounds.max_width();
-            let min_width = if width.is_finite() { width } else { bounds.min_width() };
-            let content = ConstrainedBox::new(
-                Constraints::new(min_width, width, bounds.min_height(), f32::INFINITY),
-                gallery.clone(),
-            );
-            SingleChildScrollView::new(content).controller(scroll.clone()).into()
+        let search = PreviewSearch::default();
+        let editor = EditableText::new(search.editing_controller())
+            .center_single_line_vertically(true)
+            .placeholder("Search previews")
+            .size(Size::new(0., 26.));
+        let clear = Builder::new({
+            let search = search.clone();
+            move |_| {
+                if search.query().is_empty() {
+                    return SizedBox::shrink().into();
+                }
+                let (tap, action) = (search.clone(), search.clone());
+                let target = GestureDetector::new(
+                    SizedBox::new().width(40.).height(26.).child(Center::new(Text::new("×"))),
+                ).behavior(HitTestBehavior::Opaque).on_tap(move || tap.clear());
+                TextFieldTapRegion::new(
+                    Semantics::new(target).role(Role::Button).label("Clear search")
+                        .on_tap(move || action.clear()),
+                ).into()
+            }
         });
-        Directionality::new(TextDirection::Ltr, viewport).into()
+        let toolbar = SizedBox::new().height(32.).child(Row::new([
+            Widget::from(Expanded::new(editor)),
+            clear.into(),
+        ]));
+        let previews: Vec<_> = generated_previews::PREVIEWS.iter()
+            .map(|entry| (entry, entry.gallery_entry()))
+            .collect();
+        let scroll = ScrollController::new();
+        let viewport = Builder::new(move |_| {
+            let matcher = search.matcher();
+            let entries = previews.iter().enumerate().filter(|(_, (metadata, entry))| {
+                matcher.matches(entry.preview.group(), metadata.name, metadata.source_uri, metadata.package)
+            }).map(|(index, (_, entry))| (index as u64, entry.clone()));
+            let gallery = PreviewGallery::new_keyed(entries, "https://github.com/FabortLabs/incular");
+            let scroll = scroll.clone();
+            LayoutBuilder::new(move |_, bounds| {
+                // Preserve the gallery's viewport-width alignment while its
+                // height can grow beyond the browser viewport.
+                let width = bounds.max_width();
+                let min_width = if width.is_finite() { width } else { bounds.min_width() };
+                let content = ConstrainedBox::new(
+                    Constraints::new(min_width, width, bounds.min_height(), f32::INFINITY),
+                    gallery.clone(),
+                );
+                SingleChildScrollView::new(content).controller(scroll.clone()).into()
+            }).into()
+        });
+        Directionality::new(TextDirection::Ltr, Column::new([
+            Widget::from(toolbar),
+            Expanded::new(viewport).into(),
+        ])).into()
     }).expect("create the preview application");
     incular::run(app).expect("run the WebGPU preview application");
 }

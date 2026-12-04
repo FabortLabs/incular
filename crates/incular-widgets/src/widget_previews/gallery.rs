@@ -7,6 +7,7 @@ use incular_core::ValueNotifier;
 use incular_semantics::Role;
 
 use super::Preview;
+use crate::tree::Key;
 use crate::{Column, ExcludeSemantics, GestureDetector, HitTestBehavior, Semantics, Text, Widget};
 
 /// A rendered widget and the preview metadata that configures its embedding.
@@ -33,7 +34,7 @@ type OpenDocumentation = Rc<dyn Fn(&str)>;
 /// or perform source discovery. The documentation opener belongs to the host.
 #[derive(Clone)]
 pub struct PreviewGallery {
-    entries: Vec<PreviewGalleryEntry>,
+    entries: Vec<(Option<Key>, PreviewGalleryEntry)>,
     documentation_url: Rc<str>,
     on_open_documentation: Option<OpenDocumentation>,
     inspector_mode: Option<ValueNotifier<bool>>,
@@ -46,7 +47,25 @@ impl PreviewGallery {
         documentation_url: impl Into<Rc<str>>,
     ) -> Self {
         Self {
-            entries: entries.into_iter().collect(),
+            entries: entries.into_iter().map(|entry| (None, entry)).collect(),
+            documentation_url: documentation_url.into(),
+            on_open_documentation: None,
+            inspector_mode: None,
+        }
+    }
+
+    /// Builds a filterable snapshot. Keep each key stable across snapshots so a
+    /// visible preview retains its mounted subtree when its neighbors change.
+    #[must_use]
+    pub fn new_keyed<K: Into<Key>>(
+        entries: impl IntoIterator<Item = (K, PreviewGalleryEntry)>,
+        documentation_url: impl Into<Rc<str>>,
+    ) -> Self {
+        Self {
+            entries: entries
+                .into_iter()
+                .map(|(key, entry)| (Some(key.into()), entry))
+                .collect(),
             documentation_url: documentation_url.into(),
             on_open_documentation: None,
             inspector_mode: None,
@@ -102,7 +121,7 @@ impl From<PreviewGallery> for Widget {
             return gallery.documentation();
         }
         let mut groups = Vec::<(String, Vec<Widget>)>::new();
-        for entry in gallery.entries {
+        for (key, entry) in gallery.entries {
             let name = entry.preview.group();
             let index = groups
                 .iter()
@@ -123,7 +142,10 @@ impl From<PreviewGallery> for Widget {
             } else {
                 child
             };
-            groups[index].1.push(child);
+            groups[index].1.push(match key {
+                Some(key) => child.with_key(key),
+                None => child,
+            });
         }
         Column::new(groups.into_iter().map(|(label, children)| {
             let title = ExcludeSemantics::new(Text::new(label.as_str()));

@@ -33,7 +33,7 @@ def browser_address(profile_path):
                 return address[:2]
 
 
-def main(profile_path, url, red=113, expected_target=None, reveal=False):
+def main(profile_path, url, red=113, expected_target=None, reveal=False, search=False):
     port, path = wait_for(lambda: browser_address(profile_path))
     browser = smoke.Chrome.__new__(smoke.Chrome)
     browser.socket = smoke.WebSocket("127.0.0.1", int(port), path)
@@ -51,7 +51,7 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False):
             "targetId": target, "flatten": True,
         })["sessionId"]
 
-        def screenshot_with_preview(verify_top=False):
+        def screenshot_with_preview(verify_top=False, count_blue=False):
             ready_frames = generated.first_frame.evaluate(
                 browser, session, "window.__previewReadyFrames"
             )
@@ -67,8 +67,12 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False):
                 return "empty"
             color = bytes((red, 9, 15))
             pixels = sum(row[i:i + 3] == color for row in rows for i in range(0, len(row), stride))
-            if verify_top:
+            if verify_top or count_blue:
                 top = bytes((11, 93, 162))
+                if count_blue:
+                    blue = sum(row[i:i + 3] == top for row in rows
+                               for i in range(0, len(row), stride))
+                    return pixels, blue
                 if not any(row[i:i + 3] == top for row in rows
                            for i in range(0, len(row), stride)):
                     return None
@@ -88,9 +92,49 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False):
         if reveal:
             assert wait_for(lambda: screenshot_with_preview(verify_top=True)) == (0,)
             print("The first preview is visible and the last starts offscreen.", flush=True)
+            # Model a pointer entering the viewport before scrolling. Winit
+            # routes wheel deltas using the latest pointer position.
+            browser.call("Input.dispatchMouseEvent", {
+                "type": "mouseMoved", "x": 400, "y": 300,
+            }, session=session)
             browser.call("Input.dispatchMouseEvent", {
                 "type": "mouseWheel", "x": 400, "y": 300, "deltaX": 0, "deltaY": 1200,
             }, session=session)
+        if search:
+            expected = 34 * 20
+
+            def has_cards(red, blue):
+                return screenshot_with_preview(count_blue=True) == (red, blue)
+
+            def click(x, y):
+                for kind in ("mousePressed", "mouseReleased"):
+                    browser.call("Input.dispatchMouseEvent", {
+                        "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1,
+                    }, session=session)
+
+            def editor_focused():
+                return generated.first_frame.evaluate(
+                    browser, session, "document.activeElement instanceof HTMLTextAreaElement"
+                )
+
+            wait_for(lambda: has_cards(expected, expected))
+            click(160, 16)
+            wait_for(editor_focused)
+            browser.call("Input.insertText", {"text": "  CLI SELECTED  "}, session=session)
+            wait_for(lambda: has_cards(expected, 0))
+            click(780, 16)
+            wait_for(lambda: has_cards(expected, expected))
+            assert editor_focused(), "clearing the preview search blurred the editor"
+            browser.call("Input.insertText", {"text": "blue first"}, session=session)
+            wait_for(lambda: has_cards(0, expected))
+            browser.call("Input.insertText", {"text": " unmatched"}, session=session)
+            wait_for(lambda: has_cards(0, 0))
+            click(780, 16)
+            wait_for(lambda: has_cards(expected, expected))
+            assert editor_focused(), "clearing an unmatched search blurred the editor"
+            print("The real browser gallery filtered, cleared, and filtered again without refocusing.")
+            print(f"target={target}")
+            return
         rendered = wait_for(screenshot_with_preview)
         if red is None:
             assert rendered == "empty"
@@ -105,8 +149,9 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False):
 
 if __name__ == "__main__":
     reveal = len(sys.argv) > 3 and sys.argv[3] == "--reveal"
+    search = len(sys.argv) > 3 and sys.argv[3] == "--search"
     red = 113
-    if len(sys.argv) > 3 and not reveal:
+    if len(sys.argv) > 3 and not (reveal or search):
         red = None if sys.argv[3] == "empty" else int(sys.argv[3])
     main(Path(sys.argv[1]), sys.argv[2], red,
-         sys.argv[4] if len(sys.argv) > 4 else None, reveal=reveal)
+         sys.argv[4] if len(sys.argv) > 4 else None, reveal=reveal, search=search)
