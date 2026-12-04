@@ -227,3 +227,76 @@ fn downstream_terminal_caret_uses_paragraph_end_but_upstream_uses_the_last_run()
         }
     }
 }
+
+#[test]
+fn narrow_rtl_editor_reveals_the_same_focused_caret_at_each_end() {
+    use incular_config::{Alignment, TargetPlatform};
+    use incular_text::register_application_font_as;
+    use incular_widgets::Align;
+    use serde_json::json;
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
+        return;
+    };
+    const FONT: &str = "FlutterTest narrow RTL editor";
+    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    const TEXT: &str = "אבגדהואבגדהו";
+    let controller = TextEditingController::with_text(TEXT);
+    controller.set_selection(TextSelection::collapsed(0));
+    let scroll = incular_scroll::ScrollController::new();
+    let field = EditableText::new(controller.clone())
+        .autofocus(true)
+        .text_direction(TextDirection::Rtl)
+        .style(TextStyle::new().font_family(FONT).font_size(14.))
+        .cursor_color(CURSOR)
+        .scroll_controller(scroll.clone());
+    let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, field).into()).unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Ios);
+    runtime.set_debug_deterministic_cursor(true);
+    let view = |width| Constraints::tight(Size::new(width, 120.));
+    runtime.run_frame(view(60.)).unwrap();
+    let id = runtime.focused_element().unwrap();
+    let client = runtime.flutter_text_input_configuration().unwrap().0;
+    let utf16_end = TEXT.encode_utf16().count();
+    for (width, sent, byte, x, pixels) in [
+        (60., 0, 0, 58., 108.),
+        (60., utf16_end, TEXT.len(), 0., 0.),
+        (41., utf16_end, TEXT.len(), 0., 0.),
+        (41., 0, 0, 39., 127.),
+    ] {
+        runtime.run_frame(view(width)).unwrap();
+        let packet = serde_json::to_vec(&json!({
+            "method": "TextInputClient.updateEditingState",
+            "args": [client.get(), {"text": TEXT, "selectionBase": sent, "selectionExtent": sent}],
+        }))
+        .unwrap();
+        assert_eq!(
+            runtime
+                .handle_flutter_text_input_editing_call(&packet)
+                .unwrap(),
+            Some(true)
+        );
+        runtime.run_frame(view(width)).unwrap();
+        runtime
+            .tree_mut()
+            .text_field_bring_position_into_view(id, byte, TextAffinity::Downstream);
+        let (frame, _) = runtime.run_frame(view(width)).unwrap();
+        assert_eq!(runtime.focused_element(), Some(id));
+        assert_eq!(
+            runtime.flutter_text_input_configuration().unwrap().0,
+            client
+        );
+        assert_eq!(controller.selection(), TextSelection::collapsed(byte));
+        let caret = runtime
+            .tree()
+            .editable_local_caret_rect(id, byte, TextAffinity::Downstream)
+            .unwrap();
+        assert_eq!(
+            caret,
+            Rect::from_origin_size(Offset::new(x, -1.), Size::new(2., 16.)),
+            "width {width} at UTF-8 byte {byte}"
+        );
+        assert_eq!(scroll.offset(), pixels);
+        assert_eq!(painted_caret(&frame), caret);
+    }
+}

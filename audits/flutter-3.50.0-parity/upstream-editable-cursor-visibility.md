@@ -136,3 +136,22 @@ Flutter and Incular's required Vulkan WGPU path: only the expected
 2 × 16 red rectangle appeared, with no residual pixels at its previous
 position. The adjacent clipboard caret raster test also passed. This
 does not claim matched glyph-edge rasterization.
+
+### Revealing the caret in a narrow right-to-left editor
+
+The [pinned narrow-editor probe](reference-probes/test/editor_narrow_rtl_caret_reveal_test.dart)
+moves the focused caret to the two logical ends through host edits and
+resizes from 60 px to 41 px. Its attached controller reports
+108 → 0 → 0 → 127 px. The local caret left edges are 58 → 0 → 0 →
+39 px, wholly visible in both widths.
+
+Incular left that controller at zero and reported caret x=−113 after
+moving to the logical end. It had aligned wide RTL glyphs at negative
+content coordinates, while the attached controller could only scroll
+through positive offsets. The controlled single-line editor now
+aligns overflowing text within its natural extent and reveals the
+entire physical caret rectangle. The local query, painted caret and
+controller positions match all four reference samples. Focus, retained
+editor and text client survive the resize; no widget or input client
+is replaced. The narrow regression plus 36 nearby native cases passed.
+Fixed-offset and controller-free fields are outside this comparison.

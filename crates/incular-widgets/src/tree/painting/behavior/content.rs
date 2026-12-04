@@ -258,11 +258,11 @@ impl WidgetTree {
                     );
                     let available = (size.width - content_padding.horizontal()).max(0.);
                     if !multiline && field.fixed_scroll_offset.is_none() {
-                        if field.text_direction == TextDirection::Ltr {
+                        if field.text_direction == TextDirection::Ltr || field.has_controlled_rtl_line() {
                             if reveal {
                                 active_scroll_x = reveal_horizontal_caret(
                                     active_scroll_x,
-                                    caret,
+                                    editable_caret_x(field, size.width, caret),
                                     cursor_width,
                                     available,
                                 );
