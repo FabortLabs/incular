@@ -164,3 +164,10 @@ it while unlinked. Restoring the leader allows the first tap at
 (53, 31) to reopen input without replacing the editor. The pinned
 probe and 11 focused native checks passed. This authored comparison
 adds no original registration.
+
+A second pinned probe reads a 40 × 20 image with the leader at
+(8, 4), absent, at (20, 7), and absent again. The matching Vulkan
+wgpu test verifies every pixel: the 8 × 5 mark moves with its leader,
+and all pixels clear in both unlinked frames. There is no retained
+ink at either retired anchor. Both pinned probes and the required
+wgpu capture passed.

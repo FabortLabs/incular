@@ -1,3 +1,6 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -111,4 +114,95 @@ void main() {
       expect(tester.state(find.byKey(editor)), same(state));
     },
   );
+  testWidgets('Unlinking and relinking leave no stale follower pixels', (
+    tester,
+  ) async {
+    const targets = [Offset(8, 4), null, Offset(20, 7), null];
+    final index = ValueNotifier(0);
+    addTearDown(index.dispose);
+    final boundary = GlobalKey();
+    final link = LayerLink();
+    const delta = Offset(3, 2);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 40,
+            height: 20,
+            child: RepaintBoundary(
+              key: boundary,
+              child: ValueListenableBuilder<int>(
+                valueListenable: index,
+                builder: (_, frame, _) {
+                  final target = targets[frame];
+                  return Stack(
+                    children: [
+                      if (target != null)
+                        Positioned(
+                          key: const ValueKey('leader slot'),
+                          left: target.dx,
+                          top: target.dy,
+                          child: CompositedTransformTarget(
+                            link: link,
+                            child: const SizedBox.square(dimension: 4),
+                          ),
+                        ),
+                      Positioned(
+                        key: const ValueKey('follower slot'),
+                        left: 0,
+                        top: 0,
+                        child: CompositedTransformFollower(
+                          link: link,
+                          showWhenUnlinked: false,
+                          offset: delta,
+                          child: const SizedBox(
+                            width: 8,
+                            height: 5,
+                            child: ColoredBox(color: Color(0xffff0000)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final render = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(boundary),
+    );
+    for (var i = 0; i < targets.length; i++) {
+      index.value = i;
+      await tester.pump();
+      final rgba = (await tester.runAsync(() async {
+        final image = await render.toImage();
+        final data = (await image.toByteData(
+          format: ui.ImageByteFormat.rawStraightRgba,
+        ))!;
+        image.dispose();
+        return data.buffer.asUint8List();
+      }))!;
+      final target = targets[i];
+      final box = target == null
+          ? Rect.zero
+          : (target + delta) & const Size(8, 5);
+      for (var y = 0; y < 20; y++) {
+        for (var x = 0; x < 40; x++) {
+          final at = (y * 40 + x) * 4;
+          final expected = box.contains(Offset(x + .5, y + .5))
+              ? const [255, 0, 0, 255]
+              : const [0, 0, 0, 0];
+          expect(
+            rgba.sublist(at, at + 4),
+            expected,
+            reason: 'frame $i at ($x, $y)',
+          );
+        }
+      }
+    }
+  });
 }
