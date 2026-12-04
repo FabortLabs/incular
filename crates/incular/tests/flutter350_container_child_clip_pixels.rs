@@ -312,3 +312,75 @@ fn a_box_decoration_color_sets_gradient_opacity_without_tinting() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+#[test]
+#[ignore = "known Flutter hard-clip scan conversion mismatch; run explicitly while fixing"]
+fn hard_oval_clip_matches_fractional_reference_scanlines() {
+    use incular_rendering::{Canvas, FillRule, Path};
+    use incular_widgets::CustomPaint;
+    use std::sync::Arc;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let reference: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/hard-oval-clip/scanlines.json"
+    ))
+    .unwrap();
+    let size = Size::new(100., 80.);
+    let mut differences = Vec::new();
+    for case in reference.as_array().unwrap() {
+        let geometry: Vec<_> = case["rect"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_f64().unwrap() as f32)
+            .collect();
+        let oval = Rect::from_origin_size(
+            Offset::new(geometry[0], geometry[1]),
+            Size::new(geometry[2], geometry[3]),
+        );
+        let mut canvas = Canvas::default();
+        if case["consumer"] == "path" {
+            let mut shape = Path::builder();
+            shape.add_oval(oval);
+            canvas.save_clip_path(Arc::new(shape.build()), FillRule::NonZero);
+        } else {
+            canvas.save_clip_oval(oval);
+        }
+        canvas.rect(
+            Rect::from_origin_size(Offset::ZERO, size),
+            Color::rgba(0, 255, 0, 255),
+        );
+        canvas.restore();
+        let actual = capture(
+            &mut renderer,
+            (100, 80),
+            CustomPaint::new(size, canvas.finish()),
+        );
+        let mut expected = vec![false; 100 * 80];
+        for row in case["rows"].as_array().unwrap() {
+            let index = |i: usize| row[i].as_u64().unwrap() as usize;
+            expected[index(0) * 100 + index(1)..index(0) * 100 + index(2)].fill(true);
+        }
+        let mismatches: Vec<_> = actual
+            .chunks_exact(4)
+            .zip(expected)
+            .enumerate()
+            .filter_map(|(index, (rgba, covered))| {
+                let pixel = if covered { [0, 255, 0, 255] } else { [0; 4] };
+                (rgba != pixel).then_some((index % 100, index / 100, rgba[3]))
+            })
+            .collect();
+        if !mismatches.is_empty() {
+            differences.push(format!(
+                "{} {}: {} pixels, first {:?}",
+                case["name"],
+                case["consumer"],
+                mismatches.len(),
+                mismatches[0]
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}

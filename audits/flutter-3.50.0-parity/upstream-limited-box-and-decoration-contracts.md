@@ -271,12 +271,21 @@ circles, equally distant samples can have different coverage; in the
 half-pixel vertical shift, some included samples are closer to the
 curve than excluded ones. The difference is not a painted border.
 
-This adds reference evidence, not native parity: the existing Vulkan
-original already establishes the eight-sample mismatch, but native
-readbacks for the new offsets and sizes have not been run. Neither
-original registration disposition changes.
+This reference capture alone adds no native parity credit. The
+existing Vulkan original already establishes the eight-sample
+mismatch, and neither original registration disposition changes.
 
 ```sh
 INCULAR_HARD_OVAL_SCAN_OUTPUT=/tmp/scanlines.json \
   bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe hard_oval_clip_scanlines_test.dart
 ```
+
+A strict mounted Vulkan comparison now reproduces the mismatch with
+both the native Path clip and the dedicated native oval clip (the
+reference RRect is geometrically equivalent). The exact differing
+pixel counts for Path/oval are 8/8, 11/23, 10/20, 4/3, and 5/5 in
+fixture order. The renderer paths therefore differ as well at some
+fractional placements. The regression is marked ignored pending
+the fix; run the test `hard_oval_clip_matches_fractional_reference_scanlines`
+explicitly with `--ignored`. No tolerance or scene-specific exception
+is built into the new comparison.
