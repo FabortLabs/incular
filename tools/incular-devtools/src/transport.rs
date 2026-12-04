@@ -1159,6 +1159,11 @@ async fn apply_message<S>(
         }
         Message::Event(TargetEvent::WidgetSelectedByUser { window, id }) => {
             let inspection = if let Ok(mut state) = model.lock() {
+                // A live picker is armed for exactly one window. A late
+                // result from another window must not replace that pick.
+                if state.select_mode && state.active_window != Some(window) {
+                    return;
+                }
                 state.switch_window(Some(window));
                 state.hovered = None;
                 state.select_mode = false;
@@ -1237,8 +1242,10 @@ async fn apply_message<S>(
                 state.tree_resync_pending = false;
             }
         }
-        Message::Event(TargetEvent::InspectModeEnded { .. }) => {
-            if let Ok(mut state) = model.lock() {
+        Message::Event(TargetEvent::InspectModeEnded { window }) => {
+            if let Ok(mut state) = model.lock()
+                && state.active_window == Some(window)
+            {
                 state.select_mode = false;
             }
         }
@@ -1784,6 +1791,67 @@ mod tests {
             assert_eq!(state.selected_node(), None);
             assert!(state.details.is_none());
         });
+    }
+
+    #[test]
+    fn late_picker_events_from_the_old_window_do_not_interrupt_a_new_pick() {
+        use incular_devtools_protocol::DevWidgetId;
+        let first = DevWindowId::new(1, 0);
+        let second = DevWindowId::new(2, 0);
+        let mut state = InspectorModel::default();
+        state.activate_window(first);
+        state.begin_pick();
+        state.choose_window(second);
+        state.begin_pick();
+        let model = Arc::new(crate::inspector::ModelCell::new(state));
+        let updates = Arc::new(tokio::sync::Notify::new());
+
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut sink = futures_util::sink::drain();
+                let mut next = 1;
+                let mut pending = HashMap::new();
+                for old_event in [
+                    TargetEvent::InspectModeEnded { window: first },
+                    TargetEvent::WidgetSelectedByUser {
+                        window: first,
+                        id: DevWidgetId::new(1, 0),
+                    },
+                ] {
+                    apply_message(
+                        &model,
+                        &updates,
+                        Message::Event(old_event),
+                        0,
+                        &mut sink,
+                        &mut next,
+                        &mut pending,
+                    )
+                    .await;
+                    let state = model.lock().unwrap();
+                    assert_eq!(state.active_window, Some(second));
+                    assert!(
+                        state.select_mode_active(),
+                        "the new window still owns the picker"
+                    );
+                    assert_eq!(state.selected_node(), None);
+                    assert!(pending.is_empty());
+                }
+
+                apply_message(
+                    &model,
+                    &updates,
+                    Message::Event(TargetEvent::InspectModeEnded { window: second }),
+                    0,
+                    &mut sink,
+                    &mut next,
+                    &mut pending,
+                )
+                .await;
+                assert!(!model.lock().unwrap().select_mode_active());
+            });
     }
 
     #[test]

@@ -627,3 +627,8 @@ requesting the new tree, so the previous application window is not left
 intercepting gestures. The transport and neighboring model, tree,
 hover, and UI tests passed (37 focused checks). This is native
 window-transport evidence and adds no original Flutter case.
+
+The picker also ignores a delayed Stop or selection result from a
+different window while a new window owns the picker. The new picker
+continues until its own stop result. This preserves the native
+per-window input boundary without changing the wire format.
