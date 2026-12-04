@@ -267,7 +267,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
                 &format!("Serving the WebGPU preview at {}", server.url()),
             )?;
             let mut restarts = (args.restart_on_stdin || preferences.is_some())
-                .then(|| input::requests(args.restart_on_stdin, preferences))
+                .then(|| input::requests(args.restart_on_stdin, args.machine, preferences))
                 .transpose()?;
             let stop = tokio::signal::ctrl_c();
             tokio::pin!(stop);

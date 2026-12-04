@@ -526,6 +526,12 @@ fn web_server_machine_restart_keeps_its_url_and_its_bundle_on_failure() {
     exercise_machine_start(false, MachineReload::Manual);
 }
 
+#[test]
+#[ignore = "compiles a live preview and sends correlated restart requests on its machine pipe"]
+fn web_server_machine_control_accepts_and_executes_a_hot_restart() {
+    exercise_machine_start(false, MachineReload::Rpc);
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "rebuilds a real preview and observes the original Chromium tab"]
@@ -544,6 +550,7 @@ fn browser_watches_new_explicit_module_in_the_existing_preview_tab() {
 enum MachineReload {
     None,
     Manual,
+    Rpc,
     #[cfg(all(unix, feature = "preview-watch"))]
     Watch,
 }
@@ -573,7 +580,7 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
         time::{Duration, Instant},
     };
 
-    let restart_on_stdin = reload == MachineReload::Manual;
+    let restart_on_stdin = matches!(reload, MachineReload::Manual | MachineReload::Rpc);
     let watching = reload != MachineReload::None && !restart_on_stdin;
 
     struct Process(Child);
@@ -1037,13 +1044,41 @@ edition='2024'
         assert_ne!(old_source, broken);
         fs::write(&card_file, broken).unwrap();
         fs::remove_dir_all(selected.join(".widget_preview")).unwrap();
-        child
-            .0
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(b"restart\n")
-            .unwrap();
+        let restart = |child: &mut Child, id: u32, line: &[u8]| {
+            let input = child.stdin.as_mut().unwrap();
+            if reload == MachineReload::Rpc {
+                writeln!(
+                    input,
+                    "{}",
+                    serde_json::json!({"id":id,"method":"hotRestartPreviewer"}),
+                )
+                .unwrap();
+                input.flush().unwrap();
+                let accepted = next_for(Duration::from_secs(10));
+                assert_eq!(accepted["event"], "widget_preview.controlResponse");
+                assert_eq!(
+                    accepted["params"],
+                    serde_json::json!({"id":id,"result":{"type":"Success"}}),
+                );
+            } else {
+                input.write_all(line).unwrap();
+            }
+        };
+        if reload == MachineReload::Rpc {
+            let input = child.0.stdin.as_mut().unwrap();
+            writeln!(
+                input,
+                "{}",
+                serde_json::json!({"id":0,"method":"hotRestartPreviewer","params":{"unexpected":true}}),
+            ).unwrap();
+            input.flush().unwrap();
+            let rejected = next_for(Duration::from_secs(10));
+            assert_eq!(rejected["event"], "widget_preview.controlResponse");
+            assert_eq!(rejected["params"]["id"], 0);
+            assert_eq!(rejected["params"]["error"]["code"], -32602);
+            assert_eq!(generation(), entry);
+        }
+        restart(&mut child.0, 1, b"restart\n");
         let failed = next();
         assert_eq!(failed["event"], "widget_preview.restartFailed", "{failed}");
         assert_eq!(failed["params"]["url"], url.as_str());
@@ -1078,13 +1113,7 @@ edition='2024'
         }
         let new_index = WEB_INDEX.replace("custom preview", "rebuilt preview");
         put(&selected, "web/index.html", &new_index);
-        child
-            .0
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(b"restart\r\n")
-            .unwrap();
+        restart(&mut child.0, 2, b"restart\r\n");
         let restarted = next();
         assert_eq!(
             restarted["event"], "widget_preview.restarted",

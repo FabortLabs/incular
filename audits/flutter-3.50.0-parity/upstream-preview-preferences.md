@@ -71,10 +71,10 @@ one request leaves the others active. A host that exits before
 publication releases pending requests with an error.
 
 All four new host-control tests, the mounted restart test, three
-adjacent execution tests, and two preference RPC tests passed. The
-reference registrations at :78 and :100 remain partial in the ledger:
-the native tests invoke the host handler, not a connected native preview
-client or an embedded inspector. No exact coverage credit was added.
+adjacent execution tests, and two preference RPC tests passed. Those
+checks did not exercise a connected native preview client or an embedded
+inspector. The running-host comparison below pairs :78; :100 remains
+partial.
 
 ## Settings through a running preview process
 
@@ -109,4 +109,32 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold-cli dtd_servic
 cargo test --locked --offline -j1 -p incular-devtools --features preview-discovery \
   --test flutter350_preview_compiled_host -- \
   web_server_machine_preferences_round_trip_through_the_running_host --exact --ignored --test-threads=1
+```
+
+## Correlated requests reach the live restart handler
+
+The unchanged pinned `:78` fixture passed again. Its DTD client receives
+a successful response and the registered restart callback fires. The
+native counterpart starts the real WebGPU preview command and sends
+`hotRestartPreviewer` with a request ID over the same inherited machine
+pipe used for settings. It first rejects an invalid parameter without
+publishing a new generation. Valid requests receive a correlated success
+before the host starts the rebuild. The test observes both a real failure
+and then a real successful rebuild: failure retains the prior WASM
+bundle; success publishes new WASM at the unchanged entry URL. Legacy
+plain-text restart and live settings requests continue to share the pipe.
+The two live preference checks and the legacy restart regression passed
+again with the correlated request path enabled.
+
+This pairs :78 with a transport difference. Flutter uses DTD and observes
+a host callback; the native process uses its owned pipe and verifies the
+actual queued rebuild. This does not pair the inspector address case
+(:100), whose embedded tool-server startup is still not implemented.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold-cli dtd_services_test.dart \
+  'WidgetPreviewDtdServices handles hotRestartPreviewer invocations'
+cargo test --locked --offline -j1 -p incular-devtools --features preview-discovery \
+  --test flutter350_preview_compiled_host -- \
+  web_server_machine_control_accepts_and_executes_a_hot_restart --exact --ignored --test-threads=1
 ```

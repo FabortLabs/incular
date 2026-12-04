@@ -96,3 +96,10 @@ removes a setting; leaving out `value` is an error. Reads return a
 string or boolean, with error code 200 for an unset key. The caller-owned
 pipe can also carry the existing `restart` command when enabled. Web
 clients cannot read or write preferences through the HTTP listener.
+
+With both `--machine` and `--restart-on-stdin`, clients may also send
+`{"id":3,"method":"hotRestartPreviewer"}`. The correlated
+`widget_preview.controlResponse` acknowledges queueing, not completion.
+The rebuild still reports `widget_preview.restarted` or
+`widget_preview.restartFailed` separately. Repeated requests share one
+pending rebuild, and plain `restart` lines remain supported.

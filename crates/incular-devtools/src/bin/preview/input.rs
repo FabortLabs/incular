@@ -7,31 +7,98 @@ use std::{
 };
 
 use incular_devtools::{
-    PreviewPreferences, preview_preferences_service::PreviewPreferencesService,
+    PreviewPreferences, preview_host_control::PreviewHostControl,
+    preview_preferences_service::PreviewPreferencesService,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
-pub(super) fn preferences_response(service: &mut PreviewPreferencesService, line: &[u8]) -> Value {
-    let error = |id: Value, code, message: &str| json!({ "id": id, "error": { "code": code, "message": message } });
+const CONTROL_RESPONSE: &str = "widget_preview.controlResponse";
+const PREFERENCE_RESPONSE: &str = "widget_preview.preferenceResponse";
+
+fn error(id: &Value, code: i32, message: &str) -> Value {
+    json!({ "id": id, "error": { "code": code, "message": message } })
+}
+
+fn emit(event: &str, response: Value) -> io::Result<()> {
+    super::report(true, event, response, "")
+}
+
+fn machine_request(
+    line: &[u8],
+    oversize: bool,
+    service: Option<&mut PreviewPreferencesService>,
+    restart: Option<&mpsc::Sender<()>>,
+) -> io::Result<()> {
+    let event = if service.is_some() {
+        PREFERENCE_RESPONSE
+    } else {
+        CONTROL_RESPONSE
+    };
+    if oversize {
+        return emit(
+            event,
+            error(&Value::Null, -32600, "Preview request is too large"),
+        );
+    }
     let Ok(request) = serde_json::from_slice::<Value>(line) else {
-        return error(Value::Null, -32700, "Invalid JSON in preview request");
+        return emit(
+            event,
+            error(&Value::Null, -32700, "Invalid JSON in preview request"),
+        );
     };
     let Some(id) = request
         .get("id")
         .filter(|id| id.is_string() || id.is_i64() || id.is_u64())
     else {
-        return error(Value::Null, -32600, "Expected a preview request ID");
+        return emit(
+            event,
+            error(&Value::Null, -32600, "Expected a preview request ID"),
+        );
     };
     let Some(method) = request.get("method").and_then(Value::as_str) else {
-        return error(id.clone(), -32600, "Expected a preview method name");
+        return emit(event, error(id, -32600, "Expected a preview method name"));
     };
-    match service.call(method, request.get("params").unwrap_or(&Value::Null)) {
-        Ok(result) => json!({ "id": id, "result": result }),
-        Err(reason) => error(id.clone(), reason.code(), &reason.to_string()),
+    let params = request.get("params").unwrap_or(&Value::Null);
+    if method == PreviewHostControl::HOT_RESTART {
+        let Some(sender) = restart else {
+            return emit(
+                CONTROL_RESPONSE,
+                error(id, -32601, "Preview restart is not enabled"),
+            );
+        };
+        if !params.is_null() && !params.as_object().is_some_and(serde_json::Map::is_empty) {
+            return emit(
+                CONTROL_RESPONSE,
+                error(id, -32602, "Preview restart takes no parameters"),
+            );
+        }
+        let success = json!({ "id": id, "result": { "type": "Success" } });
+        return match sender.try_reserve() {
+            Ok(permit) => {
+                // Publish acceptance before the main loop can observe the
+                // command. Rebuild completion is its own machine event.
+                emit(CONTROL_RESPONSE, success)?;
+                permit.send(());
+                Ok(())
+            }
+            Err(mpsc::error::TrySendError::Full(_)) => emit(CONTROL_RESPONSE, success),
+            Err(mpsc::error::TrySendError::Closed(_)) => emit(
+                CONTROL_RESPONSE,
+                error(id, -32000, "The preview host has stopped"),
+            ),
+        };
     }
+    let response = match service {
+        Some(service) => match service.call(method, params) {
+            Ok(result) => json!({ "id": id, "result": result }),
+            Err(reason) => error(id, reason.code(), &reason.to_string()),
+        },
+        None => error(id, -32601, "Unknown preview request"),
+    };
+    emit(event, response)
 }
 
 pub(super) fn open_preferences(path: PathBuf) -> io::Result<PreviewPreferencesService> {
@@ -40,6 +107,7 @@ pub(super) fn open_preferences(path: PathBuf) -> io::Result<PreviewPreferencesSe
 
 pub(super) fn requests(
     restart: bool,
+    machine: bool,
     mut service: Option<PreviewPreferencesService>,
 ) -> io::Result<mpsc::Receiver<()>> {
     let (sender, receiver) = mpsc::channel(1);
@@ -48,11 +116,7 @@ pub(super) fn requests(
         .spawn(move || {
             let mut input = io::stdin().lock();
             let mut candidate = Vec::with_capacity(8);
-            let limit = if service.is_some() {
-                MAX_REQUEST_BYTES
-            } else {
-                8
-            };
+            let limit = if machine { MAX_REQUEST_BYTES } else { 8 };
             let mut over_limit = false;
             while let Ok(buffer) = input.fill_buf() {
                 if buffer.is_empty() || sender.is_closed() {
@@ -67,24 +131,21 @@ pub(super) fn requests(
                         {
                             // Coalesce restarts while the preceding rebuild is running.
                             let _ = sender.try_send(());
-                        } else if let Some(service) = &mut service {
-                            let response = if over_limit {
-                                json!({ "id": null, "error": {
-                                    "code": -32600, "message": "Preview request is too large"
-                                } })
-                            } else if candidate.iter().all(u8::is_ascii_whitespace) {
-                                candidate.clear();
-                                continue;
-                            } else {
-                                preferences_response(service, &candidate)
-                            };
-                            if super::report(
-                                true,
-                                "widget_preview.preferenceResponse",
-                                response,
-                                "",
-                            )
-                            .is_err()
+                        } else if machine {
+                            // Legacy restart-only sessions still ignore
+                            // unrelated text. Opted-in settings sessions
+                            // also report malformed nonblank request lines.
+                            let first = candidate.iter().find(|byte| !byte.is_ascii_whitespace());
+                            if (first == Some(&b'{')
+                                || (first.is_some() && service.is_some())
+                                || (over_limit && service.is_some()))
+                                && machine_request(
+                                    &candidate,
+                                    over_limit,
+                                    service.as_mut(),
+                                    restart.then_some(&sender),
+                                )
+                                .is_err()
                             {
                                 return;
                             }
