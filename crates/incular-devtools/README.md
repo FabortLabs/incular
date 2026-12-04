@@ -41,6 +41,13 @@ are discovered within the Cargo package. The native watcher follows these
 declared files even outside `src/`. A missing file does not replace the
 last good registry; restoring it can trigger discovery again.
 
+Build with `preview-discovery,preview-watch` to enable automatic rebuilds in
+the browser and server-only modes. A successful Rust source or Cargo manifest
+edit updates the existing tab and keeps the entry URL stable. Failed builds
+leave the current page in place. Use `--no-watch` for one build, or
+`--restart-on-stdin` to let another program choose when to rebuild (`--watch`
+enables automatic updates alongside it).
+
 The command requires the Rust `wasm32-unknown-unknown` target, cached Cargo
 dependencies, and a `wasm-bindgen` executable matching the generated Cargo.lock.
 It builds offline with one job without modifying the project's lockfile.
@@ -50,7 +57,8 @@ framework checkout or local dependency patches.
 
 With `--machine`, stdout emits newline-delimited JSON arrays with one event
 per line: `widget_preview.initializing` contains `params.pid`, and
-`widget_preview.started` contains `params.url` once the server is reachable.
+`widget_preview.started` contains `params.url` and `params.previewCount`
+once the server is reachable.
 Server-only mode does not launch a browser. The startup event does not wait
 for a GPU frame.
 
@@ -62,5 +70,5 @@ and the original entry URL still opens the current build. Custom HTML in
 this mode must use relative bundle URLs.
 
 In machine mode, `widget_preview.restarted` reports the unchanged
-`params.url`. `widget_preview.restartFailed` reports that URL and
+`params.url` and the new `params.previewCount`. `widget_preview.restartFailed` reports that URL and
 `params.error`; the last successful build stays available.

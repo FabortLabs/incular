@@ -27,6 +27,7 @@ const MAX_CONNECTIONS: usize = 16;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(3);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(20);
 
+#[derive(PartialEq, Eq)]
 struct Asset {
     mime: &'static str,
     bytes: Vec<u8>,
@@ -163,6 +164,21 @@ impl PreviewWebServer {
     /// A rejected bundle leaves the current generation unchanged. The
     /// previous generation stays available until the next successful swap.
     pub async fn replace_bundle(&mut self, bundle: impl AsRef<Path>) -> io::Result<()> {
+        self.replace_bundle_inner(bundle.as_ref(), false)
+            .await
+            .map(|_| ())
+    }
+
+    #[cfg(feature = "preview-watch")]
+    pub(crate) async fn replace_changed_bundle(&mut self, bundle: &Path) -> io::Result<bool> {
+        self.replace_bundle_inner(bundle, true).await
+    }
+
+    async fn replace_bundle_inner(
+        &mut self,
+        bundle: &Path,
+        only_changed: bool,
+    ) -> io::Result<bool> {
         let live_updates = match &*self.publication.read().expect("preview publication") {
             Publication::Reloadable { live_updates, .. } => *live_updates,
             Publication::Fixed(_) => {
@@ -172,7 +188,15 @@ impl PreviewWebServer {
                 ));
             }
         };
-        let replacement = reload_snapshot(bundle.as_ref(), live_updates).await?;
+        let replacement = reload_snapshot(bundle, live_updates).await?;
+        if only_changed
+            && matches!(
+                &*self.publication.read().expect("preview publication"),
+                Publication::Reloadable { current, .. } if *current == replacement
+            )
+        {
+            return Ok(false);
+        }
         let mut publication = self.publication.write().expect("preview publication");
         let Publication::Reloadable {
             generation,
@@ -190,7 +214,7 @@ impl PreviewWebServer {
         *generation = next;
         drop(publication);
         drop(evicted);
-        Ok(())
+        Ok(true)
     }
 
     async fn listen(publication: Publication) -> io::Result<Self> {
@@ -492,5 +516,40 @@ fn mime(path: &Path) -> &'static str {
         "woff" => "font/woff",
         "woff2" => "font/woff2",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(all(test, feature = "preview-watch"))]
+mod watcher_publication_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unchanged_watch_build_does_not_create_a_browser_generation() {
+        let bundle = tempfile::tempdir().unwrap();
+        let index = bundle.path().join("index.html");
+        fs::write(&index, "<script type=module src=app.js></script>").unwrap();
+        fs::write(bundle.path().join("app.js"), "export {};").unwrap();
+        let mut server = PreviewWebServer::start_live_reloadable(bundle.path())
+            .await
+            .unwrap();
+
+        assert!(!server.replace_changed_bundle(bundle.path()).await.unwrap());
+        assert!(matches!(
+            &*server.publication.read().unwrap(),
+            Publication::Reloadable { generation: 1, .. }
+        ));
+
+        fs::write(
+            &index,
+            "<title>New</title><script type=module src=app.js></script>",
+        )
+        .unwrap();
+        assert!(server.replace_changed_bundle(bundle.path()).await.unwrap());
+        assert!(!server.replace_changed_bundle(bundle.path()).await.unwrap());
+        assert!(matches!(
+            &*server.publication.read().unwrap(),
+            Publication::Reloadable { generation: 2, .. }
+        ));
+        server.close().await;
     }
 }

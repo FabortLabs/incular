@@ -2,6 +2,8 @@
 
 #[path = "preview/browser.rs"]
 mod browser;
+#[path = "preview/watch.rs"]
+mod watch;
 
 use std::{
     env,
@@ -17,7 +19,7 @@ use std::{
 use incular_devtools::{
     preview_project::PreviewProject,
     preview_web_build::PreviewLockPolicy,
-    preview_web_host::{PreparedPreviewWebHost, PreviewWebHostOptions},
+    preview_web_host::{PreparedPreviewWebHost, PreviewWebHostError, PreviewWebHostOptions},
 };
 use serde_json::{Value, json};
 
@@ -27,6 +29,8 @@ Options:
   --web-server           Serve without opening a browser
   --headless             Launch the browser without a window
   --machine              Write one JSON event per line to stdout
+  --watch                Rebuild on Rust source saves (requires preview-watch)
+  --no-watch             Do not rebuild automatically
   --restart-on-stdin     Rebuild on a line containing restart, keeping the entry URL
   --locked               Do not reconcile the generated Cargo.lock
   --host-manifest PATH   Override the generated Cargo manifest template
@@ -54,6 +58,7 @@ struct Args {
     headless: bool,
     machine: bool,
     restart_on_stdin: bool,
+    watch: Option<bool>,
     locked: bool,
     host_manifest: Option<PathBuf>,
     target_dir: Option<PathBuf>,
@@ -84,6 +89,8 @@ fn parse(mut input: impl Iterator<Item = OsString>) -> Result<Option<Args>, Stri
                 Some("--headless") => args.headless = true,
                 Some("--machine") => args.machine = true,
                 Some("--restart-on-stdin") => args.restart_on_stdin = true,
+                Some("--watch") => args.watch = Some(true),
+                Some("--no-watch") => args.watch = Some(false),
                 Some("--locked") => args.locked = true,
                 Some("--host-manifest") => {
                     args.host_manifest =
@@ -152,6 +159,48 @@ fn restart_requests() -> io::Result<tokio::sync::mpsc::Receiver<()>> {
     Ok(receiver)
 }
 
+struct BuildOptions {
+    manifest: String,
+    target: PathBuf,
+    cargo: OsString,
+    bindgen: OsString,
+    lock_policy: PreviewLockPolicy,
+}
+
+impl BuildOptions {
+    fn options(&self) -> PreviewWebHostOptions<'_> {
+        PreviewWebHostOptions {
+            sdk_version: env!("CARGO_PKG_VERSION"),
+            host_manifest: &self.manifest,
+            target_dir: &self.target,
+            cargo: &self.cargo,
+            wasm_bindgen: &self.bindgen,
+            lock_policy: self.lock_policy,
+        }
+    }
+}
+
+async fn publish(
+    gallery: &PreparedPreviewWebHost,
+    server: &mut incular_devtools::preview_web_server::PreviewWebServer,
+    _manual: bool,
+) -> io::Result<bool> {
+    #[cfg(feature = "preview-watch")]
+    if !_manual {
+        return gallery.publish_changed_to(server).await;
+    }
+    gallery.publish_to(server).await.map(|()| true)
+}
+
+async fn wait_for_browser(
+    browser: &mut Option<browser::BrowserProcess>,
+) -> io::Result<process::ExitStatus> {
+    match browser.as_mut() {
+        Some(browser) => browser.wait().await,
+        None => std::future::pending().await,
+    }
+}
+
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let invocation = env::current_dir()?;
     let project = PreviewProject::locate(&invocation, &args.project)?;
@@ -178,33 +227,32 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         .wasm_bindgen
         .or_else(|| env::var_os("WASM_BINDGEN"))
         .unwrap_or_else(|| "wasm-bindgen".into());
-    let prepare = Arc::new(move || {
-        PreparedPreviewWebHost::prepare(
-            &project,
-            &PreviewWebHostOptions {
-                sdk_version: env!("CARGO_PKG_VERSION"),
-                host_manifest: &manifest,
-                target_dir: &target,
-                cargo: &cargo,
-                wasm_bindgen: &bindgen,
-                lock_policy: if args.locked {
-                    PreviewLockPolicy::Locked
-                } else {
-                    PreviewLockPolicy::ReconcileWorkspace
-                },
-            },
-        )
+    let build = Arc::new(BuildOptions {
+        manifest,
+        target,
+        cargo,
+        bindgen,
+        lock_policy: if args.locked {
+            PreviewLockPolicy::Locked
+        } else {
+            PreviewLockPolicy::ReconcileWorkspace
+        },
     });
-    let prepared = prepare()?;
+    let auto_watch = args
+        .watch
+        .unwrap_or(cfg!(feature = "preview-watch") && !args.restart_on_stdin);
+    let (mut session, mut source_watch, prepared) =
+        watch::BuildSession::prepare(project, &build.options(), auto_watch)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
-            let mut server = if args.restart_on_stdin {
+            let mut server = if args.restart_on_stdin || auto_watch {
                 prepared.serve_live_reloadable().await?
             } else {
                 prepared.serve().await?
             };
+            let initial_count = prepared.preview_count();
             drop(prepared);
             let mut restarts = args.restart_on_stdin.then(restart_requests).transpose()?;
             let mut browser = browser
@@ -213,50 +261,75 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
             report(
                 args.machine,
                 "widget_preview.started",
-                json!({ "url": server.url().as_str() }),
+                json!({ "url": server.url().as_str(), "previewCount": initial_count }),
                 &format!("Serving the WebGPU preview at {}", server.url()),
             )?;
+            let stop = tokio::signal::ctrl_c();
+            tokio::pin!(stop);
+            let mut in_flight = None;
             let status = loop {
-                tokio::select! {
-                    stop = tokio::signal::ctrl_c() => break stop.map(|()| None),
-                    status = async {
-                        match browser.as_mut() {
-                            Some(browser) => browser.wait().await,
-                            None => std::future::pending().await,
-                        }
-                    } => break status.map(Some),
+                let (manual, refresh_metadata) = tokio::select! {
+                    result = &mut stop => break result.map(|()| None),
+                    status = wait_for_browser(&mut browser) => break status.map(Some),
                     request = async { restarts.as_mut().unwrap().recv().await }, if restarts.is_some() => {
                         if request.is_none() {
                             restarts = None;
                             continue;
                         }
-                        let build = prepare.clone();
-                        let result: Result<(), Box<dyn Error>> = async {
-                            let replacement = tokio::task::spawn_blocking(move || build()).await??;
-                            replacement.publish_to(&mut server).await?;
-                            Ok(())
-                        }.await;
-                        match result {
-                            Ok(()) => report(
-                                args.machine,
-                                "widget_preview.restarted",
-                                json!({ "url": server.url().as_str() }),
-                                &format!("Rebuilt the WebGPU preview at {}", server.url()),
-                            )?,
-                            Err(error) => report(
-                                args.machine,
-                                "widget_preview.restartFailed",
-                                json!({ "url": server.url().as_str(), "error": error.to_string() }),
-                                &format!("Preview rebuild failed; serving the previous build: {error}"),
-                            )?,
-                        }
+                        (true, true)
                     }
+                    update = source_watch.next() => match update {
+                        Ok(metadata) => (false, metadata),
+                        Err(error) => break Err(error),
+                    },
+                };
+
+                let build = build.clone();
+                let task = in_flight.insert(tokio::task::spawn_blocking(move || {
+                    let result = session.rebuild(&build.options(), refresh_metadata);
+                    (session, result)
+                }));
+                let (resumed, result): (_, Result<_, PreviewWebHostError>) = tokio::select! {
+                    biased;
+                    result = &mut stop => break result.map(|()| None),
+                    status = wait_for_browser(&mut browser) => break status.map(Some),
+                    result = task => result?,
+                };
+                in_flight = None;
+                session = resumed;
+                let result: Result<_, Box<dyn Error>> = async {
+                    let gallery = result?;
+                    let published = publish(&gallery, &mut server, manual).await?;
+                    Ok(published.then(|| gallery.preview_count()))
+                }.await;
+                match result {
+                    Ok(Some(count)) => report(
+                        args.machine,
+                        "widget_preview.restarted",
+                        json!({ "url": server.url().as_str(), "previewCount": count }),
+                        &format!("Rebuilt the WebGPU preview at {}", server.url()),
+                    )?,
+                    Ok(None) => {}
+                    Err(error) => report(
+                        args.machine,
+                        "widget_preview.restartFailed",
+                        json!({ "url": server.url().as_str(), "error": error.to_string() }),
+                        &format!("Preview rebuild failed; serving the previous build: {error}"),
+                    )?,
                 }
             };
-            if let Some(browser) = browser {
-                browser.close().await?;
-            }
             server.close().await;
+            let closed = if let Some(browser) = browser {
+                browser.close().await
+            } else {
+                Ok(())
+            };
+            // Close the listener and tab immediately, but reap our in-flight
+            // Cargo job before the CLI exits instead of leaving a live child.
+            if let Some(task) = in_flight {
+                let _ = task.await;
+            }
+            closed?;
             if let Some(status) = status?
                 && !status.success()
             {

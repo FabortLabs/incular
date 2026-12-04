@@ -456,30 +456,45 @@ fn web_build_rejects_stale_lock_without_rewriting_it() {
 #[test]
 #[ignore = "compiles and starts a real server-only widget preview process"]
 fn web_server_machine_start_reports_its_pid_and_a_serving_url() {
-    exercise_machine_start(false, false);
+    exercise_machine_start(false, MachineReload::None);
 }
 
 #[cfg(unix)]
 #[test]
 #[ignore = "compiles and runs the real preview command and its Chromium child"]
 fn browser_machine_start_opens_the_preview_and_renders_webgpu() {
-    exercise_machine_start(true, false);
+    exercise_machine_start(true, MachineReload::None);
 }
 
 #[test]
 #[ignore = "compiles and restarts a real server-only widget preview process"]
 fn web_server_machine_restart_keeps_its_url_and_its_bundle_on_failure() {
-    exercise_machine_start(false, true);
+    exercise_machine_start(false, MachineReload::Manual);
 }
 
 #[cfg(unix)]
 #[test]
 #[ignore = "rebuilds a real preview and observes the original Chromium tab"]
 fn browser_machine_restart_updates_the_original_chromium_tab() {
-    exercise_machine_start(true, true);
+    exercise_machine_start(true, MachineReload::Manual);
 }
 
-fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
+#[cfg(all(unix, feature = "preview-watch"))]
+#[test]
+#[ignore = "compiles, watches, and renders in the real WebGPU preview process"]
+fn browser_watches_new_explicit_module_in_the_existing_preview_tab() {
+    exercise_machine_start(true, MachineReload::Watch);
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum MachineReload {
+    None,
+    Manual,
+    #[cfg(all(unix, feature = "preview-watch"))]
+    Watch,
+}
+
+fn exercise_machine_start(launch_browser: bool, reload: MachineReload) {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::{Ipv4Addr, TcpStream},
@@ -487,6 +502,9 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         sync::mpsc,
         time::Duration,
     };
+
+    let restart_on_stdin = reload == MachineReload::Manual;
+    let watching = reload != MachineReload::None && !restart_on_stdin;
 
     struct Process(Child);
     impl Drop for Process {
@@ -512,6 +530,13 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         "CLI selected",
         113,
     );
+    let declaration = selected.join("custom/entry.rs");
+    let card = watching.then(|| {
+        let sample = fs::read_to_string(selected.join("custom/cards.rs")).unwrap();
+        fs::remove_file(selected.join("custom/cards.rs")).unwrap();
+        fs::write(&declaration, "pub fn ordinary() {}").unwrap();
+        sample
+    });
     put(&selected, "web/index.html", WEB_INDEX);
     fs::copy(repo.join("Cargo.lock"), selected.join("Cargo.lock")).unwrap();
     let source_lock = fs::read(selected.join("Cargo.lock")).unwrap();
@@ -534,6 +559,8 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
     }
     if restart_on_stdin {
         command.arg("--restart-on-stdin").stdin(Stdio::piped());
+    } else if !watching {
+        command.arg("--no-watch");
     }
     let mut child = Process(
         command
@@ -556,9 +583,9 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
             }
         }
     });
-    let next = || {
+    let next_for = |duration| {
         let line = lines
-            .recv_timeout(Duration::from_secs(180))
+            .recv_timeout(duration)
             .unwrap_or_else(|error| {
                 panic!("{error}: {}", fs::read_to_string(&diagnostics).unwrap());
             })
@@ -567,10 +594,11 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         assert_eq!(value.as_array().unwrap().len(), 1);
         value[0].clone()
     };
+    let next = || next_for(Duration::from_secs(180));
     let initializing = next();
     assert_eq!(initializing["event"], "widget_preview.initializing");
     assert_eq!(initializing["params"]["pid"], child.0.id());
-    let started = next();
+    let started = next_for(Duration::from_secs(300));
     assert_eq!(started["event"], "widget_preview.started");
     let url = url::Url::parse(started["params"]["url"].as_str().unwrap()).unwrap();
     assert_eq!(url.host_str(), Some("127.0.0.1"));
@@ -613,7 +641,7 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
             .unwrap()
             .to_owned()
     };
-    let entry = if restart_on_stdin {
+    let entry = if reload != MachineReload::None {
         generation()
     } else {
         "/".into()
@@ -622,14 +650,14 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
     let old_wasm = get(&format!("{entry}app_bg.wasm"));
     assert!(old_wasm.starts_with(b"\0asm"));
 
-    let browser_pixels = |route: &str, red: u8, expected_target: Option<&str>| {
+    let browser_pixels = |route: &str, color: &str, expected_target: Option<&str>| {
         let mut command = Command::new("python3");
         command
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
             .arg(&profile_path)
             .arg(url.join(route).unwrap().as_str())
-            .arg(red.to_string());
+            .arg(color);
         if let Some(expected) = expected_target {
             command.arg(expected);
         }
@@ -650,8 +678,73 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
             .to_owned()
     };
 
+    if let Some(card) = card {
+        assert_eq!(started["params"]["previewCount"], 0);
+        let target = browser_pixels(&entry, "empty", None);
+
+        put(&selected, "parts/selected_card.rs", &card);
+        fs::write(
+            &declaration,
+            r#"#[path = "../parts/selected_card.rs"] pub mod ui_cards;"#,
+        )
+        .unwrap();
+        let added = next();
+        assert_eq!(added["event"], "widget_preview.restarted", "{added}");
+        assert_eq!(added["params"]["previewCount"], 1);
+        assert_eq!(added["params"]["url"], url.as_str());
+        let registry_path = selected.join(".widget_preview/src/generated_previews.rs");
+        let generated = fs::read_to_string(&registry_path).unwrap();
+        assert!(generated.contains("use ::actual_library_name::ui_cards as _i1;"));
+        assert!(generated.contains("build: _i1::card"));
+        assert!(generated.contains("parts/selected_card.rs"));
+        let first = generation();
+        assert_ne!(first, entry);
+        let first_wasm = get(&format!("{first}app_bg.wasm"));
+        assert_ne!(first_wasm, old_wasm);
+        browser_pixels(&first, "113", Some(&target));
+
+        let path = selected.join("parts/selected_card.rs");
+        fs::write(&path, "incular::widget_preview! { invalid").unwrap();
+        let failure = next();
+        assert_eq!(
+            failure["event"], "widget_preview.restartFailed",
+            "{failure}"
+        );
+        assert_eq!(generation(), first);
+        assert_eq!(get(&format!("{first}app_bg.wasm")), first_wasm);
+        browser_pixels(&first, "113", Some(&target));
+
+        let changed = card
+            .replace("CLI selected", "Edited preview")
+            .replace("113, 9, 15", "129, 9, 15");
+        put(&selected, "parts/selected_card.tmp", &changed);
+        fs::rename(selected.join("parts/selected_card.tmp"), &path).unwrap();
+        let modified = next();
+        assert_eq!(modified["event"], "widget_preview.restarted", "{modified}");
+        assert_eq!(modified["params"]["previewCount"], 1);
+        let generated = fs::read_to_string(&registry_path).unwrap();
+        assert!(generated.contains("name: Some(\"Edited preview\")"));
+        assert!(!generated.contains("CLI selected"));
+        let second = generation();
+        assert_ne!(second, first);
+        browser_pixels(&second, "129", Some(&target));
+
+        fs::write(&declaration, "pub fn ordinary() {}").unwrap();
+        let removed = next();
+        assert_eq!(removed["event"], "widget_preview.restarted", "{removed}");
+        assert_eq!(removed["params"]["previewCount"], 0);
+        assert!(
+            !fs::read_to_string(&registry_path)
+                .unwrap()
+                .contains("::ui_cards")
+        );
+        let third = generation();
+        assert_ne!(third, second);
+        browser_pixels(&third, "empty", Some(&target));
+    }
+
     if restart_on_stdin {
-        let target = launch_browser.then(|| browser_pixels(&entry, 113, None));
+        let target = launch_browser.then(|| browser_pixels(&entry, "113", None));
         let card_file = selected.join("custom/cards.rs");
         let old_source = fs::read_to_string(&card_file).unwrap();
         let broken = old_source.replace("Color::rgba", "Color::no_such_color_constructor");
@@ -686,7 +779,7 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         );
 
         if let Some(target) = target.as_deref() {
-            browser_pixels(&entry, 113, Some(target));
+            browser_pixels(&entry, "113", Some(target));
         }
 
         let new_source = old_source.replace("113, 9, 15", "129, 9, 15");
@@ -719,13 +812,13 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
             "publishing a replacement changed the previous generation"
         );
         if let Some(target) = target.as_deref() {
-            browser_pixels(&current, 129, Some(target));
+            browser_pixels(&current, "129", Some(target));
         }
     }
     assert!(child.0.try_wait().unwrap().is_none());
     assert!(!invocation.join(".widget_preview").exists());
     assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
-    if launch_browser && !restart_on_stdin {
+    if launch_browser && reload == MachineReload::None {
         let output = Command::new("python3")
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
@@ -753,20 +846,30 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         eprintln!("{}", String::from_utf8_lossy(&output.stdout).trim());
     }
     #[cfg(unix)]
-    if restart_on_stdin {
+    if reload != MachineReload::None {
         let status = Command::new("kill")
             .args(["-INT", &child.0.id().to_string()])
             .status()
             .unwrap();
         assert!(status.success());
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let now = std::time::Instant::now;
+        let close_deadline = now() + Duration::from_secs(10);
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok() {
+            assert!(
+                now() < close_deadline,
+                "preview server stayed open after Ctrl-C"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let deadline = now() + Duration::from_secs(if watching { 60 } else { 10 });
         let status = loop {
             if let Some(status) = child.0.try_wait().unwrap() {
                 break status;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "preview shutdown waited on stdin"
+                "preview did not shut down after Ctrl-C: {}",
+                fs::read_to_string(&diagnostics).unwrap()
             );
             std::thread::sleep(Duration::from_millis(20));
         };

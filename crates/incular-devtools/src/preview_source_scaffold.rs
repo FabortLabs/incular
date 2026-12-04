@@ -214,6 +214,7 @@ pub struct PreviewSourceReloadHost {
     inputs: SourceInputs,
     router: PreviewChangeRouter,
     published_sources: BTreeSet<PathBuf>,
+    extra_exclusion: Option<PathBuf>,
 }
 
 impl PreviewSourceReloadHost {
@@ -224,12 +225,40 @@ impl PreviewSourceReloadHost {
         sdk_version: impl Into<String>,
         host_cargo_template: impl Into<String>,
     ) -> Result<(Self, PreviewSourcePreparation), PreviewSourceScaffoldError> {
-        let sdk_version = sdk_version.into();
-        let host_cargo_template = host_cargo_template.into();
+        Self::prepare_with_options(
+            project,
+            sdk_version.into(),
+            host_cargo_template.into(),
+            None,
+        )
+    }
+
+    #[cfg(feature = "preview-watch")]
+    pub(crate) fn prepare_watched_web(
+        project: PreviewProject,
+        sdk_version: &str,
+        host_cargo_template: &str,
+        target_dir: &Path,
+    ) -> Result<(Self, PreviewSourcePreparation), PreviewSourceScaffoldError> {
+        Self::prepare_with_options(
+            project,
+            sdk_version.to_owned(),
+            host_cargo_template.to_owned(),
+            Some(target_dir.to_owned()),
+        )
+    }
+
+    fn prepare_with_options(
+        project: PreviewProject,
+        sdk_version: String,
+        host_cargo_template: String,
+        extra_exclusion: Option<PathBuf>,
+    ) -> Result<(Self, PreviewSourcePreparation), PreviewSourceScaffoldError> {
         let inputs = project.source_inputs(&sdk_version)?;
-        let router = inputs.change_router()?;
+        let router = inputs.change_router(extra_exclusion.as_deref())?;
         let registry = inputs.registry()?;
-        let prepared = inputs.prepare(&host_cargo_template, &registry, false)?;
+        let prepared =
+            inputs.prepare(&host_cargo_template, &registry, extra_exclusion.is_some())?;
         router.publish_discovered_sources(registry.sources.iter().cloned());
         Ok((
             Self {
@@ -239,9 +268,60 @@ impl PreviewSourceReloadHost {
                 inputs,
                 router,
                 published_sources: registry.sources,
+                extra_exclusion,
             },
             prepared,
         ))
+    }
+
+    #[cfg(feature = "preview-watch")]
+    pub(crate) fn refresh_watched_web(
+        &mut self,
+        manifest_changed: bool,
+    ) -> Result<PreviewSourcePreparation, PreviewSourceScaffoldError> {
+        if manifest_changed {
+            let inputs = self.project.source_inputs(&self.sdk_version)?;
+            let router = inputs.change_router(self.extra_exclusion.as_deref())?;
+            let mut attempted = BTreeSet::new();
+            let registry =
+                self.keep_failed_scan(inputs.registry_tracking(&mut attempted), attempted)?;
+            let prepared = inputs.prepare(&self.host_cargo_template, &registry, true)?;
+            self.inputs = inputs;
+            self.published_sources = registry.sources;
+            router.publish_discovered_sources(self.published_sources.iter().cloned());
+            self.router.publish_scope(router);
+            Ok(prepared)
+        } else {
+            let mut attempted = BTreeSet::new();
+            let registry =
+                self.keep_failed_scan(self.inputs.registry_tracking(&mut attempted), attempted)?;
+            let prepared = self
+                .inputs
+                .prepare(&self.host_cargo_template, &registry, true)?;
+            self.commit_source_paths(&registry);
+            Ok(prepared)
+        }
+    }
+
+    fn keep_failed_scan(
+        &self,
+        result: Result<PreviewRegistrySnapshot, PreviewSourceScaffoldError>,
+        attempted: BTreeSet<PathBuf>,
+    ) -> Result<PreviewRegistrySnapshot, PreviewSourceScaffoldError> {
+        if result.is_err() {
+            // Retain the previous registry's watched files while waiting
+            // for a newly declared file to arrive or become parseable.
+            self.router.publish_discovered_sources(
+                self.published_sources.iter().cloned().chain(attempted),
+            );
+        }
+        result
+    }
+
+    fn commit_source_paths(&mut self, registry: &PreviewRegistrySnapshot) {
+        self.published_sources.clone_from(&registry.sources);
+        self.router
+            .publish_discovered_sources(self.published_sources.iter().cloned());
     }
 
     /// Source and manifest locations for a coordinator or a native watcher.
@@ -269,18 +349,7 @@ impl PreviewReloadHost for PreviewSourceReloadHost {
             (result, sources)
         })
         .await?;
-        if result.is_err() {
-            // Keep the last good registry and its files. Also watch valid
-            // paths reached by the failed scan so creating or repairing a
-            // newly declared file can recover without re-editing its parent.
-            self.router.publish_discovered_sources(
-                self.published_sources
-                    .iter()
-                    .cloned()
-                    .chain(attempted_sources),
-            );
-        }
-        result
+        self.keep_failed_scan(result, attempted_sources)
     }
 
     async fn publish_previews(
@@ -291,18 +360,17 @@ impl PreviewReloadHost for PreviewSourceReloadHost {
         self.inputs
             .manifest
             .write_preview_registry(previews.source())?;
-        self.published_sources.clone_from(&previews.sources);
-        self.router
-            .publish_discovered_sources(self.published_sources.iter().cloned());
+        self.commit_source_paths(previews);
         Ok(())
     }
 
     async fn refresh_manifest(&mut self, _manifest: &Path) -> Result<(), Self::Error> {
         let project = self.project.clone();
         let sdk_version = self.sdk_version.clone();
+        let extra_exclusion = self.extra_exclusion.clone();
         let (inputs, router, registry) = tokio::task::spawn_blocking(move || {
             let inputs = project.source_inputs(sdk_version)?;
-            let router = inputs.change_router()?;
+            let router = inputs.change_router(extra_exclusion.as_deref())?;
             let registry = inputs.registry()?;
             Ok::<_, PreviewSourceScaffoldError>((inputs, router, registry))
         })
@@ -331,7 +399,10 @@ struct SourceInputs {
 }
 
 impl SourceInputs {
-    fn change_router(&self) -> Result<PreviewChangeRouter, PreviewSourceScaffoldError> {
+    fn change_router(
+        &self,
+        extra_exclusion: Option<&Path>,
+    ) -> Result<PreviewChangeRouter, PreviewSourceScaffoldError> {
         let mut router = self
             .manifest
             .change_router()
@@ -349,6 +420,11 @@ impl SourceInputs {
         router
             .include_source_directories(directories)
             .map_err(PreviewSourceScaffoldError::WatchScope)?;
+        if let Some(target_dir) = extra_exclusion {
+            router
+                .exclude_directory(target_dir)
+                .map_err(PreviewSourceScaffoldError::WatchScope)?;
+        }
         #[cfg(feature = "preview-watch")]
         router
             .track_workspace_members()

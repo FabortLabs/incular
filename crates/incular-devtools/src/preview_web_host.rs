@@ -5,7 +5,7 @@ use std::{ffi::OsStr, fs, io, path::Path};
 use crate::{
     preview_manifest::PreviewManifestError,
     preview_project::PreviewProject,
-    preview_source_scaffold::PreviewSourceScaffoldError,
+    preview_source_scaffold::{PreviewSourcePreparation, PreviewSourceScaffoldError},
     preview_web_build::{PreviewLockPolicy, PreviewWebBuildError, PreviewWebBuildPlan},
     preview_web_bundle::{PreviewWebBundle, PreviewWebBundleError, ProbedBindingGenerator},
     preview_web_server::PreviewWebServer,
@@ -67,6 +67,10 @@ pub enum PreviewWebHostError {
     /// The web assets could not be inspected.
     #[error("could not inspect preview web assets: {0}")]
     Assets(#[from] io::Error),
+    /// The native filesystem watcher could not start.
+    #[cfg(feature = "preview-watch")]
+    #[error(transparent)]
+    Watch(#[from] crate::preview_watcher::PreviewWatchError),
 }
 
 /// A packaged WebGPU gallery built from the selected Cargo project.
@@ -92,6 +96,15 @@ impl PreparedPreviewWebHost {
         let generator = ProbedBindingGenerator::probe(options.wasm_bindgen)?;
         let source =
             project.prepare_web_source_scaffold(options.sdk_version, options.host_manifest)?;
+        Self::build_scaffold(project, options, source, &generator)
+    }
+
+    fn build_scaffold(
+        project: &PreviewProject,
+        options: &PreviewWebHostOptions<'_>,
+        source: PreviewSourcePreparation,
+        generator: &ProbedBindingGenerator,
+    ) -> Result<Self, PreviewWebHostError> {
         let scaffold = project.scaffold_path();
         project
             .preview_manifest(options.sdk_version)
@@ -123,7 +136,7 @@ impl PreparedPreviewWebHost {
             host.wasm_path(),
             host.lock_path(),
             custom.as_deref(),
-            &generator,
+            generator,
         )?;
         Ok(Self {
             bundle,
@@ -167,5 +180,70 @@ impl PreparedPreviewWebHost {
     /// gallery. An unsuccessful replacement leaves that gallery unchanged.
     pub async fn publish_to(&self, server: &mut PreviewWebServer) -> io::Result<()> {
         server.replace_bundle(self.bundle_path()).await
+    }
+
+    /// Publishes only if the completed browser assets differ. Returns false
+    /// for an unchanged watch rescan, so an open tab keeps its state.
+    ///
+    /// # Errors
+    /// A fixed server or an invalid asset snapshot rejects the publication.
+    #[cfg(feature = "preview-watch")]
+    pub async fn publish_changed_to(&self, server: &mut PreviewWebServer) -> io::Result<bool> {
+        server.replace_changed_bundle(self.bundle_path()).await
+    }
+}
+
+/// Keeps Rust source discovery and its watch scope alive across WebGPU builds.
+#[cfg(feature = "preview-watch")]
+pub struct WatchedPreviewWebHost {
+    project: PreviewProject,
+    source: crate::preview_source_scaffold::PreviewSourceReloadHost,
+}
+
+#[cfg(feature = "preview-watch")]
+impl WatchedPreviewWebHost {
+    /// Builds and packages the first gallery, retaining a source watch scope.
+    ///
+    /// # Errors
+    /// Returns a tool, source, build, or packaging error before creating a server.
+    pub fn prepare(
+        project: PreviewProject,
+        options: &PreviewWebHostOptions<'_>,
+    ) -> Result<
+        (
+            Self,
+            crate::preview_watcher::PreviewWatcher,
+            PreparedPreviewWebHost,
+        ),
+        PreviewWebHostError,
+    > {
+        let generator = ProbedBindingGenerator::probe(options.wasm_bindgen)?;
+        let (source, registry) =
+            crate::preview_source_scaffold::PreviewSourceReloadHost::prepare_watched_web(
+                project.clone(),
+                options.sdk_version,
+                options.host_manifest,
+                options.target_dir,
+            )?;
+        // Subscribe before compiling so edits during a cold WebGPU build
+        // arrive as invalidations once the first gallery starts serving.
+        let watcher = crate::preview_watcher::PreviewWatcher::start(source.change_router()?)?;
+        let gallery =
+            PreparedPreviewWebHost::build_scaffold(&project, options, registry, &generator)?;
+        Ok((Self { project, source }, watcher, gallery))
+    }
+
+    /// Builds a complete replacement, optionally refreshing Cargo metadata.
+    ///
+    /// # Errors
+    /// A failed rebuild cannot replace the bundle already served to the browser.
+    pub fn rebuild(
+        &mut self,
+        options: &PreviewWebHostOptions<'_>,
+        refresh_metadata: bool,
+    ) -> Result<PreparedPreviewWebHost, PreviewWebHostError> {
+        let generator = ProbedBindingGenerator::probe(options.wasm_bindgen)?;
+        let registry = self.source.refresh_watched_web(refresh_metadata)?;
+        PreparedPreviewWebHost::build_scaffold(&self.project, options, registry, &generator)
     }
 }

@@ -11,6 +11,9 @@ a version and date when publishing.
   literal `#[path = "..."]` within their Cargo package, and refresh when those
   files change outside the usual source directories.
 
+- With the `preview-watch` feature, the browser preview automatically rebuilds
+  on Rust and Cargo changes and preserves the previous page after a failed build.
+
 - `Table::sparse` mounts only occupied cells in a fixed grid. Empty slots
   add no widgets, render objects, or accessibility nodes.
 

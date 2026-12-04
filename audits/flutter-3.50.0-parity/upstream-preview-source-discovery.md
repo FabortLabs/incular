@@ -6,8 +6,9 @@ and edits marked functions and checks the new set or metadata. The
 first bounded attempt at the exact added-preview LSP case reached web
 compilation and Chrome startup without a result. A longer focused run
 of the unchanged case passed: the reference started Chrome, detected a
-new file, and reported the generated script update. The removed,
-modified, and library-part cases are source-reviewed.
+new file, and reported the generated script update. The removed and
+modified cases are source-reviewed. The unchanged library-part test
+was run later; see the live gallery comparison below.
 
 The native discovery backend follows the public module tree beginning at
 a Cargo library entry. `incular::widget_preview!` expands to a public
@@ -133,3 +134,34 @@ and removal/restoration of the new file. It checks that the active registry
 changes before the native reload request, and that a retired file stops
 triggering updates. These are authored counterparts to Flutter's multi-file
 discovery, not additional Flutter registration matches.
+
+## Automatic publication in a running WebGPU gallery
+
+The unchanged Flutter 3.50.0
+`widget_preview_detection_test.dart:236` passed in headless Chromium.
+It starts the live gallery, adds a Dart library and part, sees the
+reload triggered by that part, and resolves `myPartPreview` through
+the running preview service. The native comparison below confirms
+the analogous late-loaded Rust module's public factory `card`.
+Rust uses native filesystem notifications and a generated registry;
+it does not claim to implement Dart LSP or the Dart Tooling Daemon.
+
+A real `incular-preview start --machine` process with the native watcher
+enabled starts with no previews and no stdin restart control. A new
+public module declared with `#[path]` appears in the generated registry
+under its real source URI and function name. It also appears in the
+original browser tab without a manual refresh, at the same entry URL.
+Headless Chromium with Vulkan-backed WebGPU records one submitted frame
+and all 680 expected preview pixels.
+
+A broken edit reports failure and preserves the same served WASM, tab,
+and pixels. An editor-style atomic save updates both the preview name
+and the widget's 680 pixels, without leaving any of the previous color.
+Removing the declaration gives an empty gallery with no stale card.
+The source watcher and web builder run serially, and byte-identical
+bundles do not make open tabs reload. This is a rebuild of the
+WebGPU gallery, not an in-place application-state hot reload.
+
+Ctrl-C closes the loopback listener and the browser promptly even when
+the watcher has begun a second build; the CLI then waits for its own
+Cargo job so it does not leave an orphan.

@@ -60,6 +60,11 @@ def main(profile_path, url, red=113, expected_target=None):
             assert ready_frames == 1, ready_frames
             snap = browser.call("Page.captureScreenshot", {"format": "png"}, session=session)
             _, _, rows, stride = smoke.decode_png(base64.b64decode(snap["data"]))
+            if red is None:
+                previous_colors = (bytes((113, 9, 15)), bytes((129, 9, 15)))
+                assert not any(row[i:i + 3] in previous_colors for row in rows
+                               for i in range(0, len(row), stride))
+                return "empty"
             color = bytes((red, 9, 15))
             pixels = sum(row[i:i + 3] == color for row in rows for i in range(0, len(row), stride))
             if red != 113 and pixels:
@@ -68,8 +73,13 @@ def main(profile_path, url, red=113, expected_target=None):
                                for i in range(0, len(row), stride))
             return pixels if pixels else None
 
-        assert wait_for(screenshot_with_preview) == 34 * 20
-        print("CLI-launched Chromium rendered all 680 preview pixels without external navigation.")
+        rendered = wait_for(screenshot_with_preview)
+        if red is None:
+            assert rendered == "empty"
+            print("CLI-launched Chromium rendered an empty gallery without stale preview pixels.")
+        else:
+            assert rendered == 34 * 20
+            print("CLI-launched Chromium rendered all 680 preview pixels without external navigation.")
         print(f"target={target}")
     finally:
         browser.socket.close()
@@ -77,5 +87,5 @@ def main(profile_path, url, red=113, expected_target=None):
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]), sys.argv[2],
-         int(sys.argv[3]) if len(sys.argv) > 3 else 113,
+         (None if sys.argv[3] == "empty" else int(sys.argv[3])) if len(sys.argv) > 3 else 113,
          sys.argv[4] if len(sys.argv) > 4 else None)
