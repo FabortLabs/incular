@@ -30,6 +30,12 @@ use incular::{
 };
 use wasm_bindgen::prelude::*;
 
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = window, js_name = open)]
+    fn open_documentation_tab(url: &str, target: &str, features: &str) -> Result<JsValue, JsValue>;
+}
+
 #[wasm_bindgen(start)]
 pub fn launch() {
     let app = Application::new(|_| {
@@ -67,7 +73,10 @@ pub fn launch() {
             let entries = previews.iter().enumerate().filter(|(_, (metadata, entry))| {
                 matcher.matches(entry.preview.group(), metadata.name, metadata.source_uri, metadata.package)
             }).map(|(index, (_, entry))| (index as u64, entry.clone()));
-            let gallery = PreviewGallery::new_keyed(entries, "https://github.com/FabortLabs/incular");
+            let gallery = PreviewGallery::new_keyed(entries, "https://github.com/FabortLabs/incular")
+                .on_open_documentation(|url| {
+                    let _ = open_documentation_tab(url, "_blank", "noopener,noreferrer");
+                });
             let scroll = scroll.clone();
             LayoutBuilder::new(move |_, bounds| {
                 // Preserve the gallery's viewport-width alignment while its

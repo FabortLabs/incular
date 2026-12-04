@@ -309,6 +309,23 @@ labels exactly. The snapshot composition is separate from package
 scanning, HTTP serving, and automatic source discovery. All three
 gallery tests and nine composition tests passed.
 
+### Activate help in the generated browser host
+
+Flutter's empty scaffold attaches a tap recognizer that opens its
+widget-preview documentation. The Incular gallery already supported
+an injected opener, but its generated WebGPU host did not supply one.
+In Chromium the link appeared in the semantic tree but actual pointer
+input opened nothing.
+
+The generated host now requests a new documentation tab without an
+opener or referrer. The real CLI-launched Chromium regression verifies
+that initial rendering opens nothing and that a pointer click and
+Enter on the focused semantic link each request exactly one open with
+the correct Incular URL. The test intercepts the browser's opener, so
+it does not visit an external site. This extends the already paired
+empty-preview original to the generated browser host; it does not add
+an original registration to the coverage count.
+
 ## Explicit full previewer restart
 
 Pinned `hot_restart_test.dart:11` passed. The neutral

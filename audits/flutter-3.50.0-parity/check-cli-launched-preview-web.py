@@ -33,7 +33,8 @@ def browser_address(profile_path):
                 return address[:2]
 
 
-def main(profile_path, url, red=113, expected_target=None, reveal=False, search=False):
+def main(profile_path, url, red=113, expected_target=None, reveal=False, search=False,
+         documentation=False):
     port, path = wait_for(lambda: browser_address(profile_path))
     browser = smoke.Chrome.__new__(smoke.Chrome)
     browser.socket = smoke.WebSocket("127.0.0.1", int(port), path)
@@ -89,6 +90,50 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False, search=
                       flush=True)
             return pixels if pixels else None
 
+        def click(x, y):
+            for kind in ("mousePressed", "mouseReleased"):
+                browser.call("Input.dispatchMouseEvent", {
+                    "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1,
+                }, session=session)
+
+        def evaluate(script):
+            return generated.first_frame.evaluate(browser, session, script)
+
+        if documentation:
+            assert wait_for(screenshot_with_preview) == "empty"
+            evaluate("""(() => {
+              window.previewDocumentationRequests = [];
+              window.open = (...args) => { window.previewDocumentationRequests.push(args); };
+              Array.from(document.querySelectorAll('button')).find(
+                e => e.getAttribute('aria-label') === 'Enable accessibility'
+              ).click();
+            })()""")
+            point = wait_for(lambda: evaluate("""(() => {
+              const link = document.querySelector('[role="link"]');
+              if (!link) return null;
+              const { x, y, width, height } = link.getBoundingClientRect();
+              return width && height ? [x + width / 2, y + height / 2] : null;
+            })()"""))
+            assert evaluate("window.previewDocumentationRequests.length") == 0
+            browser.call("Input.dispatchMouseEvent", {
+                "type": "mouseMoved", "x": point[0], "y": point[1],
+            }, session=session)
+            click(*point)
+            request = ["https://github.com/FabortLabs/incular", "_blank", "noopener,noreferrer"]
+            wait_for(lambda: evaluate("window.previewDocumentationRequests.length") == 1)
+            assert evaluate("window.previewDocumentationRequests") == [request]
+            evaluate("document.querySelector('[role=link]').focus()")
+            assert evaluate("document.activeElement?.getAttribute('role') === 'link'")
+            for kind in ("keyDown", "keyUp"):
+                browser.call("Input.dispatchKeyEvent", {
+                    "type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13,
+                }, session=session)
+            wait_for(lambda: evaluate("window.previewDocumentationRequests.length") == 2)
+            assert evaluate("window.previewDocumentationRequests") == [request, request]
+            print("The real empty preview gallery opens documentation on pointer and keyboard activation.")
+            print(f"target={target}")
+            return
+
         if reveal:
             assert wait_for(lambda: screenshot_with_preview(verify_top=True)) == (0,)
             print("The first preview is visible and the last starts offscreen.", flush=True)
@@ -105,12 +150,6 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False, search=
 
             def has_cards(red, blue):
                 return screenshot_with_preview(count_blue=True) == (red, blue)
-
-            def click(x, y):
-                for kind in ("mousePressed", "mouseReleased"):
-                    browser.call("Input.dispatchMouseEvent", {
-                        "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1,
-                    }, session=session)
 
             def editor_focused():
                 return generated.first_frame.evaluate(
@@ -150,8 +189,10 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False, search=
 if __name__ == "__main__":
     reveal = len(sys.argv) > 3 and sys.argv[3] == "--reveal"
     search = len(sys.argv) > 3 and sys.argv[3] == "--search"
-    red = 113
-    if len(sys.argv) > 3 and not (reveal or search):
+    documentation = len(sys.argv) > 3 and sys.argv[3] == "--documentation"
+    red = None if documentation else 113
+    if len(sys.argv) > 3 and not (reveal or search or documentation):
         red = None if sys.argv[3] == "empty" else int(sys.argv[3])
     main(Path(sys.argv[1]), sys.argv[2], red,
-         sys.argv[4] if len(sys.argv) > 4 else None, reveal=reveal, search=search)
+         sys.argv[4] if len(sys.argv) > 4 else None, reveal=reveal, search=search,
+         documentation=documentation)

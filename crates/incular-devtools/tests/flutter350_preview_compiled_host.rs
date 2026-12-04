@@ -487,6 +487,13 @@ fn browser_preview_gallery_search_filters_and_clears_without_losing_focus() {
     exercise_machine_start_in(true, MachineReload::None, MachineProject::SearchGallery);
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles the real browser gallery and activates its empty-state help link"]
+fn browser_preview_empty_gallery_opens_documentation_on_activation() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::EmptyGallery);
+}
+
 #[test]
 #[ignore = "compiles and restarts a real server-only widget preview process"]
 fn web_server_machine_restart_keeps_its_url_and_its_bundle_on_failure() {
@@ -525,6 +532,7 @@ enum MachineProject {
     CurrentDirectory,
     TallGallery,
     SearchGallery,
+    EmptyGallery,
 }
 
 fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, project: MachineProject) {
@@ -565,6 +573,10 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
     );
     let tall = project == MachineProject::TallGallery;
     let search = project == MachineProject::SearchGallery;
+    let empty = project == MachineProject::EmptyGallery;
+    if empty {
+        put(&selected, "custom/cards.rs", "pub fn ordinary() {}");
+    }
     if tall || search {
         let cards = selected.join("custom/cards.rs");
         let final_card = fs::read_to_string(&cards).unwrap();
@@ -657,12 +669,13 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
     assert!(reported_ms > 0.);
     assert!(reported_ms <= startup.elapsed().as_secs_f64() * 1000.);
     if !watching {
-        assert_eq!(started["params"]["previewCount"], if tall || search { 2 } else { 1 });
+        let count = if empty { 0 } else if tall || search { 2 } else { 1 };
+        assert_eq!(started["params"]["previewCount"], count);
         let registry = fs::read_to_string(selected.join(".widget_preview/src/generated_previews.rs"))
             .unwrap();
-        assert!(registry.contains("use ::actual_library_name::cards as _i1;"));
-        assert!(registry.contains("build: _i1::card"));
-        assert!(registry.contains("custom/cards.rs"));
+        assert_eq!(registry.contains("use ::actual_library_name::cards as _i1;"), !empty);
+        assert_eq!(registry.contains("build: _i1::card"), !empty);
+        assert_eq!(registry.contains("custom/cards.rs"), !empty);
     }
     let url = url::Url::parse(started["params"]["url"].as_str().unwrap()).unwrap();
     assert_eq!(url.host_str(), Some("127.0.0.1"));
@@ -893,6 +906,9 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
         }
         if search {
             verify.arg("--search");
+        }
+        if empty {
+            verify.arg("--documentation");
         }
         let output = verify.output().unwrap();
         let stopped = child.0.try_wait().unwrap().is_none();
